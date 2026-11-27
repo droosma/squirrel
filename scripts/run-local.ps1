@@ -28,4 +28,4 @@ foreach ($url in 'http://127.0.0.1:7071/api/captures', 'http://127.0.0.1:4280/')
         catch { if ($i -ge 90) { throw "$url does not answer. See scripts/logs/." }; Start-Sleep 2 }
     }
 }
-Write-Host 'Squirrel runs at http://localhost:4280 (log in: http://localhost:4280/.auth/login/aad, add the role "owner").'
+Write-Host 'Squirrel runs at http://localhost:4280 (log in: http://localhost:4280/.auth/login/aad, user name "dev@localhost").'

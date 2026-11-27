@@ -4,6 +4,12 @@
 @description('Region for all resources. SWA Free supports westeurope.')
 param location string = resourceGroup().location
 
+@description('Cosmos DB region. West Europe and North Europe refuse new accounts for this subscription (capacity), so use the nearest region that allows them.')
+param cosmosLocation string = 'germanywestcentral'
+
+@description('Users the API allows: comma-separated provider:userDetails entries (Auth:AllowedUsers). Empty denies everyone.')
+param allowedUsers string
+
 @description('Shared database throughput. The Cosmos DB free tier covers 1000 RU/s.')
 @maxValue(1000)
 param databaseThroughput int = 1000
@@ -15,7 +21,7 @@ var queueName = 'captures'
 
 resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2025-04-15' = {
   name: 'cosmos-squirrel-${suffix}'
-  location: location
+  location: cosmosLocation
   kind: 'GlobalDocumentDB'
   properties: {
     databaseAccountOfferType: 'Standard'
@@ -29,7 +35,7 @@ resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2025-04-15' = {
     }
     locations: [
       {
-        locationName: location
+        locationName: cosmosLocation
         failoverPriority: 0
         isZoneRedundant: false
       }
@@ -115,6 +121,7 @@ resource appSettings 'Microsoft.Web/staticSites/config@2024-11-01' = {
     Cosmos__ContainerName: containerName
     Storage__ConnectionString: 'DefaultEndpointsProtocol=https;AccountName=${storage.name};AccountKey=${storage.listKeys().keys[0].value};EndpointSuffix=${environment().suffixes.storage}'
     Storage__QueueName: queueName
+    Auth__AllowedUsers: allowedUsers
   }
 }
 

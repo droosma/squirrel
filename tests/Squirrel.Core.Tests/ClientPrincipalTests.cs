@@ -5,33 +5,72 @@ namespace Squirrel.Tests;
 
 public class ClientPrincipalTests
 {
+    private static readonly AllowList Me = AllowList.Parse("aad:me@example.com");
+
     public static string Encode(string json) => Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
 
-    public static string Principal(params string[] roles) =>
-        Encode($$"""{"identityProvider":"aad","userId":"u1","userDetails":"me@example.com","userRoles":[{{string.Join(",", roles.Select(r => $"\"{r}\""))}}]}""");
+    public static string Principal(string provider, string user) =>
+        Encode($$"""{"identityProvider":"{{provider}}","userId":"u1","userDetails":"{{user}}","userRoles":["anonymous","authenticated"]}""");
 
     [Fact]
-    public void Owner_role_is_allowed()
+    public void User_on_the_list_is_allowed()
     {
-        Assert.Equal(Access.Allowed, ClientPrincipal.Check(Principal("anonymous", "authenticated", "owner")));
+        Assert.Equal(Access.Allowed, ClientPrincipal.Check(Principal("aad", "me@example.com"), Me));
+    }
+
+    [Theory]
+    [InlineData("ME@Example.COM")]
+    [InlineData("  me@example.com ")]
+    public void User_matches_case_insensitively_and_trimmed(string user)
+    {
+        Assert.Equal(Access.Allowed, ClientPrincipal.Check(Principal("aad", user), Me));
     }
 
     [Fact]
-    public void Owner_role_matches_case_insensitively()
+    public void User_not_on_the_list_is_forbidden()
     {
-        Assert.Equal(Access.Allowed, ClientPrincipal.Check(Principal("authenticated", "Owner")));
+        Assert.Equal(Access.Forbidden, ClientPrincipal.Check(Principal("aad", "other@example.com"), Me));
+    }
+
+    [Theory]
+    [InlineData("github")]
+    [InlineData("AAD")]
+    [InlineData(" aad")]
+    public void Provider_must_match_exactly(string provider)
+    {
+        Assert.Equal(Access.Forbidden, ClientPrincipal.Check(Principal(provider, "me@example.com"), Me));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ,  ")]
+    [InlineData("me@example.com")]
+    [InlineData(":me@example.com")]
+    [InlineData("aad:")]
+    [InlineData("aad:  ")]
+    public void Empty_or_invalid_list_forbids_everyone(string? setting)
+    {
+        var list = AllowList.Parse(setting);
+        Assert.True(list.IsEmpty);
+        Assert.Equal(Access.Forbidden, ClientPrincipal.Check(Principal("aad", "me@example.com"), list));
     }
 
     [Fact]
-    public void Authenticated_without_owner_is_forbidden()
+    public void List_has_several_trimmed_entries_and_skips_invalid_ones()
     {
-        Assert.Equal(Access.Forbidden, ClientPrincipal.Check(Principal("anonymous", "authenticated")));
+        var list = AllowList.Parse(" aad : me@example.com , bad, github:dev ,");
+        Assert.False(list.IsEmpty);
+        Assert.Equal(Access.Allowed, ClientPrincipal.Check(Principal("aad", "me@example.com"), list));
+        Assert.Equal(Access.Allowed, ClientPrincipal.Check(Principal("github", "DEV"), list));
+        Assert.Equal(Access.Forbidden, ClientPrincipal.Check(Principal("aad", "bad"), list));
     }
 
     [Fact]
-    public void Authenticated_role_matches_case_insensitively()
+    public void User_may_contain_a_colon()
     {
-        Assert.Equal(Access.Forbidden, ClientPrincipal.Check(Principal("Authenticated")));
+        var list = AllowList.Parse("aad:a:b");
+        Assert.Equal(Access.Allowed, ClientPrincipal.Check(Principal("aad", "a:b"), list));
     }
 
     [Theory]
@@ -41,30 +80,27 @@ public class ClientPrincipalTests
     [InlineData("not base64 !!")]
     public void Missing_or_unreadable_header_is_unauthenticated(string? header)
     {
-        Assert.Equal(Access.Unauthenticated, ClientPrincipal.Check(header));
+        Assert.Equal(Access.Unauthenticated, ClientPrincipal.Check(header, Me));
     }
 
     [Theory]
     [InlineData("not json")]
     [InlineData("[]")]
     [InlineData("{}")]
-    [InlineData("""{"userRoles":"owner"}""")]
-    [InlineData("""{"userRoles":["anonymous"]}""")]
-    [InlineData("""{"userRoles":[]}""")]
-    public void Principal_without_usable_roles_is_unauthenticated(string json)
+    [InlineData("""{"identityProvider":"aad"}""")]
+    [InlineData("""{"userDetails":"me@example.com"}""")]
+    [InlineData("""{"identityProvider":"aad","userDetails":1}""")]
+    [InlineData("""{"identityProvider":null,"userDetails":"me@example.com"}""")]
+    [InlineData("""{"identityProvider":"aad","userDetails":"  "}""")]
+    [InlineData("""{"identityProvider":"","userDetails":"me@example.com"}""")]
+    public void Principal_without_provider_and_user_is_unauthenticated(string json)
     {
-        Assert.Equal(Access.Unauthenticated, ClientPrincipal.Check(Encode(json)));
-    }
-
-    [Fact]
-    public void Ignores_non_string_roles()
-    {
-        Assert.Equal(Access.Allowed, ClientPrincipal.Check(Encode("""{"userRoles":[1,null,"owner"]}""")));
+        Assert.Equal(Access.Unauthenticated, ClientPrincipal.Check(Encode(json), Me));
     }
 
     [Fact]
     public void Accepts_surrounding_whitespace_in_header()
     {
-        Assert.Equal(Access.Allowed, ClientPrincipal.Check("  " + Principal("owner") + " "));
+        Assert.Equal(Access.Allowed, ClientPrincipal.Check("  " + Principal("aad", "me@example.com") + " ", Me));
     }
 }

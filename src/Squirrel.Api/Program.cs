@@ -27,6 +27,7 @@ builder.Services.AddSingleton<IProcessingQueue>(sp => new StorageProcessingQueue
     sp.GetRequiredService<IConfiguration>()["Storage:QueueName"] ?? "captures",
     new QueueClientOptions { MessageEncoding = QueueMessageEncoding.None })));
 builder.Services.AddSingleton<CaptureService>();
+builder.Services.AddSingleton(sp => AllowList.Parse(sp.GetRequiredService<IConfiguration>()["Auth:AllowedUsers"]));
 
 builder.Build().Run();
 

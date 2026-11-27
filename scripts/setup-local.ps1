@@ -1,5 +1,6 @@
 # Starts Azurite and the Cosmos DB emulator (vNext) in Docker and creates the queue, database and container.
 # Creates src/Squirrel.Api/local.settings.json for the emulators if it does not exist. Local use only.
+# The API allows only the local user "dev@localhost" (Auth__AllowedUsers); log in with that user name.
 # Needs: Docker, Azure CLI (az, only for the local queue).
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -43,4 +44,13 @@ if (-not (Test-Path $settings)) {
     $json.Values.Cosmos__ConnectionString = "AccountEndpoint=https://localhost:8081/;AccountKey=$key;DisableServerCertificateValidation=True"
     ($json | ConvertTo-Json -Depth 5) -replace "`r`n", "`n" | Set-Content $settings -NoNewline
     Write-Host "Created $settings."
+}
+else {
+    # Settings files from before the allow-list: add the local user.
+    $json = Get-Content $settings -Raw | ConvertFrom-Json
+    if (-not $json.Values.Auth__AllowedUsers) {
+        $json.Values | Add-Member -NotePropertyName Auth__AllowedUsers -NotePropertyValue 'aad:dev@localhost' -Force
+        ($json | ConvertTo-Json -Depth 5) -replace "`r`n", "`n" | Set-Content $settings -NoNewline
+        Write-Host "Added Auth__AllowedUsers to $settings."
+    }
 }

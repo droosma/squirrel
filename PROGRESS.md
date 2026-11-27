@@ -12,7 +12,7 @@ Read DESIGN.md and docs/capture-contract.md first.
 | P2 | Capture port: Core (contract, URL resolution, source type, ports), Cosmos + Queue adapters, HTTP Functions with role check | backend agent | done | 145 Core + 22 Api tests pass; `func start` maps both routes; 401/403/400 checked with curl |
 | P3 | PWA: manifest, share target, IndexedDB-first service worker, note page, list page, staticwebapp.config.json | PWA agent | done | `node --test` passes (24/24); headless Edge E2E against a mock API passes (30/30) |
 | P4 | Local end-to-end check (Azurite for the queue; Cosmos emulator if it runs on this machine) | main | done | Through SWA CLI :4280 on Cosmos vNext emulator + Azurite: 401 anon, 401 no role, 201 + doc + plain-JSON message, 200 on retry (no 2nd message), filters, 201 with Azurite down, Edge share E2E 6/6. Paging not verifiable on the emulator |
-| P5 | Azure: resource group, SWA Free, Cosmos, Storage, GitHub repo + deploy, owner role invite | main | in progress (approved 2026-11-27) | phone share lands in Cosmos + queue; second account gets 403 |
+| P5 | Azure: resource group, SWA Free, Cosmos, Storage, GitHub repo + deploy, API allow-list (option B, replaces owner invite) | main | paused (deploy failed: Cosmos region capacity) | phone share lands in Cosmos + queue; account not on the allow-list gets 403 |
 
 ## Rules for this run
 
@@ -49,3 +49,17 @@ A shared Instagram reel with a note arrived in Cosmos (`client` pwa/1, `sourceTy
   Open: an invalid `continuationToken` returns 500 (contract does not define it). An enqueue failure makes POST take about 36 s (SDK retries).
   P5 checks (SWA CLI may differ from real SWA): status for a login without `owner` (CLI: 401), POST `/share-target` without the
   service worker (CLI: 405, not the 302 rule), role assignment by invite instead of the CLI login form.
+- P5 (2026-11-27, paused): `infra/main.bicep`, `infra/bootstrap.ps1`, `.github/workflows/deploy.yml` (after ci on main, OIDC, what-if, deploy, `dotnet publish` + SWA deploy).
+  Bootstrap ran: `rg-squirrel-prod`, identity `id-squirrel-github`, Contributor on the group only, env `production` with AZURE_* variables.
+  GitHub sends the immutable OIDC subject `repo:droosma@218575/squirrel@1474902708:environment:production`; bootstrap reads it from the API.
+  Deploy run https://github.com/droosma/squirrel/actions/runs/46069385762 failed: Cosmos DB refuses West Europe and North Europe
+  for this subscription (`az cosmosdb locations list`: isSubscriptionRegionAccessAllowedForRegular false). Germany West Central, France Central,
+  Sweden Central, UK South allow it. Bicep now has `cosmosLocation` (default germanywestcentral). SWA, Storage stay in westeurope.
+  The failed account `cosmos-squirrel-qoe36zqgknrye` (westeurope, state Failed, enableFreeTier true) still exists. Delete it before the next deploy,
+  because it can hold the one free-tier slot and its location cannot change.
+  Option B (allow-list) is done in code: route `authenticated`, `Auth__AllowedUsers` (`provider:userDetails`), Core `AllowList` + tests
+  (167 Core + 29 Api pass, 0 warnings), local placeholder `aad:dev@localhost`, `invite-owner.ps1` removed.
+  Not done: `deploy.yml` must pass `--parameters allowedUsers="$ALLOWED_USERS"` (env from `vars.SQUIRREL_ALLOWED_USERS`) to what-if and create;
+  `bootstrap.ps1` needs a mandatory `-AllowedUsers` parameter that sets `SQUIRREL_ALLOWED_USERS` with `gh variable set --env production`.
+  Then: run bootstrap with `-AllowedUsers 'aad:<email>'`, delete the failed Cosmos account, push, watch deploy, run the P5 verify list
+  (anonymous GET /, /manifest.webmanifest, /sw.js 200; anonymous POST /api/captures 401; /.auth/login/github 404; Cosmos free tier + 1000 RU/s; SWA Free; cost list).

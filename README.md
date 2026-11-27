@@ -13,7 +13,7 @@ Needs Docker, the .NET SDK, Node.js, Azure Functions Core Tools and the Azure CL
 ./scripts/stop-local.ps1    # stop all of it; add -Remove to also delete the containers and their data
 ```
 
-Open http://localhost:4280. The API needs the role `owner`: open `/.auth/login/aad` and add `owner` to the roles in the SWA CLI login form.
+Open http://localhost:4280. The API allows only the users in `Auth__AllowedUsers` (local: `aad:dev@localhost`): open `/.auth/login/aad` and enter the user name `dev@localhost` in the SWA CLI login form. No role is needed.
 Logs are in `scripts/logs/`. Cosmos Data Explorer: http://localhost:1234.
 
 Tests: `dotnet test Squirrel.slnx` and `cd web && npm test`.
@@ -22,5 +22,6 @@ Tests: `dotnet test Squirrel.slnx` and `cd web && npm test`.
 
 Infrastructure is in `infra/main.bicep` (resource group `rg-squirrel-prod`). The `deploy` workflow runs after `ci` passes on `main`, or by hand.
 
-1. One time: `./infra/bootstrap.ps1` creates the resource group, the GitHub OIDC identity and the `production` environment variables.
-2. After the first deploy: `./infra/invite-owner.ps1 -UserEmail <you>` prints a role invitation link for the role `owner`. Open it and sign in.
+1. One time: `./infra/bootstrap.ps1 -AllowedUsers 'aad:<your sign-in email>'` creates the resource group, the GitHub OIDC identity and the `production` environment variables.
+   `SQUIRREL_ALLOWED_USERS` becomes the app setting `Auth__AllowedUsers` (comma-separated `provider:userDetails`). An empty list denies everyone.
+2. After a deploy: log in once at `/.auth/login/aad` with an allowed account.

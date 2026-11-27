@@ -23,15 +23,14 @@ Write-Host "Identity $IdentityName"
 Invoke-Az identity create --name $IdentityName --resource-group $ResourceGroup --location $Location --output none
 $identity = Invoke-Az identity show --name $IdentityName --resource-group $ResourceGroup --output json | ConvertFrom-Json
 
-$subject = "repo:${Repo}:environment:$Environment"
-$existing = Invoke-Az identity federated-credential list --identity-name $IdentityName --resource-group $ResourceGroup `
-    --query "[?subject=='$subject'].name" --output tsv
-if (-not $existing) {
-    Write-Host "Federated credential for $subject"
-    Invoke-Az identity federated-credential create --name 'github-production' --identity-name $IdentityName `
-        --resource-group $ResourceGroup --issuer 'https://token.actions.githubusercontent.com' `
-        --subject $subject --audiences 'api://AzureADTokenExchange' --output none
-}
+# GitHub can use an immutable subject with owner and repo ids (repo:owner@id/repo@id), so ask GitHub for the prefix.
+$prefix = gh api "repos/$Repo/actions/oidc/customization/sub" --jq .sub_claim_prefix
+$subject = "${prefix}:environment:$Environment"
+Write-Host "Federated credential for $subject"
+# Create is a PUT, so this also replaces an older subject.
+Invoke-Az identity federated-credential create --name 'github-production' --identity-name $IdentityName `
+    --resource-group $ResourceGroup --issuer 'https://token.actions.githubusercontent.com' `
+    --subject $subject --audiences 'api://AzureADTokenExchange' --output none
 
 $scope = Invoke-Az group show --name $ResourceGroup --query id --output tsv
 $assigned = Invoke-Az role assignment list --scope $scope --role Contributor `

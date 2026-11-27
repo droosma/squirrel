@@ -5,8 +5,9 @@ Both sides build against this file. Change it only with a new `schemaVersion`.
 
 ## Endpoints
 
-All endpoints are under `/api` on the Static Web Apps origin. SWA route rules require the role `owner`.
-The Function also checks the role from the `x-ms-client-principal` header (base64 JSON, `userRoles` array).
+All endpoints are under `/api` on the Static Web Apps origin. SWA route rules require the role `authenticated`.
+The Function then checks an allow-list (`Auth__AllowedUsers`, entries `provider:userDetails`) against the
+`x-ms-client-principal` header (base64 JSON with `identityProvider` and `userDetails`). Not on the list → 403.
 
 ### POST /api/captures
 
@@ -42,7 +43,7 @@ Responses:
 | 200 | An item with this `id` already exists | `{ "id": "...", "status": "<current status>" }` |
 | 400 | Invalid body, or no URL can be resolved | `{ "error": "<code>", "message": "<text>" }` |
 | 401 | Not logged in | none (no redirect) |
-| 403 | Logged in, but without the role `owner` | none |
+| 403 | Logged in, but not on the allow-list | none |
 
 Error codes for 400: `invalid-body`, `unsupported-schema-version`, `invalid-id`, `invalid-captured-at`, `invalid-client`, `note-too-long`, `no-url`.
 The server stores `capturedAt` as fixed-width UTC (`yyyy-MM-ddTHH:mm:ss.fffZ`), so string order is time order. It accepts any ISO 8601 offset.

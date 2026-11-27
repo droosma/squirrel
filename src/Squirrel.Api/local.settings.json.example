@@ -8,6 +8,7 @@
     "Cosmos__DatabaseName": "squirrel",
     "Cosmos__ContainerName": "items",
     "Storage__ConnectionString": "UseDevelopmentStorage=true",
-    "Storage__QueueName": "captures"
+    "Storage__QueueName": "captures",
+    "Auth__AllowedUsers": "aad:dev@localhost"
   }
 }

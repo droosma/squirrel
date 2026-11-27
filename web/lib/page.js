@@ -45,8 +45,8 @@ export async function getPrincipal() {
 }
 
 /**
- * Shows a banner after a 401/403. SWA can answer 401 also for a logged-in user without the role
- * "owner", so /.auth/me decides which text to show.
+ * Shows a banner after a 401/403. A logged-in user who is not on the API allow-list gets 403,
+ * so /.auth/me decides which text to show.
  */
 export async function showAuthProblem(banner) {
   const principal = await getPrincipal();
@@ -55,7 +55,7 @@ export async function showAuthProblem(banner) {
     banner.append(
       text(`This account (${principal.userDetails ?? 'unknown'}) has no access to Squirrel. `),
       link('Log out', LOGOUT_URL),
-      text(' and log in with the owner account.'),
+      text(' and log in with an allowed account.'),
     );
   } else {
     banner.append(link('Log in to sync', LOGIN_URL), text('. Your shares stay on this device until then.'));

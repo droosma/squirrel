@@ -6,7 +6,7 @@
     },
     {
       "route": "/api/*",
-      "allowedRoles": ["owner"]
+      "allowedRoles": ["authenticated"]
     },
     {
       "route": "/share-target",
