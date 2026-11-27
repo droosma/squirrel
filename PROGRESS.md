@@ -16,7 +16,7 @@ Read DESIGN.md and docs/capture-contract.md first.
 
 ## Rules for this run
 
-- No commits and no pushes until the user approves. `git init` is fine.
+- The user approved the first commit and push (2026-11-27). First commit 3a986c5 is on `main` in the private repo https://github.com/droosma/squirrel. CI (build and test) passed.
 - No Azure resources until the user approves P5.
 - LF line endings. No secrets in files.
 
