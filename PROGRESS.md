@@ -12,7 +12,7 @@ Read DESIGN.md and docs/capture-contract.md first.
 | P2 | Capture port: Core (contract, URL resolution, source type, ports), Cosmos + Queue adapters, HTTP Functions with role check | backend agent | done | 145 Core + 22 Api tests pass; `func start` maps both routes; 401/403/400 checked with curl |
 | P3 | PWA: manifest, share target, IndexedDB-first service worker, note page, list page, staticwebapp.config.json | PWA agent | done | `node --test` passes (24/24); headless Edge E2E against a mock API passes (30/30) |
 | P4 | Local end-to-end check (Azurite for the queue; Cosmos emulator if it runs on this machine) | main | done | Through SWA CLI :4280 on Cosmos vNext emulator + Azurite: 401 anon, 401 no role, 201 + doc + plain-JSON message, 200 on retry (no 2nd message), filters, 201 with Azurite down, Edge share E2E 6/6. Paging not verifiable on the emulator |
-| P5 | Azure: resource group, SWA Free, Cosmos, Storage, GitHub repo + deploy, owner role invite | main, **needs user approval** | blocked | phone share lands in Cosmos + queue; second account gets 403 |
+| P5 | Azure: resource group, SWA Free, Cosmos, Storage, GitHub repo + deploy, owner role invite | main | in progress (approved 2026-11-27) | phone share lands in Cosmos + queue; second account gets 403 |
 
 ## Rules for this run
 

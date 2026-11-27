@@ -1,0 +1,61 @@
+# One-time setup for the deploy workflow. Safe to run again (every step checks first).
+# Creates the resource group, a user-assigned identity with a GitHub OIDC federated credential,
+# Contributor on the resource group only, and the GitHub environment "production" with its variables.
+# Needs: az (logged in, Owner or User Access Administrator on the subscription) and gh (logged in).
+[CmdletBinding()]
+param(
+    [string]$Subscription = '0ba16683-450c-4a1d-94fa-a21435161400',
+    [string]$ResourceGroup = 'rg-squirrel-prod',
+    [string]$Location = 'westeurope',
+    [string]$IdentityName = 'id-squirrel-github',
+    [string]$Repo = 'droosma/squirrel',
+    [string]$Environment = 'production'
+)
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+
+function Invoke-Az { az @args --subscription $Subscription --only-show-errors }
+
+Write-Host "Resource group $ResourceGroup"
+Invoke-Az group create --name $ResourceGroup --location $Location --tags app=squirrel --output none
+
+Write-Host "Identity $IdentityName"
+Invoke-Az identity create --name $IdentityName --resource-group $ResourceGroup --location $Location --output none
+$identity = Invoke-Az identity show --name $IdentityName --resource-group $ResourceGroup --output json | ConvertFrom-Json
+
+$subject = "repo:${Repo}:environment:$Environment"
+$existing = Invoke-Az identity federated-credential list --identity-name $IdentityName --resource-group $ResourceGroup `
+    --query "[?subject=='$subject'].name" --output tsv
+if (-not $existing) {
+    Write-Host "Federated credential for $subject"
+    Invoke-Az identity federated-credential create --name 'github-production' --identity-name $IdentityName `
+        --resource-group $ResourceGroup --issuer 'https://token.actions.githubusercontent.com' `
+        --subject $subject --audiences 'api://AzureADTokenExchange' --output none
+}
+
+$scope = Invoke-Az group show --name $ResourceGroup --query id --output tsv
+$assigned = Invoke-Az role assignment list --scope $scope --role Contributor `
+    --query "[?principalId=='$($identity.principalId)'].id" --output tsv
+if (-not $assigned) {
+    Write-Host "Contributor on $scope"
+    # A new identity can take a few seconds to replicate, so retry.
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            Invoke-Az role assignment create --assignee-object-id $identity.principalId --assignee-principal-type ServicePrincipal `
+                --role Contributor --scope $scope --output none
+            break
+        }
+        catch {
+            if ($attempt -ge 5) { throw }
+            Start-Sleep -Seconds (10 * $attempt)
+        }
+    }
+}
+
+Write-Host "GitHub environment $Environment and variables"
+gh api --method PUT "repos/$Repo/environments/$Environment" --silent
+gh variable set AZURE_CLIENT_ID --repo $Repo --env $Environment --body $identity.clientId
+gh variable set AZURE_TENANT_ID --repo $Repo --env $Environment --body $identity.tenantId
+gh variable set AZURE_SUBSCRIPTION_ID --repo $Repo --env $Environment --body $Subscription
+
+Write-Host 'Bootstrap done.'
