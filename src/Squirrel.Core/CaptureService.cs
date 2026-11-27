@@ -1,0 +1,49 @@
+using Microsoft.Extensions.Logging;
+
+namespace Squirrel.Core;
+
+public enum CaptureOutcome
+{
+    Created,
+    Existing,
+    Invalid,
+}
+
+/// <summary>Result of a capture. Error is set only when Outcome is Invalid. Response is set otherwise.</summary>
+public sealed record CaptureResult(CaptureOutcome Outcome, CaptureResponse? Response, ErrorResponse? Error);
+
+/// <summary>The Capture port. Implements the "Order of writes" of the capture contract.</summary>
+public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, TimeProvider time, ILogger<CaptureService> logger)
+{
+    public async Task<CaptureResult> CaptureAsync(CaptureRequest? request, CancellationToken cancellationToken)
+    {
+        if (!CaptureValidator.TryBuildItem(request, time.GetUtcNow(), out var item, out var error))
+        {
+            return new CaptureResult(CaptureOutcome.Invalid, null, error);
+        }
+
+        var created = await store.CreateIfAbsentAsync(item, cancellationToken);
+        if (!created.Created)
+        {
+            return new CaptureResult(CaptureOutcome.Existing, new CaptureResponse(item.Id, created.Status), null);
+        }
+
+        try
+        {
+            await queue.EnqueueAsync(new ProcessingMessage(item.Id, ProcessingReason.Captured), cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            // The item is stored. The sweep (D19) re-enqueues items that stay in "captured".
+            logger.LogError(ex, "Enqueue failed for capture {ItemId}. The item is stored with status captured.", item.Id);
+        }
+
+        return new CaptureResult(CaptureOutcome.Created, new CaptureResponse(item.Id, CaptureStatus.Captured), null);
+    }
+
+    public async Task<CaptureListResponse> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
+    {
+        var page = await store.ListAsync(query, cancellationToken);
+        return new CaptureListResponse(page.Items, page.ContinuationToken);
+    }
+}

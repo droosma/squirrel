@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Squirrel.Api/Squirrel.Api.csproj" />
+    <Project Path="src/Squirrel.Core/Squirrel.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Squirrel.Api.Tests/Squirrel.Api.Tests.csproj" />
+    <Project Path="tests/Squirrel.Core.Tests/Squirrel.Core.Tests.csproj" />
+  </Folder>
+</Solution>

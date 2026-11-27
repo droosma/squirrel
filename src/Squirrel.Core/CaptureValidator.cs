@@ -1,0 +1,114 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace Squirrel.Core;
+
+/// <summary>Validates a POST body and builds the CaptureItem to store.</summary>
+public static partial class CaptureValidator
+{
+    public const int SupportedSchemaVersion = 1;
+    public const int MaxNoteLength = 2000;
+    public const int MaxTitleLength = 1000;
+    public const int MaxTextLength = 20000;
+
+    /// <summary>The fixed-width UTC format of capturedAt and receivedAt. Fixed width keeps string order equal to time order in Cosmos.</summary>
+    public const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss.fff'Z'";
+
+    public static bool TryBuildItem(
+        CaptureRequest? request,
+        DateTimeOffset receivedAt,
+        [NotNullWhen(true)] out CaptureItem? item,
+        [NotNullWhen(false)] out ErrorResponse? error)
+    {
+        item = null;
+        error = Check(request);
+        if (error is not null)
+        {
+            return false;
+        }
+
+        var url = UrlResolver.Resolve(request!.Url, request.Text, request.Title);
+        if (url is null)
+        {
+            error = new ErrorResponse("no-url", "No http or https URL found in url, text or title.");
+            return false;
+        }
+
+        item = new CaptureItem(
+            Id: request.Id!,
+            SchemaVersion: SupportedSchemaVersion,
+            Url: url,
+            Title: Truncate(request.Title, MaxTitleLength),
+            Text: Truncate(request.Text, MaxTextLength),
+            Note: request.Note,
+            SourceType: SourceTypes.FromUrl(url),
+            Status: CaptureStatus.Captured,
+            CapturedAt: FormatTimestamp(ParseTimestamp(request.CapturedAt!)!.Value),
+            ReceivedAt: FormatTimestamp(receivedAt),
+            Client: request.Client!,
+            Summary: null,
+            Steps: []);
+        return true;
+    }
+
+    /// <summary>Cuts the value to at most max characters. It does not split a surrogate pair.</summary>
+    public static string? Truncate(string? value, int max)
+    {
+        if (value is null || value.Length <= max)
+        {
+            return value;
+        }
+
+        var length = char.IsHighSurrogate(value[max - 1]) ? max - 1 : max;
+        return value[..length];
+    }
+
+    public static string FormatTimestamp(DateTimeOffset value) =>
+        value.UtcDateTime.ToString(TimestampFormat, CultureInfo.InvariantCulture);
+
+    /// <summary>Parses an ISO 8601 date-time with a time zone designator (Z or +hh:mm). Returns null for any other form.</summary>
+    public static DateTimeOffset? ParseTimestamp(string value) =>
+        IsoTimestamp().IsMatch(value)
+        && DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            ? parsed
+            : null;
+
+    private static ErrorResponse? Check(CaptureRequest? request)
+    {
+        if (request is null)
+        {
+            return new ErrorResponse("invalid-body", "The body must be a JSON object.");
+        }
+
+        if (request.SchemaVersion != SupportedSchemaVersion)
+        {
+            return new ErrorResponse("unsupported-schema-version", "schemaVersion must be 1.");
+        }
+
+        if (request.Id is null || !Guid.TryParseExact(request.Id, "D", out _))
+        {
+            return new ErrorResponse("invalid-id", "id must be a UUID (8-4-4-4-12 hex digits).");
+        }
+
+        if (request.CapturedAt is null || ParseTimestamp(request.CapturedAt) is null)
+        {
+            return new ErrorResponse("invalid-captured-at", "capturedAt must be an ISO 8601 date-time with a time zone, for example 2026-11-27T20:15:00.000Z.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Client))
+        {
+            return new ErrorResponse("invalid-client", "client is required, for example pwa/1.");
+        }
+
+        if (request.Note is { Length: > MaxNoteLength })
+        {
+            return new ErrorResponse("note-too-long", $"note must be at most {MaxNoteLength} characters.");
+        }
+
+        return null;
+    }
+
+    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?(Z|[+-]\d{2}:\d{2})$", RegexOptions.CultureInvariant)]
+    private static partial Regex IsoTimestamp();
+}

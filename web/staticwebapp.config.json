@@ -1,0 +1,23 @@
+{
+  "routes": [
+    {
+      "route": "/.auth/login/github",
+      "statusCode": 404
+    },
+    {
+      "route": "/api/*",
+      "allowedRoles": ["owner"]
+    },
+    {
+      "route": "/share-target",
+      "redirect": "/index.html?share=lost",
+      "statusCode": 302
+    }
+  ],
+  "mimeTypes": {
+    ".webmanifest": "application/manifest+json"
+  },
+  "platform": {
+    "apiRuntime": "dotnet-isolated:10.0"
+  }
+}

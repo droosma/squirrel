@@ -1,0 +1,7 @@
+{
+  "stryker-config": {
+    "project": "Squirrel.Core.csproj",
+    "reporters": ["html", "progress", "cleartext"],
+    "thresholds": { "high": 100, "low": 98, "break": 95 }
+  }
+}

@@ -1,0 +1,69 @@
+using Microsoft.Extensions.Logging;
+using Squirrel.Core;
+
+namespace Squirrel.Tests;
+
+/// <summary>In-memory CaptureStore. The continuation token is the index of the next item.</summary>
+public sealed class InMemoryCaptureStore : ICaptureStore
+{
+    public Dictionary<string, CaptureItem> Items { get; } = [];
+
+    public Task<CreateResult> CreateIfAbsentAsync(CaptureItem item, CancellationToken cancellationToken)
+    {
+        if (Items.TryGetValue(item.Id, out var existing))
+        {
+            return Task.FromResult(new CreateResult(false, existing.Status));
+        }
+
+        Items[item.Id] = item;
+        return Task.FromResult(new CreateResult(true, item.Status));
+    }
+
+    public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
+    {
+        var start = query.ContinuationToken is null ? 0 : int.Parse(query.ContinuationToken);
+        var matches = Items.Values
+            .Where(i => query.Status is null || i.Status == query.Status)
+            .Where(i => query.SourceType is null || i.SourceType == query.SourceType)
+            .OrderByDescending(i => i.CapturedAt, StringComparer.Ordinal)
+            .ToList();
+        var page = matches.Skip(start).Take(query.PageSize).ToList();
+        var next = start + page.Count < matches.Count ? (start + page.Count).ToString() : null;
+        return Task.FromResult(new CapturePage(page, next));
+    }
+}
+
+public sealed class FakeProcessingQueue : IProcessingQueue
+{
+    public List<ProcessingMessage> Messages { get; } = [];
+
+    public Exception? FailWith { get; set; }
+
+    public Task EnqueueAsync(ProcessingMessage message, CancellationToken cancellationToken)
+    {
+        if (FailWith is not null)
+        {
+            throw FailWith;
+        }
+
+        Messages.Add(message);
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+{
+    public override DateTimeOffset GetUtcNow() => now;
+}
+
+public sealed class ListLogger<T> : ILogger<T>
+{
+    public List<(LogLevel Level, Exception? Exception, string Message)> Entries { get; } = [];
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+        Entries.Add((logLevel, exception, formatter(state, exception)));
+}
