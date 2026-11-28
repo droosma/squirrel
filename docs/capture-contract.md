@@ -3,11 +3,68 @@
 This is the contract between capture clients (the PWA now, others later) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 
+## Authentication and authorization
+
+Two hosts implement this section: the Azure Functions host behind Static Web Apps (SWA) and the self-hosted ASP.NET Core host.
+The PWA uses only the routes below, so it does not know which host it talks to.
+
+### Identity
+
+The host logs the user in and gives the endpoint code one identity value: `(provider, userId)`, plus a display name.
+
+| Provider | `provider` | `userId` (immutable) | Display name (`userDetails`) |
+|---|---|---|---|
+| Microsoft account (personal, work or school) | `aad` | Self-hosted: `<tid>:<oid>` from the ID token. On SWA: the SWA `userId`. | `preferred_username`, else `name` |
+| GitHub | `github` | Self-hosted: the numeric GitHub user id. On SWA: the SWA `userId`. | GitHub login |
+
+- The SWA host reads `identityProvider` and `userId` from the `x-ms-client-principal` header. Only the SWA host reads this header.
+- The self-hosted host reads the identity from its own login cookie. It ignores `x-ms-client-principal`.
+- The display name is for display only. Never authorize on it, or on an email address.
+
+### Allow-list
+
+Setting `Auth:AllowedUsers` (environment variable `Auth__AllowedUsers`): comma-separated entries `provider:userId`, for example `github:12345678` or `aad:<tid>:<oid>`.
+
+- The text before the first `:` is the provider. The rest is the user id, so a user id can contain `:`.
+- Spaces around entries and around both parts are ignored. Entries without a provider or a user id are ignored.
+- The provider and the user id match exactly, case-sensitive. Ids are opaque.
+- An empty list denies everyone (403).
+- To find your id: log in, open `/.auth/me`, and copy `identityProvider` and `userId`.
+
+### Status codes on `/api/*`
+
+| Status | When | Body |
+|---|---|---|
+| 401 | Not logged in | none. Never a redirect, and no `Location` header. |
+| 403 | Logged in, but not on the allow-list | none |
+
+### Login routes
+
+| Route | Behavior |
+|---|---|
+| `GET /.auth/login/{provider}` | Starts the login with `aad` (Microsoft) or `github`. After login, redirects to `post_login_redirect_uri`, else to `/`. A provider that is not enabled returns 404. |
+| `GET /.auth/logout` | Ends the session, then redirects to `post_logout_redirect_uri`, else to `/`. |
+| `GET /.auth/me` | Returns the current user (below). Always 200. |
+
+`post_login_redirect_uri` and `post_logout_redirect_uri` must be same-origin: a path that starts with `/` (not `//` or `/\`), or an absolute URL with the app's own scheme, host and port.
+The self-hosted host answers 400 to any other value, so a login link cannot redirect to another site.
+
+`/.auth/me` when logged in:
+
+```json
+{ "clientPrincipal": { "identityProvider": "github", "userId": "12345678", "userDetails": "octocat", "userRoles": ["anonymous", "authenticated"] } }
+```
+
+When logged out: `{ "clientPrincipal": null }`.
+
+### Anonymous routes
+
+The app shell, `manifest.webmanifest`, `sw.js`, icons, JavaScript and CSS are anonymous. A login in front of them stops PWA install.
+`/share-target` without an active service worker (GET or POST) redirects (302) to `/index.html?share=lost`.
+
 ## Endpoints
 
-All endpoints are under `/api` on the Static Web Apps origin. SWA route rules require the role `authenticated`.
-The Function then checks an allow-list (`Auth__AllowedUsers`, entries `provider:userDetails`) against the
-`x-ms-client-principal` header (base64 JSON with `identityProvider` and `userDetails`). Not on the list → 403.
+All endpoints are under `/api` on the app origin. The same origin serves the PWA. Every endpoint applies "Authentication and authorization" above.
 
 ### POST /api/captures
 
