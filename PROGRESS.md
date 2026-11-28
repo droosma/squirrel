@@ -14,7 +14,7 @@ Read DESIGN.md and docs/capture-contract.md first.
 | P4 | Local end-to-end check (Azurite for the queue; Cosmos emulator if it runs on this machine) | main | done | Through SWA CLI :4280 on Cosmos vNext emulator + Azurite: 401 anon, 401 no role, 201 + doc + plain-JSON message, 200 on retry (no 2nd message), filters, 201 with Azurite down, Edge share E2E 6/6. Paging not verifiable on the emulator |
 | P5 | Azure: resource group, SWA Free, Cosmos, Storage, GitHub repo + deploy, API allow-list (option B, replaces owner invite) | main | **parked** (2026-11-28: Azure target parked, D24; deploy failed on Cosmos region capacity; deploy workflow is manual-only) | phone share lands in Cosmos + queue; account not on the allow-list gets 403 |
 | R1 | Adversarial review of the self-hosted plan (DESIGN D24–D34) | Fable agent | done (no blockers; 6 major + 8 minor folded in as D25–D38, DESIGN "Review log 2") | findings folded into DESIGN.md |
-| S1 | `Squirrel.Api.Web` ASP.NET Core host, shared endpoint code, OAuth login (Microsoft + GitHub), allow-list, Data Protection keys, forwarded headers | agent | todo | tests green; local login works; 401/403 as in the contract |
+| S1 | `Squirrel.Api.Web` ASP.NET Core host, shared endpoint code, OAuth login (Microsoft + GitHub), allow-list, Data Protection keys, forwarded headers | agent | done (2026-11-28) | 175 Core + 26 Adapters + 23 Api + 62 Web tests pass, 0 warnings; local curl with fake login: 401 anon, 201, 200 duplicate, list, 403 other user, `/.auth/me`, PWA at `/` |
 | S1b | Early real-path test: web host behind the user's nginx + Cloudflare hostname, PWA install + login + share on the phone | main + user | todo | phone share accepted through the public hostname |
 | S2 | Postgres store + queue adapters (EF Core), migration bundle in CI, shared adapter tests (Postgres + Cosmos emulator) | agent | todo | shared suite passes on both adapters |
 | S3 | Proxmox one-liner: Alpine LXC, native install, hardening (D33), config prompts, update mode | agent | todo | Claude Code CLI verified on Alpine first; install + update run on a test LXC |
@@ -69,3 +69,16 @@ A shared Instagram reel with a note arrived in Cosmos (`client` pwa/1, `sourceTy
   `bootstrap.ps1` needs a mandatory `-AllowedUsers` parameter that sets `SQUIRREL_ALLOWED_USERS` with `gh variable set --env production`.
   Then: run bootstrap with `-AllowedUsers 'aad:<email>'`, delete the failed Cosmos account, push, watch deploy, run the P5 verify list
   (anonymous GET /, /manifest.webmanifest, /sw.js 200; anonymous POST /api/captures 401; /.auth/login/github 404; Cosmos free tier + 1000 RU/s; SWA Free; cost list).
+- S1 (2026-11-28): contract auth section is host-neutral (D35, D36). Identity = `CallerIdentity(provider, userId, displayName)` from the host.
+  Allow-list `provider:userId`, exact case-sensitive match (Core `AllowList`). Shared endpoint code = Core `CaptureEndpoints` (returns status + body, no host types).
+  Functions host reads only `x-ms-client-principal` (`identityProvider` + `userId`) in `SwaClientPrincipal`. Adapters moved to `src/Squirrel.Adapters`
+  (Cosmos, Storage Queue, thread-safe in-memory pair with keyset page tokens). Web host `src/Squirrel.Api.Web`: `Store:Provider` InMemory|Cosmos,
+  `Queue:Provider` InMemory|StorageQueue (required), cookie `squirrel.auth` (90 days sliding, HttpOnly, Secure, Lax), 401/403 instead of any redirect
+  (cookie events; the .NET 10 release notes name `IApiEndpointMetadata`, not a `DisableCookieRedirect()` method), Microsoft via OIDC `/common`
+  (userId `tid:oid`), GitHub via `AspNet.Security.OAuth.GitHub` 10.1.0 (numeric id), callbacks `/signin-oidc` and `/signin-github`,
+  dev-only fake login (`Auth:FakeLogin:Enabled`, start fails outside Development), `DataProtection:KeysPath`, `ReverseProxy:KnownProxies`
+  (none set = forwarded headers off, because ASP.NET Core trusts every sender when both known lists are empty), `/health`.
+  Run: `dotnet run --project src/Squirrel.Api.Web` (http://localhost:5080). OAuth registration steps and config keys: README.
+  Stryker baselines: Core 99.26% (break 95), Api 65.62% (break 50), Adapters 86.36% (break 80), Api.Web 74.10% (break 70, `coverage-analysis: all`).
+  Api.Web survivors in `Program.cs` startup lines are not activated by Stryker inside the test host. The tests cover that behavior.
+  Open: OIDC/GitHub callbacks are not tested against the real providers (S1b). Cosmos/Storage calls have no unit tests (emulator only).

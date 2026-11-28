@@ -1,0 +1,227 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Validators;
+using Squirrel.Core;
+
+namespace Squirrel.Api.Web;
+
+/// <summary>
+/// Login for the self-hosted target (D26, D36): the app does OAuth itself and keeps a cookie session.
+/// Routes match Static Web Apps (/.auth/login/{provider}, /.auth/logout, /.auth/me), so the PWA does not change.
+/// </summary>
+public static class SquirrelAuth
+{
+    public const string MicrosoftProvider = "aad";
+    public const string GitHubProvider = "github";
+    public static readonly TimeSpan CookieLifetime = TimeSpan.FromDays(90);
+
+    private const string ProviderClaim = "squirrel/provider";
+    private const string UserIdClaim = "squirrel/uid";
+    private const string NameClaim = "squirrel/name";
+    private const string MicrosoftAuthority = "https://login.microsoftonline.com/common/v2.0";
+    private static readonly string[] Providers = [MicrosoftProvider, GitHubProvider];
+
+    public static void AddSquirrelAuth(this WebApplicationBuilder builder)
+    {
+        var config = builder.Configuration;
+        if (FakeLoginEnabled(config) && !builder.Environment.IsDevelopment())
+        {
+            throw new InvalidOperationException("Auth:FakeLogin:Enabled is allowed only in the Development environment.");
+        }
+
+        var auth = builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+            .AddCookie(options =>
+            {
+                options.Cookie.Name = "squirrel.auth";
+                options.Cookie.HttpOnly = true;
+                options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+                options.Cookie.SameSite = SameSiteMode.Lax;
+                options.ExpireTimeSpan = CookieLifetime;
+                options.SlidingExpiration = true;
+
+                // There is no login page: a challenge is 401 and a forbid is 403 on every path, never a redirect (D11).
+                options.Events.OnRedirectToLogin = context => SetStatus(context.Response, StatusCodes.Status401Unauthorized);
+                options.Events.OnRedirectToAccessDenied = context => SetStatus(context.Response, StatusCodes.Status403Forbidden);
+            });
+
+        // A provider is enabled only when its client id and secret are set.
+        if (Credentials(config, "Microsoft") is (var microsoftId, var microsoftSecret))
+        {
+            auth.AddOpenIdConnect(MicrosoftProvider, "Microsoft", options =>
+            {
+                // /common: personal Microsoft accounts and work or school accounts. The allow-list decides who gets in.
+                options.Authority = MicrosoftAuthority;
+                options.ClientId = microsoftId;
+                options.ClientSecret = microsoftSecret;
+                options.ResponseType = OpenIdConnectResponseType.Code;
+                options.MapInboundClaims = false;
+                options.TokenValidationParameters.IssuerValidator = AadIssuerValidator.GetAadIssuerValidator(MicrosoftAuthority).Validate;
+                options.TokenValidationParameters.EnableAadSigningKeyIssuerValidation();
+                options.Events.OnTicketReceived = context => SignInAs(context, MicrosoftProvider, MicrosoftUserId(context.Principal),
+                    context.Principal?.FindFirst("preferred_username")?.Value ?? context.Principal?.FindFirst("name")?.Value);
+                options.Events.OnRemoteFailure = LoginFailed;
+            });
+        }
+
+        if (Credentials(config, "GitHub") is (var gitHubId, var gitHubSecret))
+        {
+            auth.AddGitHub(GitHubProvider, options =>
+            {
+                options.ClientId = gitHubId;
+                options.ClientSecret = gitHubSecret;
+                options.Events.OnTicketReceived = context => SignInAs(context, GitHubProvider,
+                    context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value,
+                    context.Principal?.FindFirst(ClaimTypes.Name)?.Value);
+                options.Events.OnRemoteFailure = LoginFailed;
+            });
+        }
+    }
+
+    public static void MapSquirrelAuth(this WebApplication app)
+    {
+        var fakeLogin = FakeLoginEnabled(app.Configuration);
+
+        app.MapGet("/.auth/login/{provider}", async (string provider, HttpContext context, IAuthenticationSchemeProvider schemes) =>
+        {
+            if (!Providers.Contains(provider) || (!fakeLogin && await schemes.GetSchemeAsync(provider) is null))
+            {
+                return Results.NotFound();
+            }
+
+            if (!TryLocalRedirect(context.Request, context.Request.Query["post_login_redirect_uri"], out var target))
+            {
+                return Results.BadRequest();
+            }
+
+            if (fakeLogin)
+            {
+                // Development only (checked at startup): sign in as any user, like the SWA CLI emulator.
+                var query = context.Request.Query;
+                var principal = Principal(provider, query["userId"].FirstOrDefault() ?? "dev-user", query["userDetails"].FirstOrDefault() ?? "dev@localhost");
+                await context.SignInAsync(principal, new AuthenticationProperties { IsPersistent = true });
+                return Results.Redirect(target);
+            }
+
+            return Results.Challenge(new AuthenticationProperties { RedirectUri = target }, [provider]);
+        });
+
+        app.MapGet("/.auth/logout", async (HttpContext context) =>
+        {
+            if (!TryLocalRedirect(context.Request, context.Request.Query["post_logout_redirect_uri"], out var target))
+            {
+                return Results.BadRequest();
+            }
+
+            await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            return Results.Redirect(target);
+        });
+
+        app.MapGet("/.auth/me", (HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var caller = Caller(context.User);
+            return Results.Json(new
+            {
+                clientPrincipal = caller is null ? null : new
+                {
+                    identityProvider = caller.Provider,
+                    userId = caller.UserId,
+                    userDetails = caller.DisplayName,
+                    userRoles = new[] { "anonymous", "authenticated" },
+                },
+            });
+        });
+    }
+
+    /// <summary>The identity from the login cookie, or null. Request headers such as x-ms-client-principal are never read (D25).</summary>
+    public static CallerIdentity? Caller(ClaimsPrincipal user) =>
+        user.FindFirst(ProviderClaim)?.Value is { Length: > 0 } provider && user.FindFirst(UserIdClaim)?.Value is { Length: > 0 } userId
+            ? new CallerIdentity(provider, userId, user.FindFirst(NameClaim)?.Value)
+            : null;
+
+    /// <summary>
+    /// Accepts a same-origin target only: a path that starts with one "/", or an absolute URL with the request's scheme, host and port.
+    /// No value means "/".
+    /// </summary>
+    public static bool TryLocalRedirect(HttpRequest request, string? value, out string target)
+    {
+        target = "/";
+        if (string.IsNullOrEmpty(value))
+        {
+            return true;
+        }
+
+        // Browsers ignore tabs and newlines in URLs and read "\" as "/", so "/\t/evil" or "/\evil" could become "//evil".
+        if (value.Any(c => char.IsControl(c) || c == '\\'))
+        {
+            return false;
+        }
+
+        if (value[0] == '/')
+        {
+            target = value;
+            return value.Length == 1 || value[1] != '/';
+        }
+
+        if (Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            && Uri.TryCreate($"{request.Scheme}://{request.Host}", UriKind.Absolute, out var origin)
+            && Uri.Compare(uri, origin, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) == 0)
+        {
+            target = uri.PathAndQuery + uri.Fragment;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>The Microsoft user id: tenant id and object id (tid:oid) from the ID token. Both are immutable. The oid alone differs per tenant.</summary>
+    public static string? MicrosoftUserId(ClaimsPrincipal? principal) =>
+        principal?.FindFirst("tid")?.Value is { Length: > 0 } tid && principal.FindFirst("oid")?.Value is { Length: > 0 } oid ? $"{tid}:{oid}" : null;
+
+    private static bool FakeLoginEnabled(IConfiguration config) => config.GetValue<bool>("Auth:FakeLogin:Enabled");
+
+    private static (string Id, string Secret)? Credentials(IConfiguration config, string provider) =>
+        config[$"Auth:{provider}:ClientId"] is { Length: > 0 } id && config[$"Auth:{provider}:ClientSecret"] is { Length: > 0 } secret
+            ? (id, secret)
+            : null;
+
+    /// <summary>The cookie principal: provider, immutable user id, display name.</summary>
+    public static ClaimsPrincipal Principal(string provider, string userId, string? name) =>
+        new(new ClaimsIdentity(
+            name is null
+                ? [new Claim(ProviderClaim, provider), new Claim(UserIdClaim, userId)]
+                : [new Claim(ProviderClaim, provider), new Claim(UserIdClaim, userId), new Claim(NameClaim, name)],
+            CookieAuthenticationDefaults.AuthenticationScheme));
+
+    /// <summary>Replaces the provider's claims with the immutable id and a display name, and makes the cookie persistent.</summary>
+    private static Task SignInAs(TicketReceivedContext context, string provider, string? userId, string? name)
+    {
+        if (string.IsNullOrEmpty(userId))
+        {
+            context.Fail($"The {provider} login returned no user id.");
+            return Task.CompletedTask;
+        }
+
+        context.Principal = Principal(provider, userId, name);
+        context.Properties!.IsPersistent = true;
+        return Task.CompletedTask;
+    }
+
+    private static Task LoginFailed(RemoteFailureContext context)
+    {
+        context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SquirrelAuth))
+            .LogWarning(context.Failure, "Login with {Scheme} failed.", context.Scheme.Name);
+        context.Response.Redirect("/");
+        context.HandleResponse();
+        return Task.CompletedTask;
+    }
+
+    private static Task SetStatus(HttpResponse response, int status)
+    {
+        response.StatusCode = status;
+        return Task.CompletedTask;
+    }
+}

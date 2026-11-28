@@ -28,6 +28,10 @@ jobs:
             tests: tests/Squirrel.Core.Tests
           - name: api
             tests: tests/Squirrel.Api.Tests
+          - name: adapters
+            tests: tests/Squirrel.Adapters.Tests
+          - name: api-web
+            tests: tests/Squirrel.Api.Web.Tests
     steps:
       - uses: actions/checkout@v7
         with:

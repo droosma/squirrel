@@ -5,6 +5,44 @@ See [DESIGN.md](DESIGN.md) and [docs/capture-contract.md](docs/capture-contract.
 
 ## Run locally
 
+Two hosts serve the same API and PWA (DESIGN.md D24, D25):
+
+- `src/Squirrel.Api.Web`: ASP.NET Core, for the self-hosted target. It needs only the .NET SDK.
+- `src/Squirrel.Api`: Azure Functions behind the SWA CLI, for the Azure target (parked).
+
+Tests: `dotnet test Squirrel.slnx` and `cd web && npm test`.
+
+### Web host (self-hosted target)
+
+```powershell
+dotnet run --project src/Squirrel.Api.Web   # http://localhost:5080, environment Development
+```
+
+Development settings (`src/Squirrel.Api.Web/appsettings.Development.json`):
+
+- The PWA comes from the repo folder `web/` (`Web:Root`). Open http://localhost:5080.
+- Store and queue are in memory (`Store:Provider` and `Queue:Provider` = `InMemory`). Data is lost when the host stops.
+- Fake login is on (`Auth:FakeLogin:Enabled`), like the SWA CLI emulator. `/.auth/login/aad` logs you in as `aad:dev-user` without OAuth.
+  Add `?userId=<id>&userDetails=<name>` to log in as another user, for example to see a 403.
+  The host does not start when fake login is on outside the Development environment.
+- The allow-list is `aad:dev-user`.
+
+Check with curl:
+
+```bash
+curl -i -X POST http://localhost:5080/api/captures -d '{}'               # 401, no Location header
+curl -c jar.txt http://localhost:5080/.auth/login/aad                    # fake login, sets the cookie
+curl -b jar.txt http://localhost:5080/.auth/me                           # {"clientPrincipal":{...}}
+curl -b jar.txt -X POST http://localhost:5080/api/captures -H 'content-type: application/json' \
+  -d '{"schemaVersion":1,"id":"3f2b8c1e-7d4a-4e5b-9c6d-0a1b2c3d4e5f","text":"https://example.com","capturedAt":"2026-11-28T10:00:00Z","client":"curl/1"}'   # 201
+curl -b jar.txt http://localhost:5080/api/captures                       # the list
+curl http://localhost:5080/health                                        # store and queue status
+```
+
+To use the Azure emulators instead of memory, set `Store:Provider` = `Cosmos` and `Queue:Provider` = `StorageQueue`, plus the `Cosmos:*` and `Storage:*` keys below.
+
+### Functions host + SWA CLI (Azure target)
+
 Needs Docker, the .NET SDK, Node.js, Azure Functions Core Tools and the Azure CLI (`az`, only to create the local queue).
 
 ```powershell
@@ -13,15 +51,69 @@ Needs Docker, the .NET SDK, Node.js, Azure Functions Core Tools and the Azure CL
 ./scripts/stop-local.ps1    # stop all of it; add -Remove to also delete the containers and their data
 ```
 
-Open http://localhost:4280. The API allows only the users in `Auth__AllowedUsers` (local: `aad:dev@localhost`): open `/.auth/login/aad` and enter the user name `dev@localhost` in the SWA CLI login form. No role is needed.
+Open http://localhost:4280. The API allows only the users in `Auth__AllowedUsers` (local: `aad:dev-user`): open `/.auth/login/aad` and enter the user ID `dev-user` in the SWA CLI login form. No role is needed.
 Logs are in `scripts/logs/`. Cosmos Data Explorer: http://localhost:1234.
 
-Tests: `dotnet test Squirrel.slnx` and `cd web && npm test`.
+## Web host configuration
+
+Set secrets with environment variables (`__` between levels, for example `Auth__GitHub__ClientSecret`) or, in Development,
+with user secrets: `dotnet user-secrets set "Auth:GitHub:ClientSecret" "<value>" --project src/Squirrel.Api.Web`. Never put a secret in a file in the repo.
+
+| Key | Meaning |
+|---|---|
+| `Auth:AllowedUsers` | Comma-separated `provider:userId` entries (contract, "Allow-list"). Empty denies everyone. |
+| `Auth:Microsoft:ClientId`, `Auth:Microsoft:ClientSecret` | Enables Microsoft login (`/.auth/login/aad`). Without both, the route returns 404. |
+| `Auth:GitHub:ClientId`, `Auth:GitHub:ClientSecret` | Enables GitHub login (`/.auth/login/github`). Without both, the route returns 404. |
+| `Auth:FakeLogin:Enabled` | Development only. The host refuses to start with `true` in any other environment. |
+| `Store:Provider` | `InMemory` or `Cosmos` (then `Cosmos:ConnectionString`, `Cosmos:ConnectionMode`, `Cosmos:DatabaseName`, `Cosmos:ContainerName`). Required. |
+| `Queue:Provider` | `InMemory` or `StorageQueue` (then `Storage:ConnectionString`, `Storage:QueueName`). Required. |
+| `DataProtection:KeysPath` | Folder for the cookie encryption keys. Set it, or every restart can end all logins. The folder holds secrets. |
+| `ReverseProxy:KnownProxies` | Array of proxy IP addresses (the nginx address), for example `ReverseProxy__KnownProxies__0=192.168.1.10`. Only these addresses may set `X-Forwarded-For/Proto/Host`. Empty: the host ignores forwarded headers. |
+| `Web:Root` | The PWA folder, relative to the content root. Default `wwwroot` (a publish copies `web/` there). |
+
+The login cookie (`squirrel.auth`) is HttpOnly, Secure, SameSite=Lax, persistent, with a sliding expiry of 90 days.
+Behind nginx, send the forwarded headers, so that the host builds `https://<host>/signin-...` callback URLs:
+
+```nginx
+proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Forwarded-Host  $host;
+```
+
+### Find your user id
+
+1. Log in at `https://<host>/.auth/login/aad` or `/.auth/login/github`.
+2. Open `https://<host>/.auth/me` and copy `identityProvider` and `userId`.
+3. Set `Auth__AllowedUsers` to `<identityProvider>:<userId>` and restart the host.
+
+Microsoft ids look like `aad:<tenant id>:<object id>` (`tid` and `oid` from the ID token). GitHub ids look like `github:12345678` (the numeric user id).
+
+### Register the Microsoft (Entra) app
+
+1. Open https://entra.microsoft.com → **App registrations** → **New registration**.
+2. Name: `Squirrel`. Supported account types: **Accounts in any organizational directory and personal Microsoft accounts**.
+   The host signs in through the `/common` endpoint, so work, school and personal accounts can log in. The allow-list decides who gets access.
+3. Redirect URI: platform **Web**, `https://<host>/signin-oidc`.
+   To test real login on your PC, also add `http://localhost:5080/signin-oidc` and turn off fake login.
+4. **Certificates & secrets** → **New client secret**. Copy the value at once. Record its expiry date (at most 24 months, D37).
+5. Copy the **Application (client) ID** from **Overview**.
+6. Configure: `Auth__Microsoft__ClientId` = the client id, `Auth__Microsoft__ClientSecret` = the secret value.
+
+No API permissions or optional claims are necessary: the ID token has `tid` and `oid` with the default `openid profile` scopes.
+
+### Register the GitHub OAuth app
+
+1. Open https://github.com/settings/developers → **OAuth Apps** → **New OAuth App**.
+2. Homepage URL: `https://<host>/`. Authorization callback URL: `https://<host>/signin-github`.
+3. **Generate a new client secret** and copy it.
+4. Configure: `Auth__GitHub__ClientId` and `Auth__GitHub__ClientSecret`.
+
+A GitHub OAuth app has one callback host. To test real GitHub login on your PC, register a second app with `http://localhost:5080/signin-github`.
 
 ## Deploy to Azure
 
 Infrastructure is in `infra/main.bicep` (resource group `rg-squirrel-prod`). The `deploy` workflow runs after `ci` passes on `main`, or by hand.
 
-1. One time: `./infra/bootstrap.ps1 -AllowedUsers 'aad:<your sign-in email>'` creates the resource group, the GitHub OIDC identity and the `production` environment variables.
-   `SQUIRREL_ALLOWED_USERS` becomes the app setting `Auth__AllowedUsers` (comma-separated `provider:userDetails`). An empty list denies everyone.
-2. After a deploy: log in once at `/.auth/login/aad` with an allowed account.
+1. One time: `./infra/bootstrap.ps1 -AllowedUsers 'aad:<your SWA userId>'` creates the resource group, the GitHub OIDC identity and the `production` environment variables.
+   `SQUIRREL_ALLOWED_USERS` becomes the app setting `Auth__AllowedUsers` (comma-separated `provider:userId`, see the contract). An empty list denies everyone.
+2. After a deploy: log in once at `/.auth/login/aad`, read your `userId` at `/.auth/me`, and put it in the allow-list.

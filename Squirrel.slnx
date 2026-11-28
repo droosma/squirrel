@@ -1,12 +1,14 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Squirrel.Adapters/Squirrel.Adapters.csproj" />
+    <Project Path="src/Squirrel.Api.Web/Squirrel.Api.Web.csproj" />
     <Project Path="src/Squirrel.Api/Squirrel.Api.csproj" />
     <Project Path="src/Squirrel.Core/Squirrel.Core.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Squirrel.Adapters.Tests/Squirrel.Adapters.Tests.csproj" />
     <Project Path="tests/Squirrel.Api.Tests/Squirrel.Api.Tests.csproj" />
+    <Project Path="tests/Squirrel.Api.Web.Tests/Squirrel.Api.Web.Tests.csproj" />
     <Project Path="tests/Squirrel.Core.Tests/Squirrel.Core.Tests.csproj" />
   </Folder>
 </Solution>
