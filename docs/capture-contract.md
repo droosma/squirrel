@@ -118,7 +118,19 @@ Response 200:
 { "items": [ CaptureItem, ... ], "continuationToken": "..." | null }
 ```
 
-Items are sorted by `capturedAt`, newest first. `pageSize` above 100 is capped at 100. A `pageSize` that is not a number or is below 1 returns 400 `invalid-page-size`.
+Items are sorted by `capturedAt`, newest first. `pageSize` above 100 is capped at 100.
+`continuationToken` is opaque. Send back only a value from an earlier response with the same `status` and `sourceType`.
+A page can hold fewer than `pageSize` items, also when `continuationToken` is not null. A null `continuationToken` means there are no more items.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | Always, unless a row below applies | the list above |
+| 400 | `pageSize` is not a number or is below 1 | `{ "error": "invalid-page-size", "message": "<text>" }` |
+| 400 | The store cannot read `continuationToken` | `{ "error": "invalid-continuation-token", "message": "<text>" }` |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list | none |
+
+Error codes for 400: `invalid-page-size`, `invalid-continuation-token`.
 
 ## CaptureItem (stored in Cosmos DB, returned by GET)
 
