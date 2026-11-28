@@ -1,7 +1,8 @@
-# Starts Azurite and the Cosmos DB emulator (vNext) in Docker and creates the queue, database and container.
+# Starts Azurite, the Cosmos DB emulator (vNext) and PostgreSQL in Docker. Creates the queues, the Cosmos database and container,
+# and applies the EF Core migrations to the Postgres database "squirrel" (127.0.0.1:5433, user and password "squirrel").
 # Creates src/Squirrel.Api/local.settings.json for the emulators if it does not exist. Local use only.
 # The API allows only the local user id "dev-user" (Auth__AllowedUsers = aad:dev-user); enter that user ID in the SWA CLI login form.
-# Needs: Docker, Azure CLI (az, only for the local queue).
+# Needs: Docker, the .NET SDK, Azure CLI (az, only for the local queues).
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 
@@ -27,14 +28,27 @@ Start-Container 'squirrel-azurite' @('-p', '10000:10000', '-p', '10001:10001', '
 Start-Container 'squirrel-cosmos' @('-p', '8081:8081', '-p', '8080:8080', '-p', '1234:1234',
     'mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-preview', '--protocol', 'https')
 
+# Local-only password: the port listens on 127.0.0.1 only.
+Start-Container 'squirrel-postgres' @('-p', '127.0.0.1:5433:5432', '-e', 'POSTGRES_USER=squirrel', '-e', 'POSTGRES_PASSWORD=squirrel',
+    '-e', 'POSTGRES_DB=squirrel', 'postgres:17-alpine')
+
 Wait-Until 'Azurite' { (Invoke-WebRequest 'http://127.0.0.1:10001/' -SkipHttpErrorCheck -TimeoutSec 2).StatusCode -gt 0 }
 Wait-Until 'Cosmos emulator' { (Invoke-RestMethod 'http://127.0.0.1:8080/ready' -SkipHttpErrorCheck -TimeoutSec 2).ready }
 
-az storage queue create --name captures --connection-string 'UseDevelopmentStorage=true' --only-show-errors -o none
-if ($LASTEXITCODE) { throw 'Could not create the queue "captures".' }
+Wait-Until 'Postgres' { docker exec squirrel-postgres pg_isready -U squirrel -d squirrel -q; $LASTEXITCODE -eq 0 }
+
+foreach ($queue in 'captures', 'captures-poison') {
+    az storage queue create --name $queue --connection-string 'UseDevelopmentStorage=true' --only-show-errors -o none
+    if ($LASTEXITCODE) { throw "Could not create the queue ""$queue""." }
+}
 docker exec squirrel-cosmos cosmoshell.sh -c 'mkdb squirrel; mkcon items /id --database=squirrel' | Out-Null
 if ($LASTEXITCODE) { throw 'Could not create the Cosmos database "squirrel" and container "items".' }
-Write-Host 'Queue "captures" and Cosmos container "squirrel/items" exist.'
+Write-Host 'Queues "captures" and "captures-poison" and Cosmos container "squirrel/items" exist.'
+
+dotnet tool restore --tool-manifest (Join-Path $root 'dotnet-tools.json') | Out-Null
+dotnet ef database update --project (Join-Path $root 'src/Squirrel.Adapters') --connection 'Host=127.0.0.1;Port=5433;Database=squirrel;Username=squirrel;Password=squirrel'
+if ($LASTEXITCODE) { throw 'Could not apply the migrations to the Postgres database "squirrel".' }
+Write-Host 'Postgres database "squirrel" is up to date.'
 
 $settings = Join-Path $root 'src/Squirrel.Api/local.settings.json'
 if (-not (Test-Path $settings)) {

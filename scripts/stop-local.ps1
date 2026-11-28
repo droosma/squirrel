@@ -1,4 +1,4 @@
-# Stops the processes that run-local.ps1 started and the emulator containers that setup-local.ps1 started.
+# Stops the processes that run-local.ps1 started and the containers that setup-local.ps1 started.
 # -Remove also deletes the containers (and so all local data). The images stay.
 param([switch]$Remove)
 $pids = Join-Path $PSScriptRoot 'logs/pids.txt'
@@ -8,7 +8,7 @@ if (Test-Path $pids) {
     Remove-Item $pids
     Write-Host 'Stopped the Functions host and the SWA CLI.'
 }
-foreach ($name in 'squirrel-azurite', 'squirrel-cosmos') {
+foreach ($name in 'squirrel-azurite', 'squirrel-cosmos', 'squirrel-postgres') {
     if (docker ps -a -q --filter "name=^$name$") {
         if ($Remove) { docker rm -f $name | Out-Null } else { docker stop $name | Out-Null }
         Write-Host "$(if ($Remove) { 'Removed' } else { 'Stopped' }) $name."

@@ -19,7 +19,18 @@ jobs:
   mutation:
     name: mutation (Stryker.NET)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
+    # The adapters suite uses this server through SQUIRREL_TEST_POSTGRES, so Stryker's many test runs start no container.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: squirrel
+          POSTGRES_PASSWORD: squirrel
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U squirrel" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      SQUIRREL_TEST_POSTGRES: Host=127.0.0.1;Username=squirrel;Password=squirrel
     strategy:
       fail-fast: false
       matrix:

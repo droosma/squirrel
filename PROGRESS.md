@@ -15,8 +15,8 @@ Read DESIGN.md and docs/capture-contract.md first.
 | P5 | Azure: resource group, SWA Free, Cosmos, Storage, GitHub repo + deploy, API allow-list (option B, replaces owner invite) | main | **parked** (2026-11-28: Azure target parked, D24; deploy failed on Cosmos region capacity; deploy workflow is manual-only) | phone share lands in Cosmos + queue; account not on the allow-list gets 403 |
 | R1 | Adversarial review of the self-hosted plan (DESIGN D24–D34) | Fable agent | done (no blockers; 6 major + 8 minor folded in as D25–D38, DESIGN "Review log 2") | findings folded into DESIGN.md |
 | S1 | `Squirrel.Api.Web` ASP.NET Core host, shared endpoint code, OAuth login (Microsoft + GitHub), allow-list, Data Protection keys, forwarded headers | agent | done (2026-11-28) | 175 Core + 26 Adapters + 23 Api + 62 Web tests pass, 0 warnings; local curl with fake login: 401 anon, 201, 200 duplicate, list, 403 other user, `/.auth/me`, PWA at `/` |
-| S1b | Early real-path test: web host behind the user's nginx + Cloudflare hostname, PWA install + login + share on the phone | main + user | todo | phone share accepted through the public hostname |
-| S2 | Postgres store + queue adapters (EF Core), migration bundle in CI, shared adapter tests (Postgres + Cosmos emulator) | agent | todo | shared suite passes on both adapters |
+| S1b | Early real-path test: web host behind the user's nginx + Cloudflare hostname, PWA install + login + share on the phone | main + user | deferred to S4 (2026-11-28: user chose local emulation first) | phone share accepted through the public hostname |
+| S2 | Postgres store + queue adapters (EF Core), migration bundle in CI, shared adapter tests (Postgres + Cosmos emulator) | agent | done (2026-11-28) | shared suite passes on InMemory, Postgres, Cosmos emulator (2 paging cases skipped) and Azurite; 176 Core + 23 Api + 65 Web + 65 Adapters (2 skipped) tests, 0 warnings; bundle runs on alpine:3.23; local curl on Postgres: 201, 200, paging, filters, 400 bad token, login and data survive a restart |
 | S3 | Proxmox one-liner: Alpine LXC, native install, hardening (D33), config prompts, update mode | agent | todo | Claude Code CLI verified on Alpine first; install + update run on a test LXC |
 | S4 | Deploy to the user's Proxmox, nginx + Cloudflare routes, phone test | main + user | todo | phone share lands in Postgres via the public hostname |
 
@@ -82,3 +82,17 @@ A shared Instagram reel with a note arrived in Cosmos (`client` pwa/1, `sourceTy
   Stryker baselines: Core 99.26% (break 95), Api 65.62% (break 50), Adapters 86.36% (break 80), Api.Web 74.10% (break 70, `coverage-analysis: all`).
   Api.Web survivors in `Program.cs` startup lines are not activated by Stryker inside the test host. The tests cover that behavior.
   Open: OIDC/GitHub callbacks are not tested against the real providers (S1b). Cosmos/Storage calls have no unit tests (emulator only).
+- S2 (2026-11-28): queue port has leases (D29): `ClaimAsync(lease)` returns `QueueJob(Id, Message, Attempts, LeaseToken)` or null;
+  `CompleteAsync`, `AbandonAsync(delay)`, `PoisonAsync` return false when the lease is lost. The worker (later) poisons when `Attempts` > its maximum.
+  Storage Queue: visibility timeout = lease, dequeue count = attempts, pop receipt = token, poison queue `<QueueName>-poison` (`captures-poison`; create it in Azure too).
+  Postgres (`src/Squirrel.Adapters/Postgres`): tables `captures` (timestamptz + `steps` jsonb, indexes on (captured_at, id) and with status / source_type first),
+  `queue_jobs` (claim = one UPDATE with `FOR UPDATE SKIP LOCKED`; poison = `poisoned_at` set), `data_protection_keys`. Keyset page token = base64url "capturedAt|id" (InMemory too).
+  Invalid page token: 400 `invalid-continuation-token` (contract updated; Cosmos maps the SDK's 400 substatus 20007).
+  Shared suite: `CaptureStoreContract`, `ProcessingQueueContract` in `tests/Squirrel.Adapters.Tests`; Testcontainers (one container per service per run).
+  `SQUIRREL_TEST_POSTGRES` = server connection string uses a running Postgres instead (mutation workflow). Trait `Backend=AzureEmulators` marks Cosmos/Azurite.
+  Migration bundle: framework-dependent `linux-musl-x64` (D32 runtime is on the LXC; about 52 MB). Build with `--target-runtime`, not `--runtime`
+  (`--runtime` only changes the build and gives a Windows exe). No Central Package Management here, so dotnet/efcore#37006 does not apply.
+  On Alpine the bundle prints "Cannot load library libgssapi_krb5.so.2" and still works; S3: `apk add krb5-libs` or `Gss Encryption Mode=Disable`.
+  Local: `setup-local.ps1` starts `squirrel-postgres` (127.0.0.1:5433, user/password/db `squirrel`) and applies migrations; `dotnet run --project src/Squirrel.Api.Web --launch-profile postgres`.
+  Stryker: Adapters 75.00% (break 72; Cosmos/Storage code is emulator-only, so no coverage in Stryker; `SquirrelDbContext.cs` excluded because EF caches the model per process,
+  so Stryker cannot activate mutants in `OnModelCreating`; the migration test covers the model), Core 98.56% (break 95). Api.Web not re-measured (the run was stopped for low memory).

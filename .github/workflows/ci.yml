@@ -28,8 +28,59 @@ jobs:
           global-json-file: global.json
       - name: Build
         run: dotnet build Squirrel.slnx -c Release
+      # Includes the shared adapter suite for InMemory and Postgres. Testcontainers starts Postgres in Docker.
       - name: Test
-        run: dotnet test Squirrel.slnx -c Release --no-build --logger "console;verbosity=normal"
+        run: dotnet test Squirrel.slnx -c Release --no-build --filter "Backend!=AzureEmulators" --logger "console;verbosity=normal"
+
+  azure-emulators:
+    # The shared adapter suite against the Cosmos DB vNext emulator and Azurite (Testcontainers).
+    name: adapter suite (Azure emulators)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Test
+        run: dotnet test tests/Squirrel.Adapters.Tests -c Release --filter "Backend=AzureEmulators" --logger "console;verbosity=normal"
+
+  migration-bundle:
+    # D30: the EF Core migration bundle for the Alpine LXC. Framework-dependent: the LXC has the apk .NET runtime (D32).
+    name: migration bundle (linux-musl-x64)
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: squirrel
+          POSTGRES_PASSWORD: squirrel
+          POSTGRES_DB: squirrel
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U squirrel" --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Restore tools
+        run: dotnet tool restore
+      - name: Build the bundle
+        run: dotnet ef migrations bundle --project src/Squirrel.Adapters --configuration Release --target-runtime linux-musl-x64 --output bundle/efbundle
+      # Proof that the bundle runs where it will run: Alpine with the apk .NET runtime. A second run must find nothing to apply.
+      - name: Run the bundle on Alpine against Postgres
+        run: |
+          docker run --rm --network host -v "$PWD/bundle:/bundle:ro" alpine:3.23 sh -ec '
+            apk add --no-cache -q dotnet10-runtime
+            cs="Host=127.0.0.1;Database=squirrel;Username=squirrel;Password=squirrel"
+            /bundle/efbundle --connection "$cs"
+            /bundle/efbundle --connection "$cs" | tee /tmp/second.log
+            grep -q "No migrations were applied" /tmp/second.log'
+      - name: Upload the bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: efbundle-linux-musl-x64
+          path: bundle/efbundle
 
   web-test:
     name: test (web)

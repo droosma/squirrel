@@ -10,7 +10,9 @@ Two hosts serve the same API and PWA (DESIGN.md D24, D25):
 - `src/Squirrel.Api.Web`: ASP.NET Core, for the self-hosted target. It needs only the .NET SDK.
 - `src/Squirrel.Api`: Azure Functions behind the SWA CLI, for the Azure target (parked).
 
-Tests: `dotnet test Squirrel.slnx` and `cd web && npm test`.
+Tests: `dotnet test Squirrel.slnx` and `cd web && npm test`. The adapter tests need Docker: Testcontainers starts Postgres, the Cosmos DB emulator and Azurite.
+Every store and queue adapter runs the shared suite (`CaptureStoreContract`, `ProcessingQueueContract` in `tests/Squirrel.Adapters.Tests`).
+Without the Azure emulators: `dotnet test Squirrel.slnx --filter "Backend!=AzureEmulators"`.
 
 ### Web host (self-hosted target)
 
@@ -39,6 +41,22 @@ curl -b jar.txt http://localhost:5080/api/captures                       # the l
 curl http://localhost:5080/health                                        # store and queue status
 ```
 
+### Web host on PostgreSQL
+
+```powershell
+./scripts/setup-local.ps1                                            # also starts Postgres (127.0.0.1:5433) and applies the migrations
+dotnet run --project src/Squirrel.Api.Web --launch-profile postgres  # Store, queue and cookie keys in Postgres
+```
+
+The `postgres` launch profile sets `Store__Provider` and `Queue__Provider` to `Postgres` and `Postgres__ConnectionString` to the local container
+(database, user and password `squirrel`, local only). The data and the login survive a restart of the host.
+Look at the tables with `docker exec -it squirrel-postgres psql -U squirrel`.
+
+The host does not change the schema. Apply migrations with `dotnet ef database update --project src/Squirrel.Adapters --connection "<connection string>"`,
+or with the migration bundle that CI builds (artifact `efbundle-linux-musl-x64`): `./efbundle --connection "<connection string>"`.
+The bundle is framework-dependent: it needs the .NET 10 runtime (Alpine: `apk add dotnet10-runtime`).
+To add a migration: `dotnet ef migrations add <Name> --project src/Squirrel.Adapters --output-dir Postgres/Migrations`. Follow the expand/contract rule in `CLAUDE.md`.
+
 To use the Azure emulators instead of memory, set `Store:Provider` = `Cosmos` and `Queue:Provider` = `StorageQueue`, plus the `Cosmos:*` and `Storage:*` keys below.
 
 ### Functions host + SWA CLI (Azure target)
@@ -46,7 +64,7 @@ To use the Azure emulators instead of memory, set `Store:Provider` = `Cosmos` an
 Needs Docker, the .NET SDK, Node.js, Azure Functions Core Tools and the Azure CLI (`az`, only to create the local queue).
 
 ```powershell
-./scripts/setup-local.ps1   # Azurite + Cosmos DB emulator in Docker, queue, database, local.settings.json
+./scripts/setup-local.ps1   # Azurite + Cosmos DB emulator + Postgres in Docker, queues, database, migrations, local.settings.json
 ./scripts/run-local.ps1     # Functions host (7071) + SWA CLI (4280) in the background
 ./scripts/stop-local.ps1    # stop all of it; add -Remove to also delete the containers and their data
 ```
@@ -65,9 +83,10 @@ with user secrets: `dotnet user-secrets set "Auth:GitHub:ClientSecret" "<value>"
 | `Auth:Microsoft:ClientId`, `Auth:Microsoft:ClientSecret` | Enables Microsoft login (`/.auth/login/aad`). Without both, the route returns 404. |
 | `Auth:GitHub:ClientId`, `Auth:GitHub:ClientSecret` | Enables GitHub login (`/.auth/login/github`). Without both, the route returns 404. |
 | `Auth:FakeLogin:Enabled` | Development only. The host refuses to start with `true` in any other environment. |
-| `Store:Provider` | `InMemory` or `Cosmos` (then `Cosmos:ConnectionString`, `Cosmos:ConnectionMode`, `Cosmos:DatabaseName`, `Cosmos:ContainerName`). Required. |
-| `Queue:Provider` | `InMemory` or `StorageQueue` (then `Storage:ConnectionString`, `Storage:QueueName`). Required. |
-| `DataProtection:KeysPath` | Folder for the cookie encryption keys. Set it, or every restart can end all logins. The folder holds secrets. |
+| `Store:Provider` | `InMemory`, `Cosmos` (then `Cosmos:ConnectionString`, `Cosmos:ConnectionMode`, `Cosmos:DatabaseName`, `Cosmos:ContainerName`) or `Postgres` (then `Postgres:ConnectionString`). Required. |
+| `Queue:Provider` | `InMemory`, `StorageQueue` (then `Storage:ConnectionString`, `Storage:QueueName`; poisoned messages go to `<QueueName>-poison`) or `Postgres` (then `Postgres:ConnectionString`). Required. |
+| `Postgres:ConnectionString` | Npgsql connection string, for example `Host=localhost;Database=squirrel;Username=squirrel;Password=<secret>`. A secret. |
+| `DataProtection:KeysPath` | Folder for the cookie encryption keys, when `Store:Provider` is not `Postgres` (with `Postgres` the keys are in the table `data_protection_keys`). Set one of the two, or every restart can end all logins. The keys are secrets. |
 | `ReverseProxy:KnownProxies` | Array of proxy IP addresses (the nginx address), for example `ReverseProxy__KnownProxies__0=192.168.1.10`. Only these addresses may set `X-Forwarded-For/Proto/Host`. Empty: the host ignores forwarded headers. |
 | `Web:Root` | The PWA folder, relative to the content root. Default `wwwroot` (a publish copies `web/` there). |
 
