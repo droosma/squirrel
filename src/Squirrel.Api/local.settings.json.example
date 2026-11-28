@@ -9,6 +9,6 @@
     "Cosmos__ContainerName": "items",
     "Storage__ConnectionString": "UseDevelopmentStorage=true",
     "Storage__QueueName": "captures",
-    "Auth__AllowedUsers": "aad:dev@localhost"
+    "Auth__AllowedUsers": "aad:dev-user"
   }
 }

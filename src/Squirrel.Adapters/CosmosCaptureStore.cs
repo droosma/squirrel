@@ -2,7 +2,7 @@ using System.Net;
 using Microsoft.Azure.Cosmos;
 using Squirrel.Core;
 
-namespace Squirrel.Api;
+namespace Squirrel.Adapters;
 
 /// <summary>CaptureStore adapter: Cosmos DB for NoSQL, one document per item, partition key /id.</summary>
 public sealed class CosmosCaptureStore(Container container) : ICaptureStore

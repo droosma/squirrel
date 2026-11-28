@@ -2,7 +2,7 @@ using System.Text.Json;
 using Azure.Storage.Queues;
 using Squirrel.Core;
 
-namespace Squirrel.Api;
+namespace Squirrel.Adapters;
 
 /// <summary>ProcessingQueue adapter: Azure Storage Queue, plain JSON (no base64), message TTL -1 (never expires).</summary>
 public sealed class StorageProcessingQueue(QueueClient client) : IProcessingQueue

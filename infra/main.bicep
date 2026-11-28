@@ -7,7 +7,7 @@ param location string = resourceGroup().location
 @description('Cosmos DB region. West Europe and North Europe refuse new accounts for this subscription (capacity), so use the nearest region that allows them.')
 param cosmosLocation string = 'germanywestcentral'
 
-@description('Users the API allows: comma-separated provider:userDetails entries (Auth:AllowedUsers). Empty denies everyone.')
+@description('Users the API allows: comma-separated provider:userId entries with the SWA userId (Auth:AllowedUsers, docs/capture-contract.md). Empty denies everyone.')
 param allowedUsers string
 
 @description('Shared database throughput. The Cosmos DB free tier covers 1000 RU/s.')

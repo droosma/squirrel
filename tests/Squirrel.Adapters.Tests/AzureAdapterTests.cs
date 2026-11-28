@@ -1,7 +1,7 @@
 using Azure;
 using Azure.Storage.Queues;
 using Azure.Storage.Queues.Models;
-using Squirrel.Api;
+using Squirrel.Adapters;
 using Squirrel.Core;
 
 namespace Squirrel.Tests;

@@ -1,6 +1,6 @@
 # Starts Azurite and the Cosmos DB emulator (vNext) in Docker and creates the queue, database and container.
 # Creates src/Squirrel.Api/local.settings.json for the emulators if it does not exist. Local use only.
-# The API allows only the local user "dev@localhost" (Auth__AllowedUsers); log in with that user name.
+# The API allows only the local user id "dev-user" (Auth__AllowedUsers = aad:dev-user); enter that user ID in the SWA CLI login form.
 # Needs: Docker, Azure CLI (az, only for the local queue).
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -46,11 +46,11 @@ if (-not (Test-Path $settings)) {
     Write-Host "Created $settings."
 }
 else {
-    # Settings files from before the allow-list: add the local user.
+    # Settings files from before the immutable-id allow-list (D35): set the local user id.
     $json = Get-Content $settings -Raw | ConvertFrom-Json
-    if (-not $json.Values.Auth__AllowedUsers) {
-        $json.Values | Add-Member -NotePropertyName Auth__AllowedUsers -NotePropertyValue 'aad:dev@localhost' -Force
+    if (-not $json.Values.Auth__AllowedUsers -or $json.Values.Auth__AllowedUsers -eq 'aad:dev@localhost') {
+        $json.Values | Add-Member -NotePropertyName Auth__AllowedUsers -NotePropertyValue 'aad:dev-user' -Force
         ($json | ConvertTo-Json -Depth 5) -replace "`r`n", "`n" | Set-Content $settings -NoNewline
-        Write-Host "Added Auth__AllowedUsers to $settings."
+        Write-Host "Set Auth__AllowedUsers in $settings."
     }
 }
