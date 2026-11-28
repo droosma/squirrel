@@ -24,7 +24,7 @@ public class StorageProcessingQueueTests
     {
         var client = new RecordingQueueClient();
 
-        await new StorageProcessingQueue(client).EnqueueAsync(new ProcessingMessage("abc", "captured"), CancellationToken.None);
+        await new StorageProcessingQueue(client, new RecordingQueueClient()).EnqueueAsync(new ProcessingMessage("abc", "captured"), CancellationToken.None);
 
         var sent = Assert.Single(client.Sent);
         Assert.Equal("""{"itemId":"abc","reason":"captured"}""", sent.Text);

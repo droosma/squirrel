@@ -39,8 +39,16 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
             return new CapturePage([], null);
         }
 
-        var page = await iterator.ReadNextAsync(cancellationToken);
-        return new CapturePage(page.ToList(), page.ContinuationToken);
+        try
+        {
+            var page = await iterator.ReadNextAsync(cancellationToken);
+            return new CapturePage(page.ToList(), page.ContinuationToken);
+        }
+        catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.BadRequest && query.ContinuationToken is not null)
+        {
+            // The query text is ours, so a 400 with a token comes from the token (the SDK: substatus 20007, malformed continuation token).
+            throw new InvalidContinuationTokenException(ex);
+        }
     }
 
     public static QueryDefinition BuildQuery(CaptureQuery query)

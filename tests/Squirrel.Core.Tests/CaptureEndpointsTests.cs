@@ -191,4 +191,14 @@ public class CaptureEndpointsTests
         Assert.Equal(400, result.StatusCode);
         Assert.Equal("invalid-page-size", Json(result).GetProperty("error").GetString());
     }
+
+    [Fact]
+    public async Task Get_with_a_token_the_store_cannot_read_is_400()
+    {
+        var result = await Get(new() { ["continuationToken"] = "not-a-token" });
+
+        Assert.Equal(400, result.StatusCode);
+        Assert.Equal("invalid-continuation-token", Json(result).GetProperty("error").GetString());
+        Assert.Equal("continuationToken must be a value from an earlier response.", Json(result).GetProperty("message").GetString());
+    }
 }

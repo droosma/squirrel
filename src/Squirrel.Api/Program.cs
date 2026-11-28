@@ -10,7 +10,7 @@ var builder = FunctionsApplication.CreateBuilder(args);
 // Clients are created on first use, so the host starts without connection strings.
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ICaptureStore>(sp => new CosmosCaptureStore(AdapterConfiguration.CosmosContainer(sp.GetRequiredService<IConfiguration>())));
-builder.Services.AddSingleton<IProcessingQueue>(sp => new StorageProcessingQueue(AdapterConfiguration.StorageQueue(sp.GetRequiredService<IConfiguration>())));
+builder.Services.AddSingleton<IProcessingQueue>(sp => AdapterConfiguration.StorageProcessingQueue(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<CaptureService>();
 builder.Services.AddSingleton<CaptureEndpoints>();
 builder.Services.AddSingleton(sp => AllowList.Parse(sp.GetRequiredService<IConfiguration>()["Auth:AllowedUsers"]));

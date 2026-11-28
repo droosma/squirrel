@@ -1,0 +1,78 @@
+using System.Text.Json;
+using Azure.Storage.Queues;
+using Microsoft.Azure.Cosmos;
+using Squirrel.Adapters;
+using Squirrel.Core;
+
+namespace Squirrel.Tests;
+
+/// <summary>A new database and items container (partition key /id) on the Cosmos emulator, for one test class.</summary>
+public sealed class CosmosEmulatorContainer : IAsyncLifetime
+{
+    public Container Container { get; private set; } = null!;
+
+    public async Task InitializeAsync()
+    {
+        var options = CosmosCaptureStore.ClientOptions("Gateway");
+        // The emulator runs on a random host port, so the SDK must not follow the endpoints the emulator advertises.
+        options.LimitToEndpoint = true;
+        var client = new CosmosClient(await TestServers.CosmosConnectionStringAsync(), options);
+        Database database = await client.CreateDatabaseAsync("test-" + Guid.NewGuid().ToString("N"));
+        Container = await database.CreateContainerAsync("items", "/id");
+    }
+
+    public async Task DeleteAllItemsAsync()
+    {
+        using var ids = Container.GetItemQueryIterator<JsonElement>("SELECT c.id FROM c");
+        while (ids.HasMoreResults)
+        {
+            foreach (var item in await ids.ReadNextAsync())
+            {
+                var id = item.GetProperty("id").GetString()!;
+                await Container.DeleteItemAsync<JsonElement>(id, new PartitionKey(id));
+            }
+        }
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
+}
+
+[Trait("Backend", "AzureEmulators")]
+public class CosmosCaptureStoreTests(CosmosEmulatorContainer emulator) : CaptureStoreContract, IClassFixture<CosmosEmulatorContainer>
+{
+    private const string PageSizeIgnored =
+        "The Cosmos vNext emulator ignores the page size for ORDER BY queries and returns no continuation token, so paging cannot run on it. Check paging on real Cosmos.";
+
+    protected override async Task<ICaptureStore> EmptyStoreAsync()
+    {
+        await emulator.DeleteAllItemsAsync();
+        return new CosmosCaptureStore(emulator.Container);
+    }
+
+    [Fact(Skip = PageSizeIgnored)]
+    public override Task Pages_cover_every_item_once_in_order_also_with_equal_captured_at_and_filters() => Task.CompletedTask;
+
+    [Fact(Skip = PageSizeIgnored)]
+    public override Task A_new_item_does_not_shift_the_next_page() => Task.CompletedTask;
+}
+
+[Trait("Backend", "AzureEmulators")]
+public class StorageProcessingQueueContractTests : ProcessingQueueContract
+{
+    private QueueClient poison = null!;
+
+    protected override async Task<IProcessingQueue> EmptyQueueAsync()
+    {
+        var connectionString = await TestServers.AzuriteConnectionStringAsync();
+        var options = new QueueClientOptions { MessageEncoding = QueueMessageEncoding.None };
+        var name = "q" + Guid.NewGuid().ToString("N");
+        var queue = new QueueClient(connectionString, name, options);
+        poison = new QueueClient(connectionString, name + "-poison", options);
+        await queue.CreateAsync();
+        await poison.CreateAsync();
+        return new StorageProcessingQueue(queue, poison);
+    }
+
+    protected override async Task<IReadOnlyList<ProcessingMessage>> PoisonMessagesAsync() =>
+        (await poison.PeekMessagesAsync(32)).Value.Select(m => JsonSerializer.Deserialize<ProcessingMessage>(m.MessageText, SquirrelJson.Options)!).ToList();
+}

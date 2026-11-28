@@ -52,7 +52,14 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
             return new EndpointResult(400, error);
         }
 
-        return new EndpointResult(200, await service.ListAsync(query, cancellationToken));
+        try
+        {
+            return new EndpointResult(200, await service.ListAsync(query, cancellationToken));
+        }
+        catch (InvalidContinuationTokenException)
+        {
+            return new EndpointResult(400, new ErrorResponse("invalid-continuation-token", "continuationToken must be a value from an earlier response."));
+        }
     }
 
     /// <summary>Returns 401 or 403 without a body, or null when the caller is on the allow-list.</summary>

@@ -2,8 +2,12 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Squirrel.Adapters.Postgres;
 using Squirrel.Api.Web;
 
 namespace Squirrel.Tests;
@@ -316,7 +320,7 @@ public class FakeLoginTests
 public class HostSetupTests
 {
     [Theory]
-    [InlineData("Store:Provider", "Postgres")]
+    [InlineData("Store:Provider", "Sqlite")]
     [InlineData("Store:Provider", null)]
     [InlineData("Queue:Provider", "Kafka")]
     [InlineData("Queue:Provider", null)]
@@ -342,6 +346,34 @@ public class HostSetupTests
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.Equal("""{"status":"unhealthy","checks":{"store":"unhealthy","queue":"unhealthy"}}""", await response.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData("Store:Provider")]
+    [InlineData("Queue:Provider")]
+    public void Postgres_without_a_connection_string_stops_the_app(string key)
+    {
+        using var factory = new WebHostFactory("Development", false, (key, "Postgres"));
+
+        var error = Assert.Throws<InvalidOperationException>(() => factory.Client());
+        Assert.Contains("'Postgres:ConnectionString'", error.Message);
+    }
+
+    [Fact]
+    public async Task Configured_postgres_adapters_report_unreachable_as_unhealthy_and_hold_the_data_protection_keys()
+    {
+        using var factory = new WebHostFactory("Development", false,
+            ("Store:Provider", "Postgres"),
+            ("Queue:Provider", "Postgres"),
+            ("Postgres:ConnectionString", "Host=127.0.0.1;Port=1;Database=squirrel;Timeout=2"),
+            ("DataProtection:KeysPath", Path.Combine(Path.GetTempPath(), "squirrel-unused-" + Guid.NewGuid())));
+
+        var response = await factory.Client().GetAsync("/health");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("""{"status":"unhealthy","checks":{"store":"unhealthy","queue":"unhealthy"}}""", await response.Content.ReadAsStringAsync());
+        var keys = factory.Services.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
+        Assert.IsType<EntityFrameworkCoreXmlRepository<SquirrelDbContext>>(keys.XmlRepository);
     }
 
     [Fact]

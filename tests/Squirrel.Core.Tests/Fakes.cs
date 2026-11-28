@@ -21,7 +21,12 @@ public sealed class InMemoryCaptureStore : ICaptureStore
 
     public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
     {
-        var start = query.ContinuationToken is null ? 0 : int.Parse(query.ContinuationToken);
+        var start = 0;
+        if (query.ContinuationToken is not null && !int.TryParse(query.ContinuationToken, out start))
+        {
+            throw new InvalidContinuationTokenException();
+        }
+
         var matches = Items.Values
             .Where(i => query.Status is null || i.Status == query.Status)
             .Where(i => query.SourceType is null || i.SourceType == query.SourceType)
@@ -49,6 +54,15 @@ public sealed class FakeProcessingQueue : IProcessingQueue
         Messages.Add(message);
         return Task.CompletedTask;
     }
+
+    // Core only enqueues. The shared adapter suite covers the lease operations.
+    public Task<QueueJob?> ClaimAsync(TimeSpan lease, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> CompleteAsync(QueueJob job, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> AbandonAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) => throw new NotSupportedException();
 }
 
 public sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
