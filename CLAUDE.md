@@ -7,6 +7,7 @@ Read `HANDOFF.md` (if present), then `DESIGN.md`, `PROGRESS.md` and `docs/captur
 - Business logic (Core, pipeline handlers, contract, PWA) must not depend on a deployment target. Target differences live only in hosts, adapters selected by configuration, and infrastructure code (DESIGN.md D24–D28).
 - Every store or queue adapter must pass the shared adapter test suite. Do not add behavior to one adapter that the suite does not define.
 - Implement `docs/capture-contract.md` exactly. Change the contract first, then the code.
+- Identity enters shared code only as `(provider, userId)` from the host. Only the Functions host may read `x-ms-client-principal`. Authorize on immutable ids, never on email or user name.
 
 ## Database migrations (expand/contract)
 
@@ -14,6 +15,7 @@ Read `HANDOFF.md` (if present), then `DESIGN.md`, `PROGRESS.md` and `docs/captur
 - Never make a destructive schema change in one release. Dropping or renaming a column or table takes two releases:
   1. Release N: add the new shape, write to both shapes (or stop using the old one), keep the old shape.
   2. Release N+1 or later: remove the old shape.
+- Additive changes must also be safe for the previous release: a new column is nullable or has a default; a new table or index must not break old queries.
 - Every release must keep working on the schema of the next release, so an update can roll back by restarting the previous version.
 - A migration must not lose data. If a change needs a data copy, do it in the expand release.
 

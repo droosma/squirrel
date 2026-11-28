@@ -92,33 +92,38 @@ The business logic (Core, pipeline handlers, contract, PWA) does not know which 
 | # | Decision | Why |
 |---|---|---|
 | D24 | Two targets, one codebase. Self-hosted first; Azure parked until the user is happy locally | Iterate on functionality at home at no cloud cost. Ports and adapters keep the targets apart. |
-| D25 | Two API hosts share the endpoint code: Functions (Azure) and ASP.NET Core (self-hosted). Use the Functions ASP.NET Core integration types or a host-neutral endpoint layer, so a host is a thin wrapper | A host change must not touch endpoint logic. |
-| D26 | Self-hosted login = the app does OAuth itself (Microsoft account and/or GitHub) with a cookie session (the app is its own BFF). The allow-list stays. Persist ASP.NET Data Protection keys (in Postgres). Trust forwarded headers only from nginx | Sidesteps an auth proxy (Caddy, Tailscale, oauth2-proxy). Keys must survive restarts, or every restart logs the user out. |
+| D25 | Two API hosts share the endpoint code: Functions (Azure) and ASP.NET Core (self-hosted). Use the Functions ASP.NET Core integration types or a host-neutral endpoint layer, so a host is a thin wrapper. **Identity enters the shared code only as a value `(provider, userId)` passed by the host.** Only the Functions host reads `x-ms-client-principal`; the web host ignores it. Test: a forged `x-ms-client-principal` on the web host gets 401 | A host change must not touch endpoint logic. Nginx and Cloudflare do not strip that header, so reading it on the web host would let anyone pass the allow-list (review 2, finding 1). |
+| D26 | Self-hosted login = the app does OAuth itself (Microsoft account and/or GitHub) with a cookie session (the app is its own BFF). GitHub through `AspNet.Security.OAuth.GitHub` (not built in) or the generic OAuth handler. Cookie: persistent (`IsPersistent`), long sliding expiry, `DisableCookieRedirect()` on `/api` so it answers 401, not a redirect. Persist ASP.NET Data Protection keys in Postgres. Forwarded headers: only the nginx address in `KnownProxies` | Sidesteps an auth proxy. A short or session cookie would stop background sync, like Cloudflare Access would (D27). Keys must survive restarts. |
+| D35 | The allow-list keys on **immutable ids**, never on email or user name: GitHub numeric `id`, Microsoft `tid` + `oid` (or `sub`), SWA `userId` on Azure. Entries look like `github:12345678`. Names are for display only. This replaces `provider:userDetails` in D10 | Email and user names can change or be claimed by someone else (Microsoft: "Never use claims like `email`, `preferred_username` or `unique_name` … to determine … access"; GitHub: an old user name "becomes available for anyone else to claim"). |
+| D36 | The web host serves the same auth surface as SWA: `/.auth/login/{provider}`, `/.auth/logout`, `/.auth/me` (same JSON shape, `clientPrincipal`), and the `/share-target` fallback. The PWA stays unchanged. The contract's auth section becomes host-neutral | The PWA calls these SWA routes today (`web/lib/page.js`, `web/sw.js`). Copying the surface is the smallest change that keeps the PWA target-neutral. |
 | D27 | Network = the user's existing setup: pihole split DNS sends the hostname to nginx (Let's Encrypt already configured) on the LAN; Cloudflare Zero Trust tunnel from outside; one hostname both ways, so one OAuth redirect URI. Cloudflare must not put its own login (Access) in front of the PWA shell or `/api` | A login in front of the manifest breaks PWA install (same failure as the authenticated dev tunnel, 2026-11-27) and stops background sync when the Cloudflare session expires. The app does the auth. |
 | D28 | Store and queue adapters per target: PostgreSQL (self-hosted) and Cosmos DB + Storage Queue (Azure). Both implement the same ports. One shared adapter test suite runs against Postgres and the Cosmos emulator | Drift is allowed only inside an adapter. The shared tests define the behavior: create-if-absent returns the existing status, newest-first order, filters, opaque page tokens, enqueue/dequeue/poison. |
-| D29 | Postgres queue = a jobs table read with `FOR UPDATE SKIP LOCKED` | One data service at home. Poison handling and the sweep (D18, D19) become queries. |
+| D29 | Postgres queue = a jobs table with a **lease**: claim in a short transaction (`FOR UPDATE SKIP LOCKED`, increment `attempts`, set `visible_at = now() + lease`), commit, then do the work, then delete or release. After the max attempts the job goes to poison and the item to `failed`. The `IProcessingQueue` port gains claim/complete/abandon, and the shared adapter tests cover them | Holding the row lock during a long Claude run keeps a transaction open for minutes, and a crash rolls back the attempt count, so a bad item would retry forever (review 2, finding 3). |
 | D30 | Postgres migrations = EF Core (Npgsql). CI builds a migration bundle executable (`dotnet ef migrations bundle`, self-contained `linux-musl-x64`) per release. The update script runs it before it restarts the services | A separate, versioned migration step, built by GitHub, with no SDK on the server. |
-| D31 | Migrations are expand/contract: a destructive change (drop or rename a column or table) is spread over two releases, and release N must keep working on the schema of release N+1. The rule is in `CLAUDE.md` for agents | Updates and rollbacks stay safe. A failed update can restart the old version. |
-| D32 | Self-hosted platform = an unprivileged Alpine Linux LXC on Proxmox with everything installed natively (no Docker, no nesting): Postgres on localhost, .NET apps published self-contained for `linux-musl-x64`, the Claude Code CLI, OpenRC services | No nesting keeps the LXC isolation intact. A small OS is easier to harden than a container stack. |
-| D33 | Hardening ("chiseled" spirit, not the literal image): one non-root user per service, no compilers, no SSH (use `pct enter`), only needed packages, read-only app folders, firewall allows only nginx to the app port, automatic `apk` security updates | Reduces the attack surface of the one LXC. |
-| D34 | Installer UX like the community-scripts Proxmox helpers: one command on the Proxmox host creates the LXC with defaults you can override, installs and hardens it, asks for the config (hostname, allowed users, OAuth client ids and secrets, Claude token), and has an update mode (fetch release artifacts, run the migration bundle, restart) | Deploy and update in one command. |
+| D31 | Migrations are expand/contract: release N must keep working on the schema of release N+1. A destructive change (drop or rename) takes two releases. Additive changes must also be safe for the old release: a new column is nullable or has a default. The rule is in `CLAUDE.md` for agents | Updates and rollbacks stay safe. A NOT NULL column without a default would break the old release (review 2, finding 13). |
+| D32 | Self-hosted platform = an unprivileged Alpine Linux LXC (3.21+) on Proxmox with everything installed natively (no Docker, no nesting): Postgres on localhost, .NET apps published **framework-dependent** on the `apk` ASP.NET Core 10 runtime, the Claude Code CLI from Anthropic's signed `apk` repository (`apk add bash claude-code`), OpenRC services. At least 4 GB RAM (Claude Code requirement) | No nesting keeps the LXC isolation intact. A framework-dependent app gets .NET security patches through `apk`; a self-contained app does not roll forward (review 2, finding 5). |
+| D33 | Hardening ("chiseled" spirit, not the literal image): one non-root user per service, no compilers, no SSH (use `pct enter`), only needed packages, read-only app folders, firewall allows only nginx to the app port. Updates: a cron job runs `apk update && apk upgrade` and restarts the affected services; `claude-code` is pinned in `apk` and its self-update is off (`DISABLE_UPDATES`), so D12's pin holds | Reduces the attack surface. Alpine has no stable auto-update tool (`apk-autoupdate` is only in edge/testing), and a plain upgrade restarts nothing. |
+| D34 | Installer UX like the community-scripts Proxmox helpers: one command on the Proxmox host creates the LXC with defaults you can override, installs and hardens it, asks for the config (hostname, allowed user ids, OAuth client ids and secrets, Claude token), and has an update mode: fetch the release into a new versioned folder, run the migration bundle, switch a `current` symlink, restart. Rollback = switch the symlink back (D31 keeps the schema compatible) | Deploy, update and roll back in one command. Rollback needs the old binaries on disk (review 2, finding 13). |
+| D37 | Operations: Proxmox `vzdump` backup of the LXC on a schedule plus a nightly `pg_dump` inside it; one restore test before real use. A `/health` endpoint (API, DB, worker heartbeat, disk) for a monitor. Dumps and backups count as secrets (they hold the cookie keys and tokens). Record expiry dates next to each other: Claude token (1 year, D20) and the Entra client secret (max 24 months) | One LXC holds all data, the queue, the keys and the secrets. Without backup and a health signal, a dead worker or full disk goes unnoticed (review 2, findings 4 and 12). |
+| D38 | Network hop: cloudflared points at nginx, not at the app, so both paths enter through nginx. The nginx-to-LXC hop is plain HTTP on the LAN (accepted for a home LAN) | One entry point, one `KnownProxies` address (review 2, finding 9). |
 
 Self-hosted phase plan:
 
 | Phase | Content |
 |---|---|
-| S1 | `Squirrel.Api.Web` host next to the Functions host, shared endpoint code. OAuth login (Microsoft + GitHub), allow-list, Data Protection keys, forwarded headers. |
-| S2 | Postgres store and queue adapters with EF Core, migration bundle in CI, shared adapter test suite against Postgres and the Cosmos emulator. |
-| S3 | Proxmox one-liner: Alpine LXC, native install, hardening (D33), config prompts, update mode. First verify that the Claude Code CLI runs on Alpine (musl). |
-| S4 | Deploy to the user's Proxmox, add the nginx and Cloudflare routes, phone test. |
+| S1 | `Squirrel.Api.Web` host next to the Functions host, shared endpoint code with identity passed in (D25). OAuth login (Microsoft + GitHub), immutable-id allow-list (D35), SWA-compatible auth surface (D36), cookie settings and Data Protection keys (D26), forwarded headers. Contract auth section updated first. |
+| S1b | Early real-path test: run the web host (store still in memory or the Cosmos emulator) behind the user's nginx + Cloudflare hostname; install the PWA on the phone, log in, share. This is the main risk, so it comes before S2. |
+| S2 | Postgres store and queue adapters with EF Core, lease-based queue (D29), migration bundle in CI, shared adapter test suite against Postgres and the Cosmos emulator. |
+| S3 | Proxmox one-liner: Alpine LXC, native install, hardening (D33), config prompts, versioned update + rollback (D34), backups and `/health` (D37). |
+| S4 | Deploy to the user's Proxmox, nginx + Cloudflare routes (D38), restore test, phone test. |
 | Then | The pipeline worker as a service in the same LXC (fetch → extract → Claude Code summary, D18–D23). |
 
-Self-hosted open items (verify before or during the phase):
-- Claude Code CLI on Alpine/musl (extra packages, ripgrep) — S3, first task.
-- EF Core migration bundle as a self-contained `linux-musl-x64` executable — S2.
-- GitHub OAuth provider for ASP.NET Core (community package vs generic OAuth handler) — S1.
-- Cloudflare Zero Trust: tunnel without Access on this hostname, or Access with bypass rules for the shell and `/api` — S4.
-- Release artifacts while the repo is private (the installer cannot `curl` a private repo) — parked, the user resolves it later.
+Self-hosted open items (after review 2):
+- Claude Code CLI on Alpine — **confirmed**: Anthropic's signed `apk` repository, `apk add bash claude-code`, Alpine 3.19+ (code.claude.com/docs/en/setup).
+- EF Core migration bundle as a self-contained `linux-musl-x64` executable — **unclear, probably works** (dotnet/efcore#29927 success; #37006 fails with Central Package Management). Test in CI in S2.
+- GitHub OAuth provider — **confirmed not built in**; use `AspNet.Security.OAuth.GitHub` or the generic OAuth handler.
+- Cloudflare — **use the tunnel without Access** on this hostname. An Access bypass on the shell and `/api` would leave nothing protected and unlogged.
+- Release artifacts while the repo is private — parked; the user resolves it later.
 
 ## Rejected alternatives
 
@@ -208,6 +213,26 @@ Adversarial review on 2026-11-27 (Fable model, primary sources). No blockers. Si
 | Untrusted page text goes into an agent | Minor | D21 |
 | .NET 8/9 isolated end of support | Minor | D7 |
 | Registry fee; datacenter IP blocks and thin content | Minor | D13, D22, verify list |
+
+## Review log 2 (self-hosted plan)
+
+Adversarial review on 2026-11-28 (Fable model, primary sources) of D24–D34. No blockers. Six major and eight minor findings. All are addressed:
+
+| Finding | Severity | Addressed in |
+|---|---|---|
+| Shared code reads a forgeable `x-ms-client-principal` | Major | D25 |
+| Allow-list keyed on mutable email / user name | Major | D35 (replaces D10's key format) |
+| `SKIP LOCKED` alone: crash loses the attempt count, long transactions | Major | D29 |
+| No backup, restore or monitoring | Major | D37 |
+| Self-contained .NET gets no `apk` security patches | Major | D32 (framework-dependent) |
+| PWA and contract tied to SWA routes | Major | D36, S1 |
+| Cookie lifetime and redirect-on-401 | Minor | D26 |
+| Forwarded headers and tunnel path | Minor | D26, D38 |
+| Claude Code self-update breaks the pin; 4 GB RAM | Minor | D32, D33 |
+| No stable Alpine auto-update tool | Minor | D33 |
+| Secret expiry; keys in dumps | Minor | D37 |
+| Migration rule too narrow; rollback needs old binaries | Minor | D31, D34, CLAUDE.md |
+| Phone test too late; Cosmos tests while parked | Minor | S1b (Cosmos emulator tests stay: they guard the parked target) |
 
 ## First implementation step
 
