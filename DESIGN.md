@@ -1,6 +1,8 @@
 # Squirrel: design decisions
 
-Status: decisions from the design session on 2026-11-27. Updated on the same day after an adversarial review (see "Review log"). No code exists yet.
+Status: decisions from the design session on 2026-11-27, updated after an adversarial review (see "Review log").
+2026-11-28: added the self-hosted target (D24–D34). It is the first target. The Azure target is parked until the user is happy with Squirrel locally.
+The capture path (PWA + Capture API) is built and tested; see PROGRESS.md and HANDOFF.md.
 
 ## What Squirrel is
 
@@ -72,6 +74,52 @@ Android share sheet
 | D22 | Thin content rule: if the fetch is blocked, or the extracted text is below a minimum length, set `needs-extractor` and do not summarise | Many sites block datacenter IP addresses or need JavaScript. A summary of a block page looks like real output. |
 | D23 | The `FoundryLlm` adapter is the planned exit for the Summarise step, built right after v1 | A CLI change or a subscription limit can stop D12. The handler contract makes the switch a config change. |
 
+## Deployment targets (decided 2026-11-28)
+
+Squirrel has two targets from one codebase. They differ only in the host, in the adapters selected by configuration, and in the infrastructure code.
+The business logic (Core, pipeline handlers, contract, PWA) does not know which target it runs on.
+
+| Concern | Self-hosted (first) | Azure (parked) |
+|---|---|---|
+| API host | `Squirrel.Api.Web`: ASP.NET Core, also serves `web/` | `Squirrel.Api` on SWA managed Functions (D17) |
+| Login | The app itself: OAuth with Microsoft account and/or GitHub, cookie session | SWA built-in login (D10) |
+| Authorization | Allow-list (`provider:identity`) + app policies that mirror `staticwebapp.config.json` | Allow-list + SWA route rules |
+| Store | PostgreSQL adapter | Cosmos DB adapter (D9) |
+| Queue | PostgreSQL jobs table | Storage Queue adapter |
+| Pipeline worker | Native service in the same LXC | Container Apps Job (D13) |
+| Infrastructure | Proxmox one-liner installer + Alpine LXC | Bicep + GitHub deploy workflow (`infra/`) |
+
+| # | Decision | Why |
+|---|---|---|
+| D24 | Two targets, one codebase. Self-hosted first; Azure parked until the user is happy locally | Iterate on functionality at home at no cloud cost. Ports and adapters keep the targets apart. |
+| D25 | Two API hosts share the endpoint code: Functions (Azure) and ASP.NET Core (self-hosted). Use the Functions ASP.NET Core integration types or a host-neutral endpoint layer, so a host is a thin wrapper | A host change must not touch endpoint logic. |
+| D26 | Self-hosted login = the app does OAuth itself (Microsoft account and/or GitHub) with a cookie session (the app is its own BFF). The allow-list stays. Persist ASP.NET Data Protection keys (in Postgres). Trust forwarded headers only from nginx | Sidesteps an auth proxy (Caddy, Tailscale, oauth2-proxy). Keys must survive restarts, or every restart logs the user out. |
+| D27 | Network = the user's existing setup: pihole split DNS sends the hostname to nginx (Let's Encrypt already configured) on the LAN; Cloudflare Zero Trust tunnel from outside; one hostname both ways, so one OAuth redirect URI. Cloudflare must not put its own login (Access) in front of the PWA shell or `/api` | A login in front of the manifest breaks PWA install (same failure as the authenticated dev tunnel, 2026-11-27) and stops background sync when the Cloudflare session expires. The app does the auth. |
+| D28 | Store and queue adapters per target: PostgreSQL (self-hosted) and Cosmos DB + Storage Queue (Azure). Both implement the same ports. One shared adapter test suite runs against Postgres and the Cosmos emulator | Drift is allowed only inside an adapter. The shared tests define the behavior: create-if-absent returns the existing status, newest-first order, filters, opaque page tokens, enqueue/dequeue/poison. |
+| D29 | Postgres queue = a jobs table read with `FOR UPDATE SKIP LOCKED` | One data service at home. Poison handling and the sweep (D18, D19) become queries. |
+| D30 | Postgres migrations = EF Core (Npgsql). CI builds a migration bundle executable (`dotnet ef migrations bundle`, self-contained `linux-musl-x64`) per release. The update script runs it before it restarts the services | A separate, versioned migration step, built by GitHub, with no SDK on the server. |
+| D31 | Migrations are expand/contract: a destructive change (drop or rename a column or table) is spread over two releases, and release N must keep working on the schema of release N+1. The rule is in `CLAUDE.md` for agents | Updates and rollbacks stay safe. A failed update can restart the old version. |
+| D32 | Self-hosted platform = an unprivileged Alpine Linux LXC on Proxmox with everything installed natively (no Docker, no nesting): Postgres on localhost, .NET apps published self-contained for `linux-musl-x64`, the Claude Code CLI, OpenRC services | No nesting keeps the LXC isolation intact. A small OS is easier to harden than a container stack. |
+| D33 | Hardening ("chiseled" spirit, not the literal image): one non-root user per service, no compilers, no SSH (use `pct enter`), only needed packages, read-only app folders, firewall allows only nginx to the app port, automatic `apk` security updates | Reduces the attack surface of the one LXC. |
+| D34 | Installer UX like the community-scripts Proxmox helpers: one command on the Proxmox host creates the LXC with defaults you can override, installs and hardens it, asks for the config (hostname, allowed users, OAuth client ids and secrets, Claude token), and has an update mode (fetch release artifacts, run the migration bundle, restart) | Deploy and update in one command. |
+
+Self-hosted phase plan:
+
+| Phase | Content |
+|---|---|
+| S1 | `Squirrel.Api.Web` host next to the Functions host, shared endpoint code. OAuth login (Microsoft + GitHub), allow-list, Data Protection keys, forwarded headers. |
+| S2 | Postgres store and queue adapters with EF Core, migration bundle in CI, shared adapter test suite against Postgres and the Cosmos emulator. |
+| S3 | Proxmox one-liner: Alpine LXC, native install, hardening (D33), config prompts, update mode. First verify that the Claude Code CLI runs on Alpine (musl). |
+| S4 | Deploy to the user's Proxmox, add the nginx and Cloudflare routes, phone test. |
+| Then | The pipeline worker as a service in the same LXC (fetch → extract → Claude Code summary, D18–D23). |
+
+Self-hosted open items (verify before or during the phase):
+- Claude Code CLI on Alpine/musl (extra packages, ripgrep) — S3, first task.
+- EF Core migration bundle as a self-contained `linux-musl-x64` executable — S2.
+- GitHub OAuth provider for ASP.NET Core (community package vs generic OAuth handler) — S1.
+- Cloudflare Zero Trust: tunnel without Access on this hostname, or Access with bypass rules for the shell and `/api` — S4.
+- Release artifacts while the repo is private (the installer cannot `curl` a private repo) — parked, the user resolves it later.
+
 ## Rejected alternatives
 
 | Alternative | Why rejected |
@@ -86,6 +134,11 @@ Android share sheet
 | Python or TypeScript backend | Doesn't match your .NET tooling. Python extractors can come later as remote handlers. |
 | Table Storage, or SQLite in Blob | Weak queries, or unsafe concurrent writes. |
 | PostgreSQL Flexible Server in v1 | Bills while idle (D8). Can return for the v2 graph. |
+| Docker / docker compose inside the LXC | Needs `nesting`, which weakens LXC isolation. A native install in Alpine is easier to harden (D32). |
+| Immutable container OS VM (Flatcar, Fedora CoreOS) | Considered for hardening. Alpine LXC chosen for simplicity and a native install. |
+| Caddy, Tailscale or oauth2-proxy as the auth layer at home | The app does OAuth itself (D26), so no auth proxy is needed. |
+| Cloudflare Access login in front of Squirrel | Breaks PWA install and background sync (D27). |
+| PostgreSQL on Azure too (one store adapter) | Azure Database for PostgreSQL has a fixed monthly cost (D8). Two adapters with shared tests instead (D28). |
 | SWA invitation role `owner` (first choice) | The permission lives in an SWA-specific store, needs an invitation link, and the name clashes with Azure Owner. Revisit if edge enforcement matters. |
 | Entra app registration with "assignment required" | Needs the SWA Standard plan for custom auth (fixed cost, D8). The proper enterprise option if Squirrel ever gets more users. |
 | Static API key, or Easy Auth on Functions | A key in browser storage, or fiddly cross-origin tokens in the service worker. |

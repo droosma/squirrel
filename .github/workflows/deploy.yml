@@ -1,12 +1,10 @@
 name: deploy
 
-# Deploys infra/main.bicep and the app to Azure after ci passes on main, or on a manual run.
+# Deploys infra/main.bicep and the app to Azure on a manual run.
+# The Azure target is parked (DESIGN.md D24), so this does not run after ci. To restore that, add back:
+#   workflow_run: { workflows: [ci], types: [completed], branches: [main] }
 # One-time setup (identity, OIDC credential, environment variables): infra/bootstrap.ps1.
 on:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
 
 permissions:

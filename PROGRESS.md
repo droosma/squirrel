@@ -12,12 +12,17 @@ Read DESIGN.md and docs/capture-contract.md first.
 | P2 | Capture port: Core (contract, URL resolution, source type, ports), Cosmos + Queue adapters, HTTP Functions with role check | backend agent | done | 145 Core + 22 Api tests pass; `func start` maps both routes; 401/403/400 checked with curl |
 | P3 | PWA: manifest, share target, IndexedDB-first service worker, note page, list page, staticwebapp.config.json | PWA agent | done | `node --test` passes (24/24); headless Edge E2E against a mock API passes (30/30) |
 | P4 | Local end-to-end check (Azurite for the queue; Cosmos emulator if it runs on this machine) | main | done | Through SWA CLI :4280 on Cosmos vNext emulator + Azurite: 401 anon, 401 no role, 201 + doc + plain-JSON message, 200 on retry (no 2nd message), filters, 201 with Azurite down, Edge share E2E 6/6. Paging not verifiable on the emulator |
-| P5 | Azure: resource group, SWA Free, Cosmos, Storage, GitHub repo + deploy, API allow-list (option B, replaces owner invite) | main | paused (deploy failed: Cosmos region capacity) | phone share lands in Cosmos + queue; account not on the allow-list gets 403 |
+| P5 | Azure: resource group, SWA Free, Cosmos, Storage, GitHub repo + deploy, API allow-list (option B, replaces owner invite) | main | **parked** (2026-11-28: Azure target parked, D24; deploy failed on Cosmos region capacity; deploy workflow is manual-only) | phone share lands in Cosmos + queue; account not on the allow-list gets 403 |
+| R1 | Adversarial review of the self-hosted plan (DESIGN D24–D34) | Fable agent | in progress | findings folded into DESIGN.md |
+| S1 | `Squirrel.Api.Web` ASP.NET Core host, shared endpoint code, OAuth login (Microsoft + GitHub), allow-list, Data Protection keys, forwarded headers | agent | todo | tests green; local login works; 401/403 as in the contract |
+| S2 | Postgres store + queue adapters (EF Core), migration bundle in CI, shared adapter tests (Postgres + Cosmos emulator) | agent | todo | shared suite passes on both adapters |
+| S3 | Proxmox one-liner: Alpine LXC, native install, hardening (D33), config prompts, update mode | agent | todo | Claude Code CLI verified on Alpine first; install + update run on a test LXC |
+| S4 | Deploy to the user's Proxmox, nginx + Cloudflare routes, phone test | main + user | todo | phone share lands in Postgres via the public hostname |
 
 ## Rules for this run
 
 - The user approved the first commit and push (2026-11-27). First commit 3a986c5 is on `main` in the private repo https://github.com/droosma/squirrel. CI (build and test) passed.
-- No Azure resources until the user approves P5.
+- Azure (P5) was approved on 2026-11-27 and is now parked (D24). Do not change Azure resources until the user picks Azure up again.
 - LF line endings. No secrets in files.
 
 ## Phone test (2026-11-27)

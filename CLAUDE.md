@@ -1,0 +1,24 @@
+# Squirrel: agent rules
+
+Read `HANDOFF.md` (if present), then `DESIGN.md`, `PROGRESS.md` and `docs/capture-contract.md` before you change code.
+
+## Architecture rules
+
+- Business logic (Core, pipeline handlers, contract, PWA) must not depend on a deployment target. Target differences live only in hosts, adapters selected by configuration, and infrastructure code (DESIGN.md D24–D28).
+- Every store or queue adapter must pass the shared adapter test suite. Do not add behavior to one adapter that the suite does not define.
+- Implement `docs/capture-contract.md` exactly. Change the contract first, then the code.
+
+## Database migrations (expand/contract)
+
+- Use EF Core migrations for the PostgreSQL adapter. CI builds the migration bundle; the update script runs it.
+- Never make a destructive schema change in one release. Dropping or renaming a column or table takes two releases:
+  1. Release N: add the new shape, write to both shapes (or stop using the old one), keep the old shape.
+  2. Release N+1 or later: remove the old shape.
+- Every release must keep working on the schema of the next release, so an update can roll back by restarting the previous version.
+- A migration must not lose data. If a change needs a data copy, do it in the expand release.
+
+## Repo rules
+
+- No secrets in files. Config values come from environment variables or local, git-ignored settings files.
+- LF line endings.
+- .NET: mutation testing (Stryker) runs in the PR flow, not per commit.
