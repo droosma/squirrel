@@ -63,8 +63,8 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - name: Restore tools
-        run: dotnet tool restore
+      - name: Restore
+        run: dotnet tool restore && dotnet restore src/Squirrel.Adapters
       - name: Build the bundle
         run: dotnet ef migrations bundle --project src/Squirrel.Adapters --configuration Release --target-runtime linux-musl-x64 --output bundle/efbundle
       # Proof that the bundle runs where it will run: Alpine with the apk .NET runtime. A second run must find nothing to apply.
