@@ -12,7 +12,7 @@ Read DESIGN.md and docs/capture-contract.md first.
 | P2 | Capture port: Core (contract, URL resolution, source type, ports), Cosmos + Queue adapters, HTTP Functions with role check | backend agent | done | 145 Core + 22 Api tests pass; `func start` maps both routes; 401/403/400 checked with curl |
 | P3 | PWA: manifest, share target, IndexedDB-first service worker, note page, list page, staticwebapp.config.json | PWA agent | done | `node --test` passes (24/24); headless Edge E2E against a mock API passes (30/30) |
 | P4 | Local end-to-end check (Azurite for the queue; Cosmos emulator if it runs on this machine) | main | done | Through SWA CLI :4280 on Cosmos vNext emulator + Azurite: 401 anon, 401 no role, 201 + doc + plain-JSON message, 200 on retry (no 2nd message), filters, 201 with Azurite down, Edge share E2E 6/6. Paging not verifiable on the emulator |
-| P5 | Azure: resource group, SWA Free, Cosmos, Storage, GitHub repo + deploy, API allow-list (option B, replaces owner invite) | main | **parked** (2026-11-28: Azure target parked, D24; deploy failed on Cosmos region capacity; deploy workflow is manual-only) | phone share lands in Cosmos + queue; account not on the allow-list gets 403 |
+| P5 | Azure: resource group, SWA Free, Cosmos, Storage, GitHub repo + deploy, API allow-list (option B, replaces owner invite) | main | **parked** (2026-11-28: Azure target parked, D24; deploy failed on Cosmos region capacity; deploy workflow is manual-only). 2026-11-29: resource group `rg-squirrel-prod` deleted; Azure is a capture-only target (D47) | phone share lands in Cosmos + queue; account not on the allow-list gets 403 |
 | R1 | Adversarial review of the self-hosted plan (DESIGN D24–D34) | Fable agent | done (no blockers; 6 major + 8 minor folded in as D25–D38, DESIGN "Review log 2") | findings folded into DESIGN.md |
 | S1 | `Squirrel.Api.Web` ASP.NET Core host, shared endpoint code, OAuth login (Microsoft + GitHub), allow-list, Data Protection keys, forwarded headers | agent | done (2026-11-28) | 175 Core + 26 Adapters + 23 Api + 62 Web tests pass, 0 warnings; local curl with fake login: 401 anon, 201, 200 duplicate, list, 403 other user, `/.auth/me`, PWA at `/` |
 | S1b | Early real-path test: web host behind the user's nginx + Cloudflare hostname, PWA install + login + share on the phone | main + user | deferred to S4 (2026-11-28: user chose local emulation first) | phone share accepted through the public hostname |
@@ -59,19 +59,22 @@ A shared Instagram reel with a note arrived in Cosmos (`client` pwa/1, `sourceTy
   P5 checks (SWA CLI may differ from real SWA): status for a login without `owner` (CLI: 401), POST `/share-target` without the
   service worker (CLI: 405, not the 302 rule), role assignment by invite instead of the CLI login form.
 - P5 (2026-11-27, paused): `infra/main.bicep`, `infra/bootstrap.ps1`, `.github/workflows/deploy.yml` (after ci on main, OIDC, what-if, deploy, `dotnet publish` + SWA deploy).
-  Bootstrap ran: `rg-squirrel-prod`, identity `id-squirrel-github`, Contributor on the group only, env `production` with AZURE_* variables.
-  GitHub sends the immutable OIDC subject `repo:droosma@218575/squirrel@1474902708:environment:production`; bootstrap reads it from the API.
-  Deploy run https://github.com/droosma/squirrel/actions/runs/46069385762 failed: Cosmos DB refuses West Europe and North Europe
+  Bootstrap ran: `rg-squirrel-prod`, a user-assigned identity, Contributor on the group only, env `production` with AZURE_* variables.
+  GitHub sends an immutable OIDC subject (owner and repository ids, not names); bootstrap reads its prefix from the API.
+  The deploy run failed: Cosmos DB refuses West Europe and North Europe
   for this subscription (`az cosmosdb locations list`: isSubscriptionRegionAccessAllowedForRegular false). Germany West Central, France Central,
   Sweden Central, UK South allow it. Bicep now has `cosmosLocation` (default germanywestcentral). SWA, Storage stay in westeurope.
-  The failed account `cosmos-squirrel-qoe36zqgknrye` (westeurope, state Failed, enableFreeTier true) still exists. Delete it before the next deploy,
-  because it can hold the one free-tier slot and its location cannot change.
+  The failed Cosmos account (westeurope, state Failed, free tier on) was removed with the resource group on 2026-11-29 (see below).
   Option B (allow-list) is done in code: route `authenticated`, `Auth__AllowedUsers` (`provider:userDetails`), Core `AllowList` + tests
   (167 Core + 29 Api pass, 0 warnings), local placeholder `aad:dev@localhost`, `invite-owner.ps1` removed.
   Not done: `deploy.yml` must pass `--parameters allowedUsers="$ALLOWED_USERS"` (env from `vars.SQUIRREL_ALLOWED_USERS`) to what-if and create;
   `bootstrap.ps1` needs a mandatory `-AllowedUsers` parameter that sets `SQUIRREL_ALLOWED_USERS` with `gh variable set --env production`.
   Then: run bootstrap with `-AllowedUsers 'aad:<email>'`, delete the failed Cosmos account, push, watch deploy, run the P5 verify list
   (anonymous GET /, /manifest.webmanifest, /sw.js 200; anonymous POST /api/captures 401; /.auth/login/github 404; Cosmos free tier + 1000 RU/s; SWA Free; cost list).
+- Azure removed (2026-11-29, on the user's request): the resource group `rg-squirrel-prod` was deleted with all its resources, the identity and the role assignment.
+  The GitHub environment `production`, the deploy run logs, the deployment records and the federated credential were deleted too (REL-1, REL-2).
+  Azure is a capture-only target (D47). To use it again: `./infra/bootstrap.ps1 -Subscription <subscription id>`, then the deploy workflow.
+  The subscription id is a required parameter and is not in the repository (REL-3).
 - S1 (2026-11-28): contract auth section is host-neutral (D35, D36). Identity = `CallerIdentity(provider, userId, displayName)` from the host.
   Allow-list `provider:userId`, exact case-sensitive match (Core `AllowList`). Shared endpoint code = Core `CaptureEndpoints` (returns status + body, no host types).
   Functions host reads only `x-ms-client-principal` (`identityProvider` + `userId`) in `SwaClientPrincipal`. Adapters moved to `src/Squirrel.Adapters`

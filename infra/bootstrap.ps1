@@ -2,9 +2,11 @@
 # Creates the resource group, a user-assigned identity with a GitHub OIDC federated credential,
 # Contributor on the resource group only, and the GitHub environment "production" with its variables.
 # Needs: az (logged in, Owner or User Access Administrator on the subscription) and gh (logged in).
+# Usage: ./infra/bootstrap.ps1 -Subscription <subscription id>. The id is not in the repository (REL-3).
 [CmdletBinding()]
 param(
-    [string]$Subscription = '0ba16683-450c-4a1d-94fa-a21435161400',
+    [Parameter(Mandatory)]
+    [string]$Subscription,
     [string]$ResourceGroup = 'rg-squirrel-prod',
     [string]$Location = 'westeurope',
     [string]$IdentityName = 'id-squirrel-github',
