@@ -190,6 +190,8 @@ Query parameters, all optional: `status`, `sourceType`, `continuationToken`, `pa
 | Parameter | Values | Meaning |
 |---|---|---|
 | `q` | text, max 200 characters | Text search. See below. Empty or only whitespace means no search. |
+
+**(v2)** An empty value (`q=`, `untagged=`, `archived=`, `status=`) counts as absent. An empty `tag=` is `invalid-filter`, because a tag value must normalize to a non-empty tag.
 | `tag` | a tag; repeat for more (`?tag=a&tag=b`), max 10 | The item has **all** given tags (AND). The server normalizes each value first. |
 | `untagged` | `true` or `false` | `true`: only items with no tags. `false` or absent: no filter. |
 | `archived` | `false`, `true` or `all` | `false` (default): only items with `archivedAt` null. `true`: only archived items. `all`: both. |
@@ -386,14 +388,14 @@ Plain JSON, UTF-8, no base64 wrapping. Message TTL is `-1` (never expires).
 
 - New captures post `schemaVersion` 2 with the tags from the note page. A share that an older service worker saved can still post as `schemaVersion` 1.
 - Cache the `GET /api/tags` response in IndexedDB. Refresh it when the app opens online and after each successful sync. Tag suggestions use the cache, so they work offline.
-- Queue edits and deletes offline like captures (D11), in a pending state, and retry them. On 404 drop a pending PATCH or DELETE. On 400 keep it and show the error. On 401 or 403 keep it and ask the user to log in.
+- Edits and deletes need the network (decided 2026-11-29). Offline, the client says so and keeps the user's input on screen; it does not queue them. Queuing edits offline may come later (then: on 404 drop a pending PATCH or DELETE, on 400 keep it and show the error, on 401 or 403 keep it and ask the user to log in).
 - After a PATCH, replace the local copy with the item in the 200 response.
 
 ### Browser extension
 
 - The extension calls the same endpoints on the app origin as the PWA. It sends the user's cookie session from the web host (`credentials: "include"`). There is no separate token.
 - The extension needs host permission for the app origin. The server sends no CORS headers.
-- Cookie use from an extension context needs a test on each browser first [unverified] (`docs/research/capture-ux.md` section 4.7, option C).
+- Cookie use from an extension context: tested on Edge (headless, 2026-11-29). The `SameSite=Lax; HttpOnly; Secure` cookie is sent with `fetch` from the popup when the extension has host access, and no CORS headers are needed. Chrome and Firefox are not tested yet.
 - `client` is `extension/<version>`, for example `extension/1`. Bodies are `schemaVersion` 2.
 - On 401 or 403 the extension opens `/.auth/login/{provider}` in a tab. It keeps the capture until a POST returns 200 or 201. On 400 it shows the error.
 - The extension can fetch `GET /api/tags` for the same suggestions as the PWA.
