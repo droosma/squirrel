@@ -127,6 +127,16 @@ Based on `docs/research/capture-ux.md`. The user: "go with the research … we c
 | D45 | Pipeline v1 = worker host `Squirrel.Worker` with handlers `GenericHttpFetch` v1 (one GET, honest user agent `Squirrel/<version> (+personal archiver)`, no cookies, at most 5 redirects, 20 s, 5 MB, HTML only, at least 2 s between requests, one retry on 429), `Readability` v1 (SmartReader + OpenGraph metadata, thin content below 500 characters = `needs-extractor`) and `ClaudeCodeHeadless` v1. Extracted text goes to a separate content store (Postgres table `capture_contents`, deleted with the item); the step result keeps `contentRef` + length. Cosmos has no content store yet (Blob later, D9), so the worker refuses `Store:Provider` Cosmos | D41 asks for an honest fetch. Keeping page text out of the item keeps list reads small. One process, one lease queue (D29). |
 | D46 | Claude Code call: `claude -p` with the page on stdin, `--output-format json --json-schema` (summary + up to 5 tags), a fixed `--system-prompt`, `--tools ""`, `--permission-mode dontAsk`, `--permission-prompts none`, `--setting-sources ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--no-session-persistence`, in a new empty temp folder; no `--bare`. Model `sonnet` by default (`Claude:Model`). Tag suggestions are only existing tags, stored in the step result, never applied | D21 without `--bare` (D12): no tools, no settings files (user hooks), no MCP servers. Verified on CLI 2.1.332: an invalid token gives `is_error` + `api_error_status` 401, no login gives "Not logged in"; both map to `blocked-auth` (D20). |
 
+## Review decisions (2026-11-29)
+
+From the security and architecture reviews (`docs/reviews/2026-11-29-review-backlog.md`).
+
+| # | Decision | Why |
+|---|---|---|
+| D47 | Azure is a **capture-only** target: API, store and queue. The pipeline, content store and later graph/vector stores are self-hosted only. Stop adding pipeline behaviour to Cosmos | Every new port would cost double; the worker already refuses Cosmos. |
+| D48 | Restructure now, before more extractors: a plan per item with outputs passed through the content store, a `capture_steps` table with run id and config hash, queue job `kind`/`lane` and lease renewal, and a contract split (client API vs internal pipeline) | Cheap while data is small; YouTube/podcast handlers and research runs do not fit the fixed fetch → extract → summarise shape. No DAG engine and no parallel workers yet. |
+| D49 | Going public: MIT license; history squashed to one commit; Azure run logs, deployment records, the federated credential and the `production` environment deleted first | The history and old logs held Azure account identifiers. |
+
 Self-hosted phase plan:
 
 | Phase | Content |

@@ -41,7 +41,7 @@ Each item has an id, a batch and a status. Agents update the status when they fi
 | ARCH-2 | Step results replaced in place in a jsonb column; no run id; `Version` hand-set | `capture_steps` table (expand-only) with run id and a config hash (handler version + prompt + model); history kept; item list reads shrink. | open |
 | ARCH-3 | Queue item-scoped and single-lane; no lease renewal | Nullable `kind` and `lane`; `RenewAsync` in the port and the shared suite (Storage Queue via `UpdateMessage`). No parallel workers yet. | open |
 | ARCH-4 | Contract mixes client API and internal pipeline shapes | Split `docs/capture-contract.md` (client API) and `docs/pipeline-contract.md` (queue messages, steps, artifacts). | open |
-| ARCH-5 | Azure path drifting | Decided: Azure is a capture-only target (D46). Stop adding pipeline behaviour to Cosmos; document it. | open |
+| ARCH-5 | Azure path drifting | Decided: Azure is a capture-only target (D47). Stop adding pipeline behaviour to Cosmos; document it. | open |
 
 ## Batch 4 — Release and installer
 
