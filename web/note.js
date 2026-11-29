@@ -1,8 +1,10 @@
 // Note page: the service worker sends the user here after a share (note.html?id=<id>).
 // The share is already saved on the device (D11). This page only adds tags and a note.
 // The preview uses only what the share gives (D41): no network fetch for page metadata.
+// Typed input is kept as a draft (D44), so a reload (for example an app update) does not lose it.
 import { NOTE_MAX, normalizeNote, resolveUrl, SCHEMA_VERSION, STATE } from './lib/capture.js';
 import { getRecord, putRecord } from './lib/db.js';
+import { createDraft } from './lib/draft.js';
 import { onSyncResult, requestSync, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
@@ -12,6 +14,7 @@ const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get('id');
 let saved = false;
 let editor = null;
+const draft = createDraft(`draft:note:${id}`);
 
 startServiceWorker();
 onSyncResult(async (result) => {
@@ -47,11 +50,14 @@ async function show() {
   $('share-text').textContent = extra;
   $('share-url').textContent = url ?? '';
   $('no-url').hidden = url !== null;
-  $('note').value = record.note ?? '';
+  const restored = await draft.load();
+  $('note').value = restored?.note ?? record.note ?? '';
   updateCount();
 
   // Cached suggestions first, so the chips show at once, also offline. Then refresh in the background.
-  editor = createTagEditor({ tagList: await cachedTags(), url, initial: record.tags ?? [] });
+  editor = createTagEditor({
+    tagList: await cachedTags(), url, initial: restored?.tags ?? record.tags ?? [], initialInput: restored?.tagInput ?? '', onChange: saveDraft,
+  });
   $('tags').replaceChildren(editor.element);
   $('share').hidden = false;
   const fresh = await refreshTagCache();
@@ -60,6 +66,10 @@ async function show() {
 
 function updateCount() {
   $('count').textContent = String($('note').value.length);
+}
+
+function saveDraft() {
+  if (editor) draft.save({ note: $('note').value, ...editor.getDraft() });
 }
 
 async function save(noteValue, tags) {
@@ -78,6 +88,7 @@ async function save(noteValue, tags) {
     ...record, schemaVersion: SCHEMA_VERSION, note, tags, state: STATE.pendingSync, error: undefined, updatedAt: new Date().toISOString(),
   });
   saved = true;
+  await draft.clear();
   $('share').hidden = true;
   $('status').textContent = 'Saved. Syncing...';
   await requestSync();
@@ -87,7 +98,10 @@ async function stillLocal() {
   return (await getRecord(id)) !== undefined;
 }
 
-$('note').addEventListener('input', updateCount);
+$('note').addEventListener('input', () => {
+  updateCount();
+  saveDraft();
+});
 $('note-form').addEventListener('submit', (event) => {
   event.preventDefault();
   save($('note').value, editor.getTags());

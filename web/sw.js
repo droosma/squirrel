@@ -1,15 +1,21 @@
 // Squirrel service worker (module worker: register with { type: 'module' }).
 //
 // 1. POST /share-target: save the share to IndexedDB first (D11), then 303 to the note page.
-// 2. App shell: served from the cache, refreshed from the network in the background.
-// 3. Sync: post records in state pending-sync to /api/captures (see lib/sync.js).
+// 2. App shell (D44): one cache per app version. Navigations go to the network first, with the cached page as the
+//    offline fallback. Static files come from the versioned cache. API calls never touch the cache.
+// 3. Updates (D44): a new version waits. The page decides when it activates (SKIP_WAITING, see lib/update.js).
+// 4. Sync: post records in state pending-sync to /api/captures (see lib/sync.js).
 //    A synced record is deleted locally. The list page shows it from the server from then on.
 import { buildCapture, STATE } from './lib/capture.js';
 import { idbStore, putRecord } from './lib/db.js';
+import { cacheNameFor, isVersioned, routeFor } from './lib/sw-rules.js';
 import { SYNC_TAG, syncPending } from './lib/sync.js';
 import { refreshTagCache } from './lib/tag-cache.js';
 
-const SHELL_CACHE = 'squirrel-shell-v2';
+// The web host replaces the placeholder with a content hash of web/ (D44). Unreplaced = unknown version (see lib/sw-rules.js).
+const VERSION = '__SQUIRREL_VERSION__';
+const VERSIONED = isVersioned(VERSION);
+const SHELL_CACHE = cacheNameFor(VERSION);
 const SHELL_FILES = [
   '/',
   '/index.html',
@@ -19,45 +25,51 @@ const SHELL_FILES = [
   '/note.js',
   '/lib/capture.js',
   '/lib/db.js',
+  '/lib/draft.js',
   '/lib/list-api.js',
   '/lib/page.js',
+  '/lib/sw-rules.js',
   '/lib/sync.js',
   '/lib/tag-cache.js',
   '/lib/tag-editor.js',
   '/lib/tags.js',
+  '/lib/update.js',
   '/manifest.webmanifest',
   '/icons/icon.svg',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-maskable-512.png',
 ];
+// A slow network must not hold up the app shell (for example the note page after a share). After this delay, the cached page.
+const NAVIGATION_TIMEOUT_MS = 3000;
 
+// No skipWaiting here: pages loaded with the old version must not end up controlled by this one (D44).
+// cache: 'reload' skips the HTTP cache, so the new cache never gets a stale copy of a file.
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_FILES.map((path) => new Request(path, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
+    // The tag cache is in IndexedDB, not in Cache Storage, so only shell caches are here.
     for (const key of await caches.keys()) {
       if (key !== SHELL_CACHE) await caches.delete(key);
     }
-    await self.clients.claim();
+    // On an update, the pages of the old worker already moved to this one. Only the first install has
+    // uncontrolled pages: take them, so the first page works offline at once.
+    if ((await self.clients.matchAll({ type: 'window' })).length === 0) await self.clients.claim();
   })());
 });
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
-
-  if (request.method === 'POST' && url.pathname === '/share-target') {
-    event.respondWith(handleShare(request));
-    return;
-  }
-  // API and login traffic always go to the network, never to the cache.
-  if (request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/.auth/')) return;
-
-  event.respondWith(fromShell(event, request, url));
+  const route = routeFor({
+    method: request.method, pathname: url.pathname, mode: request.mode, sameOrigin: url.origin === self.location.origin, versioned: VERSIONED,
+  });
+  if (route === 'share') event.respondWith(handleShare(request));
+  else if (route === 'network-first') event.respondWith(networkFirst(request, url.pathname));
+  else if (route === 'cache-first') event.respondWith(cacheFirst(request, url.pathname));
 });
 
 async function handleShare(request) {
@@ -73,23 +85,28 @@ async function handleShare(request) {
   }
 }
 
-// Stale-while-revalidate. The query string is ignored, so /note.html?id=... uses the /note.html entry.
-async function fromShell(event, request, url) {
-  const cache = await caches.open(SHELL_CACHE);
-  const key = url.pathname;
-  const cached = await cache.match(key);
-  const network = fetch(request)
-    .then((res) => {
-      if (res.ok && res.type === 'basic') return cache.put(key, res.clone()).then(() => res);
-      return res;
-    })
-    .catch(() => null);
+// Cache keys are paths: the query string is ignored, so /note.html?id=... uses the /note.html entry.
+async function cacheFirst(request, key) {
+  const cached = await caches.match(key, { cacheName: SHELL_CACHE });
+  return cached ?? fetch(request).catch(() => offline());
+}
 
-  if (cached) {
-    event.waitUntil(network);
-    return cached;
-  }
-  return (await network) ?? new Response('Offline', { status: 503, headers: { 'content-type': 'text/plain' } });
+// The cached page is the fallback when the network fails or is slow. With an unknown version, every fresh
+// response also goes into the cache, so the offline fallback stays current.
+async function networkFirst(request, key) {
+  const network = fetch(request).then(async (res) => {
+    if (!VERSIONED && res.ok && res.type === 'basic') await (await caches.open(SHELL_CACHE)).put(key, res.clone());
+    return res;
+  }).catch(() => null);
+  const timeout = new Promise((resolve) => { setTimeout(resolve, NAVIGATION_TIMEOUT_MS, null); });
+  return (await Promise.race([network, timeout]))
+    ?? (await caches.match(key, { cacheName: SHELL_CACHE }))
+    ?? (await network)
+    ?? offline();
+}
+
+function offline() {
+  return new Response('Offline', { status: 503, headers: { 'content-type': 'text/plain' } });
 }
 
 // One sync at a time. Pages, focus events and Background Sync can all ask at once.
@@ -121,6 +138,8 @@ async function notifyPages(message) {
 
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'sync') event.waitUntil(syncAll({ askRetry: true }));
+  // The page sends this when it is safe to switch to the new version (lib/update.js).
+  if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('sync', (event) => {
@@ -130,4 +149,3 @@ self.addEventListener('sync', (event) => {
     if (result.retry) throw new Error('sync: network error or 5xx, retry later');
   }));
 });
-

@@ -1,19 +1,26 @@
 // Shared page code: service worker registration, sync triggers, login state.
 // All text from the API, the share or /.auth/me is set with textContent (D21).
+import { flushDrafts } from './draft.js';
+import { watchForUpdates } from './update.js';
 
 export const LOGIN_URL = '/.auth/login/aad';
 export const LOGOUT_URL = '/.auth/logout';
 
-/** Registers the service worker and asks it to sync now and whenever the page regains focus. */
+/**
+ * Registers the service worker, watches for app updates (lib/update.js) and asks the worker to sync now
+ * and whenever the page regains focus. Drafts are written when the page is hidden or closed.
+ */
 export function startServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
-  navigator.serviceWorker
-    .register('/sw.js', { type: 'module', scope: '/', updateViaCache: 'none' })
+  const registered = navigator.serviceWorker.register('/sw.js', { type: 'module', scope: '/', updateViaCache: 'none' });
+  watchForUpdates(registered, { beforeReload: flushDrafts })
     .catch((err) => console.error('service worker registration failed', err));
   requestSync();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') requestSync();
+    else flushDrafts();
   });
+  window.addEventListener('pagehide', flushDrafts);
   window.addEventListener('focus', requestSync);
 }
 

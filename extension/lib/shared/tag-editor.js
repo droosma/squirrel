@@ -14,10 +14,11 @@ let helpCount = 0; // unique ids: the list page can show more than one editor
 
 /**
  * tagList: parseTagList() result. url: the capture URL (for same-site suggestions).
- * Returns { element, getTags(), setTagList(list) }. getTags() also adds a tag that is still in the input,
- * so a fast "Save" does not lose it.
+ * initialInput: text for the tag input (a restored draft). onChange: called after every change by the user.
+ * Returns { element, getTags(), getDraft(), setTagList(list) }. getTags() also adds a tag that is still in the input,
+ * so a fast "Save" does not lose it. getDraft() changes nothing: { tags, tagInput }.
  */
-export function createTagEditor({ tagList = [], url = null, initial = [] } = {}) {
+export function createTagEditor({ tagList = [], url = null, initial = [], initialInput = '', onChange = () => {} } = {}) {
   let known = tagList;
   let touched = false;
   const chosen = [...initial];
@@ -60,6 +61,7 @@ export function createTagEditor({ tagList = [], url = null, initial = [] } = {})
     }
     chosen.push(tag);
     render();
+    onChange();
     return true;
   }
 
@@ -77,6 +79,7 @@ export function createTagEditor({ tagList = [], url = null, initial = [] } = {})
       touched = true;
       chosen.splice(chosen.indexOf(tag), 1);
       render();
+      onChange();
     })));
     renderSuggestions();
     renderInput();
@@ -112,6 +115,7 @@ export function createTagEditor({ tagList = [], url = null, initial = [] } = {})
       for (const part of parts) add(normalizeTag(part));
     }
     renderInput();
+    onChange();
   });
   input.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
@@ -119,6 +123,7 @@ export function createTagEditor({ tagList = [], url = null, initial = [] } = {})
     commitInput();
   });
   addButton.addEventListener('click', commitInput);
+  input.value = initialInput;
   render();
 
   return {
@@ -126,6 +131,9 @@ export function createTagEditor({ tagList = [], url = null, initial = [] } = {})
     getTags() {
       commitInput();
       return [...chosen];
+    },
+    getDraft() {
+      return { tags: [...chosen], tagInput: input.value };
     },
     /** New suggestions from a fresh GET /api/tags. Visible chips change only if the user has not started yet. */
     setTagList(list) {

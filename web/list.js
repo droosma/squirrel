@@ -1,9 +1,11 @@
 // List page: local items first (not yet on the server), then GET /api/captures, newest first.
 // Search, tag and archive filters; per item: edit note and tags, archive, delete (contract v2, D40).
 // Edits need the network. Offline, the page says so and keeps the user's input (nothing is lost silently).
+// An open edit form is kept as a draft (D44): after a reload (for example an app update) it opens again with the input.
 // Every value from the API or a share is set with textContent (D21).
 import { isHttpUrl, normalizeNote, resolveUrl, STATE, summaryOf } from './lib/capture.js';
 import { deleteRecord, listAll } from './lib/db.js';
+import { createDraft, draftKeys } from './lib/draft.js';
 import { buildQuery, editBody, failureMessage, hasFilters, parseFilters } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
@@ -13,8 +15,10 @@ const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const filters = parseFilters(params);
 const TAG_FILTER_OPTIONS = 12;
+const EDIT_DRAFT = 'draft:edit:';
 let continuationToken = null;
 let tagList = [];
+const editOpeners = new Map(); // item id -> opens its edit form (for drafts restored after a reload)
 
 const LOCAL_LABEL = {
   [STATE.pendingNote]: 'waiting for a note',
@@ -159,6 +163,15 @@ async function loadServer(token = null) {
   continuationToken = typeof body.continuationToken === 'string' ? body.continuationToken : null;
   $('more').hidden = continuationToken === null;
   $('server-status').textContent = $('server-list').children.length === 0 ? 'Nothing here yet.' : '';
+  await restoreEditDrafts();
+}
+
+async function restoreEditDrafts() {
+  for (const key of await draftKeys(EDIT_DRAFT)) {
+    const open = editOpeners.get(key.slice(EDIT_DRAFT.length));
+    const draft = open ? await createDraft(key).load() : null;
+    if (draft) open(draft);
+  }
 }
 
 function serverItem(item) {
@@ -185,10 +198,14 @@ function itemActions(item, li) {
   message.setAttribute('role', 'status');
   const archived = Boolean(item.archivedAt);
 
-  const edit = button('Edit', 'secondary', () => {
+  // restored: a draft from before a reload. The form opens once.
+  const openEdit = (restored = null) => {
+    if (actions.hidden) return;
     actions.hidden = true;
-    box.insertBefore(editForm(item, li, message, () => { actions.hidden = false; }), message);
-  });
+    box.insertBefore(editForm(item, li, message, () => { actions.hidden = false; }, restored), message);
+  };
+  editOpeners.set(item.id, openEdit);
+  const edit = button('Edit', 'secondary', () => openEdit());
   const archive = button(archived ? 'Unarchive' : 'Archive', 'secondary', async () => {
     const result = await callApi('PATCH', item.id, { archived: !archived }, message);
     if (!result) return;
@@ -210,18 +227,24 @@ function itemActions(item, li) {
   return box;
 }
 
-function editForm(item, li, message, close) {
+function editForm(item, li, message, close, restored) {
   const form = document.createElement('form');
   form.className = 'edit-form';
-  const editor = createTagEditor({ tagList, url: item.url, initial: Array.isArray(item.tags) ? item.tags : [] });
+  const draft = createDraft(EDIT_DRAFT + item.id);
+  const saveDraft = () => draft.save({ note: note.value, ...editor.getDraft() });
+  const editor = createTagEditor({
+    tagList, url: item.url, initial: restored?.tags ?? (Array.isArray(item.tags) ? item.tags : []), initialInput: restored?.tagInput ?? '', onChange: saveDraft,
+  });
   const note = document.createElement('textarea');
   note.rows = 3;
   note.maxLength = 2000;
-  note.value = item.note ?? '';
+  note.value = restored?.note ?? item.note ?? '';
   note.setAttribute('aria-label', 'Note');
+  note.addEventListener('input', saveDraft);
   const actions = document.createElement('div');
   actions.className = 'actions';
   actions.append(button('Save', '', null, 'submit'), button('Cancel', 'secondary', () => {
+    draft.clear();
     form.remove();
     message.textContent = '';
     close();
@@ -236,12 +259,14 @@ function editForm(item, li, message, close) {
     }
     const body = editBody(item, { note: normalized.note, tags: editor.getTags() });
     if (!body) {
+      draft.clear();
       form.remove();
       close();
       return;
     }
     const result = await callApi('PATCH', item.id, body, message);
-    if (!result) return; // The form stays open with the user's input.
+    if (!result) return; // The form stays open with the user's input, and the draft stays.
+    draft.clear();
     li.replaceWith(serverItem(result.body)); // contract: replace the local copy with the 200 response
     loadTags();
   });
