@@ -124,3 +124,10 @@ A shared Instagram reel with a note arrived in Cosmos (`client` pwa/1, `sourceTy
   `Accept: text/html` and no tunnel cookie. Next step on the phone: remote debugging (`chrome://inspect`) and `chrome://webapks`.
   New check against the real host: `dotnet build src/Squirrel.Api.Web`, then `cd web && npm run check:install` (CI job "install check"). **Run it after every change to the host or `web/`.**
   Tag editor (PWA + extension): an "i" button (`aria-expanded`) shows the tag help text.
+- PWA updates D44 (2026-11-29): host `PwaVersion` (SHA-256 of the PWA root, 12 hex) replaces `__SQUIRREL_VERSION__` in `/sw.js` (no-cache) and serves `/version.json`;
+  static files get `Cache-Control: no-cache`. `sw.js`: cache `squirrel-<version>` (precache with `cache: 'reload'`), network-first navigations (3 s timeout, cached page offline),
+  cache-first assets, no skipWaiting on install, `clients.claim()` only on the first install. Pure rules in `lib/sw-rules.js`, page logic in `lib/update.js`
+  (path A: ready within 2 s and no interaction -> activate now; path B: on hide), drafts in `lib/draft.js` (kv keys `draft:note:<id>`, `draft:edit:<id>`),
+  explicit IndexedDB `MIGRATIONS` in `lib/db.js` (still version 2). `tag-editor.js` got `onChange`, `initialInput`, `getDraft()` (extension copy synced).
+  Check: `npm run check:install` runs `e2e/*.host.mjs` (install + `update.host.mjs`). `SQUIRREL_HOST_DLL` points at another host build.
+  Phone: the old worker (before D44) has no SKIP_WAITING handler, so close the app once (swipe it away) and open it again. After that, updates are automatic.

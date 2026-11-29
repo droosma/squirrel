@@ -17,11 +17,30 @@ Without the Azure emulators: `dotnet test Squirrel.slnx --filter "Backend!=Azure
 PWA install check: run it after every change to the web host or to `web/`.
 It starts the built web host with the in-memory store on a free port and checks in headless Edge or Chrome:
 no installability errors, the service worker activates, the whole precache list is cached, and the manifest has the share target.
+It also checks app updates (see "PWA updates").
 
 ```powershell
 dotnet build src/Squirrel.Api.Web   # on Windows, a running host locks the build output: build before you start it
 cd web; npm run check:install
 ```
+
+### PWA updates
+
+The web host computes a SHA-256 over every file in the PWA root at startup and serves `/sw.js` with that version in place of `__SQUIRREL_VERSION__` (DESIGN.md D44).
+Any change to a file in `web/` makes `sw.js` different, so the browser installs a new service worker. **Restart the host after you change `web/`.**
+`curl http://localhost:5080/version.json` shows the version. The cache is `squirrel-<version>`. Static files have `Cache-Control: no-cache`.
+
+- The page checks for an update when it opens, when it becomes visible again and every hour while visible.
+- A new version activates and reloads the page at once when it is ready within about 2 s of the page load and you did not touch the page yet.
+  Otherwise it activates when you switch away from the app (the page becomes hidden). There is no prompt.
+- The note page and the list's edit form save a draft to IndexedDB while you type, so a reload does not lose input. Save or Cancel clears the draft.
+- Shares that wait on the device (IndexedDB) survive every update.
+- A host that serves `sw.js` as a plain file (the SWA target, the E2E mock) leaves the placeholder: the version is `dev`,
+  the cache is `squirrel-dev`, and all files go to the network first, with the cache as the offline fallback.
+
+Check against the real host: `npm run check:install` also runs `e2e/update.host.mjs` (install, offline share, deploy, path A, path B, drafts).
+On Windows, a running host locks `bin/Debug`: build with `dotnet build src/Squirrel.Api.Web -c Release` and set
+`SQUIRREL_HOST_DLL` to `src/Squirrel.Api.Web/bin/Release/net10.0/Squirrel.Api.Web.dll`.
 
 ### Web host (self-hosted target)
 
