@@ -13,6 +13,7 @@ v2 implements DESIGN.md D39, D40 and D43. Sections and rows marked **(v2)** are 
 - New endpoints: `PATCH /api/captures/{id}`, `DELETE /api/captures/{id}`, `GET /api/tags`.
 - `GET /api/captures` gets `q`, `tag`, `untagged` and `archived`.
 - Client notes for the PWA and the browser extension.
+- **(v2, pipeline)** `POST /api/captures/{id}/reprocess`, the optional `fromStep` in the queue message, and the shape of `steps` that the pipeline worker writes (DESIGN.md D45).
 
 ## Authentication and authorization
 
@@ -287,6 +288,37 @@ Responses:
 
 A client that queued a DELETE treats 404 as done.
 
+### POST /api/captures/{id}/reprocess (v2, pipeline)
+
+Queues the item for the pipeline again (DESIGN.md D2, D19). The worker runs the steps again, also for an item with a final status.
+
+`{id}` is the item id. It matches the stored id exactly (ordinal, case-sensitive).
+
+Request body: empty, or a JSON object. Every field is optional. The server ignores unknown fields.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `fromStep` | string | `fetch` (default): run every step. `summarise`: keep the stored extracted text and run only the summary. When no extracted text is stored, the worker runs every step. |
+
+Rules:
+
+- The server does not change the item. It enqueues `{ "itemId": "<id>", "reason": "reprocess", "fromStep": "<step>" }` (`fromStep` only when the body has it).
+- The worker sets `status` when it starts. Until then, `status` stays as it is.
+- A second call queues a second job. The worker runs both.
+
+Responses:
+
+| Status | When | Body |
+|---|---|---|
+| 202 | The item exists and the job is queued | `{ "id": "...", "status": "<current status>" }` |
+| 400 | The body is not valid (codes below) | `{ "error": "<code>", "message": "<text>" }` |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list | none |
+| 404 | No item with this id | `{ "error": "not-found", "message": "<text>" }` |
+
+Error codes for 400: `invalid-body` (not empty and not a JSON object, or `fromStep` not a string), `invalid-from-step` (`fromStep` not `fetch` or `summarise`).
+The server validates the body before it looks up the item.
+
 ### GET /api/tags (v2)
 
 Returns every tag in use, with counts. It takes no query parameters. The server ignores unknown parameters.
@@ -351,18 +383,57 @@ Rename and merge of tags are not in v2.
 | `url` | string | The resolved URL. |
 | `title`, `text`, `note` | string or null | As received. `note` can change by PATCH. |
 | `sourceType` | string | Derived from the URL host: `github`, `arxiv`, `youtube`, `reddit`, `instagram`, `podcast` (pca.st, pocketcasts.com), `web` (everything else). |
-| `status` | string | v1 values: `captured`, `processing`, `summarised`, `needs-extractor`, `failed`, `blocked-auth`. The Capture port writes only `captured`. |
+| `status` | string | v1 values: `captured`, `processing`, `summarised`, `needs-extractor`, `failed`, `blocked-auth`. The Capture port writes only `captured`. The worker writes the others (see "Pipeline steps"). |
 | `capturedAt` | string (ISO 8601) | From the client. |
 | `receivedAt` | string (ISO 8601) | Set by the server. |
 | `client` | string | From the client. |
 | `summary` | string or null | The latest summary text. `null` at capture. The Summarise step sets it. |
-| `steps` | array | Empty at capture. Later each entry is `{ step, handler, version, status, startedAt, finishedAt, result, error }`. |
+| `steps` | array | Empty at capture. Later each entry is `{ step, handler, version, status, startedAt, finishedAt, result, error }`. See "Pipeline steps". |
 | `tags` | array of strings | **(v2)** Normalized tags, max 10. `[]` when there are none. Never `null`. |
 | `archivedAt` | string (ISO 8601) or null | **(v2)** When the user archived the item. `null` when not archived. Separate from `status`, which belongs to the pipeline. |
 | `updatedAt` | string (ISO 8601) | **(v2)** The last change by the user: set to `receivedAt` at create, then to the server time by each PATCH that changes a value. Pipeline changes (`status`, `summary`, `steps`) do not change it. |
 
 **(v2)** All timestamps use the fixed-width UTC format of `capturedAt`.
 For items stored before v2, every response has all v2 fields: the store returns `tags` `[]`, `archivedAt` `null` and `updatedAt` equal to `receivedAt`. The schema change is additive (CLAUDE.md, expand/contract).
+
+## Pipeline steps (v2, pipeline)
+
+The pipeline worker (DESIGN.md D5, D6, D45) runs the steps `fetch`, `extract` and `summarise` in this order. For each step it picks one handler by `sourceType` and URL.
+
+Item `status`:
+
+| Status | Set when |
+|---|---|
+| `processing` | The worker starts a run. |
+| `summarised` | The summary step is done. `summary` holds the text. |
+| `needs-extractor` | The fetch is blocked (401, 403, 429 after one retry, a login page), the content type is not HTML, the page is too large, or the extracted text is shorter than the minimum length (D22). No summary. |
+| `blocked-auth` | The summary step cannot log in to Claude Code (D20). Reprocess after the token is renewed. |
+| `failed` | A step failed for good (for example 404), or the worker stopped after its maximum number of attempts (D18). |
+
+The worker never changes `summary` except when the summary step is done.
+
+Each entry in `steps`:
+
+| Field | Type | Notes |
+|---|---|---|
+| `step` | string | `fetch`, `extract`, `summarise`, or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
+| `handler`, `version` | string | The handler name and version, for example `GenericHttpFetch` and `1`. |
+| `status` | string | `done`, `needs-extractor`, `blocked-auth` or `failed`. |
+| `startedAt`, `finishedAt` | string | Fixed-width UTC, like `capturedAt`. |
+| `result` | object or null | Handler output (below). Untrusted text from the web: render it as text, never as HTML. |
+| `error` | string or null | Why the step did not finish with `done`. |
+
+One entry per `step` + `handler` + `version`: a new run replaces the entry with the same three values and keeps entries of other handler versions (D6, D18).
+
+`result` of the v1 handlers:
+
+| Handler | Fields |
+|---|---|
+| `GenericHttpFetch` | `statusCode`, `finalUrl`, `contentType`, `length` (bytes) |
+| `Readability` | `title`, `description`, `image`, `canonicalUrl`, `siteName`, `textLength`, and when text is stored: `contentRef` and `contentLength` |
+| `ClaudeCodeHeadless` | `summary`, `suggestedTags` (at most 5, only tags that exist, D39; the worker does not apply them), `model` |
+
+Large text (the extracted text) is not in the item. It is in a separate content store, and `contentRef` names it. DELETE removes it with the item.
 
 ## Queue message (ProcessingQueue)
 
@@ -373,6 +444,9 @@ Plain JSON, UTF-8, no base64 wrapping. Message TTL is `-1` (never expires).
 ```
 
 `reason` values: `captured`, `reprocess`, `sweep`.
+
+**(v2, pipeline)** Optional `fromStep` (`fetch` or `summarise`), only with `reason` `reprocess`: `{ "itemId": "<id>", "reason": "reprocess", "fromStep": "summarise" }`. Absent means `fetch`.
+The worker skips a `captured` or `sweep` job when the item already has a final status (`summarised`, `needs-extractor`, `failed`, `blocked-auth`). It always runs a `reprocess` job.
 
 **(v2)** A message can point to a deleted item. The worker then completes the job and does no work (see DELETE).
 
