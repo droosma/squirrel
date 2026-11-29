@@ -180,6 +180,7 @@ Our reading: Squirrel is not a product or service for others. It runs the unmodi
 | Knowledge store (graph + vectors) and entity resolution | v2. Options: Cosmos DB vector search, PostgreSQL + pgvector/Apache AGE, Neo4j. |
 | Query port (MCP server over the store) for deep dives in Claude Code | v2, or earlier if wanted. |
 | Digests, TTS, private podcast feed, research runs | v2+, after the knowledge store. |
+| Harvesting agent (an agent that reaches into sources and collects content), e.g. https://github.com/Panniantong/Agent-Reach | Raised by the user 2026-11-29 as a later idea. Revisit after capture polish and content collection. |
 | More capture clients (browser extension, email forward) | A need. The Capture port already supports them. |
 
 ## Things to verify before building
