@@ -83,7 +83,7 @@ jobs:
           path: bundle/efbundle
 
   web-test:
-    name: test (web)
+    name: test (web + extension)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -92,4 +92,8 @@ jobs:
           node-version: 24
       - name: Test
         working-directory: web
+        run: npm test
+      # Also checks that the files shared with the PWA (extension/lib/shared) are exact copies.
+      - name: Test the extension
+        working-directory: extension
         run: npm test

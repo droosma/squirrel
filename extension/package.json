@@ -1,0 +1,10 @@
+{
+  "name": "squirrel-extension",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "sync-shared": "node tools/copy-shared.mjs",
+    "e2e": "node --test --test-concurrency=1 --test-timeout=90000 e2e/*.e2e.mjs"
+  }
+}
