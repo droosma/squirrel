@@ -55,3 +55,9 @@ Each item has an id, a batch and a status. Agents update the status when they fi
 | INST-2 | One service user holds every secret; DB role owns the DB; CLI child inherits the full environment | Separate users/env files for web and worker; Claude token readable only by the worker; DML-only role for hosts, migration role for `efbundle`; minimal CLI environment. | open |
 | INST-3 | No egress control from the LXC | nftables output rules: drop private ranges except DNS and loopback Postgres. | open |
 | INST-4 | Worker not installed by the installer; root cron logs into a user-owned folder; unquoted tarball name; no log rotation; `AllowedHosts=*` | Add the worker service; fix the cron/log ownership; quote; logrotate; set `AllowedHosts`. | open |
+
+## Notes
+
+| Id | Item | Status |
+|---|---|---|
+| AZ-LOGOUT | On the parked Azure (SWA) host, `/.auth/logout` is owned by SWA and logs out on GET; the PWA's POST logout form may not work there. Revisit when the Azure capture target is resumed (D47). | accepted (Azure parked) |
