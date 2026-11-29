@@ -107,6 +107,18 @@ The business logic (Core, pipeline handlers, contract, PWA) does not know which 
 | D37 | Operations: Proxmox `vzdump` backup of the LXC on a schedule plus a nightly `pg_dump` inside it; one restore test before real use. A `/health` endpoint (API, DB, worker heartbeat, disk) for a monitor. Dumps and backups count as secrets (they hold the cookie keys and tokens). Record expiry dates next to each other: Claude token (1 year, D20) and the Entra client secret (max 24 months) | One LXC holds all data, the queue, the keys and the secrets. Without backup and a health signal, a dead worker or full disk goes unnoticed (review 2, findings 4 and 12). |
 | D38 | Network hop: cloudflared points at nginx, not at the app, so both paths enter through nginx. The nginx-to-LXC hop is plain HTTP on the LAN (accepted for a home LAN) | One entry point, one `KnownProxies` address (review 2, finding 9). |
 
+## Capture polish (decided 2026-11-29)
+
+Based on `docs/research/capture-ux.md`. The user: "go with the research … we can always refine later".
+
+| # | Decision | Why |
+|---|---|---|
+| D39 | Flat tags only, no categories. Tags are optional and never block the save. Suggestions on the note page as tap-to-add chips: recent, frequent and same-site tags from a cached `GET /api/tags`; adding a new tag is easy; normalization rules from the research (section 4.4). Later LLM suggestions pick only from existing tags | Filing at capture costs time and search does most re-finding (Whittaker 2011). Showing existing tags makes people reuse them (Golder & Huberman 2006). Unlimited AI tags create near-duplicates (Karakeep #111). |
+| D40 | Edit later: note and tags can be edited after sync; items can be archived or deleted. The list gets search (note, title, URL), a tag filter and an "untagged" filter | Organize later instead of at capture. |
+| D41 | Preview at capture uses what the share already gives (title, text) and, on desktop, what the extension reads from the page. No server-side fetch at capture. A server-side fetch of Reddit/Instagram metadata from the home server is tested later in the worker phase, with an honest user agent | The PWA cannot read Instagram/Reddit pages (CORS). Reusing the user's Instagram session or posing as a crawler breaks their terms. |
+| D42 | Desktop capture = a browser extension (Chromium MV3, Firefox-compatible where cheap) that reads the current page's title, description and image in the user's own session and posts to the same Capture API | Uses the user's own browser view, so blocked sites still give a preview. A bookmarklet cannot read as much. |
+| D43 | Contract v2 (`schemaVersion` 2): `tags[]`, `archivedAt`, update and delete endpoints, `GET /api/tags`, search parameters. The server still accepts v1 bodies, because shares queued offline on the phone are v1 | No capture may be lost during an upgrade (D11). |
+
 Self-hosted phase plan:
 
 | Phase | Content |
