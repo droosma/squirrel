@@ -499,3 +499,6 @@ HANDOFF.md
 handoff-archive/
 *.pem
 *.crx
+
+# Release tarballs (deploy/build-release.sh)
+/dist/

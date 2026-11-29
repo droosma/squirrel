@@ -12,13 +12,14 @@ using Squirrel.Core;
 
 namespace Squirrel.Api.Web;
 
-/// <summary>Configuration-selected adapters (D28), Data Protection keys (D26), forwarded headers (D38) and /health.</summary>
+/// <summary>Configuration-selected adapters (D28), Data Protection keys (D26), forwarded headers (D38) and /health (D37).</summary>
 public static class HostSetup
 {
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// The configuration-selected adapters (<see cref="AdapterServices.AddSquirrelStorage"/>), each with a reachability check for /health.
+    /// Postgres also reports the queue depth and adds a check that no migration is pending.
     /// The host does not migrate the schema: the migration bundle does (D30).
     /// </summary>
     public static void AddSquirrelAdapters(this IServiceCollection services, IConfiguration config)
@@ -34,9 +35,14 @@ public static class HostSetup
         health.Add(config["Queue:Provider"] switch
         {
             "StorageQueue" => Probe("queue", sp => ct => sp.GetRequiredService<QueueClient>().GetPropertiesAsync(ct)),
-            "Postgres" => Probe("queue", PostgresProbe),
+            "Postgres" => Check("queue", PostgresQueueDepth),
             _ => Probe("queue", _ => _ => Task.CompletedTask),
         });
+        if (config["Store:Provider"] == "Postgres" || config["Queue:Provider"] == "Postgres")
+        {
+            health.Add(Check("migrations", PostgresPendingMigrations));
+        }
+
         if (config["Store:Provider"] == "Postgres")
         {
             // The worker runs next to the web host only on the self-hosted target (D47).
@@ -44,6 +50,21 @@ public static class HostSetup
                 "worker", sp => new WorkerCheck(sp.GetRequiredService<IHeartbeatStore>(), sp.GetService<TimeProvider>() ?? TimeProvider.System),
                 failureStatus: null, tags: null, timeout: ProbeTimeout));
         }
+    }
+
+    /// <summary>
+    /// Unhealthy when the root file system has less free space than Health:MinimumFreeDiskMegabytes (default 512).
+    /// In the LXC, Postgres, the releases and the backups share that file system.
+    /// </summary>
+    public static void AddSquirrelDiskCheck(this IServiceCollection services, IConfiguration config)
+    {
+        var minimum = config.GetValue("Health:MinimumFreeDiskMegabytes", 512L);
+        services.AddHealthChecks().AddCheck("disk", () =>
+        {
+            var free = new DriveInfo(Path.GetPathRoot(AppContext.BaseDirectory)!).AvailableFreeSpace / (1024 * 1024);
+            var data = new Dictionary<string, object> { ["freeMegabytes"] = free, ["minimumMegabytes"] = minimum };
+            return free >= minimum ? HealthCheckResult.Healthy(data: data) : HealthCheckResult.Unhealthy(data: data);
+        });
     }
 
     /// <summary>
@@ -86,18 +107,33 @@ public static class HostSetup
 
     /// <summary>
     /// GET /health: 200 when every check passes or is degraded, else 503. Body: {"status":"healthy"}. A caller on loopback or on the allow-list
-    /// also gets the checks (SEC-6) and, on Postgres, the worker heartbeat (D37; null when no worker ever wrote one or the store is down):
-    /// {"status":"healthy","checks":{"store":"healthy","queue":"healthy","worker":"healthy"},"worker":{"lastBeatAt":"...","ageSeconds":12}}.
+    /// also gets the checks (SEC-6), the check data (disk; on Postgres the queue depth and pending migrations) and, on Postgres,
+    /// the worker heartbeat (D37; null when no worker ever wrote one or the store is down):
+    /// {"status":"healthy","checks":{"store":"healthy","queue":"healthy","migrations":"healthy","worker":"healthy","disk":"healthy"},
+    /// "data":{"queue":{"depth":0,"poisoned":0},"migrations":{"pending":0},"disk":{...}},"worker":{"lastBeatAt":"...","ageSeconds":12}}.
     /// </summary>
     public static void MapSquirrelHealth(this WebApplication app) =>
         app.MapHealthChecks("/health", new HealthCheckOptions
         {
-            ResponseWriter = (context, report) => context.Response.WriteAsJsonAsync<object>(!ShowHealthDetails(context)
-                ? new { status = Name(report.Status) }
-                : report.Entries.TryGetValue("worker", out var worker)
-                    ? new { status = Name(report.Status), checks = Checks(report), worker = worker.Data.Count > 0 ? worker.Data : null }
-                    : new { status = Name(report.Status), checks = Checks(report) }),
+            ResponseWriter = (context, report) => context.Response.WriteAsJsonAsync(
+                ShowHealthDetails(context) ? Details(report) : new Dictionary<string, object?> { ["status"] = Name(report.Status) }),
         });
+
+    private static Dictionary<string, object?> Details(HealthReport report)
+    {
+        var body = new Dictionary<string, object?>
+        {
+            ["status"] = Name(report.Status),
+            ["checks"] = report.Entries.ToDictionary(entry => entry.Key, entry => Name(entry.Value.Status)),
+            ["data"] = report.Entries.Where(entry => entry.Key != "worker" && entry.Value.Data.Count > 0).ToDictionary(entry => entry.Key, entry => entry.Value.Data),
+        };
+        if (report.Entries.TryGetValue("worker", out var worker))
+        {
+            body["worker"] = worker.Data.Count > 0 ? worker.Data : null;
+        }
+
+        return body;
+    }
 
     /// <summary>Loopback (the installer and update scripts on the LXC) or a logged-in user on the allow-list.</summary>
     private static bool ShowHealthDetails(HttpContext context) =>
@@ -106,12 +142,28 @@ public static class HostSetup
 
     private static string Name(HealthStatus status) => status.ToString().ToLowerInvariant();
 
-    private static Dictionary<string, string> Checks(HealthReport report) => report.Entries.ToDictionary(entry => entry.Key, entry => Name(entry.Value.Status));
-
     private static Func<CancellationToken, Task> PostgresProbe(IServiceProvider sp) => async ct =>
     {
         await using var db = await sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>().CreateDbContextAsync(ct);
         await db.Database.ExecuteSqlRawAsync("SELECT 1", ct);
+    };
+
+    /// <summary>Queue depth: jobs not poisoned (visible or leased) and poisoned jobs. Reported, not judged.</summary>
+    private static Func<CancellationToken, Task<HealthCheckResult>> PostgresQueueDepth(IServiceProvider sp) => async ct =>
+    {
+        await using var db = await sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>().CreateDbContextAsync(ct);
+        var depth = await db.QueueJobs.CountAsync(job => job.PoisonedAt == null, ct);
+        var poisoned = await db.QueueJobs.CountAsync(job => job.PoisonedAt != null, ct);
+        return HealthCheckResult.Healthy(data: new Dictionary<string, object> { ["depth"] = depth, ["poisoned"] = poisoned });
+    };
+
+    /// <summary>Unhealthy while a migration of this release is not applied. A rolled-back release sees no pending migration (D31).</summary>
+    private static Func<CancellationToken, Task<HealthCheckResult>> PostgresPendingMigrations(IServiceProvider sp) => async ct =>
+    {
+        await using var db = await sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>().CreateDbContextAsync(ct);
+        var pending = (await db.Database.GetPendingMigrationsAsync(ct)).Count();
+        var data = new Dictionary<string, object> { ["pending"] = pending };
+        return pending == 0 ? HealthCheckResult.Healthy(data: data) : HealthCheckResult.Unhealthy(data: data);
     };
 
     /// <summary>Healthy when the latest worker heartbeat is at most WorkerHeartbeat.MaxAge old, else degraded (also with no beat).</summary>
@@ -131,14 +183,21 @@ public static class HostSetup
     }
 
     private static HealthCheckRegistration Probe(string name, Func<IServiceProvider, Func<CancellationToken, Task>> probe) =>
-        new(name, sp => new ProbeCheck(probe(sp)), failureStatus: null, tags: null, timeout: ProbeTimeout);
-
-    private sealed class ProbeCheck(Func<CancellationToken, Task> probe) : IHealthCheck
-    {
-        public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken)
+        Check(name, sp =>
         {
-            await probe(cancellationToken);
-            return HealthCheckResult.Healthy();
-        }
+            var run = probe(sp);
+            return async ct =>
+            {
+                await run(ct);
+                return HealthCheckResult.Healthy();
+            };
+        });
+
+    private static HealthCheckRegistration Check(string name, Func<IServiceProvider, Func<CancellationToken, Task<HealthCheckResult>>> check) =>
+        new(name, sp => new DelegateCheck(check(sp)), failureStatus: null, tags: null, timeout: ProbeTimeout);
+
+    private sealed class DelegateCheck(Func<CancellationToken, Task<HealthCheckResult>> check) : IHealthCheck
+    {
+        public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken) => check(cancellationToken);
     }
 }

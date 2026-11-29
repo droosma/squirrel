@@ -110,6 +110,17 @@ jobs:
           BROWSER_PATH: /usr/bin/google-chrome
         run: npm run check:install
 
+  shellcheck:
+    name: shellcheck (deploy)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: shellcheck
+        run: |
+          shellcheck --version
+          find deploy -name '*.sh' -print0 | xargs -0 shellcheck -x
+          shellcheck deploy/proxmox/install/squirrel-web.initd
+
   web-test:
     name: test (web + extension)
     runs-on: ubuntu-24.04

@@ -67,7 +67,7 @@ curl -b jar.txt http://localhost:5080/.auth/me                           # {"cli
 curl -b jar.txt -X POST http://localhost:5080/api/captures -H 'content-type: application/json' \
   -d '{"schemaVersion":1,"id":"3f2b8c1e-7d4a-4e5b-9c6d-0a1b2c3d4e5f","text":"https://example.com","capturedAt":"2026-11-28T10:00:00Z","client":"curl/1"}'   # 201
 curl -b jar.txt http://localhost:5080/api/captures                       # the list
-curl http://localhost:5080/health                                        # store and queue status (details only from localhost or for an allowed user)
+curl http://localhost:5080/health                                        # store, queue, disk; Postgres: migrations, queue depth, worker (details only from localhost or for an allowed user)
 curl -b jar.txt -X POST http://localhost:5080/.auth/logout               # log out (GET shows a page with a logout button)
 ```
 
@@ -157,6 +157,7 @@ with user secrets: `dotnet user-secrets set "Auth:GitHub:ClientSecret" "<value>"
 | `DataProtection:KeysPath` | Folder for the cookie encryption keys, when `Store:Provider` is not `Postgres` (with `Postgres` the keys are in the table `data_protection_keys`). Set one of the two, or every restart can end all logins. The keys are secrets. |
 | `ReverseProxy:KnownProxies` | Array of proxy IP addresses (the nginx address), for example `ReverseProxy__KnownProxies__0=192.168.1.10`. Only these addresses may set `X-Forwarded-For/Proto/Host`. Empty: the host ignores forwarded headers. |
 | `Web:Root` | The PWA folder, relative to the content root. Default `wwwroot` (a publish copies `web/` there). |
+| `Health:MinimumFreeDiskMegabytes` | `/health` reports the disk as unhealthy below this free space on the root file system. Default `512`. |
 
 The login cookie (`squirrel.auth`) is HttpOnly, Secure, SameSite=Lax, persistent, with a sliding expiry of 90 days.
 Behind nginx, send the forwarded headers, so that the host builds `https://<host>/signin-...` callback URLs:
@@ -205,6 +206,11 @@ No API permissions or optional claims are necessary: the ID token has `tid` and 
 4. Configure: `Auth__GitHub__ClientId` and `Auth__GitHub__ClientSecret`.
 
 A GitHub OAuth app has one callback host. To test real GitHub login on your PC, register a second app with `http://localhost:5080/signin-github`.
+
+## Deploy to Proxmox (self-hosted)
+
+One command on the Proxmox host creates an Alpine LXC and installs Squirrel in it: see [deploy/proxmox/README.md](deploy/proxmox/README.md).
+The `release` workflow builds the release tarball (a tag `v*` publishes a GitHub release).
 
 ## Deploy to Azure
 

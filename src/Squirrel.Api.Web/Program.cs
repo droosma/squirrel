@@ -11,6 +11,7 @@ builder.Services.AddSingleton<CaptureEndpoints>();
 builder.Services.AddSingleton(AllowList.Parse(config["Auth:AllowedUsers"]));
 builder.Services.AddSingleton(ExtensionOrigins.Parse(config["Auth:ExtensionOrigins"]));
 builder.Services.AddSquirrelAdapters(config);
+builder.Services.AddSquirrelDiskCheck(config);
 builder.Services.AddSquirrelDataProtection(config);
 builder.Services.AddSquirrelForwardedHeaders(config);
 builder.AddSquirrelAuth();

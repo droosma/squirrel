@@ -182,12 +182,18 @@ public class ApiTests : IClassFixture<ApiTests.Host>
     }
 
     [Fact]
-    public async Task Health_reports_store_and_queue_to_an_allowed_user()
+    public async Task Health_reports_store_queue_and_disk_to_an_allowed_user()
     {
         var response = await Send(HttpMethod.Get, "/health", "github:42");
+        var body = await HealthBody.ReadAsync(response);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("""{"status":"healthy","checks":{"store":"healthy","queue":"healthy"}}""", await response.Content.ReadAsStringAsync());
+        Assert.Equal("healthy", body.GetProperty("status").GetString());
+        Assert.Equal("""{"store":"healthy","queue":"healthy","disk":"healthy"}""", body.GetProperty("checks").GetRawText());
+        var disk = body.GetProperty("data").GetProperty("disk");
+        Assert.True(disk.GetProperty("freeMegabytes").GetInt64() >= 512);
+        Assert.Equal(512, disk.GetProperty("minimumMegabytes").GetInt64());
+        Assert.False(body.TryGetProperty("worker", out _));
     }
 
     [Theory]
@@ -385,25 +391,15 @@ public class HostSetupTests
         Assert.Contains(key, error.Message);
     }
 
-    /// <summary>A GET from 127.0.0.1, like the installer's health check on the LXC.</summary>
-    private static async Task<(int Status, string Body)> LocalGet(WebHostFactory factory, string path)
-    {
-        factory.Client();
-        var context = await factory.Server.SendAsync(c =>
-        {
-            c.Request.Method = "GET";
-            c.Request.Path = path;
-            c.Connection.RemoteIpAddress = IPAddress.Loopback;
-        });
-        return (context.Response.StatusCode, await new StreamReader(context.Response.Body).ReadToEndAsync());
-    }
-
     [Fact]
     public async Task Health_reports_store_and_queue_to_a_loopback_caller()
     {
         using var factory = new WebHostFactory();
 
-        Assert.Equal((200, """{"status":"healthy","checks":{"store":"healthy","queue":"healthy"}}"""), await LocalGet(factory, "/health"));
+        var (status, body) = await HealthBody.LocalAsync(factory);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("""{"store":"healthy","queue":"healthy","disk":"healthy"}""", body.GetProperty("checks").GetRawText());
     }
 
     [Fact]
@@ -416,7 +412,11 @@ public class HostSetupTests
             ("Queue:Provider", "StorageQueue"),
             ("Storage:ConnectionString", "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;QueueEndpoint=http://127.0.0.1:1/devstoreaccount1;"));
 
-        Assert.Equal((503, """{"status":"unhealthy","checks":{"store":"unhealthy","queue":"unhealthy"}}"""), await LocalGet(factory, "/health"));
+        var (status, body) = await HealthBody.LocalAsync(factory);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
+        Assert.Equal("unhealthy", body.GetProperty("status").GetString());
+        Assert.Equal("""{"store":"unhealthy","queue":"unhealthy","disk":"healthy"}""", body.GetProperty("checks").GetRawText());
     }
 
     [Theory]
@@ -439,10 +439,27 @@ public class HostSetupTests
             ("Postgres:ConnectionString", "Host=127.0.0.1;Port=1;Database=squirrel;Timeout=2"),
             ("DataProtection:KeysPath", Path.Combine(Path.GetTempPath(), "squirrel-unused-" + Guid.NewGuid())));
 
+        var (status, body) = await HealthBody.LocalAsync(factory);
+
         // The worker heartbeat is in the same database, so its check fails too (D37).
-        Assert.Equal((503, """{"status":"unhealthy","checks":{"store":"unhealthy","queue":"unhealthy","worker":"unhealthy"},"worker":null}"""), await LocalGet(factory, "/health"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
+        Assert.Equal("""{"store":"unhealthy","queue":"unhealthy","migrations":"unhealthy","worker":"unhealthy","disk":"healthy"}""", body.GetProperty("checks").GetRawText());
+        Assert.False(body.GetProperty("data").TryGetProperty("queue", out _));
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("worker").ValueKind);
         var keys = factory.Services.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
         Assert.IsType<EntityFrameworkCoreXmlRepository<SquirrelDbContext>>(keys.XmlRepository);
+    }
+
+    [Fact]
+    public async Task Disk_below_the_minimum_free_space_is_unhealthy()
+    {
+        using var factory = new WebHostFactory("Development", false, ("Health:MinimumFreeDiskMegabytes", long.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
+        var (status, body) = await HealthBody.LocalAsync(factory);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
+        Assert.Equal("unhealthy", body.GetProperty("checks").GetProperty("disk").GetString());
+        Assert.Equal(long.MaxValue, body.GetProperty("data").GetProperty("disk").GetProperty("minimumMegabytes").GetInt64());
     }
 
     [Fact]

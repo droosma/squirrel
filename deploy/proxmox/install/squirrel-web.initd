@@ -1,0 +1,28 @@
+#!/sbin/openrc-run
+# shellcheck shell=sh disable=SC2034,SC1091 # openrc-run reads these variables
+# Squirrel web host (DESIGN.md D32, D33). Installed as /etc/init.d/squirrel-web by squirrel-update.
+# Runs as the user squirrel (no shell, no home). Config: /etc/squirrel/squirrel.env (root:squirrel, 0640).
+
+name="squirrel-web"
+description="Squirrel web host (ASP.NET Core)"
+supervisor="supervise-daemon"
+command="/usr/bin/dotnet"
+command_args="/opt/squirrel/current/app/Squirrel.Api.Web.dll"
+command_user="squirrel:squirrel"
+directory="/opt/squirrel/current/app"
+output_log="/var/log/squirrel/web.log"
+error_log="/var/log/squirrel/web.log"
+respawn_delay=5
+
+depend() {
+	need postgresql
+	use net
+	after nftables
+}
+
+start_pre() {
+	checkpath -d -m 0750 -o squirrel:squirrel /var/log/squirrel
+	set -a
+	. /etc/squirrel/squirrel.env
+	set +a
+}
