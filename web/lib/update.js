@@ -22,6 +22,8 @@ export function updateAction({ waiting, hidden, interacted, sinceLoadMs }) {
  * Checks for updates on open, when the page becomes visible again and hourly while visible.
  * Activates a waiting worker as updateAction() says. beforeReload runs before the reload (for example to flush drafts).
  * Call it at page start with the register() promise, so no early interaction is missed.
+ * Resolves to true when it activates a new version at startup: the page then sends nothing to the old worker
+ * (see NETWORK_ROUTES in sw.js) and reloads on controllerchange.
  */
 export async function watchForUpdates(registered, { beforeReload = async () => {} } = {}) {
   const sw = navigator.serviceWorker;
@@ -57,6 +59,7 @@ export async function watchForUpdates(registered, { beforeReload = async () => {
       sinceLoadMs: performance.now(),
     });
     if (action === 'now') registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+    return action === 'now';
   }
 
   // A worker can already be installing when register() resolves (the browser checks on navigation too).
@@ -74,6 +77,7 @@ export async function watchForUpdates(registered, { beforeReload = async () => {
     if (document.visibilityState === 'visible') check();
   }, CHECK_INTERVAL_MS);
 
-  consider();
+  const activating = consider();
   check();
+  return activating;
 }

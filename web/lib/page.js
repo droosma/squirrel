@@ -14,9 +14,11 @@ export const LOGOUT_URL = '/.auth/logout';
 export function startServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   const registered = navigator.serviceWorker.register('/sw.js', { type: 'module', scope: '/', updateViaCache: 'none' });
+  // No sync message to an old worker that is being replaced: it would start it again and delay the switch (sw.js).
+  // After the reload, the new page asks for the sync.
   watchForUpdates(registered, { beforeReload: flushDrafts })
+    .then((activating) => { if (!activating) requestSync(); })
     .catch((err) => console.error('service worker registration failed', err));
-  requestSync();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') requestSync();
     else flushDrafts();

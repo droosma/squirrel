@@ -46,10 +46,26 @@ const SHELL_FILES = [
 // A slow network must not hold up the app shell (for example the note page after a share). After this delay, the cached page.
 const NAVIGATION_TIMEOUT_MS = 3000;
 
+// Requests this worker never answers go straight to the network (Static Routing API, Chromium; other browsers skip it).
+// So they never start an old worker while a new version takes over. Chromium stops the old worker before it activates
+// the new one; a request in that moment starts the old worker again, and the activation then waits until it stops
+// again (about 30 s). Page requests during the switch made path A late by that much (D44, update.host.mjs).
+// /icons/ holds only the favicon and the manifest icons.
+const NETWORK_ROUTES = ['/api/*', '/.auth/*', '/icons/*'];
+
+function addNetworkRoutes(event) {
+  if (typeof event.addRoutes !== 'function' || typeof URLPattern !== 'function') return Promise.resolve();
+  return event.addRoutes(NETWORK_ROUTES.map((pathname) => ({ condition: { urlPattern: new URLPattern({ pathname }) }, source: 'network' })))
+    .catch((err) => console.warn('service worker: static routes not added', err));
+}
+
 // No skipWaiting here: pages loaded with the old version must not end up controlled by this one (D44).
 // cache: 'reload' skips the HTTP cache, so the new cache never gets a stale copy of a file.
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_FILES.map((path) => new Request(path, { cache: 'reload' })))));
+  event.waitUntil(Promise.all([
+    addNetworkRoutes(event),
+    caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_FILES.map((path) => new Request(path, { cache: 'reload' })))),
+  ]));
 });
 
 self.addEventListener('activate', (event) => {

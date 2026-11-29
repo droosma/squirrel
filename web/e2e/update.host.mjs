@@ -50,9 +50,9 @@ async function deploy(build) {
 
 /**
  * Installs the new version and waits until it is waiting, on a page that does not run lib/update.js (/version.json).
- * The next page load then starts with a new version ready (the path A condition), whatever the install time.
- * An install during the page load can take longer than STARTUP_WINDOW_MS on a cold CI runner; path A then
- * correctly waits for "hidden", and the test timed out (flaky). The decision itself has unit tests (tests/update.test.js).
+ * The next page load then starts with a new version ready: the path A condition. The install time of a freshly started
+ * host is then not part of the check (an install that takes longer than STARTUP_WINDOW_MS correctly gives path B).
+ * The decision rules have unit tests (tests/update.test.js).
  */
 async function installNewVersion(v) {
   await navigate(`${base}/version.json`);
@@ -162,6 +162,8 @@ test('path A: after a deploy, the new version activates at startup without user 
 
   await navigate(`${base}/index.html`);
   // list.js with data-build comes only from the new version's cache, so this proves the new worker controls the page.
+  // Before the static network routes in sw.js, a page request during the switch restarted the old worker and Chromium
+  // then held the activation until that worker stopped again (about 30 s): this wait timed out in about 1 of 3 CI runs.
   await p.waitFor(`document.documentElement.dataset.build === 'v2'`, { timeout: 20000, what: 'new version active after reload' });
   assert.deepEqual(await cacheNames(), [`squirrel-${v2}`], 'activate deletes the old cache');
   // BUG-6: the first load after the deploy ran on the old version: old HTML with old JS, not new HTML with old JS.
