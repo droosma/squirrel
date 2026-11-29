@@ -70,6 +70,21 @@ public abstract class CaptureStoreContract
         Assert.Null(page.ContinuationToken);
     }
 
+    /// <summary>SEC-8: PostgreSQL text cannot hold NUL. The capture rules remove it, so such a body is stored, not a 500 that the PWA retries forever.</summary>
+    [Fact]
+    public async Task An_item_captured_from_a_body_with_nul_characters_is_stored_and_read_back()
+    {
+        var store = await EmptyStoreAsync();
+        var id = Guid.NewGuid().ToString();
+        var request = new CaptureRequest(2, id, "https://example.com/n\u0000ul", "ti\u0000tle", "te\u0000xt", "no\u0000te", "2026-11-29T10:00:00Z", "pwa\u0000/1");
+        Assert.True(CaptureValidator.TryBuildItem(request, DateTimeOffset.UnixEpoch, out var item, out _));
+
+        await store.CreateIfAbsentAsync(item, CancellationToken.None);
+
+        var stored = await store.GetAsync(id, CancellationToken.None);
+        Assert.Equal(("https://example.com/nul", "title", "text", "note", "pwa/1"), (stored!.Url, stored.Title, stored.Text, stored.Note, stored.Client));
+    }
+
     [Fact]
     public async Task Create_with_an_existing_id_keeps_the_first_item_and_returns_its_status()
     {

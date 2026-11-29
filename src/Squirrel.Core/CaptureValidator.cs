@@ -24,6 +24,7 @@ public static partial class CaptureValidator
         [NotNullWhen(false)] out ErrorResponse? error)
     {
         item = null;
+        request = WithoutNul(request);
         error = Check(request);
         if (error is not null)
         {
@@ -66,6 +67,14 @@ public static partial class CaptureValidator
             UpdatedAt: FormatTimestamp(receivedAt));
         return true;
     }
+
+    /// <summary>Removes NUL (U+0000) from a client string: PostgreSQL cannot store it in text (SEC-8).</summary>
+    public static string? StripNul(string? value) => value?.Contains('\0') == true ? value.Replace("\0", "", StringComparison.Ordinal) : value;
+
+    private static CaptureRequest? WithoutNul(CaptureRequest? request) =>
+        request is null
+            ? null
+            : request with { Url = StripNul(request.Url), Title = StripNul(request.Title), Text = StripNul(request.Text), Note = StripNul(request.Note), Client = StripNul(request.Client) };
 
     /// <summary>Cuts the value to at most max characters. It does not split a surrogate pair.</summary>
     public static string? Truncate(string? value, int max)

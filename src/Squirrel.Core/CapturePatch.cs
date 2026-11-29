@@ -41,7 +41,7 @@ public sealed record CapturePatch(bool HasNote, string? Note, IReadOnlyList<stri
             {
                 case ("note", JsonValueKind.String or JsonValueKind.Null):
                     hasNote = true;
-                    note = property.Value.GetString();
+                    note = CaptureValidator.StripNul(property.Value.GetString());
                     break;
                 case ("note", _):
                     error = InvalidBody("note must be a string or null.");

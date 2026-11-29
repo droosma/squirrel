@@ -26,6 +26,29 @@ public class CaptureValidatorTests
     }
 
     [Fact]
+    public void Nul_characters_are_removed_from_every_client_string()
+    {
+        var request = Valid() with
+        {
+            Url = "https://example.com/a\u0000b",
+            Title = "A\u0000 title",
+            Text = "\u0000text",
+            Note = "note\u0000",
+            Client = "pwa\u0000/1",
+        };
+
+        Assert.True(CaptureValidator.TryBuildItem(request, Now, out var item, out _));
+        Assert.Equal(("https://example.com/ab", "A title", "text", "note", "pwa/1"), (item.Url, item.Title, item.Text, item.Note, item.Client));
+    }
+
+    [Fact]
+    public void A_url_made_only_of_nul_and_a_text_url_resolves_from_the_text()
+    {
+        Assert.True(CaptureValidator.TryBuildItem(Valid() with { Url = "\u0000" }, Now, out var item, out _));
+        Assert.Equal("https://github.com/owner/repo", item.Url);
+    }
+
+    [Fact]
     public void Valid_request_builds_a_captured_item()
     {
         Assert.True(CaptureValidator.TryBuildItem(Valid(), Now, out var item, out var error));

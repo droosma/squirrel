@@ -44,6 +44,12 @@ public class CapturePatchTests
     }
 
     [Fact]
+    public void Nul_characters_are_removed_from_the_note()
+    {
+        Assert.Equal("a note", Parse("""{"note":"a\u0000 note"}""").Note);
+    }
+
+    [Fact]
     public void Null_note_clears_the_note()
     {
         var patch = Parse("""{"note":null}""");

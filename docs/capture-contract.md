@@ -99,6 +99,8 @@ Request body (JSON):
 | `client` | string | yes | Client id and version, for example `pwa/1` or `extension/1`. |
 | `tags` | array of strings, or null | no | **(v2)** Only in `schemaVersion` 2. Absent or `null` means no tags. The server normalizes the list (see "Tags"). In a `schemaVersion` 1 body the server ignores `tags`. |
 
+The server removes every NUL character (U+0000) from `url`, `title`, `text`, `note` and `client` before it applies the rules below (SEC-8). PostgreSQL cannot store NUL in text, and a client must not retry a body forever.
+
 **(v2)** Shares that a phone queued offline before the upgrade are v1 bodies (D43). The server must accept them for as long as such shares can exist. A v1 body stores an item with `tags` `[]`.
 
 URL resolution (server and client use the same rule):
@@ -241,7 +243,7 @@ Request body (JSON object). Every field is optional. An absent field stays uncha
 
 | Field | Type | Meaning |
 |---|---|---|
-| `note` | string or null | Replaces the note. `null` clears it. Max 2000 characters. |
+| `note` | string or null | Replaces the note. `null` clears it. Max 2000 characters. The server removes every NUL character (U+0000) first. |
 | `tags` | array of strings | Replaces the whole tag list. The server normalizes it (see "Tags"). `[]` removes all tags. `null` is not valid. |
 | `archived` | boolean | `true`: archive. Sets `archivedAt` to the server time, or keeps the existing `archivedAt` if the item is already archived. `false`: unarchive. Sets `archivedAt` to `null`. |
 
