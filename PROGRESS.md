@@ -20,7 +20,7 @@ Read DESIGN.md and docs/capture-contract.md first.
 | S3 | Proxmox one-liner: Alpine LXC, native install, hardening (D33), config prompts, update mode | agent | **parked** on branch `parked/s3-installer` (31225bf, unfinished: emulation 40/43, CI not run). Production deployment waits until the features are ready (2026-11-29) | install + update run on a test LXC |
 | S4 | Deploy to the user's Proxmox, nginx + Cloudflare routes, phone test | main + user | parked (production deployment, later) | phone share lands in Postgres via the public hostname |
 | C0 | Capture UX research (tags, categories, suggestions, desktop capture) | research agent | done: `docs/research/capture-ux.md` | options agreed with the user |
-| C1 | Capture polish: note + tags with suggestions, edit later, list search/manage, desktop capture | agent | next (after the user picks options) | tag a share in two taps; find it by search or tag |
+| C1 | Capture polish: note + tags with suggestions, edit later, list search/manage, desktop capture | backend agent + frontend agent | backend done (2026-11-29, contract v2: tags, PATCH, DELETE, search filters, GET /api/tags); frontend done (2026-11-29: note page tag chips, list search/tag/untagged/archive/edit/delete, MV3 extension; 50 web + 15 extension unit tests, 12 PWA E2E + 2 extension smoke tests in headless Edge against a mock API) | tag a share in two taps; find it by search or tag |
 | F1 | Pipeline worker on this PC: fetch → extract → Claude Code summary | agent | after capture polish (user, 2026-11-29: "focus on collecting first") | a shared link shows a summary in the PWA |
 
 ## Rules for this run
@@ -99,3 +99,11 @@ A shared Instagram reel with a note arrived in Cosmos (`client` pwa/1, `sourceTy
   Local: `setup-local.ps1` starts `squirrel-postgres` (127.0.0.1:5433, user/password/db `squirrel`) and applies migrations; `dotnet run --project src/Squirrel.Api.Web --launch-profile postgres`.
   Stryker: Adapters 75.00% (break 72; Cosmos/Storage code is emulator-only, so no coverage in Stryker; `SquirrelDbContext.cs` excluded because EF caches the model per process,
   so Stryker cannot activate mutants in `OnModelCreating`; the migration test covers the model), Core 98.56% (break 95). Api.Web not re-measured (the run was stopped for low memory).
+- C1 frontend (2026-11-29): `web/lib/tags.js` (contract tag rules, same steps as `TagRules.cs`; suggestions same site → recent → frequent), `tag-editor.js` (chip editor, shared),
+  `tag-cache.js` (GET /api/tags in IndexedDB store `kv`, DB version 2; refreshed on page open and after a sync that posted something), `list-api.js` (filters ↔ query, PATCH bodies with changed fields only).
+  New shares post `schemaVersion` 2 with `tags`. Pending v1 records post unchanged as v1; a v1 record that the note page saves becomes v2. Shell cache `squirrel-shell-v2`.
+  List edits (PATCH/DELETE) need the network: offline the page says so and keeps the input. The contract client note asks for queued offline edits: not built (brief said online-only).
+  E2E: `cd web && npm run e2e`, `cd extension && npm run e2e` (headless Edge via CDP, mock API in `web/e2e/mock-api.mjs`, no packages). CI runs only the unit tests.
+  Extension: `extension/` (MV3, optional host permission requested in the options page, Alt+Shift+S). `lib/shared/` = copies of web files; `npm run sync-shared`, a test checks they are equal.
+  Verified in headless Edge 158: popup `fetch` with `credentials: "include"` sends the `SameSite=Lax; HttpOnly; Secure` cookie, no CORS headers needed, header `Origin: chrome-extension://<id>`. No server change needed.
+  `--load-extension` works in Edge 158 (the smoke test also passes `--disable-features=DisableLoadExtensionCommandLineSwitch`). Firefox and Chrome not tested. Login button opens `/.auth/login/aad` only.
