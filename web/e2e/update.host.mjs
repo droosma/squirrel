@@ -46,6 +46,9 @@ async function deploy(build) {
   const html = (await readFile(index, 'utf8')).replace(/\s*<meta name="build"[^>]*>/, '');
   await writeFile(index, html.replace('</head>', `  <meta name="build" content="${build}">\n</head>`));
   await start();
+  // Warm up the static files of the fresh host. A cold host on a CI runner can make the new worker's install slower
+  // than the startup window (lib/update.js), and path A then waits for "hidden" instead.
+  await Promise.all(['/index.html', '/list.js', '/sw.js'].map(async (path) => (await fetch(`${base}${path}`)).arrayBuffer()));
 }
 
 const build = () => p.evaluate(`document.documentElement.dataset.build ?? null`);
