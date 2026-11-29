@@ -94,7 +94,7 @@ button.secondary { background: transparent; color: var(--accent); }
 
 .item p { margin: 0.35rem 0 0; }
 
-/* A deleted item fades out before it leaves the list (list.js removeDeleted). */
+/* A deleted, archived or restored item fades out before it leaves the list (list.js removeWithStatus). */
 .item.removing {
   opacity: 0;
   max-height: 0 !important;

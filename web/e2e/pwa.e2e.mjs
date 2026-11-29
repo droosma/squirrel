@@ -260,17 +260,35 @@ test('list: edit note and tags with the chip editor; PATCH sends only the change
   assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#server-list .item-tags button')].map((b) => b.textContent)`), ['# rust', '# go']);
 });
 
-test('list: archive hides the item; the archived view shows it with Unarchive', async () => {
+test('list: archive shows "Archived." then removes the item; the archived view restores it the same way', async () => {
   await p.goto(`${base}/index.html?q=Plain`);
   await clickButton('Archive');
   const patch = await until(() => requests('PATCH', '/api/captures/s4')[0], 'PATCH archive');
   assert.deepEqual(patch.body, { archived: true });
-  await p.waitFor(`document.getElementById('server-list').textContent.includes('Archived.')`);
+  await p.waitFor(`document.querySelector('#server-list li [role=status]')?.textContent === 'Archived.'`, { what: '"Archived." in the item' });
+  // After about 2.5 s the item fades out and leaves the DOM. Focus moves to the list heading (no other item here).
+  await p.waitFor(`document.querySelectorAll('#server-list li').length === 0`, { what: 'archived item removed', timeout: 6000 });
+  assert.equal(await p.evaluate(`document.activeElement.id`), 'saved-heading');
+
   await p.goto(`${base}/index.html?q=Plain&archived=true`);
   await p.waitFor(`document.querySelector('#server-list .badge:nth-child(3)')?.textContent === 'archived'`, { what: 'archived badge' });
   await clickButton('Unarchive');
   const unarchive = await until(() => requests('PATCH', '/api/captures/s4')[1], 'PATCH unarchive');
   assert.deepEqual(unarchive.body, { archived: false });
+  await p.waitFor(`document.querySelector('#server-list li [role=status]')?.textContent === 'Restored.'`, { what: '"Restored." in the item' });
+  await p.waitFor(`document.querySelectorAll('#server-list li').length === 0`, { what: 'restored item removed', timeout: 6000 });
+});
+
+test('list: in "All", archive and unarchive update the item in place with no leftover text', async () => {
+  await p.goto(`${base}/index.html?q=Plain&archived=all`);
+  await clickButton('Archive');
+  await p.waitFor(`document.querySelector('#server-list .badge:nth-child(3)')?.textContent === 'archived'`, { what: 'archived badge in place' });
+  await clickButton('Unarchive');
+  await p.waitFor(`!document.querySelector('#server-list .badge:nth-child(3)') && [...document.querySelectorAll('#server-list button')].some((b) => b.textContent === 'Archive')`, { what: 'active item in place' });
+  await sleep(3000); // longer than the status time: the item must not fade out
+  assert.equal(await p.evaluate(`document.querySelectorAll('#server-list li').length`), 1);
+  assert.equal(await p.evaluate(`document.querySelector('#server-list [role=status]').textContent`), '');
+  assert.equal(mock.state.items.get('s4').archivedAt, null);
 });
 
 test('list: delete asks for confirmation, then sends DELETE', async () => {

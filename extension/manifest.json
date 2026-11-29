@@ -3,7 +3,7 @@
   "name": "Squirrel",
   "version": "1.0.0",
   "description": "Save the current page to your Squirrel server, with tags and a note.",
-  "icons": { "128": "icons/icon-192.png" },
+  "icons": { "192": "icons/icon-192.png" },
   "action": {
     "default_popup": "popup.html",
     "default_title": "Save to Squirrel (Alt+Shift+S)"
@@ -18,6 +18,13 @@
     }
   },
   "browser_specific_settings": {
-    "gecko": { "id": "squirrel@localhost", "strict_min_version": "128.0" }
+    "gecko": {
+      "id": "squirrel@localhost",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["browsingActivity", "websiteContent"]
+      }
+    },
+    "gecko_android": { "strict_min_version": "142.0" }
   }
 }

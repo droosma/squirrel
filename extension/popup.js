@@ -7,21 +7,23 @@ import { createTagEditor } from './lib/shared/tag-editor.js';
 import { parseTagList } from './lib/shared/tags.js';
 
 const $ = (id) => document.getElementById(id);
+// Firefox: browser.* returns promises. Its chrome.* is a callback-style porting aid (MDN, WebExtensions JavaScript APIs).
+const ext = globalThis.browser ?? chrome;
 const statusOf = (res) => (res.type === 'opaqueredirect' ? 0 : res.status); // 0: a login redirect
-const { origin } = await chrome.storage.sync.get('origin');
+const { origin } = await ext.storage.sync.get('origin');
 
 if (origin) {
   await start(origin);
 } else {
   $('setup').hidden = false;
-  $('open-options').addEventListener('click', () => chrome.runtime.openOptionsPage());
+  $('open-options').addEventListener('click', () => ext.runtime.openOptionsPage());
 }
 
 async function start(origin) {
-  $('login').addEventListener('click', () => chrome.tabs.create({ url: loginUrl(origin) }));
+  $('login').addEventListener('click', () => ext.tabs.create({ url: loginUrl(origin) }));
   await sendPending(origin);
 
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
   const draft = draftFromPage(tab, await readMeta(tab));
   if (!draft.url) {
     $('status').textContent = 'This page has no web address that Squirrel can save.';
@@ -29,7 +31,7 @@ async function start(origin) {
   }
   showPreview(draft);
 
-  const { tags: cached } = await chrome.storage.local.get('tags');
+  const { tags: cached } = await ext.storage.local.get('tags');
   const editor = createTagEditor({ tagList: parseTagList(cached), url: draft.url });
   $('tags').replaceChildren(editor.element);
   $('capture').hidden = false;
@@ -51,7 +53,7 @@ async function start(origin) {
 async function readMeta(tab) {
   if (!tab?.id) return null;
   try {
-    const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readPageMeta });
+    const [{ result }] = await ext.scripting.executeScript({ target: { tabId: tab.id }, func: readPageMeta });
     return result ?? null;
   } catch {
     return null; // The browser's own pages and the web store cannot be read. The tab title and URL still work.
@@ -77,7 +79,7 @@ async function refreshTags(origin) {
     if (outcome(statusOf(res)) === 'login') showLogin();
     if (!res.ok) return null;
     const body = await res.json();
-    await chrome.storage.local.set({ tags: body });
+    await ext.storage.local.set({ tags: body });
     return parseTagList(body);
   } catch {
     return null;
@@ -136,11 +138,11 @@ function showLogin() {
 }
 
 async function getPending() {
-  return (await chrome.storage.local.get('pending')).pending ?? {};
+  return (await ext.storage.local.get('pending')).pending ?? {};
 }
 
 function setPending(pending) {
-  return chrome.storage.local.set({ pending });
+  return ext.storage.local.set({ pending });
 }
 
 async function removePending(id) {

@@ -1,11 +1,11 @@
-// Smoke test: loads the unpacked extension in headless Edge (or Chrome) and saves a page through
+// Smoke test: loads the unpacked extension in headless Edge or Google Chrome and saves a page through
 // the real popup against the mock API, with a SameSite=Lax HttpOnly session cookie and no CORS headers.
 // Run: cd extension && npm run e2e. Not part of `npm test`, because it needs a browser.
 //
-// The test uses a copy of the extension with two test-only changes to the manifest:
-// host_permissions for the mock origin (the real extension asks for it in the options page, which needs a click)
-// and an empty background worker (so the test can find the extension id). The test calls chrome.* APIs
-// from the extension's options page, because an idle worker can stop between calls.
+// The extension is loaded with CDP Extensions.loadUnpacked over the debugging pipe, because Google Chrome 137 and later
+// ignore --load-extension. The test uses a copy of the extension with one test-only change to the manifest:
+// host_permissions for the mock origin (the real extension asks for it in the options page, which needs a click).
+// The test calls chrome.* APIs from the extension's options page.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -56,16 +56,12 @@ before(async () => {
   await cp(EXTENSION, dir, { recursive: true, filter: (src) => !/[\\/](e2e|tests|tools|node_modules)$/.test(src) });
   const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'));
   manifest.host_permissions = [`${base}/*`];
-  manifest.background = { service_worker: 'smoke-bg.js' };
   await writeFile(join(dir, 'manifest.json'), JSON.stringify(manifest));
-  await writeFile(join(dir, 'smoke-bg.js'), '// test-only background worker\n');
 
-  browser = await launch({
-    extraArgs: [`--load-extension=${dir}`, `--disable-extensions-except=${dir}`, '--disable-features=DisableLoadExtensionCommandLineSwitch'],
-  });
-  const info = await until(async () => (await targets()).find((t) => t.type === 'service_worker' && t.url.endsWith('/smoke-bg.js')), 'extension worker', 15000);
-  ext = await browser.newPage(new URL('options.html', info.url).href);
-  await ext.waitFor(`typeof chrome !== 'undefined' && document.readyState === 'complete'`, { what: 'options page' });
+  browser = await launch({ pipe: true, extraArgs: ['--enable-unsafe-extension-debugging'] });
+  const { id } = await browser.send('Extensions.loadUnpacked', { path: dir });
+  ext = await browser.newPage(`chrome-extension://${id}/options.html`);
+  await ext.waitFor(`location.protocol === 'chrome-extension:' && typeof chrome?.storage?.sync === 'object' && document.readyState === 'complete'`, { what: 'options page' });
   await ext.evaluate(`chrome.storage.sync.set({ origin: ${JSON.stringify(base)} })`);
 });
 

@@ -22,38 +22,28 @@ export function findBrowser() {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Starts the browser and connects over CDP. extraArgs: more command-line switches. */
-export async function launch({ extraArgs = [] } = {}) {
+/**
+ * Starts the browser and connects over CDP. extraArgs: more command-line switches.
+ * pipe: connect over --remote-debugging-pipe instead of a port. CDP allows Extensions.loadUnpacked only over the pipe,
+ * and Google Chrome (137 and later) ignores --load-extension, so the extension smoke test uses the pipe.
+ */
+export async function launch({ extraArgs = [], pipe = false } = {}) {
   const exe = findBrowser();
   if (!exe) throw new Error('No Chromium browser found. Set BROWSER_PATH.');
   const profile = await mkdtemp(join(tmpdir(), 'squirrel-e2e-'));
   const proc = spawn(exe, [
-    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+    '--headless=new', pipe ? '--remote-debugging-pipe' : '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-sync', ...extraArgs, 'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  ], { stdio: pipe ? ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'ignore', 'pipe'] });
   let stderr = '';
   proc.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-2000); });
 
-  let endpoint = null;
-  for (let i = 0; i < 300 && !endpoint; i++) { // a cold start on a CI runner can take more than 10 s
-    await sleep(100);
-    try {
-      const [port, path] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n');
-      endpoint = `ws://127.0.0.1:${port.trim()}${path.trim()}`;
-    } catch { /* not written yet */ }
-  }
-  if (!endpoint) {
-    proc.kill();
-    throw new Error(`The browser (${exe}) did not open a DevTools port within 30 s. stderr:\n${stderr}`);
-  }
-
-  const ws = new WebSocket(endpoint);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  const transport = pipe ? pipeTransport(proc) : await socketTransport(profile, proc, exe, () => stderr);
   let nextId = 1;
   const pending = new Map();
   const listeners = [];
-  ws.onmessage = (event) => {
-    const msg = JSON.parse(event.data);
+  transport.onMessage((text) => {
+    const msg = JSON.parse(text);
     if (msg.id && pending.has(msg.id)) {
       const { resolve, reject } = pending.get(msg.id);
       pending.delete(msg.id);
@@ -62,11 +52,11 @@ export async function launch({ extraArgs = [] } = {}) {
     } else if (msg.method) {
       for (const fn of listeners) fn(msg);
     }
-  };
+  });
 
   function send(method, params = {}, sessionId = undefined) {
     const id = nextId++;
-    ws.send(JSON.stringify({ id, method, params, sessionId }));
+    transport.send(JSON.stringify({ id, method, params, sessionId }));
     return new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject });
       setTimeout(() => {
@@ -90,11 +80,57 @@ export async function launch({ extraArgs = [] } = {}) {
     },
     async close() {
       try { await send('Browser.close'); } catch { /* already gone */ }
-      ws.close();
+      transport.close();
       await sleep(300);
       proc.kill();
       await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
     },
+  };
+}
+
+/** CDP over the pipe: the browser reads fd 3 and writes fd 4. Each message ends with a NUL byte. */
+function pipeTransport(proc) {
+  const [, , , input, output] = proc.stdio;
+  let buffer = '';
+  let handler = () => {};
+  output.setEncoding('utf8');
+  output.on('data', (chunk) => {
+    buffer += chunk;
+    let end;
+    while ((end = buffer.indexOf('\0')) >= 0) {
+      const text = buffer.slice(0, end);
+      buffer = buffer.slice(end + 1);
+      handler(text);
+    }
+  });
+  return {
+    send: (text) => input.write(`${text}\0`),
+    onMessage: (fn) => { handler = fn; },
+    close: () => input.end(),
+  };
+}
+
+/** CDP over a WebSocket: the browser writes its port to DevToolsActivePort in the profile. */
+async function socketTransport(profile, proc, exe, stderr) {
+  let endpoint = null;
+  for (let i = 0; i < 300 && !endpoint; i++) { // a cold start on a CI runner can take more than 10 s
+    await sleep(100);
+    try {
+      const [port, path] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n');
+      endpoint = `ws://127.0.0.1:${port.trim()}${path.trim()}`;
+    } catch { /* not written yet */ }
+  }
+  if (!endpoint) {
+    proc.kill();
+    throw new Error(`The browser (${exe}) did not open a DevTools port within 30 s. stderr:\n${stderr()}`);
+  }
+
+  const ws = new WebSocket(endpoint);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  return {
+    send: (text) => ws.send(text),
+    onMessage: (fn) => { ws.onmessage = (event) => fn(event.data); },
+    close: () => ws.close(),
   };
 }
 

@@ -8,7 +8,7 @@ import { deleteRecord, listAll } from './lib/db.js';
 import { createDraft, draftKeys } from './lib/draft.js';
 import { buildQuery, editBody, failureMessage, hasFilters, parseFilters } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
-import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
+import { fadeMs, focusTarget, matchesArchived, SHOW_MS } from './lib/remove-item.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
 
@@ -210,15 +210,15 @@ function itemActions(item, li) {
   const archive = button(archived ? 'Unarchive' : 'Archive', 'secondary', async () => {
     const result = await callApi('PATCH', item.id, { archived: !archived }, message);
     if (!result) return;
-    // The item left the current view (Active or Archived), so it goes. In "All" it stays, updated.
-    if (filters.archived === 'all') li.replaceWith(serverItem(result.body));
-    else removeItem(li, archived ? 'Unarchived.' : 'Archived.');
+    // An item that still matches the "Show" filter (for example "All") is updated in place. Otherwise it leaves the list.
+    if (matchesArchived(filters.archived, !archived)) li.replaceWith(serverItem(result.body));
+    else removeWithStatus(li, archived ? 'Restored.' : 'Archived.');
   });
   const remove = button('Delete', 'secondary danger', () => {
     actions.replaceChildren(
       line('confirm', 'Delete for good? There is no undo.', 'span'),
       button('Yes, delete', 'danger', async () => {
-        if (await callApi('DELETE', item.id, null, message, { notFoundIsDone: true })) removeDeleted(li);
+        if (await callApi('DELETE', item.id, null, message, { notFoundIsDone: true })) removeWithStatus(li, 'Deleted.');
       }),
       button('Cancel', 'secondary', () => actions.replaceChildren(edit, archive, remove)),
     );
@@ -304,14 +304,10 @@ async function callApi(method, id, body, message, { notFoundIsDone = false } = {
   return null;
 }
 
-function removeItem(li, text) {
-  li.replaceWith(line('status', text));
-}
-
-// The item shows "Deleted." for a moment, then fades out and leaves the DOM (lib/remove-item.js).
-// Focus stays on the item while it shows, then moves to a neighbour or the heading, so it is never lost.
-function removeDeleted(li) {
-  const status = line('status', 'Deleted.');
+// The item shows `text` ("Deleted.", "Archived." or "Restored.") for a moment, then fades out and leaves the DOM
+// (lib/remove-item.js). Focus stays on the item while it shows, then moves to a neighbour or the heading, so it is never lost.
+function removeWithStatus(li, text) {
+  const status = line('status', text);
   status.setAttribute('role', 'status');
   li.replaceChildren(status);
   li.tabIndex = -1;

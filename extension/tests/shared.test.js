@@ -17,3 +17,10 @@ test('manifest: MV3, popup shortcut, and host access only on request', async () 
   assert.deepEqual(manifest.permissions.sort(), ['activeTab', 'scripting', 'storage']);
   assert.equal(manifest.host_permissions, undefined);
 });
+
+test('manifest: one file for Chromium and Firefox (no background worker, gecko id, data consent)', async () => {
+  const manifest = JSON.parse(await readFile(repoPath('extension/manifest.json'), 'utf8'));
+  assert.equal(manifest.background, undefined, 'Firefox MV3 has no service worker; Chromium has no event page');
+  assert.ok(manifest.browser_specific_settings.gecko.id);
+  assert.ok(manifest.browser_specific_settings.gecko.data_collection_permissions.required.length > 0);
+});

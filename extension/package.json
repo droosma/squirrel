@@ -5,6 +5,7 @@
   "scripts": {
     "test": "node --test",
     "sync-shared": "node tools/copy-shared.mjs",
-    "e2e": "node --test --test-concurrency=1 --test-timeout=90000 e2e/*.e2e.mjs"
+    "e2e": "node --test --test-concurrency=1 --test-timeout=90000 e2e/*.e2e.mjs",
+    "lint:firefox": "npx --yes web-ext@10.8.0 lint --source-dir . --ignore-files \"e2e/**\" \"tests/**\" \"tools/**\" package.json README.md"
   }
 }
