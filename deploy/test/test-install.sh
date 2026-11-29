@@ -19,7 +19,12 @@ failures=0
 
 pass() { echo "PASS  $*"; }
 fail() { echo "FAIL  $*"; failures=$((failures + 1)); }
-check() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$name"; else fail "$name"; fi; }
+# A failed check prints the output of its command, indented, to show why.
+check() {
+    local name="$1" out; shift
+    if out="$("$@" 2>&1)"; then pass "$name"; else fail "$name"; printf '%s
+' "$out" | tail -n 20 | sed 's/^/      /'; fi
+}
 fails() { ! "$@"; }
 lxc() { timeout 300 docker exec "$LXC" sh -c "$*"; }
 from_nginx() { timeout 60 docker exec squirrel-nginx sh -c "$*"; }
@@ -71,13 +76,20 @@ timeout 900 docker exec "$LXC" sh -c "apk add -q bash && env $install_env bash /
 # Requests from nginx carry the public host name, like the nginx config in deploy/proxmox/README.md (AllowedHosts, INST-4).
 web() { from_nginx "curl -s -H 'Host: $HOST' $*"; }
 health() { web "-o /tmp/h -w '%{http_code}' http://$LXC_IP:8080/health; echo; cat /tmp/h"; }
-healthy() { health | head -n 1 | grep -qx 200; }
+healthy() {
+    local answer; answer="$(health)"
+    [ "$(echo "$answer" | head -n 1)" = 200 ] && return 0
+    echo "from nginx: $answer"
+    lxc "curl -s -w ' %{http_code}' http://127.0.0.1:8080/health; echo; rc-service squirrel-web status; tail -n 15 /var/log/squirrel/web.log"
+    return 1
+}
 # The detailed /health answer goes only to loopback or an allowed user (SEC-6): read it inside the LXC.
-health_has() { lxc "curl -s http://127.0.0.1:8080/health" | grep -qF "$1"; }
+# Output is captured before the match: "cmd | grep -q" under pipefail fails when grep exits before cmd finished writing (SIGPIPE).
+health_has() { local answer; answer="$(lxc "curl -s http://127.0.0.1:8080/health")"; [[ "$answer" == *"$1"* ]]; }
 anonymous_post_is_401() {
     local headers
     headers="$(web "-D - -o /dev/null -X POST -H 'content-type: application/json' -d '{}' http://$LXC_IP:8080/api/captures")"
-    echo "$headers" | grep -q '^HTTP/1.1 401' && ! echo "$headers" | grep -qi '^location:'
+    [[ "$headers" == "HTTP/1.1 401"* ]] && ! grep -qi '^location:' <<< "$headers"
 }
 current_is() { [ "$(lxc "basename \$(readlink /opt/squirrel/current)")" = "$1" ]; }
 runs_as() { lxc "[ \"\$(stat -c %U /proc/\$(pgrep -f '^/usr/bin/dotnet /opt/squirrel/current/$1/'))\" = $2 ]"; }
