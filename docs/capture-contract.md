@@ -53,12 +53,26 @@ Setting `Auth:AllowedUsers` (environment variable `Auth__AllowedUsers`): comma-s
 **(v2)** These rules apply to every endpoint in this file, also the new ones.
 The server checks authentication and the allow-list first. It answers 401 or 403 before it reads the body, validates parameters or looks up an item. So a 404 never tells an unauthorized caller that an id exists.
 
+### Request checks (self-hosted host)
+
+After the caller check, and before it reads the body, the self-hosted host checks every `/api` request that changes data (POST, PATCH, DELETE) (SEC-3, SEC-4):
+
+| Status | When | Body |
+|---|---|---|
+| 403 | The request comes from another site: the `Origin` header is not the app origin and not an origin in `Auth:ExtensionOrigins`. `Origin: null` passes only with `Sec-Fetch-Site: same-origin`. Without `Origin`, `Sec-Fetch-Site` must be `same-origin` or `none`. A request with neither header (not a browser) passes. | `{ "error": "forbidden-origin", "message": "<text>" }` |
+| 415 | The request has a body, and its `Content-Type` is not `application/json` (parameters such as `charset` are allowed). An empty body needs no `Content-Type`. | `{ "error": "unsupported-media-type", "message": "<text>" }` |
+| 413 | The body is larger than 1 MiB (1048576 bytes). | `{ "error": "body-too-large", "message": "<text>" }` |
+
+Clients send JSON bodies with `Content-Type: application/json`. The PWA and the extension already do.
+The Azure host does not apply these checks: the platform owns `/.auth`, and Azure is a capture-only target that is parked (D47).
+
 ### Login routes
 
 | Route | Behavior |
 |---|---|
 | `GET /.auth/login/{provider}` | Starts the login with `aad` (Microsoft) or `github`. After login, redirects to `post_login_redirect_uri`, else to `/`. A provider that is not enabled returns 404. |
-| `GET /.auth/logout` | Ends the session, then redirects to `post_logout_redirect_uri`, else to `/`. |
+| `POST /.auth/logout` | Self-hosted host. Ends the session, then redirects (302) to `post_logout_redirect_uri` (query string), else to `/`. The same origin check as "Request checks" applies (403 without a body). (SEC-3) |
+| `GET /.auth/logout` | Self-hosted host: does not end the session. Returns an HTML page with a logout button that sends the POST above, so a plain link still works. SWA: ends the session and redirects. |
 | `GET /.auth/me` | Returns the current user (below). Always 200. |
 
 `post_login_redirect_uri` and `post_logout_redirect_uri` must be same-origin: a path that starts with `/` (not `//` or `/\`), or an absolute URL with the app's own scheme, host and port.
@@ -471,6 +485,7 @@ The worker skips a `captured` or `sweep` job when the item already has a final s
 
 - The extension calls the same endpoints on the app origin as the PWA. It sends the user's cookie session from the web host (`credentials: "include"`). There is no separate token.
 - The extension needs host permission for the app origin. The server sends no CORS headers.
+- The self-hosted host accepts a POST, PATCH or DELETE from the extension only when its origin (`chrome-extension://<id>` or `moz-extension://<uuid>`) is in `Auth:ExtensionOrigins`. Else the answer is 403 `forbidden-origin`.
 - Cookie use from an extension context: tested on Edge (headless, 2026-11-29). The `SameSite=Lax; HttpOnly; Secure` cookie is sent with `fetch` from the popup when the extension has host access, and no CORS headers are needed. Chrome and Firefox are not tested yet.
 - `client` is `extension/<version>`, for example `extension/1`. Bodies are `schemaVersion` 2.
 - On 401 or 403 the extension opens `/.auth/login/{provider}` in a tab. It keeps the capture until a POST returns 200 or 201. On 400 it shows the error.

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -27,6 +28,11 @@ public static class SquirrelAuth
     public static void AddSquirrelAuth(this WebApplicationBuilder builder)
     {
         var config = builder.Configuration;
+        if (FakeLoginEnabled(config) && !FakeLoginBuilt)
+        {
+            throw new InvalidOperationException("Auth:FakeLogin:Enabled needs a Debug build. A Release build has no fake login (SEC-7).");
+        }
+
         if (FakeLoginEnabled(config) && !builder.Environment.IsDevelopment())
         {
             throw new InvalidOperationException("Auth:FakeLogin:Enabled is allowed only in the Development environment.");
@@ -96,20 +102,48 @@ public static class SquirrelAuth
                 return Results.BadRequest();
             }
 
+#if DEBUG
             if (fakeLogin)
             {
-                // Development only (checked at startup): sign in as any user, like the SWA CLI emulator.
+                // Development only (checked at startup), and not in a Release build: sign in as any user, like the SWA CLI emulator.
                 var query = context.Request.Query;
                 var principal = Principal(provider, query["userId"].FirstOrDefault() ?? "dev-user", query["userDetails"].FirstOrDefault() ?? "dev@localhost");
                 await context.SignInAsync(principal, new AuthenticationProperties { IsPersistent = true });
                 return Results.Redirect(target);
             }
+#endif
 
             return Results.Challenge(new AuthenticationProperties { RedirectUri = target }, [provider]);
         });
 
-        app.MapGet("/.auth/logout", async (HttpContext context) =>
+        // Logout changes state, so it is a POST from this site (SEC-3). GET shows a page with the logout button, so old links still work.
+        app.MapGet("/.auth/logout", (HttpContext context) =>
         {
+            if (!TryLocalRedirect(context.Request, context.Request.Query["post_logout_redirect_uri"], out _))
+            {
+                return Results.BadRequest();
+            }
+
+            context.Response.Headers.CacheControl = "no-store";
+            var action = HtmlEncoder.Default.Encode("/.auth/logout" + context.Request.QueryString.Value);
+            return Results.Content(
+                $"""
+                <!doctype html>
+                <html lang="en">
+                <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Squirrel: log out</title><link rel="stylesheet" href="/app.css"></head>
+                <body><main><form method="post" action="{action}"><p>Log out of Squirrel on this device?</p><button type="submit">Log out</button></form></main></body>
+                </html>
+                """,
+                "text/html; charset=utf-8");
+        });
+
+        app.MapPost("/.auth/logout", async (HttpContext context, ExtensionOrigins extensionOrigins) =>
+        {
+            if (!RequestGuards.IsAllowedOrigin(context.Request, extensionOrigins))
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
             if (!TryLocalRedirect(context.Request, context.Request.Query["post_logout_redirect_uri"], out var target))
             {
                 return Results.BadRequest();
@@ -143,8 +177,8 @@ public static class SquirrelAuth
             : null;
 
     /// <summary>
-    /// Accepts a same-origin target only: a path that starts with one "/", or an absolute URL with the request's scheme, host and port.
-    /// No value means "/".
+    /// Accepts a same-origin target only: a path that starts with one "/", or an absolute URL with the request's scheme, host and port
+    /// whose path also starts with one "/" (SEC-2: "https://host//evil.example/x" would give "//evil.example/x"). No value means "/".
     /// </summary>
     public static bool TryLocalRedirect(HttpRequest request, string? value, out string target)
     {
@@ -163,7 +197,7 @@ public static class SquirrelAuth
         if (value[0] == '/')
         {
             target = value;
-            return value.Length == 1 || value[1] != '/';
+            return IsOneSlashPath(target);
         }
 
         if (Uri.TryCreate(value, UriKind.Absolute, out var uri)
@@ -171,17 +205,27 @@ public static class SquirrelAuth
             && Uri.Compare(uri, origin, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) == 0)
         {
             target = uri.PathAndQuery + uri.Fragment;
-            return true;
+            return IsOneSlashPath(target);
         }
 
         return false;
     }
+
+    private static bool IsOneSlashPath(string path) => path.StartsWith('/') && (path.Length == 1 || path[1] is not ('/' or '\\'));
 
     /// <summary>The Microsoft user id: tenant id and object id (tid:oid) from the ID token. Both are immutable. The oid alone differs per tenant.</summary>
     public static string? MicrosoftUserId(ClaimsPrincipal? principal) =>
         principal?.FindFirst("tid")?.Value is { Length: > 0 } tid && principal.FindFirst("oid")?.Value is { Length: > 0 } oid ? $"{tid}:{oid}" : null;
 
     private static bool FakeLoginEnabled(IConfiguration config) => config.GetValue<bool>("Auth:FakeLogin:Enabled");
+
+    /// <summary>The fake login exists only in a Debug build (SEC-7). A Release build refuses to start with it on.</summary>
+    public const bool FakeLoginBuilt =
+#if DEBUG
+        true;
+#else
+        false;
+#endif
 
     private static (string Id, string Secret)? Credentials(IConfiguration config, string provider) =>
         config[$"Auth:{provider}:ClientId"] is { Length: > 0 } id && config[$"Auth:{provider}:ClientSecret"] is { Length: > 0 } secret

@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Squirrel.Adapters;
 using Squirrel.Adapters.Postgres;
+using Squirrel.Core;
 
 namespace Squirrel.Api.Web;
 
@@ -76,16 +77,26 @@ public static class HostSetup
         });
     }
 
-    /// <summary>GET /health: 200 when every check passes, else 503. Body: {"status":"healthy","checks":{"store":"healthy","queue":"healthy"}}.</summary>
+    /// <summary>
+    /// GET /health: 200 when every check passes, else 503. Body: {"status":"healthy"}. A caller on loopback or on the allow-list
+    /// also gets the checks (SEC-6): {"status":"healthy","checks":{"store":"healthy","queue":"healthy"}}.
+    /// </summary>
     public static void MapSquirrelHealth(this WebApplication app) =>
         app.MapHealthChecks("/health", new HealthCheckOptions
         {
-            ResponseWriter = (context, report) => context.Response.WriteAsJsonAsync(new
-            {
-                status = Name(report.Status),
-                checks = report.Entries.ToDictionary(entry => entry.Key, entry => Name(entry.Value.Status)),
-            }),
+            ResponseWriter = (context, report) => context.Response.WriteAsJsonAsync<object>(ShowHealthDetails(context)
+                ? new
+                {
+                    status = Name(report.Status),
+                    checks = report.Entries.ToDictionary(entry => entry.Key, entry => Name(entry.Value.Status)),
+                }
+                : new { status = Name(report.Status) }),
         });
+
+    /// <summary>Loopback (the installer and update scripts on the LXC) or a logged-in user on the allow-list.</summary>
+    private static bool ShowHealthDetails(HttpContext context) =>
+        context.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip)
+        || context.RequestServices.GetRequiredService<AllowList>().Check(SquirrelAuth.Caller(context.User)) == Access.Allowed;
 
     private static string Name(HealthStatus status) => status.ToString().ToLowerInvariant();
 

@@ -42,7 +42,10 @@ If you are not logged in, the popup keeps the page and sends it the next time yo
 ## How it talks to the server
 
 - The popup calls `POST /api/captures` and `GET /api/tags` on your server with `credentials: "include"`.
-- The host permission for your server lets the popup call it without CORS headers. The server needs no change.
+- The host permission for your server lets the popup call it without CORS headers.
+- The server accepts saves only from extension origins in `Auth:ExtensionOrigins` (CSRF check, SEC-3). Add `chrome-extension://<id>`
+  (id from `chrome://extensions` or `edge://extensions`) or `moz-extension://<uuid>` (Firefox: `about:debugging`, "Internal UUID").
+  Without it, saves fail with 403 `forbidden-origin`.
 - Tested in headless Edge 158 and Chrome 158 (`npm run e2e`): the `SameSite=Lax`, `HttpOnly`, `Secure` session cookie is sent on the POST from the popup.
   The request has the header `Origin: chrome-extension://<id>`.
 - Chrome docs: an extension page "can talk to remote servers outside of its origin, as long as the extension requests host permissions"

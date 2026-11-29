@@ -80,6 +80,8 @@ button {
 }
 
 button.secondary { background: transparent; color: var(--accent); }
+form.logout { display: inline; }
+button.link { padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-top: 0.5rem; }
 

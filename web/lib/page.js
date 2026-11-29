@@ -73,7 +73,7 @@ export async function showAuthProblem(banner) {
   if (principal) {
     banner.append(
       text(`This account (${principal.userDetails ?? 'unknown'}) has no access to Squirrel. `),
-      link('Log out', LOGOUT_URL),
+      logoutForm('Log out'),
       text(' and log in with an allowed account.'),
     );
   } else {
@@ -86,12 +86,26 @@ export async function showAuthProblem(banner) {
 export async function renderAuthLink(el) {
   const principal = await getPrincipal();
   el.replaceChildren(principal
-    ? link(`Log out (${principal.userDetails ?? 'user'})`, LOGOUT_URL)
+    ? logoutForm(`Log out (${principal.userDetails ?? 'user'})`)
     : link('Log in', LOGIN_URL));
 }
 
 export function text(value) {
   return document.createTextNode(String(value));
+}
+
+/** Logout is a POST (SEC-3): a form with one button that looks like a link. */
+export function logoutForm(label) {
+  const form = document.createElement('form');
+  form.method = 'post';
+  form.action = LOGOUT_URL;
+  form.className = 'logout';
+  const button = document.createElement('button');
+  button.type = 'submit';
+  button.className = 'link';
+  button.textContent = label;
+  form.append(button);
+  return form;
 }
 
 export function link(label, href) {

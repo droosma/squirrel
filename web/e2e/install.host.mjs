@@ -93,3 +93,25 @@ test('the shell is anonymous and /api answers 401 without a redirect (D10, D36)'
   assert.equal(res.status, 401);
   assert.equal(res.headers.get('location'), null);
 });
+
+test('the content security policy blocks nothing on the app pages (SEC-5)', async () => {
+  const res = await fetch(`${base}/`);
+  assert.match(res.headers.get('content-security-policy') ?? '', /script-src 'self'/);
+  await browser.send('Page.enable', {}, p.sessionId);
+  await browser.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `window.__csp = []; document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));`,
+  }, p.sessionId);
+  for (const path of ['/index.html', '/note.html']) {
+    await p.goto(`${base}${path}`);
+    await new Promise((resolve) => { setTimeout(resolve, 500); });
+    assert.deepEqual(await p.evaluate('window.__csp'), [], `CSP violations on ${path}`);
+  }
+});
+
+test('the header logout button logs out with a POST from the page (SEC-3)', async () => {
+  await browser.send('Page.navigate', { url: `${base}/.auth/login/aad?post_login_redirect_uri=/index.html` }, p.sessionId);
+  await p.waitFor(`location.pathname === '/index.html' && document.querySelector('#auth-link form.logout button') !== null`, { what: 'logout button' });
+  await p.evaluate(`document.querySelector('#auth-link form.logout button').click()`);
+  await p.waitFor(`location.pathname === '/' && document.readyState === 'complete'`, { what: 'redirect after logout' });
+  await p.waitFor(`fetch('/.auth/me').then((r) => r.json()).then((me) => me.clientPrincipal === null)`, { what: 'logged out' });
+});

@@ -16,6 +16,11 @@
     <Copy SourceFiles="@(PwaFile)" DestinationFiles="@(PwaFile-&gt;'$(PublishDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
 
+  <!-- Development settings (fake login, in-memory store) never ship in a publish (SEC-7). -->
+  <ItemGroup>
+    <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Squirrel.Adapters\Squirrel.Adapters.csproj" />
   </ItemGroup>

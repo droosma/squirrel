@@ -54,7 +54,8 @@ Development settings (`src/Squirrel.Api.Web/appsettings.Development.json`):
 - Store and queue are in memory (`Store:Provider` and `Queue:Provider` = `InMemory`). Data is lost when the host stops.
 - Fake login is on (`Auth:FakeLogin:Enabled`), like the SWA CLI emulator. `/.auth/login/aad` logs you in as `aad:dev-user` without OAuth.
   Add `?userId=<id>&userDetails=<name>` to log in as another user, for example to see a 403.
-  The host does not start when fake login is on outside the Development environment.
+  The host does not start when fake login is on outside the Development environment, or in a Release build (the fake login is compiled out).
+  A publish does not contain `appsettings.Development.json`.
 - The allow-list is `aad:dev-user`.
 
 Check with curl:
@@ -66,7 +67,8 @@ curl -b jar.txt http://localhost:5080/.auth/me                           # {"cli
 curl -b jar.txt -X POST http://localhost:5080/api/captures -H 'content-type: application/json' \
   -d '{"schemaVersion":1,"id":"3f2b8c1e-7d4a-4e5b-9c6d-0a1b2c3d4e5f","text":"https://example.com","capturedAt":"2026-11-28T10:00:00Z","client":"curl/1"}'   # 201
 curl -b jar.txt http://localhost:5080/api/captures                       # the list
-curl http://localhost:5080/health                                        # store and queue status
+curl http://localhost:5080/health                                        # store and queue status (details only from localhost or for an allowed user)
+curl -b jar.txt -X POST http://localhost:5080/.auth/logout               # log out (GET shows a page with a logout button)
 ```
 
 Contract v2 endpoints (`docs/capture-contract.md`). POST also takes `schemaVersion` 2 with `tags`, and still takes v1 bodies.
@@ -143,7 +145,8 @@ with user secrets: `dotnet user-secrets set "Auth:GitHub:ClientSecret" "<value>"
 | `Auth:AllowedUsers` | Comma-separated `provider:userId` entries (contract, "Allow-list"). Empty denies everyone. |
 | `Auth:Microsoft:ClientId`, `Auth:Microsoft:ClientSecret` | Enables Microsoft login (`/.auth/login/aad`). Without both, the route returns 404. |
 | `Auth:GitHub:ClientId`, `Auth:GitHub:ClientSecret` | Enables GitHub login (`/.auth/login/github`). Without both, the route returns 404. |
-| `Auth:FakeLogin:Enabled` | Development only. The host refuses to start with `true` in any other environment. |
+| `Auth:FakeLogin:Enabled` | Development and Debug builds only. The host refuses to start with `true` in any other environment or in a Release build. |
+| `Auth:ExtensionOrigins` | Comma-separated origins of the browser extension that may save captures, for example `chrome-extension://<id>,moz-extension://<uuid>`. Chrome and Edge show the id on the extensions page; Firefox shows the internal UUID in `about:debugging`. Empty: the extension gets 403 `forbidden-origin`. |
 | `Store:Provider` | `InMemory`, `Cosmos` (then `Cosmos:ConnectionString`, `Cosmos:ConnectionMode`, `Cosmos:DatabaseName`, `Cosmos:ContainerName`) or `Postgres` (then `Postgres:ConnectionString`). Required. |
 | `Queue:Provider` | `InMemory`, `StorageQueue` (then `Storage:ConnectionString`, `Storage:QueueName`; poisoned messages go to `<QueueName>-poison`) or `Postgres` (then `Postgres:ConnectionString`). Required. |
 | `Postgres:ConnectionString` | Npgsql connection string, for example `Host=localhost;Database=squirrel;Username=squirrel;Password=<secret>`. A secret. |
@@ -159,6 +162,15 @@ proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
 proxy_set_header X-Forwarded-Proto $scheme;
 proxy_set_header X-Forwarded-Host  $host;
 ```
+
+### Edge settings (nginx and Cloudflare)
+
+The host sets `Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy` itself. Set these at the edge:
+
+- HSTS in nginx, because nginx terminates TLS: `add_header Strict-Transport-Security "max-age=31536000" always;`
+- A Cloudflare rate limiting rule on the hostname, for example: path starts with `/api/` or `/.auth/`, more than 60 requests per 1 minute per IP, action Block for 10 minutes. The host has no rate limit of its own.
+- `/health` gives details (store and queue) only to a caller on loopback or a logged-in allowed user. Keep `ReverseProxy:KnownProxies` set to the nginx address, and do not run nginx on the same host without it, or every request looks like loopback.
+- The host compares the browser `Origin` with its own scheme and host, so nginx must send `X-Forwarded-Proto` and `X-Forwarded-Host` (above).
 
 ### Find your user id
 

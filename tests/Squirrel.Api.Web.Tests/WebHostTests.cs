@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.Http;
@@ -103,7 +104,7 @@ public class ApiTests : IClassFixture<ApiTests.Host>
     [Fact]
     public async Task Invalid_body_and_page_size_are_400()
     {
-        var body = await Send(HttpMethod.Post, "/api/captures", "github:42", new StringContent("not json"));
+        var body = await Send(HttpMethod.Post, "/api/captures", "github:42", new StringContent("not json", Encoding.UTF8, "application/json"));
         var pageSize = await Send(HttpMethod.Get, "/api/captures?pageSize=0", "github:42");
 
         Assert.Equal(HttpStatusCode.BadRequest, body.StatusCode);
@@ -170,9 +171,20 @@ public class ApiTests : IClassFixture<ApiTests.Host>
     }
 
     [Fact]
-    public async Task Health_reports_store_and_queue()
+    public async Task Health_shows_only_the_status_to_an_anonymous_or_unlisted_caller()
     {
-        var response = await Send(HttpMethod.Get, "/health", null);
+        var anonymous = await Send(HttpMethod.Get, "/health", null);
+        var unlisted = await Send(HttpMethod.Get, "/health", "github:43");
+
+        Assert.Equal(HttpStatusCode.OK, anonymous.StatusCode);
+        Assert.Equal("""{"status":"healthy"}""", await anonymous.Content.ReadAsStringAsync());
+        Assert.Equal("""{"status":"healthy"}""", await unlisted.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Health_reports_store_and_queue_to_an_allowed_user()
+    {
+        var response = await Send(HttpMethod.Get, "/health", "github:42");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("""{"status":"healthy","checks":{"store":"healthy","queue":"healthy"}}""", await response.Content.ReadAsStringAsync());
@@ -211,6 +223,7 @@ public class LoginTests
     [InlineData("https://evil.example/")]
     [InlineData("//evil.example/")]
     [InlineData("http://localhost/")]
+    [InlineData("https://localhost//evil.example/x")]
     public async Task Login_redirect_to_another_origin_is_400(string target)
     {
         using var factory = GitHubConfigured();
@@ -245,18 +258,31 @@ public class LoginTests
     {
         using var factory = new WebHostFactory();
 
-        var local = await factory.Client().GetAsync("/.auth/logout?post_logout_redirect_uri=/note.html");
-        var other = await factory.Client().GetAsync("/.auth/logout?post_logout_redirect_uri=https://evil.example/");
-        var none = await factory.Client().GetAsync("/.auth/logout");
+        var local = await factory.Client().PostAsync("/.auth/logout?post_logout_redirect_uri=/note.html", null);
+        var other = await factory.Client().PostAsync("/.auth/logout?post_logout_redirect_uri=https://evil.example/", null);
+        var sameHostDoubleSlash = await factory.Client().PostAsync("/.auth/logout?post_logout_redirect_uri=" + Uri.EscapeDataString("https://localhost//evil.example/x"), null);
+        var none = await factory.Client().PostAsync("/.auth/logout", null);
 
         Assert.Equal("/note.html", local.Headers.Location!.OriginalString);
         Assert.Equal(HttpStatusCode.BadRequest, other.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, sameHostDoubleSlash.StatusCode);
         Assert.Equal("/", none.Headers.Location!.OriginalString);
     }
 }
 
 public class FakeLoginTests
 {
+#if !DEBUG
+    [Fact]
+    public void A_release_build_has_no_fake_login_and_refuses_the_setting()
+    {
+        using var factory = new WebHostFactory("Development", false, ("Auth:FakeLogin:Enabled", "true"));
+
+        var error = Assert.Throws<InvalidOperationException>(() => factory.Client());
+        Assert.Contains("Debug build", error.Message);
+        Assert.False(SquirrelAuth.FakeLoginBuilt);
+    }
+#else
     [Fact]
     public void Fake_login_outside_development_stops_the_app()
     {
@@ -284,7 +310,9 @@ public class FakeLoginTests
         var login = await client.GetAsync("/.auth/login/aad?post_login_redirect_uri=/note.html");
         var me = await client.GetStringAsync("/.auth/me");
         var post = await client.PostAsync("/api/captures", new StringContent(
-            $$"""{"schemaVersion":1,"id":"{{Guid.NewGuid()}}","text":"https://example.com","capturedAt":"2026-11-28T10:00:00Z","client":"test/1"}"""));
+            $$"""{"schemaVersion":1,"id":"{{Guid.NewGuid()}}","text":"https://example.com","capturedAt":"2026-11-28T10:00:00Z","client":"test/1"}""",
+            Encoding.UTF8,
+            "application/json"));
 
         Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
         Assert.Equal("/note.html", login.Headers.Location!.OriginalString);
@@ -308,13 +336,38 @@ public class FakeLoginTests
         await client.GetAsync("/.auth/login/github?userId=7&userDetails=someone");
         var forbidden = await client.GetAsync("/api/captures");
         var me = await client.GetStringAsync("/.auth/me");
-        await client.GetAsync("/.auth/logout");
+        await client.PostAsync("/.auth/logout", null);
         var afterLogout = await client.GetAsync("/api/captures");
 
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
         Assert.Contains("\"identityProvider\":\"github\",\"userId\":\"7\",\"userDetails\":\"someone\"", me);
         Assert.Equal(HttpStatusCode.Unauthorized, afterLogout.StatusCode);
     }
+
+    [Fact]
+    public async Task Logout_needs_a_post_from_this_site()
+    {
+        using var factory = new WebHostFactory("Development", false, ("Auth:FakeLogin:Enabled", "true"), ("Auth:AllowedUsers", "aad:dev-user"));
+        var client = factory.Client();
+        await client.GetAsync("/.auth/login/aad");
+
+        var page = await client.GetAsync("/.auth/logout?post_logout_redirect_uri=/note.html");
+        var crossSite = new HttpRequestMessage(HttpMethod.Post, "/.auth/logout") { Headers = { { "Origin", "https://evil.example" } } };
+        var crossSiteResponse = await client.SendAsync(crossSite);
+        var stillIn = await client.GetAsync("/api/captures");
+        var sameSite = new HttpRequestMessage(HttpMethod.Post, "/.auth/logout") { Headers = { { "Origin", "https://localhost" } } };
+        var sameSiteResponse = await client.SendAsync(sameSite);
+        var afterLogout = await client.GetAsync("/api/captures");
+
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Equal("no-store", page.Headers.CacheControl!.ToString());
+        Assert.Contains("""<form method="post" action="/.auth/logout?post_logout_redirect_uri=/note.html">""", await page.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Forbidden, crossSiteResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, stillIn.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, sameSiteResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, afterLogout.StatusCode);
+    }
+#endif
 }
 
 public class HostSetupTests
@@ -332,6 +385,27 @@ public class HostSetupTests
         Assert.Contains(key, error.Message);
     }
 
+    /// <summary>A GET from 127.0.0.1, like the installer's health check on the LXC.</summary>
+    private static async Task<(int Status, string Body)> LocalGet(WebHostFactory factory, string path)
+    {
+        factory.Client();
+        var context = await factory.Server.SendAsync(c =>
+        {
+            c.Request.Method = "GET";
+            c.Request.Path = path;
+            c.Connection.RemoteIpAddress = IPAddress.Loopback;
+        });
+        return (context.Response.StatusCode, await new StreamReader(context.Response.Body).ReadToEndAsync());
+    }
+
+    [Fact]
+    public async Task Health_reports_store_and_queue_to_a_loopback_caller()
+    {
+        using var factory = new WebHostFactory();
+
+        Assert.Equal((200, """{"status":"healthy","checks":{"store":"healthy","queue":"healthy"}}"""), await LocalGet(factory, "/health"));
+    }
+
     [Fact]
     public async Task Configured_azure_adapters_report_unreachable_as_unhealthy()
     {
@@ -342,10 +416,7 @@ public class HostSetupTests
             ("Queue:Provider", "StorageQueue"),
             ("Storage:ConnectionString", "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;QueueEndpoint=http://127.0.0.1:1/devstoreaccount1;"));
 
-        var response = await factory.Client().GetAsync("/health");
-
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        Assert.Equal("""{"status":"unhealthy","checks":{"store":"unhealthy","queue":"unhealthy"}}""", await response.Content.ReadAsStringAsync());
+        Assert.Equal((503, """{"status":"unhealthy","checks":{"store":"unhealthy","queue":"unhealthy"}}"""), await LocalGet(factory, "/health"));
     }
 
     [Theory]
@@ -368,10 +439,7 @@ public class HostSetupTests
             ("Postgres:ConnectionString", "Host=127.0.0.1;Port=1;Database=squirrel;Timeout=2"),
             ("DataProtection:KeysPath", Path.Combine(Path.GetTempPath(), "squirrel-unused-" + Guid.NewGuid())));
 
-        var response = await factory.Client().GetAsync("/health");
-
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        Assert.Equal("""{"status":"unhealthy","checks":{"store":"unhealthy","queue":"unhealthy"}}""", await response.Content.ReadAsStringAsync());
+        Assert.Equal((503, """{"status":"unhealthy","checks":{"store":"unhealthy","queue":"unhealthy"}}"""), await LocalGet(factory, "/health"));
         var keys = factory.Services.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
         Assert.IsType<EntityFrameworkCoreXmlRepository<SquirrelDbContext>>(keys.XmlRepository);
     }
@@ -382,9 +450,9 @@ public class HostSetupTests
         var folder = Path.Combine(Path.GetTempPath(), "squirrel-keys-" + Guid.NewGuid());
         try
         {
-            using var factory = new WebHostFactory("Development", false, ("Auth:FakeLogin:Enabled", "true"), ("DataProtection:KeysPath", folder));
+            using var factory = new WebHostFactory("Development", false, ("DataProtection:KeysPath", folder));
 
-            await factory.Client().GetAsync("/.auth/login/aad");
+            factory.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("test").Protect("x");
 
             Assert.NotEmpty(Directory.GetFiles(folder, "key-*.xml"));
         }
@@ -401,11 +469,16 @@ public class HostSetupTests
 public class ForwardedHeadersTests
 {
     // X-Forwarded-Host decides the app's own origin, so the same-origin check of the logout redirect shows whether the headers counted.
-    private static async Task<HttpContext> Logout(WebHostFactory factory, string remoteIp, string target) =>
+    private static async Task<HttpContext> Logout(WebHostFactory factory, string remoteIp, string target, string? origin = null) =>
         await factory.Server.SendAsync(context =>
         {
             context.Connection.RemoteIpAddress = IPAddress.Parse(remoteIp);
-            context.Request.Method = "GET";
+            context.Request.Method = "POST";
+            if (origin is not null)
+            {
+                context.Request.Headers.Origin = origin;
+            }
+
             context.Request.Path = "/.auth/logout";
             context.Request.QueryString = QueryString.Create("post_logout_redirect_uri", target);
             context.Request.Headers["X-Forwarded-Proto"] = "https";
@@ -422,6 +495,18 @@ public class ForwardedHeadersTests
 
         Assert.Equal(StatusCodes.Status302Found, context.Response.StatusCode);
         Assert.Equal("/list", context.Response.Headers.Location.ToString());
+    }
+
+    [Theory]
+    [InlineData("https://squirrel.example", StatusCodes.Status302Found)]
+    [InlineData("http://localhost", StatusCodes.Status403Forbidden)]
+    public async Task The_origin_check_uses_the_forwarded_scheme_and_host(string origin, int expected)
+    {
+        using var factory = new WebHostFactory("Development", false, ("ReverseProxy:KnownProxies:0", "10.0.0.1"));
+
+        var context = await Logout(factory, "10.0.0.1", "/list", origin);
+
+        Assert.Equal(expected, context.Response.StatusCode);
     }
 
     [Theory]
