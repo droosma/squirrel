@@ -1,13 +1,20 @@
 // List page: local items first (not yet on the server), then GET /api/captures, newest first.
+// Search, tag and archive filters; per item: edit note and tags, archive, delete (contract v2, D40).
+// Edits need the network. Offline, the page says so and keeps the user's input (nothing is lost silently).
 // Every value from the API or a share is set with textContent (D21).
-import { isHttpUrl, resolveUrl, STATE, summaryOf } from './lib/capture.js';
+import { isHttpUrl, normalizeNote, resolveUrl, STATE, summaryOf } from './lib/capture.js';
 import { deleteRecord, listAll } from './lib/db.js';
+import { buildQuery, editBody, failureMessage, hasFilters, parseFilters } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
+import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
+import { createTagEditor } from './lib/tag-editor.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const filters = { status: params.get('status') ?? '', sourceType: params.get('sourceType') ?? '' };
+const filters = parseFilters(params);
+const TAG_FILTER_OPTIONS = 12;
 let continuationToken = null;
+let tagList = [];
 
 const LOCAL_LABEL = {
   [STATE.pendingNote]: 'waiting for a note',
@@ -24,33 +31,70 @@ if (params.get('share') === 'lost') {
 }
 renderLocal();
 loadServer();
+loadTags();
 
 onSyncResult(async (result) => {
   await renderLocal();
   if (result.auth) await showAuthProblem($('banner'));
-  if (result.synced > 0) loadServer();
+  if (result.synced > 0) {
+    loadServer();
+    loadTags();
+  }
 });
+
+async function loadTags() {
+  tagList = await cachedTags();
+  renderTagFilter();
+  const fresh = await refreshTagCache();
+  if (fresh) {
+    tagList = fresh;
+    renderTagFilter();
+  }
+}
 
 function setUpFilters() {
   const form = $('filters');
-  for (const [name, value] of Object.entries(filters)) form.elements[name].value = value;
-  form.addEventListener('change', () => form.requestSubmit());
-  // Empty filters stay out of the URL.
+  for (const name of ['q', 'status', 'sourceType', 'archived']) form.elements[name].value = filters[name];
+  form.elements.untagged.checked = filters.untagged;
+  form.addEventListener('change', (event) => {
+    if (event.target.name !== 'q') form.requestSubmit(); // the search box submits on Enter or the button
+  });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    const query = new URLSearchParams();
-    for (const name of Object.keys(filters)) {
-      if (form.elements[name].value) query.set(name, form.elements[name].value);
-    }
-    location.search = query.toString();
+    const untagged = form.elements.untagged.checked;
+    navigate({
+      status: form.elements.status.value,
+      sourceType: form.elements.sourceType.value,
+      q: form.elements.q.value,
+      archived: form.elements.archived.value,
+      untagged,
+      tags: untagged ? [] : filters.tags, // the server rejects untagged together with tag
+    });
   });
   $('more').addEventListener('click', () => loadServer(continuationToken));
 }
 
+/** The page URL holds the filters. Empty and default filters stay out of it. */
+function navigate(next) {
+  location.search = buildQuery(next).toString();
+}
+
+function filterByTag(tag) {
+  if (!filters.tags.includes(tag)) navigate({ ...filters, untagged: false, tags: [...filters.tags, tag] });
+}
+
+// Chosen tag filters are removable chips (AND). Below them: the most used tags as tap-to-add chips.
+function renderTagFilter() {
+  $('tag-filter-chosen').replaceChildren(...filters.tags.map((tag) =>
+    chip(`${tag} ×`, `Remove tag filter ${tag}`, 'chip chosen', () => navigate({ ...filters, tags: filters.tags.filter((t) => t !== tag) }))));
+  const options = filters.untagged ? [] : tagList.filter((t) => !filters.tags.includes(t.tag)).slice(0, TAG_FILTER_OPTIONS);
+  $('tag-filter-options').replaceChildren(...options.map(({ tag }) =>
+    chip(`# ${tag}`, `Filter by tag ${tag}`, 'chip suggestion', () => filterByTag(tag))));
+}
+
 async function renderLocal() {
-  // Local items have no server status or source type, so they show only without filters.
-  const noFilters = !filters.status && !filters.sourceType;
-  const records = noFilters ? (await listAll()).filter((r) => r.state in LOCAL_LABEL) : [];
+  // Local items have no server status, source type or archived state, so they show only without filters.
+  const records = hasFilters(filters) ? [] : (await listAll()).filter((r) => r.state in LOCAL_LABEL);
   records.sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
   $('local-list').replaceChildren(...records.map(localItem));
   $('local').hidden = records.length === 0;
@@ -62,6 +106,7 @@ function localItem(record) {
     url: resolveUrl(record),
     badges: [LOCAL_LABEL[record.state]],
     note: record.note,
+    tags: record.tags,
     capturedAt: record.capturedAt,
   });
   if (record.state === STATE.rejected) {
@@ -71,19 +116,14 @@ function localItem(record) {
   const actions = document.createElement('div');
   actions.className = 'actions';
   if (record.state === STATE.rejected) {
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'secondary';
-    remove.textContent = 'Remove';
-    remove.addEventListener('click', async () => {
+    actions.append(button('Remove', 'secondary', async () => {
       await deleteRecord(record.id);
       renderLocal();
-    });
-    actions.append(remove);
+    }));
   } else {
     const a = document.createElement('a');
     a.href = `/note.html?id=${encodeURIComponent(record.id)}`;
-    a.textContent = record.state === STATE.pendingNote ? 'Add note' : 'Edit note';
+    a.textContent = record.state === STATE.pendingNote ? 'Add tags or a note' : 'Edit tags or note';
     actions.append(a);
   }
   li.append(actions);
@@ -91,12 +131,7 @@ function localItem(record) {
 }
 
 async function loadServer(token = null) {
-  const query = new URLSearchParams();
-  for (const [name, value] of Object.entries(filters)) {
-    if (value) query.set(name, value);
-  }
-  if (token) query.set('continuationToken', token);
-
+  const query = buildQuery(filters, token);
   $('more').hidden = true;
   $('server-status').textContent = 'Loading...';
   let res;
@@ -130,16 +165,124 @@ function serverItem(item) {
   const li = itemShell({
     title: item.title,
     url: item.url,
-    badges: [item.status, item.sourceType],
+    badges: [item.status, item.sourceType, item.archivedAt ? 'archived' : null],
     note: item.note,
+    tags: item.tags,
+    onTag: filterByTag,
     capturedAt: item.capturedAt,
   });
   const summary = summaryOf(item);
   if (summary) li.append(line('summary', summary));
+  li.append(itemActions(item, li));
   return li;
 }
 
-function itemShell({ title, url, badges, note, capturedAt }) {
+function itemActions(item, li) {
+  const box = document.createElement('div');
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  const message = line('status', '');
+  message.setAttribute('role', 'status');
+  const archived = Boolean(item.archivedAt);
+
+  const edit = button('Edit', 'secondary', () => {
+    actions.hidden = true;
+    box.insertBefore(editForm(item, li, message, () => { actions.hidden = false; }), message);
+  });
+  const archive = button(archived ? 'Unarchive' : 'Archive', 'secondary', async () => {
+    const result = await callApi('PATCH', item.id, { archived: !archived }, message);
+    if (!result) return;
+    // The item left the current view (Active or Archived), so it goes. In "All" it stays, updated.
+    if (filters.archived === 'all') li.replaceWith(serverItem(result.body));
+    else removeItem(li, archived ? 'Unarchived.' : 'Archived.');
+  });
+  const remove = button('Delete', 'secondary danger', () => {
+    actions.replaceChildren(
+      line('confirm', 'Delete for good? There is no undo.', 'span'),
+      button('Yes, delete', 'danger', async () => {
+        if (await callApi('DELETE', item.id, null, message, { notFoundIsDone: true })) removeItem(li, 'Deleted.');
+      }),
+      button('Cancel', 'secondary', () => actions.replaceChildren(edit, archive, remove)),
+    );
+  });
+  actions.append(edit, archive, remove);
+  box.append(actions, message);
+  return box;
+}
+
+function editForm(item, li, message, close) {
+  const form = document.createElement('form');
+  form.className = 'edit-form';
+  const editor = createTagEditor({ tagList, url: item.url, initial: Array.isArray(item.tags) ? item.tags : [] });
+  const note = document.createElement('textarea');
+  note.rows = 3;
+  note.maxLength = 2000;
+  note.value = item.note ?? '';
+  note.setAttribute('aria-label', 'Note');
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  actions.append(button('Save', '', null, 'submit'), button('Cancel', 'secondary', () => {
+    form.remove();
+    message.textContent = '';
+    close();
+  }));
+  form.append(line('label', 'Tags'), editor.element, line('label', 'Note'), note, actions);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const normalized = normalizeNote(note.value);
+    if (normalized.error) {
+      message.textContent = normalized.error;
+      return;
+    }
+    const body = editBody(item, { note: normalized.note, tags: editor.getTags() });
+    if (!body) {
+      form.remove();
+      close();
+      return;
+    }
+    const result = await callApi('PATCH', item.id, body, message);
+    if (!result) return; // The form stays open with the user's input.
+    li.replaceWith(serverItem(result.body)); // contract: replace the local copy with the 200 response
+    loadTags();
+  });
+  return form;
+}
+
+/**
+ * Sends PATCH or DELETE. Returns { body } on success. On failure it shows why in `message`
+ * and returns null, so the caller keeps the user's input.
+ */
+async function callApi(method, id, body, message, { notFoundIsDone = false } = {}) {
+  message.textContent = method === 'DELETE' ? 'Deleting...' : 'Saving...';
+  let res;
+  try {
+    res = await fetch(`/api/captures/${encodeURIComponent(id)}`, {
+      method,
+      headers: body ? { 'content-type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined,
+      credentials: 'same-origin',
+      redirect: 'manual',
+    });
+  } catch {
+    message.textContent = failureMessage({ offline: true });
+    return null;
+  }
+  const status = res.type === 'opaqueredirect' ? 401 : res.status;
+  const json = await res.json().catch(() => null);
+  if (res.ok || (notFoundIsDone && status === 404)) {
+    message.textContent = '';
+    return { body: json };
+  }
+  message.textContent = failureMessage({ status, error: json });
+  if (status === 401 || status === 403) await showAuthProblem($('banner'));
+  return null;
+}
+
+function removeItem(li, text) {
+  li.replaceWith(line('status', text));
+}
+
+function itemShell({ title, url, badges, note, tags, onTag, capturedAt }) {
   const li = document.createElement('li');
   li.className = 'item';
 
@@ -179,12 +322,37 @@ function itemShell({ title, url, badges, note, capturedAt }) {
   }
   li.append(meta);
 
+  if (Array.isArray(tags) && tags.length > 0) {
+    const row = document.createElement('div');
+    row.className = 'chips item-tags';
+    // A tap on a tag of a server item filters the list by that tag.
+    row.append(...tags.map((tag) => (onTag
+      ? chip(`# ${tag}`, `Filter by tag ${tag}`, 'chip tag', () => onTag(tag))
+      : line('chip tag', `# ${tag}`, 'span'))));
+    li.append(row);
+  }
+
   if (note) li.append(line('note', note));
   return li;
 }
 
-function line(className, value) {
-  const p = document.createElement('p');
+function button(label, className, onClick, type = 'button') {
+  const b = document.createElement('button');
+  b.type = type;
+  if (className) b.className = className;
+  b.textContent = label;
+  if (onClick) b.addEventListener('click', onClick);
+  return b;
+}
+
+function chip(label, ariaLabel, className, onClick) {
+  const b = button(label, className, onClick);
+  b.setAttribute('aria-label', ariaLabel);
+  return b;
+}
+
+function line(className, value, tag = 'p') {
+  const p = document.createElement(tag);
   p.className = className;
   p.textContent = String(value);
   return p;

@@ -19,6 +19,11 @@
     <p id="banner" class="banner" hidden></p>
     <!-- A GET form puts the filters in the page URL. list.js passes them on to GET /api/captures. -->
     <form id="filters" method="get" action="/index.html">
+      <div class="search-row">
+        <input type="search" name="q" maxlength="200" placeholder="Search note, title, link" aria-label="Search">
+        <button type="submit">Search</button>
+      </div>
+      <div class="filter-row">
       <label>Status
         <select name="status">
           <option value="">All</option>
@@ -42,7 +47,19 @@
           <option value="podcast">podcast</option>
         </select>
       </label>
-      <noscript><button type="submit">Filter</button></noscript>
+      <label>Show
+        <select name="archived">
+          <option value="false">Active</option>
+          <option value="true">Archived</option>
+          <option value="all">All</option>
+        </select>
+      </label>
+      </div>
+      <label class="check"><input type="checkbox" name="untagged" value="true"> Untagged only</label>
+      <div id="tag-filter" class="tag-filter">
+        <div id="tag-filter-chosen" class="chips chosen" aria-label="Tag filter"></div>
+        <div id="tag-filter-options" class="chips suggestions" aria-label="Filter by tag"></div>
+      </div>
     </form>
     <section id="local" hidden>
       <h2>On this device</h2>

@@ -1,11 +1,17 @@
 // Note page: the service worker sends the user here after a share (note.html?id=<id>).
-import { NOTE_MAX, normalizeNote, resolveUrl, STATE } from './lib/capture.js';
+// The share is already saved on the device (D11). This page only adds tags and a note.
+// The preview uses only what the share gives (D41): no network fetch for page metadata.
+import { NOTE_MAX, normalizeNote, resolveUrl, SCHEMA_VERSION, STATE } from './lib/capture.js';
 import { getRecord, putRecord } from './lib/db.js';
 import { onSyncResult, requestSync, showAuthProblem, startServiceWorker } from './lib/page.js';
+import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
+import { createTagEditor } from './lib/tag-editor.js';
+import { hostOf } from './lib/tags.js';
 
 const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get('id');
 let saved = false;
+let editor = null;
 
 startServiceWorker();
 onSyncResult(async (result) => {
@@ -33,19 +39,30 @@ async function show() {
   }
 
   const url = resolveUrl(record);
+  $('share-host').textContent = url ? hostOf(url) ?? '' : '';
   $('share-title').textContent = record.title ?? url ?? 'Shared item';
+  // Android often sends "title + URL" as text. Show only what the title and the URL line do not show already.
+  const extra = (record.text ?? '').replace(/https?:\/\/\S+/gi, '').trim();
+  $('share-text').hidden = extra === '' || extra === record.title;
+  $('share-text').textContent = extra;
   $('share-url').textContent = url ?? '';
   $('no-url').hidden = url !== null;
   $('note').value = record.note ?? '';
   updateCount();
+
+  // Cached suggestions first, so the chips show at once, also offline. Then refresh in the background.
+  editor = createTagEditor({ tagList: await cachedTags(), url, initial: record.tags ?? [] });
+  $('tags').replaceChildren(editor.element);
   $('share').hidden = false;
+  const fresh = await refreshTagCache();
+  if (fresh) editor.setTagList(fresh);
 }
 
 function updateCount() {
   $('count').textContent = String($('note').value.length);
 }
 
-async function save(noteValue) {
+async function save(noteValue, tags) {
   const { note, error } = normalizeNote(noteValue);
   $('note-error').hidden = !error;
   $('note-error').textContent = error ?? '';
@@ -56,7 +73,10 @@ async function save(noteValue) {
     $('status').textContent = 'This share is already synced.';
     return;
   }
-  await putRecord({ ...record, note, state: STATE.pendingSync, error: undefined, updatedAt: new Date().toISOString() });
+  // A v1 record from an older service worker becomes v2 here, because it now has tags.
+  await putRecord({
+    ...record, schemaVersion: SCHEMA_VERSION, note, tags, state: STATE.pendingSync, error: undefined, updatedAt: new Date().toISOString(),
+  });
   saved = true;
   $('share').hidden = true;
   $('status').textContent = 'Saved. Syncing...';
@@ -70,7 +90,7 @@ async function stillLocal() {
 $('note').addEventListener('input', updateCount);
 $('note-form').addEventListener('submit', (event) => {
   event.preventDefault();
-  save($('note').value);
+  save($('note').value, editor.getTags());
 });
-$('save-plain').addEventListener('click', () => save(null));
+$('save-plain').addEventListener('click', () => save(null, []));
 $('note').maxLength = NOTE_MAX;

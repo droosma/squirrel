@@ -7,8 +7,9 @@
 import { buildCapture, STATE } from './lib/capture.js';
 import { idbStore, putRecord } from './lib/db.js';
 import { SYNC_TAG, syncPending } from './lib/sync.js';
+import { refreshTagCache } from './lib/tag-cache.js';
 
-const SHELL_CACHE = 'squirrel-shell-v1';
+const SHELL_CACHE = 'squirrel-shell-v2';
 const SHELL_FILES = [
   '/',
   '/index.html',
@@ -18,8 +19,12 @@ const SHELL_FILES = [
   '/note.js',
   '/lib/capture.js',
   '/lib/db.js',
+  '/lib/list-api.js',
   '/lib/page.js',
   '/lib/sync.js',
+  '/lib/tag-cache.js',
+  '/lib/tag-editor.js',
+  '/lib/tags.js',
   '/manifest.webmanifest',
   '/icons/icon.svg',
   '/icons/icon-192.png',
@@ -96,6 +101,7 @@ function syncAll({ askRetry }) {
   running ??= (async () => {
     try {
       const result = await syncPending({ store: idbStore, fetchFn: fetch });
+      if (result.synced > 0) await refreshTagCache(fetch); // new tags become suggestions
       if (askRetry && result.retry && self.registration.sync) {
         await self.registration.sync.register(SYNC_TAG).catch(() => {});
       }
