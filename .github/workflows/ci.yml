@@ -100,6 +100,8 @@ jobs:
         run: dotnet build src/Squirrel.Api.Web
       - name: Check
         working-directory: web
+        env:
+          BROWSER_PATH: /usr/bin/google-chrome
         run: npm run check:install
 
   web-test:

@@ -30,10 +30,12 @@ export async function launch({ extraArgs = [] } = {}) {
   const proc = spawn(exe, [
     '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-sync', ...extraArgs, 'about:blank',
-  ], { stdio: 'ignore' });
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = '';
+  proc.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-2000); });
 
   let endpoint = null;
-  for (let i = 0; i < 100 && !endpoint; i++) {
+  for (let i = 0; i < 300 && !endpoint; i++) { // a cold start on a CI runner can take more than 10 s
     await sleep(100);
     try {
       const [port, path] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n');
@@ -42,7 +44,7 @@ export async function launch({ extraArgs = [] } = {}) {
   }
   if (!endpoint) {
     proc.kill();
-    throw new Error('The browser did not open a DevTools port within 10 s.');
+    throw new Error(`The browser (${exe}) did not open a DevTools port within 30 s. stderr:\n${stderr}`);
   }
 
   const ws = new WebSocket(endpoint);
