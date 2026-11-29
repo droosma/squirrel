@@ -355,6 +355,62 @@ public class CaptureEndpointsTests
         Assert.Equal(201, (await Post(Body())).StatusCode);
     }
 
+    private Task<EndpointResult> Reprocess(string id, string body, CallerIdentity? caller = null) =>
+        endpoints.ReprocessAsync(caller ?? Allowed, id, body, CancellationToken.None);
+
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("  ", null)]
+    [InlineData("{}", null)]
+    [InlineData("""{"fromStep":"fetch","other":1}""", "fetch")]
+    [InlineData("""{"fromStep":"summarise"}""", "summarise")]
+    public async Task Reprocess_is_202_with_the_current_status_and_queues_a_reprocess_job(string body, string? fromStep)
+    {
+        await Post(Body());
+        store.Items[Id] = store.Items[Id] with { Status = CaptureStatus.Summarised };
+        queue.Messages.Clear();
+
+        var result = await Reprocess(Id, body);
+
+        Assert.Equal(202, result.StatusCode);
+        Assert.Equal(new CaptureResponse(Id, "summarised"), result.Body);
+        Assert.Equal([new ProcessingMessage(Id, ProcessingReason.Reprocess, fromStep)], queue.Messages);
+        Assert.Equal(CaptureStatus.Summarised, store.Items[Id].Status);
+    }
+
+    [Theory]
+    [InlineData("not json", "invalid-body")]
+    [InlineData("[]", "invalid-body")]
+    [InlineData("""{"fromStep":1}""", "invalid-body")]
+    [InlineData("""{"fromStep":null}""", "invalid-body")]
+    [InlineData("""{"fromStep":"extract"}""", "invalid-from-step")]
+    [InlineData("""{"fromStep":"Summarise"}""", "invalid-from-step")]
+    public async Task Reprocess_with_an_invalid_body_is_400_before_the_lookup(string body, string error)
+    {
+        var result = await Reprocess("unknown", body);
+
+        Assert.Equal(400, result.StatusCode);
+        Assert.Equal(error, Json(result).GetProperty("error").GetString());
+        Assert.Empty(queue.Messages);
+    }
+
+    [Fact]
+    public async Task Reprocess_of_an_unknown_id_is_404_and_queues_nothing()
+    {
+        var result = await Reprocess("unknown", "");
+
+        Assert.Equal(404, result.StatusCode);
+        Assert.Equal("not-found", Json(result).GetProperty("error").GetString());
+        Assert.Empty(queue.Messages);
+    }
+
+    [Fact]
+    public async Task Reprocess_checks_access_first()
+    {
+        Assert.Equal(new EndpointResult(401, null), await endpoints.ReprocessAsync(null, "unknown", "not json", CancellationToken.None));
+        Assert.Equal(new EndpointResult(403, null), await Reprocess("unknown", "not json", NotAllowed));
+    }
+
     [Fact]
     public async Task Tags_lists_tags_with_counts_and_hosts()
     {

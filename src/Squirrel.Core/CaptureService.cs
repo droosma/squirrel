@@ -54,6 +54,18 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
     /// <summary>Hard delete. Queued jobs stay: the worker completes a job whose item does not exist.</summary>
     public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken) => store.DeleteAsync(id, cancellationToken);
 
+    /// <summary>Queues the item for the pipeline again (reason reprocess). Does not change the item. Null when no item has this id.</summary>
+    public async Task<CaptureResponse?> ReprocessAsync(string id, string? fromStep, CancellationToken cancellationToken)
+    {
+        if (await store.GetAsync(id, cancellationToken) is not { } item)
+        {
+            return null;
+        }
+
+        await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Reprocess, fromStep), cancellationToken);
+        return new CaptureResponse(id, item.Status);
+    }
+
     public async Task<TagListResponse> ListTagsAsync(CancellationToken cancellationToken) =>
         new(await store.ListTagsAsync(cancellationToken));
 }

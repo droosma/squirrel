@@ -44,6 +44,8 @@ app.MapPatch("/api/captures/{id}", async (HttpContext context, string id, Captur
     ToResult(await endpoints.PatchAsync(SquirrelAuth.Caller(context.User), id, await ReadBody(context), context.RequestAborted)));
 app.MapDelete("/api/captures/{id}", async (HttpContext context, string id, CaptureEndpoints endpoints) =>
     ToResult(await endpoints.DeleteAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
+app.MapPost("/api/captures/{id}/reprocess", async (HttpContext context, string id, CaptureEndpoints endpoints) =>
+    ToResult(await endpoints.ReprocessAsync(SquirrelAuth.Caller(context.User), id, await ReadBody(context), context.RequestAborted)));
 app.MapGet("/api/tags", async (HttpContext context, CaptureEndpoints endpoints) =>
     ToResult(await endpoints.ListTagsAsync(SquirrelAuth.Caller(context.User), context.RequestAborted)));
 

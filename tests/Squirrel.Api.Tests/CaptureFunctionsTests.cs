@@ -131,6 +131,22 @@ public class CaptureFunctionsTests
     }
 
     [Fact]
+    public async Task Reprocess_is_202_and_queues_a_reprocess_job()
+    {
+        await Post(Allowed);
+        queue.Messages.Clear();
+
+        var response = (FakeHttpResponseData)await functions.ReprocessCapture(
+            new FakeHttpRequestData("POST", Url + "/" + Id + "/reprocess", """{"fromStep":"summarise"}""", Allowed), Id, CancellationToken.None);
+        var denied = (FakeHttpResponseData)await functions.ReprocessCapture(new FakeHttpRequestData("POST", Url + "/x/reprocess", null, NotAllowed), "x", CancellationToken.None);
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.Equal("captured", JsonDocument.Parse(response.ReadBody()).RootElement.GetProperty("status").GetString());
+        Assert.Equal([new ProcessingMessage(Id, "reprocess", "summarise")], queue.Messages);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+
+    [Fact]
     public async Task Tags_lists_tags_and_checks_access()
     {
         store.Items[Id] = Item() with { Tags = ["rust"] };

@@ -89,6 +89,22 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
         return await service.DeleteAsync(id, cancellationToken) ? new EndpointResult(204, null) : NotFound(id);
     }
 
+    /// <summary>POST /api/captures/{id}/reprocess: 202 with the current status. The body (optional fromStep) is validated before the item is looked up.</summary>
+    public async Task<EndpointResult> ReprocessAsync(CallerIdentity? caller, string id, string body, CancellationToken cancellationToken)
+    {
+        if (Deny(caller) is { } denied)
+        {
+            return denied;
+        }
+
+        if (!TryParseFromStep(body, out var fromStep, out var error))
+        {
+            return new EndpointResult(400, error);
+        }
+
+        return await service.ReprocessAsync(id, fromStep, cancellationToken) is { } response ? new EndpointResult(202, response) : NotFound(id);
+    }
+
     /// <summary>GET /api/tags: every tag in use with counts. Query parameters are ignored.</summary>
     public async Task<EndpointResult> ListTagsAsync(CallerIdentity? caller, CancellationToken cancellationToken)
     {
@@ -98,6 +114,49 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
         }
 
         return new EndpointResult(200, await service.ListTagsAsync(cancellationToken));
+    }
+
+    /// <summary>An empty body, or a JSON object with an optional fromStep of fetch or summarise.</summary>
+    private static bool TryParseFromStep(string body, out string? fromStep, out ErrorResponse? error)
+    {
+        fromStep = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return true;
+        }
+
+        JsonElement? root;
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            root = document.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            root = null;
+        }
+
+        var value = default(JsonElement);
+        if (root is not { ValueKind: JsonValueKind.Object } json || (json.TryGetProperty("fromStep", out value) && value.ValueKind != JsonValueKind.String))
+        {
+            error = new ErrorResponse("invalid-body", "The body must be empty or a JSON object with an optional string fromStep.");
+            return false;
+        }
+
+        if (value.ValueKind == JsonValueKind.Undefined)
+        {
+            return true;
+        }
+
+        fromStep = value.GetString();
+        if (fromStep is PipelineSteps.Fetch or PipelineSteps.Summarise)
+        {
+            return true;
+        }
+
+        error = new ErrorResponse("invalid-from-step", "fromStep must be fetch or summarise.");
+        return false;
     }
 
     private static EndpointResult NotFound(string id) => new(404, new ErrorResponse("not-found", $"No item with id '{id}'."));

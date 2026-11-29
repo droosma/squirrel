@@ -35,6 +35,13 @@ public sealed class CaptureFunctions(CaptureEndpoints endpoints)
         CancellationToken cancellationToken) =>
         await Write(req, await endpoints.DeleteAsync(Caller(req), id, cancellationToken));
 
+    [Function("ReprocessCapture")]
+    public async Task<HttpResponseData> ReprocessCapture(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "captures/{id}/reprocess")] HttpRequestData req,
+        string id,
+        CancellationToken cancellationToken) =>
+        await Write(req, await endpoints.ReprocessAsync(Caller(req), id, await req.ReadAsStringAsync() ?? "", cancellationToken));
+
     [Function("ListTags")]
     public async Task<HttpResponseData> ListTags(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "tags")] HttpRequestData req,

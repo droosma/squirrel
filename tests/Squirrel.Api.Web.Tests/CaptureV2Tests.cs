@@ -63,6 +63,8 @@ public class CaptureV2Tests : IClassFixture<CaptureV2Tests.Host>
             await Send(HttpMethod.Delete, "/api/captures/unknown", user),
             await Send(HttpMethod.Get, "/api/tags", user),
             await Send(HttpMethod.Get, "/api/captures?archived=nonsense", user),
+            await Send(HttpMethod.Post, "/api/captures/" + id + "/reprocess", user, "not json"),
+            await Send(HttpMethod.Post, "/api/captures/unknown/reprocess", user),
         })
         {
             Assert.Equal(status, response.StatusCode);
@@ -71,6 +73,23 @@ public class CaptureV2Tests : IClassFixture<CaptureV2Tests.Host>
         }
 
         Assert.Contains(id, await Ids("q=example.org"));
+    }
+
+    [Fact]
+    public async Task Reprocess_is_202_with_the_status_and_400_or_404_on_errors()
+    {
+        var id = await Create();
+
+        var accepted = await Send(HttpMethod.Post, "/api/captures/" + id + "/reprocess", Allowed, """{"fromStep":"summarise"}""");
+        var empty = await Send(HttpMethod.Post, "/api/captures/" + id + "/reprocess", Allowed);
+        var badStep = await Send(HttpMethod.Post, "/api/captures/" + id + "/reprocess", Allowed, """{"fromStep":"extract"}""");
+        var unknown = await Send(HttpMethod.Post, "/api/captures/unknown/reprocess", Allowed);
+
+        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        Assert.Equal("captured", (await Json(accepted)).GetProperty("status").GetString());
+        Assert.Equal(HttpStatusCode.Accepted, empty.StatusCode);
+        Assert.Equal("invalid-from-step", (await Json(badStep)).GetProperty("error").GetString());
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
     }
 
     [Fact]
