@@ -19,9 +19,17 @@ var app = builder.Build();
 app.UseForwardedHeaders();
 
 // The PWA (web/): anonymous. Development reads the repo folder (Web:Root); a publish has it in wwwroot.
+// Cache-Control: no-cache: the browser revalidates every file (ETag), so a network fetch never returns an old copy (D44).
 var webRoot = new PhysicalFileProvider(Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, config["Web:Root"] ?? "wwwroot")));
 app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = webRoot });
-app.UseStaticFiles(new StaticFileOptions { FileProvider = webRoot });
+app.UseStaticFiles(new StaticFileOptions
+{
+    FileProvider = webRoot,
+    OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
+});
+
+// /sw.js with the content-hash version and /version.json (D44). These endpoints win over the static file.
+app.MapSquirrelPwa(webRoot);
 
 app.UseAuthentication();
 
