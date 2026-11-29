@@ -87,6 +87,8 @@ test('popup: preview from page metadata, tag chips, save; the POST carries the s
   assert.equal(await popup.evaluate(`document.getElementById('description').textContent`), 'Why ownership matters.');
   await popup.waitFor(`[...document.querySelectorAll('.chips.suggestions button')].some((b) => b.textContent === '+ rust')`, { what: 'suggestions from GET /api/tags' });
   await popup.evaluate(`[...document.querySelectorAll('.chips.suggestions button')].find((b) => b.textContent === '+ rust').click()`);
+  await popup.evaluate(`document.querySelector('.tag-help-toggle').click()`);
+  assert.match(await popup.evaluate(`document.querySelector('.tag-help').hidden ? '' : document.querySelector('.tag-help').textContent`), /Enter or comma/);
   await popup.type('.tag-input', 'Ownership');
   await popup.press('Enter');
   await popup.type('#note', 'desk note');

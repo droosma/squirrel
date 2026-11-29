@@ -8,6 +8,9 @@
 import { matchTags, normalizeTag, suggestTags, TAGS_MAX } from './tags.js';
 
 const GROUP_LABEL = { site: 'used on this site', recent: 'used recently', frequent: 'used often' };
+const HELP_TEXT = 'Tap a suggestion to add it. Type a tag and press Enter or comma to add it. '
+  + 'Tags are saved in lower case, spaces become dashes.';
+let helpCount = 0; // unique ids: the list page can show more than one editor
 
 /**
  * tagList: parseTagList() result. url: the capture URL (for same-site suggestions).
@@ -30,11 +33,23 @@ export function createTagEditor({ tagList = [], url = null, initial = [] } = {})
   input.setAttribute('aria-label', 'Add a tag');
   const addButton = el('button', 'secondary small', 'Add');
   addButton.type = 'button';
+  const helpButton = el('button', 'secondary small tag-help-toggle', 'i');
+  helpButton.type = 'button';
+  helpButton.setAttribute('aria-label', 'How to add tags');
+  helpButton.setAttribute('aria-expanded', 'false');
+  const help = el('p', 'hint tag-help', HELP_TEXT);
+  help.id = `tag-help-${++helpCount}`;
+  help.hidden = true;
+  helpButton.setAttribute('aria-controls', help.id);
+  helpButton.addEventListener('click', () => {
+    help.hidden = !help.hidden;
+    helpButton.setAttribute('aria-expanded', String(!help.hidden));
+  });
   const inputRow = el('div', 'tag-input-row');
-  inputRow.append(input, addButton);
+  inputRow.append(input, addButton, helpButton);
   const hint = el('p', 'hint tag-hint');
   const matchRow = el('div', 'chips matches');
-  element.append(chosenRow, suggestionRow, inputRow, hint, matchRow);
+  element.append(chosenRow, suggestionRow, inputRow, help, hint, matchRow);
 
   function add(tag) {
     touched = true;

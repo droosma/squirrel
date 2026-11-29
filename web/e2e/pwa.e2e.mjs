@@ -107,6 +107,11 @@ test('share -> note page: tap two suggestions, add one new tag, save; the POST b
   await p.waitFor(`document.querySelector('.chips.suggestions button')?.textContent === '+ rust'`, { what: 'site suggestion first' });
   await clickChip('+ rust');
   await clickChip('+ tools');
+  // The help button toggles the tag hint.
+  assert.equal(await p.evaluate(`document.querySelector('.tag-help').hidden`), true);
+  await p.evaluate(`document.querySelector('.tag-help-toggle').click()`);
+  assert.equal(await p.evaluate(`document.querySelector('.tag-help-toggle').getAttribute('aria-expanded')`), 'true');
+  assert.match(await p.evaluate(`document.querySelector('.tag-help').hidden ? '' : document.querySelector('.tag-help').textContent`), /Enter or comma/);
   await p.type('.tag-input', 'Machine Learning');
   assert.equal(await p.evaluate(`document.querySelector('.tag-hint').textContent`), 'Saved as: machine-learning');
   await p.press('Enter');

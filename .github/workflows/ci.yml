@@ -82,6 +82,26 @@ jobs:
           name: efbundle-linux-musl-x64
           path: bundle/efbundle
 
+  install-check:
+    # The PWA install check against the real web host, not the mock API (web/e2e/install.host.mjs).
+    # The runner image has Google Chrome at /usr/bin/google-chrome.
+    name: install check (web host + headless Chrome)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Build the web host
+        run: dotnet build src/Squirrel.Api.Web
+      - name: Check
+        working-directory: web
+        run: npm run check:install
+
   web-test:
     name: test (web + extension)
     runs-on: ubuntu-24.04

@@ -117,3 +117,10 @@ A shared Instagram reel with a note arrived in Cosmos (`client` pwa/1, `sourceTy
   Tests: 356 Core + 28 Api + 74 Web + 113 Adapters (2 Cosmos paging cases skipped, as before), 0 warnings. Local curl on Postgres (upgrade from Initial with a v1 row) passed.
   Stryker Core 96.11% (break 95) before `CaptureItemTests` covered the 8 `WithV2Defaults` mutants (not re-measured); Adapters and Api.Web not re-measured.
   **Worker (F1) must**: complete (delete) a job whose item does not exist, and must not create an item again (contract v2, DELETE).
+- Install check (2026-11-29): Android made only a home-screen shortcut after the move to the web host. Headless Edge 158 found no host or `web/` cause:
+  on http://localhost:5080 and through the anonymous tunnel (after its anti-phishing page, also with Android emulation) `Page.getInstallabilityErrors` is empty,
+  the service worker activates, all 19 precache files are cached, and the manifest parses with `share_target`. The tunnel adds `Cache-Control: no-cache,no-store` and `nosniff`
+  to every response (also to responses that set their own), so the SWA CLI run of 2026-11-27 got the same headers. The tunnel serves its anti-phishing HTML to any request with
+  `Accept: text/html` and no tunnel cookie. Next step on the phone: remote debugging (`chrome://inspect`) and `chrome://webapks`.
+  New check against the real host: `dotnet build src/Squirrel.Api.Web`, then `cd web && npm run check:install` (CI job "install check"). **Run it after every change to the host or `web/`.**
+  Tag editor (PWA + extension): an "i" button (`aria-expanded`) shows the tag help text.

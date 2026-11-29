@@ -14,6 +14,15 @@ Tests: `dotnet test Squirrel.slnx` and `cd web && npm test`. The adapter tests n
 Every store and queue adapter runs the shared suite (`CaptureStoreContract`, `ProcessingQueueContract` in `tests/Squirrel.Adapters.Tests`).
 Without the Azure emulators: `dotnet test Squirrel.slnx --filter "Backend!=AzureEmulators"`.
 
+PWA install check: run it after every change to the web host or to `web/`.
+It starts the built web host with the in-memory store on a free port and checks in headless Edge or Chrome:
+no installability errors, the service worker activates, the whole precache list is cached, and the manifest has the share target.
+
+```powershell
+dotnet build src/Squirrel.Api.Web   # on Windows, a running host locks the build output: build before you start it
+cd web; npm run check:install
+```
+
 ### Web host (self-hosted target)
 
 ```powershell
