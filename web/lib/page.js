@@ -1,6 +1,7 @@
 // Shared page code: service worker registration, sync triggers, login state.
 // All text from the API, the share or /.auth/me is set with textContent (D21).
 import { flushDrafts } from './draft.js';
+import { SYNC_TAG } from './sync.js';
 import { watchForUpdates } from './update.js';
 
 export const LOGIN_URL = '/.auth/login/aad';
@@ -24,11 +25,22 @@ export function startServiceWorker() {
   window.addEventListener('focus', requestSync);
 }
 
-/** Asks the service worker to post pending records now. */
+/** Asks the service worker to post pending records now. Waits for the worker, not for the network. */
 export async function requestSync() {
   if (!('serviceWorker' in navigator)) return;
   const reg = await navigator.serviceWorker.ready;
   reg.active?.postMessage({ type: 'sync' });
+}
+
+/**
+ * requestSync() plus Background Sync where the browser has it, so the sync also runs after the page closes.
+ * Without Background Sync, the next app start syncs (startServiceWorker calls requestSync).
+ */
+export async function requestSyncAfterClose() {
+  if (!('serviceWorker' in navigator)) return;
+  const reg = await navigator.serviceWorker.ready;
+  await reg.sync?.register(SYNC_TAG).catch(() => {}); // no permission: the next app start syncs
+  await requestSync();
 }
 
 /** Calls handler(result) for every sync result the service worker sends. */

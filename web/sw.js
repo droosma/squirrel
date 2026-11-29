@@ -1,6 +1,6 @@
 // Squirrel service worker (module worker: register with { type: 'module' }).
 //
-// 1. POST /share-target: save the share to IndexedDB first (D11), then 303 to the note page.
+// 1. POST /share-target: save the share to IndexedDB first (D11), then 303 to the note page (from=share: it closes after the save).
 // 2. App shell (D44): one cache per app version. Navigations go to the network first, with the cached page as the
 //    offline fallback. Static files come from the versioned cache. API calls never touch the cache.
 // 3. Updates (D44): a new version waits. The page decides when it activates (SKIP_WAITING, see lib/update.js).
@@ -23,11 +23,13 @@ const SHELL_FILES = [
   '/app.css',
   '/list.js',
   '/note.js',
+  '/lib/after-save.js',
   '/lib/capture.js',
   '/lib/db.js',
   '/lib/draft.js',
   '/lib/list-api.js',
   '/lib/page.js',
+  '/lib/remove-item.js',
   '/lib/sw-rules.js',
   '/lib/sync.js',
   '/lib/tag-cache.js',
@@ -78,7 +80,7 @@ async function handleShare(request) {
     const capture = buildCapture({ url: form.get('url'), title: form.get('title'), text: form.get('text') });
     const now = new Date().toISOString();
     await putRecord({ ...capture, state: STATE.pendingNote, updatedAt: now });
-    return Response.redirect(new URL(`/note.html?id=${encodeURIComponent(capture.id)}`, self.location.origin).href, 303);
+    return Response.redirect(new URL(`/note.html?id=${encodeURIComponent(capture.id)}&from=share`, self.location.origin).href, 303);
   } catch (err) {
     console.error('share-target: could not save the share', err);
     return Response.redirect(new URL('/index.html?share=lost', self.location.origin).href, 303);

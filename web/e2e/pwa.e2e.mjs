@@ -49,6 +49,23 @@ async function share(fields) {
   await p.waitFor(`location.pathname === '/note.html' && !document.getElementById('share').hidden`, { what: 'note page' });
 }
 
+// window.close() is a stub: it only logs. The log also gets 'committed' when a write to the captures store commits,
+// so a test can prove the record is in IndexedDB before the page closes.
+async function stubClose() {
+  await p.evaluate(`(() => {
+    window.__log = [];
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (stores, mode, ...rest) {
+      const tx = transaction.call(this, stores, mode, ...rest);
+      if (mode === 'readwrite' && [].concat(stores).includes('captures')) tx.addEventListener('complete', () => window.__log.push('committed'));
+      return tx;
+    };
+    window.close = () => window.__log.push('close');
+  })()`);
+}
+
+const SAVED_CONFIRMATION = 'Saved ✓ — press Back to return. Open the list';
+
 // Waits until the list page loaded GET /api/captures with this query and rendered the result.
 async function listLoaded(search) {
   await p.waitFor(`location.search === ${js(search)}`, { what: `page ${search}` });
@@ -118,7 +135,14 @@ test('share -> note page: tap two suggestions, add one new tag, save; the POST b
   await p.waitFor(`document.querySelector('.chips.chosen').textContent.includes('machine-learning')`);
   assert.equal(await p.evaluate(`location.pathname`), '/note.html', 'Enter in the tag input must not submit the form');
   await p.type('#note', 'read this weekend');
+  await stubClose();
   await p.evaluate(`document.getElementById('save').click()`);
+  // From a share: the record commits, then the page closes. The stub blocks the close, so the confirmation shows.
+  await p.waitFor(`window.__log.includes('close')`, { what: 'window.close()' });
+  assert.deepEqual(await p.evaluate(`window.__log`), ['committed', 'close']);
+  await p.waitFor(`!document.getElementById('saved').hidden`, { what: 'confirmation' });
+  assert.equal(await p.evaluate(`document.getElementById('saved').textContent`), SAVED_CONFIRMATION);
+  assert.equal(await p.evaluate(`document.querySelector('#saved a').getAttribute('href')`), '/index.html');
 
   const post = await until(() => requests('POST', '/api/captures').find((r) => r.body.title === 'Cool repo'), 'POST');
   const body = post.body;
@@ -138,7 +162,10 @@ test('"Save without note or tags" is one tap and sends no note and no tags', asy
   await share({ title: 'Quick one', text: 'https://quick.example/x', url: '' });
   await clickChip('+ rust');
   await p.type('#note', 'ignored');
+  await stubClose();
   await p.evaluate(`document.getElementById('save-plain').click()`);
+  await p.waitFor(`window.__log.includes('close')`, { what: 'window.close()' });
+  assert.deepEqual(await p.evaluate(`window.__log`), ['committed', 'close']);
   const post = await until(() => requests('POST', '/api/captures').find((r) => r.body.title === 'Quick one'), 'POST');
   assert.equal(post.body.note, null);
   assert.deepEqual(post.body.tags, []);
@@ -149,12 +176,27 @@ test('offline: the note page shows cached suggestions, saves locally, and syncs 
   await share({ title: 'Offline share', text: 'https://github.com/off/line', url: '' });
   await p.waitFor(`[...document.querySelectorAll('.chips.suggestions button')].map((b) => b.textContent).includes('+ rust')`, { what: 'cached suggestions' });
   await clickChip('+ go');
+  await stubClose();
   await p.evaluate(`document.getElementById('save').click()`);
+  await p.waitFor(`!document.getElementById('saved').hidden`, { what: 'confirmation while offline' });
   await p.waitFor(`document.getElementById('status').textContent === 'Saved on this device. It syncs when you are online.'`, { what: 'offline status' });
   mock.state.offline = false;
   await p.goto(`${base}/index.html`);
   const post = await until(() => requests('POST', '/api/captures').find((r) => r.body.title === 'Offline share'), 'POST after reconnect');
   assert.deepEqual(post.body.tags, ['go']);
+});
+
+test('note page opened from the list: the save goes back to the list, no close', async () => {
+  await share({ title: 'From the list', text: 'https://list.example/a', url: '' });
+  const id = await p.evaluate(`new URLSearchParams(location.search).get('id')`);
+  await p.goto(`${base}/index.html`);
+  await p.waitFor(`[...document.querySelectorAll('a')].some((a) => a.getAttribute('href') === '/note.html?id=' + ${js(id)})`, { what: 'Add tags link' });
+  await p.evaluate(`[...document.querySelectorAll('a')].find((a) => a.getAttribute('href') === '/note.html?id=' + ${js(id)}).click()`);
+  await p.waitFor(`location.pathname === '/note.html' && !document.getElementById('share').hidden`, { what: 'note page from the list' });
+  await stubClose();
+  await p.evaluate(`window.__oldPage = true; document.getElementById('save-plain').click()`);
+  await p.waitFor(`location.pathname === '/index.html' && !window.__oldPage`, { what: 'back to the list' });
+  await until(() => requests('POST', '/api/captures').find((r) => r.body.id === id), 'POST');
 });
 
 test('list: search sends q and shows only matches; values render as text', async () => {
@@ -239,6 +281,9 @@ test('list: delete asks for confirmation, then sends DELETE', async () => {
   await until(() => requests('DELETE', '/api/captures/s3')[0], 'DELETE');
   await p.waitFor(`document.getElementById('server-list').textContent.includes('Deleted.')`);
   assert.equal(mock.state.items.has('s3'), false);
+  // After about 2.5 s the deleted item fades out and leaves the DOM. Focus moves to the list heading (no other item here).
+  await p.waitFor(`document.querySelectorAll('#server-list li').length === 0`, { what: 'deleted item removed', timeout: 6000 });
+  assert.equal(await p.evaluate(`document.activeElement.id`), 'saved-heading');
 });
 
 test('list: an edit while offline says so and keeps the input', async () => {

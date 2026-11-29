@@ -1,11 +1,14 @@
-// Note page: the service worker sends the user here after a share (note.html?id=<id>).
+// Note page: the service worker sends the user here after a share (note.html?id=<id>&from=share).
+// The list links here too (note.html?id=<id>) for a pending item. After a save, a share closes the page, so Android
+// returns to the app the user shared from. From the list, the page goes back to the list (lib/after-save.js).
 // The share is already saved on the device (D11). This page only adds tags and a note.
 // The preview uses only what the share gives (D41): no network fetch for page metadata.
 // Typed input is kept as a draft (D44), so a reload (for example an app update) does not lose it.
+import { afterSaveAction, leaveAfterSave, LIST_URL } from './lib/after-save.js';
 import { NOTE_MAX, normalizeNote, resolveUrl, SCHEMA_VERSION, STATE } from './lib/capture.js';
 import { getRecord, putRecord } from './lib/db.js';
 import { createDraft } from './lib/draft.js';
-import { onSyncResult, requestSync, showAuthProblem, startServiceWorker } from './lib/page.js';
+import { link, onSyncResult, requestSyncAfterClose, showAuthProblem, startServiceWorker, text } from './lib/page.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
 import { hostOf } from './lib/tags.js';
@@ -87,11 +90,19 @@ async function save(noteValue, tags) {
   await putRecord({
     ...record, schemaVersion: SCHEMA_VERSION, note, tags, state: STATE.pendingSync, error: undefined, updatedAt: new Date().toISOString(),
   });
+  // putRecord resolved on the transaction's complete event: the record is committed, so closing the page cannot lose it.
   saved = true;
   await draft.clear();
   $('share').hidden = true;
   $('status').textContent = 'Saved. Syncing...';
-  await requestSync();
+  await requestSyncAfterClose();
+  await leaveAfterSave(afterSaveAction(location.search), { win: window, showConfirmation });
+}
+
+// The browser blocked window.close() (a normal tab or a desktop window).
+function showConfirmation() {
+  $('saved').replaceChildren(text('Saved ✓ — press Back to return. '), link('Open the list', LIST_URL));
+  $('saved').hidden = false;
 }
 
 async function stillLocal() {

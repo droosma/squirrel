@@ -94,6 +94,21 @@ button.secondary { background: transparent; color: var(--accent); }
 
 .item p { margin: 0.35rem 0 0; }
 
+/* A deleted item fades out before it leaves the list (list.js removeDeleted). */
+.item.removing {
+  opacity: 0;
+  max-height: 0 !important;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-width: 0;
+  overflow: hidden;
+  transition: opacity 0.3s ease, max-height 0.3s ease, padding 0.3s ease, border-width 0.3s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .item.removing { transition: none; }
+}
+
 .url { display: block; color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; }
 
 .meta { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; font-size: 0.85rem; color: var(--muted); }
@@ -105,6 +120,7 @@ button.secondary { background: transparent; color: var(--accent); }
 .error, .warning { color: var(--warn); }
 .hint { margin: 0.25rem 0; font-size: 0.85rem; color: var(--muted); text-align: right; }
 .status { color: var(--muted); }
+.confirm { font-size: 1.25rem; }
 
 .banner {
   padding: 0.75rem 1rem;
