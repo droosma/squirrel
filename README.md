@@ -41,6 +41,16 @@ curl -b jar.txt http://localhost:5080/api/captures                       # the l
 curl http://localhost:5080/health                                        # store and queue status
 ```
 
+Contract v2 endpoints (`docs/capture-contract.md`). POST also takes `schemaVersion` 2 with `tags`, and still takes v1 bodies.
+
+```bash
+curl -b jar.txt -X PATCH http://localhost:5080/api/captures/<id> -H 'content-type: application/json' \
+  -d '{"note":"later","tags":["rust"],"archived":true}'                   # 200, the item after the change
+curl -b jar.txt -X DELETE http://localhost:5080/api/captures/<id>        # 204, then 404
+curl -b jar.txt 'http://localhost:5080/api/captures?q=rust&tag=a&tag=b&archived=all'   # also untagged=true
+curl -b jar.txt http://localhost:5080/api/tags                           # tags with counts per host
+```
+
 ### Web host on PostgreSQL
 
 ```powershell

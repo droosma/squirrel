@@ -107,3 +107,13 @@ A shared Instagram reel with a note arrived in Cosmos (`client` pwa/1, `sourceTy
   Extension: `extension/` (MV3, optional host permission requested in the options page, Alt+Shift+S). `lib/shared/` = copies of web files; `npm run sync-shared`, a test checks they are equal.
   Verified in headless Edge 158: popup `fetch` with `credentials: "include"` sends the `SameSite=Lax; HttpOnly; Secure` cookie, no CORS headers needed, header `Origin: chrome-extension://<id>`. No server change needed.
   `--load-extension` works in Edge 158 (the smoke test also passes `--disable-features=DisableLoadExtensionCommandLineSwitch`). Firefox and Chrome not tested. Login button opens `/.auth/login/aad` only.
+- C1-backend (2026-11-29): contract v2 in Core, all stores and both hosts. Core: `TagRules` (normalization, pure), `CapturePatch` (PATCH body + apply; updatedAt moves only on a change),
+  `TagStatistics` (GET /api/tags counts and host rule), `CaptureQuery` gets `Terms`, `Tags`, `Untagged`, `Archived` and `Matches` (the in-memory filter).
+  Port `ICaptureStore`: `UpdateAsync(id, change)` (atomic read-change-write of note, tags, archivedAt, updatedAt; Postgres `FOR UPDATE`, Cosmos ETag retry),
+  `DeleteAsync`, `ListTagsAsync` (all stores read tags, url, updatedAt of tagged items and count in process: the host rule is .NET code; fine for one user).
+  Postgres migration `CapturePolish` is expand-only: `tags text[] NOT NULL DEFAULT '{}'` + GIN index (the tag filter translates to `@tags <@ tags`), `archived_at` and `updated_at` nullable timestamptz.
+  A null `updated_at` (row of the previous release) and a Cosmos document without the v2 fields read through `CaptureItem.WithV2Defaults`. Search: Postgres `ILIKE` with `\` escape, Cosmos `CONTAINS(..., true)`.
+  Reading of the contract: an empty `q`, `untagged` or `archived` value counts as absent (like `status`); an empty `tag` value is `invalid-filter`.
+  Tests: 356 Core + 28 Api + 74 Web + 113 Adapters (2 Cosmos paging cases skipped, as before), 0 warnings. Local curl on Postgres (upgrade from Initial with a v1 row) passed.
+  Stryker Core 96.11% (break 95) before `CaptureItemTests` covered the 8 `WithV2Defaults` mutants (not re-measured); Adapters and Api.Web not re-measured.
+  **Worker (F1) must**: complete (delete) a job whose item does not exist, and must not create an item again (contract v2, DELETE).
