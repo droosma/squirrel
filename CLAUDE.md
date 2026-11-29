@@ -1,12 +1,13 @@
 # Squirrel: agent rules
 
-Read `HANDOFF.md` (if present), then `DESIGN.md`, `PROGRESS.md` and `docs/capture-contract.md` before you change code.
+Read `HANDOFF.md` (if present), then `DESIGN.md`, `PROGRESS.md`, `docs/capture-contract.md` (client API) and `docs/pipeline-contract.md` (queue, steps, artifacts) before you change code.
 
 ## Architecture rules
 
 - Business logic (Core, pipeline handlers, contract, PWA) must not depend on a deployment target. Target differences live only in hosts, adapters selected by configuration, and infrastructure code (DESIGN.md D24–D28).
 - Every store or queue adapter must pass the shared adapter test suite. Do not add behavior to one adapter that the suite does not define.
-- Implement `docs/capture-contract.md` exactly. Change the contract first, then the code.
+- Implement `docs/capture-contract.md` and `docs/pipeline-contract.md` exactly. Change the contract first, then the code.
+- Azure is a capture-only target (DESIGN.md D47): no pipeline, content store or step store work for Cosmos or the Functions host.
 - Identity enters shared code only as `(provider, userId)` from the host. Only the Functions host may read `x-ms-client-principal`. Authorize on immutable ids, never on email or user name.
 
 ## Database migrations (expand/contract)

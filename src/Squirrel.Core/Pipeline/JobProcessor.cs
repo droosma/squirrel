@@ -28,7 +28,7 @@ public sealed class WorkerOptions
 
 /// <summary>
 /// Claims one job and handles it: runs the pipeline, then completes, abandons with back-off, or poisons (D18, D29).
-/// A job whose item is gone is completed without work (contract, DELETE).
+/// A job whose item is gone is completed without work (docs/pipeline-contract.md, "Worker rules").
 /// </summary>
 public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, PipelineRunner runner, WorkerOptions options, ILogger<JobProcessor> logger)
 {

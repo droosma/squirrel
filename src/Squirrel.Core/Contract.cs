@@ -126,7 +126,7 @@ public static class StepStatus
     public const string Failed = CaptureStatus.Failed;
 }
 
-/// <summary>The pipeline steps in run order (contract, "Pipeline steps"). Pipeline is the name of a worker-level result.</summary>
+/// <summary>The pipeline steps in run order (docs/pipeline-contract.md, "Pipeline steps"). Pipeline is the name of a worker-level result.</summary>
 public static class PipelineSteps
 {
     public const string Fetch = "fetch";

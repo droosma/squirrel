@@ -40,8 +40,8 @@ Each item has an id, a batch and a status. Agents update the status when they fi
 | ARCH-1 | Pipeline hard-wired to fetch → extract → summarise (fixed context slots, `fromStep` two values, "no summary = failed") | Registry returns an ordered plan per item; context = keyed bag of artifacts backed by `IContentStore`; any step resumes from stored outputs. No DAG engine. | open |
 | ARCH-2 | Step results replaced in place in a jsonb column; no run id; `Version` hand-set | `capture_steps` table (expand-only) with run id and a config hash (handler version + prompt + model); history kept; item list reads shrink. | open |
 | ARCH-3 | Queue item-scoped and single-lane; no lease renewal | Nullable `kind` and `lane`; `RenewAsync` in the port and the shared suite (Storage Queue via `UpdateMessage`). No parallel workers yet. | open |
-| ARCH-4 | Contract mixes client API and internal pipeline shapes | Split `docs/capture-contract.md` (client API) and `docs/pipeline-contract.md` (queue messages, steps, artifacts). | open |
-| ARCH-5 | Azure path drifting | Decided: Azure is a capture-only target (D47). Stop adding pipeline behaviour to Cosmos; document it. | open |
+| ARCH-4 | Contract mixes client API and internal pipeline shapes | Split `docs/capture-contract.md` (client API) and `docs/pipeline-contract.md` (queue messages, steps, artifacts). | fixed: `docs/pipeline-contract.md` holds the queue message, worker rules, steps, handler results and the content store; the client contract keeps endpoints, item fields, status meanings and the step entry shape |
+| ARCH-5 | Azure path drifting | Decided: Azure is a capture-only target (D47). Stop adding pipeline behaviour to Cosmos; document it. | fixed: both contracts and CLAUDE.md state it; `docs/pipeline-contract.md` "Targets" lists what Azure does not support |
 
 ## Batch 4 — Release and installer
 
