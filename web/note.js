@@ -8,7 +8,9 @@ import { afterSaveAction, leaveAfterSave, LIST_URL } from './lib/after-save.js';
 import { NOTE_MAX, normalizeNote, resolveUrl, SCHEMA_VERSION, STATE } from './lib/capture.js';
 import { getRecord, putRecord } from './lib/db.js';
 import { createDraft } from './lib/draft.js';
+import { failureMessage, patchCapture } from './lib/list-api.js';
 import { link, onSyncResult, requestSyncAfterClose, showAuthProblem, startServiceWorker, text } from './lib/page.js';
+import { noteDraftKey } from './lib/sync.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
 import { hostOf } from './lib/tags.js';
@@ -17,7 +19,7 @@ const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get('id');
 let saved = false;
 let editor = null;
-const draft = createDraft(`draft:note:${id}`);
+const draft = createDraft(noteDraftKey(id));
 
 startServiceWorker();
 onSyncResult(async (result) => {
@@ -83,7 +85,7 @@ async function save(noteValue, tags) {
 
   const record = await getRecord(id);
   if (!record) {
-    $('status').textContent = 'This share is already synced.';
+    await saveSynced(note, tags);
     return;
   }
   // A v1 record from an older service worker becomes v2 here, because it now has tags.
@@ -96,6 +98,23 @@ async function save(noteValue, tags) {
   $('share').hidden = true;
   $('status').textContent = 'Saved. Syncing...';
   await requestSyncAfterClose();
+  await leaveAfterSave(afterSaveAction(location.search), { win: window, showConfirmation });
+}
+
+// BUG-1: the share synced while the user typed (lib/sync.js promotes it after 10 minutes). Send the note and tags as PATCH.
+// If that fails (offline, not logged in), the form and the draft stay, so the user can save again.
+async function saveSynced(note, tags) {
+  $('status').textContent = 'Saving...';
+  const result = await patchCapture(id, { note, tags });
+  if (!result.ok) {
+    await draft.flush();
+    $('status').textContent = failureMessage(result);
+    if (result.status === 401 || result.status === 403) await showAuthProblem($('banner'));
+    return;
+  }
+  await draft.clear();
+  $('share').hidden = true;
+  $('status').textContent = 'Saved and synced.';
   await leaveAfterSave(afterSaveAction(location.search), { win: window, showConfirmation });
 }
 

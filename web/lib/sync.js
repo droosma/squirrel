@@ -1,9 +1,13 @@
 // Sync logic for the service worker. The store and fetch are injected, so node --test can run it.
-import { STATE, toRequestBody } from './capture.js';
+import { normalizeNote, SCHEMA_VERSION, STATE, toRequestBody } from './capture.js';
+import { normalizeTags } from './tags.js';
 
 export const SYNC_TAG = 'squirrel-sync';
 export const CAPTURES_ENDPOINT = '/api/captures';
 export const NOTE_WAIT_MS = 10 * 60 * 1000;
+
+/** The kv key of the note page's draft for one share (lib/draft.js). */
+export const noteDraftKey = (id) => `draft:note:${id}`;
 
 /**
  * Posts every record in state pending-sync to POST /api/captures, oldest first.
@@ -15,7 +19,7 @@ export const NOTE_WAIT_MS = 10 * 60 * 1000;
  * - network error or 5xx: keep pending and report `retry` (Background Sync tries again).
  * - other status: keep pending, no retry request.
  *
- * store: { listByState(state), put(record), remove(id) }
+ * store: { listByState(state), put(record), remove(id), getValue(key) }
  * Returns { synced, rejected, pending, auth: null | 'required' | 'forbidden', retry }.
  */
 export async function syncPending({ store, fetchFn, now = () => new Date() }) {
@@ -59,15 +63,30 @@ export async function syncPending({ store, fetchFn, now = () => new Date() }) {
 
 /**
  * D11: a share must not stay on the device forever. A pending-note record older than
- * NOTE_WAIT_MS (by capturedAt) becomes pending-sync with its note unchanged (empty).
+ * NOTE_WAIT_MS (by capturedAt) becomes pending-sync. BUG-1: when the note page saved a draft for it, the record
+ * takes the draft's note and tags, so typed input is not lost. The draft stays: a later save on the note page
+ * sends PATCH. Without a draft, the note stays unchanged (empty).
  */
 export async function promoteStaleNotes(store, at) {
   const cutoff = at.getTime() - NOTE_WAIT_MS;
   for (const record of await store.listByState(STATE.pendingNote)) {
     if (Date.parse(record.capturedAt) <= cutoff) {
-      await store.put({ ...record, state: STATE.pendingSync, updatedAt: at.toISOString() });
+      const draft = await store.getValue(noteDraftKey(record.id)).catch(() => null);
+      await store.put({ ...record, ...fromDraft(draft), state: STATE.pendingSync, updatedAt: at.toISOString() });
     }
   }
+}
+
+// The note and tags of a note page draft ({ note, tags, tagInput }), like a save on the note page sends them.
+// With tags, the record is schemaVersion 2. A note that is not valid (too long) leaves the record's note.
+function fromDraft(draft) {
+  if (!draft) return {};
+  const { note, error } = normalizeNote(draft.note);
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    tags: normalizeTags([...(draft.tags ?? []), draft.tagInput ?? '']),
+    ...(error ? {} : { note }),
+  };
 }
 
 async function readError(res) {

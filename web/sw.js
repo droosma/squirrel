@@ -1,8 +1,9 @@
 // Squirrel service worker (module worker: register with { type: 'module' }).
 //
 // 1. POST /share-target: save the share to IndexedDB first (D11), then 303 to the note page (from=share: it closes after the save).
-// 2. App shell (D44): one cache per app version. Navigations go to the network first, with the cached page as the
-//    offline fallback. Static files come from the versioned cache. API calls never touch the cache.
+// 2. App shell (D44): one cache per app version. Navigations and static files come from the versioned cache, so a page
+//    and its scripts are always of one version (BUG-6). With an unknown version (no hash), everything goes to the
+//    network first, with the cached copy as the offline fallback. API calls never touch the cache.
 // 3. Updates (D44): a new version waits. The page decides when it activates (SKIP_WAITING, see lib/update.js).
 // 4. Sync: post records in state pending-sync to /api/captures (see lib/sync.js).
 //    A synced record is deleted locally. The list page shows it from the server from then on.
@@ -67,7 +68,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
   const route = routeFor({
-    method: request.method, pathname: url.pathname, mode: request.mode, sameOrigin: url.origin === self.location.origin, versioned: VERSIONED,
+    method: request.method, pathname: url.pathname, sameOrigin: url.origin === self.location.origin, versioned: VERSIONED,
   });
   if (route === 'share') event.respondWith(handleShare(request));
   else if (route === 'network-first') event.respondWith(networkFirst(request, url.pathname));
@@ -93,11 +94,11 @@ async function cacheFirst(request, key) {
   return cached ?? fetch(request).catch(() => offline());
 }
 
-// The cached page is the fallback when the network fails or is slow. With an unknown version, every fresh
+// Only with an unknown version. The cached copy is the fallback when the network fails or is slow. Every fresh
 // response also goes into the cache, so the offline fallback stays current.
 async function networkFirst(request, key) {
   const network = fetch(request).then(async (res) => {
-    if (!VERSIONED && res.ok && res.type === 'basic') await (await caches.open(SHELL_CACHE)).put(key, res.clone());
+    if (res.ok && res.type === 'basic') await (await caches.open(SHELL_CACHE)).put(key, res.clone());
     return res;
   }).catch(() => null);
   const timeout = new Promise((resolve) => { setTimeout(resolve, NAVIGATION_TIMEOUT_MS, null); });

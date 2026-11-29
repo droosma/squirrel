@@ -52,6 +52,28 @@ export function editBody(item, { note, tags }) {
   return Object.keys(body).length === 0 ? null : body;
 }
 
+/**
+ * Sends PATCH /api/captures/{id}. Returns { ok: true, body } on 200, else a result for failureMessage():
+ * { offline: true } when fetch fails, or { status, error }. A login redirect counts as 401.
+ */
+export async function patchCapture(id, body, fetchFn = fetch) {
+  let res;
+  try {
+    res = await fetchFn(`/api/captures/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      credentials: 'same-origin',
+      redirect: 'manual',
+    });
+  } catch {
+    return { offline: true };
+  }
+  const json = await res.json().catch(() => null);
+  if (res.ok) return { ok: true, body: json };
+  return { status: res.type === 'opaqueredirect' ? 401 : res.status, error: json };
+}
+
 /** The text for a PATCH or DELETE that did not work. result: { offline } or { status, error }. */
 export function failureMessage(result) {
   if (result.offline) return 'You are offline. Nothing was changed. Try again when you are online.';

@@ -115,6 +115,13 @@ jobs:
       - name: Test
         working-directory: web
         run: npm test
+      # The PWA in headless Chrome against the mock API (web/e2e/pwa.e2e.mjs). The runner image has Google Chrome.
+      - name: E2E (mock API + headless Chrome)
+        working-directory: web
+        timeout-minutes: 5
+        env:
+          BROWSER_PATH: /usr/bin/google-chrome
+        run: npm run e2e
       # Also checks that the files shared with the PWA (extension/lib/shared) are exact copies.
       - name: Test the extension
         working-directory: extension

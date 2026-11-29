@@ -93,4 +93,4 @@ export function listKeys(prefix) {
 }
 
 /** The store interface that lib/sync.js expects. */
-export const idbStore = { listByState, put: putRecord, remove: deleteRecord };
+export const idbStore = { listByState, put: putRecord, remove: deleteRecord, getValue };

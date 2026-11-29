@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCapture } from '../lib/capture.js';
-import { CAPTURES_ENDPOINT, syncPending } from '../lib/sync.js';
+import { CAPTURES_ENDPOINT, noteDraftKey, syncPending } from '../lib/sync.js';
 
-function memoryStore(records) {
+function memoryStore(records, values = {}) {
   const map = new Map(records.map((r) => [r.id, r]));
   return {
     map,
+    async getValue(key) { return values[key]; },
     async listByState(state) { return [...map.values()].filter((r) => r.state === state); },
     async put(record) { map.set(record.id, record); },
     async remove(id) { map.delete(id); },
@@ -147,4 +148,30 @@ test('an unexpected 4xx keeps the record pending without a retry request', async
   const result = await syncPending({ store, fetchFn: async () => respond(404) });
   assert.equal(result.pending, 1);
   assert.equal(result.retry, false);
+});
+
+test('BUG-1: a stale pending-note with a note page draft is promoted with the draft note and tags', async () => {
+  const at = new Date(Date.UTC(2026, 0, 1, 1, 0));
+  const typed = { ...record('typed', 30, 'pending-note'), schemaVersion: 1 }; // also a v1 record from an older worker
+  const tooLong = record('long', 31, 'pending-note');
+  const store = memoryStore([typed, tooLong], {
+    [noteDraftKey('typed')]: { note: '  half a thought ', tags: ['Rust'], tagInput: 'Machine Learning' },
+    [noteDraftKey('long')]: { note: 'x'.repeat(2001), tags: [], tagInput: '' },
+  });
+  const posted = [];
+  await syncPending({ store, fetchFn: async (_u, init) => { posted.push(JSON.parse(init.body)); return respond(401); }, now: () => at });
+  assert.equal(posted[0].id, 'typed');
+  assert.equal(posted[0].schemaVersion, 2);
+  assert.equal(posted[0].note, 'half a thought');
+  assert.deepEqual(posted[0].tags, ['rust', 'machine-learning']);
+  const long = store.map.get('long');
+  assert.equal(long.state, 'pending-sync');
+  assert.equal(long.note, null, 'a note that is not valid keeps the record note');
+});
+
+test('BUG-1: a draft that cannot be read does not stop the promotion', async () => {
+  const store = memoryStore([record('a', 0, 'pending-note')]);
+  store.getValue = async () => { throw new Error('IndexedDB error'); };
+  const result = await syncPending({ store, fetchFn: async () => respond(201), now: () => new Date(Date.UTC(2026, 0, 1, 1, 0)) });
+  assert.equal(result.synced, 1);
 });

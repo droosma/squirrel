@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildQuery, editBody, failureMessage, hasFilters, parseFilters } from '../lib/list-api.js';
+import { buildQuery, editBody, failureMessage, hasFilters, parseFilters, patchCapture } from '../lib/list-api.js';
 
 const DEFAULT = { status: '', sourceType: '', q: '', tags: [], untagged: false, archived: 'false' };
 
@@ -56,4 +56,27 @@ test('failureMessage says clearly when the device is offline', () => {
   assert.match(failureMessage({ status: 401 }), /log in/);
   assert.match(failureMessage({ status: 400, error: { message: 'Too long.' } }), /Too long/);
   assert.match(failureMessage({ status: 503 }), /503/);
+});
+
+test('patchCapture: 200 returns the item; the request is a same-origin PATCH with a JSON body', async () => {
+  let call;
+  const result = await patchCapture('a b', { note: 'n', tags: ['x'] }, async (url, init) => {
+    call = { url, init };
+    return { ok: true, status: 200, type: 'basic', json: async () => ({ id: 'a b', note: 'n' }) };
+  });
+  assert.deepEqual(result, { ok: true, body: { id: 'a b', note: 'n' } });
+  assert.equal(call.url, '/api/captures/a%20b');
+  assert.equal(call.init.method, 'PATCH');
+  assert.equal(call.init.redirect, 'manual');
+  assert.deepEqual(JSON.parse(call.init.body), { note: 'n', tags: ['x'] });
+});
+
+test('patchCapture: offline, errors and a login redirect give a result for failureMessage', async () => {
+  const offline = await patchCapture('a', {}, async () => { throw new TypeError('Failed to fetch'); });
+  assert.deepEqual(offline, { offline: true });
+  assert.match(failureMessage(offline), /offline/);
+  const notFound = await patchCapture('a', {}, async () => ({ ok: false, status: 404, type: 'basic', json: async () => ({ error: 'not-found' }) }));
+  assert.deepEqual(notFound, { status: 404, error: { error: 'not-found' } });
+  const redirect = await patchCapture('a', {}, async () => ({ ok: false, status: 0, type: 'opaqueredirect', json: async () => { throw new Error('no body'); } }));
+  assert.deepEqual(redirect, { status: 401, error: null });
 });

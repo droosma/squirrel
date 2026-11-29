@@ -86,7 +86,7 @@ before(async () => {
     { id: 's5', url: 'https://github.com/x/y', title: 'Another rust thing', tags: ['rust'], capturedAt: '2026-11-24T10:00:00.000Z' },
     { id: 's6', url: 'https://example.com/xss', title: '<img src=x onerror="window.pwned=1">', tags: [], capturedAt: '2026-11-01T10:00:00.000Z' },
   ]);
-  browser = await launch();
+  browser = await launch({ extraArgs: process.env.CI ? ['--no-sandbox'] : [] }); // Linux CI runners need --no-sandbox
   p = await browser.newPage();
 });
 
@@ -313,4 +313,84 @@ test('list: an edit while offline says so and keeps the input', async () => {
   await p.waitFor(`document.querySelector('#server-list [role=status]').textContent.includes('offline')`, { what: 'offline message' });
   assert.equal(await p.evaluate(`document.querySelector('.edit-form textarea').value`), 'typed offline');
   mock.state.offline = false;
+});
+
+// BUG-1: the service worker promotes a pending-note after 10 minutes. The test makes the share 11 minutes old and asks
+// for a sync, like the next app start or Background Sync would.
+const idbValue = (store, key) => `new Promise((resolve, reject) => {
+  const r = indexedDB.open('squirrel');
+  r.onerror = () => reject(r.error);
+  r.onsuccess = () => {
+    const req = r.result.transaction(${js(store)}).objectStore(${js(store)}).get(${js(key)});
+    req.onsuccess = () => { r.result.close(); resolve(req.result ?? null); };
+    req.onerror = () => reject(req.error);
+  };
+})`;
+
+async function promoteAndSync(id) {
+  await p.evaluate(`new Promise((resolve, reject) => {
+    const r = indexedDB.open('squirrel');
+    r.onsuccess = () => {
+      const tx = r.result.transaction('captures', 'readwrite');
+      const s = tx.objectStore('captures');
+      s.get(${js(id)}).onsuccess = (e) => s.put({ ...e.target.result, capturedAt: new Date(Date.now() - 11 * 60000).toISOString() });
+      tx.oncomplete = () => { r.result.close(); resolve(true); };
+      tx.onerror = () => reject(tx.error);
+    };
+  })`);
+  await p.evaluate(`navigator.serviceWorker.ready.then((r) => r.active.postMessage({ type: 'sync' }))`);
+  const post = await until(() => requests('POST', '/api/captures').find((r) => r.body.id === id), 'POST of the promoted share');
+  await p.waitFor(`${idbValue('captures', id)}.then((r) => r === null)`, { what: 'synced record leaves the device' });
+  return post;
+}
+
+async function shareAndType(title, note) {
+  await share({ title, text: `https://${title.replaceAll(' ', '-').toLowerCase()}.example/a`, url: '' });
+  const id = await p.evaluate(`new URLSearchParams(location.search).get('id')`);
+  await p.type('#note', note);
+  await p.type('.tag-input', 'later');
+  await p.press('Enter');
+  await p.waitFor(`${idbValue('kv', `draft:note:${id}`)}.then((d) => d?.note === ${js(note)} && d.tags.includes('later'))`, { what: 'draft saved' });
+  return id;
+}
+
+async function replaceNote(text) {
+  await p.evaluate(`document.getElementById('note').select()`);
+  await browser.send('Input.insertText', { text }, p.sessionId);
+}
+
+test('BUG-1: the promotion posts the draft; a note typed after it is sent as PATCH', async () => {
+  const id = await shareAndType('Slow note', 'first words');
+  const post = await promoteAndSync(id);
+  assert.equal(post.body.note, 'first words', 'the promotion takes the draft note');
+  assert.deepEqual(post.body.tags, ['later']);
+
+  await replaceNote('final note');
+  await stubClose();
+  await p.evaluate(`document.getElementById('save').click()`);
+  const patch = await until(() => requests('PATCH', `/api/captures/${id}`)[0], 'PATCH');
+  assert.deepEqual(patch.body, { note: 'final note', tags: ['later'] });
+  await p.waitFor(`window.__log.includes('close')`, { what: 'window.close()' });
+  assert.equal(await p.evaluate(`document.getElementById('status').textContent`), 'Saved and synced.');
+  assert.equal(mock.state.items.get(id).note, 'final note');
+  assert.equal(await p.evaluate(idbValue('kv', `draft:note:${id}`)), null, 'draft cleared after the PATCH');
+});
+
+test('BUG-1: offline, the save of a synced share keeps the draft and says so; online it sends PATCH', async () => {
+  const id = await shareAndType('Offline later', 'kept');
+  await promoteAndSync(id);
+  await replaceNote('typed after the sync');
+  mock.state.offline = true;
+  await p.evaluate(`document.getElementById('save').click()`);
+  await p.waitFor(`document.getElementById('status').textContent.includes('offline')`, { what: 'offline message' });
+  assert.equal(await p.evaluate(`document.getElementById('share').hidden`), false, 'the form stays');
+  assert.equal((await p.evaluate(idbValue('kv', `draft:note:${id}`)))?.note, 'typed after the sync', 'the draft stays');
+  assert.equal(requests('PATCH', `/api/captures/${id}`).length, 0);
+
+  mock.state.offline = false;
+  await stubClose();
+  await p.evaluate(`document.getElementById('save').click()`);
+  const patch = await until(() => requests('PATCH', `/api/captures/${id}`)[0], 'PATCH when online');
+  assert.deepEqual(patch.body, { note: 'typed after the sync', tags: ['later'] });
+  await p.waitFor(`document.getElementById('status').textContent === 'Saved and synced.'`, { what: 'saved' });
 });

@@ -22,16 +22,16 @@ Each item has an id, a batch and a status. Agents update the status when they fi
 
 | Id | Item | Location | Fix direction | Status |
 |---|---|---|---|---|
-| BUG-1 | A note typed after the 10-minute promotion is lost ("already synced") | `web/lib/sync.js`, `web/note.js` | Do not promote an id with a draft; if the record is gone at save, send `PATCH /api/captures/{id}`. | open |
+| BUG-1 | A note typed after the 10-minute promotion is lost ("already synced") | `web/lib/sync.js`, `web/note.js` | Do not promote an id with a draft; if the record is gone at save, send `PATCH /api/captures/{id}`. | fixed (promotion takes the draft's note and tags; a save after the sync sends PATCH, offline keeps the draft) |
 | BUG-2 | Worker can hang: body read has no timeout (`ResponseHeadersRead`); CLI stdin write happens before the timeout; early CLI exit hides `blocked-auth` | `GenericHttpFetch.cs`, `ProcessClaudeCli.cs` | One linked `CancelAfter` around the whole fetch and the whole CLI call; tolerate broken pipe; parse stdout anyway. | open |
 | BUG-3 | Claude usage limit fails the backlog after 5 quick attempts | `ClaudeCodeHeadless.cs`, `JobProcessor` | `blocked-quota` outcome: long delay, attempt not counted (or pause the lane). | open |
 | BUG-4 | Sweep enqueues duplicates during a backlog | `JobProcessor` / `Sweeper` | Sweep only when the queue is idle, or skip items with a pending job. | open |
 | BUG-5 | Charsets: no `CodePagesEncodingProvider`; `<meta charset>` ignored | `GenericHttpFetch.cs` | Register the provider; honor meta charset. | open |
-| BUG-6 | Service worker version skew: new HTML with old cached JS until activation | `web/sw.js` | Serve navigations from the same versioned cache when a controller exists; network-first only to detect updates. | open |
+| BUG-6 | Service worker version skew: new HTML with old cached JS until activation | `web/sw.js` | Serve navigations from the same versioned cache when a controller exists; network-first only to detect updates. | fixed (versioned host: navigations cache-first; `update.host.mjs` checks HTML and JS versions per load) |
 | BUG-7 | Shutdown mid-run leaves the item `processing` and burns an attempt; `CompleteAsync` result ignored; `PoisonAsync` marks failed even when the lease was lost | `JobProcessor` | Abandon on cancel; honor lease-lost results. | open |
 | BUG-8 | No worker heartbeat in `/health` (D37) | worker, web host | Heartbeat row/timestamp; `/health` detail shows it. | open |
 | BUG-9 | List API returns full `text` and all step results for up to 100 items | `CaptureItem` as wire DTO | A list projection (summary fields only); item detail endpoint for steps. | open |
-| TEST-1 | No Stryker config for Worker/Pipeline; JobProcessor/Sweeper tested only from Worker.Tests; stale baselines; CI does not run `pwa.e2e.mjs` | tests, workflows | Add configs + matrix entries; measure baselines; run PWA E2E in CI. | open |
+| TEST-1 | No Stryker config for Worker/Pipeline; JobProcessor/Sweeper tested only from Worker.Tests; stale baselines; CI does not run `pwa.e2e.mjs` | tests, workflows | Add configs + matrix entries; measure baselines; run PWA E2E in CI. | open (PWA E2E in CI: fixed) |
 
 ## Batch 3 — Architecture (decided: do it now, 2026-11-29)
 

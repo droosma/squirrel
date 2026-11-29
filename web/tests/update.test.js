@@ -22,7 +22,7 @@ test('cache name: one cache per version, squirrel-dev when the version is unknow
   assert.equal(cacheNameFor('__SQUIRREL_VERSION__'), 'squirrel-dev');
 });
 
-test('routes: share POST, API and login pass through, navigations network-first, assets cache-first', () => {
+test('routes: share POST, API and login pass through; with a version, navigations and assets cache-first', () => {
   const r = (over) => routeFor({ method: 'GET', pathname: '/app.css', mode: 'no-cors', sameOrigin: true, versioned: true, ...over });
   assert.equal(r({ method: 'POST', pathname: '/share-target', mode: 'navigate' }), 'share');
   assert.equal(r({ method: 'POST', pathname: '/share-target', mode: 'navigate', versioned: false }), 'share');
@@ -31,11 +31,14 @@ test('routes: share POST, API and login pass through, navigations network-first,
   assert.equal(r({ pathname: '/.auth/me' }), 'pass');
   assert.equal(r({ sameOrigin: false }), 'pass');
   assert.equal(r({ method: 'POST', pathname: '/other' }), 'pass');
-  assert.equal(r({ pathname: '/note.html', mode: 'navigate' }), 'network-first');
+  // BUG-6: the page comes from the same versioned cache as its scripts, so HTML and JS never mix versions.
+  assert.equal(r({ pathname: '/note.html', mode: 'navigate' }), 'cache-first');
+  assert.equal(r({ pathname: '/', mode: 'navigate' }), 'cache-first');
   assert.equal(r({}), 'cache-first');
   assert.equal(r({ pathname: '/lib/page.js', mode: 'cors' }), 'cache-first');
   // Unknown version (SWA, mock host): static files also go to the network first, so they are never stale.
   assert.equal(r({ versioned: false }), 'network-first');
+  assert.equal(r({ pathname: '/note.html', mode: 'navigate', versioned: false }), 'network-first');
 });
 
 test('update decision: nothing waiting -> not yet', () => {

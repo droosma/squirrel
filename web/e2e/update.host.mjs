@@ -1,13 +1,15 @@
 // App update check against the REAL web host (D44). The host serves a temp copy of web/ (Web:Root), so the test can
 // change a served file and restart the host, like a deploy. Checks:
 // - path A: a new version that is ready at startup, before any interaction, activates and reloads the page at once;
+// - no mixed versions (BUG-6): a page loaded after a deploy, before the new version activates, gets the old HTML with
+//   the old JS. No page load mixes the HTML and the JS of two versions;
 // - a share stored while the host is down survives the update and syncs after login;
 // - path B: after an interaction, the new version waits until the page is hidden;
 // - drafts: typed note and tags survive a forced reload, on the note page and in the list's edit form.
 // Run: dotnet build src/Squirrel.Api.Web, then cd web && npm run check:install.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFile, cp, mkdtemp, rm } from 'node:fs/promises';
+import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,14 +35,31 @@ async function version() {
   return (await (await fetch(`${base}/version.json`)).json()).version;
 }
 
-/** A new version: one more line in list.js, so the page shows which version runs (data-build). */
+/**
+ * A new version: one more line in list.js (data-build) and a meta tag in index.html, so the page shows which version
+ * of its JS and of its HTML runs.
+ */
 async function deploy(build) {
   await host.stop();
   await appendFile(join(root, 'list.js'), `\ndocument.documentElement.dataset.build = ${js(build)};\n`);
+  const index = join(root, 'index.html');
+  const html = (await readFile(index, 'utf8')).replace(/\s*<meta name="build"[^>]*>/, '');
+  await writeFile(index, html.replace('</head>', `  <meta name="build" content="${build}">\n</head>`));
   await start();
 }
 
 const build = () => p.evaluate(`document.documentElement.dataset.build ?? null`);
+
+// Every load of the list page records the version of its HTML (meta tag) and of its JS (data-build) in localStorage.
+// DOMContentLoaded fires after the module scripts ran, so list.js has set data-build by then.
+const LOADS = 'squirrel-test-loads';
+const RECORD_LOADS = `addEventListener('DOMContentLoaded', () => {
+  if (location.pathname !== '/' && location.pathname !== '/index.html') return;
+  const loads = JSON.parse(localStorage.getItem('${LOADS}') ?? '[]');
+  loads.push({ html: document.querySelector('meta[name=build]')?.content ?? null, js: document.documentElement.dataset.build ?? null });
+  localStorage.setItem('${LOADS}', JSON.stringify(loads));
+});`;
+const loads = async () => JSON.parse(await p.evaluate(`localStorage.getItem('${LOADS}') ?? '[]'`));
 const cacheNames = () => p.evaluate(`caches.keys()`);
 
 // An expression that reads one IndexedDB value like the app does (database "squirrel"). null when absent.
@@ -95,6 +114,8 @@ before(async () => {
   });
   p = await browser.newPage();
   await browser.send('ServiceWorker.enable', {}, p.sessionId);
+  await browser.send('Page.enable', {}, p.sessionId);
+  await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: RECORD_LOADS }, p.sessionId);
 });
 
 after(async () => {
@@ -118,6 +139,7 @@ test('version 1 installs; a share made while the host is down is saved on the de
 
 test('path A: after a deploy, the new version activates at startup without user action and the page shows it', async () => {
   const before = (await cacheNames())[0];
+  await p.evaluate(`localStorage.removeItem('${LOADS}')`);
   await deploy('v2');
   const v2 = await version();
   assert.notEqual(`squirrel-${v2}`, before);
@@ -126,6 +148,8 @@ test('path A: after a deploy, the new version activates at startup without user 
   // list.js with data-build comes only from the new version's cache, so this proves the new worker controls the page.
   await p.waitFor(`document.documentElement.dataset.build === 'v2'`, { timeout: 20000, what: 'new version active after reload' });
   assert.deepEqual(await cacheNames(), [`squirrel-${v2}`], 'activate deletes the old cache');
+  // BUG-6: the first load after the deploy ran on the old version: old HTML with old JS, not new HTML with old JS.
+  assert.deepEqual(await loads(), [{ html: null, js: null }, { html: 'v2', js: 'v2' }]);
   // Not logged in: the sync got 401, so the share is still on the device after the update.
   assert.equal((await idb('captures', shareId))?.state, 'pending-sync');
 });
@@ -157,6 +181,9 @@ test('path B: after an interaction, the new version waits and activates when the
     document.dispatchEvent(new Event('visibilitychange'))`);
   await p.waitFor(`!window.__oldPage && document.documentElement.dataset.build === 'v3'`, { timeout: 20000, what: 'reload into v3 on hide' });
   assert.deepEqual(await cacheNames(), [`squirrel-${await version()}`]);
+  const all = await loads();
+  assert.deepEqual(all.filter((load) => load.html !== load.js), [], 'no page load mixes the HTML and the JS of two versions');
+  assert.deepEqual(all.at(-1), { html: 'v3', js: 'v3' });
 });
 
 test('note page: typed note and tags survive a forced reload; save clears the draft', async () => {
