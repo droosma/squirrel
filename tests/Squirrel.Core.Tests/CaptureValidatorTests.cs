@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Squirrel.Core;
 
 namespace Squirrel.Tests;
@@ -30,7 +31,7 @@ public class CaptureValidatorTests
         Assert.True(CaptureValidator.TryBuildItem(Valid(), Now, out var item, out var error));
         Assert.Null(error);
         Assert.Equal(Id, item.Id);
-        Assert.Equal(1, item.SchemaVersion);
+        Assert.Equal(2, item.SchemaVersion);
         Assert.Equal("https://github.com/owner/repo", item.Url);
         Assert.Equal("A title", item.Title);
         Assert.Equal("Look at https://github.com/owner/repo please", item.Text);
@@ -42,6 +43,9 @@ public class CaptureValidatorTests
         Assert.Equal("pwa/1", item.Client);
         Assert.Null(item.Summary);
         Assert.Empty(item.Steps);
+        Assert.Empty(item.Tags);
+        Assert.Null(item.ArchivedAt);
+        Assert.Equal("2026-11-27T21:00:00.123Z", item.UpdatedAt);
     }
 
     [Fact]
@@ -53,8 +57,8 @@ public class CaptureValidatorTests
     [Theory]
     [InlineData(null)]
     [InlineData(0)]
-    [InlineData(2)]
-    public void SchemaVersion_must_be_1(int? version)
+    [InlineData(3)]
+    public void SchemaVersion_must_be_1_or_2(int? version)
     {
         Assert.Equal("unsupported-schema-version", Fail(Valid() with { SchemaVersion = version }).Error);
     }
@@ -204,7 +208,91 @@ public class CaptureValidatorTests
     public void Every_error_has_a_message()
     {
         Assert.All(
-            new[] { Fail(null), Fail(Valid() with { SchemaVersion = 2 }), Fail(Valid() with { Id = "x" }), Fail(Valid() with { CapturedAt = "x" }), Fail(Valid() with { Client = "" }), Fail(Valid() with { Note = new string('n', 2001) }) },
+            new[] { Fail(null), Fail(Valid() with { SchemaVersion = 3 }), Fail(Valid() with { SchemaVersion = 2, Tags = Json("1") }), Fail(Valid() with { Id = "x" }), Fail(Valid() with { CapturedAt = "x" }), Fail(Valid() with { Client = "" }), Fail(Valid() with { Note = new string('n', 2001) }) },
             e => Assert.False(string.IsNullOrWhiteSpace(e.Message)));
+    }
+
+    private static JsonElement Json(string json) => JsonDocument.Parse(json).RootElement;
+
+    private static CaptureItem Build(CaptureRequest request)
+    {
+        Assert.True(CaptureValidator.TryBuildItem(request, Now, out var item, out var error), error?.Error);
+        return item;
+    }
+
+    [Fact]
+    public void V2_body_stores_normalized_tags()
+    {
+        var item = Build(Valid() with { SchemaVersion = 2, Tags = Json("""["  #Machine Learning ", "AI/ML", "ai-ml", "🔥"]""") });
+
+        Assert.Equal(["machine-learning", "ai-ml"], item.Tags);
+        Assert.Equal(2, item.SchemaVersion);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("null")]
+    [InlineData("[]")]
+    public void V2_body_without_tags_stores_no_tags(string? tags)
+    {
+        Assert.Empty(Build(Valid() with { SchemaVersion = 2, Tags = tags is null ? null : Json(tags) }).Tags);
+    }
+
+    [Theory]
+    [InlineData("""["rust"]""")]
+    [InlineData("\"not an array\"")]
+    [InlineData("[1]")]
+    public void V1_body_ignores_tags(string tags)
+    {
+        var item = Build(Valid() with { Tags = Json(tags) });
+
+        Assert.Empty(item.Tags);
+        Assert.Equal(2, item.SchemaVersion);
+    }
+
+    [Theory]
+    [InlineData("\"rust\"")]
+    [InlineData("{}")]
+    [InlineData("1")]
+    [InlineData("true")]
+    [InlineData("""["a", 1]""")]
+    [InlineData("""["a", null]""")]
+    [InlineData("""[["a"]]""")]
+    public void V2_body_with_malformed_tags_is_invalid_tags(string tags)
+    {
+        var error = Fail(Valid() with { SchemaVersion = 2, Tags = Json(tags) });
+
+        Assert.Equal("invalid-tags", error.Error);
+        Assert.Contains("50", error.Message);
+    }
+
+    [Fact]
+    public void V2_body_with_50_tags_keeps_the_first_10_and_51_is_invalid_tags()
+    {
+        var fifty = JsonSerializer.Serialize(Enumerable.Range(0, 50).Select(i => "t" + i));
+        var fiftyOne = JsonSerializer.Serialize(Enumerable.Range(0, 51).Select(i => "t" + i));
+
+        Assert.Equal(Enumerable.Range(0, 10).Select(i => "t" + i), Build(Valid() with { SchemaVersion = 2, Tags = Json(fifty) }).Tags);
+        Assert.Equal("invalid-tags", Fail(Valid() with { SchemaVersion = 2, Tags = Json(fiftyOne) }).Error);
+    }
+
+    [Fact]
+    public void Tags_are_read_from_the_json_body()
+    {
+        var request = JsonSerializer.Deserialize<CaptureRequest>(
+            """{"schemaVersion":2,"id":"3f2b8c1e-7d4a-4e5b-9c6d-0a1b2c3d4e5f","text":"https://a.example","capturedAt":"2026-11-27T20:15:30Z","client":"extension/1","tags":["Rust"]}""",
+            SquirrelJson.Options);
+
+        Assert.Equal(["rust"], Build(request!).Tags);
+    }
+
+    [Fact]
+    public void Json_null_tags_are_no_tags()
+    {
+        var request = JsonSerializer.Deserialize<CaptureRequest>(
+            """{"schemaVersion":2,"id":"3f2b8c1e-7d4a-4e5b-9c6d-0a1b2c3d4e5f","text":"https://a.example","capturedAt":"2026-11-27T20:15:30Z","client":"extension/1","tags":null}""",
+            SquirrelJson.Options);
+
+        Assert.Empty(Build(request!).Tags);
     }
 }

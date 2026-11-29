@@ -30,6 +30,11 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             // Stored as timestamptz; read back in the contract's fixed-width UTC form.
             capture.Property(c => c.CapturedAt).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
             capture.Property(c => c.ReceivedAt).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
+            // v2 columns (expand only): rows of the previous release get tags '{}' by default and updated_at null.
+            // A null updated_at reads as received_at (CaptureItem.WithV2Defaults).
+            capture.Property(c => c.Tags).HasDefaultValueSql("'{}'");
+            capture.Property(c => c.ArchivedAt).HasConversion(v => ToTimestamp(v!), v => CaptureValidator.FormatTimestamp(v));
+            capture.Property(c => c.UpdatedAt).IsRequired(false).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
             capture.Property(c => c.Steps).HasColumnType("jsonb").HasConversion(
                 v => JsonSerializer.Serialize(v, SquirrelJson.Options),
                 v => JsonSerializer.Deserialize<List<CaptureStep>>(v, SquirrelJson.Options)!,
@@ -40,6 +45,8 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             capture.HasIndex(c => new { c.CapturedAt, c.Id });
             capture.HasIndex(c => new { c.Status, c.CapturedAt, c.Id });
             capture.HasIndex(c => new { c.SourceType, c.CapturedAt, c.Id });
+            // The tag filter: @tags <@ tags (GIN).
+            capture.HasIndex(c => c.Tags).HasMethod("gin");
         });
 
         modelBuilder.Entity<QueueJobRow>(job =>

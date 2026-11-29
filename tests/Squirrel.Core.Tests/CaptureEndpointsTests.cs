@@ -31,7 +31,7 @@ public class CaptureEndpointsTests
     private Task<EndpointResult> Post(string body) => Post(body, Allowed);
 
     private Task<EndpointResult> Get(Dictionary<string, string>? query = null, CallerIdentity? caller = null) =>
-        endpoints.ListAsync(caller ?? Allowed, name => query?.GetValueOrDefault(name), CancellationToken.None);
+        endpoints.ListAsync(caller ?? Allowed, name => query?.GetValueOrDefault(name) is { } value ? [value] : [], CancellationToken.None);
 
     private static JsonElement Json(EndpointResult result) =>
         JsonDocument.Parse(JsonSerializer.Serialize(result.Body, SquirrelJson.Options)).RootElement;
@@ -106,7 +106,8 @@ public class CaptureEndpointsTests
     [InlineData("not json", "invalid-body")]
     [InlineData("null", "invalid-body")]
     [InlineData("""{"schemaVersion":"1"}""", "invalid-body")]
-    [InlineData("""{"schemaVersion":2}""", "unsupported-schema-version")]
+    [InlineData("""{"schemaVersion":0}""", "unsupported-schema-version")]
+    [InlineData("""{"schemaVersion":3}""", "unsupported-schema-version")]
     [InlineData("""{"schemaVersion":1,"id":"x"}""", "invalid-id")]
     public async Task Post_invalid_body_is_400_with_error_code(string body, string code)
     {
@@ -129,7 +130,7 @@ public class CaptureEndpointsTests
     [Fact]
     public async Task Get_without_identity_is_401()
     {
-        var result = await endpoints.ListAsync(null, _ => null, CancellationToken.None);
+        var result = await endpoints.ListAsync(null, _ => [], CancellationToken.None);
         Assert.Equal(new EndpointResult(401, null), result);
     }
 
@@ -153,7 +154,7 @@ public class CaptureEndpointsTests
         var items = json.GetProperty("items").EnumerateArray().ToList();
         Assert.Equal(["00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000001"], items.Select(i => i.GetProperty("id").GetString()));
         var first = items[0];
-        Assert.Equal(1, first.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(2, first.GetProperty("schemaVersion").GetInt32());
         Assert.Equal("https://github.com/o/r", first.GetProperty("url").GetString());
         Assert.Equal("github", first.GetProperty("sourceType").GetString());
         Assert.Equal("captured", first.GetProperty("status").GetString());
@@ -200,5 +201,172 @@ public class CaptureEndpointsTests
         Assert.Equal(400, result.StatusCode);
         Assert.Equal("invalid-continuation-token", Json(result).GetProperty("error").GetString());
         Assert.Equal("continuationToken must be a value from an earlier response.", Json(result).GetProperty("message").GetString());
+    }
+
+    private Task<EndpointResult> Patch(string id, string body, CallerIdentity? caller = null) =>
+        endpoints.PatchAsync(caller ?? Allowed, id, body, CancellationToken.None);
+
+    private Task<EndpointResult> Delete(string id, CallerIdentity? caller = null) => endpoints.DeleteAsync(caller ?? Allowed, id, CancellationToken.None);
+
+    private Task<EndpointResult> Tags(CallerIdentity? caller = null) => endpoints.ListTagsAsync(caller ?? Allowed, CancellationToken.None);
+
+    private static string V2Body(string id = Id, string tags = "[]") =>
+        $$"""{"schemaVersion":2,"id":"{{id}}","text":"https://www.github.com/o/r","capturedAt":"2026-11-27T20:15:30.000Z","client":"extension/1","tags":{{tags}}}""";
+
+    [Fact]
+    public async Task Post_v2_with_tags_stores_normalized_tags()
+    {
+        var result = await Post(V2Body(tags: """["  #Machine Learning ", "AI/ML", "🔥"]"""));
+
+        Assert.Equal(201, result.StatusCode);
+        Assert.Equal(["machine-learning", "ai-ml"], store.Items[Id].Tags);
+    }
+
+    [Fact]
+    public async Task Post_v2_with_malformed_tags_is_400_invalid_tags()
+    {
+        var result = await Post(V2Body(tags: "\"rust\""));
+
+        Assert.Equal(400, result.StatusCode);
+        Assert.Equal("invalid-tags", Json(result).GetProperty("error").GetString());
+        Assert.Empty(store.Items);
+    }
+
+    [Fact]
+    public async Task Post_retry_ignores_tags_and_note()
+    {
+        await Post(V2Body(tags: """["a"]"""));
+
+        var retry = await Post(V2Body(tags: """["b"]"""));
+
+        Assert.Equal(200, retry.StatusCode);
+        Assert.Equal(["a"], store.Items[Id].Tags);
+    }
+
+    [Fact]
+    public async Task Get_returns_the_v2_fields()
+    {
+        await Post(V2Body(tags: """["rust"]"""));
+
+        var item = Json(await Get()).GetProperty("items")[0];
+
+        Assert.Equal("rust", Assert.Single(item.GetProperty("tags").EnumerateArray()).GetString());
+        Assert.Equal(JsonValueKind.Null, item.GetProperty("archivedAt").ValueKind);
+        Assert.Equal("2026-11-27T21:00:00.000Z", item.GetProperty("updatedAt").GetString());
+    }
+
+    [Fact]
+    public async Task Get_with_an_invalid_filter_is_400_invalid_filter()
+    {
+        var result = await Get(new() { ["archived"] = "maybe" });
+
+        Assert.Equal(400, result.StatusCode);
+        Assert.Equal("invalid-filter", Json(result).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task Get_passes_search_and_tag_filters_to_the_store()
+    {
+        await Post(V2Body(id: "00000000-0000-0000-0000-000000000001", tags: """["rust"]"""));
+        await Post(V2Body(id: "00000000-0000-0000-0000-000000000002"));
+
+        var tagged = Json(await Get(new() { ["tag"] = "Rust" })).GetProperty("items");
+        var untagged = Json(await Get(new() { ["untagged"] = "true" })).GetProperty("items");
+        var search = Json(await Get(new() { ["q"] = "GITHUB" })).GetProperty("items");
+
+        Assert.Equal("00000000-0000-0000-0000-000000000001", Assert.Single(tagged.EnumerateArray()).GetProperty("id").GetString());
+        Assert.Equal("00000000-0000-0000-0000-000000000002", Assert.Single(untagged.EnumerateArray()).GetProperty("id").GetString());
+        Assert.Equal(2, search.GetArrayLength());
+    }
+
+    [Theory]
+    [InlineData(false, 401)]
+    [InlineData(true, 403)]
+    public async Task Patch_delete_and_tags_check_access_before_the_body_and_the_id(bool loggedIn, int status)
+    {
+        var caller = loggedIn ? NotAllowed : null;
+        await Post(Body());
+
+        Assert.Equal(new EndpointResult(status, null), await endpoints.PatchAsync(caller, Id, "not json", CancellationToken.None));
+        Assert.Equal(new EndpointResult(status, null), await endpoints.PatchAsync(caller, "unknown", "{}", CancellationToken.None));
+        Assert.Equal(new EndpointResult(status, null), await endpoints.DeleteAsync(caller, Id, CancellationToken.None));
+        Assert.Equal(new EndpointResult(status, null), await endpoints.DeleteAsync(caller, "unknown", CancellationToken.None));
+        Assert.Equal(new EndpointResult(status, null), await endpoints.ListTagsAsync(caller, CancellationToken.None));
+        Assert.Equal("n", store.Items[Id].Note);
+    }
+
+    [Fact]
+    public async Task Patch_is_200_with_the_full_item_and_does_not_enqueue()
+    {
+        await Post(V2Body(tags: """["a"]"""));
+
+        var result = await Patch(Id, """{"note":"new","tags":["B"],"archived":true}""");
+
+        Assert.Equal(200, result.StatusCode);
+        var item = Json(result);
+        Assert.Equal(Id, item.GetProperty("id").GetString());
+        Assert.Equal("new", item.GetProperty("note").GetString());
+        Assert.Equal("b", Assert.Single(item.GetProperty("tags").EnumerateArray()).GetString());
+        Assert.Equal("2026-11-27T21:00:00.000Z", item.GetProperty("archivedAt").GetString());
+        Assert.Equal("2026-11-27T21:00:00.000Z", item.GetProperty("updatedAt").GetString());
+        Assert.Equal("captured", item.GetProperty("status").GetString());
+        Assert.Single(queue.Messages);
+    }
+
+    [Fact]
+    public async Task Patch_of_an_unknown_id_is_404_not_found()
+    {
+        var result = await Patch("unknown", """{"note":"x"}""");
+
+        Assert.Equal(404, result.StatusCode);
+        Assert.Equal("not-found", Json(result).GetProperty("error").GetString());
+        Assert.Contains("unknown", Json(result).GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task Patch_id_matches_exactly()
+    {
+        await Post(Body());
+
+        Assert.Equal(404, (await Patch(Id.ToUpperInvariant(), "{}")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("not json", "invalid-body")]
+    [InlineData("""{"tags":"x"}""", "invalid-tags")]
+    [InlineData("""{"note":1}""", "invalid-body")]
+    public async Task Patch_validates_the_body_before_the_lookup(string body, string code)
+    {
+        var result = await Patch("unknown", body);
+
+        Assert.Equal(400, result.StatusCode);
+        Assert.Equal(code, Json(result).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task Delete_is_204_then_404_and_a_post_creates_the_item_again()
+    {
+        await Post(Body());
+
+        Assert.Equal(new EndpointResult(204, null), await Delete(Id));
+        var second = await Delete(Id);
+        Assert.Equal(404, second.StatusCode);
+        Assert.Equal("not-found", Json(second).GetProperty("error").GetString());
+        Assert.Equal(201, (await Post(Body())).StatusCode);
+    }
+
+    [Fact]
+    public async Task Tags_lists_tags_with_counts_and_hosts()
+    {
+        await Post(V2Body(id: "00000000-0000-0000-0000-000000000001", tags: """["rust", "cli"]"""));
+        await Post(V2Body(id: "00000000-0000-0000-0000-000000000002", tags: """["rust"]"""));
+
+        var result = await Tags();
+
+        Assert.Equal(200, result.StatusCode);
+        Assert.Equal(
+            """{"tags":[{"tag":"rust","count":2,"lastUsedAt":"2026-11-27T21:00:00.000Z","hosts":[{"host":"github.com","count":2}]},"""
+            + """{"tag":"cli","count":1,"lastUsedAt":"2026-11-27T21:00:00.000Z","hosts":[{"host":"github.com","count":1}]}]}""",
+            JsonSerializer.Serialize(result.Body, SquirrelJson.Options));
     }
 }

@@ -57,38 +57,54 @@ public class CosmosCaptureStoreOptionsTests
 
 public class CosmosCaptureStoreQueryTests
 {
+    private const string NotArchived = "(NOT IS_DEFINED(c.archivedAt) OR IS_NULL(c.archivedAt))";
+
     private static Dictionary<string, object> Parameters(Microsoft.Azure.Cosmos.QueryDefinition definition) =>
         definition.GetQueryParameters().ToDictionary(p => p.Name, p => p.Value);
 
     [Fact]
-    public void No_filters_orders_by_captured_at_descending()
+    public void Default_query_hides_archived_items_and_orders_by_captured_at_descending()
     {
         var definition = CosmosCaptureStore.BuildQuery(new CaptureQuery(null, null, null, 50));
-        Assert.Equal("SELECT * FROM c ORDER BY c.capturedAt DESC", definition.QueryText);
+        Assert.Equal($"SELECT * FROM c WHERE {NotArchived} ORDER BY c.capturedAt DESC", definition.QueryText);
         Assert.Empty(Parameters(definition));
     }
 
     [Fact]
-    public void Status_filter_uses_a_parameter()
+    public void Archived_all_has_no_filter()
     {
-        var definition = CosmosCaptureStore.BuildQuery(new CaptureQuery("captured", null, null, 50));
-        Assert.Equal("SELECT * FROM c WHERE c.status = @status ORDER BY c.capturedAt DESC", definition.QueryText);
-        Assert.Equal(new Dictionary<string, object> { ["@status"] = "captured" }, Parameters(definition));
+        var definition = CosmosCaptureStore.BuildQuery(new CaptureQuery(null, null, null, 50) { Archived = ArchivedFilter.All });
+        Assert.Equal("SELECT * FROM c ORDER BY c.capturedAt DESC", definition.QueryText);
     }
 
     [Fact]
-    public void Source_type_filter_uses_a_parameter()
+    public void Archived_true_needs_a_string_archived_at()
     {
-        var definition = CosmosCaptureStore.BuildQuery(new CaptureQuery(null, "github", null, 50));
-        Assert.Equal("SELECT * FROM c WHERE c.sourceType = @sourceType ORDER BY c.capturedAt DESC", definition.QueryText);
-        Assert.Equal(new Dictionary<string, object> { ["@sourceType"] = "github" }, Parameters(definition));
+        var definition = CosmosCaptureStore.BuildQuery(new CaptureQuery(null, null, null, 50) { Archived = ArchivedFilter.Archived });
+        Assert.Equal("SELECT * FROM c WHERE IS_STRING(c.archivedAt) ORDER BY c.capturedAt DESC", definition.QueryText);
     }
 
     [Fact]
-    public void Both_filters_are_combined_with_and()
+    public void Status_and_source_type_filters_use_parameters_and_combine_with_and()
     {
-        var definition = CosmosCaptureStore.BuildQuery(new CaptureQuery("failed", "web", null, 50));
+        var definition = CosmosCaptureStore.BuildQuery(new CaptureQuery("failed", "web", null, 50) { Archived = ArchivedFilter.All });
         Assert.Equal("SELECT * FROM c WHERE c.status = @status AND c.sourceType = @sourceType ORDER BY c.capturedAt DESC", definition.QueryText);
         Assert.Equal(new Dictionary<string, object> { ["@status"] = "failed", ["@sourceType"] = "web" }, Parameters(definition));
+    }
+
+    [Fact]
+    public void Terms_tags_and_untagged_use_one_clause_each()
+    {
+        var definition = CosmosCaptureStore.BuildQuery(new CaptureQuery(null, null, null, 50) { Terms = ["a", "b"], Tags = ["x", "y"], Untagged = true });
+        Assert.Equal(
+            "SELECT * FROM c WHERE "
+            + "(CONTAINS(c.note, @q0, true) OR CONTAINS(c.title, @q0, true) OR CONTAINS(c.url, @q0, true)) AND "
+            + "(CONTAINS(c.note, @q1, true) OR CONTAINS(c.title, @q1, true) OR CONTAINS(c.url, @q1, true)) AND "
+            + "ARRAY_CONTAINS(c.tags, @tag0) AND ARRAY_CONTAINS(c.tags, @tag1) AND "
+            + "(NOT IS_DEFINED(c.tags) OR ARRAY_LENGTH(c.tags) = 0) AND "
+            + NotArchived
+            + " ORDER BY c.capturedAt DESC",
+            definition.QueryText);
+        Assert.Equal(new Dictionary<string, object> { ["@q0"] = "a", ["@q1"] = "b", ["@tag0"] = "x", ["@tag1"] = "y" }, Parameters(definition));
     }
 }

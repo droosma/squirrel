@@ -33,8 +33,7 @@ public sealed class InMemoryCaptureStore : ICaptureStore
         lock (gate)
         {
             matches = items.Values
-                .Where(i => query.Status is null || i.Status == query.Status)
-                .Where(i => query.SourceType is null || i.SourceType == query.SourceType)
+                .Where(query.Matches)
                 .Where(i => after is null || string.CompareOrdinal(SortKey(i), after) < 0)
                 .OrderByDescending(SortKey, StringComparer.Ordinal)
                 .Take(query.PageSize + 1)
@@ -44,6 +43,37 @@ public sealed class InMemoryCaptureStore : ICaptureStore
         var page = matches.Take(query.PageSize).ToList();
         var next = matches.Count > query.PageSize ? KeysetToken.Encode(page[^1]) : null;
         return Task.FromResult(new CapturePage(page, next));
+    }
+
+    public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            if (!items.TryGetValue(id, out var current))
+            {
+                return Task.FromResult<CaptureItem?>(null);
+            }
+
+            var stored = current.WithUserFields(change(current));
+            items[id] = stored;
+            return Task.FromResult<CaptureItem?>(stored);
+        }
+    }
+
+    public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult(items.Remove(id));
+        }
+    }
+
+    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult(TagStatistics.Summarize(items.Values.Select(i => (i.Tags, i.Url, i.UpdatedAt))));
+        }
     }
 
     // capturedAt is fixed-width UTC, so ordinal order is time order. The id breaks ties.

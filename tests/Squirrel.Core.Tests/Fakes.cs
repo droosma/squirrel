@@ -28,14 +28,29 @@ public sealed class InMemoryCaptureStore : ICaptureStore
         }
 
         var matches = Items.Values
-            .Where(i => query.Status is null || i.Status == query.Status)
-            .Where(i => query.SourceType is null || i.SourceType == query.SourceType)
+            .Where(query.Matches)
             .OrderByDescending(i => i.CapturedAt, StringComparer.Ordinal)
             .ToList();
         var page = matches.Skip(start).Take(query.PageSize).ToList();
         var next = start + page.Count < matches.Count ? (start + page.Count).ToString() : null;
         return Task.FromResult(new CapturePage(page, next));
     }
+
+    public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken)
+    {
+        if (!Items.TryGetValue(id, out var current))
+        {
+            return Task.FromResult<CaptureItem?>(null);
+        }
+
+        Items[id] = current.WithUserFields(change(current));
+        return Task.FromResult<CaptureItem?>(Items[id]);
+    }
+
+    public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken) => Task.FromResult(Items.Remove(id));
+
+    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(TagStatistics.Summarize(Items.Values.Select(i => (i.Tags, i.Url, i.UpdatedAt))));
 }
 
 public sealed class FakeProcessingQueue : IProcessingQueue

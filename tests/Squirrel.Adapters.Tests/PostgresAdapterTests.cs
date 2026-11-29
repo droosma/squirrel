@@ -35,6 +35,17 @@ public class PostgresCaptureStoreTests(PostgresDatabase database) : CaptureStore
         await database.TruncateAsync();
         return new PostgresCaptureStore(database.Contexts);
     }
+
+    // The INSERT of the release before v2: the new columns get their defaults (tags '{}', archived_at and updated_at null).
+    protected override async Task StoreV1ItemAsync(ICaptureStore store, string id, string capturedAt)
+    {
+        await using var db = await database.Contexts.CreateDbContextAsync();
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO captures (id, schema_version, url, title, text, note, source_type, status, captured_at, received_at, client, summary, steps)
+            VALUES ({id}, 1, {"https://example.com/" + id}, NULL, NULL, NULL, 'web', 'captured',
+                    {DateTimeOffset.Parse(capturedAt).ToUniversalTime()}, {new DateTimeOffset(2026, 11, 28, 0, 0, 0, TimeSpan.Zero)}, 'pwa/1', NULL, '[]'::jsonb)
+            """);
+    }
 }
 
 [Trait("Backend", "Postgres")]

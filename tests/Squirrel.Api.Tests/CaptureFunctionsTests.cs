@@ -83,4 +83,67 @@ public class CaptureFunctionsTests
     {
         Assert.Equal(HttpStatusCode.Unauthorized, (await Get("", null)).StatusCode);
     }
+
+    [Fact]
+    public async Task Get_passes_repeated_tag_values()
+    {
+        store.Items[Id] = Item() with { Tags = ["a", "b"] };
+
+        var both = await Get("?tag=a&tag=b", Allowed);
+        var missing = await Get("?tag=a&tag=c", Allowed);
+
+        Assert.Equal(1, JsonDocument.Parse(both.ReadBody()).RootElement.GetProperty("items").GetArrayLength());
+        Assert.Equal(0, JsonDocument.Parse(missing.ReadBody()).RootElement.GetProperty("items").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Patch_passes_the_id_and_body_and_writes_the_item()
+    {
+        await Post(Allowed);
+
+        var response = (FakeHttpResponseData)await functions.PatchCapture(new FakeHttpRequestData("PATCH", Url + "/" + Id, """{"note":"new"}""", Allowed), Id, CancellationToken.None);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("new", JsonDocument.Parse(response.ReadBody()).RootElement.GetProperty("note").GetString());
+        Assert.Equal("new", store.Items[Id].Note);
+    }
+
+    [Fact]
+    public async Task Patch_without_principal_is_401()
+    {
+        var response = (FakeHttpResponseData)await functions.PatchCapture(new FakeHttpRequestData("PATCH", Url + "/x", "{}", null), "x", CancellationToken.None);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Delete_is_204_with_no_body_then_404()
+    {
+        await Post(Allowed);
+
+        var deleted = (FakeHttpResponseData)await functions.DeleteCapture(new FakeHttpRequestData("DELETE", Url + "/" + Id, null, Allowed), Id, CancellationToken.None);
+        var again = (FakeHttpResponseData)await functions.DeleteCapture(new FakeHttpRequestData("DELETE", Url + "/" + Id, null, Allowed), Id, CancellationToken.None);
+
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.Equal("", deleted.ReadBody());
+        Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
+        Assert.Contains("not-found", again.ReadBody());
+    }
+
+    [Fact]
+    public async Task Tags_lists_tags_and_checks_access()
+    {
+        store.Items[Id] = Item() with { Tags = ["rust"] };
+
+        var allowed = (FakeHttpResponseData)await functions.ListTags(new FakeHttpRequestData("GET", "http://localhost:7071/api/tags", null, Allowed), CancellationToken.None);
+        var other = (FakeHttpResponseData)await functions.ListTags(new FakeHttpRequestData("GET", "http://localhost:7071/api/tags", null, NotAllowed), CancellationToken.None);
+
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.Equal("rust", JsonDocument.Parse(allowed.ReadBody()).RootElement.GetProperty("tags")[0].GetProperty("tag").GetString());
+        Assert.Equal(HttpStatusCode.Forbidden, other.StatusCode);
+    }
+
+    private static CaptureItem Item() =>
+        new(Id, 2, "https://github.com/o/r", null, null, "n", "github", "captured", "2026-11-27T20:15:30.000Z", "2026-11-27T21:00:00.000Z", "pwa/1", null, [],
+            [], null, "2026-11-27T21:00:00.000Z");
 }

@@ -3,7 +3,10 @@ using System.Text.Json.Serialization;
 
 namespace Squirrel.Core;
 
-/// <summary>Body of POST /api/captures (docs/capture-contract.md). Fields are nullable so validation can name the missing field.</summary>
+/// <summary>
+/// Body of POST /api/captures (docs/capture-contract.md), schemaVersion 1 or 2. Fields are nullable so validation can name the missing field.
+/// Tags stays raw JSON, so a malformed value gives invalid-tags (not invalid-body). Only schemaVersion 2 reads it.
+/// </summary>
 public sealed record CaptureRequest(
     int? SchemaVersion,
     string? Id,
@@ -12,7 +15,8 @@ public sealed record CaptureRequest(
     string? Text,
     string? Note,
     string? CapturedAt,
-    string? Client);
+    string? Client,
+    JsonElement? Tags = null);
 
 /// <summary>Body of the 201 and 200 responses of POST /api/captures.</summary>
 public sealed record CaptureResponse(string Id, string Status);
@@ -23,7 +27,10 @@ public sealed record ErrorResponse(string Error, string Message);
 /// <summary>Body of the 200 response of GET /api/captures.</summary>
 public sealed record CaptureListResponse(IReadOnlyList<CaptureItem> Items, string? ContinuationToken);
 
-/// <summary>One stored capture. Also the Cosmos document (partition key /id).</summary>
+/// <summary>
+/// One stored capture. Also the Cosmos document (partition key /id).
+/// Tags, ArchivedAt and UpdatedAt are v2. A store reads an item stored before v2 through <see cref="WithV2Defaults"/>.
+/// </summary>
 public sealed record CaptureItem(
     string Id,
     int SchemaVersion,
@@ -37,7 +44,19 @@ public sealed record CaptureItem(
     string ReceivedAt,
     string Client,
     string? Summary,
-    IReadOnlyList<CaptureStep> Steps);
+    IReadOnlyList<CaptureStep> Steps,
+    IReadOnlyList<string> Tags,
+    string? ArchivedAt,
+    string UpdatedAt)
+{
+    /// <summary>An item stored before v2 has no tags and no updatedAt: tags become [] and updatedAt becomes receivedAt.</summary>
+    public CaptureItem WithV2Defaults() =>
+        Tags is null || UpdatedAt is null ? this with { Tags = Tags ?? [], UpdatedAt = UpdatedAt ?? ReceivedAt } : this;
+
+    /// <summary>This item with the user fields (note, tags, archivedAt, updatedAt) of <paramref name="source"/>. Stores write only these on update.</summary>
+    public CaptureItem WithUserFields(CaptureItem source) =>
+        this with { Note = source.Note, Tags = source.Tags, ArchivedAt = source.ArchivedAt, UpdatedAt = source.UpdatedAt };
+}
 
 /// <summary>One processing step result. The Capture port writes no steps.</summary>
 public sealed record CaptureStep(
@@ -49,6 +68,14 @@ public sealed record CaptureStep(
     string? FinishedAt,
     JsonElement? Result,
     string? Error);
+
+/// <summary>Body of the 200 response of GET /api/tags.</summary>
+public sealed record TagListResponse(IReadOnlyList<TagSummary> Tags);
+
+/// <summary>One tag in use: how many items have it, their latest updatedAt, and the count per host of the item URL.</summary>
+public sealed record TagSummary(string Tag, int Count, string LastUsedAt, IReadOnlyList<HostCount> Hosts);
+
+public sealed record HostCount(string Host, int Count);
 
 /// <summary>Message on the processing queue.</summary>
 public sealed record ProcessingMessage(string ItemId, string Reason);

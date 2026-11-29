@@ -19,7 +19,27 @@ public sealed class CaptureFunctions(CaptureEndpoints endpoints)
     public async Task<HttpResponseData> ListCaptures(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "captures")] HttpRequestData req,
         CancellationToken cancellationToken) =>
-        await Write(req, await endpoints.ListAsync(Caller(req), name => req.Query[name], cancellationToken));
+        await Write(req, await endpoints.ListAsync(Caller(req), name => req.Query.GetValues(name) ?? [], cancellationToken));
+
+    [Function("PatchCapture")]
+    public async Task<HttpResponseData> PatchCapture(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "patch", Route = "captures/{id}")] HttpRequestData req,
+        string id,
+        CancellationToken cancellationToken) =>
+        await Write(req, await endpoints.PatchAsync(Caller(req), id, await req.ReadAsStringAsync() ?? "", cancellationToken));
+
+    [Function("DeleteCapture")]
+    public async Task<HttpResponseData> DeleteCapture(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "delete", Route = "captures/{id}")] HttpRequestData req,
+        string id,
+        CancellationToken cancellationToken) =>
+        await Write(req, await endpoints.DeleteAsync(Caller(req), id, cancellationToken));
+
+    [Function("ListTags")]
+    public async Task<HttpResponseData> ListTags(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "tags")] HttpRequestData req,
+        CancellationToken cancellationToken) =>
+        await Write(req, await endpoints.ListTagsAsync(Caller(req), cancellationToken));
 
     private static CallerIdentity? Caller(HttpRequestData req) =>
         SwaClientPrincipal.Read(req.Headers.TryGetValues(SwaClientPrincipal.HeaderName, out var values) ? values.FirstOrDefault() : null);

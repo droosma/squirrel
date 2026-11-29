@@ -29,12 +29,15 @@ app.MapSquirrelAuth();
 
 // The shared Capture endpoints (D25). Identity comes only from the login cookie, never from a request header.
 app.MapPost("/api/captures", async (HttpContext context, CaptureEndpoints endpoints) =>
-{
-    using var reader = new StreamReader(context.Request.Body);
-    return ToResult(await endpoints.PostAsync(SquirrelAuth.Caller(context.User), await reader.ReadToEndAsync(context.RequestAborted), context.RequestAborted));
-});
+    ToResult(await endpoints.PostAsync(SquirrelAuth.Caller(context.User), await ReadBody(context), context.RequestAborted)));
 app.MapGet("/api/captures", async (HttpContext context, CaptureEndpoints endpoints) =>
-    ToResult(await endpoints.ListAsync(SquirrelAuth.Caller(context.User), name => context.Request.Query[name].FirstOrDefault(), context.RequestAborted)));
+    ToResult(await endpoints.ListAsync(SquirrelAuth.Caller(context.User), name => context.Request.Query[name].ToArray()!, context.RequestAborted)));
+app.MapPatch("/api/captures/{id}", async (HttpContext context, string id, CaptureEndpoints endpoints) =>
+    ToResult(await endpoints.PatchAsync(SquirrelAuth.Caller(context.User), id, await ReadBody(context), context.RequestAborted)));
+app.MapDelete("/api/captures/{id}", async (HttpContext context, string id, CaptureEndpoints endpoints) =>
+    ToResult(await endpoints.DeleteAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
+app.MapGet("/api/tags", async (HttpContext context, CaptureEndpoints endpoints) =>
+    ToResult(await endpoints.ListTagsAsync(SquirrelAuth.Caller(context.User), context.RequestAborted)));
 
 // Without an active service worker, a share cannot be saved. Same rule as staticwebapp.config.json.
 app.MapMethods("/share-target", ["GET", "POST"], () => Results.Redirect("/index.html?share=lost"));
@@ -42,6 +45,12 @@ app.MapMethods("/share-target", ["GET", "POST"], () => Results.Redirect("/index.
 app.MapSquirrelHealth();
 
 app.Run();
+
+static async Task<string> ReadBody(HttpContext context)
+{
+    using var reader = new StreamReader(context.Request.Body);
+    return await reader.ReadToEndAsync(context.RequestAborted);
+}
 
 static IResult ToResult(EndpointResult result) =>
     result.Body is null ? Results.StatusCode(result.StatusCode) : Results.Json(result.Body, SquirrelJson.Options, statusCode: result.StatusCode);

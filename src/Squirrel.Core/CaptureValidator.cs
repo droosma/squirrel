@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Squirrel.Core;
@@ -7,7 +8,8 @@ namespace Squirrel.Core;
 /// <summary>Validates a POST body and builds the CaptureItem to store.</summary>
 public static partial class CaptureValidator
 {
-    public const int SupportedSchemaVersion = 1;
+    /// <summary>The stored item shape. Every new item gets it, also from a v1 body.</summary>
+    public const int ItemSchemaVersion = 2;
     public const int MaxNoteLength = 2000;
     public const int MaxTitleLength = 1000;
     public const int MaxTextLength = 20000;
@@ -28,7 +30,17 @@ public static partial class CaptureValidator
             return false;
         }
 
-        var url = UrlResolver.Resolve(request!.Url, request.Text, request.Title);
+        // The server ignores tags in a v1 body. In a v2 body, absent or null means no tags.
+        var tags = request!.SchemaVersion == 2 && request.Tags is { ValueKind: not JsonValueKind.Null } rawTags
+            ? TagRules.FromJson(rawTags)
+            : [];
+        if (tags is null)
+        {
+            error = TagRules.InvalidTags();
+            return false;
+        }
+
+        var url = UrlResolver.Resolve(request.Url, request.Text, request.Title);
         if (url is null)
         {
             error = new ErrorResponse("no-url", "No http or https URL found in url, text or title.");
@@ -37,7 +49,7 @@ public static partial class CaptureValidator
 
         item = new CaptureItem(
             Id: request.Id!,
-            SchemaVersion: SupportedSchemaVersion,
+            SchemaVersion: ItemSchemaVersion,
             Url: url,
             Title: Truncate(request.Title, MaxTitleLength),
             Text: Truncate(request.Text, MaxTextLength),
@@ -48,7 +60,10 @@ public static partial class CaptureValidator
             ReceivedAt: FormatTimestamp(receivedAt),
             Client: request.Client!,
             Summary: null,
-            Steps: []);
+            Steps: [],
+            Tags: tags,
+            ArchivedAt: null,
+            UpdatedAt: FormatTimestamp(receivedAt));
         return true;
     }
 
@@ -81,9 +96,9 @@ public static partial class CaptureValidator
             return new ErrorResponse("invalid-body", "The body must be a JSON object.");
         }
 
-        if (request.SchemaVersion != SupportedSchemaVersion)
+        if (request.SchemaVersion is not (1 or 2))
         {
-            return new ErrorResponse("unsupported-schema-version", "schemaVersion must be 1.");
+            return new ErrorResponse("unsupported-schema-version", "schemaVersion must be 1 or 2.");
         }
 
         if (request.Id is null || !Guid.TryParseExact(request.Id, "D", out _))
@@ -103,11 +118,13 @@ public static partial class CaptureValidator
 
         if (request.Note is { Length: > MaxNoteLength })
         {
-            return new ErrorResponse("note-too-long", $"note must be at most {MaxNoteLength} characters.");
+            return NoteTooLong();
         }
 
         return null;
     }
+
+    public static ErrorResponse NoteTooLong() => new("note-too-long", $"note must be at most {MaxNoteLength} characters.");
 
     [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?(Z|[+-]\d{2}:\d{2})$", RegexOptions.CultureInvariant)]
     private static partial Regex IsoTimestamp();

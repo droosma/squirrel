@@ -26,7 +26,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
         }
         catch (JsonException)
         {
-            return new EndpointResult(400, new ErrorResponse("invalid-body", "The body must be valid JSON that matches capture contract v1."));
+            return new EndpointResult(400, new ErrorResponse("invalid-body", "The body must be valid JSON that matches capture contract v2."));
         }
 
         var result = await service.CaptureAsync(request, cancellationToken);
@@ -38,15 +38,15 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
         };
     }
 
-    /// <summary>Lists captures. <paramref name="queryValue"/> returns a query string value by name, or null.</summary>
-    public async Task<EndpointResult> ListAsync(CallerIdentity? caller, Func<string, string?> queryValue, CancellationToken cancellationToken)
+    /// <summary>Lists captures. <paramref name="queryValues"/> returns all query string values of a parameter by name (none when absent).</summary>
+    public async Task<EndpointResult> ListAsync(CallerIdentity? caller, Func<string, IReadOnlyList<string>> queryValues, CancellationToken cancellationToken)
     {
         if (Deny(caller) is { } denied)
         {
             return denied;
         }
 
-        var query = CaptureQuery.Parse(queryValue("status"), queryValue("sourceType"), queryValue("continuationToken"), queryValue("pageSize"), out var error);
+        var query = CaptureQuery.Parse(queryValues, out var error);
         if (query is null)
         {
             return new EndpointResult(400, error);
@@ -61,6 +61,46 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
             return new EndpointResult(400, new ErrorResponse("invalid-continuation-token", "continuationToken must be a value from an earlier response."));
         }
     }
+
+    /// <summary>PATCH /api/captures/{id}: 200 with the item after the change. The body is validated before the item is looked up.</summary>
+    public async Task<EndpointResult> PatchAsync(CallerIdentity? caller, string id, string body, CancellationToken cancellationToken)
+    {
+        if (Deny(caller) is { } denied)
+        {
+            return denied;
+        }
+
+        if (!CapturePatch.TryParse(body, out var patch, out var error))
+        {
+            return new EndpointResult(400, error);
+        }
+
+        return await service.UpdateAsync(id, patch, cancellationToken) is { } item ? new EndpointResult(200, item) : NotFound(id);
+    }
+
+    /// <summary>DELETE /api/captures/{id}: 204, or 404 when no item has this id (also a second DELETE).</summary>
+    public async Task<EndpointResult> DeleteAsync(CallerIdentity? caller, string id, CancellationToken cancellationToken)
+    {
+        if (Deny(caller) is { } denied)
+        {
+            return denied;
+        }
+
+        return await service.DeleteAsync(id, cancellationToken) ? new EndpointResult(204, null) : NotFound(id);
+    }
+
+    /// <summary>GET /api/tags: every tag in use with counts. Query parameters are ignored.</summary>
+    public async Task<EndpointResult> ListTagsAsync(CallerIdentity? caller, CancellationToken cancellationToken)
+    {
+        if (Deny(caller) is { } denied)
+        {
+            return denied;
+        }
+
+        return new EndpointResult(200, await service.ListTagsAsync(cancellationToken));
+    }
+
+    private static EndpointResult NotFound(string id) => new(404, new ErrorResponse("not-found", $"No item with id '{id}'."));
 
     /// <summary>Returns 401 or 403 without a body, or null when the caller is on the allow-list.</summary>
     private EndpointResult? Deny(CallerIdentity? caller)

@@ -49,6 +49,27 @@ public class CosmosCaptureStoreTests(CosmosEmulatorContainer emulator) : Capture
         return new CosmosCaptureStore(emulator.Container);
     }
 
+    // A document of the release before v2: no tags, archivedAt or updatedAt properties.
+    protected override Task StoreV1ItemAsync(ICaptureStore store, string id, string capturedAt) =>
+        emulator.Container.CreateItemAsync(
+            new
+            {
+                id,
+                schemaVersion = 1,
+                url = "https://example.com/" + id,
+                title = (string?)null,
+                text = (string?)null,
+                note = (string?)null,
+                sourceType = "web",
+                status = "captured",
+                capturedAt,
+                receivedAt = "2026-11-28T00:00:00.000Z",
+                client = "pwa/1",
+                summary = (string?)null,
+                steps = Array.Empty<object>(),
+            },
+            new PartitionKey(id));
+
     [Fact(Skip = PageSizeIgnored)]
     public override Task Pages_cover_every_item_once_in_order_also_with_equal_captured_at_and_filters() => Task.CompletedTask;
 

@@ -65,7 +65,7 @@ public class CaptureServiceTests
     [Fact]
     public async Task Invalid_request_stores_and_queues_nothing()
     {
-        var result = await service.CaptureAsync(CaptureValidatorTests.Valid() with { SchemaVersion = 2 }, CancellationToken.None);
+        var result = await service.CaptureAsync(CaptureValidatorTests.Valid() with { SchemaVersion = 3 }, CancellationToken.None);
 
         Assert.Equal(CaptureOutcome.Invalid, result.Outcome);
         Assert.Null(result.Response);

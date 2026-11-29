@@ -13,6 +13,18 @@ public interface ICaptureStore
     /// Throws <see cref="InvalidContinuationTokenException"/> when the store cannot read the continuation token.
     /// </summary>
     Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reads the item, passes it to <paramref name="change"/> and stores the user fields of the result (note, tags, archivedAt, updatedAt)
+    /// in one atomic step. Other fields stay as stored. Returns the stored item after the change, or null when no item has this id.
+    /// </summary>
+    Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken);
+
+    /// <summary>Deletes the item and everything stored for it. False when no item has this id.</summary>
+    Task<bool> DeleteAsync(string id, CancellationToken cancellationToken);
+
+    /// <summary>Every tag in use with its counts (GET /api/tags), archived items included. Stores build it with <see cref="TagStatistics.Summarize"/>.</summary>
+    Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -51,17 +63,43 @@ public sealed record CreateResult(bool Created, string Status);
 
 public sealed record CapturePage(IReadOnlyList<CaptureItem> Items, string? ContinuationToken);
 
+/// <summary>Which items GET /api/captures returns by archived state (parameter archived = false, true or all).</summary>
+public enum ArchivedFilter
+{
+    NotArchived,
+    Archived,
+    All,
+}
+
+/// <summary>
+/// The filters of GET /api/captures. All filters combine with AND.
+/// Terms: every term is a case-insensitive, literal substring of note, title or url. Tags: the item has every tag (normalized).
+/// </summary>
 public sealed record CaptureQuery(string? Status, string? SourceType, string? ContinuationToken, int PageSize)
 {
     public const int DefaultPageSize = 50;
     public const int MaxPageSize = 100;
+    public const int MaxSearchLength = 200;
 
-    /// <summary>Builds a query from raw query string values. Empty values count as absent. A page size above the maximum is capped.</summary>
-    public static CaptureQuery? Parse(string? status, string? sourceType, string? continuationToken, string? pageSize, out ErrorResponse? error)
+    public IReadOnlyList<string> Terms { get; init; } = [];
+
+    public IReadOnlyList<string> Tags { get; init; } = [];
+
+    public bool Untagged { get; init; }
+
+    public ArchivedFilter Archived { get; init; } = ArchivedFilter.NotArchived;
+
+    /// <summary>
+    /// Builds a query from the query string. <paramref name="values"/> returns all values of a parameter (none when absent); a single-value parameter uses the first.
+    /// Empty values count as absent, except tag. A page size above the maximum is capped.
+    /// </summary>
+    public static CaptureQuery? Parse(Func<string, IReadOnlyList<string>> values, out ErrorResponse? error)
     {
         error = null;
+        string? First(string name) => values(name) is [var value, ..] && value.Length > 0 ? value : null;
+
         var size = DefaultPageSize;
-        if (!string.IsNullOrEmpty(pageSize))
+        if (First("pageSize") is { } pageSize)
         {
             if (!int.TryParse(pageSize, NumberStyles.None, CultureInfo.InvariantCulture, out size) || size < 1)
             {
@@ -72,8 +110,82 @@ public sealed record CaptureQuery(string? Status, string? SourceType, string? Co
             size = Math.Min(size, MaxPageSize);
         }
 
-        return new CaptureQuery(NullIfEmpty(status), NullIfEmpty(sourceType), NullIfEmpty(continuationToken), size);
+        var q = First("q") ?? "";
+        if (q.Length > MaxSearchLength)
+        {
+            error = InvalidFilter($"q must be at most {MaxSearchLength} characters.");
+            return null;
+        }
+
+        var rawTags = values("tag");
+        if (rawTags.Count > TagRules.MaxTags)
+        {
+            error = InvalidFilter($"tag can be given at most {TagRules.MaxTags} times.");
+            return null;
+        }
+
+        var tags = rawTags.Select(TagRules.Normalize).ToList();
+        if (tags.Contains(""))
+        {
+            error = InvalidFilter("tag must contain a letter or digit.");
+            return null;
+        }
+
+        bool? untagged = First("untagged") switch
+        {
+            null or "false" => false,
+            "true" => true,
+            _ => null,
+        };
+        if (untagged is null)
+        {
+            error = InvalidFilter("untagged must be true or false.");
+            return null;
+        }
+
+        ArchivedFilter? archived = First("archived") switch
+        {
+            null or "false" => ArchivedFilter.NotArchived,
+            "true" => ArchivedFilter.Archived,
+            "all" => ArchivedFilter.All,
+            _ => null,
+        };
+        if (archived is null)
+        {
+            error = InvalidFilter("archived must be false, true or all.");
+            return null;
+        }
+
+        if (untagged.Value && tags.Count > 0)
+        {
+            error = InvalidFilter("untagged=true cannot be combined with tag.");
+            return null;
+        }
+
+        return new CaptureQuery(First("status"), First("sourceType"), First("continuationToken"), size)
+        {
+            Terms = q.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+            Tags = tags,
+            Untagged = untagged.Value,
+            Archived = archived.Value,
+        };
     }
 
-    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+    /// <summary>The contract's search and filter rules for one item. The in-memory store uses this; the other stores translate it to their query language.</summary>
+    public bool Matches(CaptureItem item) =>
+        (Status is null || item.Status == Status)
+        && (SourceType is null || item.SourceType == SourceType)
+        && Terms.All(term => Contains(item.Note, term) || Contains(item.Title, term) || Contains(item.Url, term))
+        && Tags.All(tag => item.Tags.Contains(tag, StringComparer.Ordinal))
+        && (!Untagged || item.Tags.Count == 0)
+        && Archived switch
+        {
+            ArchivedFilter.NotArchived => item.ArchivedAt is null,
+            ArchivedFilter.Archived => item.ArchivedAt is not null,
+            _ => true,
+        };
+
+    private static bool Contains(string? field, string term) => field?.Contains(term, StringComparison.OrdinalIgnoreCase) == true;
+
+    private static ErrorResponse InvalidFilter(string message) => new("invalid-filter", message);
 }

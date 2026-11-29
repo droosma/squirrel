@@ -46,4 +46,14 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         var page = await store.ListAsync(query, cancellationToken);
         return new CaptureListResponse(page.Items, page.ContinuationToken);
     }
+
+    /// <summary>Applies the patch. Does not enqueue and does not change the pipeline fields. Null when no item has this id.</summary>
+    public Task<CaptureItem?> UpdateAsync(string id, CapturePatch patch, CancellationToken cancellationToken) =>
+        store.UpdateAsync(id, item => patch.Apply(item, time.GetUtcNow()), cancellationToken);
+
+    /// <summary>Hard delete. Queued jobs stay: the worker completes a job whose item does not exist.</summary>
+    public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken) => store.DeleteAsync(id, cancellationToken);
+
+    public async Task<TagListResponse> ListTagsAsync(CancellationToken cancellationToken) =>
+        new(await store.ListTagsAsync(cancellationToken));
 }

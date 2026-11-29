@@ -6,6 +6,13 @@ namespace Squirrel.Tests;
 public class InMemoryCaptureStoreTests : CaptureStoreContract
 {
     protected override Task<ICaptureStore> EmptyStoreAsync() => Task.FromResult<ICaptureStore>(new InMemoryCaptureStore());
+
+    // The in-memory store holds no data from an earlier release, so the v1 shape is the v1 item with the v2 defaults.
+    protected override Task StoreV1ItemAsync(ICaptureStore store, string id, string capturedAt) =>
+        store.CreateIfAbsentAsync(
+            new CaptureItem(id, 1, "https://example.com/" + id, null, null, null, "web", "captured", capturedAt, "2026-11-28T00:00:00.000Z", "pwa/1", null, [],
+                [], null, "2026-11-28T00:00:00.000Z"),
+            CancellationToken.None);
 }
 
 public class InMemoryProcessingQueueTests : ProcessingQueueContract

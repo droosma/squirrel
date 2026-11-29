@@ -1,21 +1,25 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Squirrel.Core;
 
 namespace Squirrel.Adapters.Postgres;
 
 /// <summary>CaptureStore adapter: PostgreSQL through EF Core. Same behavior as the Cosmos adapter; keyset paging on (captured_at, id).</summary>
-public sealed class PostgresCaptureStore(IDbContextFactory<SquirrelDbContext> contexts) : ICaptureStore
+public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbContext> contexts) : ICaptureStore
 {
     public async Task<CreateResult> CreateIfAbsentAsync(CaptureItem item, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
         // One atomic statement. A concurrent insert of the same id waits, then inserts nothing and returns no row.
         var steps = JsonSerializer.Serialize(item.Steps, SquirrelJson.Options);
+        DateTimeOffset? archivedAt = item.ArchivedAt is null ? null : SquirrelDbContext.ToTimestamp(item.ArchivedAt);
         var inserted = await db.Database.SqlQuery<string>($"""
-            INSERT INTO captures (id, schema_version, url, title, text, note, source_type, status, captured_at, received_at, client, summary, steps)
+            INSERT INTO captures (id, schema_version, url, title, text, note, source_type, status, captured_at, received_at, client, summary, steps,
+                                  tags, archived_at, updated_at)
             VALUES ({item.Id}, {item.SchemaVersion}, {item.Url}, {item.Title}, {item.Text}, {item.Note}, {item.SourceType}, {item.Status},
-                    {SquirrelDbContext.ToTimestamp(item.CapturedAt)}, {SquirrelDbContext.ToTimestamp(item.ReceivedAt)}, {item.Client}, {item.Summary}, {steps}::jsonb)
+                    {SquirrelDbContext.ToTimestamp(item.CapturedAt)}, {SquirrelDbContext.ToTimestamp(item.ReceivedAt)}, {item.Client}, {item.Summary}, {steps}::jsonb,
+                    {item.Tags.ToArray()}, {archivedAt}, {SquirrelDbContext.ToTimestamp(item.UpdatedAt)})
             ON CONFLICT (id) DO NOTHING
             RETURNING status AS "Value"
             """).ToListAsync(cancellationToken);
@@ -47,8 +51,78 @@ public sealed class PostgresCaptureStore(IDbContextFactory<SquirrelDbContext> co
             captures = captures.Where(c => c.SourceType == query.SourceType);
         }
 
+        // Case-insensitive substring per term (ILIKE). \ escapes %, _ and \ itself, so every character is literal.
+        foreach (var term in query.Terms)
+        {
+            var pattern = "%" + LikeEscape().Replace(term, @"\$0") + "%";
+            captures = captures.Where(c =>
+                EF.Functions.ILike(c.Note!, pattern, @"\") || EF.Functions.ILike(c.Title!, pattern, @"\") || EF.Functions.ILike(c.Url, pattern, @"\"));
+        }
+
+        if (query.Tags.Count > 0)
+        {
+            var tags = query.Tags.ToArray();
+            captures = captures.Where(c => tags.All(t => c.Tags.Contains(t)));
+        }
+
+        if (query.Untagged)
+        {
+            captures = captures.Where(c => c.Tags.Count == 0);
+        }
+
+        captures = query.Archived switch
+        {
+            ArchivedFilter.NotArchived => captures.Where(c => c.ArchivedAt == null),
+            ArchivedFilter.Archived => captures.Where(c => c.ArchivedAt != null),
+            _ => captures,
+        };
+
         var matches = await captures.OrderByDescending(c => c.CapturedAt).ThenByDescending(c => c.Id).Take(query.PageSize + 1).ToListAsync(cancellationToken);
-        var page = matches.Take(query.PageSize).ToList();
+        var page = matches.Take(query.PageSize).Select(c => c.WithV2Defaults()).ToList();
         return new CapturePage(page, matches.Count > query.PageSize ? KeysetToken.Encode(page[^1]) : null);
     }
+
+    public async Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        // The row lock makes read, change and write one step: a concurrent update waits for the commit.
+        var rows = await db.Captures.FromSql($"SELECT * FROM captures WHERE id = {id} FOR UPDATE").AsNoTracking().ToListAsync(cancellationToken);
+        if (rows is not [var row])
+        {
+            return null;
+        }
+
+        var current = row.WithV2Defaults();
+        var stored = current.WithUserFields(change(current));
+        await db.Captures.Where(c => c.Id == id).ExecuteUpdateAsync(set => set
+            .SetProperty(c => c.Note, stored.Note)
+            .SetProperty(c => c.Tags, stored.Tags)
+            .SetProperty(c => c.ArchivedAt, stored.ArchivedAt)
+            .SetProperty(c => c.UpdatedAt, stored.UpdatedAt), cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return stored;
+    }
+
+    public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        return await db.Captures.Where(c => c.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
+    }
+
+    /// <summary>
+    /// Reads tags, url and updatedAt of the tagged items and counts them in process, because the host rule (punycode, www.) is .NET code.
+    /// Fine for one user's items.
+    /// </summary>
+    public async Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var tagged = await db.Captures.Where(c => c.Tags.Count > 0)
+            .Select(c => new { c.Tags, c.Url, c.UpdatedAt, c.ReceivedAt })
+            .ToListAsync(cancellationToken);
+        return TagStatistics.Summarize(tagged.Select(c => (c.Tags, c.Url, c.UpdatedAt ?? c.ReceivedAt)));
+    }
+
+    [GeneratedRegex(@"[\\%_]", RegexOptions.CultureInvariant)]
+    private static partial Regex LikeEscape();
 }
