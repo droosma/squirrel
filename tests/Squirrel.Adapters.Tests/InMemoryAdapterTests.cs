@@ -15,6 +15,15 @@ public class InMemoryCaptureStoreTests : CaptureStoreContract
             CancellationToken.None);
 }
 
+public class InMemoryContentStoreTests : ContentStoreContract
+{
+    protected override Task<(ICaptureStore Items, IContentStore Contents)> EmptyStoresAsync()
+    {
+        var store = new InMemoryCaptureStore();
+        return Task.FromResult<(ICaptureStore, IContentStore)>((store, store));
+    }
+}
+
 public class InMemoryProcessingQueueTests : ProcessingQueueContract
 {
     private InMemoryProcessingQueue queue = new();

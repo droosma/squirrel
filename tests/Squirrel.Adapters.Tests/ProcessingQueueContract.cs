@@ -45,6 +45,20 @@ public abstract class ProcessingQueueContract
     }
 
     [Fact]
+    public async Task Claim_returns_from_step_of_a_reprocess_message_and_null_when_absent()
+    {
+        var queue = await EmptyQueueAsync();
+        await queue.EnqueueAsync(new ProcessingMessage("a", ProcessingReason.Reprocess, PipelineSteps.Summarise), CancellationToken.None);
+        await queue.EnqueueAsync(new ProcessingMessage("b", ProcessingReason.Reprocess), CancellationToken.None);
+
+        var first = await queue.ClaimAsync(Lease, CancellationToken.None);
+        var second = await queue.ClaimAsync(Lease, CancellationToken.None);
+
+        Assert.Equal(new ProcessingMessage("a", "reprocess", "summarise"), first!.Message);
+        Assert.Equal(new ProcessingMessage("b", "reprocess"), second!.Message);
+    }
+
+    [Fact]
     public async Task Complete_deletes_the_job()
     {
         var queue = await EmptyQueueAsync();

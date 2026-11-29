@@ -3,10 +3,27 @@ using Squirrel.Core;
 
 namespace Squirrel.Tests;
 
-/// <summary>In-memory CaptureStore. The continuation token is the index of the next item.</summary>
-public sealed class InMemoryCaptureStore : ICaptureStore
+/// <summary>In-memory CaptureStore and ContentStore. The continuation token is the index of the next item.</summary>
+public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore
 {
     public Dictionary<string, CaptureItem> Items { get; } = [];
+
+    public List<(string ItemId, string Name, string Text)> Contents { get; } = [];
+
+    public Task<bool> SaveAsync(string itemId, string name, string text, CancellationToken cancellationToken)
+    {
+        if (!Items.ContainsKey(itemId))
+        {
+            return Task.FromResult(false);
+        }
+
+        Contents.RemoveAll(c => c.ItemId == itemId && c.Name == name);
+        Contents.Add((itemId, name, text));
+        return Task.FromResult(true);
+    }
+
+    public Task<string?> ReadAsync(string itemId, string name, CancellationToken cancellationToken) =>
+        Task.FromResult(Contents.Where(c => c.ItemId == itemId && c.Name == name).Select(c => c.Text).FirstOrDefault());
 
     public Task<CreateResult> CreateIfAbsentAsync(CaptureItem item, CancellationToken cancellationToken)
     {
@@ -47,7 +64,24 @@ public sealed class InMemoryCaptureStore : ICaptureStore
         return Task.FromResult<CaptureItem?>(Items[id]);
     }
 
-    public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken) => Task.FromResult(Items.Remove(id));
+    public Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken) => Task.FromResult(Items.GetValueOrDefault(id));
+
+    public Task<CaptureItem?> UpdatePipelineAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken)
+    {
+        if (!Items.TryGetValue(id, out var current))
+        {
+            return Task.FromResult<CaptureItem?>(null);
+        }
+
+        Items[id] = current.WithPipelineFields(change(current));
+        return Task.FromResult<CaptureItem?>(Items[id]);
+    }
+
+    public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken)
+    {
+        Contents.RemoveAll(c => c.ItemId == id);
+        return Task.FromResult(Items.Remove(id));
+    }
 
     public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken) =>
         Task.FromResult(TagStatistics.Summarize(Items.Values.Select(i => (i.Tags, i.Url, i.UpdatedAt))));

@@ -56,6 +56,30 @@ public sealed record CaptureItem(
     /// <summary>This item with the user fields (note, tags, archivedAt, updatedAt) of <paramref name="source"/>. Stores write only these on update.</summary>
     public CaptureItem WithUserFields(CaptureItem source) =>
         this with { Note = source.Note, Tags = source.Tags, ArchivedAt = source.ArchivedAt, UpdatedAt = source.UpdatedAt };
+
+    /// <summary>This item with the pipeline fields (status, summary, steps) of <paramref name="source"/>. Stores write only these on a pipeline update.</summary>
+    public CaptureItem WithPipelineFields(CaptureItem source) =>
+        this with { Status = source.Status, Summary = source.Summary, Steps = source.Steps };
+
+    /// <summary>
+    /// This item with <paramref name="step"/> in its steps: it replaces the entry with the same step, handler and version (D18),
+    /// else it is added at the end. Entries of other handler versions stay (D6).
+    /// </summary>
+    public CaptureItem WithStep(CaptureStep step)
+    {
+        var steps = Steps.ToList();
+        var index = steps.FindIndex(s => s.Step == step.Step && s.Handler == step.Handler && s.Version == step.Version);
+        if (index < 0)
+        {
+            steps.Add(step);
+        }
+        else
+        {
+            steps[index] = step;
+        }
+
+        return this with { Steps = steps };
+    }
 }
 
 /// <summary>One processing step result. The Capture port writes no steps.</summary>
@@ -77,8 +101,11 @@ public sealed record TagSummary(string Tag, int Count, string LastUsedAt, IReadO
 
 public sealed record HostCount(string Host, int Count);
 
-/// <summary>Message on the processing queue.</summary>
-public sealed record ProcessingMessage(string ItemId, string Reason);
+/// <summary>Message on the processing queue. FromStep is set only on a reprocess that starts at a later step (summarise).</summary>
+public sealed record ProcessingMessage(
+    string ItemId,
+    string Reason,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FromStep = null);
 
 public static class CaptureStatus
 {
@@ -88,6 +115,26 @@ public static class CaptureStatus
     public const string NeedsExtractor = "needs-extractor";
     public const string Failed = "failed";
     public const string BlockedAuth = "blocked-auth";
+}
+
+/// <summary>The status of one step result (CaptureStep.Status).</summary>
+public static class StepStatus
+{
+    public const string Done = "done";
+    public const string NeedsExtractor = CaptureStatus.NeedsExtractor;
+    public const string BlockedAuth = CaptureStatus.BlockedAuth;
+    public const string Failed = CaptureStatus.Failed;
+}
+
+/// <summary>The pipeline steps in run order (contract, "Pipeline steps"). Pipeline is the name of a worker-level result.</summary>
+public static class PipelineSteps
+{
+    public const string Fetch = "fetch";
+    public const string Extract = "extract";
+    public const string Summarise = "summarise";
+    public const string Pipeline = "pipeline";
+
+    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise];
 }
 
 public static class ProcessingReason

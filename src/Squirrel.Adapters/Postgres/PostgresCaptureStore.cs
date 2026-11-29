@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query;
 using Squirrel.Core;
 
 namespace Squirrel.Adapters.Postgres;
@@ -82,26 +83,24 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
         return new CapturePage(page, matches.Count > query.PageSize ? KeysetToken.Encode(page[^1]) : null);
     }
 
-    public async Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken)
-    {
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        // The row lock makes read, change and write one step: a concurrent update waits for the commit.
-        var rows = await db.Captures.FromSql($"SELECT * FROM captures WHERE id = {id} FOR UPDATE").AsNoTracking().ToListAsync(cancellationToken);
-        if (rows is not [var row])
-        {
-            return null;
-        }
-
-        var current = row.WithV2Defaults();
-        var stored = current.WithUserFields(change(current));
-        await db.Captures.Where(c => c.Id == id).ExecuteUpdateAsync(set => set
+    public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
+        UpdateRowAsync(id, current => current.WithUserFields(change(current)), stored => set => set
             .SetProperty(c => c.Note, stored.Note)
             .SetProperty(c => c.Tags, stored.Tags)
             .SetProperty(c => c.ArchivedAt, stored.ArchivedAt)
             .SetProperty(c => c.UpdatedAt, stored.UpdatedAt), cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        return stored;
+
+    public Task<CaptureItem?> UpdatePipelineAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
+        UpdateRowAsync(id, current => current.WithPipelineFields(change(current)), stored => set => set
+            .SetProperty(c => c.Status, stored.Status)
+            .SetProperty(c => c.Summary, stored.Summary)
+            .SetProperty(c => c.Steps, stored.Steps), cancellationToken);
+
+    public async Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var row = await db.Captures.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, cancellationToken);
+        return row?.WithV2Defaults();
     }
 
     public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken)
@@ -121,6 +120,30 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
             .Select(c => new { c.Tags, c.Url, c.UpdatedAt, c.ReceivedAt })
             .ToListAsync(cancellationToken);
         return TagStatistics.Summarize(tagged.Select(c => (c.Tags, c.Url, c.UpdatedAt ?? c.ReceivedAt)));
+    }
+
+    /// <summary>
+    /// Reads the row with a row lock, changes it and writes the columns that <paramref name="setters"/> names, in one transaction:
+    /// a concurrent update waits for the commit. Null when no row has this id.
+    /// </summary>
+    private async Task<CaptureItem?> UpdateRowAsync(
+        string id,
+        Func<CaptureItem, CaptureItem> change,
+        Func<CaptureItem, Action<UpdateSettersBuilder<CaptureItem>>> setters,
+        CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var rows = await db.Captures.FromSql($"SELECT * FROM captures WHERE id = {id} FOR UPDATE").AsNoTracking().ToListAsync(cancellationToken);
+        if (rows is not [var row])
+        {
+            return null;
+        }
+
+        var stored = change(row.WithV2Defaults());
+        await db.Captures.Where(c => c.Id == id).ExecuteUpdateAsync(setters(stored), cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return stored;
     }
 
     [GeneratedRegex(@"[\\%_]", RegexOptions.CultureInvariant)]

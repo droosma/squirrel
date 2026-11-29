@@ -4,13 +4,14 @@ using Squirrel.Core;
 namespace Squirrel.Adapters;
 
 /// <summary>
-/// CaptureStore adapter in process memory, for development and tests. Thread-safe. Data is lost on restart.
+/// CaptureStore and ContentStore adapter in process memory, for development and tests. Thread-safe. Data is lost on restart.
 /// Keyset paging (<see cref="KeysetToken"/>), so new items do not shift later pages.
 /// </summary>
-public sealed class InMemoryCaptureStore : ICaptureStore
+public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore
 {
     private readonly Lock gate = new();
     private readonly Dictionary<string, CaptureItem> items = [];
+    private readonly Dictionary<(string ItemId, string Name), string> contents = [];
 
     public Task<CreateResult> CreateIfAbsentAsync(CaptureItem item, CancellationToken cancellationToken)
     {
@@ -45,18 +46,17 @@ public sealed class InMemoryCaptureStore : ICaptureStore
         return Task.FromResult(new CapturePage(page, next));
     }
 
-    public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken)
+    public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
+        Task.FromResult(Update(id, current => current.WithUserFields(change(current))));
+
+    public Task<CaptureItem?> UpdatePipelineAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
+        Task.FromResult(Update(id, current => current.WithPipelineFields(change(current))));
+
+    public Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken)
     {
         lock (gate)
         {
-            if (!items.TryGetValue(id, out var current))
-            {
-                return Task.FromResult<CaptureItem?>(null);
-            }
-
-            var stored = current.WithUserFields(change(current));
-            items[id] = stored;
-            return Task.FromResult<CaptureItem?>(stored);
+            return Task.FromResult(items.GetValueOrDefault(id));
         }
     }
 
@@ -64,7 +64,34 @@ public sealed class InMemoryCaptureStore : ICaptureStore
     {
         lock (gate)
         {
+            foreach (var key in contents.Keys.Where(k => k.ItemId == id).ToList())
+            {
+                contents.Remove(key);
+            }
+
             return Task.FromResult(items.Remove(id));
+        }
+    }
+
+    public Task<bool> SaveAsync(string itemId, string name, string text, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            if (!items.ContainsKey(itemId))
+            {
+                return Task.FromResult(false);
+            }
+
+            contents[(itemId, name)] = text;
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<string?> ReadAsync(string itemId, string name, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult(contents.GetValueOrDefault((itemId, name)));
         }
     }
 
@@ -73,6 +100,22 @@ public sealed class InMemoryCaptureStore : ICaptureStore
         lock (gate)
         {
             return Task.FromResult(TagStatistics.Summarize(items.Values.Select(i => (i.Tags, i.Url, i.UpdatedAt))));
+        }
+    }
+
+    /// <summary>Reads, changes and stores the item in one step under the lock. Null when no item has this id.</summary>
+    private CaptureItem? Update(string id, Func<CaptureItem, CaptureItem> change)
+    {
+        lock (gate)
+        {
+            if (!items.TryGetValue(id, out var current))
+            {
+                return null;
+            }
+
+            var stored = change(current);
+            items[id] = stored;
+            return stored;
         }
     }
 

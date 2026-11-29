@@ -8,14 +8,16 @@ using Squirrel.Core;
 namespace Squirrel.Adapters.Postgres;
 
 /// <summary>
-/// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, steps as jsonb), queue_jobs (the lease queue, D29)
-/// and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
+/// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, steps as jsonb), queue_jobs (the lease queue, D29),
+/// capture_contents (large text of an item, D45) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
 /// </summary>
 public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> options) : DbContext(options), IDataProtectionKeyContext
 {
     public DbSet<CaptureItem> Captures => Set<CaptureItem>();
 
     public DbSet<QueueJobRow> QueueJobs => Set<QueueJobRow>();
+
+    public DbSet<CaptureContentRow> CaptureContents => Set<CaptureContentRow>();
 
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -57,6 +59,13 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             // The claim query: the next visible job that is not poisoned.
             job.HasIndex(j => new { j.VisibleAt, j.Id }).HasFilter("poisoned_at IS NULL");
         });
+
+        // Large text of an item. The foreign key deletes it with the item and refuses text for an item that does not exist.
+        modelBuilder.Entity<CaptureContentRow>(row =>
+        {
+            row.HasKey(c => new { c.ItemId, c.Name });
+            row.HasOne<CaptureItem>().WithMany().HasForeignKey(c => c.ItemId).OnDelete(DeleteBehavior.Cascade);
+        });
     }
 
     /// <summary>A contract timestamp as a timestamptz value (UTC).</summary>
@@ -81,6 +90,21 @@ public sealed class QueueJobRow
     public DateTimeOffset EnqueuedAt { get; set; }
 
     public DateTimeOffset? PoisonedAt { get; set; }
+
+    /// <summary>The step a reprocess starts at. Null means every step.</summary>
+    public string? FromStep { get; set; }
+}
+
+/// <summary>One large text of an item (ContentStore).</summary>
+public sealed class CaptureContentRow
+{
+    public required string ItemId { get; set; }
+
+    public required string Name { get; set; }
+
+    public required string Text { get; set; }
+
+    public DateTimeOffset UpdatedAt { get; set; }
 }
 
 /// <summary>For dotnet ef (migrations, bundle). The bundle gets the real connection string from --connection.</summary>

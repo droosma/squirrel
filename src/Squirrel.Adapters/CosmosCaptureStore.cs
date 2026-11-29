@@ -4,11 +4,15 @@ using Squirrel.Core;
 
 namespace Squirrel.Adapters;
 
-/// <summary>CaptureStore adapter: Cosmos DB for NoSQL, one document per item, partition key /id.</summary>
+/// <summary>
+/// CaptureStore adapter: Cosmos DB for NoSQL, one document per item, partition key /id.
+/// There is no Cosmos ContentStore yet: large text goes to Blob Storage on Azure (D9), built when the Azure worker is.
+/// </summary>
 public sealed class CosmosCaptureStore(Container container) : ICaptureStore
 {
     /// <summary>How often an update reads again after another write changed the item between its read and its write.</summary>
-    private const int UpdateAttempts = 5;
+    /// <summary>The pipeline worker and the user can write the same item at the same time, so allow more than a few rounds.</summary>
+    private const int UpdateAttempts = 10;
 
     /// <summary>Direct mode unless <paramref name="connectionMode"/> is set. The Linux (vNext) emulator supports only "Gateway".</summary>
     public static CosmosClientOptions ClientOptions(string? connectionMode) => new()
@@ -54,8 +58,29 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         }
     }
 
-    /// <summary>Read, change, then replace with the read ETag. When another write came in between, read again.</summary>
-    public async Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken)
+    public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
+        ReplaceAsync(id, current => current.WithUserFields(change(current)), cancellationToken);
+
+    public Task<CaptureItem?> UpdatePipelineAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
+        ReplaceAsync(id, current => current.WithPipelineFields(change(current)), cancellationToken);
+
+    public async Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await container.ReadItemAsync<CaptureItem>(id, new PartitionKey(id), cancellationToken: cancellationToken)).Resource.WithV2Defaults();
+        }
+        catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Read, change, then replace with the read ETag. When another write came in between, read again.
+    /// A replace never creates the item, so an item deleted in between stays deleted.
+    /// </summary>
+    private async Task<CaptureItem?> ReplaceAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -69,8 +94,7 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
                 return null;
             }
 
-            var current = read.Resource.WithV2Defaults();
-            var stored = current.WithUserFields(change(current));
+            var stored = change(read.Resource.WithV2Defaults());
             try
             {
                 await container.ReplaceItemAsync(stored, id, new PartitionKey(id), new ItemRequestOptions { IfMatchEtag = read.ETag }, cancellationToken);
@@ -78,7 +102,8 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
             }
             catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed && attempt < UpdateAttempts)
             {
-                // Another write changed the item after the read: read it again.
+                // Another write changed the item after the read: wait a short random time, then read it again.
+                await Task.Delay(Random.Shared.Next(5, 20 * attempt), cancellationToken);
             }
             catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
             {

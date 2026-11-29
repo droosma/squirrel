@@ -21,7 +21,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await Contexts.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -45,6 +45,16 @@ public class PostgresCaptureStoreTests(PostgresDatabase database) : CaptureStore
             VALUES ({id}, 1, {"https://example.com/" + id}, NULL, NULL, NULL, 'web', 'captured',
                     {DateTimeOffset.Parse(capturedAt).ToUniversalTime()}, {new DateTimeOffset(2026, 11, 28, 0, 0, 0, TimeSpan.Zero)}, 'pwa/1', NULL, '[]'::jsonb)
             """);
+    }
+}
+
+[Trait("Backend", "Postgres")]
+public class PostgresContentStoreTests(PostgresDatabase database) : ContentStoreContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<(ICaptureStore Items, IContentStore Contents)> EmptyStoresAsync()
+    {
+        await database.TruncateAsync();
+        return (new PostgresCaptureStore(database.Contexts), new PostgresContentStore(database.Contexts));
     }
 }
 

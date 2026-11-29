@@ -20,11 +20,33 @@ public interface ICaptureStore
     /// </summary>
     Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken);
 
-    /// <summary>Deletes the item and everything stored for it. False when no item has this id.</summary>
+    /// <summary>The item, or null when no item has this id.</summary>
+    Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Like <see cref="UpdateAsync"/>, but stores the pipeline fields of the result (status, summary, steps). Other fields stay as stored.
+    /// Returns null when no item has this id: a deleted item is never created again.
+    /// </summary>
+    Task<CaptureItem?> UpdatePipelineAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken);
+
+    /// <summary>Deletes the item and everything stored for it (also its content, see <see cref="IContentStore"/>). False when no item has this id.</summary>
     Task<bool> DeleteAsync(string id, CancellationToken cancellationToken);
 
     /// <summary>Every tag in use with its counts (GET /api/tags), archived items included. Stores build it with <see cref="TagStatistics.Summarize"/>.</summary>
     Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Outbound port: large text of an item (for example the extracted page text), kept out of the item document.
+/// A name identifies one text of an item. Deleting the item deletes its texts.
+/// </summary>
+public interface IContentStore
+{
+    /// <summary>Stores or replaces the text. False when no item has this id, and then nothing is stored.</summary>
+    Task<bool> SaveAsync(string itemId, string name, string text, CancellationToken cancellationToken);
+
+    /// <summary>The text, or null when there is none.</summary>
+    Task<string?> ReadAsync(string itemId, string name, CancellationToken cancellationToken);
 }
 
 /// <summary>

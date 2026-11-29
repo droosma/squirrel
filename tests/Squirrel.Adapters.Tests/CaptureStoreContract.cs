@@ -387,4 +387,83 @@ public abstract class CaptureStoreContract
 
         Assert.Empty(await store.ListTagsAsync(CancellationToken.None));
     }
+
+    [Fact]
+    public async Task Get_returns_the_stored_item_or_null()
+    {
+        var store = await EmptyStoreAsync();
+        var item = Item("a", Day(1), tags: ["x"], note: "n");
+        await store.CreateIfAbsentAsync(item, CancellationToken.None);
+
+        Assert.Equal(JsonSerializer.Serialize(item, SquirrelJson.Options), JsonSerializer.Serialize(await store.GetAsync("a", CancellationToken.None), SquirrelJson.Options));
+        Assert.Null(await store.GetAsync("missing", CancellationToken.None));
+        Assert.Null(await store.GetAsync("A", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Get_of_an_item_stored_before_v2_has_the_v2_defaults()
+    {
+        var store = await EmptyStoreAsync();
+        await StoreV1ItemAsync(store, "old", Day(1));
+
+        var item = await store.GetAsync("old", CancellationToken.None);
+
+        Assert.Empty(item!.Tags);
+        Assert.Equal(item.ReceivedAt, item.UpdatedAt);
+    }
+
+    [Fact]
+    public async Task Pipeline_update_stores_only_status_summary_and_steps_and_returns_the_stored_item()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("a", Day(1), tags: ["x"], note: "n"), CancellationToken.None);
+        var step = new CaptureStep("extract", "Readability", "1", "done", Day(2), Day(3),
+            JsonDocument.Parse("""{"title":"T","contentRef":"extract/Readability/1","contentLength":12}""").RootElement, null);
+
+        var updated = await store.UpdatePipelineAsync(
+            "a",
+            i => i with { Status = "summarised", Summary = "short", Steps = [step], Note = "changed", Tags = ["y"], UpdatedAt = Day(9), Url = "https://evil.example/" },
+            CancellationToken.None);
+
+        var expected = Item("a", Day(1), status: "summarised", tags: ["x"], note: "n") with { Summary = "short", Steps = [step] };
+        Assert.Equal(JsonSerializer.Serialize(expected, SquirrelJson.Options), JsonSerializer.Serialize(updated, SquirrelJson.Options));
+        Assert.Equal(JsonSerializer.Serialize(expected, SquirrelJson.Options), JsonSerializer.Serialize(await Single(store, "a"), SquirrelJson.Options));
+    }
+
+    [Fact]
+    public async Task Pipeline_update_of_an_unknown_id_returns_null_and_creates_nothing()
+    {
+        var store = await EmptyStoreAsync();
+
+        Assert.Null(await store.UpdatePipelineAsync("missing", i => i with { Status = "processing" }, CancellationToken.None));
+        Assert.Null(await store.GetAsync("missing", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Pipeline_update_after_a_delete_does_not_create_the_item_again()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
+        await store.DeleteAsync("a", CancellationToken.None);
+
+        Assert.Null(await store.UpdatePipelineAsync("a", i => i with { Status = "summarised", Summary = "s" }, CancellationToken.None));
+        Assert.Empty((await store.ListAsync(All(), CancellationToken.None)).Items);
+    }
+
+    [Fact]
+    public async Task Parallel_pipeline_and_user_updates_of_one_item_all_apply()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
+
+        await Task.WhenAll(Enumerable.Range(0, 3).SelectMany(n => new[]
+        {
+            Task.Run(() => store.UpdatePipelineAsync("a", i => i.WithStep(new CaptureStep("s" + n, "h", "1", "done", null, null, null, null)), CancellationToken.None)),
+            Task.Run(() => store.UpdateAsync("a", i => i with { Tags = [.. i.Tags, "t" + n] }, CancellationToken.None)),
+        }));
+
+        var item = await Single(store, "a");
+        Assert.Equal(["s0", "s1", "s2"], item.Steps.Select(s => s.Step).Order(StringComparer.Ordinal));
+        Assert.Equal(["t0", "t1", "t2"], item.Tags.Order(StringComparer.Ordinal));
+    }
 }

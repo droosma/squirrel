@@ -45,6 +45,31 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.ToTable("data_protection_keys", (string)null);
                 });
 
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.CaptureContentRow", b =>
+                {
+                    b.Property<string>("ItemId")
+                        .HasColumnType("text")
+                        .HasColumnName("item_id");
+
+                    b.Property<string>("Name")
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("text");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("ItemId", "Name")
+                        .HasName("pk_capture_contents");
+
+                    b.ToTable("capture_contents", (string)null);
+                });
+
             modelBuilder.Entity("Squirrel.Adapters.Postgres.QueueJobRow", b =>
                 {
                     b.Property<long>("Id")
@@ -63,6 +88,10 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("enqueued_at")
                         .HasDefaultValueSql("now()");
+
+                    b.Property<string>("FromStep")
+                        .HasColumnType("text")
+                        .HasColumnName("from_step");
 
                     b.Property<string>("ItemId")
                         .IsRequired()
@@ -190,6 +219,16 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasDatabaseName("ix_captures_status_captured_at_id");
 
                     b.ToTable("captures", (string)null);
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.CaptureContentRow", b =>
+                {
+                    b.HasOne("Squirrel.Core.CaptureItem", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_capture_contents_captures_item_id");
                 });
 #pragma warning restore 612, 618
         }

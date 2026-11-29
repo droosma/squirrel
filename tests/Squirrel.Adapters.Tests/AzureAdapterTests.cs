@@ -31,6 +31,17 @@ public class StorageProcessingQueueTests
         Assert.Null(sent.Visibility);
         Assert.Equal(TimeSpan.FromSeconds(-1), sent.Ttl);
     }
+
+    [Fact]
+    public async Task Sends_from_step_only_when_it_is_set()
+    {
+        var client = new RecordingQueueClient();
+
+        await new StorageProcessingQueue(client, new RecordingQueueClient())
+            .EnqueueAsync(new ProcessingMessage("abc", "reprocess", "summarise"), CancellationToken.None);
+
+        Assert.Equal("""{"itemId":"abc","reason":"reprocess","fromStep":"summarise"}""", Assert.Single(client.Sent).Text);
+    }
 }
 
 public class CosmosCaptureStoreOptionsTests

@@ -1,0 +1,62 @@
+using Azure.Storage.Queues;
+using Microsoft.Azure.Cosmos;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Squirrel.Adapters.Postgres;
+using Squirrel.Core;
+
+namespace Squirrel.Adapters;
+
+/// <summary>The configuration-selected adapters (D28). The web host and the worker use the same keys.</summary>
+public static class AdapterServices
+{
+    /// <summary>
+    /// Store:Provider = InMemory | Cosmos | Postgres; Queue:Provider = InMemory | StorageQueue | Postgres. Postgres uses Postgres:ConnectionString.
+    /// Registers ICaptureStore, IProcessingQueue and, for InMemory and Postgres, IContentStore. Cosmos has no content store yet (Blob later, D9).
+    /// No host changes the schema: the migration bundle does (D30).
+    /// </summary>
+    public static void AddSquirrelStorage(this IServiceCollection services, IConfiguration config)
+    {
+        if (config["Store:Provider"] == "Postgres" || config["Queue:Provider"] == "Postgres")
+        {
+            var connectionString = AdapterConfiguration.Required(config, "Postgres:ConnectionString");
+            services.AddDbContextFactory<SquirrelDbContext>(options => SquirrelDbContext.Configure(options, connectionString));
+        }
+
+        switch (config["Store:Provider"])
+        {
+            case "InMemory":
+                services.AddSingleton<InMemoryCaptureStore>();
+                services.AddSingleton<ICaptureStore>(sp => sp.GetRequiredService<InMemoryCaptureStore>());
+                services.AddSingleton<IContentStore>(sp => sp.GetRequiredService<InMemoryCaptureStore>());
+                break;
+            case "Cosmos":
+                services.AddSingleton(_ => AdapterConfiguration.CosmosContainer(config));
+                services.AddSingleton<ICaptureStore>(sp => new CosmosCaptureStore(sp.GetRequiredService<Container>()));
+                break;
+            case "Postgres":
+                services.AddSingleton<ICaptureStore, PostgresCaptureStore>();
+                services.AddSingleton<IContentStore, PostgresContentStore>();
+                break;
+            default:
+                throw new InvalidOperationException($"Store:Provider '{config["Store:Provider"]}' is not supported. Use InMemory, Cosmos or Postgres.");
+        }
+
+        switch (config["Queue:Provider"])
+        {
+            case "InMemory":
+                services.AddSingleton<IProcessingQueue, InMemoryProcessingQueue>();
+                break;
+            case "StorageQueue":
+                services.AddSingleton(_ => AdapterConfiguration.StorageQueue(config));
+                services.AddSingleton<IProcessingQueue>(sp => new StorageProcessingQueue(sp.GetRequiredService<QueueClient>(), AdapterConfiguration.StoragePoisonQueue(config)));
+                break;
+            case "Postgres":
+                services.AddSingleton<IProcessingQueue, PostgresProcessingQueue>();
+                break;
+            default:
+                throw new InvalidOperationException($"Queue:Provider '{config["Queue:Provider"]}' is not supported. Use InMemory, StorageQueue or Postgres.");
+        }
+    }
+}

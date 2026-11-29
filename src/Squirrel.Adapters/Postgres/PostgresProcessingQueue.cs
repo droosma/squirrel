@@ -13,7 +13,7 @@ public sealed class PostgresProcessingQueue(IDbContextFactory<SquirrelDbContext>
     public async Task EnqueueAsync(ProcessingMessage message, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        await db.Database.ExecuteSqlAsync($"INSERT INTO queue_jobs (item_id, reason, attempts) VALUES ({message.ItemId}, {message.Reason}, 0)", cancellationToken);
+        await db.Database.ExecuteSqlAsync($"INSERT INTO queue_jobs (item_id, reason, from_step, attempts) VALUES ({message.ItemId}, {message.Reason}, {message.FromStep}, 0)", cancellationToken);
     }
 
     public async Task<QueueJob?> ClaimAsync(TimeSpan lease, CancellationToken cancellationToken)
@@ -27,7 +27,7 @@ public sealed class PostgresProcessingQueue(IDbContextFactory<SquirrelDbContext>
             RETURNING *
             """).AsNoTracking().ToListAsync(cancellationToken);
         return claimed is [var job]
-            ? new QueueJob(job.Id.ToString(CultureInfo.InvariantCulture), new ProcessingMessage(job.ItemId, job.Reason), job.Attempts, token.ToString())
+            ? new QueueJob(job.Id.ToString(CultureInfo.InvariantCulture), new ProcessingMessage(job.ItemId, job.Reason, job.FromStep), job.Attempts, token.ToString())
             : null;
     }
 

@@ -8,7 +8,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Squirrel.Adapters;
 using Squirrel.Adapters.Postgres;
-using Squirrel.Core;
 
 namespace Squirrel.Api.Web;
 
@@ -18,55 +17,25 @@ public static class HostSetup
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// Store:Provider = InMemory | Cosmos | Postgres; Queue:Provider = InMemory | StorageQueue | Postgres. Each adapter adds a reachability check.
-    /// Postgres uses Postgres:ConnectionString. The host does not migrate the schema: the migration bundle does (D30).
+    /// The configuration-selected adapters (<see cref="AdapterServices.AddSquirrelStorage"/>), each with a reachability check for /health.
+    /// The host does not migrate the schema: the migration bundle does (D30).
     /// </summary>
     public static void AddSquirrelAdapters(this IServiceCollection services, IConfiguration config)
     {
+        services.AddSquirrelStorage(config);
         var health = services.AddHealthChecks();
-        if (config["Store:Provider"] == "Postgres" || config["Queue:Provider"] == "Postgres")
+        health.Add(config["Store:Provider"] switch
         {
-            var connectionString = AdapterConfiguration.Required(config, "Postgres:ConnectionString");
-            services.AddDbContextFactory<SquirrelDbContext>(options => SquirrelDbContext.Configure(options, connectionString));
-        }
-
-        switch (config["Store:Provider"])
+            "Cosmos" => Probe("store", sp => ct => sp.GetRequiredService<Container>().ReadContainerAsync(cancellationToken: ct)),
+            "Postgres" => Probe("store", PostgresProbe),
+            _ => Probe("store", _ => _ => Task.CompletedTask),
+        });
+        health.Add(config["Queue:Provider"] switch
         {
-            case "InMemory":
-                services.AddSingleton<ICaptureStore, InMemoryCaptureStore>();
-                health.AddCheck("store", () => HealthCheckResult.Healthy());
-                break;
-            case "Cosmos":
-                services.AddSingleton(_ => AdapterConfiguration.CosmosContainer(config));
-                services.AddSingleton<ICaptureStore>(sp => new CosmosCaptureStore(sp.GetRequiredService<Container>()));
-                health.Add(Probe("store", sp => ct => sp.GetRequiredService<Container>().ReadContainerAsync(cancellationToken: ct)));
-                break;
-            case "Postgres":
-                services.AddSingleton<ICaptureStore, PostgresCaptureStore>();
-                health.Add(Probe("store", PostgresProbe));
-                break;
-            default:
-                throw new InvalidOperationException($"Store:Provider '{config["Store:Provider"]}' is not supported. Use InMemory, Cosmos or Postgres.");
-        }
-
-        switch (config["Queue:Provider"])
-        {
-            case "InMemory":
-                services.AddSingleton<IProcessingQueue, InMemoryProcessingQueue>();
-                health.AddCheck("queue", () => HealthCheckResult.Healthy());
-                break;
-            case "StorageQueue":
-                services.AddSingleton(_ => AdapterConfiguration.StorageQueue(config));
-                services.AddSingleton<IProcessingQueue>(sp => new StorageProcessingQueue(sp.GetRequiredService<QueueClient>(), AdapterConfiguration.StoragePoisonQueue(config)));
-                health.Add(Probe("queue", sp => ct => sp.GetRequiredService<QueueClient>().GetPropertiesAsync(ct)));
-                break;
-            case "Postgres":
-                services.AddSingleton<IProcessingQueue, PostgresProcessingQueue>();
-                health.Add(Probe("queue", PostgresProbe));
-                break;
-            default:
-                throw new InvalidOperationException($"Queue:Provider '{config["Queue:Provider"]}' is not supported. Use InMemory, StorageQueue or Postgres.");
-        }
+            "StorageQueue" => Probe("queue", sp => ct => sp.GetRequiredService<QueueClient>().GetPropertiesAsync(ct)),
+            "Postgres" => Probe("queue", PostgresProbe),
+            _ => Probe("queue", _ => _ => Task.CompletedTask),
+        });
     }
 
     /// <summary>
