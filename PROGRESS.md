@@ -17,8 +17,9 @@ Read DESIGN.md and docs/capture-contract.md first.
 | S1 | `Squirrel.Api.Web` ASP.NET Core host, shared endpoint code, OAuth login (Microsoft + GitHub), allow-list, Data Protection keys, forwarded headers | agent | done (2026-11-28) | 175 Core + 26 Adapters + 23 Api + 62 Web tests pass, 0 warnings; local curl with fake login: 401 anon, 201, 200 duplicate, list, 403 other user, `/.auth/me`, PWA at `/` |
 | S1b | Early real-path test: web host behind the user's nginx + Cloudflare hostname, PWA install + login + share on the phone | main + user | deferred to S4 (2026-11-28: user chose local emulation first) | phone share accepted through the public hostname |
 | S2 | Postgres store + queue adapters (EF Core), migration bundle in CI, shared adapter tests (Postgres + Cosmos emulator) | agent | done (2026-11-28) | shared suite passes on InMemory, Postgres, Cosmos emulator (2 paging cases skipped) and Azurite; 176 Core + 23 Api + 65 Web + 65 Adapters (2 skipped) tests, 0 warnings; bundle runs on alpine:3.23; local curl on Postgres: 201, 200, paging, filters, 400 bad token, login and data survive a restart |
-| S3 | Proxmox one-liner: Alpine LXC, native install, hardening (D33), config prompts, update mode | agent | todo | Claude Code CLI verified on Alpine first; install + update run on a test LXC |
-| S4 | Deploy to the user's Proxmox, nginx + Cloudflare routes, phone test | main + user | todo | phone share lands in Postgres via the public hostname |
+| S3 | Proxmox one-liner: Alpine LXC, native install, hardening (D33), config prompts, update mode | agent | **parked** on branch `parked/s3-installer` (31225bf, unfinished: emulation 40/43, CI not run). Production deployment waits until the features are ready (2026-11-29) | install + update run on a test LXC |
+| S4 | Deploy to the user's Proxmox, nginx + Cloudflare routes, phone test | main + user | parked (production deployment, later) | phone share lands in Postgres via the public hostname |
+| F1 | Pipeline worker on this PC: queue consumer, fetch → extract → Claude Code summary, statuses in the PWA | agent | next (waiting for the user's go) | a shared link shows a summary in the PWA |
 
 ## Rules for this run
 
