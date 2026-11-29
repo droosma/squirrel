@@ -493,3 +493,9 @@ __blobstorage__
 __queuestorage__
 node_modules/
 StrykerOutput/
+
+# Local-only files (never publish)
+HANDOFF.md
+handoff-archive/
+*.pem
+*.crx
