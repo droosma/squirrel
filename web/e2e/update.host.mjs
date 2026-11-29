@@ -1,0 +1,198 @@
+// App update check against the REAL web host (D44). The host serves a temp copy of web/ (Web:Root), so the test can
+// change a served file and restart the host, like a deploy. Checks:
+// - path A: a new version that is ready at startup, before any interaction, activates and reloads the page at once;
+// - a share stored while the host is down survives the update and syncs after login;
+// - path B: after an interaction, the new version waits until the page is hidden;
+// - drafts: typed note and tags survive a forced reload, on the note page and in the list's edit form.
+// Run: dotnet build src/Squirrel.Api.Web, then cd web && npm run check:install.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { appendFile, cp, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launch } from './browser.mjs';
+import { freePort, startHost } from './host.mjs';
+
+const js = (value) => JSON.stringify(value);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let temp;
+let root;
+let base;
+let host;
+let browser;
+let p;
+let shareId;
+const workerErrors = [];
+
+async function start() {
+  host = await startHost(base, { Web__Root: root, DataProtection__KeysPath: join(temp, 'keys') });
+}
+
+async function version() {
+  return (await (await fetch(`${base}/version.json`)).json()).version;
+}
+
+/** A new version: one more line in list.js, so the page shows which version runs (data-build). */
+async function deploy(build) {
+  await host.stop();
+  await appendFile(join(root, 'list.js'), `\ndocument.documentElement.dataset.build = ${js(build)};\n`);
+  await start();
+}
+
+const build = () => p.evaluate(`document.documentElement.dataset.build ?? null`);
+const cacheNames = () => p.evaluate(`caches.keys()`);
+
+// An expression that reads one IndexedDB value like the app does (database "squirrel"). null when absent.
+function idbGet(storeName, key) {
+  return `new Promise((resolve, reject) => {
+    const r = indexedDB.open('squirrel');
+    r.onerror = () => reject(r.error);
+    r.onsuccess = () => {
+      const req = r.result.transaction(${js(storeName)}).objectStore(${js(storeName)}).get(${js(key)});
+      req.onsuccess = () => { r.result.close(); resolve(req.result ?? null); };
+      req.onerror = () => reject(req.error);
+    };
+  })`;
+}
+
+const idb = (storeName, key) => p.evaluate(idbGet(storeName, key));
+
+async function share(fields) {
+  await p.evaluate(`(() => {
+    const f = document.createElement('form');
+    f.method = 'POST'; f.action = '/share-target'; f.enctype = 'multipart/form-data';
+    for (const [name, value] of Object.entries(${js(fields)})) {
+      const input = document.createElement('input'); input.name = name; input.value = value; f.append(input);
+    }
+    document.body.append(f);
+    f.submit();
+  })()`);
+  await p.waitFor(`location.pathname === '/note.html' && !document.getElementById('share').hidden`, { what: 'note page', timeout: 15000 });
+  return p.evaluate(`new URLSearchParams(location.search).get('id')`);
+}
+
+async function navigate(url) {
+  await browser.send('Page.navigate', { url }, p.sessionId);
+}
+
+async function reload() {
+  await p.evaluate(`window.__oldPage = true`);
+  await browser.send('Page.reload', {}, p.sessionId);
+  await p.waitFor(`!window.__oldPage && document.readyState === 'complete'`, { what: 'reload' });
+}
+
+before(async () => {
+  temp = await mkdtemp(join(tmpdir(), 'squirrel-update-'));
+  root = join(temp, 'web');
+  const web = fileURLToPath(new URL('..', import.meta.url));
+  await cp(web, root, { recursive: true, filter: (src) => !src.includes('node_modules') });
+  base = `http://127.0.0.1:${await freePort()}`;
+  await start();
+  browser = await launch({ extraArgs: process.env.CI ? ['--no-sandbox'] : [] });
+  browser.onEvent((msg) => {
+    if (msg.method === 'ServiceWorker.workerErrorReported') workerErrors.push(msg.params.errorMessage);
+  });
+  p = await browser.newPage();
+  await browser.send('ServiceWorker.enable', {}, p.sessionId);
+});
+
+after(async () => {
+  await browser?.close();
+  await host?.stop();
+  if (temp) await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('version 1 installs; a share made while the host is down is saved on the device', async () => {
+  await p.goto(`${base}/index.html`);
+  await p.waitFor(`navigator.serviceWorker.controller !== null`, { timeout: 20000, what: 'first install controls the page' });
+  assert.deepEqual(await cacheNames(), [`squirrel-${await version()}`]);
+
+  await host.stop(); // offline: connection refused
+  shareId = await share({ title: 'Offline share', text: 'https://offline.example/a', url: '' });
+  await p.type('#note', 'kept over the update');
+  await p.evaluate(`document.getElementById('save').click()`);
+  await p.waitFor(`document.getElementById('status').textContent === 'Saved on this device. It syncs when you are online.'`, { what: 'offline status' });
+  assert.equal((await idb('captures', shareId)).state, 'pending-sync');
+});
+
+test('path A: after a deploy, the new version activates at startup without user action and the page shows it', async () => {
+  const before = (await cacheNames())[0];
+  await deploy('v2');
+  const v2 = await version();
+  assert.notEqual(`squirrel-${v2}`, before);
+
+  await navigate(`${base}/index.html`);
+  // list.js with data-build comes only from the new version's cache, so this proves the new worker controls the page.
+  await p.waitFor(`document.documentElement.dataset.build === 'v2'`, { timeout: 20000, what: 'new version active after reload' });
+  assert.deepEqual(await cacheNames(), [`squirrel-${v2}`], 'activate deletes the old cache');
+  // Not logged in: the sync got 401, so the share is still on the device after the update.
+  assert.equal((await idb('captures', shareId))?.state, 'pending-sync');
+});
+
+test('the pending share syncs after login', async () => {
+  await navigate(`${base}/.auth/login/aad`); // fake login (Development), then back to /
+  await p.waitFor(`location.pathname === '/' && document.readyState === 'complete'`, { what: 'login' });
+  await p.waitFor(`fetch('/.auth/me').then((r) => r.json()).then((b) => b.clientPrincipal !== null)`, { what: 'logged in' });
+  await p.evaluate(`navigator.serviceWorker.ready.then((r) => r.active.postMessage({ type: 'sync' }))`);
+  await p.waitFor(`fetch('/api/captures').then((r) => r.json()).then((b) => b.items.some((i) => i.id === ${js(shareId)} && i.note === 'kept over the update'))`,
+    { timeout: 15000, what: 'share on the server' });
+  assert.equal(await idb('captures', shareId), null, 'synced records leave the device');
+});
+
+test('path B: after an interaction, the new version waits and activates when the page is hidden', async () => {
+  await p.goto(`${base}/index.html`);
+  await p.type('input[name=q]', 'typing'); // an interaction
+  await p.evaluate(`window.__oldPage = true`);
+  await deploy('v3');
+
+  // The page checks for updates when it becomes visible again.
+  await p.evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await p.waitFor(`navigator.serviceWorker.getRegistration().then((r) => r.waiting !== null)`, { timeout: 20000, what: 'new version waiting' });
+  await sleep(1000);
+  assert.equal(await p.evaluate(`window.__oldPage === true`), true, 'no reload while the user is on the page');
+  assert.equal(await build(), 'v2');
+
+  await p.evaluate(`Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'))`);
+  await p.waitFor(`!window.__oldPage && document.documentElement.dataset.build === 'v3'`, { timeout: 20000, what: 'reload into v3 on hide' });
+  assert.deepEqual(await cacheNames(), [`squirrel-${await version()}`]);
+});
+
+test('note page: typed note and tags survive a forced reload; save clears the draft', async () => {
+  await p.goto(`${base}/index.html`);
+  const id = await share({ title: 'Draft share', text: 'https://draft.example/a', url: '' });
+  await p.type('#note', 'half typed');
+  await p.type('.tag-input', 'alpha,bet');
+  await p.waitFor(`document.querySelector('.chips.chosen').textContent.includes('alpha')`, { what: 'tag chip' });
+  await p.waitFor(`${idbGet('kv', `draft:note:${id}`)}.then((d) => d?.tagInput === 'bet')`, { what: 'draft saved' });
+
+  await reload();
+  await p.waitFor(`!document.getElementById('share').hidden`, { what: 'note page after reload' });
+  assert.equal(await p.evaluate(`document.getElementById('note').value`), 'half typed');
+  assert.equal(await p.evaluate(`document.querySelector('.tag-input').value`), 'bet');
+  assert.match(await p.evaluate(`document.querySelector('.chips.chosen').textContent`), /alpha/);
+
+  await p.evaluate(`document.getElementById('save').click()`);
+  await p.waitFor(`document.getElementById('status').textContent === 'Saved and synced.'`, { timeout: 15000, what: 'saved' });
+  assert.equal(await idb('kv', `draft:note:${id}`), null, 'draft cleared after save');
+  shareId = id;
+});
+
+test('list edit form: typed input survives a forced reload; cancel clears the draft', async () => {
+  await p.goto(`${base}/index.html`);
+  const item = `[...document.querySelectorAll('#server-list .item')].find((li) => li.querySelector('h3').textContent === 'Draft share')`;
+  await p.waitFor(`Boolean(${item})`, { what: 'synced item in the list' });
+  await p.evaluate(`[...${item}.querySelectorAll('button')].find((b) => b.textContent === 'Edit').click()`);
+  await p.evaluate(`document.querySelector('.edit-form textarea').select()`);
+  await browser.send('Input.insertText', { text: 'edited later' }, p.sessionId);
+  await p.waitFor(`${idbGet('kv', `draft:edit:${shareId}`)}.then((d) => d?.note === 'edited later')`, { what: 'edit draft saved' });
+
+  await reload();
+  await p.waitFor(`document.querySelector('.edit-form textarea')?.value === 'edited later'`, { what: 'edit form restored' });
+  await p.evaluate(`[...document.querySelectorAll('.edit-form button')].find((b) => b.textContent === 'Cancel').click()`);
+  await p.waitFor(`${idbGet('kv', `draft:edit:${shareId}`)}.then((d) => d === null)`, { what: 'edit draft cleared' });
+  // A failed Background Sync run rejects on purpose (the browser retries it), while the host was down.
+  const errors = workerErrors.filter((e) => e.sourceURL?.startsWith(base) && !e.errorMessage.includes('retry later'));
+  assert.deepEqual(errors, [], 'service worker errors');
+});

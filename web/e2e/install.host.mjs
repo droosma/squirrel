@@ -5,66 +5,28 @@
 // Run it after every change to the host or to web/. CI runs it too (job "install check").
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
-import { fileURLToPath } from 'node:url';
 import { launch } from './browser.mjs';
-
-const projectDir = fileURLToPath(new URL('../../src/Squirrel.Api.Web/', import.meta.url));
-const hostDll = `${projectDir}bin/Debug/net10.0/Squirrel.Api.Web.dll`;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+import { freePort, startHost } from './host.mjs';
 
 let host;
-let hostLog = '';
 let base;
 let browser;
 let p;
 const workerErrors = [];
 
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = createServer().listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    }).on('error', reject);
-  });
-}
-
-// The precache list and cache name, read from sw.js, so this check follows every change to it.
+// The precache list from the served sw.js, and the cache name from the version the host serves (D44).
 async function shellFromSw() {
-  const sw = await readFile(new URL('../sw.js', import.meta.url), 'utf8');
-  const cacheName = sw.match(/const SHELL_CACHE = '([^']+)'/)?.[1];
+  const sw = await (await fetch(`${base}/sw.js`)).text();
+  const { version } = await (await fetch(`${base}/version.json`)).json();
   const files = sw.match(/const SHELL_FILES = \[([^\]]*)\]/)?.[1].match(/'[^']+'/g)?.map((s) => s.slice(1, -1));
-  assert.ok(cacheName && files?.length, 'sw.js must define SHELL_CACHE and SHELL_FILES');
-  return { cacheName, files };
+  assert.ok(files?.length, 'sw.js must define SHELL_FILES');
+  assert.ok(sw.includes(`const VERSION = '${version}';`), 'the host embeds the version in sw.js');
+  return { cacheName: `squirrel-${version}`, files };
 }
 
 before(async () => {
-  if (!existsSync(hostDll)) throw new Error(`Build the host first: dotnet build src/Squirrel.Api.Web (missing ${hostDll})`);
   base = `http://127.0.0.1:${await freePort()}`;
-  // Development: web/ comes from the repo folder (Web:Root), like `dotnet run`. In-memory store and queue.
-  host = spawn('dotnet', [hostDll], {
-    cwd: projectDir,
-    env: {
-      ...process.env,
-      ASPNETCORE_ENVIRONMENT: 'Development',
-      ASPNETCORE_URLS: base,
-      Store__Provider: 'InMemory',
-      Queue__Provider: 'InMemory',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  for (const stream of [host.stdout, host.stderr]) stream.on('data', (chunk) => { hostLog += chunk; });
-
-  for (let i = 0; i < 300; i++) {
-    if (host.exitCode !== null) throw new Error(`The host stopped (exit ${host.exitCode}):\n${hostLog}`);
-    try {
-      if ((await fetch(`${base}/health`)).ok) break;
-    } catch { /* not listening yet */ }
-    await sleep(100);
-  }
+  host = await startHost(base);
 
   // Linux CI runners need --no-sandbox for headless Chrome.
   browser = await launch({ extraArgs: process.env.CI ? ['--no-sandbox'] : [] });
@@ -78,7 +40,7 @@ before(async () => {
 
 after(async () => {
   await browser?.close();
-  host?.kill();
+  await host?.stop();
 });
 
 test('every precache file is a plain 200 from the host (no redirect, no 404)', async () => {
@@ -89,7 +51,7 @@ test('every precache file is a plain 200 from the host (no redirect, no 404)', a
   }
 });
 
-test('the service worker installs, precaches the whole shell and activates', async () => {
+test('the service worker installs, precaches the whole shell into the versioned cache and activates', async () => {
   await p.waitFor(`navigator.serviceWorker.ready.then((r) => r.active?.state === 'activated')`,
     { timeout: 20000, what: 'service worker activated' });
   assert.deepEqual(workerErrors.filter((e) => e.sourceURL?.startsWith(base)), [], 'service worker errors');
