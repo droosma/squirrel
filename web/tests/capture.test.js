@@ -53,11 +53,11 @@ test('isHttpUrl accepts only absolute http and https', () => {
   assert.equal(isHttpUrl(42), false);
 });
 
-test('buildCapture creates a contract v1 body with UTC time and pwa/1 client', () => {
+test('buildCapture creates a contract v2 body with UTC time, pwa/1 client and no tags', () => {
   const now = new Date(Date.UTC(2026, 10, 27, 20, 15, 0));
   const capture = buildCapture({ url: '', title: 'T', text: 'https://a.com' }, { id: 'id-1', now });
   assert.deepEqual(capture, {
-    schemaVersion: 1,
+    schemaVersion: 2,
     id: 'id-1',
     url: null,
     title: 'T',
@@ -65,7 +65,13 @@ test('buildCapture creates a contract v1 body with UTC time and pwa/1 client', (
     note: null,
     capturedAt: '2026-11-27T20:15:00.000Z',
     client: 'pwa/1',
+    tags: [],
   });
+});
+
+test('buildCapture normalizes the tags', () => {
+  const capture = buildCapture({ text: 'https://a.com', tags: ['#AI', 'ai', 'Machine Learning'] }, { id: 'x', now: new Date(0) });
+  assert.deepEqual(capture.tags, ['ai', 'machine-learning']);
 });
 
 test('buildCapture turns missing, null and blank fields into null', () => {
@@ -84,7 +90,14 @@ test('buildCapture generates a UUID by default', () => {
 test('toRequestBody keeps only contract fields', () => {
   const record = { ...buildCapture({ text: 'https://a.com' }, { id: 'x', now: new Date(0) }), state: 'pending-sync', error: {}, updatedAt: 'y' };
   assert.deepEqual(Object.keys(toRequestBody(record)).sort(),
-    ['capturedAt', 'client', 'id', 'note', 'schemaVersion', 'text', 'title', 'url']);
+    ['capturedAt', 'client', 'id', 'note', 'schemaVersion', 'tags', 'text', 'title', 'url']);
+});
+
+test('toRequestBody: a v1 record from an older service worker posts as v1 without tags', () => {
+  const v1 = { schemaVersion: 1, id: 'x', url: null, title: null, text: 'https://a.com', note: null, capturedAt: 'c', client: 'pwa/1', state: 'pending-sync' };
+  const body = toRequestBody(v1);
+  assert.equal(body.schemaVersion, 1);
+  assert.equal('tags' in body, false);
 });
 
 test('normalizeNote trims, maps empty to null and enforces the 2000 limit', () => {

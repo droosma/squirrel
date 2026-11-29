@@ -1,7 +1,8 @@
 // Pure functions for capture records. No DOM, no IndexedDB, so node --test can load this file.
-// Contract: docs/capture-contract.md (schemaVersion 1).
+// Contract: docs/capture-contract.md (schemaVersion 2; records saved by an older service worker are v1).
+import { normalizeTags } from './tags.js';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const CLIENT = 'pwa/1';
 export const NOTE_MAX = 2000;
 
@@ -84,7 +85,7 @@ export function normalizeNote(value) {
 }
 
 /** Builds a contract request body from shared fields. `id` and `now` are injectable for tests. */
-export function buildCapture({ url, title, text, note = null } = {}, { id = crypto.randomUUID(), now = new Date() } = {}) {
+export function buildCapture({ url, title, text, note = null, tags = [] } = {}, { id = crypto.randomUUID(), now = new Date() } = {}) {
   return {
     schemaVersion: SCHEMA_VERSION,
     id,
@@ -94,13 +95,19 @@ export function buildCapture({ url, title, text, note = null } = {}, { id = cryp
     note: emptyToNull(note),
     capturedAt: now.toISOString(),
     client: CLIENT,
+    tags: normalizeTags(tags),
   };
 }
 
-/** Strips local fields (state, error, updatedAt) so only contract fields go to the API. */
+/**
+ * Strips local fields (state, error, updatedAt) so only contract fields go to the API.
+ * A v1 record (saved by an older service worker) posts as v1, without tags (D43).
+ */
 export function toRequestBody(record) {
   const { schemaVersion, id, url, title, text, note, capturedAt, client } = record;
-  return { schemaVersion, id, url, title, text, note, capturedAt, client };
+  const body = { schemaVersion, id, url, title, text, note, capturedAt, client };
+  if (schemaVersion === 2) body.tags = normalizeTags(record.tags);
+  return body;
 }
 
 /** CaptureItem.summary (string or null). Always render the value as text. */

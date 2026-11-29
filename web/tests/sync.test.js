@@ -37,7 +37,20 @@ test('201 and 200 delete the local record; the body has only contract fields', a
   const body = JSON.parse(calls[0].init.body);
   assert.equal(body.id, 'a');
   assert.equal(body.state, undefined);
-  assert.equal(body.schemaVersion, 1);
+  assert.equal(body.schemaVersion, 2);
+  assert.deepEqual(body.tags, []);
+});
+
+test('a pending v1 record (older service worker) and a v2 record both sync, each in its own version', async () => {
+  const v1 = { schemaVersion: 1, id: 'old', url: null, title: null, text: 'https://a.com/old', note: 'n', capturedAt: '2026-01-01T00:00:00.000Z', client: 'pwa/1', state: 'pending-sync' };
+  const v2 = { ...record('new', 2), tags: ['rust', 'go'] };
+  const store = memoryStore([v1, v2]);
+  const bodies = [];
+  const result = await syncPending({ store, fetchFn: async (_u, init) => { bodies.push(JSON.parse(init.body)); return respond(201); } });
+  assert.equal(result.synced, 2);
+  assert.deepEqual(bodies[0], { schemaVersion: 1, id: 'old', url: null, title: null, text: 'https://a.com/old', note: 'n', capturedAt: '2026-01-01T00:00:00.000Z', client: 'pwa/1' });
+  assert.equal(bodies[1].schemaVersion, 2);
+  assert.deepEqual(bodies[1].tags, ['rust', 'go']);
 });
 
 test('posts oldest first and ignores records in other states', async () => {
