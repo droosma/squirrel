@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Diagnostics;
 using System.Text;
 
@@ -5,13 +6,28 @@ namespace Squirrel.Pipeline;
 
 /// <summary>
 /// Runs the Claude Code CLI as a process in a new, empty temporary working directory (D21), so no CLAUDE.md, hooks or MCP config
-/// from a project folder load. The directory is deleted afterwards. The process gets the environment of the worker.
+/// from a project folder load. The directory is deleted afterwards. The process gets a minimal environment (INST-2): the operating
+/// system basics, the Claude Code variables (CLAUDE_CODE_*, ANTHROPIC_*, DISABLE_UPDATES, DISABLE_AUTOUPDATER) and nothing else,
+/// so the database connection string and other worker secrets never reach the CLI or the page text it reads.
 /// One timeout covers the whole call, the input write included (BUG-2). A CLI that exits before it read its input (broken pipe)
 /// still gives its output, so its error message is not lost.
 /// </summary>
 public sealed class ProcessClaudeCli(string path) : IClaudeCli
 {
     private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
+    private static readonly HashSet<string> PassedNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TEMP", "TMP",
+        "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+        "DISABLE_UPDATES", "DISABLE_AUTOUPDATER",
+    };
+
+    private static readonly string[] PassedPrefixes = ["CLAUDE_CODE_", "ANTHROPIC_"];
+
+    /// <summary>True for a variable the CLI process gets from the worker's environment.</summary>
+    public static bool IsPassed(string name) =>
+        PassedNames.Contains(name) || PassedPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
     public async Task<ClaudeCliResult> RunAsync(IReadOnlyList<string> arguments, string stdin, TimeSpan timeout, CancellationToken cancellationToken)
     {
@@ -33,6 +49,15 @@ public sealed class ProcessClaudeCli(string path) : IClaudeCli
             foreach (var argument in arguments)
             {
                 start.ArgumentList.Add(argument);
+            }
+
+            start.Environment.Clear();
+            foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
+            {
+                if (variable.Key is string name && IsPassed(name))
+                {
+                    start.Environment[name] = variable.Value as string;
+                }
             }
 
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

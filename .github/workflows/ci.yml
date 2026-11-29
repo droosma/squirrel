@@ -119,7 +119,7 @@ jobs:
         run: |
           shellcheck --version
           find deploy -name '*.sh' -print0 | xargs -0 shellcheck -x
-          shellcheck deploy/proxmox/install/squirrel-web.initd
+          shellcheck deploy/proxmox/install/*.initd
 
   web-test:
     name: test (web + extension)

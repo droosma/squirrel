@@ -21,7 +21,9 @@ depend() {
 }
 
 start_pre() {
-	checkpath -d -m 0750 -o squirrel:squirrel /var/log/squirrel
+	# The log folder belongs to root (the cron jobs log there too); the service owns only its own file (INST-4).
+	checkpath -d -m 0755 -o root:root /var/log/squirrel
+	checkpath -f -m 0640 -o squirrel:squirrel /var/log/squirrel/web.log
 	set -a
 	. /etc/squirrel/squirrel.env
 	set +a

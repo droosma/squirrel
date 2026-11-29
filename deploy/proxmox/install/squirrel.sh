@@ -2,17 +2,20 @@
 # Squirrel operations inside the LXC (DESIGN.md D33, D34, D37). Installed as /usr/local/lib/squirrel/squirrel.sh.
 # Run it through the links squirrel-update, squirrel-rollback, squirrel-status, squirrel-backup, squirrel-os-upgrade,
 # or as: squirrel.sh <update|rollback|status|backup|os-upgrade> [args].
+# The container downloads no release: ct/squirrel.sh on the Proxmox host gets the release, checks its checksum and its
+# build provenance, and pushes it in (INST-1). squirrel-update checks the checksum again.
 # shellcheck disable=SC2012 # ls -t sorts by time; the names are versions and generated dump names
 set -euo pipefail
 
 ROOT=/opt/squirrel
 ENV_FILE=/etc/squirrel/squirrel.env
+MIGRATE_ENV=/etc/squirrel/migrate.env
 BACKUP_DIR=/var/backups/squirrel
 LIB_DIR=/usr/local/lib/squirrel
-REPO="${SQUIRREL_REPO:-droosma/squirrel}"
 KEEP_RELEASES=3
 KEEP_BACKUPS="${SQUIRREL_KEEP_BACKUPS:-14}"
 COMMANDS="update rollback status backup os-upgrade"
+SERVICES="squirrel-web squirrel-worker"
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
@@ -27,69 +30,65 @@ load_env() {
 
 current_version() { if [ -L "$ROOT/current" ]; then basename "$(readlink "$ROOT/current")"; fi; }
 
-rid() {
-    case "$(uname -m)" in
-        x86_64) echo linux-musl-x64 ;;
-        aarch64) echo linux-musl-arm64 ;;
-        *) die "unsupported architecture $(uname -m)" ;;
-    esac
-}
-
-# Downloads the release asset for this architecture and its .sha256 into <dir>. Prints the tarball path.
-# The repository is private: set GITHUB_TOKEN (read access to contents) until it is public.
-download() {
-    local tag="$1" dir="$2" api="https://api.github.com/repos/$REPO/releases" url name
-    local auth=()
-    if [ -n "${GITHUB_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer $GITHUB_TOKEN"); fi
-    if [ "$tag" = latest ]; then url="$api/latest"; else url="$api/tags/$tag"; fi
-    curl -fsSL "${auth[@]}" -H "Accept: application/vnd.github+json" "$url" > "$dir/release.json" \
-        || die "cannot read release '$tag' of $REPO (private repository: set GITHUB_TOKEN)"
-    # Each asset object lists "url" (…/releases/assets/<id>) before "name".
-    grep -oE '"(url|name)": *"[^"]*"' "$dir/release.json" | sed -E 's/"(url|name)": *"([^"]*)"/\1 \2/' \
-        | awk '$1 == "url" { u = $2 } $1 == "name" && u ~ /\/releases\/assets\// { print u, $2; u = "" }' \
-        | grep -E " squirrel-.*-$(rid)\.tar\.gz(\.sha256)?$" > "$dir/assets" || die "release '$tag' has no squirrel-*-$(rid).tar.gz asset"
-    while read -r url name; do
-        curl -fsSL "${auth[@]}" -H "Accept: application/octet-stream" -o "$dir/$name" "$url"
-    done < "$dir/assets"
-    find "$dir" -name 'squirrel-*.tar.gz' | head -n 1
-}
-
-# Checks <tarball>.sha256 when it exists. A download always has one.
+# Checks <tarball>.sha256. A tarball without one is refused (INST-1).
 verify_checksum() {
     local tarball="$1"
-    if [ -f "$tarball.sha256" ]; then
-        (cd "$(dirname "$tarball")" && sha256sum -c "$(basename "$tarball").sha256" >/dev/null) || die "checksum mismatch for $tarball"
-    else
-        echo "warning: no $tarball.sha256, checksum not checked" >&2
-    fi
+    [ -f "$tarball.sha256" ] || die "$tarball.sha256 is missing: the checksum cannot be checked"
+    (cd "$(dirname "$tarball")" && sha256sum -c "$(basename "$tarball").sha256" >/dev/null) || die "checksum mismatch for $tarball"
 }
 
-# Copies this script, the installer and the OpenRC service from a release folder (a new inode, so a running copy is not changed).
+# Copies this script, the installer and the OpenRC services from a release folder (a new inode, so a running copy is not changed).
 install_tools() {
-    local release="$1" cmd script
+    local release="$1" cmd script service
     mkdir -p "$LIB_DIR"
     for script in squirrel.sh squirrel-install.sh; do
         cp "$release/deploy/proxmox/install/$script" "$LIB_DIR/.$script.new"
         chmod 0755 "$LIB_DIR/.$script.new"
         mv -f "$LIB_DIR/.$script.new" "$LIB_DIR/$script"
     done
-    cp "$release/deploy/proxmox/install/squirrel-web.initd" /etc/init.d/.squirrel-web.new
-    chmod 0755 /etc/init.d/.squirrel-web.new
-    mv -f /etc/init.d/.squirrel-web.new /etc/init.d/squirrel-web
+    for service in $SERVICES; do
+        cp "$release/deploy/proxmox/install/$service.initd" "/etc/init.d/.$service.new"
+        chmod 0755 "/etc/init.d/.$service.new"
+        mv -f "/etc/init.d/.$service.new" "/etc/init.d/$service"
+    done
     for cmd in $COMMANDS; do ln -sfn "$LIB_DIR/squirrel.sh" "/usr/local/bin/squirrel-$cmd"; done
 }
 
 switch_to() { ln -sfn "releases/$1" "$ROOT/current"; }
 
-restart_web() { rc-service squirrel-web restart >/dev/null; }
+restart_services() {
+    local service
+    for service in $SERVICES; do rc-service "$service" restart >/dev/null; done
+}
 
+# 200 from /health on loopback (the detailed answer, SEC-6) with a fresh worker heartbeat.
 wait_healthy() {
     for _ in $(seq 1 45); do
-        if curl -fs -o /dev/null "http://127.0.0.1:${SQUIRREL_PORT:-8080}/health"; then return 0; fi
+        if curl -fs "http://127.0.0.1:${SQUIRREL_PORT:-8080}/health" 2>/dev/null | grep -qF '"worker":"healthy"'; then return 0; fi
         sleep 2
     done
     curl -sS "http://127.0.0.1:${SQUIRREL_PORT:-8080}/health" >&2 || true
     return 1
+}
+
+# The migration bundle runs as the database owner role (INST-2). Its connection string is in a root-only file.
+migrate() {
+    local release="$1" connection
+    [ -r "$MIGRATE_ENV" ] || die "$MIGRATE_ENV is missing. Run squirrel-install.sh first."
+    connection="$(sed -n "s/^Postgres__ConnectionString_Owner='\(.*\)'$/\1/p" "$MIGRATE_ENV")"
+    [ -n "$connection" ] || die "$MIGRATE_ENV has no Postgres__ConnectionString_Owner"
+    "$ROOT/releases/$release/efbundle" --connection "$connection"
+}
+
+# The services' role squirrel_app gets data access only: no DDL, and the migration history is read-only (INST-2).
+# Runs after every migration, so new tables are covered.
+grant_app_role() {
+    su -s /bin/sh postgres -c "psql -q -v ON_ERROR_STOP=1 -d squirrel" <<'SQL'
+GRANT USAGE ON SCHEMA public TO squirrel_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO squirrel_app;
+GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO squirrel_app;
+REVOKE INSERT, UPDATE, DELETE ON "__EFMigrationsHistory" FROM squirrel_app;
+SQL
 }
 
 # Keeps the current release, the previous one and the newest KEEP_RELEASES folders.
@@ -103,27 +102,24 @@ prune_releases() {
 }
 
 cmd_update() {
-    local from="" tag="latest" new old
+    local from="" new old
     while [ $# -gt 0 ]; do
         case "$1" in
             --from) from="${2:?--from needs a path}"; shift 2 ;;
-            --version) tag="${2:?--version needs a tag}"; shift 2 ;;
-            *) die "usage: squirrel-update [--from <tarball> | --version <tag>]" ;;
+            *) die "usage: squirrel-update --from <tarball> (ct/squirrel.sh --update <ctid> on the Proxmox host gets a release)" ;;
         esac
     done
+    [ -n "$from" ] || die "usage: squirrel-update --from <tarball>"
     load_env
-    WORK="$(mktemp -d)"
-    trap 'rm -rf "$WORK"' EXIT
-    if [ -z "$from" ]; then
-        log "Downloading release $tag of $REPO"
-        from="$(download "$tag" "$WORK")"
-    fi
     [ -f "$from" ] || die "$from does not exist"
     verify_checksum "$from"
+    WORK="$(mktemp -d)"
+    trap 'rm -rf "$WORK"' EXIT
 
     mkdir "$WORK/release"
     tar -xzf "$from" -C "$WORK/release"
     new="$(cat "$WORK/release/VERSION")"
+    case "$new" in "" | *[!A-Za-z0-9._+-]*) die "the release has an invalid VERSION '$new'" ;; esac
     old="$(current_version)"
     if [ "$new" = "$old" ]; then
         log "Squirrel $new is already the current release"
@@ -141,11 +137,11 @@ cmd_update() {
 
     # Expand/contract (D31): the previous release keeps working on the new schema, so a failed start can switch back.
     log "Applying database migrations"
-    # shellcheck disable=SC2154 # set by the env file
-    "$ROOT/releases/$new/efbundle" --connection "$Postgres__ConnectionString"
+    migrate "$new"
+    grant_app_role
 
     switch_to "$new"
-    restart_web
+    restart_services
     if wait_healthy; then
         if [ -n "$old" ]; then echo "$old" > "$ROOT/previous"; fi
         prune_releases
@@ -155,10 +151,10 @@ cmd_update() {
     if [ -n "$old" ]; then
         echo "error: release $new is not healthy, switching back to $old" >&2
         switch_to "$old"
-        restart_web
+        restart_services
         wait_healthy || echo "error: release $old is not healthy either" >&2
     fi
-    die "update to $new failed. Logs: /var/log/squirrel/web.log"
+    die "update to $new failed. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
 }
 
 cmd_rollback() {
@@ -170,30 +166,34 @@ cmd_rollback() {
     log "Rolling back from $old to $target"
     switch_to "$target"
     echo "$old" > "$ROOT/previous"
-    restart_web
-    wait_healthy || die "release $target is not healthy. Logs: /var/log/squirrel/web.log"
+    restart_services
+    wait_healthy || die "release $target is not healthy. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
     log "Squirrel $target is running and healthy (run squirrel-rollback again to return to $old)"
 }
 
 cmd_status() {
+    local service
     load_env
     echo "release:  $(current_version) (previous: $(cat "$ROOT/previous" 2>/dev/null || echo none))"
     echo "releases: $(ls -1 "$ROOT/releases" 2>/dev/null | tr '\n' ' ')"
-    rc-service squirrel-web status || true
-    rc-service postgresql status || true
+    for service in $SERVICES postgresql; do rc-service "$service" status || true; done
     echo "health:   $(curl -sS "http://127.0.0.1:${SQUIRREL_PORT:-8080}/health" || echo unreachable)"
     echo "backup:   $(ls -1t "$BACKUP_DIR" 2>/dev/null | head -n 1)"
     echo "OAuth callbacks: https://${SQUIRREL_HOSTNAME:-<host>}/signin-oidc and https://${SQUIRREL_HOSTNAME:-<host>}/signin-github"
 }
 
-# Nightly pg_dump (D37). The dumps hold the cookie keys: mode 0600, folder 0700.
+# Nightly pg_dump (D37). The dumps hold the cookie keys: mode 0600, folder 0700. Owner postgres (it can read all the
+# data anyway), so the restore runs as postgres (deploy/proxmox/README.md) and the service users cannot read them.
 cmd_backup() {
     local file
+    # The parent folder must stay 0755, so postgres can reach its own folder.
+    mkdir -p "$(dirname "$BACKUP_DIR")"
     umask 077
     mkdir -p "$BACKUP_DIR"
+    chown postgres:postgres "$BACKUP_DIR"
     chmod 0700 "$BACKUP_DIR"
     file="$BACKUP_DIR/squirrel-$(date +%Y%m%d-%H%M%S).dump"
-    su -s /bin/sh postgres -c "pg_dump --format=custom squirrel" > "$file.tmp"
+    su -s /bin/sh postgres -c "pg_dump --format=custom --file='$file.tmp' squirrel"
     chmod 0600 "$file.tmp"
     mv "$file.tmp" "$file"
     ls -1t "$BACKUP_DIR"/squirrel-*.dump | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f
@@ -212,9 +212,9 @@ cmd_os_upgrade() {
         log "No package changed"
         return 0
     fi
-    log "Packages changed: restarting postgresql and squirrel-web"
+    log "Packages changed: restarting postgresql, squirrel-web and squirrel-worker"
     rc-service postgresql restart
-    rc-service squirrel-web restart
+    restart_services
 }
 
 main() {

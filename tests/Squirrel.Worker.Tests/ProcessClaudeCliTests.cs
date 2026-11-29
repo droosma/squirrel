@@ -36,6 +36,45 @@ public class ProcessClaudeCliTests
     }
 
     [Fact]
+    public async Task The_process_gets_the_claude_variables_but_not_the_other_worker_variables()
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable("CLAUDE_CODE_TEST_" + suffix, "token");
+        Environment.SetEnvironmentVariable("Postgres__ConnectionString_" + suffix, "secret");
+        try
+        {
+            var (path, arguments) = Shell("set", "env");
+
+            var result = await new ProcessClaudeCli(path).RunAsync(arguments, "", TimeSpan.FromSeconds(30), CancellationToken.None);
+
+            Assert.Equal(0, result.ExitCode);
+            Assert.Contains("CLAUDE_CODE_TEST_" + suffix + "=token", result.Stdout, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Postgres__ConnectionString_" + suffix, result.Stdout, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("PATH=", result.Stdout, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CLAUDE_CODE_TEST_" + suffix, null);
+            Environment.SetEnvironmentVariable("Postgres__ConnectionString_" + suffix, null);
+        }
+    }
+
+    [Theory]
+    [InlineData("CLAUDE_CODE_OAUTH_TOKEN", true)]
+    [InlineData("ANTHROPIC_API_KEY", true)]
+    [InlineData("DISABLE_UPDATES", true)]
+    [InlineData("HOME", true)]
+    [InlineData("PATH", true)]
+    [InlineData("Postgres__ConnectionString", false)]
+    [InlineData("Auth__GitHub__ClientSecret", false)]
+    [InlineData("CLAUDE", false)]
+    [InlineData("DOTNET_ENVIRONMENT", false)]
+    public void Only_the_system_basics_and_the_claude_variables_pass(string name, bool passed)
+    {
+        Assert.Equal(passed, ProcessClaudeCli.IsPassed(name));
+    }
+
+    [Fact]
     public async Task A_process_that_reads_its_input_gives_its_output()
     {
         var (path, arguments) = Shell("findstr x", "cat");
