@@ -9,9 +9,9 @@ public static class WorkerSetup
 {
     /// <summary>
     /// Sections Worker, Fetch, Extract and Claude. Handlers register specific first, generic last (<see cref="HandlerRegistry"/>).
-    /// The store, queue and content store come from <c>AddSquirrelStorage</c>.
+    /// The store, queue and content store come from <c>AddSquirrelStorage</c>. Fetch:AllowPrivateAddresses works only in Development (SEC-1).
     /// </summary>
-    public static void AddSquirrelWorker(this IServiceCollection services, IConfiguration config)
+    public static void AddSquirrelWorker(this IServiceCollection services, IConfiguration config, IHostEnvironment environment)
     {
         if (config["Store:Provider"] == "Cosmos")
         {
@@ -20,6 +20,11 @@ public static class WorkerSetup
         }
 
         var fetch = config.GetSection("Fetch").Get<FetchOptions>() ?? new FetchOptions();
+        if (fetch.AllowPrivateAddresses && !environment.IsDevelopment())
+        {
+            throw new InvalidOperationException("Fetch:AllowPrivateAddresses is allowed only in the Development environment.");
+        }
+
         var claude = config.GetSection("Claude").Get<ClaudeOptions>() ?? new ClaudeOptions();
         services.AddSingleton(config.GetSection("Worker").Get<WorkerOptions>() ?? new WorkerOptions());
         services.AddSingleton(config.GetSection("Extract").Get<ExtractOptions>() ?? new ExtractOptions());

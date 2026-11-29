@@ -115,7 +115,8 @@ Each step writes `{ step, handler, version, status, ... }` into the item (contra
 | `Worker:Lease`, `Worker:MaxAttempts` | Job lease (default 10 min) and runs per job (default 5). Then the job is poisoned and the item is `failed`. |
 | `Worker:RetryBaseDelay`, `Worker:RetryMaxDelay` | Back-off after a transient error: 30 s, doubled per attempt, at most 30 min. |
 | `Worker:PollInterval`, `Worker:SweepInterval`, `Worker:StuckAfter` | Empty-queue wait (5 s); the sweep (every 10 min) queues items that stay in `captured` longer than 10 min. |
-| `Fetch:Timeout`, `Fetch:MaxBytes`, `Fetch:MaxRedirects`, `Fetch:MinInterval` | 20 s, 5 MB, 5 redirects, 2 s between requests. |
+| `Fetch:Timeout`, `Fetch:MaxBytes`, `Fetch:MaxRedirects`, `Fetch:MinInterval` | 20 s for the whole fetch (redirects and body), 5 MB, 5 redirects, 2 s between requests. |
+| `Fetch:AllowPrivateAddresses` | Development only (default `false`). The fetch connects only to public addresses: a URL or redirect to loopback, a private range, link-local (169.254.169.254) or another non-public address fails with `blocked-address`. |
 | `Extract:MinTextLength` | Thin content limit (500 characters): less text gives `needs-extractor`. |
 | `Claude:Path`, `Claude:Model`, `Claude:Timeout`, `Claude:MaxInputChars` | CLI command (`claude`), model (`sonnet`; empty = CLI default), 3 min, 60000 characters of page text. |
 

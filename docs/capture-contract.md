@@ -410,7 +410,7 @@ Item `status`:
 | `summarised` | The summary step is done. `summary` holds the text. |
 | `needs-extractor` | The fetch is blocked (401, 403, 429 after one retry, a login page), the content type is not HTML, the page is too large, or the extracted text is shorter than the minimum length (D22). No summary. |
 | `blocked-auth` | The summary step cannot log in to Claude Code (D20). Reprocess after the token is renewed. |
-| `failed` | A step failed for good (for example 404), or the worker stopped after its maximum number of attempts (D18). |
+| `failed` | A step failed for good (for example 404), or the worker stopped after its maximum number of attempts (D18). Also when the URL, or a redirect target, is not a public address: the fetch step error starts with `blocked-address:` (SEC-1). |
 
 The worker never changes `summary` except when the summary step is done.
 

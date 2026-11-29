@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Logging.Abstractions;
 using Squirrel.Adapters;
 using Squirrel.Core;
@@ -28,7 +29,7 @@ public class WorkerHostTests
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration.AddInMemoryCollection(settings ?? Settings);
         builder.Services.AddSquirrelStorage(builder.Configuration);
-        builder.Services.AddSquirrelWorker(builder.Configuration);
+        builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
         builder.Services.Replace(ServiceDescriptor.Singleton<IClaudeCli>(cli));
         // The fetch handler is the first IHandler. Replace it with one that serves a page per URL.
         var fetch = builder.Services.First(d => d.ServiceType == typeof(IHandler));
@@ -105,8 +106,26 @@ public class WorkerHostTests
         var services = new ServiceCollection();
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Store:Provider"] = "Cosmos" }).Build();
 
-        var error = Assert.Throws<InvalidOperationException>(() => services.AddSquirrelWorker(config));
+        var error = Assert.Throws<InvalidOperationException>(() => services.AddSquirrelWorker(config, new HostingEnvironment { EnvironmentName = "Production" }));
         Assert.Contains("content store", error.Message);
+    }
+
+    [Theory]
+    [InlineData("Production", false)]
+    [InlineData("Development", true)]
+    public void Private_fetch_addresses_are_allowed_only_in_development(string environment, bool allowed)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>(Settings) { ["Fetch:AllowPrivateAddresses"] = "true" }).Build();
+        void Add() => new ServiceCollection().AddSquirrelWorker(config, new HostingEnvironment { EnvironmentName = environment });
+
+        if (allowed)
+        {
+            Add();
+        }
+        else
+        {
+            Assert.Contains("Fetch:AllowPrivateAddresses", Assert.Throws<InvalidOperationException>(Add).Message);
+        }
     }
 
     [Fact]
