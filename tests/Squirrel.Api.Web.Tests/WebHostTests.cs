@@ -170,12 +170,18 @@ public class ApiTests : IClassFixture<ApiTests.Host>
     }
 
     [Fact]
-    public async Task Health_reports_store_and_queue()
+    public async Task Health_reports_store_queue_disk_and_the_worker()
     {
         var response = await Send(HttpMethod.Get, "/health", null);
+        var body = await HealthBody.ReadAsync(response);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("""{"status":"healthy","checks":{"store":"healthy","queue":"healthy"}}""", await response.Content.ReadAsStringAsync());
+        Assert.Equal("healthy", body.GetProperty("status").GetString());
+        Assert.Equal("""{"store":"healthy","queue":"healthy","disk":"healthy"}""", body.GetProperty("checks").GetRawText());
+        var disk = body.GetProperty("data").GetProperty("disk");
+        Assert.True(disk.GetProperty("freeMegabytes").GetInt64() >= 512);
+        Assert.Equal(512, disk.GetProperty("minimumMegabytes").GetInt64());
+        Assert.Equal("not configured", body.GetProperty("worker").GetString());
     }
 
     [Theory]
@@ -343,9 +349,11 @@ public class HostSetupTests
             ("Storage:ConnectionString", "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;QueueEndpoint=http://127.0.0.1:1/devstoreaccount1;"));
 
         var response = await factory.Client().GetAsync("/health");
+        var body = await HealthBody.ReadAsync(response);
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        Assert.Equal("""{"status":"unhealthy","checks":{"store":"unhealthy","queue":"unhealthy"}}""", await response.Content.ReadAsStringAsync());
+        Assert.Equal("unhealthy", body.GetProperty("status").GetString());
+        Assert.Equal("""{"store":"unhealthy","queue":"unhealthy","disk":"healthy"}""", body.GetProperty("checks").GetRawText());
     }
 
     [Theory]
@@ -369,11 +377,26 @@ public class HostSetupTests
             ("DataProtection:KeysPath", Path.Combine(Path.GetTempPath(), "squirrel-unused-" + Guid.NewGuid())));
 
         var response = await factory.Client().GetAsync("/health");
+        var body = await HealthBody.ReadAsync(response);
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        Assert.Equal("""{"status":"unhealthy","checks":{"store":"unhealthy","queue":"unhealthy"}}""", await response.Content.ReadAsStringAsync());
+        Assert.Equal("""{"store":"unhealthy","queue":"unhealthy","migrations":"unhealthy","disk":"healthy"}""", body.GetProperty("checks").GetRawText());
+        Assert.False(body.GetProperty("data").TryGetProperty("queue", out _));
         var keys = factory.Services.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
         Assert.IsType<EntityFrameworkCoreXmlRepository<SquirrelDbContext>>(keys.XmlRepository);
+    }
+
+    [Fact]
+    public async Task Disk_below_the_minimum_free_space_is_unhealthy()
+    {
+        using var factory = new WebHostFactory("Development", false, ("Health:MinimumFreeDiskMegabytes", long.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
+        var response = await factory.Client().GetAsync("/health");
+        var body = await HealthBody.ReadAsync(response);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("unhealthy", body.GetProperty("checks").GetProperty("disk").GetString());
+        Assert.Equal(long.MaxValue, body.GetProperty("data").GetProperty("disk").GetProperty("minimumMegabytes").GetInt64());
     }
 
     [Fact]

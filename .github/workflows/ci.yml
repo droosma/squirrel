@@ -82,6 +82,17 @@ jobs:
           name: efbundle-linux-musl-x64
           path: bundle/efbundle
 
+  shellcheck:
+    name: shellcheck (deploy)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck
+        run: |
+          shellcheck --version
+          find deploy -name '*.sh' -print0 | xargs -0 shellcheck -x
+          shellcheck deploy/proxmox/install/squirrel-web.initd
+
   web-test:
     name: test (web)
     runs-on: ubuntu-24.04
