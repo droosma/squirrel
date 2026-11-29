@@ -118,6 +118,15 @@ public class PipelineContextTests
     }
 
     [Fact]
+    public void A_null_page_or_text_cannot_be_set()
+    {
+        var context = new PipelineContext(Item);
+
+        Assert.Throws<ArgumentNullException>(() => context.Page = null);
+        Assert.Throws<ArgumentNullException>(() => context.Text = null);
+    }
+
+    [Fact]
     public void An_empty_context_has_no_page_text_or_title()
     {
         var context = new PipelineContext(Item);
@@ -372,6 +381,48 @@ public class PipelineRunnerTests
         await Runner(fetch, Extract(), Summarise()).RunAsync(Stored, PipelineSteps.Summarise, CancellationToken.None);
 
         Assert.Equal(1, fetch.Runs);
+    }
+
+    [Fact]
+    public async Task A_resume_needs_only_the_inputs_that_earlier_steps_write()
+    {
+        await Runner(Fetch(), Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
+        store.Contents.RemoveAll(c => c.Name is Artifacts.Text or Artifacts.Title);
+        var fetch = Fetch();
+
+        await Runner(fetch, Extract(), Summarise()).RunAsync(Stored, PipelineSteps.Extract, CancellationToken.None);
+
+        Assert.Equal(0, fetch.Runs);
+        Assert.Equal(CaptureStatus.Summarised, Stored.Status);
+    }
+
+    [Fact]
+    public async Task Results_without_a_handler_name_none_with_version_0_and_worker_results_version_1()
+    {
+        await Runner(Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
+        await Runner(Fetch(), Extract(), Summarise(_ => StepOutcome.Done([]))).RunAsync(Stored, null, CancellationToken.None);
+
+        Assert.Equal(("none", "0", (string?)null), (History[0].Handler, History[0].Version, History[0].ConfigHash));
+        Assert.Equal(("PipelineRunner", "1", "The summary step gave no summary."), (History[^1].Handler, History[^1].Version, History[^1].Error));
+        Assert.Null(History[^1].Result);
+        Assert.NotNull(History[1].Result);
+    }
+
+    [Fact]
+    public async Task An_item_deleted_after_a_step_stops_the_run_before_the_next_step()
+    {
+        var extract = Extract();
+        var fetch = Fetch(c =>
+        {
+            c.Page = new FetchedPage(new Uri(c.Item.Url), "text/html", "x");
+            store.Items.Clear();
+            return StepOutcome.Done([]);
+        });
+
+        var result = await Runner(fetch, extract, Summarise()).RunAsync(Stored, null, CancellationToken.None);
+
+        Assert.Equal(RunOutcome.ItemGone, result.Outcome);
+        Assert.Equal(0, extract.Runs);
     }
 
     [Fact]

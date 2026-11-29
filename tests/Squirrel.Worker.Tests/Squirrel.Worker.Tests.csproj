@@ -11,6 +11,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Squirrel.Worker\Squirrel.Worker.csproj" />
+    <!-- Direct references so Stryker can mutate them from this project (stryker-pipeline.json, stryker-core.json). -->
+    <ProjectReference Include="..\..\src\Squirrel.Pipeline\Squirrel.Pipeline.csproj" />
+    <ProjectReference Include="..\..\src\Squirrel.Core\Squirrel.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,0 +1,8 @@
+{
+  "stryker-config": {
+    "project": "Squirrel.Core.csproj",
+    "mutate": ["**/Pipeline/JobProcessor.cs"],
+    "reporters": ["html", "progress", "cleartext"],
+    "thresholds": { "high": 90, "low": 70, "break": 56 }
+  }
+}

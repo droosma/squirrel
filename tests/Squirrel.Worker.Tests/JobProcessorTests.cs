@@ -129,6 +129,23 @@ public class JobProcessorTests
         Assert.Single(queue.PoisonMessages);
     }
 
+    [Fact]
+    public async Task A_poison_names_the_last_step_error()
+    {
+        var failed = new CaptureStep("fetch", "Fetch", "1", "failed", null, null, null, "HTTP 503");
+        await store.CreateIfAbsentAsync(Items.New("a") with { Steps = [failed, failed with { Status = "done", Error = null }] }, CancellationToken.None);
+        await Enqueue("a");
+        for (var crash = 0; crash < options.MaxAttempts; crash++)
+        {
+            await queue.ClaimAsync(options.Lease, null, CancellationToken.None);
+            time.Now += options.Lease + TimeSpan.FromSeconds(1);
+        }
+
+        await processor.ProcessNextAsync(CancellationToken.None);
+
+        Assert.Equal("Stopped after 3 attempts. Last error: HTTP 503", (await Stored("a")).Steps[^1].Error);
+    }
+
     [Theory]
     [InlineData(ProcessingReason.Captured)]
     [InlineData(ProcessingReason.Sweep)]
@@ -283,6 +300,46 @@ public class JobProcessorTests
         Assert.Equal(1, (await queue.ClaimAsync(TimeSpan.FromMinutes(1), null, CancellationToken.None))?.Attempts);
     }
 
+    [Fact]
+    public async Task The_lease_is_renewed_every_third_of_the_lease_while_a_job_runs()
+    {
+        var counting = new RenewCountingQueue(queue);
+        var slow = new FakeHandler(PipelineSteps.Fetch, "Slow", c =>
+        {
+            Thread.Sleep(700);
+            c.Page = new FetchedPage(new Uri(c.Item.Url), "text/html", "x");
+            return StepOutcome.Done([]);
+        });
+        var slowRunner = new PipelineRunner(new HandlerRegistry([slow], [PipelineSteps.Fetch]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
+        var slowProcessor = new JobProcessor(counting, store, slowRunner, new WorkerOptions { Lease = TimeSpan.FromMilliseconds(300) }, time, NullLogger<JobProcessor>.Instance);
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await Enqueue("a");
+
+        await slowProcessor.ProcessNextAsync(CancellationToken.None);
+
+        Assert.InRange(counting.Renewals, 3, 8);
+        Assert.Empty(queue.Messages);
+        Assert.Equal("processed", (await Stored("a")).Status);
+    }
+
+    [Fact]
+    public async Task A_renewal_that_finds_the_lease_lost_stops_the_run_and_leaves_the_job()
+    {
+        var waiting = new WaitingHandler();
+        var lossy = new LeaseLosingQueue(queue);
+        var waitRunner = new PipelineRunner(new HandlerRegistry([waiting], [PipelineSteps.Fetch]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
+        var lossyProcessor = new JobProcessor(lossy, store, waitRunner, new WorkerOptions { Lease = TimeSpan.FromMilliseconds(300) }, time, NullLogger<JobProcessor>.Instance);
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await Enqueue("a");
+
+        var run = lossyProcessor.ProcessNextAsync(CancellationToken.None);
+
+        Assert.True(await run.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.True(waiting.Cancelled);
+        Assert.Single(queue.Messages);
+        Assert.Equal("processing", (await Stored("a")).Status); // the new claimer runs it again
+    }
+
     [Theory]
     [InlineData(1, 30)]
     [InlineData(2, 60)]
@@ -291,6 +348,63 @@ public class JobProcessorTests
     [InlineData(40, 1800)]
     public void Back_off_doubles_per_attempt_up_to_the_maximum(int attempt, int seconds) =>
         Assert.Equal(TimeSpan.FromSeconds(seconds), processor.Backoff(attempt));
+}
+
+/// <summary>A handler that waits until the run is cancelled.</summary>
+internal sealed class WaitingHandler : IHandler
+{
+    public bool Cancelled { get; private set; }
+
+    public string Step => PipelineSteps.Fetch;
+
+    public string Name => "Waiting";
+
+    public string Version => "1";
+
+    public bool CanHandle(CaptureItem item) => true;
+
+    public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            Cancelled = true;
+            throw;
+        }
+
+        return StepOutcome.Done([]);
+    }
+}
+
+/// <summary>A queue that counts renewals and passes everything to the inner queue.</summary>
+internal sealed class RenewCountingQueue(IProcessingQueue inner) : IProcessingQueue
+{
+    private int renewals;
+
+    public int Renewals => renewals;
+
+    public Task EnqueueAsync(ProcessingMessage message, CancellationToken cancellationToken) => inner.EnqueueAsync(message, cancellationToken);
+
+    public Task<QueueJob?> ClaimAsync(TimeSpan lease, string? lane, CancellationToken cancellationToken) => inner.ClaimAsync(lease, lane, cancellationToken);
+
+    public Task<QueueJob?> RenewAsync(QueueJob job, TimeSpan lease, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref renewals);
+        return inner.RenewAsync(job, lease, cancellationToken);
+    }
+
+    public Task<bool> CompleteAsync(QueueJob job, CancellationToken cancellationToken) => inner.CompleteAsync(job, cancellationToken);
+
+    public Task<bool> AbandonAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken) => inner.AbandonAsync(job, delay, cancellationToken);
+
+    public Task<bool> ReleaseAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken) => inner.ReleaseAsync(job, delay, cancellationToken);
+
+    public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) => inner.PoisonAsync(job, cancellationToken);
+
+    public Task<bool> IsEmptyAsync(CancellationToken cancellationToken) => inner.IsEmptyAsync(cancellationToken);
 }
 
 /// <summary>A queue whose complete, abandon, release and poison always find the lease lost.</summary>
@@ -325,6 +439,7 @@ public class SweeperTests
     public async Task Queues_only_items_in_captured_received_before_the_cutoff_archived_ones_too()
     {
         await store.CreateIfAbsentAsync(Items.New("old", receivedAt: "2026-11-29T11:49:59.000Z"), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Items.New("at-cutoff", receivedAt: "2026-11-29T11:50:00.000Z"), CancellationToken.None);
         await store.CreateIfAbsentAsync(Items.New("new", receivedAt: "2026-11-29T11:50:01.000Z"), CancellationToken.None);
         await store.CreateIfAbsentAsync(Items.New("done", status: "summarised", receivedAt: "2026-11-28T00:00:00.000Z"), CancellationToken.None);
         await store.CreateIfAbsentAsync(Items.New("archived", receivedAt: "2026-11-28T00:00:00.000Z") with { ArchivedAt = "2026-11-28T00:00:00.000Z" }, CancellationToken.None);
