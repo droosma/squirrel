@@ -143,7 +143,7 @@ ask_config() {
     prompt SQUIRREL_GH_CLIENT_ID "GitHub client id (empty: no GitHub login)"
     if [ -n "$SQUIRREL_GH_CLIENT_ID" ]; then prompt SQUIRREL_GH_CLIENT_SECRET "GitHub client secret" "" secret; fi
     prompt SQUIRREL_CLAUDE_TOKEN "Claude Code token from 'claude setup-token' (empty: summaries wait as blocked-auth)" "" secret
-    [ -n "$SQUIRREL_HOSTNAME" ] && [ -n "$SQUIRREL_NGINX_IP" ] || die "SQUIRREL_HOSTNAME and SQUIRREL_NGINX_IP are required"
+    if [ -z "$SQUIRREL_HOSTNAME" ] || [ -z "$SQUIRREL_NGINX_IP" ]; then die "SQUIRREL_HOSTNAME and SQUIRREL_NGINX_IP are required"; fi
     (
         umask 077
         for var in SQUIRREL_HOSTNAME SQUIRREL_NGINX_IP SQUIRREL_PORT SQUIRREL_ALLOWED_USERS SQUIRREL_MS_CLIENT_ID \

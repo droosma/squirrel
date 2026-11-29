@@ -162,7 +162,7 @@ cmd_rollback() {
     load_env
     old="$(current_version)"
     target="$(cat "$ROOT/previous" 2>/dev/null || true)"
-    [ -n "$target" ] && [ -d "$ROOT/releases/$target" ] || die "no previous release to roll back to"
+    if [ -z "$target" ] || [ ! -d "$ROOT/releases/$target" ]; then die "no previous release to roll back to"; fi
     log "Rolling back from $old to $target"
     switch_to "$target"
     echo "$old" > "$ROOT/previous"
