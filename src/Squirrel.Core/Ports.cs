@@ -62,6 +62,25 @@ public interface IStepStore
     Task<IReadOnlyList<CaptureStep>> ListAsync(string itemId, CancellationToken cancellationToken);
 }
 
+/// <summary>The worker heartbeat (D37, BUG-8): the worker writes it every 30 seconds; /health calls a beat older than MaxAge stale.</summary>
+public static class WorkerHeartbeat
+{
+    public const string Pipeline = "pipeline";
+
+    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
+
+    public static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(2);
+}
+
+/// <summary>Outbound port: worker heartbeats (D37, BUG-8). One timestamp per worker name; a new beat replaces the old one.</summary>
+public interface IHeartbeatStore
+{
+    Task BeatAsync(string worker, DateTimeOffset at, CancellationToken cancellationToken);
+
+    /// <summary>The latest beat of the worker, or null when it never wrote one.</summary>
+    Task<DateTimeOffset?> LastBeatAsync(string worker, CancellationToken cancellationToken);
+}
+
 /// <summary>
 /// Outbound port: the queue of items to process, with leases (D29) and lanes (docs/pipeline-contract.md, "Queue message").
 /// A claim makes a job invisible for the lease. The worker then completes, abandons, releases or poisons it.

@@ -155,6 +155,21 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
     private static string SortKey(KeysetToken.Position position) => CaptureValidator.FormatTimestamp(position.CapturedAt) + "|" + position.Id;
 }
 
+/// <summary>HeartbeatStore adapter in process memory, for development and tests.</summary>
+public sealed class InMemoryHeartbeatStore : IHeartbeatStore
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> beats = new(StringComparer.Ordinal);
+
+    public Task BeatAsync(string worker, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        beats[worker] = at;
+        return Task.CompletedTask;
+    }
+
+    public Task<DateTimeOffset?> LastBeatAsync(string worker, CancellationToken cancellationToken) =>
+        Task.FromResult(beats.TryGetValue(worker, out var at) ? at : (DateTimeOffset?)null);
+}
+
 /// <summary>ProcessingQueue adapter in process memory, for development and tests. Thread-safe. Data is lost on restart.</summary>
 public sealed class InMemoryProcessingQueue(TimeProvider time) : IProcessingQueue
 {

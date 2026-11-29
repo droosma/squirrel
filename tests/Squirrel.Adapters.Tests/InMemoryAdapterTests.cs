@@ -33,6 +33,11 @@ public class InMemoryStepStoreTests : StepStoreContract
     }
 }
 
+public class InMemoryHeartbeatStoreTests : HeartbeatStoreContract
+{
+    protected override Task<IHeartbeatStore> EmptyStoreAsync() => Task.FromResult<IHeartbeatStore>(new InMemoryHeartbeatStore());
+}
+
 public class InMemoryProcessingQueueTests : ProcessingQueueContract
 {
     private InMemoryProcessingQueue queue = new();

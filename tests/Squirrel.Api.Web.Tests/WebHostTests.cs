@@ -439,7 +439,8 @@ public class HostSetupTests
             ("Postgres:ConnectionString", "Host=127.0.0.1;Port=1;Database=squirrel;Timeout=2"),
             ("DataProtection:KeysPath", Path.Combine(Path.GetTempPath(), "squirrel-unused-" + Guid.NewGuid())));
 
-        Assert.Equal((503, """{"status":"unhealthy","checks":{"store":"unhealthy","queue":"unhealthy"}}"""), await LocalGet(factory, "/health"));
+        // The worker heartbeat is in the same database, so its check fails too (D37).
+        Assert.Equal((503, """{"status":"unhealthy","checks":{"store":"unhealthy","queue":"unhealthy","worker":"unhealthy"},"worker":null}"""), await LocalGet(factory, "/health"));
         var keys = factory.Services.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
         Assert.IsType<EntityFrameworkCoreXmlRepository<SquirrelDbContext>>(keys.XmlRepository);
     }

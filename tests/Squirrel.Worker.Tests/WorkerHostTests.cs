@@ -87,6 +87,7 @@ public class WorkerHostTests
 
         await host.StopAsync();
 
+        Assert.NotNull(await host.Services.GetRequiredService<IHeartbeatStore>().LastBeatAsync(WorkerHeartbeat.Pipeline, CancellationToken.None));
         Assert.Equal(("summarised", "A page about Rust ownership."), (article.Status, article.Summary));
         Assert.Equal(["fetch", "extract", "summarise"], article.Steps.Select(s => s.Step));
         Assert.Equal("rust", article.Steps[2].Result!.Value.GetProperty("suggestedTags")[0].GetString());

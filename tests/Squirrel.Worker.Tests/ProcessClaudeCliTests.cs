@@ -1,0 +1,48 @@
+using System.Diagnostics;
+using Squirrel.Pipeline;
+
+namespace Squirrel.Tests;
+
+/// <summary>The process runner with a shell command in place of the Claude Code CLI (tests never call the real CLI). BUG-2.</summary>
+public class ProcessClaudeCliTests
+{
+    // More than any pipe buffer, so a process that does not read blocks the write.
+    private static readonly string LargeInput = new('x', 4_000_000);
+
+    private static (string Path, string[] Arguments) Shell(string windows, string unix) =>
+        OperatingSystem.IsWindows() ? ("cmd.exe", ["/c", windows]) : ("/bin/sh", ["-c", unix]);
+
+    [Fact]
+    public async Task A_process_that_exits_before_it_reads_its_input_still_gives_its_output_and_exit_code()
+    {
+        var (path, arguments) = Shell("echo Not logged in 1>&2 & exit 3", "echo 'Not logged in' >&2; exit 3");
+
+        var result = await new ProcessClaudeCli(path).RunAsync(arguments, LargeInput, TimeSpan.FromSeconds(30), CancellationToken.None);
+
+        Assert.Equal(3, result.ExitCode);
+        Assert.Contains("Not logged in", result.Stderr);
+    }
+
+    [Fact]
+    public async Task The_timeout_also_covers_the_input_write_of_a_process_that_does_not_read()
+    {
+        var (path, arguments) = Shell("ping -n 30 127.0.0.1 >nul", "sleep 30");
+        var clock = Stopwatch.StartNew();
+
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            new ProcessClaudeCli(path).RunAsync(arguments, LargeInput, TimeSpan.FromSeconds(1), CancellationToken.None));
+
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), $"took {clock.Elapsed}");
+    }
+
+    [Fact]
+    public async Task A_process_that_reads_its_input_gives_its_output()
+    {
+        var (path, arguments) = Shell("findstr x", "cat");
+
+        var result = await new ProcessClaudeCli(path).RunAsync(arguments, "x1\nx2\n", TimeSpan.FromSeconds(30), CancellationToken.None);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(["x1", "x2"], result.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+    }
+}

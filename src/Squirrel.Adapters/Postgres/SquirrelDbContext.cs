@@ -9,8 +9,8 @@ namespace Squirrel.Adapters.Postgres;
 
 /// <summary>
 /// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, steps as jsonb: legacy, written until the contract release),
-/// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51)
-/// and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
+/// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51),
+/// worker_heartbeats (D37) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
 /// </summary>
 public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> options) : DbContext(options), IDataProtectionKeyContext
 {
@@ -21,6 +21,8 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
     public DbSet<CaptureContentRow> CaptureContents => Set<CaptureContentRow>();
 
     public DbSet<CaptureStepRow> CaptureSteps => Set<CaptureStepRow>();
+
+    public DbSet<WorkerHeartbeatRow> WorkerHeartbeats => Set<WorkerHeartbeatRow>();
 
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -69,6 +71,9 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             row.HasKey(c => new { c.ItemId, c.Name });
             row.HasOne<CaptureItem>().WithMany().HasForeignKey(c => c.ItemId).OnDelete(DeleteBehavior.Cascade);
         });
+
+        // One row per worker name (D37, BUG-8).
+        modelBuilder.Entity<WorkerHeartbeatRow>(row => row.HasKey(h => h.Worker));
 
         // The step history (D51): one row per result, never updated. Deleted with the item.
         modelBuilder.Entity<CaptureStepRow>(row =>
@@ -123,6 +128,14 @@ public sealed class CaptureContentRow
     public required string Text { get; set; }
 
     public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>The latest heartbeat of one worker.</summary>
+public sealed class WorkerHeartbeatRow
+{
+    public required string Worker { get; set; }
+
+    public DateTimeOffset BeatAt { get; set; }
 }
 
 /// <summary>One step result in the history (StepStore). Timestamps are timestamptz; Result is the handler output as JSON text.</summary>

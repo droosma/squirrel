@@ -42,6 +42,43 @@ public static class WorkerSetup
         services.AddSingleton<JobProcessor>();
         services.AddSingleton<Sweeper>();
         services.AddHostedService<PipelineWorker>();
+        services.AddHostedService<HeartbeatWriter>();
+    }
+}
+
+/// <summary>
+/// Writes the worker heartbeat every <see cref="WorkerHeartbeat.Interval"/> (D37, BUG-8), also while a long job runs. The web host's /health reads it.
+/// A failed write is logged and tried again at the next interval.
+/// </summary>
+public sealed class HeartbeatWriter(IHeartbeatStore heartbeats, TimeProvider time, ILogger<HeartbeatWriter> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(WorkerHeartbeat.Interval, time);
+        do
+        {
+            try
+            {
+                await heartbeats.BeatAsync(WorkerHeartbeat.Pipeline, time.GetUtcNow(), stoppingToken);
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Heartbeat write failed; trying again in {Interval}.", WorkerHeartbeat.Interval);
+            }
+        }
+        while (await WaitAsync(timer, stoppingToken));
+    }
+
+    private static async Task<bool> WaitAsync(PeriodicTimer timer, CancellationToken stoppingToken)
+    {
+        try
+        {
+            return await timer.WaitForNextTickAsync(stoppingToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
     }
 }
 

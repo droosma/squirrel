@@ -71,6 +71,29 @@ public class ClaudeOutputTests
     public void Output_that_is_not_json_and_names_a_login_is_an_auth_failure() =>
         Assert.Equal(ClaudeOutputKind.AuthFailure, Parse("Not logged in · Please run /login", exitCode: 1).Kind);
 
+    [Theory]
+    [InlineData("""{"is_error":true,"api_error_status":429,"result":"API Error: 429"}""", "")]
+    [InlineData("""{"is_error":true,"api_error_type":"rate_limit_error","result":"API Error"}""", "")]
+    [InlineData("""{"is_error":true,"result":"Claude AI usage limit reached|1764460800"}""", "")]
+    [InlineData("""{"is_error":true,"result":"You've hit your limit · resets 3pm"}""", "")]
+    [InlineData("", "5-hour limit reached ∙ resets 3pm")]
+    [InlineData("""{"is_error":true,"result":"Claude Code exited"}""", "Error: rate limit exceeded")]
+    public void A_usage_or_rate_limit_in_stdout_or_stderr_is_a_quota_limit(string stdout, string stderr)
+    {
+        var output = Parse(stdout, exitCode: 1, stderr: stderr);
+
+        Assert.Equal(ClaudeOutputKind.QuotaLimit, output.Kind);
+        Assert.NotEmpty(output.Error!);
+    }
+
+    [Fact]
+    public void An_auth_message_on_stderr_after_an_early_exit_is_an_auth_failure_also_with_other_stdout() =>
+        Assert.Equal(ClaudeOutputKind.AuthFailure, Parse("partial output", exitCode: 1, stderr: "Not logged in · Please run /login").Kind);
+
+    [Fact]
+    public void Json_keys_in_stdout_do_not_count_as_a_limit_message() =>
+        Assert.Equal(ClaudeOutputKind.Error, Parse("""{"is_error":true,"api_error_status":529,"result":"API Error: overloaded","rate_limit_tier":"x"}""", exitCode: 1).Kind);
+
     [Fact]
     public void Long_errors_are_cut() => Assert.Equal(500, Parse(new string('x', 2000), exitCode: 1).Error!.Length - "Claude Code exited with 1: ".Length);
 }
@@ -186,6 +209,15 @@ public class ClaudeCodeHeadlessTests
         var (outcome, context, _) = await Run(() => new ClaudeCliResult(1, """{"is_error":true,"result":"Not logged in · Please run /login"}""", ""));
 
         Assert.Equal((StepStatus.BlockedAuth, "Not logged in · Please run /login"), (outcome.Status, outcome.Error));
+        Assert.Null(context.Summary);
+    }
+
+    [Fact]
+    public async Task A_usage_limit_is_blocked_quota_with_no_summary()
+    {
+        var (outcome, context, _) = await Run(() => new ClaudeCliResult(1, """{"is_error":true,"result":"Claude AI usage limit reached|1764460800"}""", ""));
+
+        Assert.Equal((StepStatus.BlockedQuota, "Claude AI usage limit reached|1764460800"), (outcome.Status, outcome.Error));
         Assert.Null(context.Summary);
     }
 

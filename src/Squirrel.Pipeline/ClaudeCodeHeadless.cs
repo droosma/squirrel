@@ -37,7 +37,7 @@ public sealed record ClaudeCliResult(int ExitCode, string Stdout, string Stderr)
 /// Summarise v1 (D12, D21): `claude -p` with the page on stdin, no tools, no settings files, no MCP servers, no slash commands,
 /// permission mode dontAsk, in an empty working directory (the CLI runner makes it). Not --bare: bare mode ignores the OAuth login.
 /// Output is untrusted text. Tag suggestions come only from existing tags (D39) and are stored, not applied.
-/// An auth failure gives blocked-auth (D20); any other CLI failure throws, so the worker retries.
+/// An auth failure gives blocked-auth (D20), a usage limit gives blocked-quota (BUG-3); any other CLI failure throws, so the worker retries.
 /// </summary>
 public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, ClaudeOptions options) : IHandler
 {
@@ -70,6 +70,8 @@ public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, Clau
         {
             case ClaudeOutputKind.AuthFailure:
                 return StepOutcome.Stop(StepStatus.BlockedAuth, parsed.Error!);
+            case ClaudeOutputKind.QuotaLimit:
+                return StepOutcome.Stop(StepStatus.BlockedQuota, parsed.Error!);
             case ClaudeOutputKind.Error:
                 throw new InvalidOperationException(parsed.Error);
         }
@@ -169,15 +171,21 @@ public enum ClaudeOutputKind
 {
     Success,
     AuthFailure,
+    QuotaLimit,
     Error,
 }
 
-/// <summary>The parsed result of `claude -p --output-format json --json-schema`. Summary and Tags are set on Success, Error otherwise.</summary>
+/// <summary>
+/// The parsed result of `claude -p --output-format json --json-schema`. Summary and Tags are set on Success, Error otherwise.
+/// A failure is read for auth and usage-limit messages in the JSON and in both stdout and stderr (docs/pipeline-contract.md, "Claude Code call").
+/// </summary>
 public sealed record ClaudeOutput(ClaudeOutputKind Kind, string? Summary, IReadOnlyList<string> Tags, string? Model, string? Error)
 {
     private const int MaxErrorLength = 500;
 
     private static readonly string[] AuthMarkers = ["not logged in", "/login", "failed to authenticate", "oauth", "invalid api key", "authentication"];
+
+    private static readonly string[] QuotaMarkers = ["usage limit", "rate limit", "rate_limit", "limit reached", "hit your limit"];
 
     public static ClaudeOutput Parse(ClaudeCliResult output)
     {
@@ -190,7 +198,7 @@ public sealed record ClaudeOutput(ClaudeOutputKind Kind, string? Summary, IReadO
         catch (JsonException)
         {
             var message = $"Claude Code exited with {output.ExitCode}: {Clip(output.Stderr.Trim().Length > 0 ? output.Stderr : output.Stdout)}";
-            return IsAuth(message) ? Failure(ClaudeOutputKind.AuthFailure, message) : Failure(ClaudeOutputKind.Error, message);
+            return Failure(Classify(output.Stdout + "\n" + output.Stderr, null, null), message);
         }
 
         if (root.ValueKind != JsonValueKind.Object)
@@ -203,9 +211,7 @@ public sealed record ClaudeOutput(ClaudeOutputKind Kind, string? Summary, IReadO
         {
             var status = root.TryGetProperty("api_error_status", out var code) && code.ValueKind == JsonValueKind.Number ? code.GetInt32() : 0;
             var message = Clip(resultText.Length > 0 ? resultText : "Claude Code reported an error.");
-            return status is 401 or 403 || StringValue(root, "api_error_type") == "authentication_error" || IsAuth(resultText)
-                ? Failure(ClaudeOutputKind.AuthFailure, message)
-                : Failure(ClaudeOutputKind.Error, message);
+            return Failure(Classify(resultText + "\n" + output.Stderr, status, StringValue(root, "api_error_type")), message);
         }
 
         if (!root.TryGetProperty("structured_output", out var structured) || structured.ValueKind != JsonValueKind.Object
@@ -225,7 +231,18 @@ public sealed record ClaudeOutput(ClaudeOutputKind Kind, string? Summary, IReadO
 
     private static ClaudeOutput Failure(ClaudeOutputKind kind, string error) => new(kind, null, [], null, error);
 
-    private static bool IsAuth(string text) => AuthMarkers.Any(m => text.Contains(m, StringComparison.OrdinalIgnoreCase));
+    /// <summary>Auth failure, usage limit or other error, from the API status and type and from the message text (stdout and stderr).</summary>
+    private static ClaudeOutputKind Classify(string text, int? status, string? type)
+    {
+        if (status is 401 or 403 || type == "authentication_error" || Contains(text, AuthMarkers))
+        {
+            return ClaudeOutputKind.AuthFailure;
+        }
+
+        return status == 429 || type == "rate_limit_error" || Contains(text, QuotaMarkers) ? ClaudeOutputKind.QuotaLimit : ClaudeOutputKind.Error;
+    }
+
+    private static bool Contains(string text, string[] markers) => markers.Any(m => text.Contains(m, StringComparison.OrdinalIgnoreCase));
 
     private static string? StringValue(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

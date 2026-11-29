@@ -184,6 +184,7 @@ public static class CaptureStatus
     public const string Failed = "failed";
     public const string BlockedAuth = "blocked-auth";
     public const string Processed = "processed";
+    public const string BlockedQuota = "blocked-quota";
 }
 
 /// <summary>The status of one step result (CaptureStep.Status).</summary>
@@ -192,6 +193,7 @@ public static class StepStatus
     public const string Done = "done";
     public const string NeedsExtractor = CaptureStatus.NeedsExtractor;
     public const string BlockedAuth = CaptureStatus.BlockedAuth;
+    public const string BlockedQuota = CaptureStatus.BlockedQuota;
     public const string Failed = CaptureStatus.Failed;
 }
 

@@ -25,6 +25,9 @@ public sealed class WorkerOptions
     /// <summary>An item that stays in captured longer than this after receivedAt is queued again by the sweep.</summary>
     public TimeSpan StuckAfter { get; set; } = TimeSpan.FromMinutes(10);
 
+    /// <summary>After a usage limit (blocked-quota), the job is released for this long; the attempt does not count (BUG-3).</summary>
+    public TimeSpan QuotaDelay { get; set; } = TimeSpan.FromHours(1);
+
     /// <summary>The lanes to claim from, comma-separated, in priority order. "default" is the default lane.</summary>
     public string Lanes { get; set; } = QueueLanes.Default;
 }
@@ -123,6 +126,11 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, Pi
         if (lease.Lost)
         {
             logger.LogWarning("{ItemId}: the lease of job {JobId} was lost during the run; the new claimer has the job.", item.Id, job.Id);
+        }
+        else if (result.Status == CaptureStatus.BlockedQuota)
+        {
+            logger.LogWarning("{ItemId}: Claude Code usage limit; job {JobId} released for {Delay} ({Error})", item.Id, job.Id, options.QuotaDelay, result.Error);
+            await LeaseResultAsync(queue.ReleaseAsync(job, options.QuotaDelay, cancellationToken), job, "release");
         }
         else if (result.Outcome != RunOutcome.Transient)
         {

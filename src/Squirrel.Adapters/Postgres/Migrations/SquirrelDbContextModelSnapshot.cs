@@ -202,6 +202,22 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.ToTable("queue_jobs", (string)null);
                 });
 
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.WorkerHeartbeatRow", b =>
+                {
+                    b.Property<string>("Worker")
+                        .HasColumnType("text")
+                        .HasColumnName("worker");
+
+                    b.Property<DateTimeOffset>("BeatAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("beat_at");
+
+                    b.HasKey("Worker")
+                        .HasName("pk_worker_heartbeats");
+
+                    b.ToTable("worker_heartbeats", (string)null);
+                });
+
             modelBuilder.Entity("Squirrel.Core.CaptureItem", b =>
                 {
                     b.Property<string>("Id")

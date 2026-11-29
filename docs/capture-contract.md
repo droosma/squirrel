@@ -15,7 +15,7 @@ v3 changes only responses (DESIGN.md D51). Request bodies stay `schemaVersion` 2
 - `PATCH /api/captures/{id}` returns the list item shape.
 - Step results get `runId` and `configHash`.
 - `POST /api/captures/{id}/reprocess` takes `fromStep` `extract` too.
-- New status `processed`.
+- New statuses `processed` and `blocked-quota`.
 
 ## What is new in v2
 
@@ -433,7 +433,7 @@ Rename and merge of tags are not in v2.
 | `url` | string | The resolved URL. |
 | `title`, `text`, `note` | string or null | As received. `note` can change by PATCH. |
 | `sourceType` | string | Derived from the URL host: `github`, `arxiv`, `youtube`, `reddit`, `instagram`, `podcast` (pca.st, pocketcasts.com), `web` (everything else). |
-| `status` | string | v1 values: `captured`, `processing`, `summarised`, `needs-extractor`, `failed`, `blocked-auth`; **(v3)** `processed`. The Capture port writes only `captured`. The worker writes the others (see "Item status"). Clients show an unknown value as text. |
+| `status` | string | v1 values: `captured`, `processing`, `summarised`, `needs-extractor`, `failed`, `blocked-auth`; **(v3)** `processed`, `blocked-quota`. The Capture port writes only `captured`. The worker writes the others (see "Item status"). Clients show an unknown value as text. |
 | `capturedAt` | string (ISO 8601) | From the client. |
 | `receivedAt` | string (ISO 8601) | Set by the server. |
 | `client` | string | From the client. |
@@ -457,6 +457,7 @@ For items stored before v2, every response has all v2 fields: the store returns 
 | `blocked-auth` | The worker cannot log in to Claude Code (D20). Reprocess after the token is renewed. |
 | `failed` | A step failed for good, or the worker stopped after its maximum number of attempts (D18). A fetch of a non-public address fails with an error that starts with `blocked-address:` (SEC-1). |
 | `processed` | **(v3)** Done, and the item's plan has no summary step, so there is no summary. No plan does this yet. |
+| `blocked-quota` | **(v3)** The Claude Code usage limit is reached (BUG-3). The worker tries again by itself after a delay; the wait does not count as a failed attempt. No action needed. |
 
 The worker never changes `summary` except when the summary step is done. When the pipeline sets each status: `docs/pipeline-contract.md`.
 
@@ -468,7 +469,7 @@ Each entry in `steps`:
 |---|---|---|
 | `step` | string | `fetch`, `extract`, `summarise`, or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
 | `handler`, `version` | string | The handler name and version, for example `GenericHttpFetch` and `1`. |
-| `status` | string | `done`, `needs-extractor`, `blocked-auth` or `failed`. |
+| `status` | string | `done`, `needs-extractor`, `blocked-auth`, **(v3)** `blocked-quota`, or `failed`. |
 | `startedAt`, `finishedAt` | string | Fixed-width UTC, like `capturedAt`. |
 | `result` | object or null | Handler output. The fields per handler are in `docs/pipeline-contract.md`; clients must not depend on them. Untrusted text from the web: render it as text, never as HTML. |
 | `error` | string or null | Why the step did not finish with `done`. |

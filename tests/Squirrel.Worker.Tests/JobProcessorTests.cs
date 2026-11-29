@@ -264,6 +264,25 @@ public class JobProcessorTests
         Assert.Single(queue.Messages); // the complete found the lease lost: the job stays for the lease holder
     }
 
+    [Fact]
+    public async Task A_usage_limit_releases_the_job_for_the_quota_delay_without_counting_the_attempt()
+    {
+        var quota = new FakeHandler(PipelineSteps.Summarise, "Summarise", _ => StepOutcome.Stop(StepStatus.BlockedQuota, "usage limit reached"));
+        var quotaRunner = new PipelineRunner(
+            new HandlerRegistry([fetchHandler, quota], [PipelineSteps.Fetch, PipelineSteps.Summarise]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
+        var quotaProcessor = new JobProcessor(queue, store, quotaRunner, new WorkerOptions { MaxAttempts = 2, Lease = TimeSpan.FromMinutes(10), QuotaDelay = TimeSpan.FromHours(1) }, time, NullLogger<JobProcessor>.Instance);
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await Enqueue("a");
+
+        Assert.True(await quotaProcessor.ProcessNextAsync(CancellationToken.None));
+
+        Assert.Equal("blocked-quota", (await Stored("a")).Status);
+        time.Now += TimeSpan.FromMinutes(59);
+        Assert.Null(await queue.ClaimAsync(TimeSpan.FromMinutes(1), null, CancellationToken.None));
+        time.Now += TimeSpan.FromMinutes(2);
+        Assert.Equal(1, (await queue.ClaimAsync(TimeSpan.FromMinutes(1), null, CancellationToken.None))?.Attempts);
+    }
+
     [Theory]
     [InlineData(1, 30)]
     [InlineData(2, 60)]

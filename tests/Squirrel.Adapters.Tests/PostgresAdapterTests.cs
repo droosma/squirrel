@@ -22,7 +22,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await Contexts.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -56,6 +56,16 @@ public class PostgresStepStoreTests(PostgresDatabase database) : StepStoreContra
     {
         await database.TruncateAsync();
         return (new PostgresCaptureStore(database.Contexts), new PostgresStepStore(database.Contexts));
+    }
+}
+
+[Trait("Backend", "Postgres")]
+public class PostgresHeartbeatStoreTests(PostgresDatabase database) : HeartbeatStoreContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<IHeartbeatStore> EmptyStoreAsync()
+    {
+        await database.TruncateAsync();
+        return new PostgresHeartbeatStore(database.Contexts);
     }
 }
 

@@ -77,6 +77,7 @@ The lease is lost when a later claim or an abandon, release or poison has the jo
 - One worker loop. It claims from the lanes in `Worker:Lanes` (comma-separated, priority order, `default` is the default lane; default `default`): the first lane with a visible job wins. No parallel jobs.
 - While a job runs, the worker renews its lease every third of `Worker:Lease`. When a renewal finds the lease lost, the worker stops the run and leaves the job and the item to the new claimer.
 - Shutdown during a run: the worker stops the run, sets the item status back to the status it had before the run (when it is still `processing`), and releases the job (the attempt does not count).
+- A run that ends `blocked-quota` releases the job with `Worker:QuotaDelay`; any other finished run completes it.
 - Complete, abandon, release and poison respect a lost lease: when one returns false, the worker logs it and changes nothing else. A lost lease on poison does not set the item to `failed`.
 - The sweep (D19) runs only when the queue is empty (`IsEmpty`). Then it queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`. So it never queues a second job for an item that has one. Items stuck during a backlog wait until the backlog is done.
 
@@ -108,6 +109,7 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `processed` | Every step of the plan is done and the plan has no `summarise` step. No plan does this yet. |
 | `needs-extractor` | A step has no handler, the fetch is blocked (401, 403, 429 after one retry, a login page), the content type is not HTML, the page is too large, or the extracted text is shorter than the minimum length (D22). No summary. |
 | `blocked-auth` | The summary step cannot log in to Claude Code (D20). Reprocess after the token is renewed. |
+| `blocked-quota` | The summary step hit the Claude Code usage or rate limit (BUG-3). The worker releases the job (the attempt does not count) with the delay `Worker:QuotaDelay` (default 1 hour). The next run starts at the first step, or at `fromStep`. |
 | `failed` | A step failed for good (for example 404), the plan has a `summarise` step that gave no summary, or the worker stopped after its maximum number of attempts (D18). Also when the URL, or a redirect target, is not a public address: the fetch step error starts with `blocked-address:` (SEC-1). |
 
 The worker never changes `summary` except when the summary step is done.
@@ -157,3 +159,20 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 | `GenericHttpFetch` | `statusCode`, `finalUrl`, `contentType`, `length` (bytes) |
 | `Readability` | `title`, `description`, `image`, `canonicalUrl`, `siteName`, `textLength`, and when text is stored: `contentRef` (the artifact name `text`) and `contentLength` |
 | `ClaudeCodeHeadless` | `summary`, `suggestedTags` (at most 5, only tags that exist, D39; the worker does not apply them), `model` |
+
+## Claude Code call (ClaudeCodeHeadless)
+
+- One timeout (`Claude:Timeout`) covers the whole process: start, writing the page to standard input, and the wait for the exit. At the timeout the worker kills the process tree.
+- When the CLI exits before it read all input (broken pipe), the worker still reads its output.
+- The worker reads standard output and standard error of every failed call for these messages:
+
+| Outcome | When | Step status |
+|---|---|---|
+| auth failure | `api_error_status` 401 or 403, `api_error_type` `authentication_error`, or a text such as "Not logged in", "/login", "Failed to authenticate", "OAuth", "Invalid API key" | `blocked-auth` |
+| usage limit | `api_error_status` 429, `api_error_type` `rate_limit_error`, or a text such as "usage limit", "rate limit", "limit reached", "hit your limit" | `blocked-quota` |
+| other error | anything else (for example `overloaded`) | the handler throws: a transient failure with back-off |
+
+## Worker heartbeat (D37, BUG-8)
+
+The worker writes a heartbeat every 30 seconds: PostgreSQL table `worker_heartbeats` (`worker` = `pipeline`, `beat_at`).
+The web host's `/health` (on PostgreSQL) has a check `worker`: `Healthy` when the latest beat is at most 2 minutes old, else `Degraded` (the HTTP status stays 200). The detailed answer adds `worker` = `{ "lastBeatAt": "...", "ageSeconds": n }`, or null when no worker ever wrote one.
