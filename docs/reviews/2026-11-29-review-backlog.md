@@ -60,4 +60,5 @@ Each item has an id, a batch and a status. Agents update the status when they fi
 
 | Id | Item | Status |
 |---|---|---|
+| FLAKY-1 | `update.host.mjs` path A failed on CI runners: the new worker's install ran during the page load and could take longer than the 2 s startup window, so the page correctly chose "on hide" and the test timed out. | fixed: the test installs the new version first (on `/version.json`, no update logic), waits until it is waiting, then loads the page; 10/10 local runs |
 | AZ-LOGOUT | On the parked Azure (SWA) host, `/.auth/logout` is owned by SWA and logs out on GET; the PWA's POST logout form may not work there. Revisit when the Azure capture target is resumed (D47). | accepted (Azure parked) |

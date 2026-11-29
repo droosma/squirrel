@@ -46,9 +46,21 @@ async function deploy(build) {
   const html = (await readFile(index, 'utf8')).replace(/\s*<meta name="build"[^>]*>/, '');
   await writeFile(index, html.replace('</head>', `  <meta name="build" content="${build}">\n</head>`));
   await start();
-  // Warm up the static files of the fresh host. A cold host on a CI runner can make the new worker's install slower
-  // than the startup window (lib/update.js), and path A then waits for "hidden" instead.
-  await Promise.all(['/index.html', '/list.js', '/sw.js'].map(async (path) => (await fetch(`${base}${path}`)).arrayBuffer()));
+}
+
+/**
+ * Installs the new version and waits until it is waiting, on a page that does not run lib/update.js (/version.json).
+ * The next page load then starts with a new version ready (the path A condition), whatever the install time.
+ * An install during the page load can take longer than STARTUP_WINDOW_MS on a cold CI runner; path A then
+ * correctly waits for "hidden", and the test timed out (flaky). The decision itself has unit tests (tests/update.test.js).
+ */
+async function installNewVersion(v) {
+  await navigate(`${base}/version.json`);
+  await p.waitFor(`location.pathname === '/version.json' && document.readyState === 'complete'`, { what: 'version page' });
+  await p.waitFor(`navigator.serviceWorker.getRegistration().then(async (r) => {
+    if (!r.waiting && !r.installing) await r.update().catch(() => {});
+    return r.waiting !== null && (await caches.keys()).includes(${js(`squirrel-${v}`)});
+  })`, { timeout: 30000, what: 'new version installed and waiting' });
 }
 
 const build = () => p.evaluate(`document.documentElement.dataset.build ?? null`);
@@ -146,6 +158,7 @@ test('path A: after a deploy, the new version activates at startup without user 
   await deploy('v2');
   const v2 = await version();
   assert.notEqual(`squirrel-${v2}`, before);
+  await installNewVersion(v2);
 
   await navigate(`${base}/index.html`);
   // list.js with data-build comes only from the new version's cache, so this proves the new worker controls the page.
