@@ -219,3 +219,7 @@ Infrastructure is in `infra/main.bicep` (resource group `rg-squirrel-prod`). The
 1. One time: `./infra/bootstrap.ps1 -Subscription <subscription id> -AllowedUsers 'aad:<your SWA userId>'` creates the resource group, the GitHub OIDC identity and the `production` environment variables.
    `SQUIRREL_ALLOWED_USERS` becomes the app setting `Auth__AllowedUsers` (comma-separated `provider:userId`, see the contract). An empty list denies everyone.
 2. After a deploy: log in once at `/.auth/login/aad`, read your `userId` at `/.auth/me`, and put it in the allow-list.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
