@@ -22,8 +22,8 @@ jobs:
     name: build & test (.NET)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
       - name: Build
@@ -31,6 +31,12 @@ jobs:
       # Includes the shared adapter suite for InMemory and Postgres. Testcontainers starts Postgres in Docker.
       - name: Test
         run: dotnet test Squirrel.slnx -c Release --no-build --filter "Backend!=AzureEmulators" --logger "console;verbosity=normal"
+      # SEC-7: a publish must not ship the Development settings (fake login, in-memory store).
+      - name: Publish has no Development settings
+        run: |
+          dotnet publish src/Squirrel.Api.Web -c Release --no-build -o publish
+          test -f publish/appsettings.json
+          test ! -e publish/appsettings.Development.json
 
   azure-emulators:
     # The shared adapter suite against the Cosmos DB vNext emulator and Azurite (Testcontainers).
@@ -38,8 +44,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
       - name: Test
@@ -59,8 +65,8 @@ jobs:
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U squirrel" --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
       - name: Restore
@@ -77,7 +83,7 @@ jobs:
             /bundle/efbundle --connection "$cs" | tee /tmp/second.log
             grep -q "No migrations were applied" /tmp/second.log'
       - name: Upload the bundle
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: efbundle-linux-musl-x64
           path: bundle/efbundle
@@ -89,11 +95,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
       - name: Build the web host
@@ -108,8 +114,8 @@ jobs:
     name: test (web + extension)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
       - name: Test

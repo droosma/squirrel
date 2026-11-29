@@ -132,6 +132,10 @@ Needs Docker, the .NET SDK, Node.js, Azure Functions Core Tools and the Azure CL
 ./scripts/stop-local.ps1    # stop all of it; add -Remove to also delete the containers and their data
 ```
 
+`scripts/package.json` pins `@azure/static-web-apps-cli` 2.1.0, the newest version (2026-11-29). `npm audit` reports advisories in its dependencies
+(`adm-zip`, `tmp`, `glob`, `minimatch`), and the only "fix" is a downgrade to 1.1.3. This is accepted (SEC-10): the CLI is local development tooling
+for the parked Azure flow (D47): it runs only on the developer PC and does not ship.
+
 Open http://localhost:4280. The API allows only the users in `Auth__AllowedUsers` (local: `aad:dev-user`): open `/.auth/login/aad` and enter the user ID `dev-user` in the SWA CLI login form. No role is needed.
 Logs are in `scripts/logs/`. Cosmos Data Explorer: http://localhost:1234.
 
