@@ -120,6 +120,13 @@ Based on `docs/research/capture-ux.md`. The user: "go with the research … we c
 | D43 | Contract v2 (`schemaVersion` 2): `tags[]`, `archivedAt`, update and delete endpoints, `GET /api/tags`, search parameters. The server still accepts v1 bodies, because shares queued offline on the phone are v1 | No capture may be lost during an upgrade (D11). |
 | D44 | PWA updates: the web host embeds a content hash of the served PWA files in `/sw.js` (`Cache-Control: no-cache`, also `/version.json`), one cache per version. Navigations go to the network first (cached page offline), static files come from the versioned cache. The page checks for updates on open, on return and hourly. A new version activates at startup before the first interaction, else when the page is hidden; no prompt. The note page and the edit form autosave a draft to IndexedDB | No manual reloads after a deploy, and no lost input. Sources: web.dev "The service worker lifecycle" (no blind `skipWaiting`/`clients.claim`), Workbox "Handling service worker updates" (page sends `SKIP_WAITING`, reload on `controllerchange`). |
 
+## Content collection (built 2026-11-29)
+
+| # | Decision | Why |
+|---|---|---|
+| D45 | Pipeline v1 = worker host `Squirrel.Worker` with handlers `GenericHttpFetch` v1 (one GET, honest user agent `Squirrel/<version> (+personal archiver)`, no cookies, at most 5 redirects, 20 s, 5 MB, HTML only, at least 2 s between requests, one retry on 429), `Readability` v1 (SmartReader + OpenGraph metadata, thin content below 500 characters = `needs-extractor`) and `ClaudeCodeHeadless` v1. Extracted text goes to a separate content store (Postgres table `capture_contents`, deleted with the item); the step result keeps `contentRef` + length. Cosmos has no content store yet (Blob later, D9), so the worker refuses `Store:Provider` Cosmos | D41 asks for an honest fetch. Keeping page text out of the item keeps list reads small. One process, one lease queue (D29). |
+| D46 | Claude Code call: `claude -p` with the page on stdin, `--output-format json --json-schema` (summary + up to 5 tags), a fixed `--system-prompt`, `--tools ""`, `--permission-mode dontAsk`, `--permission-prompts none`, `--setting-sources ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--no-session-persistence`, in a new empty temp folder; no `--bare`. Model `sonnet` by default (`Claude:Model`). Tag suggestions are only existing tags, stored in the step result, never applied | D21 without `--bare` (D12): no tools, no settings files (user hooks), no MCP servers. Verified on CLI 2.1.332: an invalid token gives `is_error` + `api_error_status` 401, no login gives "Not logged in"; both map to `blocked-auth` (D20). |
+
 Self-hosted phase plan:
 
 | Phase | Content |

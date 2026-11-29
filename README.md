@@ -11,7 +11,7 @@ Two hosts serve the same API and PWA (DESIGN.md D24, D25):
 - `src/Squirrel.Api`: Azure Functions behind the SWA CLI, for the Azure target (parked).
 
 Tests: `dotnet test Squirrel.slnx` and `cd web && npm test`. The adapter tests need Docker: Testcontainers starts Postgres, the Cosmos DB emulator and Azurite.
-Every store and queue adapter runs the shared suite (`CaptureStoreContract`, `ProcessingQueueContract` in `tests/Squirrel.Adapters.Tests`).
+Every store and queue adapter runs the shared suite (`CaptureStoreContract`, `ContentStoreContract`, `ProcessingQueueContract` in `tests/Squirrel.Adapters.Tests`).
 Without the Azure emulators: `dotnet test Squirrel.slnx --filter "Backend!=AzureEmulators"`.
 
 PWA install check: run it after every change to the web host or to `web/`.
@@ -96,6 +96,28 @@ The bundle is framework-dependent: it needs the .NET 10 runtime (Alpine: `apk ad
 To add a migration: `dotnet ef migrations add <Name> --project src/Squirrel.Adapters --output-dir Postgres/Migrations`. Follow the expand/contract rule in `CLAUDE.md`.
 
 To use the Azure emulators instead of memory, set `Store:Provider` = `Cosmos` and `Queue:Provider` = `StorageQueue`, plus the `Cosmos:*` and `Storage:*` keys below.
+
+### Pipeline worker
+
+The worker (`src/Squirrel.Worker`, DESIGN.md D5, D45, D46) takes jobs from the queue, fetches the page, extracts the text and writes a summary with the Claude Code CLI.
+It uses the same `Store`, `Queue` and `Postgres` keys as the web host. Start it next to the web host:
+
+```powershell
+dotnet run --project src/Squirrel.Worker --launch-profile postgres   # needs the migrations of the same release (capture_contents table)
+```
+
+On this PC the worker runs the logged-in `claude` CLI of the user (check with `claude -p "hi"`). On the LXC it uses `CLAUDE_CODE_OAUTH_TOKEN` (D12).
+Each step writes `{ step, handler, version, status, ... }` into the item (contract, "Pipeline steps"). Queue a run again with `POST /api/captures/{id}/reprocess`
+(body `{"fromStep":"summarise"}` keeps the stored text). On Windows a running worker locks `bin/Debug`: build with `-c Release` while it runs.
+
+| Key | Meaning |
+|---|---|
+| `Worker:Lease`, `Worker:MaxAttempts` | Job lease (default 10 min) and runs per job (default 5). Then the job is poisoned and the item is `failed`. |
+| `Worker:RetryBaseDelay`, `Worker:RetryMaxDelay` | Back-off after a transient error: 30 s, doubled per attempt, at most 30 min. |
+| `Worker:PollInterval`, `Worker:SweepInterval`, `Worker:StuckAfter` | Empty-queue wait (5 s); the sweep (every 10 min) queues items that stay in `captured` longer than 10 min. |
+| `Fetch:Timeout`, `Fetch:MaxBytes`, `Fetch:MaxRedirects`, `Fetch:MinInterval` | 20 s, 5 MB, 5 redirects, 2 s between requests. |
+| `Extract:MinTextLength` | Thin content limit (500 characters): less text gives `needs-extractor`. |
+| `Claude:Path`, `Claude:Model`, `Claude:Timeout`, `Claude:MaxInputChars` | CLI command (`claude`), model (`sonnet`; empty = CLI default), 3 min, 60000 characters of page text. |
 
 ### Functions host + SWA CLI (Azure target)
 
