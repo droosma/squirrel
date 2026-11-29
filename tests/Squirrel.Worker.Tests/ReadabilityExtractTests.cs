@@ -37,9 +37,8 @@ public class ReadabilityExtractTests
         var outcome = await new ReadabilityExtract(new ExtractOptions()).RunAsync(context, CancellationToken.None);
 
         Assert.Equal(StepStatus.Done, outcome.Status);
-        Assert.Contains("memory safety without a garbage collector", outcome.Content);
-        Assert.DoesNotContain("Copyright", outcome.Content);
-        Assert.Equal(outcome.Content, context.Text);
+        Assert.Contains("memory safety without a garbage collector", context.Text);
+        Assert.DoesNotContain("Copyright", context.Text);
         Assert.Equal("Rust ownership explained", context.Title);
         var result = Result(outcome);
         Assert.Equal("Rust ownership explained", result.GetProperty("title").GetString());
@@ -47,7 +46,8 @@ public class ReadabilityExtractTests
         Assert.Equal("https://example.com/img/cover.png", result.GetProperty("image").GetString());
         Assert.Equal("https://example.com/rust-ownership", result.GetProperty("canonicalUrl").GetString());
         Assert.Equal("Example Blog", result.GetProperty("siteName").GetString());
-        Assert.Equal(outcome.Content!.Length, result.GetProperty("textLength").GetInt32());
+        Assert.Equal(context.Text!.Length, result.GetProperty("textLength").GetInt32());
+        Assert.Equal(("text", context.Text.Length), (result.GetProperty("contentRef").GetString(), result.GetProperty("contentLength").GetInt32()));
     }
 
     [Fact]
@@ -66,7 +66,6 @@ public class ReadabilityExtractTests
 
         Assert.Equal(StepStatus.NeedsExtractor, outcome.Status);
         Assert.StartsWith("Thin content:", outcome.Error);
-        Assert.Null(outcome.Content);
         Assert.Null(context.Text);
         Assert.Equal("1,234 likes - a reel caption", Result(outcome).GetProperty("description").GetString());
         Assert.True(Result(outcome).GetProperty("textLength").GetInt32() < 500);

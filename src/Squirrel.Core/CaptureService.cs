@@ -12,8 +12,11 @@ public enum CaptureOutcome
 /// <summary>Result of a capture. Error is set only when Outcome is Invalid. Response is set otherwise.</summary>
 public sealed record CaptureResult(CaptureOutcome Outcome, CaptureResponse? Response, ErrorResponse? Error);
 
-/// <summary>The Capture port. Implements the "Order of writes" of the capture contract.</summary>
-public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, TimeProvider time, ILogger<CaptureService> logger)
+/// <summary>
+/// The Capture port. Implements the "Order of writes" of the pipeline contract.
+/// <paramref name="steps"/> is the step history; the Azure host has none (D47), and then an item shows its stored steps.
+/// </summary>
+public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, TimeProvider time, ILogger<CaptureService> logger, IStepStore? steps = null)
 {
     public async Task<CaptureResult> CaptureAsync(CaptureRequest? request, CancellationToken cancellationToken)
     {
@@ -48,8 +51,20 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
     }
 
     /// <summary>Applies the patch. Does not enqueue and does not change the pipeline fields. Null when no item has this id.</summary>
-    public Task<CaptureItem?> UpdateAsync(string id, CapturePatch patch, CancellationToken cancellationToken) =>
-        store.UpdateAsync(id, item => patch.Apply(item, time.GetUtcNow()), cancellationToken);
+    public async Task<CaptureListItem?> UpdateAsync(string id, CapturePatch patch, CancellationToken cancellationToken) =>
+        await store.UpdateAsync(id, item => patch.Apply(item, time.GetUtcNow()), cancellationToken) is { } item ? CaptureListItem.From(item) : null;
+
+    /// <summary>The full item with the latest step result per step name (contract v3). Null when no item has this id.</summary>
+    public async Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken)
+    {
+        if (await store.GetAsync(id, cancellationToken) is not { } item)
+        {
+            return null;
+        }
+
+        var history = steps is null ? item.Steps : await steps.ListAsync(id, cancellationToken);
+        return item with { Steps = CaptureStep.LatestPerStep(history) };
+    }
 
     /// <summary>Hard delete. Queued jobs stay: the worker completes a job whose item does not exist.</summary>
     public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken) => store.DeleteAsync(id, cancellationToken);

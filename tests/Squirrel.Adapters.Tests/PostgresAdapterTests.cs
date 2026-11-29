@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Squirrel.Adapters.Postgres;
 using Squirrel.Core;
@@ -21,7 +22,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await Contexts.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -45,6 +46,16 @@ public class PostgresCaptureStoreTests(PostgresDatabase database) : CaptureStore
             VALUES ({id}, 1, {"https://example.com/" + id}, NULL, NULL, NULL, 'web', 'captured',
                     {DateTimeOffset.Parse(capturedAt).ToUniversalTime()}, {new DateTimeOffset(2026, 11, 28, 0, 0, 0, TimeSpan.Zero)}, 'pwa/1', NULL, '[]'::jsonb)
             """);
+    }
+}
+
+[Trait("Backend", "Postgres")]
+public class PostgresStepStoreTests(PostgresDatabase database) : StepStoreContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<(ICaptureStore Items, IStepStore Steps)> EmptyStoresAsync()
+    {
+        await database.TruncateAsync();
+        return (new PostgresCaptureStore(database.Contexts), new PostgresStepStore(database.Contexts));
     }
 }
 
@@ -86,6 +97,33 @@ public class PostgresSchemaTests
 
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
         Assert.False(db.Database.HasPendingModelChanges(), "The model has changes without a migration. Run: dotnet ef migrations add <Name> --project src/Squirrel.Adapters");
+    }
+
+    /// <summary>The expand release of D51 copies the jsonb step results into the history, in their stored order (CLAUDE.md: copy data in the expand release).</summary>
+    [Fact]
+    public async Task The_step_history_migration_copies_the_stored_step_results()
+    {
+        await using var db = await TestServers.Contexts(await TestServers.NewPostgresDatabaseAsync()).CreateDbContextAsync();
+        var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261129144543_QueueLanes");
+        var steps = """
+            [{"step":"fetch","handler":"GenericHttpFetch","version":"1","status":"done","startedAt":"2026-11-29T10:00:00.000Z","finishedAt":"2026-11-29T10:00:01.000Z","result":{"statusCode":200},"error":null},
+             {"step":"extract","handler":"Readability","version":"1","status":"failed","startedAt":null,"finishedAt":null,"result":null,"error":"boom"}]
+            """;
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, steps)
+            VALUES ('a', 2, 'https://example.com/a', 'web', 'summarised', now(), now(), 'pwa/1', {steps}::jsonb),
+                   ('b', 2, 'https://example.com/b', 'web', 'captured', now(), now(), 'pwa/1', '[]')
+            """);
+
+        await db.Database.MigrateAsync();
+
+        var history = await new PostgresStepStore(TestServers.Contexts(db.Database.GetConnectionString()!)).ListAsync("a", CancellationToken.None);
+        Assert.Equal(
+            [("fetch", "GenericHttpFetch", "done", "2026-11-29T10:00:00.000Z", "{\"statusCode\":200}", (string?)null), ("extract", "Readability", "failed", null, null, "boom")],
+            history.Select(s => (s.Step, s.Handler, s.Status, s.StartedAt, s.Result is { } r ? System.Text.Json.JsonSerializer.Serialize(r) : null, s.Error)));
+        Assert.All(history, s => Assert.Equal((null, null), (s.RunId, s.ConfigHash)));
+        Assert.Empty(await db.CaptureSteps.Where(s => s.ItemId == "b").ToListAsync());
     }
 
     [Fact]

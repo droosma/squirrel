@@ -19,7 +19,7 @@ public class CaptureEndpointsTests
 
     public CaptureEndpointsTests()
     {
-        service = new CaptureService(store, queue, new FixedTimeProvider(new DateTimeOffset(2026, 11, 27, 21, 0, 0, TimeSpan.Zero)), new ListLogger<CaptureService>());
+        service = new CaptureService(store, queue, new FixedTimeProvider(new DateTimeOffset(2026, 11, 27, 21, 0, 0, TimeSpan.Zero)), new ListLogger<CaptureService>(), store);
         endpoints = new CaptureEndpoints(service, AllowList.Parse("github:12345678"), logger);
     }
 
@@ -163,7 +163,8 @@ public class CaptureEndpointsTests
         Assert.Equal("pwa/1", first.GetProperty("client").GetString());
         Assert.Equal(JsonValueKind.Null, first.GetProperty("note").ValueKind);
         Assert.Equal(JsonValueKind.Null, first.GetProperty("summary").ValueKind);
-        Assert.Equal(0, first.GetProperty("steps").GetArrayLength());
+        Assert.False(first.TryGetProperty("steps", out _), "list items have no steps (contract v3)");
+        Assert.False(first.TryGetProperty("text", out _), "list items have no text (contract v3)");
     }
 
     [Fact]
@@ -296,7 +297,7 @@ public class CaptureEndpointsTests
     }
 
     [Fact]
-    public async Task Patch_is_200_with_the_full_item_and_does_not_enqueue()
+    public async Task Patch_is_200_with_the_list_item_and_does_not_enqueue()
     {
         await Post(V2Body(tags: """["a"]"""));
 
@@ -310,7 +311,59 @@ public class CaptureEndpointsTests
         Assert.Equal("2026-11-27T21:00:00.000Z", item.GetProperty("archivedAt").GetString());
         Assert.Equal("2026-11-27T21:00:00.000Z", item.GetProperty("updatedAt").GetString());
         Assert.Equal("captured", item.GetProperty("status").GetString());
+        Assert.False(item.TryGetProperty("text", out _));
+        Assert.False(item.TryGetProperty("steps", out _));
         Assert.Single(queue.Messages);
+    }
+
+    [Fact]
+    public async Task Get_one_is_200_with_the_full_item_and_the_latest_result_per_step()
+    {
+        await Post(V2Body(tags: """["a"]"""));
+        store.Items[Id] = store.Items[Id] with { Text = "shared text", Steps = [new CaptureStep("legacy", "H", "1", "done", null, null, null, null)] };
+        CaptureStep Step(string step, string status, string run) => new(step, "H", "1", status, null, null, null, null, run, "hash");
+        store.History.AddRange([(Id, Step("fetch", "failed", "r1")), (Id, Step("fetch", "done", "r2")), (Id, Step("extract", "done", "r2")), ("other", Step("x", "done", "r3"))]);
+
+        var result = await endpoints.GetAsync(Allowed, Id, CancellationToken.None);
+
+        Assert.Equal(200, result.StatusCode);
+        var item = Json(result);
+        Assert.Equal("shared text", item.GetProperty("text").GetString());
+        Assert.Equal(["fetch/done/r2/hash", "extract/done/r2/hash"],
+            item.GetProperty("steps").EnumerateArray().Select(s => $"{s.GetProperty("step")}/{s.GetProperty("status")}/{s.GetProperty("runId")}/{s.GetProperty("configHash")}"));
+    }
+
+    [Fact]
+    public async Task Get_one_without_a_step_store_shows_the_stored_steps_like_the_azure_host()
+    {
+        var withoutSteps = new CaptureEndpoints(
+            new CaptureService(store, queue, new FixedTimeProvider(DateTimeOffset.UnixEpoch), new ListLogger<CaptureService>()), AllowList.Parse("github:12345678"),
+            new ListLogger<CaptureEndpoints>());
+        await Post(V2Body());
+        store.Items[Id] = store.Items[Id] with { Steps = [new CaptureStep("fetch", "H", "1", "done", null, null, null, null)] };
+
+        var result = await withoutSteps.GetAsync(Allowed, Id, CancellationToken.None);
+
+        Assert.Equal("fetch", Assert.Single(Json(result).GetProperty("steps").EnumerateArray()).GetProperty("step").GetString());
+    }
+
+    [Theory]
+    [InlineData(false, 401)]
+    [InlineData(true, 403)]
+    public async Task Get_one_checks_access_before_the_lookup(bool loggedIn, int status)
+    {
+        var caller = loggedIn ? new CallerIdentity("aad", "other", null) : null;
+
+        Assert.Equal(new EndpointResult(status, null), await endpoints.GetAsync(caller, "unknown", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Get_one_of_an_unknown_id_is_404_not_found()
+    {
+        var result = await endpoints.GetAsync(Allowed, "unknown", CancellationToken.None);
+
+        Assert.Equal(404, result.StatusCode);
+        Assert.Equal("not-found", Json(result).GetProperty("error").GetString());
     }
 
     [Fact]
@@ -383,7 +436,7 @@ public class CaptureEndpointsTests
     [InlineData("[]", "invalid-body")]
     [InlineData("""{"fromStep":1}""", "invalid-body")]
     [InlineData("""{"fromStep":null}""", "invalid-body")]
-    [InlineData("""{"fromStep":"extract"}""", "invalid-from-step")]
+    [InlineData("""{"fromStep":"pipeline"}""", "invalid-from-step")]
     [InlineData("""{"fromStep":"Summarise"}""", "invalid-from-step")]
     public async Task Reprocess_with_an_invalid_body_is_400_before_the_lookup(string body, string error)
     {

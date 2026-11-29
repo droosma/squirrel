@@ -78,9 +78,20 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
             _ => captures,
         };
 
-        var matches = await captures.OrderByDescending(c => c.CapturedAt).ThenByDescending(c => c.Id).Take(query.PageSize + 1).ToListAsync(cancellationToken);
-        var page = matches.Take(query.PageSize).Select(c => c.WithV2Defaults()).ToList();
-        return new CapturePage(page, matches.Count > query.PageSize ? KeysetToken.Encode(page[^1]) : null);
+        // The list projection (contract v3, BUG-9): text and steps are not read.
+        var matches = await captures.OrderByDescending(c => c.CapturedAt).ThenByDescending(c => c.Id).Take(query.PageSize + 1)
+            .Select(c => new
+            {
+                c.Id, c.SchemaVersion, c.Url, c.Title, c.Note, c.SourceType, c.Status, c.CapturedAt, c.ReceivedAt, c.Client, c.Summary, c.Tags, c.ArchivedAt,
+                c.UpdatedAt,
+            })
+            .ToListAsync(cancellationToken);
+        var page = matches.Take(query.PageSize)
+            .Select(c => new CaptureListItem(
+                c.Id, c.SchemaVersion, c.Url, c.Title, c.Note, c.SourceType, c.Status, c.CapturedAt, c.ReceivedAt, c.Client, c.Summary, c.Tags, c.ArchivedAt,
+                c.UpdatedAt ?? c.ReceivedAt))
+            .ToList();
+        return new CapturePage(page, matches.Count > query.PageSize ? KeysetToken.Encode(page[^1].CapturedAt, page[^1].Id) : null);
     }
 
     public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>

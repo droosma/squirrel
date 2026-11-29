@@ -14,6 +14,7 @@ The pipeline worker, the content store and later graph or vector stores run only
 | Capture store | `captures` table | Cosmos container `items` |
 | Processing queue | `queue_jobs` table | Storage Queue `captures` |
 | Content store (artifacts) | `capture_contents` table | none. The worker refuses `Store:Provider` Cosmos |
+| Step store (step history) | `capture_steps` table | none. `GET /api/captures/{id}` returns `steps` `[]` |
 | Pipeline worker | yes | no |
 
 ## Capture path: order of writes
@@ -34,7 +35,7 @@ Plain JSON, UTF-8, no base64 wrapping. Message TTL is `-1` (never expires).
 |---|---|---|
 | `itemId` | string | The item id. |
 | `reason` | string | `captured`, `reprocess` or `sweep`. |
-| `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch` or `summarise`. Absent means `fetch`. |
+| `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract` or `summarise`. Absent means `fetch`. See "Runs and resume". |
 | `kind` | string, optional | What the job does. Absent (null) means `pipeline`: run the item's plan. No other kind exists yet. A worker that does not know the kind poisons the job. |
 | `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. |
 
@@ -70,7 +71,7 @@ The lease is lost when a later claim or an abandon, release or poison has the jo
 ## Worker rules
 
 - A message can point to a deleted item. The worker then completes the job and does no work. Later writes to a deleted item do nothing; the worker never creates an item again.
-- The worker skips a `captured` or `sweep` job when the item already has a final status (`summarised`, `needs-extractor`, `failed`, `blocked-auth`). It always runs a `reprocess` job.
+- The worker skips a `captured` or `sweep` job when the item already has a final status (`summarised`, `processed`, `needs-extractor`, `failed`, `blocked-auth`). It always runs a `reprocess` job.
 - A claim with more attempts than `Worker:MaxAttempts` poisons the job and sets the item to `failed` with a `pipeline` step that says why (D18). So does a transient failure on the last allowed attempt.
 - A transient failure (a handler throws) abandons the job with back-off: `RetryBaseDelay * 2^(attempt - 1)`, at most `RetryMaxDelay`.
 - One worker loop. It claims from the lanes in `Worker:Lanes` (comma-separated, priority order, `default` is the default lane; default `default`): the first lane with a visible job wins. No parallel jobs.
@@ -79,35 +80,80 @@ The lease is lost when a later claim or an abandon, release or poison has the jo
 - Complete, abandon, release and poison respect a lost lease: when one returns false, the worker logs it and changes nothing else. A lost lease on poison does not set the item to `failed`.
 - The sweep (D19) runs only when the queue is empty (`IsEmpty`). Then it queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`. So it never queues a second job for an item that has one. Items stuck during a backlog wait until the backlog is done.
 
-## Pipeline steps
+## Plan (D51)
 
-The worker (DESIGN.md D5, D6, D45) runs the steps `fetch`, `extract` and `summarise` in this order. For each step it picks one handler by `sourceType` and URL: the first registered handler that can handle the item.
-A step with no handler ends the run with `needs-extractor`.
+The handler registry gives each item an ordered **plan**: for each step in the step order (`fetch`, `extract`, `summarise`), the first registered handler that can handle the item (by `sourceType` and URL).
+A step with no handler is still in the plan, without a handler: the run stops there with `needs-extractor`. There is no DAG engine: the plan is a list, and the runner runs it in order.
 
-Item `status` (the client contract lists the values):
+Each handler declares the artifacts it reads (inputs) and writes (outputs):
+
+| Step | Handler | Inputs | Outputs |
+|---|---|---|---|
+| `fetch` | `GenericHttpFetch` | none | `page.html`, `page.json` |
+| `extract` | `Readability` | `page.html`, `page.json` | `text`, `title` |
+| `summarise` | `ClaudeCodeHeadless` | `text`, `title` | none (the summary goes into the item) |
+
+### Runs and resume
+
+- A run gets a new run id (UUID). Every step result of the run carries it.
+- `fromStep` (reprocess) names the first step to run. The runner starts there only when the content store holds every input that the steps from there on need and do not write themselves. Else it runs the whole plan. `fetch`, or no `fromStep`, runs the whole plan.
+- After a step finishes with `done`, the runner stores the step's outputs in the content store (replacing older values). A step that does not finish with `done` stores nothing.
+
+### Item status
 
 | Status | Set when |
 |---|---|
 | `processing` | The worker starts a run. |
-| `summarised` | The summary step is done. `summary` holds the text. |
-| `needs-extractor` | The fetch is blocked (401, 403, 429 after one retry, a login page), the content type is not HTML, the page is too large, or the extracted text is shorter than the minimum length (D22). No summary. |
+| `summarised` | Every step of the plan is done, the plan has a `summarise` step, and it gave a summary. `summary` holds the text. |
+| `processed` | Every step of the plan is done and the plan has no `summarise` step. No plan does this yet. |
+| `needs-extractor` | A step has no handler, the fetch is blocked (401, 403, 429 after one retry, a login page), the content type is not HTML, the page is too large, or the extracted text is shorter than the minimum length (D22). No summary. |
 | `blocked-auth` | The summary step cannot log in to Claude Code (D20). Reprocess after the token is renewed. |
-| `failed` | A step failed for good (for example 404), or the worker stopped after its maximum number of attempts (D18). Also when the URL, or a redirect target, is not a public address: the fetch step error starts with `blocked-address:` (SEC-1). |
+| `failed` | A step failed for good (for example 404), the plan has a `summarise` step that gave no summary, or the worker stopped after its maximum number of attempts (D18). Also when the URL, or a redirect target, is not a public address: the fetch step error starts with `blocked-address:` (SEC-1). |
 
 The worker never changes `summary` except when the summary step is done.
 
-Each step result has the fields in the client contract ("CaptureItem", `steps`).
-One entry per `step` + `handler` + `version`: a new run replaces the entry with the same three values and keeps entries of other handler versions (D6, D18).
+## Artifacts (content store)
+
+Large or intermediate data is not in the item. It is in the content store, one text per item and artifact name. Deleting the item deletes its artifacts.
+
+| Artifact | Content |
+|---|---|
+| `page.html` | The fetched HTML, decoded to text (at most `Fetch:MaxBytes` before decoding). |
+| `page.json` | `{ "finalUrl": "...", "contentType": "..." }` of the fetch. |
+| `text` | The extracted main text. |
+| `title` | The page title from the extract step, else the shared title, else empty. |
+
+Later handlers add artifacts (for example audio or a transcript) with new names.
+Before D51, the extracted text was stored under the name `extract/Readability/1`. Such items have no `text` artifact, so a reprocess from `summarise` runs every step.
+
+## Step results and history (D51)
+
+Each step result has the fields in the client contract ("Step results"), including `runId` and `configHash`.
+
+**Config hash**: the first 16 hex characters (lowercase) of SHA-256 over the UTF-8 text `<handler name>\n<handler version>\n<configuration>`. Each handler gives its configuration text: everything that changes its output.
+
+| Handler | Configuration text |
+|---|---|
+| `GenericHttpFetch` | user agent, maximum bytes, maximum redirects |
+| `Readability` | minimum text length |
+| `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt |
+
+A `pipeline` result (a worker-level result) has no handler configuration: `configHash` is null.
+
+**Where results are stored** (expand/contract, CLAUDE.md):
+
+| Shape | Written | Read |
+|---|---|---|
+| Step store: PostgreSQL table `capture_steps`, one row per result, never overwritten (history) | yes | the API (`GET /api/captures/{id}`: the latest result per step name) |
+| `captures.steps` (jsonb): one entry per `step` + `handler` + `version`, a new run replaces the entry with the same three values (D6, D18) | yes, in this release, so the previous release still works after a rollback | the worker (the last error for a poison message); the previous release |
+
+The migration that adds `capture_steps` copies the existing jsonb entries into it (`runId` and `configHash` null). A later release stops writing the jsonb column, and a release after that drops it.
+The Azure target has no step store (D47). Its items have no step results; the API returns `steps` `[]`.
 
 `result` of the v1 handlers:
 
 | Handler | Fields |
 |---|---|
 | `GenericHttpFetch` | `statusCode`, `finalUrl`, `contentType`, `length` (bytes) |
-| `Readability` | `title`, `description`, `image`, `canonicalUrl`, `siteName`, `textLength`, and when text is stored: `contentRef` and `contentLength` |
+| `Readability` | `title`, `description`, `image`, `canonicalUrl`, `siteName`, `textLength`, and when text is stored: `contentRef` (the artifact name `text`) and `contentLength` |
 | `ClaudeCodeHeadless` | `summary`, `suggestedTags` (at most 5, only tags that exist, D39; the worker does not apply them), `model` |
-
-## Content store
-
-Large text (the extracted text) is not in the item. It is in the content store, and the step result's `contentRef` names it. Deleting the item deletes its content.
-A reprocess with `fromStep` `summarise` reads the text of the latest done `extract` step. When no text is stored, the worker runs every step.

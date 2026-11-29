@@ -24,6 +24,15 @@ public class InMemoryContentStoreTests : ContentStoreContract
     }
 }
 
+public class InMemoryStepStoreTests : StepStoreContract
+{
+    protected override Task<(ICaptureStore Items, IStepStore Steps)> EmptyStoresAsync()
+    {
+        var store = new InMemoryCaptureStore();
+        return Task.FromResult<(ICaptureStore, IStepStore)>((store, store));
+    }
+}
+
 public class InMemoryProcessingQueueTests : ProcessingQueueContract
 {
     private InMemoryProcessingQueue queue = new();

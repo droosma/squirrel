@@ -40,7 +40,13 @@ export function createMockApi() {
       .filter((i) => archived === 'all' || (archived === 'true') === (i.archivedAt !== null))
       .filter((i) => !params.get('status') || i.status === params.get('status'))
       .filter((i) => !params.get('sourceType') || i.sourceType === params.get('sourceType'))
-      .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
+      .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))
+      .map(listItem);
+  }
+
+  // Contract v3: list items and PATCH responses have no text and no steps (BUG-9).
+  function listItem({ text, steps, ...rest }) {
+    return rest;
   }
 
   function tagList() {
@@ -75,13 +81,16 @@ export function createMockApi() {
       return send(res, 201, { id: body.id, status: 'captured' });
     }
     const item = state.items.get(id);
+    if (req.method === 'GET' && id && url.pathname.split('/').length === 4) {
+      return item ? send(res, 200, item) : send(res, 404, { error: 'not-found', message: 'No such item.' });
+    }
     if (req.method === 'PATCH' && id) {
       if (!item) return send(res, 404, { error: 'not-found', message: 'No such item.' });
       if ('note' in body) item.note = body.note;
       if ('tags' in body) item.tags = normalizeTags(body.tags);
       if ('archived' in body) item.archivedAt = body.archived ? item.archivedAt ?? now() : null;
       item.updatedAt = now();
-      return send(res, 200, item);
+      return send(res, 200, listItem(item));
     }
     if (req.method === 'DELETE' && id) {
       if (!item) return send(res, 404, { error: 'not-found', message: 'No such item.' });

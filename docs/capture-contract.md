@@ -1,10 +1,21 @@
-# Capture contract v2
+# Capture contract v3
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v3
+
+v3 changes only responses (DESIGN.md D51). Request bodies stay `schemaVersion` 2, and v1 bodies are still accepted. Rows marked **(v3)** are new or changed.
+
+- `GET /api/captures` returns list items: a `CaptureItem` without `text` and `steps` (BUG-9).
+- New endpoint `GET /api/captures/{id}`: the full item with the latest step result per step.
+- `PATCH /api/captures/{id}` returns the list item shape.
+- Step results get `runId` and `configHash`.
+- `POST /api/captures/{id}/reprocess` takes `fromStep` `extract` too.
+- New status `processed`.
 
 ## What is new in v2
 
@@ -230,8 +241,10 @@ All filters combine with AND: `status`, `sourceType`, `q`, `tag`, `untagged` and
 Response 200:
 
 ```json
-{ "items": [ CaptureItem, ... ], "continuationToken": "..." | null }
+{ "items": [ CaptureListItem, ... ], "continuationToken": "..." | null }
 ```
+
+**(v3)** Each item is a `CaptureListItem`: the `CaptureItem` fields without `text` and `steps`. Use `GET /api/captures/{id}` for those.
 
 Items are sorted by `capturedAt`, newest first. `pageSize` above 100 is capped at 100.
 `continuationToken` is opaque. Send back only a value from an earlier response with the same filter parameters (`status`, `sourceType`, **(v2)** `q`, `tag`, `untagged`, `archived`).
@@ -276,7 +289,7 @@ Responses:
 
 | Status | When | Body |
 |---|---|---|
-| 200 | The item exists. The change is applied (or nothing changed). | The full `CaptureItem` after the change |
+| 200 | The item exists. The change is applied (or nothing changed). | **(v3)** The `CaptureListItem` after the change (no `text`, no `steps`) |
 | 400 | The body is not valid (codes below) | `{ "error": "<code>", "message": "<text>" }` |
 | 401 | Not logged in | none (no redirect) |
 | 403 | Logged in, but not on the allow-list | none |
@@ -284,6 +297,23 @@ Responses:
 
 Error codes for 400: `invalid-body` (not a JSON object, `note` not a string or `null`, `archived` not a boolean), `note-too-long`, `invalid-tags`.
 The server validates the body before it looks up the item. So an invalid body gives 400, also for an unknown id.
+
+### GET /api/captures/{id} (v3)
+
+Returns one item with its pipeline details.
+
+`{id}` is the item id. It matches the stored id exactly (ordinal, case-sensitive).
+
+Response 200: the full `CaptureItem` (with `text`). `steps` holds the **latest** result per `step` name, in the order of the latest results (oldest first).
+The server keeps the full history of step results; this endpoint shows only the latest one per step.
+On the Azure host (capture-only, D47) `steps` is always `[]`.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The item exists | the `CaptureItem` |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list | none |
+| 404 | No item with this id | `{ "error": "not-found", "message": "<text>" }` |
 
 ### DELETE /api/captures/{id} (v2)
 
@@ -316,7 +346,7 @@ Request body: empty, or a JSON object. Every field is optional. The server ignor
 
 | Field | Type | Meaning |
 |---|---|---|
-| `fromStep` | string | `fetch` (default): run every step. `summarise`: keep the stored extracted text and run only the summary. When no extracted text is stored, the worker runs every step. |
+| `fromStep` | string | `fetch` (default): run every step. **(v3)** `extract`: keep the stored fetched page and run from the extract step. `summarise`: keep the stored extracted text and run only the summary. When the stored data for that step is missing, the worker runs every step. |
 
 Rules:
 
@@ -334,7 +364,7 @@ Responses:
 | 403 | Logged in, but not on the allow-list | none |
 | 404 | No item with this id | `{ "error": "not-found", "message": "<text>" }` |
 
-Error codes for 400: `invalid-body` (not empty and not a JSON object, or `fromStep` not a string), `invalid-from-step` (`fromStep` not `fetch` or `summarise`).
+Error codes for 400: `invalid-body` (not empty and not a JSON object, or `fromStep` not a string), `invalid-from-step` (`fromStep` not `fetch`, `extract` or `summarise`).
 The server validates the body before it looks up the item.
 
 ### GET /api/tags (v2)
@@ -392,7 +422,9 @@ Responses:
 
 Rename and merge of tags are not in v2.
 
-## CaptureItem (stored, returned by GET and PATCH)
+## CaptureItem (stored, returned by GET /api/captures/{id})
+
+**(v3)** `CaptureListItem` (returned by `GET /api/captures` and `PATCH`) has the same fields without `text` and `steps`.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -401,12 +433,12 @@ Rename and merge of tags are not in v2.
 | `url` | string | The resolved URL. |
 | `title`, `text`, `note` | string or null | As received. `note` can change by PATCH. |
 | `sourceType` | string | Derived from the URL host: `github`, `arxiv`, `youtube`, `reddit`, `instagram`, `podcast` (pca.st, pocketcasts.com), `web` (everything else). |
-| `status` | string | v1 values: `captured`, `processing`, `summarised`, `needs-extractor`, `failed`, `blocked-auth`. The Capture port writes only `captured`. The worker writes the others (see "Item status"). Clients show an unknown value as text. |
+| `status` | string | v1 values: `captured`, `processing`, `summarised`, `needs-extractor`, `failed`, `blocked-auth`; **(v3)** `processed`. The Capture port writes only `captured`. The worker writes the others (see "Item status"). Clients show an unknown value as text. |
 | `capturedAt` | string (ISO 8601) | From the client. |
 | `receivedAt` | string (ISO 8601) | Set by the server. |
 | `client` | string | From the client. |
 | `summary` | string or null | The latest summary text. `null` at capture. The Summarise step sets it. |
-| `steps` | array | Empty at capture. Later each entry is `{ step, handler, version, status, startedAt, finishedAt, result, error }`. See "Step results". |
+| `steps` | array | Empty at capture. Later each entry is `{ step, handler, version, status, startedAt, finishedAt, result, error, runId, configHash }`. See "Step results". Not in `CaptureListItem`. |
 | `tags` | array of strings | **(v2)** Normalized tags, max 10. `[]` when there are none. Never `null`. |
 | `archivedAt` | string (ISO 8601) or null | **(v2)** When the user archived the item. `null` when not archived. Separate from `status`, which belongs to the pipeline. |
 | `updatedAt` | string (ISO 8601) | **(v2)** The last change by the user: set to `receivedAt` at create, then to the server time by each PATCH that changes a value. Pipeline changes (`status`, `summary`, `steps`) do not change it. |
@@ -424,6 +456,7 @@ For items stored before v2, every response has all v2 fields: the store returns 
 | `needs-extractor` | The page cannot be read with the generic fetch (blocked, not HTML, too large, or too little text, D22). No summary. A later extractor can reprocess it. |
 | `blocked-auth` | The worker cannot log in to Claude Code (D20). Reprocess after the token is renewed. |
 | `failed` | A step failed for good, or the worker stopped after its maximum number of attempts (D18). A fetch of a non-public address fails with an error that starts with `blocked-address:` (SEC-1). |
+| `processed` | **(v3)** Done, and the item's plan has no summary step, so there is no summary. No plan does this yet. |
 
 The worker never changes `summary` except when the summary step is done. When the pipeline sets each status: `docs/pipeline-contract.md`.
 
@@ -439,6 +472,8 @@ Each entry in `steps`:
 | `startedAt`, `finishedAt` | string | Fixed-width UTC, like `capturedAt`. |
 | `result` | object or null | Handler output. The fields per handler are in `docs/pipeline-contract.md`; clients must not depend on them. Untrusted text from the web: render it as text, never as HTML. |
 | `error` | string or null | Why the step did not finish with `done`. |
+| `runId` | string or null | **(v3)** The pipeline run that wrote the result. Results of one run share it. `null` for results written before v3. |
+| `configHash` | string or null | **(v3)** A hash of what decides the handler's output (handler version, prompt text, model, relevant options). A new hash means a rerun can give a different result. `null` for results written before v3 and for `pipeline` results. |
 
 ## Client notes (v2)
 
@@ -447,7 +482,7 @@ Each entry in `steps`:
 - New captures post `schemaVersion` 2 with the tags from the note page. A share that an older service worker saved can still post as `schemaVersion` 1.
 - Cache the `GET /api/tags` response in IndexedDB. Refresh it when the app opens online and after each successful sync. Tag suggestions use the cache, so they work offline.
 - Edits and deletes need the network (decided 2026-11-29). Offline, the client says so and keeps the user's input on screen; it does not queue them. Queuing edits offline may come later (then: on 404 drop a pending PATCH or DELETE, on 400 keep it and show the error, on 401 or 403 keep it and ask the user to log in).
-- After a PATCH, replace the local copy with the item in the 200 response.
+- After a PATCH, replace the local copy with the item in the 200 response. **(v3)** It is a list item, like the items of `GET /api/captures`.
 
 ### Browser extension
 

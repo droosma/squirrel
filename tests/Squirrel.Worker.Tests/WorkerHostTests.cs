@@ -92,7 +92,7 @@ public class WorkerHostTests
         Assert.Equal("rust", article.Steps[2].Result!.Value.GetProperty("suggestedTags")[0].GetString());
         Assert.Equal(1, article.Steps[2].Result!.Value.GetProperty("suggestedTags").GetArrayLength());
         Assert.Empty(article.Tags);
-        Assert.NotNull(await host.Services.GetRequiredService<IContentStore>().ReadAsync(articleId, "extract/Readability/1", CancellationToken.None));
+        Assert.NotNull(await host.Services.GetRequiredService<IContentStore>().ReadAsync(articleId, Artifacts.Text, CancellationToken.None));
         Assert.Equal(("needs-extractor", (string?)null), (reel.Status, reel.Summary));
         Assert.StartsWith("Thin content", reel.Steps[^1].Error);
         Assert.Single(cli.Calls);

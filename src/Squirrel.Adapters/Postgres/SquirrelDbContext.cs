@@ -8,8 +8,9 @@ using Squirrel.Core;
 namespace Squirrel.Adapters.Postgres;
 
 /// <summary>
-/// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, steps as jsonb), queue_jobs (the lease queue, D29),
-/// capture_contents (large text of an item, D45) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
+/// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, steps as jsonb: legacy, written until the contract release),
+/// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51)
+/// and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
 /// </summary>
 public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> options) : DbContext(options), IDataProtectionKeyContext
 {
@@ -18,6 +19,8 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
     public DbSet<QueueJobRow> QueueJobs => Set<QueueJobRow>();
 
     public DbSet<CaptureContentRow> CaptureContents => Set<CaptureContentRow>();
+
+    public DbSet<CaptureStepRow> CaptureSteps => Set<CaptureStepRow>();
 
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -66,6 +69,15 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             row.HasKey(c => new { c.ItemId, c.Name });
             row.HasOne<CaptureItem>().WithMany().HasForeignKey(c => c.ItemId).OnDelete(DeleteBehavior.Cascade);
         });
+
+        // The step history (D51): one row per result, never updated. Deleted with the item.
+        modelBuilder.Entity<CaptureStepRow>(row =>
+        {
+            row.Property(s => s.Id).UseIdentityAlwaysColumn();
+            row.Property(s => s.Result).HasColumnType("json"); // json keeps the handler output as written (jsonb reorders keys)
+            row.HasIndex(s => new { s.ItemId, s.Id });
+            row.HasOne<CaptureItem>().WithMany().HasForeignKey(s => s.ItemId).OnDelete(DeleteBehavior.Cascade);
+        });
     }
 
     /// <summary>A contract timestamp as a timestamptz value (UTC).</summary>
@@ -111,6 +123,34 @@ public sealed class CaptureContentRow
     public required string Text { get; set; }
 
     public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>One step result in the history (StepStore). Timestamps are timestamptz; Result is the handler output as JSON text.</summary>
+public sealed class CaptureStepRow
+{
+    public long Id { get; set; }
+
+    public required string ItemId { get; set; }
+
+    public string? RunId { get; set; }
+
+    public required string Step { get; set; }
+
+    public required string Handler { get; set; }
+
+    public required string Version { get; set; }
+
+    public string? ConfigHash { get; set; }
+
+    public required string Status { get; set; }
+
+    public DateTimeOffset? StartedAt { get; set; }
+
+    public DateTimeOffset? FinishedAt { get; set; }
+
+    public string? Result { get; set; }
+
+    public string? Error { get; set; }
 }
 
 /// <summary>For dotnet ef (migrations, bundle). The bundle gets the real connection string from --connection.</summary>

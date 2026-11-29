@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Squirrel.Tests;
 
-/// <summary>The v2 endpoints through the web host: routing, status codes, and bodies (docs/capture-contract.md v2).</summary>
+/// <summary>The v2 endpoints through the web host: routing, status codes, and bodies (docs/capture-contract.md v2 and v3).</summary>
 public class CaptureV2Tests : IClassFixture<CaptureV2Tests.Host>
 {
     public sealed class Host : IDisposable
@@ -82,14 +82,34 @@ public class CaptureV2Tests : IClassFixture<CaptureV2Tests.Host>
 
         var accepted = await Send(HttpMethod.Post, "/api/captures/" + id + "/reprocess", Allowed, """{"fromStep":"summarise"}""");
         var empty = await Send(HttpMethod.Post, "/api/captures/" + id + "/reprocess", Allowed);
-        var badStep = await Send(HttpMethod.Post, "/api/captures/" + id + "/reprocess", Allowed, """{"fromStep":"extract"}""");
+        var extract = await Send(HttpMethod.Post, "/api/captures/" + id + "/reprocess", Allowed, """{"fromStep":"extract"}""");
+        var badStep = await Send(HttpMethod.Post, "/api/captures/" + id + "/reprocess", Allowed, """{"fromStep":"pipeline"}""");
         var unknown = await Send(HttpMethod.Post, "/api/captures/unknown/reprocess", Allowed);
 
         Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
         Assert.Equal("captured", (await Json(accepted)).GetProperty("status").GetString());
         Assert.Equal(HttpStatusCode.Accepted, empty.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, extract.StatusCode);
         Assert.Equal("invalid-from-step", (await Json(badStep)).GetProperty("error").GetString());
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    [Fact]
+    public async Task Get_one_is_200_with_the_full_item_and_404_for_an_unknown_id()
+    {
+        var id = await Create();
+
+        var found = await Send(HttpMethod.Get, "/api/captures/" + id, Allowed);
+        var unknown = await Send(HttpMethod.Get, "/api/captures/unknown", Allowed);
+        var other = await Send(HttpMethod.Get, "/api/captures/" + id, Other);
+
+        Assert.Equal(HttpStatusCode.OK, found.StatusCode);
+        var item = await Json(found);
+        Assert.Equal(id, item.GetProperty("id").GetString());
+        Assert.Equal(JsonValueKind.Null, item.GetProperty("text").ValueKind);
+        Assert.Equal(0, item.GetProperty("steps").GetArrayLength());
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, other.StatusCode);
     }
 
     [Fact]

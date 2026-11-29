@@ -52,6 +52,10 @@ public sealed partial class GenericHttpFetch(HttpClient http, FetchOptions optio
 
     public string Version => "1";
 
+    public string Configuration => $"userAgent={UserAgent}\nmaxBytes={options.MaxBytes}\nmaxRedirects={options.MaxRedirects}";
+
+    public IReadOnlyList<string> Outputs => [Artifacts.Html, Artifacts.Page];
+
     /// <summary>
     /// The HttpClient handler for this handler: no cookies, decompression on. Redirects off: <see cref="RunAsync"/> follows them and checks every hop.
     /// No proxy, because a proxy would connect past the address check. Every connection goes through <paramref name="connect"/> (SEC-1).

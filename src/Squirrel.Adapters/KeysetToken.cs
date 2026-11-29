@@ -12,7 +12,8 @@ internal static class KeysetToken
 {
     public sealed record Position(DateTimeOffset CapturedAt, string Id);
 
-    public static string Encode(CaptureItem last) => Base64Url.EncodeToString(Encoding.UTF8.GetBytes(last.CapturedAt + "|" + last.Id));
+    /// <summary>The token after the item with <paramref name="capturedAt"/> (contract format) and <paramref name="id"/>.</summary>
+    public static string Encode(string capturedAt, string id) => Base64Url.EncodeToString(Encoding.UTF8.GetBytes(capturedAt + "|" + id));
 
     /// <summary>Throws <see cref="InvalidContinuationTokenException"/> when <paramref name="token"/> is not a value from <see cref="Encode"/>.</summary>
     public static Position Decode(string token)

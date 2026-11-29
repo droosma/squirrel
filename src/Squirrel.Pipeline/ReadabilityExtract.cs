@@ -54,6 +54,12 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
 
     public string Version => "1";
 
+    public string Configuration => $"minTextLength={options.MinTextLength}";
+
+    public IReadOnlyList<string> Inputs => [Artifacts.Html, Artifacts.Page];
+
+    public IReadOnlyList<string> Outputs => [Artifacts.Text, Artifacts.Title];
+
     public bool CanHandle(CaptureItem item) => true;
 
     public Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
@@ -83,7 +89,9 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
         }
 
         context.Text = text;
-        return Task.FromResult(StepOutcome.Done(result, text));
+        result["contentRef"] = Artifacts.Text;
+        result["contentLength"] = text.Length;
+        return Task.FromResult(StepOutcome.Done(result));
     }
 
     /// <summary>Removes control characters (also NUL, which Postgres text refuses), trims each line and keeps at most one empty line in a row.</summary>

@@ -66,8 +66,9 @@ public abstract class CaptureStoreContract
         Assert.Equal(new CreateResult(true, "summarised"), await store.CreateIfAbsentAsync(item, CancellationToken.None));
 
         var page = await store.ListAsync(new CaptureQuery(null, null, null, 50) { Archived = ArchivedFilter.All }, CancellationToken.None);
-        Assert.Equal(JsonSerializer.Serialize(item, SquirrelJson.Options), JsonSerializer.Serialize(Assert.Single(page.Items), SquirrelJson.Options));
+        Assert.Equal(JsonSerializer.Serialize(CaptureListItem.From(item), SquirrelJson.Options), JsonSerializer.Serialize(Assert.Single(page.Items), SquirrelJson.Options));
         Assert.Null(page.ContinuationToken);
+        Assert.Equal(JsonSerializer.Serialize(item, SquirrelJson.Options), JsonSerializer.Serialize(await store.GetAsync("a", CancellationToken.None), SquirrelJson.Options));
     }
 
     /// <summary>SEC-8: PostgreSQL text cannot hold NUL. The capture rules remove it, so such a body is stored, not a 500 that the PWA retries forever.</summary>
@@ -168,7 +169,7 @@ public abstract class CaptureStoreContract
 
     private static CaptureQuery All(int pageSize = 50) => new(null, null, null, pageSize) { Archived = ArchivedFilter.All };
 
-    private static async Task<CaptureItem> Single(ICaptureStore store, string id) =>
+    private static async Task<CaptureListItem> Single(ICaptureStore store, string id) =>
         (await store.ListAsync(All(100), CancellationToken.None)).Items.Single(i => i.Id == id);
 
     private static CaptureQuery Search(string q) => CaptureQuery.Parse(name => name == "q" ? [q] : [], out _)!;
@@ -204,7 +205,7 @@ public abstract class CaptureStoreContract
 
         var expected = Item("a", Day(1), tags: ["y", "z"], note: "new", archivedAt: Day(5), updatedAt: Day(5));
         Assert.Equal(JsonSerializer.Serialize(expected, SquirrelJson.Options), JsonSerializer.Serialize(updated, SquirrelJson.Options));
-        Assert.Equal(JsonSerializer.Serialize(expected, SquirrelJson.Options), JsonSerializer.Serialize(await Single(store, "a"), SquirrelJson.Options));
+        Assert.Equal(JsonSerializer.Serialize(expected, SquirrelJson.Options), JsonSerializer.Serialize(await store.GetAsync("a", CancellationToken.None), SquirrelJson.Options));
     }
 
     [Fact]
@@ -247,7 +248,7 @@ public abstract class CaptureStoreContract
         Assert.Equal(["rust", "go"], once.Tags);
         Assert.Equal(JsonSerializer.Serialize(once, SquirrelJson.Options), JsonSerializer.Serialize(twice, SquirrelJson.Options));
         Assert.Equal(JsonSerializer.Serialize(once, SquirrelJson.Options), JsonSerializer.Serialize(thrice, SquirrelJson.Options));
-        Assert.Equal(JsonSerializer.Serialize(once, SquirrelJson.Options), JsonSerializer.Serialize(await Single(store, "a"), SquirrelJson.Options));
+        Assert.Equal(JsonSerializer.Serialize(once, SquirrelJson.Options), JsonSerializer.Serialize(await store.GetAsync("a", CancellationToken.None), SquirrelJson.Options));
     }
 
     [Fact]
@@ -442,7 +443,7 @@ public abstract class CaptureStoreContract
 
         var expected = Item("a", Day(1), status: "summarised", tags: ["x"], note: "n") with { Summary = "short", Steps = [step] };
         Assert.Equal(JsonSerializer.Serialize(expected, SquirrelJson.Options), JsonSerializer.Serialize(updated, SquirrelJson.Options));
-        Assert.Equal(JsonSerializer.Serialize(expected, SquirrelJson.Options), JsonSerializer.Serialize(await Single(store, "a"), SquirrelJson.Options));
+        Assert.Equal(JsonSerializer.Serialize(expected, SquirrelJson.Options), JsonSerializer.Serialize(await store.GetAsync("a", CancellationToken.None), SquirrelJson.Options));
     }
 
     [Fact]
@@ -477,7 +478,7 @@ public abstract class CaptureStoreContract
             Task.Run(() => store.UpdateAsync("a", i => i with { Tags = [.. i.Tags, "t" + n] }, CancellationToken.None)),
         }));
 
-        var item = await Single(store, "a");
+        var item = (await store.GetAsync("a", CancellationToken.None))!;
         Assert.Equal(["s0", "s1", "s2"], item.Steps.Select(s => s.Step).Order(StringComparer.Ordinal));
         Assert.Equal(["t0", "t1", "t2"], item.Tags.Order(StringComparer.Ordinal));
     }

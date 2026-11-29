@@ -24,8 +24,33 @@ public sealed record CaptureResponse(string Id, string Status);
 /// <summary>Body of a 400 response.</summary>
 public sealed record ErrorResponse(string Error, string Message);
 
-/// <summary>Body of the 200 response of GET /api/captures.</summary>
-public sealed record CaptureListResponse(IReadOnlyList<CaptureItem> Items, string? ContinuationToken);
+/// <summary>Body of the 200 response of GET /api/captures (contract v3: list items, BUG-9).</summary>
+public sealed record CaptureListResponse(IReadOnlyList<CaptureListItem> Items, string? ContinuationToken);
+
+/// <summary>
+/// An item in GET /api/captures and the PATCH response (contract v3): the <see cref="CaptureItem"/> fields without text and steps,
+/// so list reads stay small. GET /api/captures/{id} returns the full item.
+/// </summary>
+public sealed record CaptureListItem(
+    string Id,
+    int SchemaVersion,
+    string Url,
+    string? Title,
+    string? Note,
+    string SourceType,
+    string Status,
+    string CapturedAt,
+    string ReceivedAt,
+    string Client,
+    string? Summary,
+    IReadOnlyList<string> Tags,
+    string? ArchivedAt,
+    string UpdatedAt)
+{
+    public static CaptureListItem From(CaptureItem item) =>
+        new(item.Id, item.SchemaVersion, item.Url, item.Title, item.Note, item.SourceType, item.Status, item.CapturedAt, item.ReceivedAt, item.Client,
+            item.Summary, item.Tags, item.ArchivedAt, item.UpdatedAt);
+}
 
 /// <summary>
 /// One stored capture. Also the Cosmos document (partition key /id).
@@ -82,7 +107,10 @@ public sealed record CaptureItem(
     }
 }
 
-/// <summary>One processing step result. The Capture port writes no steps.</summary>
+/// <summary>
+/// One processing step result. The Capture port writes no steps. RunId groups the results of one pipeline run;
+/// ConfigHash identifies the handler configuration (docs/pipeline-contract.md). Both are null for results written before D51.
+/// </summary>
 public sealed record CaptureStep(
     string Step,
     string Handler,
@@ -91,7 +119,15 @@ public sealed record CaptureStep(
     string? StartedAt,
     string? FinishedAt,
     JsonElement? Result,
-    string? Error);
+    string? Error,
+    string? RunId = null,
+    string? ConfigHash = null)
+{
+    /// <summary>The latest result per step name, ordered by the position of that latest result in <paramref name="history"/> (oldest first).</summary>
+    public static IReadOnlyList<CaptureStep> LatestPerStep(IEnumerable<CaptureStep> history) =>
+        history.Select((step, index) => (step, index)).GroupBy(s => s.step.Step, StringComparer.Ordinal)
+            .Select(g => g.Last()).OrderBy(s => s.index).Select(s => s.step).ToList();
+}
 
 /// <summary>Body of the 200 response of GET /api/tags.</summary>
 public sealed record TagListResponse(IReadOnlyList<TagSummary> Tags);
@@ -147,6 +183,7 @@ public static class CaptureStatus
     public const string NeedsExtractor = "needs-extractor";
     public const string Failed = "failed";
     public const string BlockedAuth = "blocked-auth";
+    public const string Processed = "processed";
 }
 
 /// <summary>The status of one step result (CaptureStep.Status).</summary>
@@ -167,6 +204,15 @@ public static class PipelineSteps
     public const string Pipeline = "pipeline";
 
     public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise];
+}
+
+/// <summary>Artifact names in the content store (docs/pipeline-contract.md, "Artifacts").</summary>
+public static class Artifacts
+{
+    public const string Html = "page.html";
+    public const string Page = "page.json";
+    public const string Text = "text";
+    public const string Title = "title";
 }
 
 public static class ProcessingReason

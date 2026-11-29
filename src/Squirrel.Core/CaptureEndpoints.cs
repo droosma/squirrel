@@ -26,7 +26,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
         }
         catch (JsonException)
         {
-            return new EndpointResult(400, new ErrorResponse("invalid-body", "The body must be valid JSON that matches capture contract v2."));
+            return new EndpointResult(400, new ErrorResponse("invalid-body", "The body must be valid JSON that matches capture contract v3."));
         }
 
         var result = await service.CaptureAsync(request, cancellationToken);
@@ -62,7 +62,18 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
         }
     }
 
-    /// <summary>PATCH /api/captures/{id}: 200 with the item after the change. The body is validated before the item is looked up.</summary>
+    /// <summary>GET /api/captures/{id}: 200 with the full item and its latest steps, or 404.</summary>
+    public async Task<EndpointResult> GetAsync(CallerIdentity? caller, string id, CancellationToken cancellationToken)
+    {
+        if (Deny(caller) is { } denied)
+        {
+            return denied;
+        }
+
+        return await service.GetAsync(id, cancellationToken) is { } item ? new EndpointResult(200, item) : NotFound(id);
+    }
+
+    /// <summary>PATCH /api/captures/{id}: 200 with the list item after the change. The body is validated before the item is looked up.</summary>
     public async Task<EndpointResult> PatchAsync(CallerIdentity? caller, string id, string body, CancellationToken cancellationToken)
     {
         if (Deny(caller) is { } denied)
@@ -116,7 +127,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
         return new EndpointResult(200, await service.ListTagsAsync(cancellationToken));
     }
 
-    /// <summary>An empty body, or a JSON object with an optional fromStep of fetch or summarise.</summary>
+    /// <summary>An empty body, or a JSON object with an optional fromStep: one of the pipeline steps (fetch, extract, summarise).</summary>
     private static bool TryParseFromStep(string body, out string? fromStep, out ErrorResponse? error)
     {
         fromStep = null;
@@ -150,12 +161,12 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
         }
 
         fromStep = value.GetString();
-        if (fromStep is PipelineSteps.Fetch or PipelineSteps.Summarise)
+        if (PipelineSteps.InOrder.Contains(fromStep))
         {
             return true;
         }
 
-        error = new ErrorResponse("invalid-from-step", "fromStep must be fetch or summarise.");
+        error = new ErrorResponse("invalid-from-step", "fromStep must be fetch, extract or summarise.");
         return false;
     }
 

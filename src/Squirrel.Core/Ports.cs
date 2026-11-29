@@ -9,7 +9,7 @@ public interface ICaptureStore
     Task<CreateResult> CreateIfAbsentAsync(CaptureItem item, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Returns one page of items that match the filters, newest capturedAt first.
+    /// Returns one page of items that match the filters, newest capturedAt first, as list items (no text, no steps).
     /// Throws <see cref="InvalidContinuationTokenException"/> when the store cannot read the continuation token.
     /// </summary>
     Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken);
@@ -47,6 +47,19 @@ public interface IContentStore
 
     /// <summary>The text, or null when there is none.</summary>
     Task<string?> ReadAsync(string itemId, string name, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Outbound port: the step history of an item (D51, docs/pipeline-contract.md). Results are added, never overwritten.
+/// Deleting the item deletes its history. The Azure target has none (D47).
+/// </summary>
+public interface IStepStore
+{
+    /// <summary>Adds a result to the item's history. False when no item has this id, and then nothing is stored.</summary>
+    Task<bool> AddAsync(string itemId, CaptureStep step, CancellationToken cancellationToken);
+
+    /// <summary>The item's results, oldest first. Empty when there are none or the item is gone.</summary>
+    Task<IReadOnlyList<CaptureStep>> ListAsync(string itemId, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -103,7 +116,7 @@ public sealed class InvalidContinuationTokenException(Exception? inner = null)
 
 public sealed record CreateResult(bool Created, string Status);
 
-public sealed record CapturePage(IReadOnlyList<CaptureItem> Items, string? ContinuationToken);
+public sealed record CapturePage(IReadOnlyList<CaptureListItem> Items, string? ContinuationToken);
 
 /// <summary>Which items GET /api/captures returns by archived state (parameter archived = false, true or all).</summary>
 public enum ArchivedFilter

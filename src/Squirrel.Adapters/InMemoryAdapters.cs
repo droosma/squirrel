@@ -4,14 +4,15 @@ using Squirrel.Core;
 namespace Squirrel.Adapters;
 
 /// <summary>
-/// CaptureStore and ContentStore adapter in process memory, for development and tests. Thread-safe. Data is lost on restart.
+/// CaptureStore, ContentStore and StepStore adapter in process memory, for development and tests. Thread-safe. Data is lost on restart.
 /// Keyset paging (<see cref="KeysetToken"/>), so new items do not shift later pages.
 /// </summary>
-public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore
+public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepStore
 {
     private readonly Lock gate = new();
     private readonly Dictionary<string, CaptureItem> items = [];
     private readonly Dictionary<(string ItemId, string Name), string> contents = [];
+    private readonly Dictionary<string, List<CaptureStep>> steps = [];
 
     public Task<CreateResult> CreateIfAbsentAsync(CaptureItem item, CancellationToken cancellationToken)
     {
@@ -41,8 +42,8 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore
                 .ToList();
         }
 
-        var page = matches.Take(query.PageSize).ToList();
-        var next = matches.Count > query.PageSize ? KeysetToken.Encode(page[^1]) : null;
+        var page = matches.Take(query.PageSize).Select(CaptureListItem.From).ToList();
+        var next = matches.Count > query.PageSize ? KeysetToken.Encode(page[^1].CapturedAt, page[^1].Id) : null;
         return Task.FromResult(new CapturePage(page, next));
     }
 
@@ -69,6 +70,8 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore
                 contents.Remove(key);
             }
 
+            steps.Remove(id);
+
             return Task.FromResult(items.Remove(id));
         }
     }
@@ -92,6 +95,33 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore
         lock (gate)
         {
             return Task.FromResult(contents.GetValueOrDefault((itemId, name)));
+        }
+    }
+
+    public Task<bool> AddAsync(string itemId, CaptureStep step, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            if (!items.ContainsKey(itemId))
+            {
+                return Task.FromResult(false);
+            }
+
+            if (!steps.TryGetValue(itemId, out var history))
+            {
+                steps[itemId] = history = [];
+            }
+
+            history.Add(step);
+            return Task.FromResult(true);
+        }
+    }
+
+    Task<IReadOnlyList<CaptureStep>> IStepStore.ListAsync(string itemId, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult<IReadOnlyList<CaptureStep>>(steps.GetValueOrDefault(itemId)?.ToList() ?? []);
         }
     }
 

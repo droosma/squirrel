@@ -70,6 +70,73 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.ToTable("capture_contents", (string)null);
                 });
 
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.CaptureStepRow", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("ConfigHash")
+                        .HasColumnType("text")
+                        .HasColumnName("config_hash");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text")
+                        .HasColumnName("error");
+
+                    b.Property<DateTimeOffset?>("FinishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("finished_at");
+
+                    b.Property<string>("Handler")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("handler");
+
+                    b.Property<string>("ItemId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("item_id");
+
+                    b.Property<string>("Result")
+                        .HasColumnType("json")
+                        .HasColumnName("result");
+
+                    b.Property<string>("RunId")
+                        .HasColumnType("text")
+                        .HasColumnName("run_id");
+
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("started_at");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<string>("Step")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("step");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_capture_steps");
+
+                    b.HasIndex("ItemId", "Id")
+                        .HasDatabaseName("ix_capture_steps_item_id_id");
+
+                    b.ToTable("capture_steps", (string)null);
+                });
+
             modelBuilder.Entity("Squirrel.Adapters.Postgres.QueueJobRow", b =>
                 {
                     b.Property<long>("Id")
@@ -237,6 +304,16 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_capture_contents_captures_item_id");
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.CaptureStepRow", b =>
+                {
+                    b.HasOne("Squirrel.Core.CaptureItem", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_capture_steps_captures_item_id");
                 });
 #pragma warning restore 612, 618
         }

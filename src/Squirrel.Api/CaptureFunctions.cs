@@ -21,6 +21,13 @@ public sealed class CaptureFunctions(CaptureEndpoints endpoints)
         CancellationToken cancellationToken) =>
         await Write(req, await endpoints.ListAsync(Caller(req), name => req.Query.GetValues(name) ?? [], cancellationToken));
 
+    [Function("GetCapture")]
+    public async Task<HttpResponseData> GetCapture(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "captures/{id}")] HttpRequestData req,
+        string id,
+        CancellationToken cancellationToken) =>
+        await Write(req, await endpoints.GetAsync(Caller(req), id, cancellationToken));
+
     [Function("PatchCapture")]
     public async Task<HttpResponseData> PatchCapture(
         [HttpTrigger(AuthorizationLevel.Anonymous, "patch", Route = "captures/{id}")] HttpRequestData req,

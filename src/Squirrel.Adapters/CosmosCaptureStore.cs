@@ -49,7 +49,7 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         try
         {
             var page = await iterator.ReadNextAsync(cancellationToken);
-            return new CapturePage(page.Select(i => i.WithV2Defaults()).ToList(), page.ContinuationToken);
+            return new CapturePage(page.Select(i => CaptureListItem.From(i.WithV2Defaults())).ToList(), page.ContinuationToken);
         }
         catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.BadRequest && query.ContinuationToken is not null)
         {
@@ -144,6 +144,10 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         return TagStatistics.Summarize(tagged);
     }
 
+    /// <summary>The list projection (contract v3, BUG-9): every field except text and steps.</summary>
+    public const string ListFields =
+        "c.id, c.schemaVersion, c.url, c.title, c.note, c.sourceType, c.status, c.capturedAt, c.receivedAt, c.client, c.summary, c.tags, c.archivedAt, c.updatedAt";
+
     public static QueryDefinition BuildQuery(CaptureQuery query)
     {
         var filters = new List<string>();
@@ -191,7 +195,7 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
 
         var where = filters.Count == 0 ? "" : " WHERE " + string.Join(" AND ", filters);
         return parameters.Aggregate(
-            new QueryDefinition($"SELECT * FROM c{where} ORDER BY c.capturedAt DESC"),
+            new QueryDefinition($"SELECT {ListFields} FROM c{where} ORDER BY c.capturedAt DESC"),
             (definition, parameter) => definition.WithParameter(parameter.Name, parameter.Value));
     }
 

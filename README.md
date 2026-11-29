@@ -105,12 +105,12 @@ The worker (`src/Squirrel.Worker`, DESIGN.md D5, D45, D46) takes jobs from the q
 It uses the same `Store`, `Queue` and `Postgres` keys as the web host. Start it next to the web host:
 
 ```powershell
-dotnet run --project src/Squirrel.Worker --launch-profile postgres   # needs the migrations of the same release (capture_contents table)
+dotnet run --project src/Squirrel.Worker --launch-profile postgres   # needs the migrations of the same release
 ```
 
 On this PC the worker runs the logged-in `claude` CLI of the user (check with `claude -p "hi"`). On the LXC it uses `CLAUDE_CODE_OAUTH_TOKEN` (D12).
-Each step writes `{ step, handler, version, status, ... }` into the item (contract, "Pipeline steps"). Queue a run again with `POST /api/captures/{id}/reprocess`
-(body `{"fromStep":"summarise"}` keeps the stored text). On Windows a running worker locks `bin/Debug`: build with `-c Release` while it runs.
+Each step result goes into the step history (`docs/pipeline-contract.md`); `GET /api/captures/{id}` shows the latest per step. Queue a run again with `POST /api/captures/{id}/reprocess`
+(body `{"fromStep":"extract"}` keeps the stored page, `{"fromStep":"summarise"}` the stored text). On Windows a running worker locks `bin/Debug`: build with `-c Release` while it runs.
 
 | Key | Meaning |
 |---|---|

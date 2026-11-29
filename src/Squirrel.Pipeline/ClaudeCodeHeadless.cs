@@ -50,6 +50,12 @@ public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, Clau
 
     public string Version => "1";
 
+    public string Configuration =>
+        $"model={options.Model}\nmaxInputChars={options.MaxInputChars}\nmaxTagsInPrompt={options.MaxTagsInPrompt}\n"
+        + $"systemPrompt={SummaryPrompt.SystemPrompt}\nschema={SummaryPrompt.Schema}\nrequest={SummaryPrompt.Request([])}";
+
+    public IReadOnlyList<string> Inputs => [Artifacts.Text, Artifacts.Title];
+
     public bool CanHandle(CaptureItem item) => true;
 
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)

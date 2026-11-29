@@ -28,14 +28,14 @@ public class JobProcessorTests
         var extract = new FakeHandler(PipelineSteps.Extract, "Extract", c =>
         {
             c.Text = "text";
-            return StepOutcome.Done([], "text");
+            return StepOutcome.Done([]);
         });
         var summarise = new FakeHandler(PipelineSteps.Summarise, "Summarise", c =>
         {
             c.Summary = "summary";
             return StepOutcome.Done([]);
         });
-        runner = new PipelineRunner(new HandlerRegistry([fetchHandler, extract, summarise]), store, store, time, NullLogger<PipelineRunner>.Instance);
+        runner = new PipelineRunner(new HandlerRegistry([fetchHandler, extract, summarise]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
         processor = new JobProcessor(queue, store, runner, options, time, NullLogger<JobProcessor>.Instance);
     }
 

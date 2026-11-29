@@ -13,7 +13,8 @@ public static class AdapterServices
 {
     /// <summary>
     /// Store:Provider = InMemory | Cosmos | Postgres; Queue:Provider = InMemory | StorageQueue | Postgres. Postgres uses Postgres:ConnectionString.
-    /// Registers ICaptureStore, IProcessingQueue and, for InMemory and Postgres, IContentStore. Cosmos has no content store yet (Blob later, D9).
+    /// Registers ICaptureStore, IProcessingQueue and, for InMemory and Postgres, IContentStore and IStepStore.
+    /// Cosmos has neither: Azure is a capture-only target (D47).
     /// No host changes the schema: the migration bundle does (D30).
     /// </summary>
     public static void AddSquirrelStorage(this IServiceCollection services, IConfiguration config)
@@ -30,6 +31,7 @@ public static class AdapterServices
                 services.AddSingleton<InMemoryCaptureStore>();
                 services.AddSingleton<ICaptureStore>(sp => sp.GetRequiredService<InMemoryCaptureStore>());
                 services.AddSingleton<IContentStore>(sp => sp.GetRequiredService<InMemoryCaptureStore>());
+                services.AddSingleton<IStepStore>(sp => sp.GetRequiredService<InMemoryCaptureStore>());
                 break;
             case "Cosmos":
                 services.AddSingleton(_ => AdapterConfiguration.CosmosContainer(config));
@@ -38,6 +40,7 @@ public static class AdapterServices
             case "Postgres":
                 services.AddSingleton<ICaptureStore, PostgresCaptureStore>();
                 services.AddSingleton<IContentStore, PostgresContentStore>();
+                services.AddSingleton<IStepStore, PostgresStepStore>();
                 break;
             default:
                 throw new InvalidOperationException($"Store:Provider '{config["Store:Provider"]}' is not supported. Use InMemory, Cosmos or Postgres.");

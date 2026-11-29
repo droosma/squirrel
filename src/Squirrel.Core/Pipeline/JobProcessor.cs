@@ -37,7 +37,7 @@ public sealed class WorkerOptions
 public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, PipelineRunner runner, WorkerOptions options, TimeProvider time, ILogger<JobProcessor> logger)
 {
     private static readonly HashSet<string> FinalStatuses =
-        [CaptureStatus.Summarised, CaptureStatus.NeedsExtractor, CaptureStatus.Failed, CaptureStatus.BlockedAuth];
+        [CaptureStatus.Summarised, CaptureStatus.Processed, CaptureStatus.NeedsExtractor, CaptureStatus.Failed, CaptureStatus.BlockedAuth];
 
     // How long the clean-up after a shutdown may take (set the status back, release the job).
     private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(10);

@@ -3,10 +3,26 @@ using Squirrel.Core;
 
 namespace Squirrel.Tests;
 
-/// <summary>In-memory CaptureStore and ContentStore. The continuation token is the index of the next item.</summary>
-public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore
+/// <summary>In-memory CaptureStore, ContentStore and StepStore. The continuation token is the index of the next item.</summary>
+public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepStore
 {
     public Dictionary<string, CaptureItem> Items { get; } = [];
+
+    public List<(string ItemId, CaptureStep Step)> History { get; } = [];
+
+    public Task<bool> AddAsync(string itemId, CaptureStep step, CancellationToken cancellationToken)
+    {
+        if (!Items.ContainsKey(itemId))
+        {
+            return Task.FromResult(false);
+        }
+
+        History.Add((itemId, step));
+        return Task.FromResult(true);
+    }
+
+    Task<IReadOnlyList<CaptureStep>> IStepStore.ListAsync(string itemId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<CaptureStep>>(History.Where(h => h.ItemId == itemId).Select(h => h.Step).ToList());
 
     public List<(string ItemId, string Name, string Text)> Contents { get; } = [];
 
@@ -48,7 +64,7 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore
             .Where(query.Matches)
             .OrderByDescending(i => i.CapturedAt, StringComparer.Ordinal)
             .ToList();
-        var page = matches.Skip(start).Take(query.PageSize).ToList();
+        var page = matches.Skip(start).Take(query.PageSize).Select(CaptureListItem.From).ToList();
         var next = start + page.Count < matches.Count ? (start + page.Count).ToString() : null;
         return Task.FromResult(new CapturePage(page, next));
     }
@@ -80,6 +96,7 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore
     public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken)
     {
         Contents.RemoveAll(c => c.ItemId == id);
+        History.RemoveAll(h => h.ItemId == id);
         return Task.FromResult(Items.Remove(id));
     }
 
