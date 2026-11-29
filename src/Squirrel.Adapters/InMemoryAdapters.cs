@@ -172,12 +172,12 @@ public sealed class InMemoryProcessingQueue(TimeProvider time) : IProcessingQueu
         return Task.CompletedTask;
     }
 
-    public Task<QueueJob?> ClaimAsync(TimeSpan lease, CancellationToken cancellationToken)
+    public Task<QueueJob?> ClaimAsync(TimeSpan lease, string? lane, CancellationToken cancellationToken)
     {
         lock (gate)
         {
             var now = time.GetUtcNow();
-            var job = jobs.Where(j => j.VisibleAt <= now).OrderBy(j => j.VisibleAt).FirstOrDefault();
+            var job = jobs.Where(j => j.VisibleAt <= now && j.Message.Lane == lane).OrderBy(j => j.VisibleAt).FirstOrDefault();
             if (job is null)
             {
                 return Task.FromResult<QueueJob?>(null);
@@ -190,6 +190,9 @@ public sealed class InMemoryProcessingQueue(TimeProvider time) : IProcessingQueu
         }
     }
 
+    public Task<QueueJob?> RenewAsync(QueueJob job, TimeSpan lease, CancellationToken cancellationToken) =>
+        Task.FromResult(WithLease(job, held => held.VisibleAt = time.GetUtcNow() + lease) ? job : null);
+
     public Task<bool> CompleteAsync(QueueJob job, CancellationToken cancellationToken) =>
         Task.FromResult(WithLease(job, held => jobs.Remove(held)));
 
@@ -199,6 +202,22 @@ public sealed class InMemoryProcessingQueue(TimeProvider time) : IProcessingQueu
             held.VisibleAt = time.GetUtcNow() + delay;
             held.LeaseToken = null;
         }));
+
+    public Task<bool> ReleaseAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken) =>
+        Task.FromResult(WithLease(job, held =>
+        {
+            held.VisibleAt = time.GetUtcNow() + delay;
+            held.LeaseToken = null;
+            held.Attempts--;
+        }));
+
+    public Task<bool> IsEmptyAsync(CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult(jobs.Count == 0);
+        }
+    }
 
     public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) =>
         Task.FromResult(WithLease(job, held =>

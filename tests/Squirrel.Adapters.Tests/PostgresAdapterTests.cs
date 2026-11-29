@@ -70,7 +70,7 @@ public class PostgresProcessingQueueTests(PostgresDatabase database) : Processin
     protected override async Task<IReadOnlyList<ProcessingMessage>> PoisonMessagesAsync()
     {
         await using var db = await database.Contexts.CreateDbContextAsync();
-        return await db.QueueJobs.Where(j => j.PoisonedAt != null).OrderBy(j => j.Id).Select(j => new ProcessingMessage(j.ItemId, j.Reason)).ToListAsync();
+        return await db.QueueJobs.Where(j => j.PoisonedAt != null).OrderBy(j => j.Id).Select(j => new ProcessingMessage(j.ItemId, j.Reason, j.FromStep, j.Kind, j.Lane)).ToListAsync();
     }
 }
 

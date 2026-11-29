@@ -101,11 +101,43 @@ public sealed record TagSummary(string Tag, int Count, string LastUsedAt, IReadO
 
 public sealed record HostCount(string Host, int Count);
 
-/// <summary>Message on the processing queue. FromStep is set only on a reprocess that starts at a later step (summarise).</summary>
+/// <summary>
+/// Message on the processing queue (docs/pipeline-contract.md). FromStep is set only on a reprocess that starts at a later step.
+/// Kind null means a pipeline run. Lane null means the default lane. Null fields are not written.
+/// </summary>
 public sealed record ProcessingMessage(
     string ItemId,
     string Reason,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FromStep = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FromStep = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Lane = null);
+
+/// <summary>Queue lanes. The port uses null for the default lane; configuration names it "default".</summary>
+public static class QueueLanes
+{
+    public const string Default = "default";
+
+    /// <summary>A lane name: 1 to 20 characters a-z and 0-9, not "poison" and not "default" (docs/pipeline-contract.md).</summary>
+    public static bool IsValid(string lane) =>
+        lane.Length is >= 1 and <= 20 && lane.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9')) && lane is not ("poison" or Default);
+
+    /// <summary>Lane names from configuration (comma-separated, priority order) as port lanes: "default" becomes null.</summary>
+    public static IReadOnlyList<string?> Parse(string names)
+    {
+        var lanes = new List<string?>();
+        foreach (var name in names.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (name != Default && !IsValid(name))
+            {
+                throw new ArgumentException($"'{name}' is not a valid lane name.", nameof(names));
+            }
+
+            lanes.Add(name == Default ? null : name);
+        }
+
+        return lanes.Count > 0 ? lanes.Distinct().ToList() : [null];
+    }
+}
 
 public static class CaptureStatus
 {

@@ -35,9 +35,37 @@ Plain JSON, UTF-8, no base64 wrapping. Message TTL is `-1` (never expires).
 | `itemId` | string | The item id. |
 | `reason` | string | `captured`, `reprocess` or `sweep`. |
 | `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch` or `summarise`. Absent means `fetch`. |
+| `kind` | string, optional | What the job does. Absent (null) means `pipeline`: run the item's plan. No other kind exists yet. A worker that does not know the kind poisons the job. |
+| `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. |
 
-The queue has leases (D29): a claim makes a job invisible for the lease and counts one attempt. The worker then completes, abandons or poisons it.
+Absent optional fields are not written, so a message of the previous release is a valid message.
+
+### Leases (D29)
+
+A claim makes one job of one lane invisible for the lease and counts one attempt. The worker then completes, abandons, releases or poisons it.
 If the worker does nothing (for example, it crashed), the job is visible again when the lease ends.
+
+| Operation | Effect | Lease lost |
+|---|---|---|
+| `Claim(lease, lane)` | The next visible job of the lane (null = default lane), or none. Attempts goes up by one. Other lanes are not touched. | — |
+| `Renew(job, lease)` | The job stays invisible for `lease` from now. Returns the job with the lease token to use from now on (a Storage Queue update gives a new token). | returns none, nothing changes |
+| `Complete(job)` | Deletes the job. | false, nothing changes |
+| `Abandon(job, delay)` | The job is visible again after `delay`. The attempt counts. | false, nothing changes |
+| `Release(job, delay)` | Like abandon, but the attempt does not count: the next claim has the same attempts as this one. For a stop that is not the job's fault (shutdown, usage limit). | false, nothing changes |
+| `Poison(job)` | Moves the job to the poison store, where no claim returns it. | false, nothing changes |
+| `IsEmpty()` | True when the queue holds no job in any lane: none visible, leased or delayed. Poisoned jobs do not count. | — |
+
+The lease is lost when a later claim or an abandon, release or poison has the job, or when the job is gone.
+
+### Adapters
+
+| Adapter | Lanes | Attempts | Release |
+|---|---|---|---|
+| PostgreSQL | column `lane` (null = default); also column `kind` | column `attempts` | `attempts - 1` |
+| Storage Queue | one queue per lane: the default lane is `captures`, lane `x` is `captures-x` (made on the first enqueue). One poison queue `captures-poison` for all lanes | the dequeue count plus `priorAttempts` | sends a copy with `priorAttempts` = attempts - 1 and deletes the claimed message |
+| In memory | a field per job | a field per job | attempts - 1 |
+
+`priorAttempts` (integer, optional) is the Storage Queue adapter's own field in the message body: the claims of an earlier copy of the message. Other adapters and the worker ignore it.
 
 ## Worker rules
 
@@ -45,7 +73,11 @@ If the worker does nothing (for example, it crashed), the job is visible again w
 - The worker skips a `captured` or `sweep` job when the item already has a final status (`summarised`, `needs-extractor`, `failed`, `blocked-auth`). It always runs a `reprocess` job.
 - A claim with more attempts than `Worker:MaxAttempts` poisons the job and sets the item to `failed` with a `pipeline` step that says why (D18). So does a transient failure on the last allowed attempt.
 - A transient failure (a handler throws) abandons the job with back-off: `RetryBaseDelay * 2^(attempt - 1)`, at most `RetryMaxDelay`.
-- The sweep (D19) queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`.
+- One worker loop. It claims from the lanes in `Worker:Lanes` (comma-separated, priority order, `default` is the default lane; default `default`): the first lane with a visible job wins. No parallel jobs.
+- While a job runs, the worker renews its lease every third of `Worker:Lease`. When a renewal finds the lease lost, the worker stops the run and leaves the job and the item to the new claimer.
+- Shutdown during a run: the worker stops the run, sets the item status back to the status it had before the run (when it is still `processing`), and releases the job (the attempt does not count).
+- Complete, abandon, release and poison respect a lost lease: when one returns false, the worker logs it and changes nothing else. A lost lease on poison does not set the item to `failed`.
+- The sweep (D19) runs only when the queue is empty (`IsEmpty`). Then it queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`. So it never queues a second job for an item that has one. Items stuck during a backlog wait until the backlog is done.
 
 ## Pipeline steps
 

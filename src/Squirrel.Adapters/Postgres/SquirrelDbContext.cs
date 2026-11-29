@@ -93,6 +93,12 @@ public sealed class QueueJobRow
 
     /// <summary>The step a reprocess starts at. Null means every step.</summary>
     public string? FromStep { get; set; }
+
+    /// <summary>What the job does. Null means a pipeline run.</summary>
+    public string? Kind { get; set; }
+
+    /// <summary>The lane. Null means the default lane.</summary>
+    public string? Lane { get; set; }
 }
 
 /// <summary>One large text of an item (ContentStore).</summary>

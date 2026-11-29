@@ -18,6 +18,7 @@ public class JobProcessorTests
     };
 
     private readonly FakeHandler fetchHandler;
+    private readonly PipelineRunner runner;
     private readonly JobProcessor processor;
 
     public JobProcessorTests()
@@ -34,8 +35,8 @@ public class JobProcessorTests
             c.Summary = "summary";
             return StepOutcome.Done([]);
         });
-        var runner = new PipelineRunner(new HandlerRegistry([fetchHandler, extract, summarise]), store, store, time, NullLogger<PipelineRunner>.Instance);
-        processor = new JobProcessor(queue, store, runner, options, NullLogger<JobProcessor>.Instance);
+        runner = new PipelineRunner(new HandlerRegistry([fetchHandler, extract, summarise]), store, store, time, NullLogger<PipelineRunner>.Instance);
+        processor = new JobProcessor(queue, store, runner, options, time, NullLogger<JobProcessor>.Instance);
     }
 
     private async Task<CaptureItem> Stored(string id) => (await store.GetAsync(id, CancellationToken.None))!;
@@ -85,9 +86,9 @@ public class JobProcessorTests
 
         Assert.Equal("processing", (await Stored("a")).Status);
         time.Now += TimeSpan.FromSeconds(29);
-        Assert.Null(await queue.ClaimAsync(TimeSpan.FromMinutes(1), CancellationToken.None));
+        Assert.Null(await queue.ClaimAsync(TimeSpan.FromMinutes(1), null, CancellationToken.None));
         time.Now += TimeSpan.FromSeconds(2);
-        Assert.Equal(2, (await queue.ClaimAsync(TimeSpan.FromMinutes(1), CancellationToken.None))!.Attempts);
+        Assert.Equal(2, (await queue.ClaimAsync(TimeSpan.FromMinutes(1), null, CancellationToken.None))!.Attempts);
     }
 
     [Fact]
@@ -116,7 +117,7 @@ public class JobProcessorTests
         for (var crash = 0; crash < options.MaxAttempts; crash++)
         {
             // A worker that dies keeps the lease until it ends.
-            await queue.ClaimAsync(options.Lease, CancellationToken.None);
+            await queue.ClaimAsync(options.Lease, null, CancellationToken.None);
             time.Now += options.Lease + TimeSpan.FromSeconds(1);
         }
 
@@ -169,6 +170,100 @@ public class JobProcessorTests
         Assert.Empty(queue.Messages);
     }
 
+    [Fact]
+    public async Task Lanes_are_claimed_in_priority_order()
+    {
+        foreach (var id in new[] { "a", "b" })
+        {
+            await store.CreateIfAbsentAsync(Items.New(id), CancellationToken.None);
+        }
+
+        await Enqueue("a");
+        await queue.EnqueueAsync(new ProcessingMessage("b", ProcessingReason.Captured, Lane: "fast"), CancellationToken.None);
+        var laned = new JobProcessor(queue, store, runner, new WorkerOptions { Lanes = "fast, default" }, time, NullLogger<JobProcessor>.Instance);
+
+        Assert.True(await laned.ProcessNextAsync(CancellationToken.None));
+        Assert.Equal(("captured", "summarised"), ((await Stored("a")).Status, (await Stored("b")).Status));
+        Assert.True(await laned.ProcessNextAsync(CancellationToken.None));
+        Assert.Equal("summarised", (await Stored("a")).Status);
+        Assert.False(await laned.ProcessNextAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_worker_without_a_lane_in_its_list_leaves_that_lane_alone()
+    {
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await queue.EnqueueAsync(new ProcessingMessage("a", ProcessingReason.Captured, Lane: "slow"), CancellationToken.None);
+
+        Assert.False(await processor.ProcessNextAsync(CancellationToken.None));
+        Assert.Single(queue.Messages);
+    }
+
+    [Fact]
+    public async Task A_job_of_an_unknown_kind_is_poisoned_without_work()
+    {
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await queue.EnqueueAsync(new ProcessingMessage("a", ProcessingReason.Captured, Kind: "research"), CancellationToken.None);
+
+        Assert.True(await processor.ProcessNextAsync(CancellationToken.None));
+
+        Assert.Equal(0, fetchHandler.Runs);
+        Assert.Equal("captured", (await Stored("a")).Status);
+        Assert.Single(queue.PoisonMessages);
+    }
+
+    [Fact]
+    public async Task Shutdown_during_a_run_releases_the_job_without_an_attempt_and_sets_the_status_back()
+    {
+        await store.CreateIfAbsentAsync(Items.New("a", status: "summarised"), CancellationToken.None);
+        await Enqueue("a", ProcessingReason.Reprocess);
+        using var shutdown = new CancellationTokenSource();
+        fetch = _ =>
+        {
+            shutdown.Cancel();
+            throw new OperationCanceledException(shutdown.Token);
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => processor.ProcessNextAsync(shutdown.Token));
+
+        Assert.Equal("summarised", (await Stored("a")).Status);
+        var again = await queue.ClaimAsync(options.Lease, null, CancellationToken.None);
+        Assert.Equal(1, again?.Attempts);
+    }
+
+    [Fact]
+    public async Task A_poison_that_finds_the_lease_lost_does_not_fail_the_item()
+    {
+        var lossy = new LeaseLosingQueue(queue);
+        var processorWithLoss = new JobProcessor(lossy, store, runner, options, time, NullLogger<JobProcessor>.Instance);
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await Enqueue("a");
+        for (var crash = 0; crash < options.MaxAttempts; crash++)
+        {
+            await queue.ClaimAsync(options.Lease, null, CancellationToken.None);
+            time.Now += options.Lease + TimeSpan.FromSeconds(1);
+        }
+
+        await processorWithLoss.ProcessNextAsync(CancellationToken.None);
+
+        Assert.Equal("captured", (await Stored("a")).Status);
+        Assert.Empty(queue.PoisonMessages);
+    }
+
+    [Fact]
+    public async Task A_lost_lease_on_complete_or_abandon_changes_nothing_else()
+    {
+        var lossy = new LeaseLosingQueue(queue);
+        var processorWithLoss = new JobProcessor(lossy, store, runner, options, time, NullLogger<JobProcessor>.Instance);
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await Enqueue("a");
+
+        Assert.True(await processorWithLoss.ProcessNextAsync(CancellationToken.None));
+
+        Assert.Equal("summarised", (await Stored("a")).Status);
+        Assert.Single(queue.Messages); // the complete found the lease lost: the job stays for the lease holder
+    }
+
     [Theory]
     [InlineData(1, 30)]
     [InlineData(2, 60)]
@@ -177,6 +272,26 @@ public class JobProcessorTests
     [InlineData(40, 1800)]
     public void Back_off_doubles_per_attempt_up_to_the_maximum(int attempt, int seconds) =>
         Assert.Equal(TimeSpan.FromSeconds(seconds), processor.Backoff(attempt));
+}
+
+/// <summary>A queue whose complete, abandon, release and poison always find the lease lost.</summary>
+internal sealed class LeaseLosingQueue(IProcessingQueue inner) : IProcessingQueue
+{
+    public Task EnqueueAsync(ProcessingMessage message, CancellationToken cancellationToken) => inner.EnqueueAsync(message, cancellationToken);
+
+    public Task<QueueJob?> ClaimAsync(TimeSpan lease, string? lane, CancellationToken cancellationToken) => inner.ClaimAsync(lease, lane, cancellationToken);
+
+    public Task<QueueJob?> RenewAsync(QueueJob job, TimeSpan lease, CancellationToken cancellationToken) => Task.FromResult<QueueJob?>(null);
+
+    public Task<bool> CompleteAsync(QueueJob job, CancellationToken cancellationToken) => Task.FromResult(false);
+
+    public Task<bool> AbandonAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken) => Task.FromResult(false);
+
+    public Task<bool> ReleaseAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken) => Task.FromResult(false);
+
+    public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) => Task.FromResult(false);
+
+    public Task<bool> IsEmptyAsync(CancellationToken cancellationToken) => inner.IsEmptyAsync(cancellationToken);
 }
 
 public class SweeperTests
@@ -199,6 +314,17 @@ public class SweeperTests
 
         Assert.Equal(["archived", "old"], queue.Messages.Select(m => m.ItemId).Order(StringComparer.Ordinal));
         Assert.All(queue.Messages, m => Assert.Equal(ProcessingReason.Sweep, m.Reason));
+    }
+
+    [Fact]
+    public async Task Does_nothing_while_the_queue_has_a_job_so_no_item_gets_a_second_job()
+    {
+        await store.CreateIfAbsentAsync(Items.New("old", receivedAt: "2026-11-28T00:00:00.000Z"), CancellationToken.None);
+        await queue.EnqueueAsync(new ProcessingMessage("old", ProcessingReason.Captured), CancellationToken.None);
+        await queue.ClaimAsync(TimeSpan.FromMinutes(1), null, CancellationToken.None);
+
+        Assert.Equal(0, await Sweeper().SweepAsync(CancellationToken.None));
+        Assert.Single(queue.Messages);
     }
 
     [Fact]

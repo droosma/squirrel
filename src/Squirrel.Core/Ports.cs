@@ -50,28 +50,48 @@ public interface IContentStore
 }
 
 /// <summary>
-/// Outbound port: the queue of items to process, with leases (D29).
-/// A claim makes a job invisible for the lease. The worker then completes, abandons or poisons it.
+/// Outbound port: the queue of items to process, with leases (D29) and lanes (docs/pipeline-contract.md, "Queue message").
+/// A claim makes a job invisible for the lease. The worker then completes, abandons, releases or poisons it.
 /// If the worker does nothing (for example, it crashed), the job is visible again when the lease ends.
+/// The lease is lost when a later claim or an abandon, release or poison has the job, or when the job is gone.
 /// </summary>
 public interface IProcessingQueue
 {
+    /// <summary>Adds a job to the lane of the message (null = the default lane).</summary>
     Task EnqueueAsync(ProcessingMessage message, CancellationToken cancellationToken);
 
-    /// <summary>Leases one visible job: it is invisible for <paramref name="lease"/> and its attempt count goes up by one. Null when no job is visible.</summary>
-    Task<QueueJob?> ClaimAsync(TimeSpan lease, CancellationToken cancellationToken);
+    /// <summary>
+    /// Leases one visible job of <paramref name="lane"/> (null = the default lane): it is invisible for <paramref name="lease"/>
+    /// and its attempt count goes up by one. Null when no job of the lane is visible.
+    /// </summary>
+    Task<QueueJob?> ClaimAsync(TimeSpan lease, string? lane, CancellationToken cancellationToken);
 
-    /// <summary>Deletes the job. False when the lease is lost (a later claim or an abandon has the job), and then nothing changes.</summary>
+    /// <summary>
+    /// Keeps the job invisible for <paramref name="lease"/> from now. Returns the job with the lease token to use from now on,
+    /// or null when the lease is lost (then nothing changes).
+    /// </summary>
+    Task<QueueJob?> RenewAsync(QueueJob job, TimeSpan lease, CancellationToken cancellationToken);
+
+    /// <summary>Deletes the job. False when the lease is lost, and then nothing changes.</summary>
     Task<bool> CompleteAsync(QueueJob job, CancellationToken cancellationToken);
 
-    /// <summary>Ends the lease: the job is visible again after <paramref name="delay"/>. False when the lease is lost, and then nothing changes.</summary>
+    /// <summary>Ends the lease: the job is visible again after <paramref name="delay"/>. The attempt counts. False when the lease is lost, and then nothing changes.</summary>
     Task<bool> AbandonAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Like <see cref="AbandonAsync"/>, but the attempt does not count: the next claim has the same Attempts as <paramref name="job"/>.
+    /// For a stop that is not the job's fault (shutdown, a usage limit). False when the lease is lost, and then nothing changes.
+    /// </summary>
+    Task<bool> ReleaseAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken);
 
     /// <summary>
     /// Moves the job to the poison store, where no claim returns it. The worker calls this when Attempts is above its maximum (D18).
     /// False when the lease is lost, and then nothing changes.
     /// </summary>
     Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken);
+
+    /// <summary>True when no job is in the queue in any lane: none visible, leased or delayed. Poisoned jobs do not count.</summary>
+    Task<bool> IsEmptyAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>A claimed job. Attempts counts the claims, this one included. LeaseToken identifies this claim.</summary>

@@ -5,8 +5,8 @@ namespace Squirrel.Core;
 /// <summary>Worker settings (configuration section Worker). Defaults fit one user on one machine.</summary>
 public sealed class WorkerOptions
 {
-    /// <summary>How long a claimed job stays invisible. Longer than the longest run (fetch + Claude Code timeout).</summary>
-    public TimeSpan Lease { get; set; } = TimeSpan.FromMinutes(10);
+    /// <summary>How long a claimed job stays invisible. The worker renews it every third of this while the job runs.</summary>
+    public TimeSpan Lease { get; set; } = TimeSpan.FromMinutes(2);
 
     /// <summary>Runs per job. A claim above this number poisons the job and sets the item to failed (D18, D29).</summary>
     public int MaxAttempts { get; set; } = 5;
@@ -24,67 +24,39 @@ public sealed class WorkerOptions
 
     /// <summary>An item that stays in captured longer than this after receivedAt is queued again by the sweep.</summary>
     public TimeSpan StuckAfter { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>The lanes to claim from, comma-separated, in priority order. "default" is the default lane.</summary>
+    public string Lanes { get; set; } = QueueLanes.Default;
 }
 
 /// <summary>
-/// Claims one job and handles it: runs the pipeline, then completes, abandons with back-off, or poisons (D18, D29).
-/// A job whose item is gone is completed without work (docs/pipeline-contract.md, "Worker rules").
+/// Claims one job and handles it: runs the pipeline, then completes, abandons with back-off, releases or poisons (D18, D29).
+/// The lease is renewed while the pipeline runs. A job whose item is gone is completed without work
+/// (docs/pipeline-contract.md, "Worker rules").
 /// </summary>
-public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, PipelineRunner runner, WorkerOptions options, ILogger<JobProcessor> logger)
+public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, PipelineRunner runner, WorkerOptions options, TimeProvider time, ILogger<JobProcessor> logger)
 {
     private static readonly HashSet<string> FinalStatuses =
         [CaptureStatus.Summarised, CaptureStatus.NeedsExtractor, CaptureStatus.Failed, CaptureStatus.BlockedAuth];
 
-    /// <summary>Handles one job. False when no job is visible.</summary>
+    // How long the clean-up after a shutdown may take (set the status back, release the job).
+    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(10);
+
+    private readonly IReadOnlyList<string?> lanes = QueueLanes.Parse(options.Lanes);
+
+    /// <summary>Claims from the lanes in priority order and handles the first job. False when no lane has a visible job.</summary>
     public async Task<bool> ProcessNextAsync(CancellationToken cancellationToken)
     {
-        var job = await queue.ClaimAsync(options.Lease, cancellationToken);
-        if (job is null)
+        foreach (var lane in lanes)
         {
-            return false;
+            if (await queue.ClaimAsync(options.Lease, lane, cancellationToken) is { } job)
+            {
+                await HandleAsync(job, cancellationToken);
+                return true;
+            }
         }
 
-        var message = job.Message;
-        var item = await store.GetAsync(message.ItemId, cancellationToken);
-        if (item is null)
-        {
-            logger.LogInformation("{ItemId}: the item is gone; job {JobId} completed without work.", message.ItemId, job.Id);
-            await queue.CompleteAsync(job, cancellationToken);
-            return true;
-        }
-
-        if (job.Attempts > options.MaxAttempts)
-        {
-            await PoisonAsync(job, LastError(item), cancellationToken);
-            return true;
-        }
-
-        if (message.Reason != ProcessingReason.Reprocess && FinalStatuses.Contains(item.Status))
-        {
-            logger.LogInformation("{ItemId}: status is {Status}; {Reason} job {JobId} skipped.", item.Id, item.Status, message.Reason, job.Id);
-            await queue.CompleteAsync(job, cancellationToken);
-            return true;
-        }
-
-        logger.LogInformation("{ItemId}: {Reason} job {JobId}, attempt {Attempt}, {Url}", item.Id, message.Reason, job.Id, job.Attempts, item.Url);
-        var result = await runner.RunAsync(item, message.FromStep, cancellationToken);
-        if (result.Outcome != RunOutcome.Transient)
-        {
-            logger.LogInformation("{ItemId}: {Outcome} {Status}", item.Id, result.Outcome, result.Status);
-            await queue.CompleteAsync(job, cancellationToken);
-        }
-        else if (job.Attempts >= options.MaxAttempts)
-        {
-            await PoisonAsync(job, result.Error, cancellationToken);
-        }
-        else
-        {
-            var delay = Backoff(job.Attempts);
-            logger.LogInformation("{ItemId}: retry in {Delay} ({Error})", item.Id, delay, result.Error);
-            await queue.AbandonAsync(job, delay, cancellationToken);
-        }
-
-        return true;
+        return false;
     }
 
     /// <summary>RetryBaseDelay * 2^(attempt - 1), at most RetryMaxDelay.</summary>
@@ -95,23 +67,196 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, Pi
         return delay < options.RetryMaxDelay ? delay : options.RetryMaxDelay;
     }
 
+    private async Task HandleAsync(QueueJob job, CancellationToken cancellationToken)
+    {
+        var message = job.Message;
+        if (message.Kind is not null)
+        {
+            logger.LogWarning("{ItemId}: job {JobId} has kind '{Kind}', which this worker does not know; poisoned.", message.ItemId, job.Id, message.Kind);
+            await LeaseResultAsync(queue.PoisonAsync(job, cancellationToken), job, "poison");
+            return;
+        }
+
+        var item = await store.GetAsync(message.ItemId, cancellationToken);
+        if (item is null)
+        {
+            logger.LogInformation("{ItemId}: the item is gone; job {JobId} completed without work.", message.ItemId, job.Id);
+            await LeaseResultAsync(queue.CompleteAsync(job, cancellationToken), job, "complete");
+            return;
+        }
+
+        if (job.Attempts > options.MaxAttempts)
+        {
+            await PoisonAsync(job, LastError(item), cancellationToken);
+            return;
+        }
+
+        if (message.Reason != ProcessingReason.Reprocess && FinalStatuses.Contains(item.Status))
+        {
+            logger.LogInformation("{ItemId}: status is {Status}; {Reason} job {JobId} skipped.", item.Id, item.Status, message.Reason, job.Id);
+            await LeaseResultAsync(queue.CompleteAsync(job, cancellationToken), job, "complete");
+            return;
+        }
+
+        logger.LogInformation("{ItemId}: {Reason} job {JobId}, attempt {Attempt}, {Url}", item.Id, message.Reason, job.Id, job.Attempts, item.Url);
+        using var run = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var lease = new LeaseKeeper(queue, job, options.Lease, time, run, logger);
+        PipelineResult result;
+        try
+        {
+            result = await runner.RunAsync(item, message.FromStep, run.Token);
+        }
+        catch (OperationCanceledException) when (run.IsCancellationRequested)
+        {
+            await lease.StopAsync();
+            if (!lease.Lost)
+            {
+                await StopAsync(lease.Job, item.Status);
+                throw;
+            }
+
+            result = new PipelineResult(RunOutcome.Transient, Error: "lease lost");
+        }
+
+        await lease.StopAsync();
+        job = lease.Job;
+        if (lease.Lost)
+        {
+            logger.LogWarning("{ItemId}: the lease of job {JobId} was lost during the run; the new claimer has the job.", item.Id, job.Id);
+        }
+        else if (result.Outcome != RunOutcome.Transient)
+        {
+            logger.LogInformation("{ItemId}: {Outcome} {Status}", item.Id, result.Outcome, result.Status);
+            await LeaseResultAsync(queue.CompleteAsync(job, cancellationToken), job, "complete");
+        }
+        else if (job.Attempts >= options.MaxAttempts)
+        {
+            await PoisonAsync(job, result.Error, cancellationToken);
+        }
+        else
+        {
+            var delay = Backoff(job.Attempts);
+            logger.LogInformation("{ItemId}: retry in {Delay} ({Error})", item.Id, delay, result.Error);
+            await LeaseResultAsync(queue.AbandonAsync(job, delay, cancellationToken), job, "abandon");
+        }
+    }
+
+    /// <summary>
+    /// Shutdown during a run (BUG-7): the status goes back to what it was before the run when it is still processing,
+    /// and the job is released, so the stop does not count as an attempt.
+    /// </summary>
+    private async Task StopAsync(QueueJob job, string statusBefore)
+    {
+        using var limit = new CancellationTokenSource(StopTimeout);
+        try
+        {
+            await store.UpdatePipelineAsync(job.Message.ItemId, i => i.Status == CaptureStatus.Processing ? i with { Status = statusBefore } : i, limit.Token);
+            await LeaseResultAsync(queue.ReleaseAsync(job, TimeSpan.Zero, limit.Token), job, "release");
+            logger.LogInformation("{ItemId}: stopped by shutdown; job {JobId} released.", job.Message.ItemId, job.Id);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "{ItemId}: clean-up after the shutdown failed; the lease ends by itself.", job.Message.ItemId);
+        }
+    }
+
     private async Task PoisonAsync(QueueJob job, string? lastError, CancellationToken cancellationToken)
     {
         var error = $"Stopped after {job.Attempts} attempts. Last error: {lastError ?? "unknown"}";
         logger.LogWarning("{ItemId}: {Error}", job.Message.ItemId, error);
-        await queue.PoisonAsync(job, cancellationToken);
-        await runner.MarkFailedAsync(job.Message.ItemId, error, cancellationToken);
+        if (await LeaseResultAsync(queue.PoisonAsync(job, cancellationToken), job, "poison"))
+        {
+            await runner.MarkFailedAsync(job.Message.ItemId, error, cancellationToken);
+        }
+    }
+
+    /// <summary>Logs a lost lease (then the queue changed nothing) and returns the queue's answer.</summary>
+    private async Task<bool> LeaseResultAsync(Task<bool> operation, QueueJob job, string name)
+    {
+        if (await operation)
+        {
+            return true;
+        }
+
+        logger.LogWarning("{ItemId}: {Operation} of job {JobId} found the lease lost; nothing changed.", job.Message.ItemId, name, job.Id);
+        return false;
     }
 
     private static string? LastError(CaptureItem item) => item.Steps.LastOrDefault(s => s.Error is not null)?.Error;
 }
 
+/// <summary>
+/// Renews the lease of a running job every third of the lease (D29). A renewal that finds the lease lost cancels the run.
+/// A renewal that throws (for example, the database is down for a moment) is logged and tried again at the next interval.
+/// </summary>
+internal sealed class LeaseKeeper
+{
+    private readonly CancellationTokenSource stop = new();
+    private readonly Task loop;
+
+    public LeaseKeeper(IProcessingQueue queue, QueueJob job, TimeSpan lease, TimeProvider time, CancellationTokenSource run, ILogger logger)
+    {
+        Job = job;
+        loop = Task.Run(async () =>
+        {
+            while (true)
+            {
+                try
+                {
+                    await Task.Delay(lease / 3, time, stop.Token);
+                    if (await queue.RenewAsync(Job, lease, stop.Token) is not { } renewed)
+                    {
+                        Lost = true;
+                        await run.CancelAsync();
+                        return;
+                    }
+
+                    Job = renewed;
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "{ItemId}: lease renewal of job {JobId} failed; trying again.", Job.Message.ItemId, Job.Id);
+                }
+            }
+        });
+    }
+
+    /// <summary>The job with the latest lease token.</summary>
+    public QueueJob Job { get; private set; }
+
+    public bool Lost { get; private set; }
+
+    /// <summary>Stops renewing and waits for a renewal in flight. Safe to call twice.</summary>
+    public async Task StopAsync()
+    {
+        if (!stop.IsCancellationRequested)
+        {
+            await stop.CancelAsync();
+        }
+
+        await loop;
+    }
+}
+
 /// <summary>The sweep (D19): queues items that stay in captured too long, for example after a failed enqueue.</summary>
 public sealed class Sweeper(ICaptureStore store, IProcessingQueue queue, TimeProvider time, WorkerOptions options, ILogger<Sweeper> logger)
 {
-    /// <summary>Enqueues a sweep job for every item in captured with receivedAt before now - StuckAfter. Returns the number of jobs.</summary>
+    /// <summary>
+    /// Only when the queue is empty (BUG-4: never a second job for an item that has one): enqueues a sweep job for every item
+    /// in captured with receivedAt before now - StuckAfter. Returns the number of jobs.
+    /// </summary>
     public async Task<int> SweepAsync(CancellationToken cancellationToken)
     {
+        if (!await queue.IsEmptyAsync(cancellationToken))
+        {
+            logger.LogDebug("Sweep skipped: the queue has jobs.");
+            return 0;
+        }
+
         var cutoff = time.GetUtcNow() - options.StuckAfter;
         var query = new CaptureQuery(CaptureStatus.Captured, null, null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
         var count = 0;

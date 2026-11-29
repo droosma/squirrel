@@ -105,13 +105,19 @@ public sealed class FakeProcessingQueue : IProcessingQueue
     }
 
     // Core only enqueues. The shared adapter suite covers the lease operations.
-    public Task<QueueJob?> ClaimAsync(TimeSpan lease, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<QueueJob?> ClaimAsync(TimeSpan lease, string? lane, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<QueueJob?> RenewAsync(QueueJob job, TimeSpan lease, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public Task<bool> CompleteAsync(QueueJob job, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public Task<bool> AbandonAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+    public Task<bool> ReleaseAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken) => throw new NotSupportedException();
+
     public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> IsEmptyAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
 }
 
 public sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
