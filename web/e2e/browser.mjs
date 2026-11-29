@@ -1,0 +1,141 @@
+// Minimal Chrome DevTools Protocol client for headless Edge or Chrome. No third-party packages.
+// Set BROWSER_PATH to use another Chromium browser.
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const CANDIDATES = [
+  process.env.BROWSER_PATH,
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  '/usr/bin/microsoft-edge',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+].filter(Boolean);
+
+export function findBrowser() {
+  return CANDIDATES.find((p) => existsSync(p)) ?? null;
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Starts the browser and connects over CDP. extraArgs: more command-line switches. */
+export async function launch({ extraArgs = [] } = {}) {
+  const exe = findBrowser();
+  if (!exe) throw new Error('No Chromium browser found. Set BROWSER_PATH.');
+  const profile = await mkdtemp(join(tmpdir(), 'squirrel-e2e-'));
+  const proc = spawn(exe, [
+    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+    '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-sync', ...extraArgs, 'about:blank',
+  ], { stdio: 'ignore' });
+
+  let endpoint = null;
+  for (let i = 0; i < 100 && !endpoint; i++) {
+    await sleep(100);
+    try {
+      const [port, path] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n');
+      endpoint = `ws://127.0.0.1:${port.trim()}${path.trim()}`;
+    } catch { /* not written yet */ }
+  }
+  if (!endpoint) {
+    proc.kill();
+    throw new Error('The browser did not open a DevTools port within 10 s.');
+  }
+
+  const ws = new WebSocket(endpoint);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  let nextId = 1;
+  const pending = new Map();
+  const listeners = [];
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data);
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) reject(new Error(`${msg.error.message} ${msg.error.data ?? ''}`));
+      else resolve(msg.result);
+    } else if (msg.method) {
+      for (const fn of listeners) fn(msg);
+    }
+  };
+
+  function send(method, params = {}, sessionId = undefined) {
+    const id = nextId++;
+    ws.send(JSON.stringify({ id, method, params, sessionId }));
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      setTimeout(() => {
+        if (pending.delete(id)) reject(new Error(`CDP ${method} timed out`));
+      }, 15000);
+    });
+  }
+
+  return {
+    send,
+    onEvent: (fn) => listeners.push(fn),
+    async newPage(url = 'about:blank') {
+      const { targetId } = await send('Target.createTarget', { url });
+      const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+      return page(send, sessionId, targetId);
+    },
+    /** Attaches to an existing target (for example an extension popup or service worker). */
+    async attach(targetId) {
+      const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+      return page(send, sessionId, targetId);
+    },
+    async close() {
+      try { await send('Browser.close'); } catch { /* already gone */ }
+      ws.close();
+      await sleep(300);
+      proc.kill();
+      await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+    },
+  };
+}
+
+function page(send, sessionId, targetId) {
+  const api = {
+    targetId,
+    sessionId,
+    async evaluate(expression) {
+      const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
+      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+      return result.value;
+    },
+    /** Polls the expression until it returns a truthy value. Navigation errors count as "not yet". */
+    async waitFor(expression, { timeout = 10000, what = expression } = {}) {
+      const end = Date.now() + timeout;
+      let last = null;
+      while (Date.now() < end) {
+        try {
+          const value = await api.evaluate(expression);
+          if (value) return value;
+        } catch (err) {
+          last = err;
+        }
+        await sleep(100);
+      }
+      throw new Error(`Timed out waiting for: ${what}${last ? ` (last error: ${last.message})` : ''}`);
+    },
+    async goto(url) {
+      await send('Page.navigate', { url }, sessionId);
+      await api.waitFor(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`, { what: `load ${url}` });
+    },
+    /** Types into a focused input like a user: insertText fires input events. */
+    async type(selector, text) {
+      await api.evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+      await send('Input.insertText', { text }, sessionId);
+    },
+    async press(key) {
+      const code = key === 'Enter' ? 13 : 0;
+      for (const type of ['keyDown', 'keyUp']) {
+        await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code, text: type === 'keyDown' && key === 'Enter' ? '\r' : undefined }, sessionId);
+      }
+    },
+    close: () => send('Target.closeTarget', { targetId }),
+  };
+  return api;
+}
