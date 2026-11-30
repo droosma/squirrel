@@ -166,3 +166,4 @@ A shared Instagram reel with a note arrived in Cosmos (`client` pwa/1, `sourceTy
   `ProcessClaudeCli` passes a minimal environment (system basics, `CLAUDE_CODE_*`, `ANTHROPIC_*`, `DISABLE_*`).
   Emulation: `bash deploy/test/test-install.sh` (Docker; delete `dist/squirrel-0.0.0-testbase-*` after a code change). Docker only: the test points `/etc/resolv.conf` at Docker's upstream resolver, because `flush ruleset` removes Docker's DNS NAT rules.
   The parked run had 40/43; the 3 failures were the backup folder (now owned by `postgres`) and the Docker DNS stand-in.
+
