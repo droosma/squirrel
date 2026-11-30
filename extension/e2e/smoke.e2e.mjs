@@ -60,6 +60,8 @@ before(async () => {
 
   browser = await launch({ pipe: true, extraArgs: ['--enable-unsafe-extension-debugging'] });
   const { id } = await browser.send('Extensions.loadUnpacked', { path: dir });
+  // The manifest key gives every install the same id (tests/shared.test.js, Auth:ExtensionOrigins).
+  assert.equal(id, 'meggmfccnnkhiioojonkdoehhjmikmfl');
   ext = await browser.newPage(`chrome-extension://${id}/options.html`);
   await ext.waitFor(`location.protocol === 'chrome-extension:' && typeof chrome?.storage?.sync === 'object' && document.readyState === 'complete'`, { what: 'options page' });
   await ext.evaluate(`chrome.storage.sync.set({ origin: ${JSON.stringify(base)} })`);

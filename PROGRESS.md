@@ -27,7 +27,7 @@ Read DESIGN.md and docs/capture-contract.md first.
 
 ## Backlog
 
-The backlog lives in GitHub issues: https://github.com/droosma/squirrel/issues. Phases below are history; new work starts as an issue.
+The backlog lives in GitHub issues: https://github.com/droosma/squirrel/issues (board: https://github.com/users/droosma/projects/1). Phases below are history; new work starts as an issue.
 
 ## Rules for this run
 
