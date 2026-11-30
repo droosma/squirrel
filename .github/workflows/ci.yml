@@ -80,7 +80,7 @@ jobs:
             apk add --no-cache -q --repository https://dl-cdn.alpinelinux.org/alpine/edge/main --repository https://dl-cdn.alpinelinux.org/alpine/edge/community dotnet11-runtime
             cs="Host=127.0.0.1;Database=squirrel;Username=squirrel;Password=squirrel"
             /bundle/efbundle --connection "$cs"
-            /bundle/efbundle --connection "$cs" | tee /tmp/second.log
+            /bundle/efbundle --connection "$cs" 2>&1 | tee /tmp/second.log
             grep -q "No migrations were applied" /tmp/second.log'
       - name: Upload the bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
