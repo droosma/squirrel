@@ -25,6 +25,10 @@ Read DESIGN.md and docs/capture-contract.md first.
 | A1 | Review fixes: SEC-1..10, BUG-1..9, TEST-1, ARCH-1..5, REL-1..4, INST-1..4 (docs/reviews/2026-11-29-review-backlog.md) | agents | done (2026-11-29), only UPG-1 (.NET 11) open. Flaky update check: root cause fixed in the product (D53) | CI green on `4bed9d5`; later commits checked locally (Actions minutes used up) |
 | G1 | Go public: full local check, squash history to one commit, secret scan (gitleaks + trufflehog, all refs, Actions logs, author e-mail), user's final yes, switch to public, enable secret scanning + push protection | main | public-ready (2026-11-30): full local check passed (build 0 warnings; .NET tests; web 78 + E2E 16; extension 16; install check 13/13; shellcheck 0.9.0 clean; test-install 71/71; Azure emulator suite 45 pass + 2 accepted skips; Api.Web Stryker 76.56% vs break 70). Secret scan clean (gitleaks, trufflehog, greps, GitHub settings and logs). History squashed to one commit (option A). Waiting for the user to switch to public | scan report shown to the user; repo public |
 
+## Backlog
+
+The backlog lives in GitHub issues: https://github.com/droosma/squirrel/issues. Phases below are history; new work starts as an issue.
+
 ## Rules for this run
 
 - The user approved the first commit and push (2026-11-27). First commit 3a986c5 is on `main` in the private repo https://github.com/droosma/squirrel. CI (build and test) passed.

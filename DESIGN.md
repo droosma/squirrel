@@ -207,6 +207,8 @@ Our reading: Squirrel is not a product or service for others. It runs the unmodi
 
 ## Ingestion ideas (user direction 2026-11-30, not decided in detail)
 
+Each idea and each parked topic below has a GitHub issue (https://github.com/droosma/squirrel/issues). The issue tracks the work; this file keeps the decisions.
+
 Source: a comparison with Karakeep (https://github.com/karakeep-app/karakeep, https://docs.karakeep.com/).
 
 - **Video and audio (yt-dlp) is a processing step**, owned by a source adapter (first: YouTube). It feeds transcription and analysis. It is not a capture feature.
