@@ -12,7 +12,7 @@ case "$(docker info --format '{{.Architecture}}')" in
     aarch64 | arm64) rid=linux-musl-arm64 ;;
     *) rid=linux-musl-x64 ;;
 esac
-V1=0.0.1-test1 V2=0.0.2-test2 V3=0.0.3-broken
+V1=0.0.1-test1 V2=0.0.2-test2 V3=0.0.3-broken V4=0.0.4-test4
 NET=squirrel-test LXC=squirrel-lxc NGINX_IP=172.31.250.20 LXC_IP=172.31.250.10 OTHER_IP=172.31.250.30
 HOST=squirrel.example.test
 failures=0
@@ -49,6 +49,7 @@ repack() {
 repack "$V1"
 repack "$V2"
 repack "$V3"
+repack "$V4"
 
 echo "== Starting the containers"
 cleanup
@@ -64,14 +65,33 @@ docker exec -d squirrel-other sh -c 'mkdir -p /www && echo lan > /www/index.html
 # Docker only: the container's resolver 127.0.0.11 works through NAT rules in the container, and nftables'
 # "flush ruleset" removes them. A Proxmox LXC has a real resolver, so use Docker's upstream resolver directly.
 lxc "ns=\$(sed -n 's/^# ExtServers: \[host(\([0-9.]*\))\].*/\1/p' /etc/resolv.conf) && [ -n \"\$ns\" ] && printf 'nameserver %s\n' \"\$ns\" > /etc/resolv.conf"
-for version in "$V1" "$V2" "$V3"; do docker cp "$(tarball "$version")" "$LXC:/root/"; docker cp "$(tarball "$version").sha256" "$LXC:/root/"; done
+for version in "$V1" "$V2" "$V3" "$V4"; do docker cp "$(tarball "$version")" "$LXC:/root/"; docker cp "$(tarball "$version").sha256" "$LXC:/root/"; done
 docker cp deploy/proxmox/install/squirrel-install.sh "$LXC:/root/"
+# squirrel-install.sh checks the release with the squirrel.sh next to it, as ct/squirrel.sh pushes both (D55).
+docker cp deploy/proxmox/install/squirrel.sh "$LXC:/root/"
+# other-artifact.sigstore.json: the real attestation bundle of squirrel-extension-0.0.0-dev.1.4e710cd.zip from the manual
+# release.yml run 46441497798 (refs/heads/main). cosign must refuse it for the test tarballs (another digest and ref).
+docker cp deploy/test/other-artifact.sigstore.json "$LXC:/root/"
 check "sshd runs before the install (template stand-in)" lxc "pgrep sshd"
 
-echo "== Installing $V1 (unattended)"
+echo "== Provenance check before the install (D55)"
 install_env="SQUIRREL_HOSTNAME=$HOST SQUIRREL_NGINX_IP=$NGINX_IP SQUIRREL_PORT=8080 SQUIRREL_ALLOWED_USERS=github:42 SQUIRREL_GH_CLIENT_ID=test-client-id SQUIRREL_GH_CLIENT_SECRET=test-client-secret SQUIRREL_CLAUDE_TOKEN=test-claude-token"
+V1_FILE="/root/$(basename "$(tarball "$V1")")"
+installer() { timeout 900 docker exec "$LXC" sh -c "apk add -q bash && env $install_env bash /root/squirrel-install.sh $* </dev/null" 2>&1; }
+nothing_installed() { lxc "[ ! -e /opt/squirrel ] && [ ! -e /etc/init.d/squirrel-web ] && [ -z \"\$(apk info -e postgresql18 aspnetcore10-runtime)\" ]"; }
+refused_with() { local out; if out="$(installer "$2")"; then echo "$out"; return 1; fi; [[ "$out" == *"$1"* ]] || { echo "$out"; return 1; }; }
+check "the install refuses a tarball without its .sigstore.json" refused_with "sigstore.json is missing" "--from $V1_FILE"
+check "nothing is installed after the refusal" nothing_installed
+# The tarball and its checksum are good; the bundle is a real GitHub attestation, but of another file from a branch run.
+lxc "mkdir -p /root/wrong && cp $V1_FILE $V1_FILE.sha256 /root/wrong/ && cp /root/other-artifact.sigstore.json /root/wrong/$(basename "$V1_FILE").sigstore.json"
+check "the install refuses a real attestation of another file (cosign)" refused_with "has no valid build provenance" "--from /root/wrong/$(basename "$V1_FILE")"
+check "nothing is installed after the cosign refusal" nothing_installed
+check "cosign is the Alpine package, 2.4 or later (--new-bundle-format)" lxc "cosign version 2>&1 | grep -qE 'GitVersion: +v?(2\.([4-9]|[1-9][0-9])|[3-9])\.'"
+
+echo "== Installing $V1 (unattended)"
+# The test tarballs are built here, so they have no attestation: --skip-provenance (the checks above cover cosign).
 # The first install downloads the .NET runtime, PostgreSQL and Claude Code: allow 15 minutes.
-timeout 900 docker exec "$LXC" sh -c "apk add -q bash && env $install_env bash /root/squirrel-install.sh --from /root/$(basename "$(tarball "$V1")") </dev/null" || fail "install exits 0"
+installer "--from $V1_FILE --skip-provenance" || fail "install exits 0"
 
 # Requests from nginx carry the public host name, like the nginx config in deploy/proxmox/README.md (AllowedHosts, INST-4).
 web() { from_nginx "curl -s -H 'Host: $HOST' $*"; }
@@ -158,13 +178,22 @@ lxc "squirrel-status" || true
 echo "== Update to $V2 (data must survive)"
 # A poisoned job: the worker leaves it alone, so it must still be there after the update.
 lxc "su -s /bin/sh postgres -c \"psql -q squirrel -c \\\"INSERT INTO queue_jobs (item_id, reason, attempts, poisoned_at) VALUES ('survivor', 'captured', 9, now())\\\"\""
-lxc "squirrel-update --from /root/$(basename "$(tarball "$V2")")" || fail "squirrel-update exits 0"
+lxc "squirrel-update --from /root/$(basename "$(tarball "$V2")") --skip-provenance" || fail "squirrel-update exits 0"
 check "current release is $V2" current_is "$V2"
 check "/health is 200 after the update" healthy
 check "the queue row survived the update" health_has '"queue":{"depth":0,"poisoned":1}'
 # Both use the current release ($V2), which squirrel-update would accept as "already current" without the checks.
-check "squirrel-update refuses a tarball without its .sha256" fails lxc "cp /root/$(basename "$(tarball "$V2")") /tmp/nosum.tar.gz && squirrel-update --from /tmp/nosum.tar.gz"
-check "squirrel-update refuses a wrong checksum" fails lxc "cp /root/$(basename "$(tarball "$V2")") /tmp/badsum.tar.gz && printf '%064d  badsum.tar.gz\n' 0 > /tmp/badsum.tar.gz.sha256 && squirrel-update --from /tmp/badsum.tar.gz"
+# --skip-provenance: only the checksum can stop these two.
+check "squirrel-update refuses a tarball without its .sha256" fails lxc "cp /root/$(basename "$(tarball "$V2")") /tmp/nosum.tar.gz && squirrel-update --from /tmp/nosum.tar.gz --skip-provenance"
+check "squirrel-update refuses a wrong checksum" fails lxc "cp /root/$(basename "$(tarball "$V2")") /tmp/badsum.tar.gz && printf '%064d  badsum.tar.gz\n' 0 > /tmp/badsum.tar.gz.sha256 && squirrel-update --from /tmp/badsum.tar.gz --skip-provenance"
+# The command $2 in the LXC must fail with a message that contains $1.
+lxc_refused() { local out; if out="$(lxc "$2 2>&1")"; then echo "$out"; return 1; fi; [[ "$out" == *"$1"* ]] || { echo "$out"; return 1; }; }
+V4_FILE="/root/$(basename "$(tarball "$V4")")"
+check "squirrel-update refuses a tarball without its .sigstore.json" lxc_refused "sigstore.json is missing" "squirrel-update --from $V4_FILE"
+lxc "cp /root/other-artifact.sigstore.json $V4_FILE.sigstore.json"
+check "squirrel-update refuses a real attestation of another file (cosign)" lxc_refused "has no valid build provenance" "squirrel-update --from $V4_FILE"
+lxc "rm $V4_FILE.sigstore.json"
+check "current release is still $V2 after the refusals" current_is "$V2"
 
 echo "== Rollback"
 lxc "squirrel-rollback" || fail "squirrel-rollback exits 0"
@@ -172,7 +201,7 @@ check "current release is $V1 after the rollback" current_is "$V1"
 check "/health is 200 after the rollback" healthy
 
 echo "== Broken update $V3 (must switch back)"
-if lxc "squirrel-update --from /root/$(basename "$(tarball "$V3")")"; then fail "broken update exits non-zero"; else pass "broken update exits non-zero"; fi
+if lxc "squirrel-update --from /root/$(basename "$(tarball "$V3")") --skip-provenance"; then fail "broken update exits non-zero"; else pass "broken update exits non-zero"; fi
 check "current release is $V1 after the failed update" current_is "$V1"
 check "/health is 200 after the failed update" healthy
 
@@ -187,6 +216,49 @@ check "second run keeps the Claude token" lxc "grep -qx \"CLAUDE_CODE_OAUTH_TOKE
 check "env file is still root:squirrel 0640" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/squirrel.env)\" = 'root:squirrel 640' ]"
 check "/health is 200 after the second run" healthy
 check "the queue row is still there" health_has '"queue":{"depth":0,"poisoned":1}'
+check "the env file allows the release extension by default" lxc "grep -qx \"Auth__ExtensionOrigins='chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl'\" /etc/squirrel/squirrel.env"
+check "cosign and jq are installed for squirrel-update" lxc "command -v cosign && command -v jq"
+
+echo "== squirrel-update from the latest GitHub Release (D55; a fake GitHub API on loopback, nftables allows lo)"
+API=http://127.0.0.1:8099
+fake=dist/fakegh   # relative: docker.exe on Windows does not know the Git Bash /tmp
+rm -rf "$fake"
+mkdir -p "$fake/repos/droosma/squirrel/releases/tags" "$fake/dl"
+# fake_release <tag> <version of the tarball asset>: the release JSON with the fields squirrel.sh reads. No .sigstore.json.
+fake_release() {
+    local name; name="$(basename "$(tarball "$2")")"
+    printf '{"tag_name":"%s","assets":[{"name":"squirrel-extension-0.0.4.zip","browser_download_url":"%s/dl/none"},{"name":"%s","browser_download_url":"%s/dl/%s"},{"name":"%s.sha256","browser_download_url":"%s/dl/%s.sha256"}]}\n' \
+        "$1" "$API" "$name" "$API" "$name" "$name" "$API" "$name"
+}
+fake_release "v$V4" "$V4" > "$fake/repos/droosma/squirrel/releases/latest"
+fake_release "v$V4" "$V4" > "$fake/repos/droosma/squirrel/releases/tags/v$V4"
+# A release whose asset is an older, genuine version: squirrel-update must not install it (no downgrade).
+fake_release "v0.0.9-test9" "$V1" > "$fake/repos/droosma/squirrel/releases/tags/v0.0.9-test9"
+for version in "$V1" "$V4"; do cp "$(tarball "$version")" "$(tarball "$version").sha256" "$fake/dl/"; done
+docker cp "$fake/." "$LXC:/srv/fakegh"
+rm -rf "$fake"
+lxc "apk add -q busybox-extras"
+docker exec -d "$LXC" busybox-extras httpd -f -p 127.0.0.1:8099 -h /srv/fakegh
+gh_api="SQUIRREL_GITHUB_API=$API"
+check "squirrel-update (latest) refuses a release without .sigstore.json" lxc_refused "sigstore.json is missing" "$gh_api squirrel-update"
+check "current release is still $V1" current_is "$V1"
+lxc "$gh_api squirrel-update --skip-provenance" || fail "squirrel-update (latest) exits 0"
+check "squirrel-update without --version installs the latest release $V4" current_is "$V4"
+check "/health is 200 after the update to the latest release" healthy
+latest_again() { local out; if out="$(lxc "$gh_api squirrel-update 2>&1")" && [[ "$out" == *"already the current release"* && "$out" != *Downloading* ]]; then return 0; fi; echo "$out"; return 1; }
+check "squirrel-update on the latest release does nothing (no download)" latest_again
+check "squirrel-update --version refuses a release that holds another version" \
+    lxc_refused "release v0.0.9-test9 holds version $V1" "$gh_api squirrel-update --version v0.0.9-test9 --skip-provenance"
+check "squirrel-update --version refuses a tag without a release" lxc_refused "cannot read the GitHub release 'v9.9.9'" "$gh_api squirrel-update --version v9.9.9"
+check "current release is still $V4" current_is "$V4"
+
+echo "== ct/squirrel.sh on the Proxmox host (dry run: no Proxmox here)"
+ct_dry() { env SQUIRREL_HOSTNAME="$HOST" SQUIRREL_NGINX_IP="$NGINX_IP" var_backup=no bash deploy/proxmox/ct/squirrel.sh --dry-run "$@" </dev/null 2>&1; }
+ct_install() { local out; if out="$(ct_dry --version v0.1.0)" && [[ "$out" == *"squirrel-setup/squirrel-install.sh"* && "$out" == *"/root/squirrel-setup --version v0.1.0"* ]]; then return 0; fi; echo "$out"; return 1; }
+ct_update() { local out; if out="$(ct_dry --update 123)" && [[ "$out" == *"sh /root/squirrel-update"* && "$out" != *--version* ]]; then return 0; fi; echo "$out"; return 1; }
+check "ct install: the container gets release v0.1.0 itself" ct_install
+check "ct --update without --version: squirrel-update gets the latest release" ct_update
+check "ct install needs --version" fails ct_dry
 
 echo
 if [ "$failures" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "$failures CHECK(S) FAILED"; exit 1; fi

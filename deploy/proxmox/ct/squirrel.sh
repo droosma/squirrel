@@ -2,14 +2,19 @@
 # Squirrel: Proxmox VE host script (DESIGN.md D32-D34, D37). Creates an unprivileged Alpine LXC and installs Squirrel in it.
 # Run on the Proxmox host as root. Same UX as the community-scripts ct/*.sh helpers (var_* defaults), but standalone code.
 #
-#   squirrel.sh (--version <tag> | --tarball <file>) [--skip-provenance] [--dry-run]    create a container and install
-#   squirrel.sh --update <ctid> (--version <tag> | --tarball <file>) [--skip-provenance]  update the release in a container
+#   squirrel.sh --version <tag> [--tarball <file>] [--skip-provenance] [--dry-run]       create a container and install
+#   squirrel.sh --update <ctid> [--version <tag> | --tarball <file>] [--skip-provenance]   update the release in a container
 #
-# Release source (INST-1): a download of the GitHub release with this exact tag (no "latest"), or --tarball (a local
-# squirrel-<version>-linux-musl-x64.tar.gz). Both need the .sha256 file; a missing or wrong checksum stops the script.
-# The build provenance is checked with `gh attestation verify` (GitHub CLI 2.49 or later). Without gh, the script stops,
-# unless --skip-provenance says that you checked the tarball on another machine. A private repository needs
-# GITHUB_TOKEN (read access to contents) for the download and the check.
+# The host needs only what a Proxmox VE host has: bash, curl, coreutils, pct, pveam and pvesh. No GitHub CLI.
+# The container gets the release and checks it (INST-1, D55), with the same code for the install and every update
+# (deploy/proxmox/install/squirrel.sh): the .sha256 checksum, the version, and the build provenance with cosign against
+# the Sigstore bundle (<file>.sigstore.json) of this repository's release workflow at the release tag.
+# A failed check stops the install before any package is installed, so no app runs.
+# Install: the container downloads the GitHub Release with this tag, or gets --tarball (a local
+# squirrel-<version>-linux-musl-x64.tar.gz with its .sha256 and .sigstore.json next to it). The two install scripts come
+# from the same tag on raw.githubusercontent.com, like this script, or from ../install next to this file.
+# Update: squirrel-update in the container. Without --version and --tarball, it installs the latest release.
+# --skip-provenance skips only the provenance check, for a tarball that you checked yourself (deploy/proxmox/README.md).
 # --dry-run prints every pct/pveam/pvesh command instead of running it.
 set -euo pipefail
 
@@ -57,8 +62,8 @@ pve() {
 }
 
 usage() {
-    echo "usage: squirrel.sh (--version <tag> | --tarball <file>) [--skip-provenance] [--dry-run]"
-    echo "       squirrel.sh --update <ctid> (--version <tag> | --tarball <file>) [--skip-provenance] [--dry-run]"
+    echo "usage: squirrel.sh --version <tag> [--tarball <file>] [--skip-provenance] [--dry-run]"
+    echo "       squirrel.sh --update <ctid> [--version <tag> | --tarball <file>] [--skip-provenance] [--dry-run]"
     echo "Overrides: var_cpu var_ram var_disk var_version var_storage var_bridge var_net var_gateway var_ctid var_backup ..."
     exit "${1:-0}"
 }
@@ -76,50 +81,37 @@ parse_args() {
         esac
     done
     [ "$var_os" = alpine ] || die "var_os must be alpine (D32)"
-    [ -n "$TAG$TARBALL" ] || die "give --version <tag> (for example --version v0.1.0) or --tarball <file>"
+    if [ -n "$UPDATE_CTID" ] && [ -n "$TAG" ] && [ -n "$TARBALL" ]; then die "--update takes --version or --tarball, not both"; fi
+    if [ -z "$UPDATE_CTID" ] && [ -z "$TAG" ]; then die "give --version <tag>, for example --version v0.1.0"; fi
+    if [ -n "$TARBALL" ]; then check_tarball; fi
 }
 
-# Downloads the release tarball and its .sha256 from GitHub into $WORK. The same logic as squirrel-update.
-download_release() {
-    local url="https://api.github.com/repos/$SQUIRREL_REPO/releases/tags/$TAG" name auth=()
-    if [ -n "${GITHUB_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer $GITHUB_TOKEN"); fi
-    msg "Downloading $APP release $TAG from $SQUIRREL_REPO"
-    curl -fsSL "${auth[@]}" -H "Accept: application/vnd.github+json" "$url" > "$WORK/release.json" \
-        || die "cannot read release '$TAG' (private repository: export GITHUB_TOKEN, or use --tarball)"
-    grep -oE '"(url|name)": *"[^"]*"' "$WORK/release.json" | sed -E 's/"(url|name)": *"([^"]*)"/\1 \2/' \
-        | awk '$1 == "url" { u = $2 } $1 == "name" && u ~ /\/releases\/assets\// { print u, $2; u = "" }' \
-        | grep -E ' squirrel-.*-linux-musl-x64\.tar\.gz(\.sha256)?$' > "$WORK/assets" || die "release '$TAG' has no linux-musl-x64 tarball"
-    while read -r url name; do
-        curl -fsSL "${auth[@]}" -H "Accept: application/octet-stream" -o "$WORK/$name" "$url"
-    done < "$WORK/assets"
-    TARBALL="$(find "$WORK" -name 'squirrel-*.tar.gz' | head -n 1)"
-}
-
-get_release() {
-    if [ -z "$TARBALL" ]; then
-        if [ "$DRY_RUN" = 1 ]; then TARBALL="$WORK/squirrel-<version>-linux-musl-x64.tar.gz"; echo "(dry run: release $TAG not downloaded)"; return; fi
-        download_release
-    fi
+# A local tarball goes into the container with its .sha256 and .sigstore.json. The container checks all three.
+check_tarball() {
     [ -f "$TARBALL" ] || die "$TARBALL does not exist"
     [ -f "$TARBALL.sha256" ] || die "$TARBALL.sha256 is missing: the checksum cannot be checked"
-    (cd "$(dirname "$TARBALL")" && sha256sum -c "$(basename "$TARBALL").sha256" >/dev/null) || die "checksum mismatch for $TARBALL"
-    verify_provenance
-    tar -xzf "$TARBALL" -C "$WORK" deploy/proxmox/install/squirrel-install.sh
+    if [ "$SKIP_PROVENANCE" = 0 ] && [ ! -f "$TARBALL.sigstore.json" ]; then
+        die "$TARBALL.sigstore.json is missing: the build provenance cannot be checked (download it from the same release)"
+    fi
 }
 
-# The tarball must come from this repository's release workflow (a GitHub build provenance attestation, INST-1).
-# The checksum file comes from the same release, so only the attestation proves where the tarball was built.
-verify_provenance() {
-    if [ "$SKIP_PROVENANCE" = 1 ]; then
-        echo "warning: --skip-provenance: the build provenance of $TARBALL is not checked here" >&2
+# The two install scripts that run first in the container. They check the release, so they must not come from the
+# release under check: they come from ../install next to this file, or from the same tag as this script.
+get_scripts() {
+    local here="" script
+    if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+        here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/install"
+    fi
+    if [ -n "$here" ] && [ -f "$here/squirrel.sh" ] && [ -f "$here/squirrel-install.sh" ]; then
+        msg "Using the install scripts in $here"
+        cp "$here/squirrel.sh" "$here/squirrel-install.sh" "$WORK/"
         return
     fi
-    if ! command -v gh >/dev/null || ! gh attestation verify --help >/dev/null 2>&1; then
-        die "GitHub CLI 2.49+ is missing: install it, or run 'gh attestation verify <tarball> --repo $SQUIRREL_REPO' on another machine and add --skip-provenance"
-    fi
-    msg "Checking the build provenance of $(basename "$TARBALL")"
-    GH_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}" gh attestation verify "$TARBALL" --repo "$SQUIRREL_REPO" >/dev/null \
-        || die "$TARBALL has no valid build provenance attestation from $SQUIRREL_REPO"
+    msg "Downloading the install scripts of $TAG"
+    for script in squirrel.sh squirrel-install.sh; do
+        curl -fsSL -o "$WORK/$script" "https://raw.githubusercontent.com/$SQUIRREL_REPO/$TAG/deploy/proxmox/install/$script" \
+            || die "cannot download deploy/proxmox/install/$script of $TAG"
+    done
 }
 
 # prompt VAR "question" [default] [secret]: env value wins, then the answer, then the default.
@@ -147,7 +139,8 @@ ask_config() {
     (
         umask 077
         for var in SQUIRREL_HOSTNAME SQUIRREL_NGINX_IP SQUIRREL_PORT SQUIRREL_ALLOWED_USERS SQUIRREL_MS_CLIENT_ID \
-            SQUIRREL_MS_CLIENT_SECRET SQUIRREL_GH_CLIENT_ID SQUIRREL_GH_CLIENT_SECRET SQUIRREL_CLAUDE_TOKEN SQUIRREL_CLAUDE_VERSION; do
+            SQUIRREL_MS_CLIENT_SECRET SQUIRREL_GH_CLIENT_ID SQUIRREL_GH_CLIENT_SECRET SQUIRREL_CLAUDE_TOKEN SQUIRREL_CLAUDE_VERSION \
+            SQUIRREL_EXTENSION_ORIGINS; do
             printf "%s=%q\n" "$var" "${!var:-}"
         done > "$WORK/answers"
     )
@@ -197,22 +190,45 @@ build_container() {
     done
 }
 
-# Pushes the tarball, its checksum (and the installer) into the container and runs the installer or squirrel-update.
-# The file names go to sh as arguments ($1), never into the command text (INST-4).
+# Pushes a local tarball with its .sha256 and .sigstore.json into a folder in the container. Sets RELEASE_ARGS.
+push_tarball() {
+    local dir="$1" file
+    RELEASE_ARGS=(--from "$dir/$(basename "$TARBALL")")
+    for file in "$TARBALL" "$TARBALL.sha256" "$TARBALL.sigstore.json"; do
+        if [ -f "$file" ]; then pve pct push "$CTID" "$file" "$dir/$(basename "$file")" --perms 0600; fi
+    done
+}
+
+# Runs the installer in the new container. The installer gets the release (--version) or uses the pushed tarball (--from),
+# and checks it before it installs anything (D55). File names go to sh as arguments, never into the command text (INST-4).
 install_in_container() {
-    local tarball
-    tarball="/root/$(basename "$TARBALL")"
-    pve pct push "$CTID" "$TARBALL" "$tarball" --perms 0600
-    pve pct push "$CTID" "$TARBALL.sha256" "$tarball.sha256" --perms 0600
-    if [ -n "$UPDATE_CTID" ]; then
-        # shellcheck disable=SC2016 # $1 and $? expand in the container's sh
-        pve pct exec "$CTID" -- sh -c 'squirrel-update --from "$1"; rc=$?; rm -f "$1" "$1.sha256"; exit $rc' sh "$tarball"
-        return
+    local dir=/root/squirrel-setup
+    RELEASE_ARGS=(--version "$TAG")
+    pve pct exec "$CTID" -- mkdir -p -m 0700 "$dir"
+    pve pct push "$CTID" "$WORK/squirrel.sh" "$dir/squirrel.sh" --perms 0700
+    pve pct push "$CTID" "$WORK/squirrel-install.sh" "$dir/squirrel-install.sh" --perms 0700
+    pve pct push "$CTID" "$WORK/answers" "$dir/answers" --perms 0600
+    if [ -n "$TARBALL" ]; then push_tarball "$dir"; fi
+    if [ "$SKIP_PROVENANCE" = 1 ]; then RELEASE_ARGS+=(--skip-provenance); fi
+    # shellcheck disable=SC2016 # $1, $@ and $? expand in the container's sh
+    if ! pve pct exec "$CTID" -- sh -c 'dir="$1"; shift; apk add -q --no-cache bash && bash "$dir/squirrel-install.sh" --answers "$dir/answers" "$@"; rc=$?; rm -rf "$dir"; exit $rc' \
+        sh "$dir" "${RELEASE_ARGS[@]}"; then
+        die "the install in LXC $CTID failed (see above). Look inside with 'pct enter $CTID', or remove it with 'pct stop $CTID && pct destroy $CTID'"
     fi
-    pve pct push "$CTID" "$WORK/deploy/proxmox/install/squirrel-install.sh" /root/squirrel-install.sh --perms 0700
-    pve pct push "$CTID" "$WORK/answers" /root/squirrel.answers --perms 0600
-    # shellcheck disable=SC2016 # $1 and $? expand in the container's sh
-    pve pct exec "$CTID" -- sh -c 'apk add -q --no-cache bash && bash /root/squirrel-install.sh --from "$1" --answers /root/squirrel.answers; rc=$?; rm -f "$1" "$1.sha256" /root/squirrel-install.sh /root/squirrel.answers; exit $rc' sh "$tarball"
+}
+
+# squirrel-update in the container gets, checks and installs the release: the latest, --version or the pushed --tarball.
+update_container() {
+    local dir=/root/squirrel-update
+    RELEASE_ARGS=()
+    if [ -n "$TAG" ]; then RELEASE_ARGS=(--version "$TAG"); fi
+    if [ -n "$TARBALL" ]; then
+        pve pct exec "$CTID" -- mkdir -p -m 0700 "$dir"
+        push_tarball "$dir"
+    fi
+    if [ "$SKIP_PROVENANCE" = 1 ]; then RELEASE_ARGS+=(--skip-provenance); fi
+    # shellcheck disable=SC2016 # $1, $@ and $? expand in the container's sh
+    pve pct exec "$CTID" -- sh -c 'dir="$1"; shift; squirrel-update "$@"; rc=$?; rm -rf "$dir"; exit $rc' sh "$dir" "${RELEASE_ARGS[@]}"
 }
 
 # A Proxmox backup job for the container (D37). The backups hold secrets: keep them on trusted storage.
@@ -234,12 +250,11 @@ start() {
     [ "$DRY_RUN" = 1 ] || { command -v pct >/dev/null || die "run this on a Proxmox VE host"; [ "$(id -u)" = 0 ] || die "run as root"; }
     if [ -n "$UPDATE_CTID" ]; then
         CTID="$UPDATE_CTID"
-        get_release
         msg "Updating $APP in LXC $CTID"
-        install_in_container
+        update_container
         return
     fi
-    get_release
+    get_scripts
     ask_config
     select_template
     build_container

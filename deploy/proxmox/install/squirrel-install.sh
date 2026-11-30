@@ -2,9 +2,11 @@
 # Installs Squirrel in an Alpine LXC (DESIGN.md D32-D34, D37). Runs inside the container as root. Idempotent:
 # run it again to repair the install or to change the config.
 #
-# Usage: squirrel-install.sh [--from <squirrel-<version>-<rid>.tar.gz>] [--answers <file>]
-# --from is required for the first install. The tarball must have its .sha256 file next to it.
-# Without --from, a second run only applies the config (the installer is kept in /usr/local/lib/squirrel/squirrel-install.sh).
+# Usage: squirrel-install.sh [--version <tag> | --from <squirrel-<version>-<rid>.tar.gz>] [--skip-provenance] [--answers <file>]
+# The first install needs --version (download the GitHub Release with this tag) or --from (a local tarball with its .sha256
+# and .sigstore.json next to it). squirrel.sh must be next to this script: it gets the release and checks the checksum,
+# the version and the build provenance (D55) before any package is installed. A failed check stops the install.
+# Without --version and --from, a second run only applies the config (the installer is kept in /usr/local/lib/squirrel/).
 #
 # Config, first match wins: environment variables or the answers file (written by ct/squirrel.sh, deleted after reading),
 # then the values in the current env files, then a prompt (only on a terminal), then the default.
@@ -17,6 +19,9 @@
 #   SQUIRREL_CLAUDE_TOKEN    Claude Code token from `claude setup-token` (D12). Only the worker can read it.
 #                            Empty: the worker sets every summary to blocked-auth (D20)
 #   SQUIRREL_CLAUDE_VERSION  claude-code apk version to pin (default: the newest in the stable channel)
+#   SQUIRREL_EXTENSION_ORIGINS  comma-separated browser extension origins that may save (Auth:ExtensionOrigins, SEC-3).
+#                            Default: the release extension, chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl (D56).
+#                            Firefox: add moz-extension://<uuid> from about:debugging
 #
 # Users and files (INST-2):
 #   squirrel         runs squirrel-web.    /etc/squirrel/squirrel.env  root:squirrel 0640 (OAuth secrets, app DB role)
@@ -32,6 +37,8 @@ PG_DATA=/var/lib/postgresql/18/data
 CLAUDE_KEY=/etc/apk/keys/claude-code.rsa.pub
 CLAUDE_KEY_SHA256=395759c1f7449ef4cdef305a42e820f3c766d6090d142634ebdb049f113168b6
 CLAUDE_REPO=https://downloads.claude.ai/claude-code/apk/stable
+# The browser extension of the GitHub Release. Its manifest key gives it this id (D56, extension/tests/shared.test.js).
+RELEASE_EXTENSION_ORIGIN=chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
@@ -77,6 +84,7 @@ configure() {
     ask SQUIRREL_GH_CLIENT_ID "GitHub client id (empty: no GitHub login)"
     if [ -n "$SQUIRREL_GH_CLIENT_ID" ]; then ask SQUIRREL_GH_CLIENT_SECRET "GitHub client secret" "" secret; fi
     ask SQUIRREL_CLAUDE_TOKEN "Claude Code token from 'claude setup-token' (empty: summaries wait as blocked-auth)" "" secret
+    ask SQUIRREL_EXTENSION_ORIGINS "Browser extension origins, comma-separated" "$RELEASE_EXTENSION_ORIGIN"
 
     [[ "$SQUIRREL_HOSTNAME" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "SQUIRREL_HOSTNAME must be a host name, for example squirrel.example.com"
     [[ "$SQUIRREL_NGINX_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "SQUIRREL_NGINX_IP must be an IPv4 address"
@@ -90,7 +98,8 @@ install_packages() {
     log "Installing packages"
     apk update -q
     # No compilers, no SSH server (D33). The .NET runtime comes from apk, so apk upgrade patches it (D32).
-    apk add -q aspnetcore10-runtime postgresql18 postgresql18-client nftables ca-certificates tzdata curl bash logrotate
+    # cosign and jq: squirrel-update checks the build provenance of every release (D55).
+    apk add -q aspnetcore10-runtime postgresql18 postgresql18-client nftables ca-certificates tzdata curl bash logrotate cosign jq
     local ssh
     ssh="$(apk info -e openssh openssh-server dropbear 2>/dev/null || true)"
     if [ -n "$ssh" ]; then
@@ -206,6 +215,8 @@ write_env() {
         line ReverseProxy__KnownProxies__0 "$SQUIRREL_NGINX_IP"
         line SQUIRREL_ALLOWED_USERS "$SQUIRREL_ALLOWED_USERS"
         line Auth__AllowedUsers "$SQUIRREL_ALLOWED_USERS"
+        line SQUIRREL_EXTENSION_ORIGINS "$SQUIRREL_EXTENSION_ORIGINS"
+        line Auth__ExtensionOrigins "$SQUIRREL_EXTENSION_ORIGINS"
         line SQUIRREL_MS_CLIENT_ID "$SQUIRREL_MS_CLIENT_ID"
         line Auth__Microsoft__ClientId "$SQUIRREL_MS_CLIENT_ID"
         line SQUIRREL_MS_CLIENT_SECRET "${SQUIRREL_MS_CLIENT_SECRET:-}"
@@ -306,24 +317,43 @@ EOF
 }
 
 main() {
-    local from="" answers="" work
+    local from="" tag="" answers="" ops skip=()
     while [ $# -gt 0 ]; do
         case "$1" in
             --from) from="${2:?}"; shift 2 ;;
+            --version) tag="${2:?}"; shift 2 ;;
+            --skip-provenance) skip=(--skip-provenance); shift ;;
             --answers) answers="${2:?}"; shift 2 ;;
-            *) die "usage: squirrel-install.sh [--from <tarball>] [--answers <file>]" ;;
+            *) die "usage: squirrel-install.sh [--version <tag> | --from <tarball>] [--skip-provenance] [--answers <file>]" ;;
         esac
     done
     [ "$(id -u)" = 0 ] || die "run as root"
     [ -f /etc/alpine-release ] || die "this script is for Alpine Linux"
+    if [ -n "$from" ] && [ -n "$tag" ]; then die "use --version or --from, not both"; fi
     if [ -n "$from" ]; then [ -f "$from" ] || die "$from does not exist"; fi
-    [ -n "$from" ] || [ -L /opt/squirrel/current ] || die "--from <tarball> is required for the first install"
+    [ -n "$from$tag" ] || [ -L /opt/squirrel/current ] || die "--version <tag> or --from <tarball> is required for the first install"
     if [ -n "$answers" ]; then
         set -a
         # shellcheck source=/dev/null
         . "$answers"
         set +a
         rm -f "$answers"
+    fi
+
+    # The release is checked first (D55): a release that fails a check stops the install before any change.
+    # squirrel.sh comes from next to this script (the same tag as this script), never from the release under check.
+    ops="$(dirname "$(readlink -f "$0")")/squirrel.sh"
+    if [ -n "$from$tag" ]; then
+        [ -f "$ops" ] || die "$ops is missing: keep squirrel.sh next to squirrel-install.sh"
+        # A global, not a local: the EXIT trap runs after main returns (set -u).
+        DOWNLOAD_DIR="$(mktemp -d)"
+        trap 'rm -rf "$DOWNLOAD_DIR"' EXIT
+        if [ -n "$tag" ]; then
+            bash "$ops" fetch --version "$tag" --to "$DOWNLOAD_DIR" "${skip[@]}"
+            from="$(find "$DOWNLOAD_DIR" -maxdepth 1 -name 'squirrel-*.tar.gz' | head -n 1)"
+        else
+            bash "$ops" fetch --from "$from" "${skip[@]}"
+        fi
     fi
 
     configure
@@ -336,12 +366,8 @@ main() {
     setup_cron
     setup_logrotate
 
-    if [ -n "$from" ]; then
-        work="$(mktemp -d)"
-        tar -xzf "$from" -C "$work" deploy/proxmox/install/squirrel.sh
-        bash "$work/deploy/proxmox/install/squirrel.sh" update --from "$from"
-        rm -rf "$work"
-    fi
+    # The update checks the release again, then installs it with its own copy of squirrel.sh.
+    if [ -n "$from" ]; then bash "$ops" update --from "$from" "${skip[@]}"; fi
     rc-update add squirrel-web default >/dev/null
     rc-update add squirrel-worker default >/dev/null
     # A changed config takes effect only after a restart (an update to the current release does not restart).

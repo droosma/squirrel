@@ -2,12 +2,13 @@
 
 One command on the Proxmox VE host creates an unprivileged Alpine LXC and installs Squirrel in it (DESIGN.md D32–D34, D37).
 The style follows the community-scripts Proxmox helpers, but the code is our own and loads nothing from them.
+The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`, `pveam` and `pvesh`. It needs no GitHub CLI and no token.
 
 | File | Runs on | Does |
 |---|---|---|
-| `ct/squirrel.sh` | Proxmox host | Gets the release, asks for the config, creates the LXC (`pveam`, `pct`), runs the installer in it, offers a backup job (`pvesh`) |
-| `install/squirrel-install.sh` | the LXC | Packages, PostgreSQL, config files, firewall, cron jobs, log rotation, first release. Idempotent |
-| `install/squirrel.sh` | the LXC | `squirrel-update`, `squirrel-rollback`, `squirrel-status`, `squirrel-backup`, `squirrel-os-upgrade` |
+| `ct/squirrel.sh` | Proxmox host | Asks for the config, creates the LXC (`pveam`, `pct`), runs the installer in it, offers a backup job (`pvesh`). `--update` runs `squirrel-update` in the LXC |
+| `install/squirrel-install.sh` | the LXC | Gets and checks the release, then packages, PostgreSQL, config files, firewall, cron jobs, log rotation, first release. Idempotent |
+| `install/squirrel.sh` | the LXC | `squirrel-update` (gets and checks a release), `squirrel-rollback`, `squirrel-status`, `squirrel-backup`, `squirrel-os-upgrade` |
 | `install/squirrel-web.initd` | the LXC | OpenRC service `squirrel-web` |
 | `install/squirrel-worker.initd` | the LXC | OpenRC service `squirrel-worker` (fetch, extract, Claude Code summary) |
 
@@ -16,41 +17,53 @@ The style follows the community-scripts Proxmox helpers, but the code is our own
 1. Create the OAuth apps (README.md, "Register the Microsoft (Entra) app" and "Register the GitHub OAuth app").
    Callback URLs: `https://<host>/signin-oidc` (Microsoft) and `https://<host>/signin-github` (GitHub).
 2. Know the nginx IP address. The firewall in the LXC lets only this address in, and the app trusts forwarded headers only from it.
-3. Pick a release tag, for example `v0.1.0`. A release is the file `squirrel-<version>-linux-musl-x64.tar.gz` and its `.sha256`.
-   The `release` workflow builds it: a tag `v*` publishes a GitHub release with a build provenance attestation;
-   a manual run gives a workflow artifact only (no attestation).
-4. Install the GitHub CLI 2.49 or later on the Proxmox host (`gh attestation verify` checks the provenance), or check the
-   tarball on another machine (see B).
-5. Create a Claude Code token on a machine where you are logged in to Claude: `claude setup-token`. It is valid for one year (D20).
+3. Pick a release tag from https://github.com/droosma/squirrel/releases, for example `v0.1.0`. A release has these files
+   (the `release` workflow builds them for a tag `v*`, DESIGN.md D55, D56):
+
+   | File | Is |
+   |---|---|
+   | `squirrel-<version>-linux-musl-x64.tar.gz` | the server: web host, worker, migration bundle, these scripts |
+   | `squirrel-extension-<version>.zip` | the browser extension (`extension/README.md`) |
+   | `<file>.sha256` | the SHA-256 checksum of the file |
+   | `<file>.sigstore.json` | the build provenance attestation of the file (a Sigstore bundle) |
+
+4. Create a Claude Code token on a machine where you are logged in to Claude: `claude setup-token`. It is valid for one year (D20).
 
 ## Install
 
-The trust chain (INST-1): the script comes from a **tag**, not from a branch; the release is the one with the **same tag**
-(there is no "latest"); the `.sha256` file must be there and match; and `gh attestation verify` proves that this repository's
-`release` workflow built the tarball. Any failure stops the script.
+The trust chain (INST-1, D55):
 
-**A. Download on the host.** Use the same tag twice:
+- The host script comes from a **tag**, not from a branch. It takes the two install scripts from the **same tag**.
+- The LXC gets the release with that tag and checks it before it installs anything. `install/squirrel.sh` does the checks:
+  1. The `.sha256` file must be there and match.
+  2. `VERSION` in the tarball must be the tag's version. A release with an older tarball is refused.
+  3. `cosign verify-blob-attestation` (Alpine's `cosign` package) checks the `.sigstore.json` bundle: the tarball's SHA-256 is in the
+     signed SLSA provenance, the certificate chains to the Sigstore public-good root, the transparency log entry is valid, and the
+     certificate names `https://github.com/droosma/squirrel/.github/workflows/release.yml@refs/tags/v<version>` from the issuer
+     `https://token.actions.githubusercontent.com`. So only this repository's release workflow, run for this tag, could have built it.
+- A failed check stops the install before the package step. No app runs. The script tells you how to remove the LXC.
+
+**A. One command on the host.** Use the same tag twice:
 
 ```bash
 TAG=v0.1.0
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/droosma/squirrel/$TAG/deploy/proxmox/ct/squirrel.sh)" _ --version "$TAG"
 ```
 
-While the repository is private, export `GITHUB_TOKEN` (a fine-grained token for `droosma/squirrel` with **Contents: read-only**)
-and fetch the script through the API instead:
-`curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/droosma/squirrel/contents/deploy/proxmox/ct/squirrel.sh?ref=$TAG"`.
-The token stays on the host: the container gets only the tarball.
-
-**B. Copy the tarball.** Download the release files on your PC, check them there, copy them to the host, then:
+**B. A tarball that you downloaded.** Put the tarball, its `.sha256` and its `.sigstore.json` in one folder on the host, then:
 
 ```bash
-gh attestation verify squirrel-0.1.0-linux-musl-x64.tar.gz --repo droosma/squirrel   # on your PC
-mkdir -p /root/squirrel-src && tar -xzf squirrel-0.1.0-linux-musl-x64.tar.gz -C /root/squirrel-src deploy
-bash /root/squirrel-src/deploy/proxmox/ct/squirrel.sh --tarball /root/squirrel-0.1.0-linux-musl-x64.tar.gz --skip-provenance
+TAG=v0.1.0
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/droosma/squirrel/$TAG/deploy/proxmox/ct/squirrel.sh)" _ \
+  --version "$TAG" --tarball /root/squirrel-0.1.0-linux-musl-x64.tar.gz
 ```
 
-Keep the `.sha256` file next to the tarball: the script checks it. Use `--skip-provenance` only when you ran
-`gh attestation verify` yourself. A workflow artifact has no attestation.
+The LXC checks the tarball in the same way as in A. It still needs internet access for the Sigstore trust root.
+
+`--skip-provenance` skips only check 3. It is an escape hatch, for example for a tarball that you built yourself.
+Use it only when you checked the tarball in another way, for example with
+`gh attestation verify squirrel-0.1.0-linux-musl-x64.tar.gz --repo droosma/squirrel` on your PC.
+A workflow artifact of a manual `release` run is attested for `refs/heads/main`, not for a tag, so the LXC refuses it.
 
 Add `--dry-run` to see every `pveam`, `pct` and `pvesh` command without running it.
 
@@ -91,12 +104,14 @@ The script asks these questions on the host. An environment variable with the sa
 | `SQUIRREL_GH_CLIENT_ID`, `SQUIRREL_GH_CLIENT_SECRET` | GitHub login. Empty: no GitHub login |
 | `SQUIRREL_CLAUDE_TOKEN` | Claude Code token from `claude setup-token`. Empty: every summary waits as `blocked-auth` until you set it |
 | `SQUIRREL_CLAUDE_VERSION` | Optional. The `claude-code` apk version to pin. Default: the newest in the stable channel |
+| `SQUIRREL_EXTENSION_ORIGINS` | Optional. Browser extension origins that may save (`Auth:ExtensionOrigins`), comma-separated. Default: `chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl`, the release extension in Chrome and Edge. For Firefox, add `moz-extension://<uuid>` (`extension/README.md`) |
 
 The answers go into the container in a file with mode 0600. The installer reads the file and deletes it.
 
 ## What the installer does
 
-- Packages: `aspnetcore10-runtime`, `postgresql18`, `postgresql18-client`, `nftables`, `ca-certificates`, `tzdata`, `curl`, `bash`, `logrotate`.
+- Packages: `aspnetcore10-runtime`, `postgresql18`, `postgresql18-client`, `nftables`, `ca-certificates`, `tzdata`, `curl`, `bash`, `logrotate`,
+  and `cosign` and `jq` for the release check (D55).
   No compilers. An SSH server is removed if the template has one: use `pct enter <ctid>`.
 - Claude Code from Anthropic's signed apk repository (stable channel; the key checksum is checked). The installed version is pinned in
   `/etc/apk/world`, and `DISABLE_UPDATES=1` is set in `/etc/claude-code/managed-settings.json`. The worker runs it with a minimal
@@ -111,7 +126,7 @@ The answers go into the container in a file with mode 0600. The installer reads 
 
   | File | Owner, mode | Holds |
   |---|---|---|
-  | `squirrel.env` | `root:squirrel` 0640 | web host config, OAuth secrets, the `squirrel_app` password, `AllowedHosts` = the host name, `localhost` and `127.0.0.1` |
+  | `squirrel.env` | `root:squirrel` 0640 | web host config, OAuth secrets, the `squirrel_app` password, `AllowedHosts` = the host name, `localhost` and `127.0.0.1`, `Auth__ExtensionOrigins` |
   | `worker.env` | `root:squirrel-worker` 0640 | worker config, the Claude Code token, the `squirrel_app` password |
   | `migrate.env` | `root:root` 0600 | the `squirrel` owner password for the migration bundle |
 
@@ -121,7 +136,8 @@ The answers go into the container in a file with mode 0600. The installer reads 
   - Inbound: TCP from the nginx IP to the app port.
   - Outbound (INST-3): loopback (PostgreSQL), replies, DNS (port 53, also to a resolver on the LAN), DHCP and IPv6 neighbour discovery.
     Then every private, loopback, link-local, CGNAT and multicast address is rejected (`10/8`, `172.16/12`, `192.168/16`, `169.254/16`,
-    `100.64/10`, `fc00::/7`, `fe80::/10` and more). Public addresses stay open: apk, Claude Code and the worker's fetches need HTTPS.
+    `100.64/10`, `fc00::/7`, `fe80::/10` and more). Public addresses stay open: apk, Claude Code and the worker's fetches need HTTPS,
+    and so does `squirrel-update` (`api.github.com`, `github.com`, `release-assets.githubusercontent.com`, `tuf-repo-cdn.sigstore.dev`).
     The worker also refuses non-public fetch targets itself (SEC-1).
 - Cron (`/etc/periodic/daily`, 02:00): `squirrel-backup`, then `squirrel-os-upgrade` (`apk update && apk upgrade`; when a package changed,
   restart `postgresql`, `squirrel-web` and `squirrel-worker`).
@@ -130,18 +146,31 @@ The answers go into the container in a file with mode 0600. The installer reads 
 
 ## Update and rollback
 
-From the Proxmox host, with the same checks as the install (tag, checksum, provenance):
+Inside the container (`pct enter <ctid>`), one command gets the newest release from GitHub and installs it:
 
 ```bash
-bash squirrel.sh --update <ctid> --version v0.2.0
-bash squirrel.sh --update <ctid> --tarball /root/squirrel-0.2.0-linux-musl-x64.tar.gz --skip-provenance   # after gh attestation verify
+squirrel-update                       # the latest GitHub Release (nothing to do when it is the current release)
+squirrel-update --version v0.2.0      # a given release
+squirrel-update --from /root/squirrel-0.2.0-linux-musl-x64.tar.gz   # a file, with .sha256 and .sigstore.json next to it
 ```
 
-The container itself downloads no release. Inside the container (`pct enter <ctid>`):
+From the Proxmox host, the same command runs in the container:
+
+```bash
+bash squirrel.sh --update <ctid>                     # the latest release
+bash squirrel.sh --update <ctid> --version v0.2.0    # a given release
+bash squirrel.sh --update <ctid> --tarball /root/squirrel-0.2.0-linux-musl-x64.tar.gz   # a local file, pushed in
+```
+
+Get `squirrel.sh` for the host with
+`curl -fsSLO https://raw.githubusercontent.com/droosma/squirrel/<tag>/deploy/proxmox/ct/squirrel.sh`.
+Every update makes the same three checks as the install (checksum, version, provenance with `cosign`). `--skip-provenance` skips only
+the provenance check. The GitHub API needs no token: the repository is public. An unauthenticated client may make 60 API calls per hour,
+an update makes one.
 
 | Command | Does |
 |---|---|
-| `squirrel-update --from <tarball>` | Installs the release from a file. The `.sha256` file must be next to it |
+| `squirrel-update [--version <tag> \| --from <tarball>] [--skip-provenance]` | Gets, checks and installs a release. Without options: the latest release |
 | `squirrel-rollback` | Switches back to the previous release. Run it again to go forward |
 | `squirrel-status` | Release, services, `/health`, newest backup, the OAuth callback URLs |
 | `squirrel-backup` | A `pg_dump` now |
@@ -208,5 +237,13 @@ an anonymous `POST https://<host>/api/captures` → 401.
 ## Limits of the local test
 
 `deploy/test/test-install.sh` runs the installer in a Docker container that stands in for the LXC. See the comments in that script.
-It cannot check `ct/squirrel.sh` itself (no Proxmox, no release with an attestation yet): that script is checked with `shellcheck`
-and `--dry-run` only. The test token is not a real Claude token, so no summary runs in the test.
+
+- `ct/squirrel.sh` runs only with `--dry-run` (no Proxmox). The test checks that the install passes `--version <tag>` into the container
+  and that `--update` without `--version` runs `squirrel-update` for the latest release. `shellcheck` checks the rest.
+- The test tarballs are built locally, so they have no attestation. The test installs them with `--skip-provenance`.
+  It checks with the real `cosign` and a real GitHub attestation bundle (`deploy/test/other-artifact.sigstore.json`, from a manual
+  `release` run) that the install and `squirrel-update` refuse a tarball without a bundle or with the bundle of another file,
+  and that a refused install leaves nothing installed.
+- `squirrel-update` without options runs against a fake GitHub API on loopback (`SQUIRREL_GITHUB_API`): latest release, "already
+  current", a release with an older tarball, a missing tag. The real GitHub API and a tag attestation are first used by release `v0.1.0`.
+- The test token is not a real Claude token, so no summary runs in the test.
