@@ -1,7 +1,9 @@
 name: mutation
 
 # Mutation testing (Stryker.NET) is the quality gate of the PR flow: it runs on pull requests to main and mutates only
-# the files the PR changes (--since). A full run of everything: Actions -> mutation -> Run workflow.
+# the files the PR changes (--since). The plan job starts only the matrix jobs whose mutated project or test project
+# the PR changes (.github/scripts/mutation-plan.sh); a change to a shared build file starts all of them.
+# A full run of everything: Actions -> mutation -> Run workflow.
 # It does not run on direct pushes. The break threshold is in each test project's stryker-config.json (Worker.Tests: stryker-*.json, one per mutated project).
 on:
   pull_request:
@@ -16,8 +18,29 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
 
 jobs:
+  plan:
+    name: plan (changed projects)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # the diff against the PR's base branch
+      - name: Jobs for the changed files
+        id: plan
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'all' }}
+        run: |
+          matrix="$(bash .github/scripts/mutation-plan.sh "$BASE")"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "Mutation jobs: $matrix"
+
   mutation:
     name: mutation (Stryker.NET)
+    needs: plan
+    if: needs.plan.outputs.matrix != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # The adapters suite uses this server through SQUIRREL_TEST_POSTGRES, so Stryker's many test runs start no container.
@@ -34,25 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: core
-            tests: tests/Squirrel.Core.Tests
-          - name: api
-            tests: tests/Squirrel.Api.Tests
-          - name: adapters
-            tests: tests/Squirrel.Adapters.Tests
-          - name: api-web
-            tests: tests/Squirrel.Api.Web.Tests
-          # Worker.Tests tests three projects: the handlers, the worker host, and JobProcessor/Sweeper in Core.
-          - name: pipeline
-            tests: tests/Squirrel.Worker.Tests
-            config: stryker-pipeline.json
-          - name: worker
-            tests: tests/Squirrel.Worker.Tests
-            config: stryker-worker.json
-          - name: core-jobs
-            tests: tests/Squirrel.Worker.Tests
-            config: stryker-core.json
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,7 +73,7 @@ jobs:
         run: |
           since=""
           if [ "${{ github.event_name }}" = "pull_request" ]; then since="--since:origin/${{ github.base_ref }}"; fi
-          dotnet stryker $since --config-file "${{ matrix.config || 'stryker-config.json' }}" --output "$GITHUB_WORKSPACE/stryker-${{ matrix.name }}"
+          dotnet stryker $since --config-file "${{ matrix.config }}" --output "$GITHUB_WORKSPACE/stryker-${{ matrix.name }}"
       - name: Mutation report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -79,11 +84,17 @@ jobs:
   mutation-gate:
     # One stable check name for branch protection (matrix job names are long and change with the matrix).
     name: mutation-gate
+    # The plan must succeed. The mutation jobs must succeed, or be skipped because the plan found no affected project.
     if: always()
-    needs: [mutation]
+    needs: [plan, mutation]
     runs-on: ubuntu-24.04
     steps:
       - name: All required jobs succeeded
+        env:
+          PLAN: ${{ needs.plan.result }}
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+          MUTATION: ${{ needs.mutation.result }}
         run: |
-          echo '${{ toJSON(needs) }}'
-          [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" = "false" ]
+          echo "plan=$PLAN matrix=$MATRIX mutation=$MUTATION"
+          [ "$PLAN" = success ] || exit 1
+          if [ "$MATRIX" = '[]' ]; then [ "$MUTATION" = skipped ]; else [ "$MUTATION" = success ]; fi
