@@ -1,10 +1,16 @@
 name: release
 
-# The self-hosted release (DESIGN.md D30, D34): one tarball squirrel-<version>-linux-musl-x64.tar.gz with the web host
-# (framework-dependent, PWA in app/wwwroot), the worker, the migration bundle, the deploy scripts and VERSION, plus a .sha256 file.
-# A tag v* publishes a GitHub release with a build provenance attestation of the tarball (INST-1): ct/squirrel.sh checks it
-# with `gh attestation verify`. A manual run only uploads the files as a workflow artifact (no release, no attestation).
-# Attestations need a public repository (or GitHub Enterprise Cloud), so tag only after the public switch.
+# The self-hosted release (DESIGN.md D30, D34, D55-D57). One GitHub Release per tag v* holds:
+#   squirrel-<version>-linux-musl-x64.tar.gz   web host (framework-dependent, PWA in app/wwwroot), worker, migration bundle,
+#                                              deploy scripts and VERSION
+#   squirrel-extension-<version>.zip           the browser extension (manifest version = <version>)
+#   <file>.sha256                              the checksum of each file
+#   <file>.sigstore.json                       the build provenance attestation (Sigstore bundle) of each file
+# The release body is the section "## [<version>]" of CHANGELOG.md. Without that section the release fails.
+# The LXC checks a tarball with cosign against the .sigstore.json file: the certificate must name this workflow at
+# refs/tags/v<version> (deploy/proxmox/install/squirrel.sh). The attestations are also in the repository's attestation list.
+# A manual run builds and attests the same files and uploads them as a workflow artifact. It publishes no release, and its
+# attestations name refs/heads/<branch>, so the LXC refuses them.
 on:
   push:
     tags: ["v*"]
@@ -19,7 +25,7 @@ env:
 
 jobs:
   release:
-    name: release tarball (linux-musl-x64)
+    name: release (server tarball + extension)
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -27,38 +33,84 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          global-json-file: global.json
       - name: Version
         id: version
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-dev.$GITHUB_RUN_NUMBER.${GITHUB_SHA::7}"; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
-      - name: Build
+      # Before the build, so a tag without release notes fails fast.
+      - name: Release notes from CHANGELOG.md
+        if: github.ref_type == 'tag'
+        run: |
+          bash deploy/release-notes.sh "${{ steps.version.outputs.version }}" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Build the server tarball
         run: bash deploy/build-release.sh "${{ steps.version.outputs.version }}" linux-musl-x64
+      - name: Build the extension zip
+        run: bash deploy/build-extension.sh "${{ steps.version.outputs.version }}"
       # Proof that the tarball has the expected layout and that the bundle starts on Alpine with the apk runtime.
       - name: Check the tarball on Alpine
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" alpine:3.23 sh -ec '
             apk add -q aspnetcore10-runtime
-            mkdir /r && tar -xzf /dist/squirrel-*.tar.gz -C /r
-            cd /dist && sha256sum -c squirrel-*.tar.gz.sha256
+            mkdir /r && tar -xzf /dist/squirrel-*-linux-musl-x64.tar.gz -C /r
+            cd /dist && sha256sum -c squirrel-*-linux-musl-x64.tar.gz.sha256
             test -f /r/app/Squirrel.Api.Web.dll && test -f /r/app/wwwroot/index.html && test -f /r/worker/Squirrel.Worker.dll && test -f /r/deploy/proxmox/install/squirrel-install.sh
             chmod +x /r/efbundle && /r/efbundle --help > /dev/null
             cat /r/VERSION'
-      - name: Upload the tarball
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: squirrel-${{ steps.version.outputs.version }}-linux-musl-x64
-          path: dist/
-      - name: Build provenance attestation
-        if: github.ref_type == 'tag'
+      - name: Check the extension zip
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          cd dist
+          sha256sum -c "squirrel-extension-$VERSION.zip.sha256"
+          files="$(unzip -Z1 "squirrel-extension-$VERSION.zip")"
+          for file in manifest.json popup.html options.html lib/capture.js lib/shared/tags.js lib/shared/tag-editor.js lib/shared/app.css icons/icon-192.png; do
+            grep -qx "$file" <<< "$files" || { echo "the zip has no $file" >&2; exit 1; }
+          done
+          if grep -E '^(e2e|tests|tools|node_modules)/|^package\.json$' <<< "$files"; then echo "the zip has test or tool files" >&2; exit 1; fi
+          manifest_version="$(unzip -p "squirrel-extension-$VERSION.zip" manifest.json | jq -r .version)"
+          echo "manifest version: $manifest_version"
+          if [ "$REF_TYPE" = tag ] && [ "$manifest_version" != "$VERSION" ]; then
+            echo "the manifest version $manifest_version is not the tag version $VERSION" >&2; exit 1
+          fi
+      - name: Attest the server tarball
+        id: attest-server
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/squirrel-*.tar.gz
+          subject-path: dist/squirrel-${{ steps.version.outputs.version }}-linux-musl-x64.tar.gz
+      - name: Attest the extension zip
+        id: attest-extension
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/squirrel-extension-${{ steps.version.outputs.version }}.zip
+      # The bundles go next to the files, so a download needs no GitHub API call to get them.
+      - name: Save the attestation bundles
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SERVER_BUNDLE: ${{ steps.attest-server.outputs.bundle-path }}
+          EXTENSION_BUNDLE: ${{ steps.attest-extension.outputs.bundle-path }}
+        run: |
+          cp "$SERVER_BUNDLE" "dist/squirrel-$VERSION-linux-musl-x64.tar.gz.sigstore.json"
+          cp "$EXTENSION_BUNDLE" "dist/squirrel-extension-$VERSION.zip.sigstore.json"
+          ls -l dist
+      - name: Upload the files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: squirrel-${{ steps.version.outputs.version }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.sha256
+            dist/*.sigstore.json
       - name: GitHub release
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/squirrel-*.tar.gz dist/squirrel-*.tar.gz.sha256 --title "Squirrel $GITHUB_REF_NAME" --generate-notes --verify-tag
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/*.sha256 dist/*.sigstore.json \
+            --title "Squirrel $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
