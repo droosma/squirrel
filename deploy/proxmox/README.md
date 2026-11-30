@@ -96,7 +96,7 @@ The answers go into the container in a file with mode 0600. The installer reads 
 
 ## What the installer does
 
-- Packages: `aspnetcore10-runtime`, `postgresql18`, `postgresql18-client`, `nftables`, `ca-certificates`, `tzdata`, `curl`, `bash`, `logrotate`.
+- Packages: `aspnetcore11-runtime`, `postgresql18`, `postgresql18-client`, `nftables`, `ca-certificates`, `tzdata`, `curl`, `bash`, `logrotate`.
   No compilers. An SSH server is removed if the template has one: use `pct enter <ctid>`.
 - Claude Code from Anthropic's signed apk repository (stable channel; the key checksum is checked). The installed version is pinned in
   `/etc/apk/world`, and `DISABLE_UPDATES=1` is set in `/etc/claude-code/managed-settings.json`. The worker runs it with a minimal

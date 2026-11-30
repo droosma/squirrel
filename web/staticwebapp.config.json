@@ -18,6 +18,6 @@
     ".webmanifest": "application/manifest+json"
   },
   "platform": {
-    "apiRuntime": "dotnet-isolated:10.0"
+    "apiRuntime": "dotnet-isolated:11.0"
   }
 }

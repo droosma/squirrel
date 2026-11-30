@@ -7,7 +7,7 @@ import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 const projectDir = fileURLToPath(new URL('../../src/Squirrel.Api.Web/', import.meta.url));
-const hostDll = process.env.SQUIRREL_HOST_DLL ?? `${projectDir}bin/Debug/net10.0/Squirrel.Api.Web.dll`;
+const hostDll = process.env.SQUIRREL_HOST_DLL ?? `${projectDir}bin/Debug/net11.0/Squirrel.Api.Web.dll`;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function freePort() {

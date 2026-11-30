@@ -41,7 +41,7 @@ jobs:
       - name: Check the tarball on Alpine
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" alpine:3.23 sh -ec '
-            apk add -q aspnetcore10-runtime
+            apk add -q aspnetcore11-runtime
             mkdir /r && tar -xzf /dist/squirrel-*.tar.gz -C /r
             cd /dist && sha256sum -c squirrel-*.tar.gz.sha256
             test -f /r/app/Squirrel.Api.Web.dll && test -f /r/app/wwwroot/index.html && test -f /r/worker/Squirrel.Worker.dll && test -f /r/deploy/proxmox/install/squirrel-install.sh

@@ -41,7 +41,7 @@ Any change to a file in `web/` makes `sw.js` different, so the browser installs 
 
 Check against the real host: `npm run check:install` also runs `e2e/update.host.mjs` (install, offline share, deploy, path A, path B, drafts).
 On Windows, a running host locks `bin/Debug`: build with `dotnet build src/Squirrel.Api.Web -c Release` and set
-`SQUIRREL_HOST_DLL` to `src/Squirrel.Api.Web/bin/Release/net10.0/Squirrel.Api.Web.dll`.
+`SQUIRREL_HOST_DLL` to `src/Squirrel.Api.Web/bin/Release/net11.0/Squirrel.Api.Web.dll`.
 
 ### Web host (self-hosted target)
 
@@ -95,7 +95,7 @@ Look at the tables with `docker exec -it squirrel-postgres psql -U squirrel`.
 
 The host does not change the schema. Apply migrations with `dotnet ef database update --project src/Squirrel.Adapters --connection "<connection string>"`,
 or with the migration bundle that CI builds (artifact `efbundle-linux-musl-x64`): `./efbundle --connection "<connection string>"`.
-The bundle is framework-dependent: it needs the .NET 10 runtime (Alpine: `apk add dotnet10-runtime`).
+The bundle is framework-dependent: it needs the .NET 11 runtime (Alpine: `apk add dotnet11-runtime`).
 To add a migration: `dotnet ef migrations add <Name> --project src/Squirrel.Adapters --output-dir Postgres/Migrations`. Follow the expand/contract rule in `CLAUDE.md`.
 
 To use the Azure emulators instead of memory, set `Store:Provider` = `Cosmos` and `Queue:Provider` = `StorageQueue`, plus the `Cosmos:*` and `Storage:*` keys below.

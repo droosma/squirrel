@@ -90,7 +90,7 @@ install_packages() {
     log "Installing packages"
     apk update -q
     # No compilers, no SSH server (D33). The .NET runtime comes from apk, so apk upgrade patches it (D32).
-    apk add -q aspnetcore10-runtime postgresql18 postgresql18-client nftables ca-certificates tzdata curl bash logrotate
+    apk add -q aspnetcore11-runtime postgresql18 postgresql18-client nftables ca-certificates tzdata curl bash logrotate
     local ssh
     ssh="$(apk info -e openssh openssh-server dropbear 2>/dev/null || true)"
     if [ -n "$ssh" ]; then

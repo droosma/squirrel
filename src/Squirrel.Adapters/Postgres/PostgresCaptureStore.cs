@@ -60,17 +60,6 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
                 EF.Functions.ILike(c.Note!, pattern, @"\") || EF.Functions.ILike(c.Title!, pattern, @"\") || EF.Functions.ILike(c.Url, pattern, @"\"));
         }
 
-        if (query.Tags.Count > 0)
-        {
-            var tags = query.Tags.ToArray();
-            captures = captures.Where(c => tags.All(t => c.Tags.Contains(t)));
-        }
-
-        if (query.Untagged)
-        {
-            captures = captures.Where(c => c.Tags.Count == 0);
-        }
-
         captures = query.Archived switch
         {
             ArchivedFilter.NotArchived => captures.Where(c => c.ArchivedAt == null),
@@ -79,13 +68,27 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
         };
 
         // The list projection (contract v3, BUG-9): text and steps are not read.
-        var matches = await captures.OrderByDescending(c => c.CapturedAt).ThenByDescending(c => c.Id).Take(query.PageSize + 1)
+        // EF Core 11 does not translate primitive collection predicates, so tag filters run after projection.
+        var matchesQuery = captures.OrderByDescending(c => c.CapturedAt).ThenByDescending(c => c.Id)
             .Select(c => new
             {
                 c.Id, c.SchemaVersion, c.Url, c.Title, c.Note, c.SourceType, c.Status, c.CapturedAt, c.ReceivedAt, c.Client, c.Summary, c.Tags, c.ArchivedAt,
                 c.UpdatedAt,
-            })
-            .ToListAsync(cancellationToken);
+            });
+        var matches = await (query.Tags.Count > 0 || query.Untagged
+            ? matchesQuery
+            : matchesQuery.Take(query.PageSize + 1)).ToListAsync(cancellationToken);
+        if (query.Tags.Count > 0)
+        {
+            var tags = query.Tags.ToArray();
+            matches = matches.Where(c => tags.All(t => c.Tags.Contains(t))).ToList();
+        }
+
+        if (query.Untagged)
+        {
+            matches = matches.Where(c => c.Tags.Count == 0).ToList();
+        }
+
         var page = matches.Take(query.PageSize)
             .Select(c => new CaptureListItem(
                 c.Id, c.SchemaVersion, c.Url, c.Title, c.Note, c.SourceType, c.Status, c.CapturedAt, c.ReceivedAt, c.Client, c.Summary, c.Tags, c.ArchivedAt,
@@ -127,10 +130,10 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
     public async Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        var tagged = await db.Captures.Where(c => c.Tags.Count > 0)
+        var tagged = await db.Captures
             .Select(c => new { c.Tags, c.Url, c.UpdatedAt, c.ReceivedAt })
             .ToListAsync(cancellationToken);
-        return TagStatistics.Summarize(tagged.Select(c => (c.Tags, c.Url, c.UpdatedAt ?? c.ReceivedAt)));
+        return TagStatistics.Summarize(tagged.Where(c => c.Tags.Count > 0).Select(c => (c.Tags, c.Url, c.UpdatedAt ?? c.ReceivedAt)));
     }
 
     /// <summary>
