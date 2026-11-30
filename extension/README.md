@@ -4,18 +4,48 @@ Saves the current page to your Squirrel server, with tags and a note (DESIGN.md 
 Manifest V3, one folder for Chrome, Edge and Firefox (140 or later).
 Tested in headless Chrome and Edge. Firefox passes `web-ext lint`, but nobody has run it in Firefox yet (see "Firefox" below).
 
+## Get the extension
+
+Every GitHub Release (https://github.com/droosma/squirrel/releases) has `squirrel-extension-<version>.zip`,
+its `.sha256` and its `.sigstore.json` (the build provenance attestation). The manifest version in the zip is the release version.
+
+1. Download the zip and its `.sha256` from the same release.
+2. Check the checksum: `sha256sum -c squirrel-extension-<version>.zip.sha256` (Windows: `Get-FileHash` and compare).
+   Optional: check the provenance with `gh attestation verify squirrel-extension-<version>.zip --repo droosma/squirrel`.
+3. Unzip it into a folder that you keep, for example `Squirrel-extension`. The browser loads the extension from this folder.
+
+## Extension id
+
+The manifest has a public `key`, so Chrome and Edge give the extension the same id on every machine:
+`meggmfccnnkhiioojonkdoehhjmikmfl`. `tests/shared.test.js` and the browser smoke test check it.
+Set `Auth:ExtensionOrigins` on the server to `chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl`
+(the Proxmox installer does this by default, `SQUIRREL_EXTENSION_ORIGINS`). The private key is not in the repository.
+
 ## Install in Chrome or Edge (unpacked)
 
 1. Open `chrome://extensions` (Chrome) or `edge://extensions` (Edge).
 2. Turn on **Developer mode**.
-3. Click **Load unpacked** and select this `extension/` folder.
+3. Click **Load unpacked** and select the unzipped folder (or this `extension/` folder for development).
+4. Check that the id on the card is `meggmfccnnkhiioojonkdoehhjmikmfl`.
 
 ## Install in Firefox (temporary add-on)
 
 1. Open `about:debugging#/runtime/this-firefox`.
-2. Click **Load Temporary Add-on** and select `extension/manifest.json`.
+2. Click **Load Temporary Add-on** and select `manifest.json` in the unzipped folder (or the zip itself).
 3. Firefox removes a temporary add-on when it closes. Load it again after a restart.
    A permanent install needs a version signed by Mozilla (`web-ext sign`).
+4. Firefox gives the add-on a random internal UUID (`about:debugging`, "Internal UUID"). Add `moz-extension://<uuid>`
+   to `Auth:ExtensionOrigins` (Proxmox: `SQUIRREL_EXTENSION_ORIGINS`, comma-separated, after the Chrome origin).
+
+## Update the extension
+
+An unpacked extension does not update itself.
+
+1. Download the zip of the new release and check its checksum (see "Get the extension").
+2. Delete the old files in your extension folder and unzip the new zip into the same folder.
+3. Chrome or Edge: click the reload button on the extension's card in `chrome://extensions` or `edge://extensions`.
+   The id and the settings stay the same.
+4. Firefox: click **Reload** in `about:debugging`, or load the new `manifest.json` again.
 
 ## Set the server address
 
@@ -43,8 +73,8 @@ If you are not logged in, the popup keeps the page and sends it the next time yo
 
 - The popup calls `POST /api/captures` and `GET /api/tags` on your server with `credentials: "include"`.
 - The host permission for your server lets the popup call it without CORS headers.
-- The server accepts saves only from extension origins in `Auth:ExtensionOrigins` (CSRF check, SEC-3). Add `chrome-extension://<id>`
-  (id from `chrome://extensions` or `edge://extensions`) or `moz-extension://<uuid>` (Firefox: `about:debugging`, "Internal UUID").
+- The server accepts saves only from extension origins in `Auth:ExtensionOrigins` (CSRF check, SEC-3). Add `chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl`
+  (the stable id, see "Extension id") or `moz-extension://<uuid>` (Firefox: `about:debugging`, "Internal UUID").
   Without it, saves fail with 403 `forbidden-origin`.
 - Tested in headless Edge 158 and Chrome 158 (`npm run e2e`): the `SameSite=Lax`, `HttpOnly`, `Secure` session cookie is sent on the POST from the popup.
   The request has the header `Origin: chrome-extension://<id>`.

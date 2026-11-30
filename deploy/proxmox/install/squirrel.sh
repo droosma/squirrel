@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
 # Squirrel operations inside the LXC (DESIGN.md D33, D34, D37). Installed as /usr/local/lib/squirrel/squirrel.sh.
 # Run it through the links squirrel-update, squirrel-rollback, squirrel-status, squirrel-backup, squirrel-os-upgrade,
-# or as: squirrel.sh <update|rollback|status|backup|os-upgrade> [args].
-# The container downloads no release: ct/squirrel.sh on the Proxmox host gets the release, checks its checksum and its
-# build provenance, and pushes it in (INST-1). squirrel-update checks the checksum again.
+# or as: squirrel.sh <update|fetch|rollback|status|backup|os-upgrade> [args].
+#
+#   squirrel-update [--version <tag> | --from <tarball>] [--skip-provenance]
+#   squirrel.sh fetch (--version <tag> | --from <tarball>) --to <folder> [--skip-provenance]   (squirrel-install.sh uses it)
+#
+# Without --version and --from, squirrel-update installs the latest GitHub Release of $SQUIRREL_REPO (DESIGN.md D55).
+# It does nothing when that release is the current one. Every release is checked before anything in it runs (INST-1, D55):
+#   1. checksum:   <tarball>.sha256 must be there and match.
+#   2. version:    VERSION in the tarball must be the version of the release tag (no downgrade through a wrong asset).
+#   3. provenance: cosign checks <tarball>.sigstore.json, the GitHub build provenance attestation (verify_provenance).
+# --skip-provenance skips step 3 only. Use it only for a tarball that you checked yourself (deploy/proxmox/README.md).
+# The download needs no token: the repository is public. Hosts: api.github.com, github.com, release-assets.githubusercontent.com
+# (the asset redirect) and tuf-repo-cdn.sigstore.dev (the Sigstore trust root). nftables allows them: they are public.
 # shellcheck disable=SC2012 # ls -t sorts by time; the names are versions and generated dump names
 set -euo pipefail
 
@@ -16,6 +26,10 @@ KEEP_RELEASES=3
 KEEP_BACKUPS="${SQUIRREL_KEEP_BACKUPS:-14}"
 COMMANDS="update rollback status backup os-upgrade"
 SERVICES="squirrel-web squirrel-worker"
+SQUIRREL_REPO="${SQUIRREL_REPO:-droosma/squirrel}"
+# Only deploy/test/test-install.sh sets another API address. The provenance check does not trust the API.
+GITHUB_API="${SQUIRREL_GITHUB_API:-https://api.github.com}"
+OIDC_ISSUER=https://token.actions.githubusercontent.com
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
@@ -35,6 +49,100 @@ verify_checksum() {
     local tarball="$1"
     [ -f "$tarball.sha256" ] || die "$tarball.sha256 is missing: the checksum cannot be checked"
     (cd "$(dirname "$tarball")" && sha256sum -c "$(basename "$tarball").sha256" >/dev/null) || die "checksum mismatch for $tarball"
+}
+
+# Installs the download and check tools when they are missing (the first install runs this before its package step).
+need_tools() {
+    local tool missing=""
+    for tool in curl jq cosign; do command -v "$tool" >/dev/null || missing="$missing $tool"; done
+    if [ -n "$missing" ]; then
+        log "Installing$missing"
+        apk update -q
+        # shellcheck disable=SC2086 # one package name per word
+        apk add -q $missing
+    fi
+}
+
+# The build provenance check (INST-1, D55). cosign verifies the Sigstore bundle against the Sigstore public-good trust root
+# (from its TUF repository): the certificate chain (Fulcio), the transparency log entry (Rekor), the signature over the
+# in-toto statement, the SHA-256 of the tarball in the statement's subjects, the SLSA provenance v1 predicate type, and
+# the certificate identity: this repository's release workflow at the tag of this version, from the GitHub Actions issuer.
+# --new-bundle-format: the legacy JSON bundle path of cosign before 2.6.5 had an identity bypass (GHSA-fx35-mq7g-6g98).
+verify_provenance() {
+    local tarball="$1" version="$2" bundle="$1.sigstore.json" identity out
+    identity="https://github.com/$SQUIRREL_REPO/.github/workflows/release.yml@refs/tags/v$version"
+    [ -f "$bundle" ] || die "$bundle is missing: the build provenance cannot be checked"
+    need_tools
+    log "Checking the build provenance of $(basename "$tarball")"
+    if ! out="$(HOME="${HOME:-/root}" cosign verify-blob-attestation --new-bundle-format --bundle "$bundle" --type slsaprovenance1 \
+        --certificate-oidc-issuer "$OIDC_ISSUER" --certificate-identity "$identity" "$tarball" 2>&1)"; then
+        printf '%s\n' "$out" | tail -n 5 >&2
+        die "$tarball has no valid build provenance from $identity"
+    fi
+}
+
+# The GitHub Release JSON of a tag, or of the latest release.
+release_json() {
+    local url="$GITHUB_API/repos/$SQUIRREL_REPO/releases/latest"
+    if [ "$1" != latest ]; then url="$GITHUB_API/repos/$SQUIRREL_REPO/releases/tags/$1"; fi
+    curl -fsSL -H "Accept: application/vnd.github+json" "$url" || die "cannot read the GitHub release '$1' of $SQUIRREL_REPO"
+}
+
+# Downloads the tarball for this machine with its .sha256 and .sigstore.json into a folder. Sets TARBALL.
+download_release() {
+    local json="$1" dir="$2" rid name file url
+    case "$(uname -m)" in
+        x86_64) rid=linux-musl-x64 ;;
+        aarch64) rid=linux-musl-arm64 ;;
+        *) die "no Squirrel release for $(uname -m)" ;;
+    esac
+    name="$(jq -r --arg rid "$rid" '[.assets[].name | select(startswith("squirrel-") and endswith("-" + $rid + ".tar.gz"))][0] // empty' <<< "$json")"
+    [ -n "$name" ] || die "the release has no $rid tarball"
+    for file in "$name" "$name.sha256" "$name.sigstore.json"; do
+        url="$(jq -r --arg file "$file" '.assets[] | select(.name == $file) | .browser_download_url' <<< "$json")"
+        # A missing .sha256 or .sigstore.json stops the check later, with a clear message.
+        if [ -n "$url" ]; then curl -fsSL -o "$dir/$file" "$url" || die "cannot download $file"; fi
+    done
+    TARBALL="$dir/$name"
+}
+
+# Gets a release and checks it: checksum, version and provenance. Sets TARBALL and RELEASE_VERSION.
+# get_release <folder> <tarball file or ""> <release JSON or ""> <skip provenance: 0 or 1>
+get_release() {
+    local dir="$1" from="$2" json="$3" skip="$4" tag=""
+    if [ -n "$from" ]; then
+        [ -f "$from" ] || die "$from does not exist"
+        TARBALL="$from"
+    else
+        tag="$(jq -r .tag_name <<< "$json")"
+        log "Downloading Squirrel $tag from $SQUIRREL_REPO"
+        download_release "$json" "$dir"
+    fi
+    verify_checksum "$TARBALL"
+    # Only reads VERSION: nothing in the tarball runs before the checks.
+    RELEASE_VERSION="$(tar -xzf "$TARBALL" -O VERSION 2>/dev/null)" || die "$TARBALL has no VERSION file"
+    case "$RELEASE_VERSION" in "" | *[!A-Za-z0-9._+-]*) die "the release has an invalid VERSION '$RELEASE_VERSION'" ;; esac
+    if [ -n "$tag" ] && [ "$tag" != "v$RELEASE_VERSION" ]; then die "release $tag holds version $RELEASE_VERSION, not ${tag#v}"; fi
+    if [ "$skip" = 1 ]; then
+        echo "warning: --skip-provenance: the build provenance of $(basename "$TARBALL") is not checked" >&2
+    else
+        verify_provenance "$TARBALL" "$RELEASE_VERSION"
+    fi
+}
+
+# Parses --version, --from, --to and --skip-provenance into OPT_TAG, OPT_FROM, OPT_TO and OPT_SKIP.
+release_options() {
+    OPT_TAG="" OPT_FROM="" OPT_TO="" OPT_SKIP=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --version) OPT_TAG="${2:?--version needs a tag, for example v0.1.0}"; shift 2 ;;
+            --from) OPT_FROM="${2:?--from needs a path}"; shift 2 ;;
+            --to) OPT_TO="${2:?--to needs a folder}"; shift 2 ;;
+            --skip-provenance) OPT_SKIP=1; shift ;;
+            *) die "usage: squirrel-update [--version <tag> | --from <tarball>] [--skip-provenance]" ;;
+        esac
+    done
+    if [ -n "$OPT_TAG" ] && [ -n "$OPT_FROM" ]; then die "use --version or --from, not both"; fi
 }
 
 # Copies this script, the installer and the OpenRC services from a release folder (a new inode, so a running copy is not changed).
@@ -101,26 +209,41 @@ prune_releases() {
     done
 }
 
+# squirrel.sh fetch: gets and checks a release before squirrel-install.sh installs packages, so a bad release stops the
+# first install early. With --version, the files land in the --to folder.
+cmd_fetch() {
+    local json=""
+    release_options "$@"
+    [ -n "$OPT_FROM" ] || [ -n "$OPT_TAG" ] || die "usage: squirrel.sh fetch (--version <tag> | --from <tarball>) --to <folder>"
+    [ -n "$OPT_FROM" ] || [ -d "$OPT_TO" ] || die "--to <folder> is required with --version"
+    if [ -z "$OPT_FROM" ]; then need_tools; json="$(release_json "$OPT_TAG")"; fi
+    get_release "$OPT_TO" "$OPT_FROM" "$json" "$OPT_SKIP"
+    log "Release $RELEASE_VERSION passed the checks"
+}
+
 cmd_update() {
-    local from="" new old
-    while [ $# -gt 0 ]; do
-        case "$1" in
-            --from) from="${2:?--from needs a path}"; shift 2 ;;
-            *) die "usage: squirrel-update --from <tarball> (ct/squirrel.sh --update <ctid> on the Proxmox host gets a release)" ;;
-        esac
-    done
-    [ -n "$from" ] || die "usage: squirrel-update --from <tarball>"
+    local json="" latest new old
+    release_options "$@"
+    [ -z "$OPT_TO" ] || die "squirrel-update has no --to option"
     load_env
-    [ -f "$from" ] || die "$from does not exist"
-    verify_checksum "$from"
+    old="$(current_version)"
+    if [ -z "$OPT_FROM" ]; then
+        need_tools
+        json="$(release_json "${OPT_TAG:-latest}")"
+        latest="$(jq -r .tag_name <<< "$json")"
+        if [ "${latest#v}" = "$old" ]; then
+            log "Squirrel $old is already the current release ($latest)"
+            return 0
+        fi
+    fi
     WORK="$(mktemp -d)"
     trap 'rm -rf "$WORK"' EXIT
+    get_release "$WORK" "$OPT_FROM" "$json" "$OPT_SKIP"
 
     mkdir "$WORK/release"
-    tar -xzf "$from" -C "$WORK/release"
+    tar -xzf "$TARBALL" -C "$WORK/release"
     new="$(cat "$WORK/release/VERSION")"
-    case "$new" in "" | *[!A-Za-z0-9._+-]*) die "the release has an invalid VERSION '$new'" ;; esac
-    old="$(current_version)"
+    [ "$new" = "$RELEASE_VERSION" ] || die "VERSION changed during the update"
     if [ "$new" = "$old" ]; then
         log "Squirrel $new is already the current release"
         return 0
@@ -226,6 +349,7 @@ main() {
     esac
     case "$cmd" in
         update) cmd_update "$@" ;;
+        fetch) cmd_fetch "$@" ;;
         rollback) cmd_rollback ;;
         status) cmd_status ;;
         backup) cmd_backup ;;

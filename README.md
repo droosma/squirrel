@@ -151,7 +151,7 @@ with user secrets: `dotnet user-secrets set "Auth:GitHub:ClientSecret" "<value>"
 | `Auth:Microsoft:ClientId`, `Auth:Microsoft:ClientSecret` | Enables Microsoft login (`/.auth/login/aad`). Without both, the route returns 404. |
 | `Auth:GitHub:ClientId`, `Auth:GitHub:ClientSecret` | Enables GitHub login (`/.auth/login/github`). Without both, the route returns 404. |
 | `Auth:FakeLogin:Enabled` | Development and Debug builds only. The host refuses to start with `true` in any other environment or in a Release build. |
-| `Auth:ExtensionOrigins` | Comma-separated origins of the browser extension that may save captures, for example `chrome-extension://<id>,moz-extension://<uuid>`. Chrome and Edge show the id on the extensions page; Firefox shows the internal UUID in `about:debugging`. Empty: the extension gets 403 `forbidden-origin`. |
+| `Auth:ExtensionOrigins` | Comma-separated origins of the browser extension that may save captures, for example `chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl,moz-extension://<uuid>`. The release extension always has the Chrome/Edge id `meggmfccnnkhiioojonkdoehhjmikmfl` (manifest `key`, `extension/README.md`); Firefox shows the internal UUID in `about:debugging`. Empty: the extension gets 403 `forbidden-origin`. |
 | `Store:Provider` | `InMemory`, `Cosmos` (then `Cosmos:ConnectionString`, `Cosmos:ConnectionMode`, `Cosmos:DatabaseName`, `Cosmos:ContainerName`) or `Postgres` (then `Postgres:ConnectionString`). Required. |
 | `Queue:Provider` | `InMemory`, `StorageQueue` (then `Storage:ConnectionString`, `Storage:QueueName`; poisoned messages go to `<QueueName>-poison`) or `Postgres` (then `Postgres:ConnectionString`). Required. |
 | `Postgres:ConnectionString` | Npgsql connection string, for example `Host=localhost;Database=squirrel;Username=squirrel;Password=<secret>`. A secret. |
@@ -211,7 +211,23 @@ A GitHub OAuth app has one callback host. To test real GitHub login on your PC, 
 ## Deploy to Proxmox (self-hosted)
 
 One command on the Proxmox host creates an Alpine LXC and installs Squirrel in it: see [deploy/proxmox/README.md](deploy/proxmox/README.md).
-The `release` workflow builds the release tarball (a tag `v*` publishes a GitHub release).
+The `release` workflow builds the release tarball (a tag `v*` publishes a GitHub release, see "Releases").
+
+## Releases
+
+A tag `v<version>` (for example `v0.1.0`) runs the `release` workflow. It publishes one GitHub Release with the server tarball,
+the browser extension zip, a `.sha256` file and a `.sigstore.json` build provenance attestation for each (DESIGN.md D55, D56).
+The release notes are the section `## [<version>]` of [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog 1.1.0, D57).
+
+To publish a release:
+
+1. Move the changes from `## [Unreleased]` in `CHANGELOG.md` to a new section `## [<version>] - <yyyy-mm-dd>`, and add its compare link
+   at the end of the file. Commit and push to `main`.
+2. Check the notes: `bash deploy/release-notes.sh <version>`.
+3. Tag and push: `git tag v<version> && git push origin v<version>`.
+
+The release fails, and publishes nothing, when `CHANGELOG.md` has no section for the version. The build writes the version into the
+extension manifest, so you do not change `extension/manifest.json` for a release.
 
 ## Deploy to Azure
 

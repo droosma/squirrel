@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Squirrel",
-  "version": "1.0.0",
+  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5a4ECuWgE3sDC2LJ3G1F/7/3yQbt+Doz9ZcbkvLl/czjtnzq8X0JL4OPBaRH4fgpuucQXZdnZm88od1HuVY8hFhzh1H5M0mBqYbytNpuAcgPGMKoeVPp2eQ9f1m6Ml/1D8Kedf45FiBGPU27HsfOCjQZRJzBvIJNkiSMnHtllRaI4G6dbU2+AHn46VAlVjH+WgnqAPraSX02vMPur/WJ1f4hvkxrfHkGwqWsz4CPTNkVbwXO1DOJLQTQQ8O0t2gV5BhHe1Wv6MdFbgVEqK/vW/Q57h2emCKXNn/uQVpGfPbU5Ecggy0JRWWFRtfVwi0WTx7/Kx0g/tiNLxjAUuNt6QIDAQAB",
   "description": "Save the current page to your Squirrel server, with tags and a note.",
   "icons": { "192": "icons/icon-192.png" },
   "action": {
