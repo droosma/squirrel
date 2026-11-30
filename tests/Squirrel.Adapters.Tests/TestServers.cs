@@ -1,0 +1,85 @@
+using System.Text.Json;
+using DotNet.Testcontainers.Builders;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Npgsql;
+using Squirrel.Adapters.Postgres;
+using Testcontainers.Azurite;
+using Testcontainers.PostgreSql;
+
+namespace Squirrel.Tests;
+
+/// <summary>
+/// One container per backing service for the whole test run (Testcontainers), started on first use. Ryuk removes them when the run ends.
+/// SQUIRREL_TEST_POSTGRES (a server connection string) uses a running Postgres instead, for example a CI service container.
+/// </summary>
+public static class TestServers
+{
+    private static readonly Lazy<Task<string>> Postgres = new(StartPostgresAsync);
+    private static readonly Lazy<Task<string>> Cosmos = new(StartCosmosAsync);
+    private static readonly Lazy<Task<string>> Azurite = new(StartAzuriteAsync);
+
+    /// <summary>A new, empty database on the shared server. Returns its connection string.</summary>
+    public static async Task<string> NewPostgresDatabaseAsync()
+    {
+        var server = await Postgres.Value;
+        var name = "test_" + Guid.NewGuid().ToString("N");
+        await using (var connection = new NpgsqlConnection(server))
+        {
+            await connection.OpenAsync();
+            await using var create = new NpgsqlCommand($"CREATE DATABASE {name}", connection);
+            await create.ExecuteNonQueryAsync();
+        }
+
+        return new NpgsqlConnectionStringBuilder(server) { Database = name }.ConnectionString;
+    }
+
+    public static IDbContextFactory<SquirrelDbContext> Contexts(string connectionString)
+    {
+        var builder = new DbContextOptionsBuilder<SquirrelDbContext>();
+        SquirrelDbContext.Configure(builder, connectionString);
+        return new PooledDbContextFactory<SquirrelDbContext>(builder.Options);
+    }
+
+    /// <summary>The Cosmos DB emulator (vNext, https, gateway mode only).</summary>
+    public static Task<string> CosmosConnectionStringAsync() => Cosmos.Value;
+
+    public static Task<string> AzuriteConnectionStringAsync() => Azurite.Value;
+
+    private static async Task<string> StartPostgresAsync()
+    {
+        if (Environment.GetEnvironmentVariable("SQUIRREL_TEST_POSTGRES") is { Length: > 0 } server)
+        {
+            return server;
+        }
+
+        var container = new PostgreSqlBuilder("postgres:17-alpine").Build();
+        await container.StartAsync();
+        return container.GetConnectionString();
+    }
+
+    private static async Task<string> StartCosmosAsync()
+    {
+        var container = new ContainerBuilder("mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-preview")
+            .WithCommand("--protocol", "https")
+            .WithPortBinding(8081, assignRandomHostPort: true)
+            .WithPortBinding(8080, assignRandomHostPort: true)
+            .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(request => request
+                .ForPort(8080)
+                .ForPath("/ready")
+                .ForResponseMessageMatching(async response =>
+                    JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.TryGetProperty("ready", out var ready) && ready.GetBoolean())))
+            .Build();
+        await container.StartAsync();
+        // Well-known emulator key (public, not a secret). The emulator uses a self-signed certificate.
+        return $"AccountEndpoint=https://127.0.0.1:{container.GetMappedPublicPort(8081)}/;"
+            + "AccountKey=C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU9DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw==;DisableServerCertificateValidation=True";
+    }
+
+    private static async Task<string> StartAzuriteAsync()
+    {
+        var container = new AzuriteBuilder("mcr.microsoft.com/azure-storage/azurite:latest").WithCommand("--skipApiVersionCheck").Build();
+        await container.StartAsync();
+        return container.GetConnectionString();
+    }
+}

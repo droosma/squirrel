@@ -1,0 +1,178 @@
+# Pipeline contract
+
+This is the internal contract between the Capture port, the processing queue, the pipeline worker and its handlers.
+Clients do not see these shapes. The client contract is `docs/capture-contract.md`. The two files were one file before ARCH-4.
+Change this file first, then the code. Every store and queue adapter must pass the shared adapter suite that implements it.
+
+## Targets (D47)
+
+Azure is a **capture-only** target: the Functions host, the Cosmos store and the Storage Queue. It stores captures and queues them.
+The pipeline worker, the content store and later graph or vector stores run only on the self-hosted target (PostgreSQL).
+
+| Part | Self-hosted (PostgreSQL) | Azure (capture-only) |
+|---|---|---|
+| Capture store | `captures` table | Cosmos container `items` |
+| Processing queue | `queue_jobs` table | Storage Queue `captures` |
+| Content store (artifacts) | `capture_contents` table | none. The worker refuses `Store:Provider` Cosmos |
+| Step store (step history) | `capture_steps` table | none. `GET /api/captures/{id}` returns `steps` `[]` |
+| Pipeline worker | yes | no |
+
+## Capture path: order of writes
+
+1. Store the item (create; on conflict return 200 with the existing status, and do not enqueue again).
+2. Enqueue the message.
+3. If step 2 fails, return 201 anyway and log the error. The sweep (D19) re-enqueues items that stay in `captured`.
+
+## Queue message (ProcessingQueue)
+
+Plain JSON, UTF-8, no base64 wrapping. Message TTL is `-1` (never expires).
+
+```json
+{ "itemId": "<id>", "reason": "captured" }
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `itemId` | string | The item id. |
+| `reason` | string | `captured`, `reprocess` or `sweep`. |
+| `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract` or `summarise`. Absent means `fetch`. See "Runs and resume". |
+| `kind` | string, optional | What the job does. Absent (null) means `pipeline`: run the item's plan. No other kind exists yet. A worker that does not know the kind poisons the job. |
+| `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. |
+
+Absent optional fields are not written, so a message of the previous release is a valid message.
+
+### Leases (D29)
+
+A claim makes one job of one lane invisible for the lease and counts one attempt. The worker then completes, abandons, releases or poisons it.
+If the worker does nothing (for example, it crashed), the job is visible again when the lease ends.
+
+| Operation | Effect | Lease lost |
+|---|---|---|
+| `Claim(lease, lane)` | The next visible job of the lane (null = default lane), or none. Attempts goes up by one. Other lanes are not touched. | — |
+| `Renew(job, lease)` | The job stays invisible for `lease` from now. Returns the job with the lease token to use from now on (a Storage Queue update gives a new token). | returns none, nothing changes |
+| `Complete(job)` | Deletes the job. | false, nothing changes |
+| `Abandon(job, delay)` | The job is visible again after `delay`. The attempt counts. | false, nothing changes |
+| `Release(job, delay)` | Like abandon, but the attempt does not count: the next claim has the same attempts as this one. For a stop that is not the job's fault (shutdown, usage limit). | false, nothing changes |
+| `Poison(job)` | Moves the job to the poison store, where no claim returns it. | false, nothing changes |
+| `IsEmpty()` | True when the queue holds no job in any lane: none visible, leased or delayed. Poisoned jobs do not count. | — |
+
+The lease is lost when a later claim or an abandon, release or poison has the job, or when the job is gone.
+
+### Adapters
+
+| Adapter | Lanes | Attempts | Release |
+|---|---|---|---|
+| PostgreSQL | column `lane` (null = default); also column `kind` | column `attempts` | `attempts - 1` |
+| Storage Queue | one queue per lane: the default lane is `captures`, lane `x` is `captures-x` (made on the first enqueue). One poison queue `captures-poison` for all lanes | the dequeue count plus `priorAttempts` | sends a copy with `priorAttempts` = attempts - 1 and deletes the claimed message |
+| In memory | a field per job | a field per job | attempts - 1 |
+
+`priorAttempts` (integer, optional) is the Storage Queue adapter's own field in the message body: the claims of an earlier copy of the message. Other adapters and the worker ignore it.
+
+## Worker rules
+
+- A message can point to a deleted item. The worker then completes the job and does no work. Later writes to a deleted item do nothing; the worker never creates an item again.
+- The worker skips a `captured` or `sweep` job when the item already has a final status (`summarised`, `processed`, `needs-extractor`, `failed`, `blocked-auth`). It always runs a `reprocess` job.
+- A claim with more attempts than `Worker:MaxAttempts` poisons the job and sets the item to `failed` with a `pipeline` step that says why (D18). So does a transient failure on the last allowed attempt.
+- A transient failure (a handler throws) abandons the job with back-off: `RetryBaseDelay * 2^(attempt - 1)`, at most `RetryMaxDelay`.
+- One worker loop. It claims from the lanes in `Worker:Lanes` (comma-separated, priority order, `default` is the default lane; default `default`): the first lane with a visible job wins. No parallel jobs.
+- While a job runs, the worker renews its lease every third of `Worker:Lease`. When a renewal finds the lease lost, the worker stops the run and leaves the job and the item to the new claimer.
+- Shutdown during a run: the worker stops the run, sets the item status back to the status it had before the run (when it is still `processing`), and releases the job (the attempt does not count).
+- A run that ends `blocked-quota` releases the job with `Worker:QuotaDelay`; any other finished run completes it.
+- Complete, abandon, release and poison respect a lost lease: when one returns false, the worker logs it and changes nothing else. A lost lease on poison does not set the item to `failed`.
+- The sweep (D19) runs only when the queue is empty (`IsEmpty`). Then it queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`. So it never queues a second job for an item that has one. Items stuck during a backlog wait until the backlog is done.
+
+## Plan (D51)
+
+The handler registry gives each item an ordered **plan**: for each step in the step order (`fetch`, `extract`, `summarise`), the first registered handler that can handle the item (by `sourceType` and URL).
+A step with no handler is still in the plan, without a handler: the run stops there with `needs-extractor`. There is no DAG engine: the plan is a list, and the runner runs it in order.
+
+Each handler declares the artifacts it reads (inputs) and writes (outputs):
+
+| Step | Handler | Inputs | Outputs |
+|---|---|---|---|
+| `fetch` | `GenericHttpFetch` | none | `page.html`, `page.json` |
+| `extract` | `Readability` | `page.html`, `page.json` | `text`, `title` |
+| `summarise` | `ClaudeCodeHeadless` | `text`, `title` | none (the summary goes into the item) |
+
+### Runs and resume
+
+- A run gets a new run id (UUID). Every step result of the run carries it.
+- `fromStep` (reprocess) names the first step to run. The runner starts there only when the content store holds every input that the steps from there on need and do not write themselves. Else it runs the whole plan. `fetch`, or no `fromStep`, runs the whole plan.
+- After a step finishes with `done`, the runner stores the step's outputs in the content store (replacing older values). A step that does not finish with `done` stores nothing.
+
+### Item status
+
+| Status | Set when |
+|---|---|
+| `processing` | The worker starts a run. |
+| `summarised` | Every step of the plan is done, the plan has a `summarise` step, and it gave a summary. `summary` holds the text. |
+| `processed` | Every step of the plan is done and the plan has no `summarise` step. No plan does this yet. |
+| `needs-extractor` | A step has no handler, the fetch is blocked (401, 403, 429 after one retry, a login page), the content type is not HTML, the page is too large, or the extracted text is shorter than the minimum length (D22). No summary. |
+| `blocked-auth` | The summary step cannot log in to Claude Code (D20). Reprocess after the token is renewed. |
+| `blocked-quota` | The summary step hit the Claude Code usage or rate limit (BUG-3). The worker releases the job (the attempt does not count) with the delay `Worker:QuotaDelay` (default 1 hour). The next run starts at the first step, or at `fromStep`. |
+| `failed` | A step failed for good (for example 404), the plan has a `summarise` step that gave no summary, or the worker stopped after its maximum number of attempts (D18). Also when the URL, or a redirect target, is not a public address: the fetch step error starts with `blocked-address:` (SEC-1). |
+
+The worker never changes `summary` except when the summary step is done.
+
+## Artifacts (content store)
+
+Large or intermediate data is not in the item. It is in the content store, one text per item and artifact name. Deleting the item deletes its artifacts.
+
+| Artifact | Content |
+|---|---|
+| `page.html` | The fetched HTML, decoded to text (at most `Fetch:MaxBytes` before decoding). |
+| `page.json` | `{ "finalUrl": "...", "contentType": "..." }` of the fetch. |
+| `text` | The extracted main text. |
+| `title` | The page title from the extract step, else the shared title, else empty. |
+
+Later handlers add artifacts (for example audio or a transcript) with new names.
+Before D51, the extracted text was stored under the name `extract/Readability/1`. Such items have no `text` artifact, so a reprocess from `summarise` runs every step.
+
+## Step results and history (D51)
+
+Each step result has the fields in the client contract ("Step results"), including `runId` and `configHash`.
+
+**Config hash**: the first 16 hex characters (lowercase) of SHA-256 over the UTF-8 text `<handler name>\n<handler version>\n<configuration>`. Each handler gives its configuration text: everything that changes its output.
+
+| Handler | Configuration text |
+|---|---|
+| `GenericHttpFetch` | user agent, maximum bytes, maximum redirects |
+| `Readability` | minimum text length |
+| `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt |
+
+A `pipeline` result (a worker-level result) has no handler configuration: `configHash` is null.
+
+**Where results are stored** (expand/contract, CLAUDE.md):
+
+| Shape | Written | Read |
+|---|---|---|
+| Step store: PostgreSQL table `capture_steps`, one row per result, never overwritten (history) | yes | the API (`GET /api/captures/{id}`: the latest result per step name) |
+| `captures.steps` (jsonb): one entry per `step` + `handler` + `version`, a new run replaces the entry with the same three values (D6, D18) | yes, in this release, so the previous release still works after a rollback | the worker (the last error for a poison message); the previous release |
+
+The migration that adds `capture_steps` copies the existing jsonb entries into it (`runId` and `configHash` null). A later release stops writing the jsonb column, and a release after that drops it.
+The Azure target has no step store (D47). Its items have no step results; the API returns `steps` `[]`.
+
+`result` of the v1 handlers:
+
+| Handler | Fields |
+|---|---|
+| `GenericHttpFetch` | `statusCode`, `finalUrl`, `contentType`, `length` (bytes) |
+| `Readability` | `title`, `description`, `image`, `canonicalUrl`, `siteName`, `textLength`, and when text is stored: `contentRef` (the artifact name `text`) and `contentLength` |
+| `ClaudeCodeHeadless` | `summary`, `suggestedTags` (at most 5, only tags that exist, D39; the worker does not apply them), `model` |
+
+## Claude Code call (ClaudeCodeHeadless)
+
+- One timeout (`Claude:Timeout`) covers the whole process: start, writing the page to standard input, and the wait for the exit. At the timeout the worker kills the process tree.
+- When the CLI exits before it read all input (broken pipe), the worker still reads its output.
+- The worker reads standard output and standard error of every failed call for these messages:
+
+| Outcome | When | Step status |
+|---|---|---|
+| auth failure | `api_error_status` 401 or 403, `api_error_type` `authentication_error`, or a text such as "Not logged in", "/login", "Failed to authenticate", "OAuth", "Invalid API key" | `blocked-auth` |
+| usage limit | `api_error_status` 429, `api_error_type` `rate_limit_error`, or a text such as "usage limit", "rate limit", "limit reached", "hit your limit" | `blocked-quota` |
+| other error | anything else (for example `overloaded`) | the handler throws: a transient failure with back-off |
+
+## Worker heartbeat (D37, BUG-8)
+
+The worker writes a heartbeat every 30 seconds: PostgreSQL table `worker_heartbeats` (`worker` = `pipeline`, `beat_at`).
+The web host's `/health` (on PostgreSQL) has a check `worker`: `Healthy` when the latest beat is at most 2 minutes old, else `Degraded` (the HTTP status stays 200). The detailed answer adds `worker` = `{ "lastBeatAt": "...", "ageSeconds": n }`, or null when no worker ever wrote one.

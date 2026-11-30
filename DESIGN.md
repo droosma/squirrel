@@ -1,0 +1,295 @@
+# Squirrel: design decisions
+
+Status: decisions from the design session on 2026-11-27, updated after an adversarial review (see "Review log").
+2026-11-28: added the self-hosted target (D24–D34). It is the first target. The Azure target is parked until the user is happy with Squirrel locally.
+The capture path (PWA + Capture API) is built and tested; see PROGRESS.md and HANDOFF.md.
+
+## What Squirrel is
+
+Squirrel is a personal tool. You share a link from your Android phone and add a short note.
+A backend stores the item, fetches its content and writes a summary.
+Later versions link items in a knowledge graph and produce digests, audio and research.
+
+## v1 scope
+
+v1 is **capture + summary**:
+
+1. Share a link from any app to the Squirrel PWA and add a note.
+2. The backend stores the capture and queues it.
+3. A pipeline fetches the content and writes a summary with Claude Code.
+4. The PWA shows a list with status, note and summary, filterable by source type and status.
+
+Items that the generic fetch cannot read (for example Instagram reels) get the status `needs-extractor`.
+They stay in the list with your note and URL. When a matching extractor ships, we reprocess them.
+
+## Architecture
+
+```
+Android share sheet
+  -> PWA (Web Share Target) on Azure Static Web Apps, Free plan
+       anonymous: manifest, icons, service worker, app shell
+       service worker: save share to IndexedDB with a client-generated id,
+                       303 to the note page, then sync to /api
+  -> Capture port: SWA managed Functions (.NET 10 isolated, HTTP only)
+       route rule: /api/* requires role "owner"; the Function checks the role too
+       -> CaptureStore port  (adapter: Cosmos DB for NoSQL + Blob for large text)
+       -> ProcessingQueue port (adapter: Azure Storage Queue, message TTL -1)
+  -> Pipeline worker: .NET 10 + pinned Claude Code CLI image,
+     event-driven Azure Container Apps Job (visible messages only, 1 execution at a time)
+       Router (source type, intent) -> steps -> handlers
+         Fetch      : GenericHttpFetch v1
+         Extract    : Readability v1 (thin content -> needs-extractor)
+         Summarise  : ClaudeCodeHeadless v1 (claude -p, content on stdin, empty working dir)
+       each step writes { handler, version, result } to the item
+       failures: retry up to max dequeue count -> status "failed" + poison queue
+  -> Sweep (scheduled job): re-enqueue items stuck in "captured"
+  -> PWA list view reads from the store through /api
+```
+
+## Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | v1 = capture + generic summary | Gives value from week one and proves the whole pipeline. |
+| D2 | Unreadable items are parked with status `needs-extractor` | Nothing is lost. Reprocessing fills them in later. |
+| D3 | Client = PWA with Web Share Target. On Android, read the URL from the `text` field (or `title`), because Android leaves `url` empty. Flow: the service worker saves the share, redirects (303) to a note page, then syncs | One web app is both the share target and the list view, also on desktop. No Play Store. |
+| D4 | Ports in v1: Capture (inbound), CaptureStore and ProcessingQueue (outbound) | You can swap clients, store and queue without changes to the core. Nothing speculative. |
+| D5 | Processing = one in-process pipeline runner with an `IHandler` contract and a handler registry | Handlers are easy to add, swap and test. One process is easy to debug. |
+| D6 | Every step stores its result with handler name + version | You can rerun one step with a new handler version and compare old and new output. This also implements D2. |
+| D7 | Backend language = .NET 10 (C#), isolated worker | Matches your other projects, including Stryker mutation testing in the PR flow. .NET 8 and 9 isolated lose support on SWA on 2026-11-10. |
+| D8 | Budget = near-zero idle cost | Pay per use only. No services that bill while idle. |
+| D9 | CaptureStore adapter = Cosmos DB for NoSQL, large text in Blob Storage | One JSON document per item, queryable by status and source type. Free tier if available, else serverless. |
+| D10 | Auth = SWA built-in Entra ID login. Route rules require `authenticated` on `/api/*`. The Function allows only users on an allow-list (`Auth__AllowedUsers`, `provider:userDetails`, set from a GitHub environment variable). Block `/.auth/login/github`. Manifest, icons, service worker and app shell stay anonymous | The built-in provider lets any Microsoft account sign in, so login alone is not enough. An allow-list is simpler than an SWA invitation role for one user (decided 2026-11-27, may be revisited). Full-site auth can stop PWA install, and then the share target does not appear. |
+| D11 | The service worker saves every share to IndexedDB with a client-generated id before it posts. The id is the Cosmos item id, so a retry cannot create a duplicate. No 401-to-login redirect on `/api/*`. Retry when the app opens, or with Background Sync. On 401 the PWA shows "log in to sync" | A share must never be lost. A redirect would hide the 401 from `fetch`. |
+| D12 | Summarise handler = `ClaudeCodeHeadless`: the unmodified Claude Code CLI with your own `claude setup-token` token (`CLAUDE_CODE_OAUTH_TOKEN`). Pin the CLI version in the image. Do not use `--bare`. A smoke test fails the image build on an auth error | Uses your Claude subscription. Same pattern as `D:\pool\DeveAgentManager`. `--bare` will become the default for `-p` and ignores the OAuth token. |
+| D13 | Claude Code worker host = Azure Container Apps Job, event-driven on the queue, scale to zero. Count visible messages only (`queueLengthStrategy=visibleonly`, to verify). Max 1 parallel execution. Token in Key Vault. Image in a registry with no fixed fee | Runs when the home lab is off. No idle cost. Counting invisible messages would start a new run every poll while an item is in process or in back-off. |
+| D14 | The whole pipeline runs in that container. Functions hosts only the Capture port | One host and one retry model. Keeps D5 intact. Fits the HTTP-only limit of managed Functions. |
+| D15 | v1 output = PWA list with filters | Least to build. Digests wait until there is enough data. |
+| D16 | Name = Squirrel | Correct spelling of the idea. Used for repo, resources and PWA. |
+| D17 | Capture API = SWA managed Functions on the Free plan, with connection strings in app settings | A linked (bring-your-own) Function app needs the Standard plan, which has a fixed monthly cost (D8). Managed Functions have no managed identity and no Key Vault references, so the Cosmos and queue connection strings sit in app settings. |
+| D18 | Failure model: handlers are idempotent (a step result is keyed by item + step + handler version). After the max dequeue count, the item gets status `failed` with a reason, and the message goes to a poison queue | Without this, one bad item retries forever and burns the free compute grant. |
+| D19 | Queue messages never expire (TTL -1). A scheduled sweep re-enqueues items that stay in `captured` too long. The PWA has a "Reprocess" action | Store-then-enqueue is not atomic, and the default TTL is 7 days. Without a sweep, a failed enqueue or a broken worker leaves items stuck forever. D2 needs the same reprocess path. |
+| D20 | A Claude Code auth failure sets status `blocked-auth`, which the PWA shows. Record the token expiry date and renew it yearly | The token is valid for one year. An expired token must not fail silently. |
+| D21 | Treat fetched web content as untrusted input to the agent: pipe it on stdin, run in an empty working directory, use `--permission-mode dontAsk` with no extra tools, and render summaries as text, not HTML | Page text can contain prompt injection. Without `--bare`, Claude Code loads `CLAUDE.md` and hooks from the working directory. |
+| D22 | Thin content rule: if the fetch is blocked, or the extracted text is below a minimum length, set `needs-extractor` and do not summarise | Many sites block datacenter IP addresses or need JavaScript. A summary of a block page looks like real output. |
+| D23 | The `FoundryLlm` adapter is the planned exit for the Summarise step, built right after v1 | A CLI change or a subscription limit can stop D12. The handler contract makes the switch a config change. |
+
+## Deployment targets (decided 2026-11-28)
+
+Squirrel has two targets from one codebase. They differ only in the host, in the adapters selected by configuration, and in the infrastructure code.
+The business logic (Core, pipeline handlers, contract, PWA) does not know which target it runs on.
+
+| Concern | Self-hosted (first) | Azure (parked) |
+|---|---|---|
+| API host | `Squirrel.Api.Web`: ASP.NET Core, also serves `web/` | `Squirrel.Api` on SWA managed Functions (D17) |
+| Login | The app itself: OAuth with Microsoft account and/or GitHub, cookie session | SWA built-in login (D10) |
+| Authorization | Allow-list (`provider:identity`) + app policies that mirror `staticwebapp.config.json` | Allow-list + SWA route rules |
+| Store | PostgreSQL adapter | Cosmos DB adapter (D9) |
+| Queue | PostgreSQL jobs table | Storage Queue adapter |
+| Pipeline worker | Native service in the same LXC | Container Apps Job (D13) |
+| Infrastructure | Proxmox one-liner installer + Alpine LXC | Bicep + GitHub deploy workflow (`infra/`) |
+
+| # | Decision | Why |
+|---|---|---|
+| D24 | Two targets, one codebase. Self-hosted first; Azure parked until the user is happy locally | Iterate on functionality at home at no cloud cost. Ports and adapters keep the targets apart. |
+| D25 | Two API hosts share the endpoint code: Functions (Azure) and ASP.NET Core (self-hosted). Use the Functions ASP.NET Core integration types or a host-neutral endpoint layer, so a host is a thin wrapper. **Identity enters the shared code only as a value `(provider, userId)` passed by the host.** Only the Functions host reads `x-ms-client-principal`; the web host ignores it. Test: a forged `x-ms-client-principal` on the web host gets 401 | A host change must not touch endpoint logic. Nginx and Cloudflare do not strip that header, so reading it on the web host would let anyone pass the allow-list (review 2, finding 1). |
+| D26 | Self-hosted login = the app does OAuth itself (Microsoft account and/or GitHub) with a cookie session (the app is its own BFF). GitHub through `AspNet.Security.OAuth.GitHub` (not built in) or the generic OAuth handler. Cookie: persistent (`IsPersistent`), 90 days sliding, redirects turned off in the cookie events so `/api` answers 401/403, not a redirect (.NET 10 has no `DisableCookieRedirect()`). Persist ASP.NET Data Protection keys (S1: a folder; S2: Postgres). Forwarded headers: only the nginx address in `KnownProxies` | Sidesteps an auth proxy. A short or session cookie would stop background sync, like Cloudflare Access would (D27). Keys must survive restarts. |
+| D35 | The allow-list keys on **immutable ids**, never on email or user name: GitHub numeric `id`, Microsoft `tid` + `oid` (or `sub`), SWA `userId` on Azure. Entries look like `github:12345678`. Names are for display only. This replaces `provider:userDetails` in D10 | Email and user names can change or be claimed by someone else (Microsoft: "Never use claims like `email`, `preferred_username` or `unique_name` … to determine … access"; GitHub: an old user name "becomes available for anyone else to claim"). |
+| D36 | The web host serves the same auth surface as SWA: `/.auth/login/{provider}`, `/.auth/logout`, `/.auth/me` (same JSON shape, `clientPrincipal`), and the `/share-target` fallback. The PWA stays unchanged. The contract's auth section becomes host-neutral | The PWA calls these SWA routes today (`web/lib/page.js`, `web/sw.js`). Copying the surface is the smallest change that keeps the PWA target-neutral. |
+| D27 | Network = the user's existing setup: pihole split DNS sends the hostname to nginx (Let's Encrypt already configured) on the LAN; Cloudflare Zero Trust tunnel from outside; one hostname both ways, so one OAuth redirect URI. Cloudflare must not put its own login (Access) in front of the PWA shell or `/api` | A login in front of the manifest breaks PWA install (same failure as the authenticated dev tunnel, 2026-11-27) and stops background sync when the Cloudflare session expires. The app does the auth. |
+| D28 | Store and queue adapters per target: PostgreSQL (self-hosted) and Cosmos DB + Storage Queue (Azure). Both implement the same ports. One shared adapter test suite runs against Postgres and the Cosmos emulator | Drift is allowed only inside an adapter. The shared tests define the behavior: create-if-absent returns the existing status, newest-first order, filters, opaque page tokens, enqueue/dequeue/poison. |
+| D29 | Postgres queue = a jobs table with a **lease**: claim in a short transaction (`FOR UPDATE SKIP LOCKED`, increment `attempts`, set `visible_at = now() + lease`), commit, then do the work, then delete or release. After the max attempts the worker calls `PoisonAsync` (the queue does not poison by itself) and sets the item to `failed`. The `IProcessingQueue` port gains claim/complete/abandon, and the shared adapter tests cover them | Holding the row lock during a long Claude run keeps a transaction open for minutes, and a crash rolls back the attempt count, so a bad item would retry forever (review 2, finding 3). |
+| D30 | Postgres migrations = EF Core (Npgsql). CI builds a migration bundle executable (`dotnet ef migrations bundle --target-runtime linux-musl-x64`, framework-dependent on the apk runtime like D32, ~52 MB) per release. Proven on alpine:3.23 against Postgres (S2). The update script runs it before it restarts the services | A separate, versioned migration step, built by GitHub, with no SDK on the server. |
+| D31 | Migrations are expand/contract: release N must keep working on the schema of release N+1. A destructive change (drop or rename) takes two releases. Additive changes must also be safe for the old release: a new column is nullable or has a default. The rule is in `CLAUDE.md` for agents | Updates and rollbacks stay safe. A NOT NULL column without a default would break the old release (review 2, finding 13). |
+| D32 | Self-hosted platform = an unprivileged Alpine Linux LXC (3.21+) on Proxmox with everything installed natively (no Docker, no nesting): Postgres on localhost, .NET apps published **framework-dependent** on the `apk` ASP.NET Core 10 runtime, the Claude Code CLI from Anthropic's signed `apk` repository (`apk add bash claude-code`), OpenRC services. At least 4 GB RAM (Claude Code requirement) | No nesting keeps the LXC isolation intact. A framework-dependent app gets .NET security patches through `apk`; a self-contained app does not roll forward (review 2, finding 5). |
+| D33 | Hardening ("chiseled" spirit, not the literal image): one non-root user per service, no compilers, no SSH (use `pct enter`), only needed packages, read-only app folders, firewall allows only nginx to the app port. Updates: a cron job runs `apk update && apk upgrade` and restarts the affected services; `claude-code` is pinned in `apk` and its self-update is off (`DISABLE_UPDATES`), so D12's pin holds | Reduces the attack surface. Alpine has no stable auto-update tool (`apk-autoupdate` is only in edge/testing), and a plain upgrade restarts nothing. |
+| D34 | Installer UX like the community-scripts Proxmox helpers: one command on the Proxmox host creates the LXC with defaults you can override, installs and hardens it, asks for the config (hostname, allowed user ids, OAuth client ids and secrets, Claude token), and has an update mode: fetch the release into a new versioned folder, run the migration bundle, switch a `current` symlink, restart. Rollback = switch the symlink back (D31 keeps the schema compatible) | Deploy, update and roll back in one command. Rollback needs the old binaries on disk (review 2, finding 13). |
+| D37 | Operations: Proxmox `vzdump` backup of the LXC on a schedule plus a nightly `pg_dump` inside it; one restore test before real use. A `/health` endpoint (API, DB, worker heartbeat, disk) for a monitor. Dumps and backups count as secrets (they hold the cookie keys and tokens). Record expiry dates next to each other: Claude token (1 year, D20) and the Entra client secret (max 24 months) | One LXC holds all data, the queue, the keys and the secrets. Without backup and a health signal, a dead worker or full disk goes unnoticed (review 2, findings 4 and 12). |
+| D38 | Network hop: cloudflared points at nginx, not at the app, so both paths enter through nginx. The nginx-to-LXC hop is plain HTTP on the LAN (accepted for a home LAN) | One entry point, one `KnownProxies` address (review 2, finding 9). |
+
+## Capture polish (decided 2026-11-29)
+
+Based on `docs/research/capture-ux.md`. The user: "go with the research … we can always refine later".
+
+| # | Decision | Why |
+|---|---|---|
+| D39 | Flat tags only, no categories. Tags are optional and never block the save. Suggestions on the note page as tap-to-add chips: recent, frequent and same-site tags from a cached `GET /api/tags`; adding a new tag is easy; normalization rules from the research (section 4.4). Later LLM suggestions pick only from existing tags | Filing at capture costs time and search does most re-finding (Whittaker 2011). Showing existing tags makes people reuse them (Golder & Huberman 2006). Unlimited AI tags create near-duplicates (Karakeep #111). |
+| D40 | Edit later: note and tags can be edited after sync; items can be archived or deleted. The list gets search (note, title, URL), a tag filter and an "untagged" filter | Organize later instead of at capture. |
+| D41 | Preview at capture uses what the share already gives (title, text) and, on desktop, what the extension reads from the page. No server-side fetch at capture. A server-side fetch of Reddit/Instagram metadata from the home server is tested later in the worker phase, with an honest user agent | The PWA cannot read Instagram/Reddit pages (CORS). Reusing the user's Instagram session or posing as a crawler breaks their terms. |
+| D42 | Desktop capture = a browser extension (Chromium MV3, Firefox-compatible where cheap) that reads the current page's title, description and image in the user's own session and posts to the same Capture API | Uses the user's own browser view, so blocked sites still give a preview. A bookmarklet cannot read as much. |
+| D43 | Contract v2 (`schemaVersion` 2): `tags[]`, `archivedAt`, update and delete endpoints, `GET /api/tags`, search parameters. The server still accepts v1 bodies, because shares queued offline on the phone are v1 | No capture may be lost during an upgrade (D11). |
+| D44 | PWA updates: the web host embeds a content hash of the served PWA files in `/sw.js` (`Cache-Control: no-cache`, also `/version.json`), one cache per version. Navigations and static files come from the versioned cache, so a page and its scripts are always of one version (BUG-6, 2026-11-29). Only the first load, before a worker exists, goes to the network. A host without a version hash gets network first. The page checks for updates on open, on return and hourly. A new version activates at startup before the first interaction, else when the page is hidden; no prompt. The note page and the edit form autosave a draft to IndexedDB | No manual reloads after a deploy, and no lost input. Sources: web.dev "The service worker lifecycle" (no blind `skipWaiting`/`clients.claim`), Workbox "Handling service worker updates" (page sends `SKIP_WAITING`, reload on `controllerchange`). |
+
+## Content collection (built 2026-11-29)
+
+| # | Decision | Why |
+|---|---|---|
+| D45 | Pipeline v1 = worker host `Squirrel.Worker` with handlers `GenericHttpFetch` v1 (one GET, honest user agent `Squirrel/<version> (+personal archiver)`, no cookies, at most 5 redirects, 20 s, 5 MB, HTML only, at least 2 s between requests, one retry on 429), `Readability` v1 (SmartReader + OpenGraph metadata, thin content below 500 characters = `needs-extractor`) and `ClaudeCodeHeadless` v1. Extracted text goes to a separate content store (Postgres table `capture_contents`, deleted with the item); the step result keeps `contentRef` + length. Cosmos has no content store yet (Blob later, D9), so the worker refuses `Store:Provider` Cosmos | D41 asks for an honest fetch. Keeping page text out of the item keeps list reads small. One process, one lease queue (D29). |
+| D46 | Claude Code call: `claude -p` with the page on stdin, `--output-format json --json-schema` (summary + up to 5 tags), a fixed `--system-prompt`, `--tools ""`, `--permission-mode dontAsk`, `--permission-prompts none`, `--setting-sources ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--no-session-persistence`, in a new empty temp folder; no `--bare`. Model `sonnet` by default (`Claude:Model`). Tag suggestions are only existing tags, stored in the step result, never applied | D21 without `--bare` (D12): no tools, no settings files (user hooks), no MCP servers. Verified on CLI 2.1.332: an invalid token gives `is_error` + `api_error_status` 401, no login gives "Not logged in"; both map to `blocked-auth` (D20). |
+
+## Review decisions (2026-11-29)
+
+From the security and architecture reviews (`docs/reviews/2026-11-29-review-backlog.md`).
+
+| # | Decision | Why |
+|---|---|---|
+| D47 | Azure is a **capture-only** target: API, store and queue. The pipeline, content store and later graph/vector stores are self-hosted only. Stop adding pipeline behaviour to Cosmos | Every new port would cost double; the worker already refuses Cosmos. |
+| D48 | Restructure now, before more extractors: a plan per item with outputs passed through the content store, a `capture_steps` table with run id and config hash, queue job `kind`/`lane` and lease renewal, and a contract split (client API vs internal pipeline) | Cheap while data is small; YouTube/podcast handlers and research runs do not fit the fixed fetch → extract → summarise shape. No DAG engine and no parallel workers yet. |
+| D49 | Going public: MIT license; history squashed to one commit; Azure run logs, deployment records, the federated credential and the `production` environment deleted first | The history and old logs held Azure account identifiers. |
+| D50 | Queue lanes and leases (ARCH-3, BUG-4, BUG-7): messages get optional `kind` (null = pipeline run) and `lane` (null = default lane). Claims are per lane; the worker polls `Worker:Lanes` in priority order in one loop. Storage Queue: one queue per lane (`captures-<lane>`), not a message field, because a receive cannot filter. New port operations `Renew` (the worker renews every third of `Worker:Lease`, now 2 minutes) and `Release` (abandon without counting the attempt; Storage sends a copy with `priorAttempts`). Shutdown releases the job and sets the status back. The sweep runs only when the queue is empty | A per-item "has a pending job" query is exact on PostgreSQL but impossible on a Storage Queue (no lookup by content), and the shared suite must hold for every adapter. "Only when empty" is exact on every adapter and never queues a duplicate; stuck items wait until a backlog is done. A short lease with renewal recovers a crashed run in minutes instead of 10. |
+| D51 | Plan, artifacts and step history (ARCH-1, ARCH-2, BUG-9): the registry gives each item an ordered plan (one handler per step, no DAG). Handlers declare input and output artifacts; the runner stores the outputs of done steps in the content store (`page.html`, `page.json`, `text`, `title`), so any step can resume from stored artifacts (`fromStep` `fetch`, `extract`, `summarise`). The fetched HTML is now stored (it was memory-only in D45). Step results go to a new `capture_steps` table (history, run id, config hash = SHA-256 of handler name, version and configuration text) and, in this release, also to the old jsonb column. "No summary = failed" only when the plan has a summarise step; else the new status `processed`. Contract v3: `GET /api/captures` returns list items (no `text`, no `steps`), `GET /api/captures/{id}` returns the full item with the latest result per step, PATCH returns the list item | Expand/contract (CLAUDE.md): the migration copies the jsonb results into the history and the release writes both shapes, so a rollback to the previous release reads current steps. The next release stops writing jsonb; a later one drops it. Storing the HTML lets a new extractor version rerun without a second fetch. List reads no longer carry page text. |
+| D52 | Worker robustness (BUG-2, BUG-3, BUG-8): one timeout covers the whole Claude Code process including the input write; a broken pipe still yields the output; stdout and stderr are read for auth and usage-limit messages. A usage or rate limit gives the new status `blocked-quota`: the job is released for `Worker:QuotaDelay` (1 hour) without counting the attempt. The worker writes a heartbeat every 30 s (`worker_heartbeats`); `/health` on PostgreSQL reports it (degraded after 2 minutes, HTTP 200) | Five quick failures after a usage limit marked a whole backlog `failed`; a limit is not the item's fault. A degraded, not unhealthy, worker keeps the web host's health green for the capture path, which works without the worker. |
+| D53 | Requests the service worker never answers (`/api/*`, `/.auth/*`, `/icons/*`) bypass it through the Static Routing API (Chromium; other browsers ignore it), and a page that activates a new version at startup sends no sync message to the old worker | Chromium stops the old worker before it activates the new one; a request in that moment starts the old worker again and the activation then waits about 30 s. That made path A of D44 late and its reload could interrupt the user (FLAKY-1). |
+| D54 | Installer hardening (INST-1 to INST-4): the host script runs from a tag and installs the release with the same tag (no "latest"). A missing or wrong `.sha256` stops the install, and `gh attestation verify` checks the GitHub build provenance (the release workflow attests the tarball). The container downloads no release. Two service users: `squirrel` (web) and `squirrel-worker` (worker, the only reader of the Claude token), each with its own env file. Two database roles: `squirrel` owns the schema and runs the migrations from a root-only file; `squirrel_app` (both services) gets only DML, granted after every migration. The Claude Code process gets a minimal environment. nftables rejects outbound traffic to private, loopback, link-local and multicast addresses (DNS and DHCP excepted). Log folder owned by root, one log file per service, weekly logrotate. `AllowedHosts` = the public host name and loopback | A script piped from `curl` off a branch and a checksum from the same release prove nothing about the origin. One user and one owner role let a web host bug read the Claude token or change the schema. Egress rules are the second fence behind SEC-1. A root cron job that writes into a folder of a service user can be redirected through a symlink. |
+
+Self-hosted phase plan:
+
+| Phase | Content |
+|---|---|
+| S1 | `Squirrel.Api.Web` host next to the Functions host, shared endpoint code with identity passed in (D25). OAuth login (Microsoft + GitHub), immutable-id allow-list (D35), SWA-compatible auth surface (D36), cookie settings and Data Protection keys (D26), forwarded headers. Contract auth section updated first. |
+| S1b | Early real-path test: run the web host (store still in memory or the Cosmos emulator) behind the user's nginx + Cloudflare hostname; install the PWA on the phone, log in, share. This is the main risk, so it comes before S2. |
+| S2 | Postgres store and queue adapters with EF Core, lease-based queue (D29), migration bundle in CI, shared adapter test suite against Postgres and the Cosmos emulator. |
+| S3 | Proxmox one-liner: Alpine LXC, native install, hardening (D33), config prompts, versioned update + rollback (D34), backups and `/health` (D37). |
+| S4 | Deploy to the user's Proxmox, nginx + Cloudflare routes (D38), restore test, phone test. |
+| Then | The pipeline worker as a service in the same LXC (fetch → extract → Claude Code summary, D18–D23). |
+
+Self-hosted open items (after review 2):
+- Claude Code CLI on Alpine — **confirmed**: Anthropic's signed `apk` repository, `apk add bash claude-code`, Alpine 3.19+ (code.claude.com/docs/en/setup).
+- EF Core migration bundle as a self-contained `linux-musl-x64` executable — **unclear, probably works** (dotnet/efcore#29927 success; #37006 fails with Central Package Management). Test in CI in S2.
+- GitHub OAuth provider — **confirmed not built in**; use `AspNet.Security.OAuth.GitHub` or the generic OAuth handler.
+- Cloudflare — **use the tunnel without Access** on this hostname. An Access bypass on the shell and `/api` would leave nothing protected and unlogged.
+- Release artifacts while the repo is private — parked; the user resolves it later.
+
+## Rejected alternatives
+
+| Alternative | Why rejected |
+|---|---|
+| Capture only (no processing) in v1 | No value beyond a bookmark list until v2. |
+| Extractors or a full graph slice in v1 | Too long before daily use. |
+| Summarise whatever the page returns when the fetch fails | Thin or wrong output that looks like good output. |
+| Reject unsupported sources at share time | Loses the capture, and capture is the main point. |
+| Native Kotlin or .NET MAUI client | You need a separate web view to read summaries anyway, so you build two clients. |
+| Direct SAS write from the phone to the queue | A secret on the device, and the client is tied to Azure Storage. Breaks D4. |
+| Queue per step, or Durable Functions orchestration | More moving parts, or the pipeline shape is tied to Durable Functions. |
+| Python or TypeScript backend | Doesn't match your .NET tooling. Python extractors can come later as remote handlers. |
+| Table Storage, or SQLite in Blob | Weak queries, or unsafe concurrent writes. |
+| PostgreSQL Flexible Server in v1 | Bills while idle (D8). Can return for the v2 graph. |
+| Docker / docker compose inside the LXC | Needs `nesting`, which weakens LXC isolation. A native install in Alpine is easier to harden (D32). |
+| Immutable container OS VM (Flatcar, Fedora CoreOS) | Considered for hardening. Alpine LXC chosen for simplicity and a native install. |
+| Caddy, Tailscale or oauth2-proxy as the auth layer at home | The app does OAuth itself (D26), so no auth proxy is needed. |
+| Cloudflare Access login in front of Squirrel | Breaks PWA install and background sync (D27). |
+| PostgreSQL on Azure too (one store adapter) | Azure Database for PostgreSQL has a fixed monthly cost (D8). Two adapters with shared tests instead (D28). |
+| SWA invitation role `owner` (first choice) | The permission lives in an SWA-specific store, needs an invitation link, and the name clashes with Azure Owner. Revisit if edge enforcement matters. |
+| Entra app registration with "assignment required" | Needs the SWA Standard plan for custom auth (fixed cost, D8). The proper enterprise option if Squirrel ever gets more users. |
+| Static API key, or Easy Auth on Functions | A key in browser storage, or fiddly cross-origin tokens in the service worker. |
+| SWA Standard plan with a linked Function app | Fixed monthly cost (D8). Its gain (managed identity, Key Vault references) does not justify it for one user. |
+| Login on the whole site (`/*`) | Can block PWA install, and then the share target does not appear. |
+| 401-to-login redirect on `/api/*` | `fetch` then sees a redirect instead of a 401, so the retry never starts. |
+| `claude -p --bare` | Bare mode does not read `CLAUDE_CODE_OAUTH_TOKEN`. |
+| `claude -p` worker on your own PC | Stops when the PC is off. |
+| DeveAgentManager Jobs API | Not built yet (M5 in its `PLAN.md`), and its Jobs need a repo-based Project. |
+| Summarise in Functions, Claude Code steps in a container | Two runners and two retry paths. |
+
+## Claude subscription terms (evidence for D12)
+
+From [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), checked 2026-11-27:
+
+- OAuth authentication "is designed to support ordinary use of Claude Code and other native Anthropic applications".
+- "Developers building products or services that interact with Claude's capabilities, including those using the Agent SDK, should use API key authentication through Claude Console or a supported cloud provider."
+- The restrictions do not "prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code".
+- "Advertised usage limits for Pro, Max, and Ultra plans assume ordinary, individual usage of Claude Code and the Agent SDK."
+
+From [Authentication](https://code.claude.com/docs/en/authentication): `claude setup-token` generates "a one-year OAuth token". `CLAUDE_CODE_OAUTH_TOKEN` is for "CI pipelines and scripts where browser login isn't available". "Bare mode does not read `CLAUDE_CODE_OAUTH_TOKEN`."
+
+The docs also call `claude -p` "the Agent SDK via the CLI" ([headless](https://code.claude.com/docs/en/headless)). So the second quote can apply to this use.
+
+Our reading: Squirrel is not a product or service for others. It runs the unmodified CLI with your own token. That fits the carve-out. The rule for this project is: **run only the unmodified CLI, with your own token, at ordinary individual volume.** This is a reading of the docs, not a ruling from Anthropic. D23 is the exit if that reading changes.
+
+## Ingestion ideas (user direction 2026-11-30, not decided in detail)
+
+Source: a comparison with Karakeep (https://github.com/karakeep-app/karakeep, https://docs.karakeep.com/).
+
+- **Video and audio (yt-dlp) is a processing step**, owned by a source adapter (first: YouTube). It feeds transcription and analysis. It is not a capture feature.
+- **OCR on images is a processing step**, for shared images and screenshots.
+- **Structured page metadata ("SEO data") matters; banner images do not.** `PageMetadata` (`src/Squirrel.Pipeline/ReadabilityExtract.cs`) reads only title, description, image, canonical URL and site name. Candidates: schema.org JSON-LD (type, author, datePublished, keywords), `article:*` meta (published time, author, tags), `og:type`, `og:video`, meta keywords, page language. Thin pages (Instagram, YouTube) carry their caption or description here.
+- **RSS = a timed background source with an interest filter.** The user wants "this is something you are interested in", not everything a feed publishes. The filter design is open.
+- **Hooks into the flow per item: an actor or queue model.** Behaviours attach to an item's flow (webhooks would be one behaviour). Builds on queue `kind`/`lane` (D50) and the plan per item (D51). Design open.
+- **Importers** (Pocket, browser bookmarks, Omnivore, Linkwarden): eventually.
+- Not discussed yet: client-side capture from the extension (send the rendered page, as Karakeep does with SingleFile), duplicate-URL modes, an MCP server (see Parked: Query port).
+
+## Parked (with what unblocks each)
+
+| Topic | Unblocked by |
+|---|---|
+| Source-specific extractors (GitHub, arXiv, YouTube, Reddit, podcasts) + the Extractor port | v1 in daily use. Pick the first extractor by the biggest group of parked items. |
+| Instagram reels | A legal and technical review. No official API, and downloaders break Instagram's terms. Fallback: share a screenshot or screen recording. |
+| Podcast timestamps (Pocket Casts `?t=`) | The podcast extractor. Resolve the episode to its RSS audio and transcribe around the timestamp. |
+| Knowledge store (graph + vectors) and entity resolution | v2. Options: Cosmos DB vector search, PostgreSQL + pgvector/Apache AGE, Neo4j. |
+| Query port (MCP server over the store) for deep dives in Claude Code | v2, or earlier if wanted. |
+| Digests, TTS, private podcast feed, research runs | v2+, after the knowledge store. |
+| Harvesting agent (an agent that reaches into sources and collects content), e.g. https://github.com/Panniantong/Agent-Reach | Raised by the user 2026-11-29 as a later idea. Revisit after capture polish and content collection. |
+| More capture clients (browser extension, email forward) | A need. The Capture port already supports them. |
+
+## Things to verify before building
+
+| Item | Status after review | Source / next action |
+|---|---|---|
+| Cosmos DB free tier unused on your subscription | Unclear | One free-tier account per subscription, opt-in at creation, not for serverless ([free tier](https://learn.microsoft.com/en-us/azure/cosmos-db/free-tier)). Check with `az cosmosdb list`. |
+| SWA plan for the Function app and Entra login | Resolved by D10 + D17 | Linked Function app needs Standard. Built-in Entra is on all plans but accepts any Microsoft account ([plans](https://learn.microsoft.com/en-us/azure/static-web-apps/plans), [auth](https://learn.microsoft.com/en-us/azure/static-web-apps/authentication-authorization)). |
+| Container Apps Jobs queue trigger | Confirmed. Cold start unknown | `azure-queue` example in the [jobs doc](https://learn.microsoft.com/en-us/azure/container-apps/jobs). Measure the cold start. |
+| `CLAUDE_CODE_OAUTH_TOKEN` for `claude -p` in a container | Confirmed | [Authentication](https://code.claude.com/docs/en/authentication). Limits: one year, model requests only, not read in bare mode. |
+| `queueLengthStrategy=visibleonly` accepted by Container Apps Jobs | Unverified | KEDA supports it ([scaler](https://keda.sh/docs/latest/scalers/azure-storage-queue/)). Test it in the first deployment. |
+| PWA install and share target with only `/api/*` protected | Unverified | Install on the phone in the first step. |
+| Registry with no fixed fee (for example GitHub Container Registry) | Unverified | Check the free quota for a private image. |
+
+## Review log
+
+Adversarial review on 2026-11-27 (Fable model, primary sources). No blockers. Six major and seven minor findings. All are addressed above:
+
+| Finding | Severity | Addressed in |
+|---|---|---|
+| Built-in Entra accepts any Microsoft account | Major | D10 |
+| `--bare` will become the default and ignores the OAuth token | Major | D12, D23 |
+| Queue scaler counts invisible messages; no poison model | Major | D13, D18 |
+| Linked Function app needs SWA Standard | Major | D17 |
+| Full-site auth can stop PWA install | Major | D10, verify list |
+| Store-then-enqueue not atomic; 7-day message TTL | Major | D19 |
+| One-year token with no rotation plan | Minor | D20 |
+| Terms paraphrase too soft; Agent SDK line contradicted D12 | Minor | Terms section |
+| Android leaves `url` empty; note step undefined | Minor | D3 |
+| 401 detection and duplicate retries | Minor | D11 |
+| Untrusted page text goes into an agent | Minor | D21 |
+| .NET 8/9 isolated end of support | Minor | D7 |
+| Registry fee; datacenter IP blocks and thin content | Minor | D13, D22, verify list |
+
+## Review log 2 (self-hosted plan)
+
+Adversarial review on 2026-11-28 (Fable model, primary sources) of D24–D34. No blockers. Six major and eight minor findings. All are addressed:
+
+| Finding | Severity | Addressed in |
+|---|---|---|
+| Shared code reads a forgeable `x-ms-client-principal` | Major | D25 |
+| Allow-list keyed on mutable email / user name | Major | D35 (replaces D10's key format) |
+| `SKIP LOCKED` alone: crash loses the attempt count, long transactions | Major | D29 |
+| No backup, restore or monitoring | Major | D37 |
+| Self-contained .NET gets no `apk` security patches | Major | D32 (framework-dependent) |
+| PWA and contract tied to SWA routes | Major | D36, S1 |
+| Cookie lifetime and redirect-on-401 | Minor | D26 |
+| Forwarded headers and tunnel path | Minor | D26, D38 |
+| Claude Code self-update breaks the pin; 4 GB RAM | Minor | D32, D33 |
+| No stable Alpine auto-update tool | Minor | D33 |
+| Secret expiry; keys in dumps | Minor | D37 |
+| Migration rule too narrow; rollback needs old binaries | Minor | D31, D34, CLAUDE.md |
+| Phone test too late; Cosmos tests while parked | Minor | S1b (Cosmos emulator tests stay: they guard the parked target) |
+
+## First implementation step
+
+Build the capture path end to end with no processing:
+
+1. Create the repo with a .NET 10 solution: `Squirrel.Core` (ports, capture model), `Squirrel.Api` (SWA managed Functions, Capture port), `Squirrel.Tests`, Stryker config.
+2. Implement the Capture contract (client-generated id) and the Cosmos + Storage Queue adapters (TTL -1).
+3. Build the PWA share target: anonymous shell, IndexedDB-first service worker, URL parsed from `text`, 303 to the note page.
+4. Set up the `owner` role, the route rules and the GitHub-login block.
+5. Verify: install the PWA on your phone, share a link, and see it in Cosmos with status `captured` and a message on the queue. Confirm that a second Microsoft account gets a 403 on `/api/*`.
+
+Then add the pipeline worker with `GenericHttpFetch`, `Readability` and `ClaudeCodeHeadless`, and the failure model (D18–D20).

@@ -1,0 +1,178 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Design;
+using Squirrel.Core;
+
+namespace Squirrel.Adapters.Postgres;
+
+/// <summary>
+/// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, steps as jsonb: legacy, written until the contract release),
+/// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51),
+/// worker_heartbeats (D37) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
+/// </summary>
+public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> options) : DbContext(options), IDataProtectionKeyContext
+{
+    public DbSet<CaptureItem> Captures => Set<CaptureItem>();
+
+    public DbSet<QueueJobRow> QueueJobs => Set<QueueJobRow>();
+
+    public DbSet<CaptureContentRow> CaptureContents => Set<CaptureContentRow>();
+
+    public DbSet<CaptureStepRow> CaptureSteps => Set<CaptureStepRow>();
+
+    public DbSet<WorkerHeartbeatRow> WorkerHeartbeats => Set<WorkerHeartbeatRow>();
+
+    public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
+
+    /// <summary>Npgsql with snake_case names. Both hosts and the design-time factory use this.</summary>
+    public static void Configure(DbContextOptionsBuilder builder, string connectionString) =>
+        builder.UseNpgsql(connectionString).UseSnakeCaseNamingConvention();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<CaptureItem>(capture =>
+        {
+            // Stored as timestamptz; read back in the contract's fixed-width UTC form.
+            capture.Property(c => c.CapturedAt).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
+            capture.Property(c => c.ReceivedAt).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
+            // v2 columns (expand only): rows of the previous release get tags '{}' by default and updated_at null.
+            // A null updated_at reads as received_at (CaptureItem.WithV2Defaults).
+            capture.Property(c => c.Tags).HasDefaultValueSql("'{}'");
+            capture.Property(c => c.ArchivedAt).HasConversion(v => ToTimestamp(v!), v => CaptureValidator.FormatTimestamp(v));
+            capture.Property(c => c.UpdatedAt).IsRequired(false).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
+            capture.Property(c => c.Steps).HasColumnType("jsonb").HasConversion(
+                v => JsonSerializer.Serialize(v, SquirrelJson.Options),
+                v => JsonSerializer.Deserialize<List<CaptureStep>>(v, SquirrelJson.Options)!,
+                new ValueComparer<IReadOnlyList<CaptureStep>>(
+                    (a, b) => JsonSerializer.Serialize(a, SquirrelJson.Options) == JsonSerializer.Serialize(b, SquirrelJson.Options),
+                    v => JsonSerializer.Serialize(v, SquirrelJson.Options).GetHashCode(StringComparison.Ordinal)));
+            // The list query: newest first, optionally filtered on one or both columns (keyset on captured_at, id).
+            capture.HasIndex(c => new { c.CapturedAt, c.Id });
+            capture.HasIndex(c => new { c.Status, c.CapturedAt, c.Id });
+            capture.HasIndex(c => new { c.SourceType, c.CapturedAt, c.Id });
+            // The tag filter: @tags <@ tags (GIN).
+            capture.HasIndex(c => c.Tags).HasMethod("gin");
+        });
+
+        modelBuilder.Entity<QueueJobRow>(job =>
+        {
+            job.Property(j => j.Id).UseIdentityAlwaysColumn();
+            job.Property(j => j.VisibleAt).HasDefaultValueSql("now()");
+            job.Property(j => j.EnqueuedAt).HasDefaultValueSql("now()");
+            // The claim query: the next visible job that is not poisoned.
+            job.HasIndex(j => new { j.VisibleAt, j.Id }).HasFilter("poisoned_at IS NULL");
+        });
+
+        // Large text of an item. The foreign key deletes it with the item and refuses text for an item that does not exist.
+        modelBuilder.Entity<CaptureContentRow>(row =>
+        {
+            row.HasKey(c => new { c.ItemId, c.Name });
+            row.HasOne<CaptureItem>().WithMany().HasForeignKey(c => c.ItemId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // One row per worker name (D37, BUG-8).
+        modelBuilder.Entity<WorkerHeartbeatRow>(row => row.HasKey(h => h.Worker));
+
+        // The step history (D51): one row per result, never updated. Deleted with the item.
+        modelBuilder.Entity<CaptureStepRow>(row =>
+        {
+            row.Property(s => s.Id).UseIdentityAlwaysColumn();
+            row.Property(s => s.Result).HasColumnType("json"); // json keeps the handler output as written (jsonb reorders keys)
+            row.HasIndex(s => new { s.ItemId, s.Id });
+            row.HasOne<CaptureItem>().WithMany().HasForeignKey(s => s.ItemId).OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
+    /// <summary>A contract timestamp as a timestamptz value (UTC).</summary>
+    internal static DateTimeOffset ToTimestamp(string value) => CaptureValidator.ParseTimestamp(value)!.Value.ToUniversalTime();
+}
+
+/// <summary>One job of the Postgres queue. A job with PoisonedAt set is in the poison store.</summary>
+public sealed class QueueJobRow
+{
+    public long Id { get; set; }
+
+    public required string ItemId { get; set; }
+
+    public required string Reason { get; set; }
+
+    public int Attempts { get; set; }
+
+    public DateTimeOffset VisibleAt { get; set; }
+
+    public Guid? LeaseToken { get; set; }
+
+    public DateTimeOffset EnqueuedAt { get; set; }
+
+    public DateTimeOffset? PoisonedAt { get; set; }
+
+    /// <summary>The step a reprocess starts at. Null means every step.</summary>
+    public string? FromStep { get; set; }
+
+    /// <summary>What the job does. Null means a pipeline run.</summary>
+    public string? Kind { get; set; }
+
+    /// <summary>The lane. Null means the default lane.</summary>
+    public string? Lane { get; set; }
+}
+
+/// <summary>One large text of an item (ContentStore).</summary>
+public sealed class CaptureContentRow
+{
+    public required string ItemId { get; set; }
+
+    public required string Name { get; set; }
+
+    public required string Text { get; set; }
+
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>The latest heartbeat of one worker.</summary>
+public sealed class WorkerHeartbeatRow
+{
+    public required string Worker { get; set; }
+
+    public DateTimeOffset BeatAt { get; set; }
+}
+
+/// <summary>One step result in the history (StepStore). Timestamps are timestamptz; Result is the handler output as JSON text.</summary>
+public sealed class CaptureStepRow
+{
+    public long Id { get; set; }
+
+    public required string ItemId { get; set; }
+
+    public string? RunId { get; set; }
+
+    public required string Step { get; set; }
+
+    public required string Handler { get; set; }
+
+    public required string Version { get; set; }
+
+    public string? ConfigHash { get; set; }
+
+    public required string Status { get; set; }
+
+    public DateTimeOffset? StartedAt { get; set; }
+
+    public DateTimeOffset? FinishedAt { get; set; }
+
+    public string? Result { get; set; }
+
+    public string? Error { get; set; }
+}
+
+/// <summary>For dotnet ef (migrations, bundle). The bundle gets the real connection string from --connection.</summary>
+public sealed class SquirrelDbContextFactory : IDesignTimeDbContextFactory<SquirrelDbContext>
+{
+    public SquirrelDbContext CreateDbContext(string[] args)
+    {
+        var builder = new DbContextOptionsBuilder<SquirrelDbContext>();
+        SquirrelDbContext.Configure(builder, Environment.GetEnvironmentVariable("Postgres__ConnectionString") ?? "Host=localhost;Database=squirrel");
+        return new SquirrelDbContext(builder.Options);
+    }
+}

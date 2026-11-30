@@ -1,0 +1,130 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Squirrel.Core;
+using Squirrel.Pipeline;
+
+namespace Squirrel.Worker;
+
+/// <summary>The pipeline services of the worker: settings, handlers in registry order, runner, job processor, sweep and the loop.</summary>
+public static class WorkerSetup
+{
+    /// <summary>
+    /// Sections Worker, Fetch, Extract and Claude. Handlers register specific first, generic last (<see cref="HandlerRegistry"/>).
+    /// The store, queue and content store come from <c>AddSquirrelStorage</c>. Fetch:AllowPrivateAddresses works only in Development (SEC-1).
+    /// </summary>
+    public static void AddSquirrelWorker(this IServiceCollection services, IConfiguration config, IHostEnvironment environment)
+    {
+        if (config["Store:Provider"] == "Cosmos")
+        {
+            throw new InvalidOperationException(
+                "The worker needs a content store for extracted text. Cosmos has none yet: large text goes to Blob Storage later (D9). Use Store:Provider Postgres.");
+        }
+
+        var fetch = config.GetSection("Fetch").Get<FetchOptions>() ?? new FetchOptions();
+        if (fetch.AllowPrivateAddresses && !environment.IsDevelopment())
+        {
+            throw new InvalidOperationException("Fetch:AllowPrivateAddresses is allowed only in the Development environment.");
+        }
+
+        var claude = config.GetSection("Claude").Get<ClaudeOptions>() ?? new ClaudeOptions();
+        services.AddSingleton(config.GetSection("Worker").Get<WorkerOptions>() ?? new WorkerOptions());
+        services.AddSingleton(config.GetSection("Extract").Get<ExtractOptions>() ?? new ExtractOptions());
+        services.AddSingleton(claude);
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<IClaudeCli>(new ProcessClaudeCli(claude.Path));
+
+        services.AddSingleton<IHandler>(sp =>
+            new GenericHttpFetch(new HttpClient(GenericHttpFetch.CreateHttpHandler(fetch)) { Timeout = fetch.Timeout }, fetch, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<IHandler, ReadabilityExtract>();
+        services.AddSingleton<IHandler, ClaudeCodeHeadless>();
+
+        services.AddSingleton<HandlerRegistry>();
+        services.AddSingleton<PipelineRunner>();
+        services.AddSingleton<JobProcessor>();
+        services.AddSingleton<Sweeper>();
+        services.AddHostedService<PipelineWorker>();
+        services.AddHostedService<HeartbeatWriter>();
+    }
+}
+
+/// <summary>
+/// Writes the worker heartbeat every <see cref="WorkerHeartbeat.Interval"/> (D37, BUG-8), also while a long job runs. The web host's /health reads it.
+/// A failed write is logged and tried again at the next interval.
+/// </summary>
+public sealed class HeartbeatWriter(IHeartbeatStore heartbeats, TimeProvider time, ILogger<HeartbeatWriter> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(WorkerHeartbeat.Interval, time);
+        do
+        {
+            try
+            {
+                await heartbeats.BeatAsync(WorkerHeartbeat.Pipeline, time.GetUtcNow(), stoppingToken);
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Heartbeat write failed; trying again in {Interval}.", WorkerHeartbeat.Interval);
+            }
+        }
+        while (await WaitAsync(timer, stoppingToken));
+    }
+
+    private static async Task<bool> WaitAsync(PeriodicTimer timer, CancellationToken stoppingToken)
+    {
+        try
+        {
+            return await timer.WaitForNextTickAsync(stoppingToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
+}
+
+/// <summary>
+/// The worker loop: claim a job and process it; when the queue is empty, wait PollInterval. Every SweepInterval, run the sweep (D19).
+/// One job at a time. An unexpected error is logged and the loop goes on after PollInterval.
+/// </summary>
+public sealed class PipelineWorker(JobProcessor processor, Sweeper sweeper, WorkerOptions options, ClaudeOptions claude, TimeProvider time, ILogger<PipelineWorker> logger)
+    : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        logger.LogInformation("Worker started. User agent: {UserAgent}. Claude Code: {Path}, model {Model}.",
+            GenericHttpFetch.UserAgent, claude.Path, claude.Model.Length > 0 ? claude.Model : "(CLI default)");
+        var nextSweep = time.GetUtcNow() + options.SweepInterval;
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                if (time.GetUtcNow() >= nextSweep)
+                {
+                    await sweeper.SweepAsync(stoppingToken);
+                    nextSweep = time.GetUtcNow() + options.SweepInterval;
+                }
+
+                if (!await processor.ProcessNextAsync(stoppingToken))
+                {
+                    await Task.Delay(options.PollInterval, time, stoppingToken);
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Worker loop error. The next try is in {Delay}.", options.PollInterval);
+                try
+                {
+                    await Task.Delay(options.PollInterval, time, stoppingToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+        }
+    }
+}

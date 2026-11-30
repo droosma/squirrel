@@ -1,0 +1,119 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildBody, CLIENT, draftFromPage, loginUrl, normalizeOrigin, outcome, pickUrl, readPageMeta } from '../lib/capture.js';
+
+test('normalizeOrigin: https origins, bare host names, and http only for localhost', () => {
+  assert.equal(normalizeOrigin(' https://squirrel.example.com/some/path '), 'https://squirrel.example.com');
+  assert.equal(normalizeOrigin('squirrel.example.com'), 'https://squirrel.example.com');
+  assert.equal(normalizeOrigin('https://squirrel.example.com:8443'), 'https://squirrel.example.com:8443');
+  assert.equal(normalizeOrigin('http://localhost:5080'), 'http://localhost:5080');
+  assert.equal(normalizeOrigin('http://squirrel.example.com'), null);
+  assert.equal(normalizeOrigin('ftp://x.example'), null);
+  assert.equal(normalizeOrigin(''), null);
+  assert.equal(normalizeOrigin(null), null);
+});
+
+test('loginUrl uses the Microsoft login route of the contract', () => {
+  assert.equal(loginUrl('https://s.example'), 'https://s.example/.auth/login/aad');
+});
+
+test('pickUrl: canonical only when it is on the same host and not the home page', () => {
+  const tab = 'https://www.example.com/post/1?utm_source=x';
+  assert.equal(pickUrl(tab, 'https://www.example.com/post/1'), 'https://www.example.com/post/1');
+  assert.equal(pickUrl(tab, 'https://other.example/post/1'), tab);
+  assert.equal(pickUrl(tab, 'https://www.example.com/'), tab);
+  assert.equal(pickUrl(tab, null), tab);
+  assert.equal(pickUrl(tab, 'javascript:alert(1)'), tab);
+});
+
+// A small stand-in for the DOM that readPageMeta uses.
+function withPage({ href, title, metas = {}, canonical = null }, fn) {
+  const saved = { document: globalThis.document, location: globalThis.location };
+  globalThis.location = { href };
+  globalThis.document = {
+    title,
+    querySelector(selector) {
+      if (selector.startsWith('link')) return canonical === null ? null : { getAttribute: () => canonical };
+      const key = /"(.+)"/.exec(selector)[1];
+      const kind = selector.includes('property=') ? 'property' : 'name';
+      const value = metas[`${kind}:${key}`];
+      return value === undefined ? null : { getAttribute: () => value };
+    },
+  };
+  try {
+    return fn();
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+}
+
+test('readPageMeta reads title, Open Graph tags and canonical; relative URLs become absolute', () => {
+  const meta = withPage({
+    href: 'https://news.example/a/b?x=1',
+    title: '  Page title ',
+    metas: { 'property:og:title': 'OG title', 'property:og:description': ' About it ', 'property:og:image': '/img.png' },
+    canonical: '/a/b',
+  }, readPageMeta);
+  assert.deepEqual(meta, {
+    url: 'https://news.example/a/b?x=1',
+    title: 'Page title',
+    ogTitle: 'OG title',
+    ogDescription: 'About it',
+    ogImage: 'https://news.example/img.png',
+    canonical: 'https://news.example/a/b',
+  });
+});
+
+test('readPageMeta falls back to meta name="description"; empty values are null', () => {
+  const meta = withPage({ href: 'https://a.example/', title: '', metas: { 'name:description': 'Plain', 'property:og:title': '  ' } }, readPageMeta);
+  assert.equal(meta.title, null);
+  assert.equal(meta.ogTitle, null);
+  assert.equal(meta.ogDescription, 'Plain');
+  assert.equal(meta.canonical, null);
+});
+
+test('readPageMeta has no free variables, so executeScript can run it in the page', () => {
+  const source = readPageMeta.toString();
+  assert.doesNotMatch(source, /\b(isHttpUrl|pickUrl|normalizeTags|LOOPBACK)\b/);
+});
+
+test('draftFromPage prefers og:title, uses the description as text, and only http(s) images', () => {
+  const tab = { url: 'https://a.example/x', title: 'Tab title' };
+  const meta = { url: 'https://a.example/x', title: 'Doc', ogTitle: 'OG', ogDescription: 'Desc', ogImage: 'data:image/png;base64,AA', canonical: null };
+  assert.deepEqual(draftFromPage(tab, meta), { url: 'https://a.example/x', title: 'OG', text: 'Desc', image: null });
+});
+
+test('draftFromPage without page access uses the tab; a browser page has no URL to save', () => {
+  assert.deepEqual(draftFromPage({ url: 'https://a.example/x', title: ' T ' }, null), { url: 'https://a.example/x', title: 'T', text: null, image: null });
+  assert.equal(draftFromPage({ url: 'edge://newtab/', title: 'New tab' }, null).url, null);
+});
+
+test('buildBody: a contract v2 body with extension/1, trimmed note and normalized tags', () => {
+  const draft = { url: 'https://a.example/x', title: 'T', text: null, image: 'https://a.example/i.png' };
+  const body = buildBody(draft, { note: '  why  ', tags: ['#AI', 'ai', 'Deep Learning'] }, { id: 'id-1', now: new Date(Date.UTC(2026, 10, 29, 9)) });
+  assert.deepEqual(body, {
+    schemaVersion: 2,
+    id: 'id-1',
+    url: 'https://a.example/x',
+    title: 'T',
+    text: null,
+    note: 'why',
+    capturedAt: '2026-11-29T09:00:00.000Z',
+    client: CLIENT,
+    tags: ['ai', 'deep-learning'],
+  });
+  assert.equal(CLIENT, 'extension/1');
+  assert.equal(buildBody(draft).note, null);
+  assert.match(buildBody(draft).id, /^[0-9a-f-]{36}$/);
+});
+
+test('outcome: keep the capture until 200 or 201', () => {
+  assert.equal(outcome(201), 'saved');
+  assert.equal(outcome(200), 'saved');
+  assert.equal(outcome(400), 'rejected');
+  assert.equal(outcome(401), 'login');
+  assert.equal(outcome(403), 'login');
+  assert.equal(outcome(0), 'login');
+  assert.equal(outcome(null), 'retry');
+  assert.equal(outcome(503), 'retry');
+});

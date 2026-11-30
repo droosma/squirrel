@@ -1,0 +1,60 @@
+using Squirrel.Adapters;
+using Squirrel.Core;
+
+namespace Squirrel.Tests;
+
+public class InMemoryCaptureStoreTests : CaptureStoreContract
+{
+    protected override Task<ICaptureStore> EmptyStoreAsync() => Task.FromResult<ICaptureStore>(new InMemoryCaptureStore());
+
+    // The in-memory store holds no data from an earlier release, so the v1 shape is the v1 item with the v2 defaults.
+    protected override Task StoreV1ItemAsync(ICaptureStore store, string id, string capturedAt) =>
+        store.CreateIfAbsentAsync(
+            new CaptureItem(id, 1, "https://example.com/" + id, null, null, null, "web", "captured", capturedAt, "2026-11-28T00:00:00.000Z", "pwa/1", null, [],
+                [], null, "2026-11-28T00:00:00.000Z"),
+            CancellationToken.None);
+}
+
+public class InMemoryContentStoreTests : ContentStoreContract
+{
+    protected override Task<(ICaptureStore Items, IContentStore Contents)> EmptyStoresAsync()
+    {
+        var store = new InMemoryCaptureStore();
+        return Task.FromResult<(ICaptureStore, IContentStore)>((store, store));
+    }
+}
+
+public class InMemoryStepStoreTests : StepStoreContract
+{
+    protected override Task<(ICaptureStore Items, IStepStore Steps)> EmptyStoresAsync()
+    {
+        var store = new InMemoryCaptureStore();
+        return Task.FromResult<(ICaptureStore, IStepStore)>((store, store));
+    }
+}
+
+public class InMemoryHeartbeatStoreTests : HeartbeatStoreContract
+{
+    protected override Task<IHeartbeatStore> EmptyStoreAsync() => Task.FromResult<IHeartbeatStore>(new InMemoryHeartbeatStore());
+}
+
+public class InMemoryProcessingQueueTests : ProcessingQueueContract
+{
+    private InMemoryProcessingQueue queue = new();
+
+    protected override Task<IProcessingQueue> EmptyQueueAsync() => Task.FromResult<IProcessingQueue>(queue = new InMemoryProcessingQueue());
+
+    protected override Task<IReadOnlyList<ProcessingMessage>> PoisonMessagesAsync() => Task.FromResult(queue.PoisonMessages);
+
+    [Fact]
+    public async Task Messages_lists_open_jobs_in_order()
+    {
+        await queue.EnqueueAsync(new ProcessingMessage("a", ProcessingReason.Captured), CancellationToken.None);
+        await queue.EnqueueAsync(new ProcessingMessage("b", ProcessingReason.Sweep), CancellationToken.None);
+        await queue.EnqueueAsync(new ProcessingMessage("c", ProcessingReason.Reprocess), CancellationToken.None);
+        await queue.CompleteAsync((await queue.ClaimAsync(TimeSpan.FromMinutes(1), null, CancellationToken.None))!, CancellationToken.None);
+        await queue.PoisonAsync((await queue.ClaimAsync(TimeSpan.FromMinutes(1), null, CancellationToken.None))!, CancellationToken.None);
+
+        Assert.Equal([new ProcessingMessage("c", "reprocess")], queue.Messages);
+    }
+}

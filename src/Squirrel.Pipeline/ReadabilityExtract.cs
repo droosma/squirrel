@@ -1,0 +1,124 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using AngleSharp.Html.Dom;
+using AngleSharp.Html.Parser;
+using SmartReader;
+using Squirrel.Core;
+
+namespace Squirrel.Pipeline;
+
+/// <summary>Extract settings (configuration section Extract).</summary>
+public sealed class ExtractOptions
+{
+    /// <summary>Extracted text shorter than this is thin content: needs-extractor, no summary (D22).</summary>
+    public int MinTextLength { get; set; } = 500;
+}
+
+/// <summary>Page metadata from the HTML head: OpenGraph first, then the plain tags.</summary>
+public sealed record PageMetadata(string? Title, string? Description, string? Image, string? CanonicalUrl, string? SiteName)
+{
+    private const int MaxLength = 1000;
+
+    public static PageMetadata Read(IHtmlDocument document, Uri baseUrl)
+    {
+        string? Meta(string attribute, string name) =>
+            Clip(document.QuerySelectorAll($"meta[{attribute}]")
+                .FirstOrDefault(m => string.Equals(m.GetAttribute(attribute), name, StringComparison.OrdinalIgnoreCase))?.GetAttribute("content"));
+
+        string? Url(string? value) => value is not null && Uri.TryCreate(baseUrl, value, out var url) && url.Scheme is "http" or "https" ? url.AbsoluteUri : null;
+
+        return new PageMetadata(
+            Meta("property", "og:title") ?? Meta("name", "twitter:title") ?? Clip(document.Title),
+            Meta("property", "og:description") ?? Meta("name", "description") ?? Meta("name", "twitter:description"),
+            Url(Meta("property", "og:image") ?? Meta("name", "twitter:image")),
+            Url(document.QuerySelector("link[rel=canonical]")?.GetAttribute("href") ?? Meta("property", "og:url")),
+            Meta("property", "og:site_name"));
+    }
+
+    private static string? Clip(string? value)
+    {
+        var text = value?.Trim();
+        return string.IsNullOrEmpty(text) ? null : text.Length > MaxLength ? text[..MaxLength] : text;
+    }
+}
+
+/// <summary>
+/// Extract v1: the main text with SmartReader (a .NET port of Mozilla Readability) plus page metadata.
+/// Text below the minimum length is thin content: needs-extractor (D22). The text goes to the content store, not the item.
+/// </summary>
+public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
+{
+    public string Step => PipelineSteps.Extract;
+
+    public string Name => "Readability";
+
+    public string Version => "1";
+
+    public string Configuration => $"minTextLength={options.MinTextLength}";
+
+    public IReadOnlyList<string> Inputs => [Artifacts.Html, Artifacts.Page];
+
+    public IReadOnlyList<string> Outputs => [Artifacts.Text, Artifacts.Title];
+
+    public bool CanHandle(CaptureItem item) => true;
+
+    public Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
+    {
+        var page = context.Page ?? throw new InvalidOperationException("The extract step needs a fetched page.");
+        var document = new HtmlParser().ParseDocument(page.Html);
+        var metadata = PageMetadata.Read(document, page.FinalUrl);
+        var article = new Reader(page.FinalUrl.AbsoluteUri, document) { ContinueIfNotReadable = true }.GetArticle();
+        var text = CleanText(article.TextContent);
+        var title = metadata.Title ?? NullIfEmpty(article.Title);
+
+        var result = new JsonObject
+        {
+            ["title"] = title,
+            ["description"] = metadata.Description,
+            ["image"] = metadata.Image,
+            ["canonicalUrl"] = metadata.CanonicalUrl,
+            ["siteName"] = metadata.SiteName,
+            ["textLength"] = text.Length,
+        };
+        context.Title = title ?? context.Item.Title;
+
+        if (text.Length < options.MinTextLength)
+        {
+            return Task.FromResult(StepOutcome.Stop(
+                StepStatus.NeedsExtractor, $"Thin content: {text.Length} characters of text, the minimum is {options.MinTextLength}.", result));
+        }
+
+        context.Text = text;
+        result["contentRef"] = Artifacts.Text;
+        result["contentLength"] = text.Length;
+        return Task.FromResult(StepOutcome.Done(result));
+    }
+
+    /// <summary>Removes control characters (also NUL, which Postgres text refuses), trims each line and keeps at most one empty line in a row.</summary>
+    public static string CleanText(string? text)
+    {
+        var builder = new StringBuilder();
+        var emptyLines = 0;
+        foreach (var raw in (text ?? "").Split('\n'))
+        {
+            var line = new string(raw.Where(c => !char.IsControl(c) || c == '\t').ToArray()).Trim();
+            if (line.Length == 0)
+            {
+                emptyLines++;
+                continue;
+            }
+
+            if (builder.Length > 0)
+            {
+                builder.Append(emptyLines > 0 ? "\n\n" : "\n");
+            }
+
+            builder.Append(line);
+            emptyLines = 0;
+        }
+
+        return builder.ToString();
+    }
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+}

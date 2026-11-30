@@ -1,0 +1,89 @@
+name: mutation
+
+# Mutation testing (Stryker.NET) is the quality gate of the PR flow: it runs on pull requests to main and mutates only
+# the files the PR changes (--since). A full run of everything: Actions -> mutation -> Run workflow.
+# It does not run on direct pushes. The break threshold is in each test project's stryker-config.json (Worker.Tests: stryker-*.json, one per mutated project).
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  mutation:
+    name: mutation (Stryker.NET)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # The adapters suite uses this server through SQUIRREL_TEST_POSTGRES, so Stryker's many test runs start no container.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: squirrel
+          POSTGRES_PASSWORD: squirrel
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U squirrel" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      SQUIRREL_TEST_POSTGRES: Host=127.0.0.1;Username=squirrel;Password=squirrel
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: core
+            tests: tests/Squirrel.Core.Tests
+          - name: api
+            tests: tests/Squirrel.Api.Tests
+          - name: adapters
+            tests: tests/Squirrel.Adapters.Tests
+          - name: api-web
+            tests: tests/Squirrel.Api.Web.Tests
+          # Worker.Tests tests three projects: the handlers, the worker host, and JobProcessor/Sweeper in Core.
+          - name: pipeline
+            tests: tests/Squirrel.Worker.Tests
+            config: stryker-pipeline.json
+          - name: worker
+            tests: tests/Squirrel.Worker.Tests
+            config: stryker-worker.json
+          - name: core-jobs
+            tests: tests/Squirrel.Worker.Tests
+            config: stryker-core.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # --since compares with the PR's base branch
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restore tools
+        run: dotnet tool restore
+      - name: Stryker (${{ matrix.name }})
+        working-directory: ${{ matrix.tests }}
+        # PR: only files changed against the base branch; manual run: everything.
+        run: |
+          since=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then since="--since:origin/${{ github.base_ref }}"; fi
+          dotnet stryker $since --config-file "${{ matrix.config || 'stryker-config.json' }}" --output "$GITHUB_WORKSPACE/stryker-${{ matrix.name }}"
+      - name: Mutation report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report-${{ matrix.name }}
+          path: stryker-${{ matrix.name }}/reports/
+
+  mutation-gate:
+    # One stable check name for branch protection (matrix job names are long and change with the matrix).
+    name: mutation-gate
+    if: always()
+    needs: [mutation]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: All required jobs succeeded
+        run: |
+          echo '${{ toJSON(needs) }}'
+          [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" = "false" ]

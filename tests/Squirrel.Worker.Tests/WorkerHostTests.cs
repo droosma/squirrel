@@ -1,0 +1,147 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.Internal;
+using Microsoft.Extensions.Logging.Abstractions;
+using Squirrel.Adapters;
+using Squirrel.Core;
+using Squirrel.Pipeline;
+using Squirrel.Worker;
+
+namespace Squirrel.Tests;
+
+/// <summary>
+/// The worker host end to end with the in-memory store and queue: real registration, loop, runner, Readability and the Claude handler,
+/// with a fake fetch handler (no network) and a fake Claude CLI (never the real one).
+/// </summary>
+public class WorkerHostTests
+{
+    private static readonly Dictionary<string, string?> Settings = new()
+    {
+        ["Store:Provider"] = "InMemory",
+        ["Queue:Provider"] = "InMemory",
+        ["Worker:PollInterval"] = "00:00:00.050",
+    };
+
+    private static IHost Build(FakeClaudeCli cli, Dictionary<string, string?>? settings = null)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration.AddInMemoryCollection(settings ?? Settings);
+        builder.Services.AddSquirrelStorage(builder.Configuration);
+        builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
+        builder.Services.Replace(ServiceDescriptor.Singleton<IClaudeCli>(cli));
+        // The fetch handler is the first IHandler. Replace it with one that serves a page per URL.
+        var fetch = builder.Services.First(d => d.ServiceType == typeof(IHandler));
+        builder.Services.Remove(fetch);
+        builder.Services.Insert(0, ServiceDescriptor.Singleton<IHandler>(new FakeHandler(PipelineSteps.Fetch, "GenericHttpFetch", c =>
+        {
+            var html = c.Item.Url.Contains("instagram", StringComparison.Ordinal)
+                ? "<html><head><meta property=\"og:title\" content=\"A reel\"></head><body><p>Log in</p></body></html>"
+                : ReadabilityExtractTests.Article(ReadabilityExtractTests.ArticleText);
+            c.Page = new FetchedPage(new Uri(c.Item.Url), "text/html", html);
+            return StepOutcome.Done([]);
+        })));
+        return builder.Build();
+    }
+
+    private static async Task<CaptureItem> WaitForFinalStatus(ICaptureStore store, string id)
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            if (await store.GetAsync(id, CancellationToken.None) is { Status: not ("captured" or "processing") } item)
+            {
+                return item;
+            }
+
+            await Task.Delay(50);
+        }
+
+        throw new TimeoutException($"Item {id} has no final status.");
+    }
+
+    [Fact]
+    public async Task The_worker_summarises_an_article_parks_a_thin_page_and_completes_a_job_for_a_deleted_item()
+    {
+        var cli = new FakeClaudeCli(() => FakeClaudeCli.Success("A page about Rust ownership.", "rust", "invented"));
+        using var host = Build(cli);
+        var store = host.Services.GetRequiredService<ICaptureStore>();
+        var queue = host.Services.GetRequiredService<IProcessingQueue>();
+        var capture = new CaptureService(store, queue, TimeProvider.System, NullLogger<CaptureService>.Instance);
+        await store.CreateIfAbsentAsync(Items.New("tagged", status: "summarised", tags: ["rust"]), CancellationToken.None);
+        var (articleId, reelId, goneId) = (Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), Guid.NewGuid().ToString());
+        foreach (var (id, url) in new[] { (articleId, "https://example.com/rust"), (reelId, "https://www.instagram.com/reel/abc/"), (goneId, "https://example.com/gone") })
+        {
+            Assert.Equal(CaptureOutcome.Created, (await capture.CaptureAsync(new CaptureRequest(2, id, url, null, null, null, "2026-11-29T10:00:00Z", "test/1"), CancellationToken.None)).Outcome);
+        }
+
+        await capture.DeleteAsync(goneId, CancellationToken.None);
+
+        await host.StartAsync();
+        var article = await WaitForFinalStatus(store, articleId);
+        var reel = await WaitForFinalStatus(store, reelId);
+        for (var i = 0; i < 100 && ((InMemoryProcessingQueue)queue).Messages.Count > 0; i++)
+        {
+            await Task.Delay(50);
+        }
+
+        await host.StopAsync();
+
+        Assert.NotNull(await host.Services.GetRequiredService<IHeartbeatStore>().LastBeatAsync(WorkerHeartbeat.Pipeline, CancellationToken.None));
+        Assert.Equal(("summarised", "A page about Rust ownership."), (article.Status, article.Summary));
+        Assert.Equal(["fetch", "extract", "summarise"], article.Steps.Select(s => s.Step));
+        Assert.Equal("rust", article.Steps[2].Result!.Value.GetProperty("suggestedTags")[0].GetString());
+        Assert.Equal(1, article.Steps[2].Result!.Value.GetProperty("suggestedTags").GetArrayLength());
+        Assert.Empty(article.Tags);
+        Assert.NotNull(await host.Services.GetRequiredService<IContentStore>().ReadAsync(articleId, Artifacts.Text, CancellationToken.None));
+        Assert.Equal(("needs-extractor", (string?)null), (reel.Status, reel.Summary));
+        Assert.StartsWith("Thin content", reel.Steps[^1].Error);
+        Assert.Single(cli.Calls);
+        Assert.Null(await store.GetAsync(goneId, CancellationToken.None));
+        Assert.Empty(((InMemoryProcessingQueue)queue).Messages);
+    }
+
+    [Fact]
+    public void The_worker_refuses_the_cosmos_store_because_it_has_no_content_store()
+    {
+        var services = new ServiceCollection();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Store:Provider"] = "Cosmos" }).Build();
+
+        var error = Assert.Throws<InvalidOperationException>(() => services.AddSquirrelWorker(config, new HostingEnvironment { EnvironmentName = "Production" }));
+        Assert.Contains("content store", error.Message);
+    }
+
+    [Theory]
+    [InlineData("Production", false)]
+    [InlineData("Development", true)]
+    public void Private_fetch_addresses_are_allowed_only_in_development(string environment, bool allowed)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>(Settings) { ["Fetch:AllowPrivateAddresses"] = "true" }).Build();
+        void Add() => new ServiceCollection().AddSquirrelWorker(config, new HostingEnvironment { EnvironmentName = environment });
+
+        if (allowed)
+        {
+            Add();
+        }
+        else
+        {
+            Assert.Contains("Fetch:AllowPrivateAddresses", Assert.Throws<InvalidOperationException>(Add).Message);
+        }
+    }
+
+    [Fact]
+    public void Settings_bind_from_configuration()
+    {
+        using var host = Build(new FakeClaudeCli(() => FakeClaudeCli.Success("s")), new Dictionary<string, string?>(Settings)
+        {
+            ["Worker:MaxAttempts"] = "7",
+            ["Extract:MinTextLength"] = "42",
+            ["Claude:Model"] = "opus",
+            ["Claude:Timeout"] = "00:01:00",
+        });
+
+        Assert.Equal(7, host.Services.GetRequiredService<WorkerOptions>().MaxAttempts);
+        Assert.Equal(42, host.Services.GetRequiredService<ExtractOptions>().MinTextLength);
+        Assert.Equal(("opus", TimeSpan.FromMinutes(1)), (host.Services.GetRequiredService<ClaudeOptions>().Model, host.Services.GetRequiredService<ClaudeOptions>().Timeout));
+    }
+}
