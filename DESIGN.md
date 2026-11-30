@@ -205,6 +205,18 @@ The docs also call `claude -p` "the Agent SDK via the CLI" ([headless](https://c
 
 Our reading: Squirrel is not a product or service for others. It runs the unmodified CLI with your own token. That fits the carve-out. The rule for this project is: **run only the unmodified CLI, with your own token, at ordinary individual volume.** This is a reading of the docs, not a ruling from Anthropic. D23 is the exit if that reading changes.
 
+## Ingestion ideas (user direction 2026-11-30, not decided in detail)
+
+Source: a comparison with Karakeep (https://github.com/karakeep-app/karakeep, https://docs.karakeep.com/).
+
+- **Video and audio (yt-dlp) is a processing step**, owned by a source adapter (first: YouTube). It feeds transcription and analysis. It is not a capture feature.
+- **OCR on images is a processing step**, for shared images and screenshots.
+- **Structured page metadata ("SEO data") matters; banner images do not.** `PageMetadata` (`src/Squirrel.Pipeline/ReadabilityExtract.cs`) reads only title, description, image, canonical URL and site name. Candidates: schema.org JSON-LD (type, author, datePublished, keywords), `article:*` meta (published time, author, tags), `og:type`, `og:video`, meta keywords, page language. Thin pages (Instagram, YouTube) carry their caption or description here.
+- **RSS = a timed background source with an interest filter.** The user wants "this is something you are interested in", not everything a feed publishes. The filter design is open.
+- **Hooks into the flow per item: an actor or queue model.** Behaviours attach to an item's flow (webhooks would be one behaviour). Builds on queue `kind`/`lane` (D50) and the plan per item (D51). Design open.
+- **Importers** (Pocket, browser bookmarks, Omnivore, Linkwarden): eventually.
+- Not discussed yet: client-side capture from the extension (send the rendered page, as Karakeep does with SingleFile), duplicate-URL modes, an MCP server (see Parked: Query port).
+
 ## Parked (with what unblocks each)
 
 | Topic | Unblocked by |
