@@ -95,7 +95,8 @@ Look at the tables with `docker exec -it squirrel-postgres psql -U squirrel`.
 
 The host does not change the schema. Apply migrations with `dotnet ef database update --project src/Squirrel.Adapters --connection "<connection string>"`,
 or with the migration bundle that CI builds (artifact `efbundle-linux-musl-x64`): `./efbundle --connection "<connection string>"`.
-The bundle is framework-dependent: it needs the .NET 11 runtime (Alpine: `apk add dotnet11-runtime`).
+The bundle is framework-dependent: it needs the .NET 11 runtime. On Alpine, `bash deploy/proxmox/install/squirrel.sh runtime` installs it
+(from Alpine edge through a tagged repository while the stable repositories do not have it, DESIGN.md D58).
 To add a migration: `dotnet ef migrations add <Name> --project src/Squirrel.Adapters --output-dir Postgres/Migrations`. Follow the expand/contract rule in `CLAUDE.md`.
 
 To use the Azure emulators instead of memory, set `Store:Provider` = `Cosmos` and `Queue:Provider` = `StorageQueue`, plus the `Cosmos:*` and `Storage:*` keys below.

@@ -110,8 +110,13 @@ The answers go into the container in a file with mode 0600. The installer reads 
 
 ## What the installer does
 
-- Packages: `aspnetcore11-runtime` from Alpine Edge, `postgresql18`, `postgresql18-client`, `nftables`, `ca-certificates`, `tzdata`, `curl`, `bash`, `logrotate`,
+- Packages: `postgresql18`, `postgresql18-client`, `nftables`, `ca-certificates`, `tzdata`, `curl`, `bash`, `logrotate`,
   and `cosign` and `jq` for the release check (D55).
+- The .NET runtime `aspnetcore11-runtime` (`squirrel.sh runtime`, D58). It comes from an Alpine stable repository when one has it.
+  Alpine 3.23 does not have it, so it comes from Alpine edge through the tagged repository line
+  `@edgecommunity https://dl-cdn.alpinelinux.org/alpine/edge/community` in `/etc/apk/repositories` and the entry
+  `aspnetcore11-runtime@edgecommunity` in `/etc/apk/world`. Only `aspnetcore11-runtime`, `dotnet11-runtime` and `dotnet11-hostfxr`
+  come from edge. The other packages, ICU and libstdc++ too, stay on the stable repositories.
   No compilers. An SSH server is removed if the template has one: use `pct enter <ctid>`.
 - Claude Code from Anthropic's signed apk repository (stable channel; the key checksum is checked). The installed version is pinned in
   `/etc/apk/world`, and `DISABLE_UPDATES=1` is set in `/etc/claude-code/managed-settings.json`. The worker runs it with a minimal
@@ -139,8 +144,8 @@ The answers go into the container in a file with mode 0600. The installer reads 
     `100.64/10`, `fc00::/7`, `fe80::/10` and more). Public addresses stay open: apk, Claude Code and the worker's fetches need HTTPS,
     and so does `squirrel-update` (`api.github.com`, `github.com`, `release-assets.githubusercontent.com`, `tuf-repo-cdn.sigstore.dev`).
     The worker also refuses non-public fetch targets itself (SEC-1).
-- Cron (`/etc/periodic/daily`, 02:00): `squirrel-backup`, then `squirrel-os-upgrade` (`apk update && apk upgrade`; when a package changed,
-  restart `postgresql`, `squirrel-web` and `squirrel-worker`).
+- Cron (`/etc/periodic/daily`, 02:00): `squirrel-backup`, then `squirrel-os-upgrade` (`apk update`, the runtime check of D58, `apk upgrade`;
+  when a package changed, restart `postgresql`, `squirrel-web` and `squirrel-worker`).
 - Logs in `/var/log/squirrel/` (folder `root:root` 0755): `web.log` (owner `squirrel`), `worker.log` (owner `squirrel-worker`),
   `backup.log` and `os-upgrade.log` (root). `/etc/logrotate.d/squirrel` rotates them weekly and keeps 8 compressed files.
 
@@ -175,11 +180,25 @@ an update makes one.
 | `squirrel-status` | Release, services, `/health`, newest backup, the OAuth callback URLs |
 | `squirrel-backup` | A `pg_dump` now |
 
-An update unpacks the release into a new folder, runs the migration bundle (as the owner role), grants `squirrel_app` its rights,
+An update unpacks the release into a new folder, installs the .NET runtime that the release needs (the `squirrel.sh runtime` of the new
+release, D58), runs the migration bundle (as the owner role), grants `squirrel_app` its rights,
 switches `current`, restarts `squirrel-web` and `squirrel-worker`, and waits up to 90 seconds for `/health` = 200 with a healthy worker
 heartbeat. If the new release does not become healthy, it switches back to the previous release and exits with an error.
 A rollback does not undo migrations. That is safe because every release works on the schema of the next release (CLAUDE.md, D31).
 The update keeps the current, the previous and the newest three release folders.
+
+## Move to a new Alpine release
+
+Make a backup first (`vzdump`, D37). Then, inside the container, point the repositories to the new release and run the OS update:
+
+```bash
+sed -i 's#/v3.23/#/v3.25/#' /etc/apk/repositories
+squirrel-os-upgrade
+```
+
+Do not remove the `@edgecommunity` line yourself. When a stable repository has the .NET runtime, `squirrel-os-upgrade` adds the runtime
+without the tag, removes the edge line and runs `apk upgrade --available`, in that order (D58). If the edge line goes first, apk refuses
+every upgrade ("missing repository tags"). `deploy/test/test-install.sh` tests this move from 3.23 to 3.25.
 
 ## Change the config
 
