@@ -186,6 +186,8 @@ switches `current`, restarts `squirrel-web` and `squirrel-worker`, and waits up 
 heartbeat. If the new release does not become healthy, it switches back to the previous release and exits with an error.
 A rollback does not undo migrations. That is safe because every release works on the schema of the next release (CLAUDE.md, D31).
 The update keeps the current, the previous and the newest three release folders.
+A release that needs another .NET runtime than the current one gets it from its own `squirrel.sh` (D58). The 0.1.0 script
+does not have this step: from 0.1.0, run `squirrel-update` two times (CHANGELOG.md).
 
 ## Move to a new Alpine release
 

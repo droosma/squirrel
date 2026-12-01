@@ -9,6 +9,31 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Changed
+
+- .NET 11: the web host, the worker and the migration bundle run on .NET 11 (ASP.NET Core 11, EF Core 11, Npgsql 11).
+- The .NET runtime in the LXC (DESIGN.md D58). Alpine 3.23 has no .NET 11, so `aspnetcore11-runtime` comes from Alpine edge
+  through the tagged repository line `@edgecommunity` in `/etc/apk/repositories`. Only `aspnetcore11-runtime`,
+  `dotnet11-runtime` and `dotnet11-hostfxr` come from edge. The nightly `squirrel-os-upgrade` patches them.
+- When an Alpine stable repository has the runtime (Alpine 3.25), `squirrel-os-upgrade` and `squirrel-update` move it from edge
+  to stable by themselves. To move the LXC to Alpine 3.25, see "Move to a new Alpine release" in `deploy/proxmox/README.md`.
+- `squirrel-update` installs the .NET runtime that the new release needs, before it runs the migrations.
+
+### Fixed
+
+- `squirrel-os-upgrade` stops `squirrel-web` and `squirrel-worker` before it restarts PostgreSQL. Before, OpenRC restarted both
+  services together with PostgreSQL, and the second restart failed ("stopped by something else").
+
+### Install and update
+
+- Update from 0.1.0: run `squirrel-update` two times (from the Proxmox host: `bash squirrel.sh --update <ctid>` two times).
+  The first run is the 0.1.0 script. It installs the new scripts, but not the .NET 11 runtime, so the migration bundle
+  does not start (".NET" lists the framework `Microsoft.NETCore.App` 11.0.0 as missing). The update stops, and 0.1.0 keeps
+  running. The second run uses the new script: it installs the runtime, runs the migrations and switches to the new release.
+  `deploy/test/test-update-from-v0.1.0.sh` tests this path with the real 0.1.0 GitHub Release.
+- `aspnetcore10-runtime` stays installed, so `squirrel-rollback` to 0.1.0 still works. Remove it with
+  `apk del aspnetcore10-runtime` when you no longer need that rollback.
+
 ## [0.1.0] - 2026-11-30
 
 The first public release. It holds the capture path, the processing pipeline and the self-hosted installer for Proxmox VE.
