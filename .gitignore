@@ -502,3 +502,11 @@ handoff-archive/
 
 # Release tarballs (deploy/build-release.sh)
 /dist/
+
+/apm_modules/
+t package (apm install output). Generated, do not commit.
+/.agents/skills/
+/.claude/agents/
+/.claude/skills/
+/.github/agents/
+/.github/skills/
