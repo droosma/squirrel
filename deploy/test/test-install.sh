@@ -15,6 +15,8 @@ esac
 V1=0.0.1-test1 V2=0.0.2-test2 V3=0.0.3-broken V4=0.0.4-test4
 NET=squirrel-test LXC=squirrel-lxc NGINX_IP=172.31.250.20 LXC_IP=172.31.250.10 OTHER_IP=172.31.250.30
 HOST=squirrel.example.test
+# The next Alpine release: its stable repositories have the .NET runtime, so the runtime must leave edge (D58).
+NEXT_ALPINE=v3.25
 failures=0
 
 pass() { echo "PASS  $*"; }
@@ -72,13 +74,14 @@ docker cp deploy/proxmox/install/squirrel.sh "$LXC:/root/"
 # other-artifact.sigstore.json: the real attestation bundle of squirrel-extension-0.0.0-dev.1.4e710cd.zip from the manual
 # release.yml run 46441497798 (refs/heads/main). cosign must refuse it for the test tarballs (another digest and ref).
 docker cp deploy/test/other-artifact.sigstore.json "$LXC:/root/"
+docker cp deploy/test/package-sources.sh "$LXC:/root/"
 check "sshd runs before the install (template stand-in)" lxc "pgrep sshd"
 
 echo "== Provenance check before the install (D55)"
 install_env="SQUIRREL_HOSTNAME=$HOST SQUIRREL_NGINX_IP=$NGINX_IP SQUIRREL_PORT=8080 SQUIRREL_ALLOWED_USERS=github:42 SQUIRREL_GH_CLIENT_ID=test-client-id SQUIRREL_GH_CLIENT_SECRET=test-client-secret SQUIRREL_CLAUDE_TOKEN=test-claude-token"
 V1_FILE="/root/$(basename "$(tarball "$V1")")"
 installer() { timeout 900 docker exec "$LXC" sh -c "apk add -q bash && env $install_env bash /root/squirrel-install.sh $* </dev/null" 2>&1; }
-nothing_installed() { lxc "[ ! -e /opt/squirrel ] && [ ! -e /etc/init.d/squirrel-web ] && [ -z \"\$(apk info -e postgresql18 aspnetcore11-runtime)\" ]"; }
+nothing_installed() { lxc "[ ! -e /opt/squirrel ] && [ ! -e /etc/init.d/squirrel-web ] && [ -z \"\$(apk info -e postgresql18 aspnetcore11-runtime)\" ] && ! grep -q edge /etc/apk/repositories"; }
 refused_with() { local out; if out="$(installer "$2")"; then echo "$out"; return 1; fi; [[ "$out" == *"$1"* ]] || { echo "$out"; return 1; }; }
 check "the install refuses a tarball without its .sigstore.json" refused_with "sigstore.json is missing" "--from $V1_FILE"
 check "nothing is installed after the refusal" nothing_installed
@@ -165,6 +168,11 @@ check "app folder is read-only for squirrel" lxc "! su -s /bin/sh squirrel -c 't
 check "worker folder is read-only for squirrel-worker" lxc "! su -s /bin/sh squirrel-worker -c 'touch /opt/squirrel/current/worker/x'"
 check "squirrel cannot read the dumps" lxc "! su -s /bin/sh squirrel -c 'ls /var/backups/squirrel'"
 check "postgres needs a password over TCP" lxc "! su -s /bin/sh squirrel -c 'psql -h 127.0.0.1 -U squirrel -c \"select 1\" squirrel </dev/null'"
+# D58: Alpine 3.23 has no .NET 11, so the runtime comes from the tagged edge repository, and only the dotnet packages do.
+# sources_are <source> <expected packages>: the installed packages with that source (package-sources.sh), space-separated.
+sources_are() { local out; out="$(lxc "sh /root/package-sources.sh" | awk -v s="$1" '$2 == s { printf "%s ", $1 }')"; [ "$out" = "$2" ] || { echo "$1: '$out'"; return 1; }; }
+check "the runtime comes from the tagged edge repository" lxc "grep -qx aspnetcore11-runtime@edgecommunity /etc/apk/world && [ \"\$(grep -c '^@edgecommunity https://dl-cdn.alpinelinux.org/alpine/edge/community\$' /etc/apk/repositories)\" = 1 ]"
+check "only the dotnet packages come from edge (3.23 ICU and libstdc++ stay)" sources_are edge "aspnetcore11-runtime dotnet11-hostfxr dotnet11-runtime "
 check "claude-code installed" lxc "claude --version"
 check "claude-code runs as squirrel-worker" lxc "su -s /bin/sh squirrel-worker -c 'HOME=/var/lib/squirrel-worker claude --version'"
 check "claude-code pinned in /etc/apk/world" lxc "grep -qE '^claude-code=[0-9]' /etc/apk/world"
@@ -251,6 +259,20 @@ check "squirrel-update --version refuses a release that holds another version" \
     lxc_refused "release v0.0.9-test9 holds version $V1" "$gh_api squirrel-update --version v0.0.9-test9 --skip-provenance"
 check "squirrel-update --version refuses a tag without a release" lxc_refused "cannot read the GitHub release 'v9.9.9'" "$gh_api squirrel-update --version v9.9.9"
 check "current release is still $V4" current_is "$V4"
+
+echo "== Move to Alpine $NEXT_ALPINE, whose stable repositories have the runtime (D58)"
+lxc "sed -i 's#/v3.23/#/$NEXT_ALPINE/#' /etc/apk/repositories"
+lxc "squirrel-os-upgrade" || fail "squirrel-os-upgrade exits 0"
+check "world has the runtime without the edge tag" lxc "grep -qx aspnetcore11-runtime /etc/apk/world && ! grep -q @edgecommunity /etc/apk/world"
+check "no edge repository line is left" lxc "! grep -q edge /etc/apk/repositories"
+apk_upgrade_ok() { local out; if out="$(lxc "apk upgrade -s 2>&1")" && [[ "$out" != *ERROR* && "$out" != *"repository tag"* ]]; then return 0; fi; echo "$out"; return 1; }
+check "apk upgrade works (no missing repository tag)" apk_upgrade_ok
+check "no installed package comes from edge" sources_are edge ""
+check "every installed package has its version in a stable repository" sources_are none ""
+check "/health is 200 after the move to $NEXT_ALPINE" healthy
+check "/health: store, queue, migrations, worker and disk healthy after the move" health_has '"checks":{"store":"healthy","queue":"healthy","migrations":"healthy","worker":"healthy","disk":"healthy"}'
+os_upgrade_idle() { local out; out="$(lxc "squirrel-os-upgrade 2>&1")" && [[ "$out" == *"No package changed"* ]] || { echo "$out"; return 1; }; }
+check "a second squirrel-os-upgrade changes no package" os_upgrade_idle
 
 echo "== ct/squirrel.sh on the Proxmox host (dry run: no Proxmox here)"
 ct_dry() { env SQUIRREL_HOSTNAME="$HOST" SQUIRREL_NGINX_IP="$NGINX_IP" var_backup=no bash deploy/proxmox/ct/squirrel.sh --dry-run "$@" </dev/null 2>&1; }
