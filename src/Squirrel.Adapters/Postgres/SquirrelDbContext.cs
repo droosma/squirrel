@@ -39,7 +39,7 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             capture.Property(c => c.ReceivedAt).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
             // v2 columns (expand only): rows of the previous release get tags '{}' by default and updated_at null.
             // A null updated_at reads as received_at (CaptureItem.WithV2Defaults).
-            capture.Property(c => c.Tags).HasDefaultValueSql("'{}'");
+            capture.PrimitiveCollection(c => c.Tags).HasDefaultValueSql("'{}'");
             capture.Property(c => c.ArchivedAt).HasConversion(v => ToTimestamp(v!), v => CaptureValidator.FormatTimestamp(v));
             capture.Property(c => c.UpdatedAt).IsRequired(false).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
             capture.Property(c => c.Steps).HasColumnType("jsonb").HasConversion(
