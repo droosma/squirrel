@@ -271,7 +271,7 @@ check "no installed package comes from edge" sources_are edge ""
 check "every installed package has its version in a stable repository" sources_are none ""
 check "/health is 200 after the move to $NEXT_ALPINE" healthy
 check "/health: store, queue, migrations, worker and disk healthy after the move" health_has '"checks":{"store":"healthy","queue":"healthy","migrations":"healthy","worker":"healthy","disk":"healthy"}'
-os_upgrade_idle() { local out; out="$(lxc "squirrel-os-upgrade 2>&1")" && [[ "$out" == *"No package changed"* ]] || { echo "$out"; return 1; }; }
+os_upgrade_idle() { local out; if out="$(lxc "squirrel-os-upgrade 2>&1")" && [[ "$out" == *"No package changed"* ]]; then return 0; fi; echo "$out"; return 1; }
 check "a second squirrel-os-upgrade changes no package" os_upgrade_idle
 
 echo "== ct/squirrel.sh on the Proxmox host (dry run: no Proxmox here)"
