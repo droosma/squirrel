@@ -47,17 +47,6 @@ The first public release. It holds the capture path, the processing pipeline and
   The services use a database role with data access only. A separate owner role runs the migrations.
 - No SSH server in the LXC. PostgreSQL listens on localhost only. Claude Code runs without tools, settings files or MCP servers.
 
-### Known limits
-
-- The installer targets Proxmox VE. It has not run on a real Proxmox host yet. A Docker emulation of the LXC tests it.
-- The release tarball is for x64 (`linux-musl-x64`).
-- Firefox: the extension passes `web-ext lint`, but nobody has used it in Firefox yet. A permanent Firefox install needs a
-  Mozilla-signed version. Each Firefox install has its own origin, which you must add to `SQUIRREL_EXTENSION_ORIGINS`.
-- The extension does not update itself. Download the zip of a new release and reload it (`extension/README.md`).
-- The generic fetch cannot read pages that need JavaScript or a login. They get `needs-extractor` and keep your note and URL.
-- The PWA has no reprocess button and no step details view yet. Use the API.
-- The Azure target (Static Web Apps, Functions, Cosmos DB, Storage Queue) is capture-only and is not deployed.
-- The Claude Code token is valid for one year. Renew it before it expires.
 
 ### Install and update
 
