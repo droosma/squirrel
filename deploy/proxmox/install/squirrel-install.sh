@@ -94,14 +94,15 @@ configure() {
     if [ -z "$SQUIRREL_CLAUDE_TOKEN" ]; then echo "warning: no Claude Code token, every summary gets blocked-auth until you set it" >&2; fi
 }
 
+# install_packages <squirrel.sh>
 install_packages() {
     log "Installing packages"
     apk update -q
-    # No compilers, no SSH server (D33). The .NET runtime comes from apk, so apk upgrade patches it (D32).
-    # .NET 11 is currently packaged in Alpine Edge; the remaining packages stay on the template's repositories.
-    apk add -q --repository https://dl-cdn.alpinelinux.org/alpine/edge/main --repository https://dl-cdn.alpinelinux.org/alpine/edge/community aspnetcore11-runtime
+    # No compilers, no SSH server (D33).
     # cosign and jq: squirrel-update checks the build provenance of every release (D55).
     apk add -q postgresql18 postgresql18-client nftables ca-certificates tzdata curl bash logrotate cosign jq
+    # The .NET runtime comes from apk, so apk upgrade patches it (D32). squirrel.sh knows the package and its source (D58).
+    bash "$1" runtime
     local ssh
     ssh="$(apk info -e openssh openssh-server dropbear 2>/dev/null || true)"
     if [ -n "$ssh" ]; then
@@ -359,7 +360,7 @@ main() {
     fi
 
     configure
-    install_packages
+    install_packages "$ops"
     install_claude_code
     create_users
     setup_postgres

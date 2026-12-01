@@ -52,11 +52,13 @@ jobs:
       - name: Build the extension zip
         run: bash deploy/build-extension.sh "${{ steps.version.outputs.version }}"
       # Proof that the tarball has the expected layout and that the bundle starts on Alpine with the apk runtime.
+      # The runtime comes from the tarball's own squirrel.sh, as on the LXC (D58).
       - name: Check the tarball on Alpine
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" alpine:3.23 sh -ec '
-            apk add -q --repository https://dl-cdn.alpinelinux.org/alpine/edge/main --repository https://dl-cdn.alpinelinux.org/alpine/edge/community aspnetcore11-runtime
             mkdir /r && tar -xzf /dist/squirrel-*-linux-musl-x64.tar.gz -C /r
+            apk add -q bash
+            bash /r/deploy/proxmox/install/squirrel.sh runtime
             cd /dist && sha256sum -c squirrel-*-linux-musl-x64.tar.gz.sha256
             test -f /r/app/Squirrel.Api.Web.dll && test -f /r/app/wwwroot/index.html && test -f /r/worker/Squirrel.Worker.dll && test -f /r/deploy/proxmox/install/squirrel-install.sh
             chmod +x /r/efbundle && /r/efbundle --help > /dev/null

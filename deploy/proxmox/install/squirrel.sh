@@ -5,6 +5,7 @@
 #
 #   squirrel-update [--version <tag> | --from <tarball>] [--skip-provenance]
 #   squirrel.sh fetch (--version <tag> | --from <tarball>) --to <folder> [--skip-provenance]   (squirrel-install.sh uses it)
+#   squirrel.sh runtime   installs the .NET runtime of this release (D58; squirrel-install.sh and squirrel-update use it)
 #
 # Without --version and --from, squirrel-update installs the latest GitHub Release of $SQUIRREL_REPO (DESIGN.md D55).
 # It does nothing when that release is the current one. Every release is checked before anything in it runs (INST-1, D55):
@@ -30,6 +31,11 @@ SQUIRREL_REPO="${SQUIRREL_REPO:-droosma/squirrel}"
 # Only deploy/test/test-install.sh sets another API address. The provenance check does not trust the API.
 GITHUB_API="${SQUIRREL_GITHUB_API:-https://api.github.com}"
 OIDC_ISSUER=https://token.actions.githubusercontent.com
+# The ASP.NET Core runtime of this release (D32, D58). While no untagged (stable) repository has it, it comes from Alpine
+# edge through a tagged repository: apk then takes only this package and its dotnet dependencies from edge.
+RUNTIME_PACKAGE=aspnetcore11-runtime
+EDGE_TAG=edgecommunity
+EDGE_REPO="@$EDGE_TAG https://dl-cdn.alpinelinux.org/alpine/edge/community"
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
@@ -60,6 +66,46 @@ need_tools() {
         apk update -q
         # shellcheck disable=SC2086 # one package name per word
         apk add -q $missing
+    fi
+}
+
+# Installs RUNTIME_PACKAGE (D58). Stable first: when an untagged repository has the package, it comes from there. A system
+# that took it from edge then moves to stable in this order: add the package without the tag (this removes the tag from
+# /etc/apk/world), remove the edge line, then apk upgrade --available. With the edge line removed first, apk refuses every
+# upgrade ("missing repository tags"). Otherwise the package comes from the tagged edge repository.
+ensure_runtime() {
+    local policy
+    apk update -q
+    # apk policy lists one line per repository with the package. An untagged repository line starts with its URL.
+    # The output is read first: "cmd | grep -q" fails under pipefail when grep exits before cmd finished writing.
+    policy="$(apk policy "$RUNTIME_PACKAGE")"
+    if grep -qE '^ +https?://' <<< "$policy"; then
+        if grep -qxF "$RUNTIME_PACKAGE@$EDGE_TAG" /etc/apk/world; then
+            log "An Alpine stable repository has $RUNTIME_PACKAGE: moving it from edge to stable (D58)"
+            apk add -q "$RUNTIME_PACKAGE"
+            sed -i "/^@$EDGE_TAG /d" /etc/apk/repositories
+            apk update -q
+            apk upgrade -q --available
+        else
+            apk add -q "$RUNTIME_PACKAGE"
+        fi
+    else
+        grep -qxF "$EDGE_REPO" /etc/apk/repositories || echo "$EDGE_REPO" >> /etc/apk/repositories
+        apk update -q
+        apk add -q "$RUNTIME_PACKAGE@$EDGE_TAG"
+    fi
+}
+
+# squirrel.sh runtime: ensure_runtime, then a restart of a running PostgreSQL when packages changed (a move to stable
+# upgrades the system libraries). The callers restart squirrel-web and squirrel-worker.
+cmd_runtime() {
+    local before after
+    before="$(apk info -v | sort | md5sum)"
+    ensure_runtime
+    after="$(apk info -v | sort | md5sum)"
+    if [ "$before" != "$after" ] && rc-service postgresql status >/dev/null 2>&1; then
+        log "Packages changed: restarting postgresql"
+        rc-service postgresql restart
     fi
 }
 
@@ -257,6 +303,8 @@ cmd_update() {
     chmod -R u=rwX,go=rX "$ROOT/releases/$new"
     chmod 0755 "$ROOT/releases/$new/efbundle"
     install_tools "$ROOT/releases/$new"
+    # The runtime that the new release needs, from the new release's own script (the migration bundle needs it too).
+    bash "$LIB_DIR/squirrel.sh" runtime
 
     # Expand/contract (D31): the previous release keeps working on the new schema, so a failed start can switch back.
     log "Applying database migrations"
@@ -325,10 +373,11 @@ cmd_backup() {
 
 # Nightly OS update (D33). Alpine has no stable auto-update tool and apk restarts nothing, so restart the services here.
 # claude-code stays on its pinned version (claude-code=<version> in /etc/apk/world).
+# ensure_runtime moves the runtime from edge to stable when a stable repository has it (D58).
 cmd_os_upgrade() {
     local before after
     before="$(apk info -v | sort | md5sum)"
-    apk update -q
+    ensure_runtime
     apk upgrade -q
     after="$(apk info -v | sort | md5sum)"
     if [ "$before" = "$after" ]; then
@@ -350,6 +399,7 @@ main() {
     case "$cmd" in
         update) cmd_update "$@" ;;
         fetch) cmd_fetch "$@" ;;
+        runtime) cmd_runtime ;;
         rollback) cmd_rollback ;;
         status) cmd_status ;;
         backup) cmd_backup ;;
