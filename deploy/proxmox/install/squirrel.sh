@@ -96,19 +96,6 @@ ensure_runtime() {
     fi
 }
 
-# squirrel.sh runtime: ensure_runtime, then a restart of a running PostgreSQL when packages changed (a move to stable
-# upgrades the system libraries). The callers restart squirrel-web and squirrel-worker.
-cmd_runtime() {
-    local before after
-    before="$(apk info -v | sort | md5sum)"
-    ensure_runtime
-    after="$(apk info -v | sort | md5sum)"
-    if [ "$before" != "$after" ] && rc-service postgresql status >/dev/null 2>&1; then
-        log "Packages changed: restarting postgresql"
-        rc-service postgresql restart
-    fi
-}
-
 # The build provenance check (INST-1, D55). cosign verifies the Sigstore bundle against the Sigstore public-good trust root
 # (from its TUF repository): the certificate chain (Fulcio), the transparency log entry (Rekor), the signature over the
 # in-toto statement, the SHA-256 of the tarball in the statement's subjects, the SLSA provenance v1 predicate type, and
@@ -215,6 +202,16 @@ restart_services() {
     for service in $SERVICES; do rc-service "$service" restart >/dev/null; done
 }
 
+# Both services need postgresql, so OpenRC stops and starts them when postgresql restarts. A restart_services at the same
+# time then fails ("Call to flock failed", "stopped by something else"). So: stop them, restart postgresql, start them later.
+restart_postgresql_alone() {
+    local service
+    for service in $SERVICES; do rc-service --ifstarted "$service" stop >/dev/null; done
+    rc-service postgresql restart
+}
+
+packages_hash() { apk info -v | sort | md5sum; }
+
 # 200 from /health on loopback (the detailed answer, SEC-6) with a fresh worker heartbeat.
 wait_healthy() {
     for _ in $(seq 1 45); do
@@ -268,7 +265,7 @@ cmd_fetch() {
 }
 
 cmd_update() {
-    local json="" latest new old
+    local json="" latest new old before
     release_options "$@"
     [ -z "$OPT_TO" ] || die "squirrel-update has no --to option"
     load_env
@@ -304,7 +301,14 @@ cmd_update() {
     chmod 0755 "$ROOT/releases/$new/efbundle"
     install_tools "$ROOT/releases/$new"
     # The runtime that the new release needs, from the new release's own script (the migration bundle needs it too).
+    # Changed packages (a runtime patch, or the move to stable with its system libraries) restart postgresql here;
+    # squirrel-web and squirrel-worker start after the switch.
+    before="$(packages_hash)"
     bash "$LIB_DIR/squirrel.sh" runtime
+    if [ "$before" != "$(packages_hash)" ]; then
+        log "Packages changed: restarting postgresql"
+        restart_postgresql_alone
+    fi
 
     # Expand/contract (D31): the previous release keeps working on the new schema, so a failed start can switch back.
     log "Applying database migrations"
@@ -376,16 +380,16 @@ cmd_backup() {
 # ensure_runtime moves the runtime from edge to stable when a stable repository has it (D58).
 cmd_os_upgrade() {
     local before after
-    before="$(apk info -v | sort | md5sum)"
+    before="$(packages_hash)"
     ensure_runtime
     apk upgrade -q
-    after="$(apk info -v | sort | md5sum)"
+    after="$(packages_hash)"
     if [ "$before" = "$after" ]; then
         log "No package changed"
         return 0
     fi
     log "Packages changed: restarting postgresql, squirrel-web and squirrel-worker"
-    rc-service postgresql restart
+    restart_postgresql_alone
     restart_services
 }
 
@@ -399,7 +403,7 @@ main() {
     case "$cmd" in
         update) cmd_update "$@" ;;
         fetch) cmd_fetch "$@" ;;
-        runtime) cmd_runtime ;;
+        runtime) ensure_runtime ;;
         rollback) cmd_rollback ;;
         status) cmd_status ;;
         backup) cmd_backup ;;
