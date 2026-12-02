@@ -317,8 +317,8 @@ test('list: Reprocess from a chosen step sends POST /reprocess and returns focus
 
 test('list: Details toggles the step history and sets aria-expanded', async () => {
   mock.state.items.get('s4').steps = [
-    { step: 'fetch', handler: 'GenericHttpFetch', version: 1, status: 'done', runId: 'r1', finishedAt: '2026-11-23T10:01:00.000Z' },
-    { step: 'extract', handler: 'Readability', version: 1, status: 'failed', runId: 'r1', error: 'boom' },
+    { step: 'fetch', handler: 'GenericHttpFetch', version: '1', status: 'done', runId: 'r1', finishedAt: '2026-11-23T10:01:00.000Z' },
+    { step: 'extract', handler: 'Readability', version: '1', status: 'failed', runId: 'r1', error: 'boom' },
   ];
   await p.goto(`${base}/index.html?q=Plain`);
   await clickButton('Details');
