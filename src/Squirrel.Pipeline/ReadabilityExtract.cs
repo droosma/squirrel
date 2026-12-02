@@ -77,7 +77,7 @@ public sealed record PageMetadata(
             {
                 root = JsonNode.Parse(script.TextContent);
                 // Parse fills objects lazily: a duplicate key throws on first access. Read every node here.
-                _ = root?.ToJsonString();
+                Force(root);
             }
             catch (Exception e) when (e is System.Text.Json.JsonException or ArgumentException)
             {
@@ -99,6 +99,14 @@ public sealed record PageMetadata(
         }
 
         return null;
+    }
+
+    private static void Force(JsonNode? node)
+    {
+        foreach (var child in node switch { JsonObject o => o.Select(p => p.Value), JsonArray a => a, _ => [] })
+        {
+            Force(child);
+        }
     }
 
     private static string? Clip(string? value)
