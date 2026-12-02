@@ -228,7 +228,7 @@ update_container() {
     fi
     if [ "$SKIP_PROVENANCE" = 1 ]; then RELEASE_ARGS+=(--skip-provenance); fi
     # shellcheck disable=SC2016 # $1, $@ and $? expand in the container's sh
-    pve pct exec "$CTID" -- sh -c 'dir="$1"; shift; squirrel-update "$@"; rc=$?; rm -rf "$dir"; exit $rc' sh "$dir" "${RELEASE_ARGS[@]}"
+    pve pct exec "$CTID" -- sh -c 'dir="$1"; shift; /usr/local/bin/squirrel-update "$@"; rc=$?; rm -rf "$dir"; exit $rc' sh "$dir" "${RELEASE_ARGS[@]}"
 }
 
 # A Proxmox backup job for the container (D37). The backups hold secrets: keep them on trusted storage.
@@ -261,7 +261,7 @@ start() {
     msg "Installing $APP in LXC $CTID"
     install_in_container
     backup_job
-    msg "$APP is installed in LXC $CTID. Shell: pct enter $CTID. Status: pct exec $CTID -- squirrel-status"
+    msg "$APP is installed in LXC $CTID. Shell: pct enter $CTID. Status: pct exec $CTID -- /usr/local/bin/squirrel-status"
     echo "    Point nginx at the container address, port ${SQUIRREL_PORT}. See deploy/proxmox/README.md."
 }
 

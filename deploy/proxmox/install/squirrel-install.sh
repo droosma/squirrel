@@ -375,7 +375,8 @@ main() {
     rc-service squirrel-worker restart >/dev/null
     wait_healthy || die "squirrel-web or squirrel-worker is not healthy. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
 
-    squirrel-backup >/dev/null
+    # pct exec runs with a minimal PATH that lacks /usr/local/bin: call the helpers by full path.
+    /usr/local/bin/squirrel-backup >/dev/null
 
     log "Done. Squirrel $(basename "$(readlink /opt/squirrel/current)") listens on port $SQUIRREL_PORT for $SQUIRREL_NGINX_IP only."
     echo "    OAuth callback URLs: https://$SQUIRREL_HOSTNAME/signin-oidc (Microsoft), https://$SQUIRREL_HOSTNAME/signin-github (GitHub)"
