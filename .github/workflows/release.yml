@@ -2,7 +2,7 @@ name: release
 
 # The self-hosted release (DESIGN.md D30, D34, D55-D57). One GitHub Release per tag v* holds:
 #   squirrel-<version>-linux-musl-x64.tar.gz   web host (framework-dependent, PWA in app/wwwroot), worker, migration bundle,
-#                                              deploy scripts and VERSION
+#   squirrel-<version>-linux-musl-arm64.tar.gz deploy scripts and VERSION, one tarball per runtime id (built on its own runner)
 #   squirrel-extension-<version>.zip           the browser extension (manifest version = <version>)
 #   <file>.sha256                              the checksum of each file
 #   <file>.sigstore.json                       the build provenance attestation (Sigstore bundle) of each file
@@ -24,8 +24,71 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
 
 jobs:
+  # One tarball per runtime id, built, checked on Alpine of the same architecture and attested on a native runner.
+  server:
+    name: server tarball (${{ matrix.rid }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { rid: linux-musl-x64, runner: ubuntu-24.04 }
+          - { rid: linux-musl-arm64, runner: ubuntu-24.04-arm }
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Version
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-dev.$GITHUB_RUN_NUMBER.${GITHUB_SHA::7}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Build the server tarball
+        run: bash deploy/build-release.sh "${{ steps.version.outputs.version }}" "${{ matrix.rid }}"
+      # Proof that the tarball has the expected layout and that the bundle starts on Alpine with the apk runtime.
+      # The runner has the architecture of the tarball, so docker runs the native alpine image.
+      - name: Check the tarball on Alpine
+        env:
+          RID: ${{ matrix.rid }}
+        run: |
+          docker run --rm -e RID -v "$PWD/dist:/dist:ro" alpine:3.23 sh -ec '
+            apk add -q aspnetcore10-runtime
+            mkdir /r && tar -xzf /dist/squirrel-*-$RID.tar.gz -C /r
+            cd /dist && sha256sum -c squirrel-*-$RID.tar.gz.sha256
+            test -f /r/app/Squirrel.Api.Web.dll && test -f /r/app/wwwroot/index.html && test -f /r/worker/Squirrel.Worker.dll && test -f /r/deploy/proxmox/install/squirrel-install.sh
+            chmod +x /r/efbundle && /r/efbundle --help > /dev/null
+            cat /r/VERSION'
+      - name: Attest the server tarball
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/squirrel-${{ steps.version.outputs.version }}-${{ matrix.rid }}.tar.gz
+      # The bundle goes next to the file, so a download needs no GitHub API call to get it.
+      - name: Save the attestation bundle
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          RID: ${{ matrix.rid }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" "dist/squirrel-$VERSION-$RID.tar.gz.sigstore.json"
+          ls -l dist
+      - name: Upload the files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-${{ matrix.rid }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+            dist/*.sigstore.json
+
   release:
-    name: release (server tarball + extension)
+    name: release (extension + GitHub release)
+    needs: server
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -44,23 +107,8 @@ jobs:
         run: |
           bash deploy/release-notes.sh "${{ steps.version.outputs.version }}" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          global-json-file: global.json
-      - name: Build the server tarball
-        run: bash deploy/build-release.sh "${{ steps.version.outputs.version }}" linux-musl-x64
       - name: Build the extension zip
         run: bash deploy/build-extension.sh "${{ steps.version.outputs.version }}"
-      # Proof that the tarball has the expected layout and that the bundle starts on Alpine with the apk runtime.
-      - name: Check the tarball on Alpine
-        run: |
-          docker run --rm -v "$PWD/dist:/dist:ro" alpine:3.23 sh -ec '
-            apk add -q aspnetcore10-runtime
-            mkdir /r && tar -xzf /dist/squirrel-*-linux-musl-x64.tar.gz -C /r
-            cd /dist && sha256sum -c squirrel-*-linux-musl-x64.tar.gz.sha256
-            test -f /r/app/Squirrel.Api.Web.dll && test -f /r/app/wwwroot/index.html && test -f /r/worker/Squirrel.Worker.dll && test -f /r/deploy/proxmox/install/squirrel-install.sh
-            chmod +x /r/efbundle && /r/efbundle --help > /dev/null
-            cat /r/VERSION'
       - name: Check the extension zip
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -78,26 +126,23 @@ jobs:
           if [ "$REF_TYPE" = tag ] && [ "$manifest_version" != "$VERSION" ]; then
             echo "the manifest version $manifest_version is not the tag version $VERSION" >&2; exit 1
           fi
-      - name: Attest the server tarball
-        id: attest-server
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/squirrel-${{ steps.version.outputs.version }}-linux-musl-x64.tar.gz
       - name: Attest the extension zip
         id: attest-extension
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/squirrel-extension-${{ steps.version.outputs.version }}.zip
-      # The bundles go next to the files, so a download needs no GitHub API call to get them.
-      - name: Save the attestation bundles
+      - name: Save the attestation bundle
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          SERVER_BUNDLE: ${{ steps.attest-server.outputs.bundle-path }}
           EXTENSION_BUNDLE: ${{ steps.attest-extension.outputs.bundle-path }}
-        run: |
-          cp "$SERVER_BUNDLE" "dist/squirrel-$VERSION-linux-musl-x64.tar.gz.sigstore.json"
-          cp "$EXTENSION_BUNDLE" "dist/squirrel-extension-$VERSION.zip.sigstore.json"
-          ls -l dist
+        run: cp "$EXTENSION_BUNDLE" "dist/squirrel-extension-$VERSION.zip.sigstore.json"
+      - name: Download the server tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: server-*
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist
       - name: Upload the files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

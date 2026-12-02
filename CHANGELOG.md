@@ -9,6 +9,11 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Added
+
+- A `linux-musl-arm64` server tarball next to the `linux-musl-x64` one, each with a `.sha256` and a `.sigstore.json`.
+  The installer, `squirrel-update` and `ct/squirrel.sh` pick the release and the Alpine template for the host architecture.
+
 ## [0.1.0] - 2026-11-30
 
 The first public release. It holds the capture path, the processing pipeline and the self-hosted installer for Proxmox VE.
