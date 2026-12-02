@@ -228,6 +228,7 @@ Source: a comparison with Karakeep (https://github.com/karakeep-app/karakeep, ht
 - **Importers** (Pocket, browser bookmarks, Omnivore, Linkwarden): eventually.
 - Duplicate-URL modes: options note in `docs/research/duplicate-url.md` (issue #16). No option chosen.
 - Client-side capture from the extension (send the rendered page, as Karakeep does with SingleFile): options note in `docs/research/rendered-page-capture.md` (issue #15). No option chosen.
+- Local development (Aspire AppHost, Docker Compose or the cross-platform scripts): options note in `docs/research/local-development.md` (issue #31). No option chosen.
 - Not discussed yet: an MCP server (see Parked: Query port).
 
 ## Parked (with what unblocks each)
