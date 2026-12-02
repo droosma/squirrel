@@ -1,0 +1,22 @@
+# Rest of #25 (2026-12-02): Firefox 161 checked, Safari not.
+[[task]]
+key = "safari-update"
+title = "Test the late-update fix in Safari on a real iPhone or Mac"
+priority = "p3"
+body = """
+### What to build
+Owner task (needs an Apple device). #25 checked Firefox 161: the update is not late (0.7 to 1.6 s). Safari was not tested: no Apple device in the factory, and Playwright WebKit needs root-only libraries. Install the PWA in Safari (iPhone home screen, or Safari on a Mac), publish a new version, open the app, and check that the new version takes over within the 2 s startup window (DESIGN.md D44 path A, D53). Fix it there only if it is late.
+
+### Value
+Safari ignores the Static Routing API, so the D53 fix does not apply there.
+
+### Program design
+No code unless Safari is late.
+
+### Test plan
+Three runs, note the time from page load to the new version taking over.
+
+### PR proof
+A screen recording, or the timings in a comment on this issue. Record the result in DESIGN.md D53.
+"""
+acceptance = ["Safari timings are recorded in DESIGN.md D53, and a fix exists if the update is late"]
