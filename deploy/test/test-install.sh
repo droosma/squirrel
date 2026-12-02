@@ -252,6 +252,24 @@ check "squirrel-update --version refuses a release that holds another version" \
 check "squirrel-update --version refuses a tag without a release" lxc_refused "cannot read the GitHub release 'v9.9.9'" "$gh_api squirrel-update --version v9.9.9"
 check "current release is still $V4" current_is "$V4"
 
+echo "== Nightly OS update with a changed package (D33)"
+# An older logrotate from Alpine 3.21 (3.21.0 there, 3.22.0 in 3.23): squirrel-os-upgrade must upgrade it and then
+# restart postgresql, squirrel-web and squirrel-worker. "apk add logrotate" removes the version constraint from
+# /etc/apk/world and keeps the installed older version.
+lxc "apk add -q --repository https://dl-cdn.alpinelinux.org/alpine/v3.21/main 'logrotate<3.22' && apk add -q logrotate"
+check "logrotate is older than the 3.23 version before the OS update" lxc "apk version -l '<' logrotate | grep -q '^logrotate-'"
+lxc "squirrel-os-upgrade" || fail "squirrel-os-upgrade with a changed package exits 0"
+check "logrotate is upgraded" lxc "! apk version -l '<' logrotate | grep -q '^logrotate-'"
+check "/health is 200 after the OS update" healthy
+check "/health: store, queue, migrations, worker and disk healthy after the OS update" health_has '"checks":{"store":"healthy","queue":"healthy","migrations":"healthy","worker":"healthy","disk":"healthy"}'
+os_upgrade_idle() {
+    local out
+    if out="$(lxc "squirrel-os-upgrade 2>&1")" && [[ "$out" == *"No package changed"* ]]; then return 0; fi
+    echo "$out"
+    return 1
+}
+check "a second squirrel-os-upgrade changes no package" os_upgrade_idle
+
 echo "== ct/squirrel.sh on the Proxmox host (dry run: no Proxmox here)"
 ct_dry() { env SQUIRREL_HOSTNAME="$HOST" SQUIRREL_NGINX_IP="$NGINX_IP" var_backup=no bash deploy/proxmox/ct/squirrel.sh --dry-run "$@" </dev/null 2>&1; }
 ct_install() { local out; if out="$(ct_dry --version v0.1.0)" && [[ "$out" == *"squirrel-setup/squirrel-install.sh"* && "$out" == *"/root/squirrel-setup --version v0.1.0"* ]]; then return 0; fi; echo "$out"; return 1; }
