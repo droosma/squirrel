@@ -9,9 +9,14 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
+This release adds the Instagram caption as the item text, so an Instagram share gets a summary.
+
 ### Added
 
 - Instagram shares now get a summary: the post caption is the extracted text (D58).
+- Research notes on how Android browsers install the PWA and offer the share target, in docs/research/.
 
 ## [0.2.0] - 2026-12-02
 
@@ -101,6 +106,7 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.2.0...HEAD
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/droosma/squirrel/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/droosma/squirrel/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/droosma/squirrel/releases/tag/v0.1.0
