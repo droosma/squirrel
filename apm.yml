@@ -7,9 +7,10 @@ author: Developer
 # > auto-detect from filesystem.
 # Accepted values: agent-skills, antigravity, claude, codex, copilot, cursor, gemini, grok-bot, grok-build, hermes, kiro, opencode, windsurf
 targets:
-- claude
+  - claude
 dependencies:
-  apm: []
+  apm:
+    - Xebia/xms-factory
   mcp: []
 includes: auto
 scripts: {}
