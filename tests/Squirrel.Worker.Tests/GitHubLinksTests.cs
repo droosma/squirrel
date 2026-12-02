@@ -54,7 +54,7 @@ public class GitHubLinksTests
     {
         var github = new StubGitHub();
 
-        var (_, context) = await Run(github, "see github.com/nobody/nothing now");
+        var (_, context) = await Run(github, "see github.com/nobody/nothing now, from bob");
 
         Assert.Empty(context.Links!);
         Assert.Equal(["repo nobody/nothing"], github.Calls);
@@ -94,6 +94,91 @@ public class GitHubLinksTests
         await Run(github, "Here is it, from the best. It's a tool that helps");
 
         Assert.Empty(github.Calls);
+    }
+
+    [Theory]
+    [InlineData("the")]
+    [InlineData("a")]
+    [InlineData("an")]
+    [InlineData("and")]
+    [InlineData("or")]
+    [InlineData("of")]
+    [InlineData("to")]
+    [InlineData("in")]
+    [InlineData("on")]
+    [InlineData("it")]
+    [InlineData("is")]
+    [InlineData("this")]
+    [InlineData("that")]
+    [InlineData("my")]
+    [InlineData("our")]
+    [InlineData("your")]
+    [InlineData("his")]
+    [InlineData("her")]
+    [InlineData("its")]
+    [InlineData("new")]
+    [InlineData("open")]
+    [InlineData("source")]
+    [InlineData("open-source")]
+    [InlineData("free")]
+    [InlineData("design")]
+    [InlineData("project")]
+    [InlineData("repo")]
+    [InlineData("tool")]
+    [InlineData("here")]
+    [InlineData("there")]
+    [InlineData("let")]
+    [InlineData("what")]
+    [InlineData("who")]
+    [InlineData("me")]
+    [InlineData("you")]
+    [InlineData("i")]
+    [InlineData("we")]
+    public async Task Every_stop_word_is_refused_as_an_author_and_as_a_possessive_owner(string word)
+    {
+        var github = new StubGitHub(matches: [Repo($"x/{word}")]);
+
+        var (_, context) = await Run(github, $"from {word} and {word}'s thing");
+
+        Assert.Empty(github.Calls);
+        Assert.Empty(context.Links!);
+    }
+
+    [Fact]
+    public async Task The_step_result_names_its_counts_and_links_and_the_handler_describes_itself()
+    {
+        var github = new StubGitHub(matches: [Repo("bob/one")]);
+
+        var (outcome, _) = await Run(github, "by bob: one");
+        var result = JsonSerializer.SerializeToElement(outcome.Result);
+        var handler = new GitHubLinks(github, new GitHubOptions());
+
+        Assert.Equal(1, result.GetProperty("confirmed").GetInt32());
+        Assert.Equal(0, result.GetProperty("guesses").GetInt32());
+        Assert.Equal("https://github.com/bob/one", result.GetProperty("links")[0].GetProperty("url").GetString());
+        Assert.Equal("GitHubLinks", handler.Name);
+        Assert.Equal("maxGuesses=3;links=2", handler.Configuration);
+    }
+
+    [Fact]
+    public async Task A_stop_word_repo_name_in_the_caption_is_not_a_match()
+    {
+        var github = new StubGitHub(matches: [Repo("bob/tool")]);
+
+        var (_, context) = await Run(github, "by bob: tool");
+
+        Assert.Empty(context.Links!);
+    }
+
+    [Fact]
+    public async Task A_possessive_with_no_known_repo_falls_through_to_the_author_search()
+    {
+        var github = new StubGitHub(matches: [Repo("bob/widget")]);
+
+        var (_, context) = await Run(github, "from bob, Ann's widget");
+
+        Assert.Equal(["repo Ann/widget", "search user:bob"], github.Calls);
+        Assert.Equal("bob/widget", Assert.Single(context.Links!).Title);
     }
 
     [Fact]
@@ -188,12 +273,23 @@ public class GitHubClientTests
         await Assert.ThrowsAsync<GitHubUnavailableException>(() => Client(http).GetRepoAsync("a", "b", CancellationToken.None));
 
         Assert.Equal(3, http.Requests.Count);
+        Assert.Equal("https://api.github.com/repos/a/b", http.Requests[0].RequestUri!.OriginalString);
+    }
+
+    [Fact]
+    public async Task A_failure_message_names_the_status_code()
+    {
+        var http = new StubHttp(_ => Json("{}", HttpStatusCode.BadGateway));
+
+        var ex = await Assert.ThrowsAsync<GitHubUnavailableException>(() => Client(http).GetRepoAsync("a", "b", CancellationToken.None));
+
+        Assert.Equal("GitHub answered 502.", ex.Message);
     }
 
     [Fact]
     public async Task A_404_gives_null_without_a_retry()
     {
-        var http = new StubHttp(_ => Json("{}", HttpStatusCode.NotFound));
+        var http = new StubHttp(_ => Json("""{"full_name":"a/b","html_url":"https://github.com/a/b"}""", HttpStatusCode.NotFound));
 
         Assert.Null(await Client(http).GetRepoAsync("a", "b", CancellationToken.None));
         Assert.Single(http.Requests);
