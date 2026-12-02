@@ -226,7 +226,8 @@ Source: a comparison with Karakeep (https://github.com/karakeep-app/karakeep, ht
 - **RSS = a timed background source with an interest filter.** The user wants "this is something you are interested in", not everything a feed publishes. The filter design is open.
 - **Hooks into the flow per item: an actor or queue model.** Behaviours attach to an item's flow (webhooks would be one behaviour). Builds on queue `kind`/`lane` (D50) and the plan per item (D51). Design open.
 - **Importers** (Pocket, browser bookmarks, Omnivore, Linkwarden): eventually.
-- Not discussed yet: client-side capture from the extension (send the rendered page, as Karakeep does with SingleFile), duplicate-URL modes, an MCP server (see Parked: Query port).
+- Duplicate-URL modes: options note in `docs/research/duplicate-url.md` (issue #16). No option chosen.
+- Not discussed yet: client-side capture from the extension (send the rendered page, as Karakeep does with SingleFile), an MCP server (see Parked: Query port).
 
 ## Parked (with what unblocks each)
 
