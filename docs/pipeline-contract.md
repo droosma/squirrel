@@ -144,7 +144,7 @@ Each step result has the fields in the client contract ("Step results"), includi
 | `GenericHttpFetch` | user agent, maximum bytes, maximum redirects |
 | `Readability` | minimum text length, metadata extraction version (`metadata=3`) |
 | `InstagramCaption` | minimum caption length, metadata extraction version (`metadata=3`) |
-| `GitHubLinks` | maximum guesses, search words (`links=1`) |
+| `GitHubLinks` | maximum guesses, `links=2` |
 | `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt, maximum new tags (`maxNewTags=3`) |
 
 A `pipeline` result (a worker-level result) has no handler configuration: `configHash` is null.
@@ -174,8 +174,12 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 Many reels say "comment X and I'll send you the link". The step finds the link without any request to Instagram. It reads only the stored `text`.
 
 1. **Caption candidates.** Every `github.com/<owner>/<repo>` in the text (with or without `https://`). Squirrel asks `GET /repos/<owner>/<repo>`. A 200 gives a link with status `confirmed` (the URL is the API `html_url`). A 404 drops the candidate.
-2. **Named project.** Only when step 1 gives no candidate. The author is the word after `from`, `by` or `@` in the caption. The query is the first words of the caption (letters and digits only) plus `user:<author>`. Squirrel asks `GET /search/repositories`. Each of the first 3 matches becomes a link with status `guess`. No author, or no match: no link.
-3. The caption is untrusted. The step makes no Claude call. It puts only letters, digits, `.`, `-` and `_` into a search query, so the caption cannot add search qualifiers.
+2. **Owner's repository.** Only when step 1 gives no candidate. A possessive in the caption (`<Owner>'s`, not a stop word such as `it's`) is the owner. Squirrel takes the next 2 caption tokens that are not stop words (letters, digits, `.`, `-`, `_`) and asks `GET /repos/<owner>/<token>` for each, in order. The first 200 gives a link with status `confirmed` (the caption names both the owner and the repository) and ends the step.
+3. **Named author.** Only when steps 1 and 2 give no link. The author is the word after `from`, `by` or `@` in the caption (not a stop word). The query is `user:<author>` only: GitHub search ANDs words, so caption words would match nothing. Squirrel asks `GET /search/repositories` for the first 30 matches and keeps those whose repository name is a word or hyphenated token of the caption (case-insensitive, not a stop word). Each of the first 3 kept repositories is `confirmed`: the caption names the owner and the repository name. No author, or no kept repository: no link.
+
+At most 3 GitHub requests per item (2 lookups and 1 search). Stop words never enter a query.
+
+4. The caption is untrusted. The step makes no Claude call. It puts only letters, digits, `.`, `-` and `_` into a search query, so the caption cannot add search qualifiers.
 
 GitHub client rules: no token needed (60 core and 10 search requests per hour or minute); optional `GitHub:Token` from configuration (never from a file in git).
 At least `GitHub:MinInterval` (default 2 s) between two requests. On 403 or 429 the client waits `Retry-After`, else until `x-ratelimit-reset`, else `GitHub:RetryBaseDelay * 2^(try - 1)`, at most `GitHub:MaxRetryDelay` (default 60 s), and tries at most `GitHub:MaxRetries` (default 3) times more.

@@ -158,21 +158,26 @@ public sealed class GitHubClient(HttpClient http, GitHubOptions options, TimePro
 
 /// <summary>
 /// Links step (D59): finds the repository behind "comment X and I'll send you the link" posts. Reads only the stored text, sends nothing to Instagram.
-/// A repository named in the caption and found by the GitHub API is confirmed. A search match for a named project and author is a guess.
+/// A repository named in the caption and found by the GitHub API is confirmed, also when found by "Owner's repo-name". A repository of a named author whose name is a word of the caption is confirmed.
 /// The caption is untrusted: no Claude call, and only safe characters reach a search query. A GitHub error gives a done step without links.
 /// </summary>
 public sealed partial class GitHubLinks(IGitHubClient github, GitHubOptions options) : IHandler
 {
     private const int MaxCaptionRepos = 5;
-    private const int MaxQueryWords = 6;
+    private const int MaxPossessiveLookups = 2;
+    private const int MaxAuthorRepos = 30;
+
+    private static readonly HashSet<string> StopWords = new(
+        ["the", "a", "an", "and", "or", "of", "to", "in", "on", "it", "is", "this", "that", "my", "our", "your", "his", "her", "its", "new", "open", "source", "open-source", "free", "design", "project", "repo", "tool", "here", "there", "let", "what", "who", "me", "you", "i", "we"],
+        StringComparer.OrdinalIgnoreCase);
 
     public string Step => PipelineSteps.Links;
 
     public string Name => "GitHubLinks";
 
-    public string Version => "1";
+    public string Version => "2";
 
-    public string Configuration => $"maxGuesses={options.MaxGuesses};maxQueryWords={MaxQueryWords};links=1";
+    public string Configuration => $"maxGuesses={options.MaxGuesses};links=2";
 
     public IReadOnlyList<string> Inputs => [Artifacts.Text, Artifacts.Title];
 
@@ -225,16 +230,37 @@ public sealed partial class GitHubLinks(IGitHubClient github, GitHubOptions opti
             }
         }
 
-        if (named.Count > 0 || Author().Match(caption) is not { Success: true } author)
+        if (named.Count > 0)
         {
             return;
         }
 
-        var words = Word().Matches(caption).Select(m => m.Value).Take(MaxQueryWords);
-        var query = $"{string.Join(' ', words)} user:{author.Groups["name"].Value}";
-        foreach (var match in await github.SearchReposAsync(query, options.MaxGuesses, cancellationToken))
+        if (Possessive().Matches(caption).FirstOrDefault(m => !StopWords.Contains(m.Groups["owner"].Value)) is { } possessive)
         {
-            Add(links, match, LinkStatus.Guess);
+            var owner = possessive.Groups["owner"].Value;
+            var tokens = Token().Matches(caption[(possessive.Index + possessive.Length)..]).Select(m => m.Value)
+                .Where(t => !StopWords.Contains(t)).Take(MaxPossessiveLookups);
+            foreach (var token in tokens)
+            {
+                if (await github.GetRepoAsync(owner, token, cancellationToken) is { } found)
+                {
+                    Add(links, found, LinkStatus.Confirmed);
+                    return;
+                }
+            }
+        }
+
+        if (Author().Matches(caption).FirstOrDefault(m => !StopWords.Contains(m.Groups["name"].Value)) is not { } author)
+        {
+            return;
+        }
+
+        // The query holds only the author: GitHub search ANDs words, so caption words would find nothing.
+        var words = Token().Matches(caption).Select(m => m.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var repos = await github.SearchReposAsync($"user:{author.Groups["name"].Value}", MaxAuthorRepos, cancellationToken);
+        foreach (var match in repos.Where(r => r.FullName.Split('/')[^1] is var name && !StopWords.Contains(name) && words.Contains(name)).Take(options.MaxGuesses))
+        {
+            Add(links, match, LinkStatus.Confirmed);
         }
     }
 
@@ -255,8 +281,11 @@ public sealed partial class GitHubLinks(IGitHubClient github, GitHubOptions opti
     [GeneratedRegex(@"(?:\b(?:from|by)\s+@?|@)(?<name>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\b", RegexOptions.IgnoreCase)]
     private static partial Regex Author();
 
-    [GeneratedRegex(@"[\p{L}\p{N}]+")]
-    private static partial Regex Word();
+    [GeneratedRegex(@"\b(?<owner>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))['’]s\s+")]
+    private static partial Regex Possessive();
+
+    [GeneratedRegex(@"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")]
+    private static partial Regex Token();
 }
 
 internal static class StringExtensions
