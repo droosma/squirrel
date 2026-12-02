@@ -107,9 +107,9 @@ public class GitHubLinksTests
     [Fact]
     public async Task Many_matches_give_at_most_the_maximum_number_of_links()
     {
-        var github = new StubGitHub(matches: [Repo("a/one"), Repo("a/two"), Repo("a/three"), Repo("a/four")]);
+        var github = new StubGitHub(matches: [Repo("bob/one"), Repo("bob/two"), Repo("bob/three"), Repo("bob/four")]);
 
-        var (_, context) = await Run(github, "A tool by @a: one two three four");
+        var (_, context) = await Run(github, "A tool by @bob: one two three four");
 
         Assert.Equal(3, context.Links!.Count);
     }
