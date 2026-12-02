@@ -336,6 +336,43 @@ test('list: a captured item updates by itself when the worker finishes it; only 
   }
 });
 
+const suggestedStep = (suggestedTags) => ({ step: 'summarise', status: 'done', runId: 'r1', result: { suggestedTags } });
+const chipTexts = () => p.evaluate(`[...document.querySelectorAll('#server-list .item-suggestions button')].map((b) => b.textContent)`);
+
+test('list: suggested tags show as chips, new ones marked; a tap adds the tag and the chip goes', async () => {
+  mock.seed([{
+    id: 'g1', url: 'https://example.com/g1', title: 'Suggest me', status: 'summarised', summary: 'S.', tags: ['go'], capturedAt: '2026-11-30T10:00:00.000Z',
+    steps: [suggestedStep([{ tag: 'rust', kind: 'existing' }, { tag: 'go', kind: 'existing' }, { tag: 'new-idea', kind: 'new' }])],
+  }]);
+  try {
+    await p.goto(`${base}/index.html?q=Suggest`);
+    await p.waitFor(`document.querySelector('#server-list .item-suggestions')`, { what: 'suggestion chips' });
+    assert.deepEqual(await chipTexts(), ['+ rust', '+ new-idea (new)']); // "go" is hidden: the item has it
+    assert.deepEqual(mock.state.items.get('g1').tags, ['go'], 'nothing applied without a tap');
+    await clickChip('+ new-idea (new)', `document.querySelector('#server-list')`);
+    await p.waitFor(`!document.querySelector('#server-list').textContent.includes('+ new-idea')`, { what: 'chip gone' });
+    assert.deepEqual(mock.state.items.get('g1').tags, ['go', 'new-idea']);
+    assert.deepEqual(requests('PATCH', '/api/captures/g1').at(-1).body, { tags: ['go', 'new-idea'] });
+    assert.deepEqual(await chipTexts(), ['+ rust']);
+  } finally {
+    mock.state.items.delete('g1');
+  }
+});
+
+test('list: suggested tags appear when the row updates by itself', async () => {
+  mock.seed([{ id: 'g2', url: 'https://example.com/g2', title: 'Live suggest', capturedAt: '2026-11-30T10:00:00.000Z' }]);
+  try {
+    await p.goto(`${base}/index.html?q=Live%20suggest`);
+    await p.waitFor(`document.querySelector('#server-list li')`, { what: 'row' });
+    assert.deepEqual(await chipTexts(), []);
+    Object.assign(mock.state.items.get('g2'), { status: 'summarised', summary: 'Done.', steps: [suggestedStep([{ tag: 'fresh', kind: 'new' }])] });
+    await p.waitFor(`document.querySelector('#server-list .item-suggestions')`, { what: 'chips after the live update', timeout: 10000 });
+    assert.deepEqual(await chipTexts(), ['+ fresh (new)']);
+  } finally {
+    mock.state.items.delete('g2');
+  }
+});
+
 test('list: a 401 while polling shows the sign-in state', async () => {
   mock.seed([{ id: 'w2', url: 'https://example.com/w2', title: 'Watch auth', capturedAt: '2026-11-30T10:00:00.000Z' }]);
   try {

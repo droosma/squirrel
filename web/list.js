@@ -11,6 +11,7 @@ import { onSyncResult, renderAuthLink, showAuthProblem as showAuth, startService
 import { fadeMs, focusTarget, matchesArchived, SHOW_MS } from './lib/remove-item.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
+import { suggestionsFor } from './lib/suggestions.js';
 import { delayFor, isExpired, isFinal, isSettled, liveLabel, MAX_PER_TICK, shouldPoll, stepsSignature } from './lib/watch.js';
 
 const $ = (id) => document.getElementById(id);
@@ -200,6 +201,7 @@ function serverItem(item) {
   const links = linksList(item);
   if (links) li.append(links);
   li.append(itemActions(item, li));
+  showSuggestions(li, item);
   if (!isFinal(item.status)) watchItem(li, item);
   return li;
 }
@@ -299,6 +301,7 @@ function applyItem(li, item) {
   if (tags && fresh) tags.replaceWith(fresh);
   else if (tags) tags.remove();
   else if (fresh) li.querySelector('.meta').after(fresh);
+  showSuggestions(li, item);
   const panel = li.querySelector('.step-details');
   if (panel && !panel.hidden) panel.replaceChildren(...stepLines(item.steps).map((text) => line('', text, 'li')));
 }
@@ -321,6 +324,31 @@ function linksList(item) {
     ul.append(li);
   }
   return ul;
+}
+
+// Suggested tags (D39) as tap-to-add chips, the same look as the editor's suggestions. A tap sends the PATCH; nothing else applies a tag.
+function showSuggestions(li, item) {
+  li.querySelector(':scope > .item-suggestions')?.remove();
+  const suggestions = suggestionsFor(item);
+  if (suggestions.length === 0) return;
+  const row = document.createElement('div');
+  row.className = 'chips item-suggestions';
+  row.setAttribute('aria-label', 'Suggested tags');
+  row.append(...suggestions.map(({ tag, kind }) => {
+    const b = chip(kind === 'new' ? `+ ${tag} (new)` : `+ ${tag}`, `Add ${kind} tag ${tag}`, `chip suggestion ${kind}`, async () => {
+      b.disabled = true;
+      const message = li.querySelector('p.status') ?? line('status', '');
+      const result = await callApi('PATCH', item.id, { tags: [...(item.tags ?? []), tag] }, message);
+      if (!result) {
+        b.disabled = false;
+        return;
+      }
+      item = { ...item, ...result.body };
+      applyItem(li, item);
+    });
+    return b;
+  }));
+  li.querySelector('.actions')?.parentElement.before(row);
 }
 
 function itemActions(item, li) {

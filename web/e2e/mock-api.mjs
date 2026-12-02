@@ -47,7 +47,8 @@ export function createMockApi() {
 
   // Contract v3: list items and PATCH responses have no text and no steps (BUG-9).
   function listItem({ text, steps, ...rest }) {
-    return rest;
+    const suggested = steps.find((s) => s.step === 'summarise')?.result?.suggestedTags;
+    return { ...rest, suggestedTags: suggested ?? null };
   }
 
   function tagList() {
