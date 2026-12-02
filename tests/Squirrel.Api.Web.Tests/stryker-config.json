@@ -2,7 +2,6 @@
   "stryker-config": {
     "project": "Squirrel.Api.Web.csproj",
     "coverage-analysis": "all",
-    "since": { "ignore-changes-in": ["**/*.Tests.csproj"] },
     "reporters": ["html", "progress", "cleartext"],
     "thresholds": { "high": 85, "low": 75, "break": 70 }
   }
