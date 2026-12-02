@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Added
+
+- Instagram shares now get a summary: the post caption is the extracted text (D58).
+
 ## [0.2.0] - 2026-12-02
 
 This release fixes the installer on a real Proxmox host (the backup step) and adds status details to the PWA list.

@@ -91,6 +91,7 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | Step | Handler | Inputs | Outputs |
 |---|---|---|---|
 | `fetch` | `GenericHttpFetch` | none | `page.html`, `page.json` |
+| `extract` | `InstagramCaption` (only `sourceType` `instagram`, D58) | `page.html`, `page.json` | `text`, `title` |
 | `extract` | `Readability` | `page.html`, `page.json` | `text`, `title` |
 | `summarise` | `ClaudeCodeHeadless` | `text`, `title` | none (the summary goes into the item) |
 
@@ -107,7 +108,7 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `processing` | The worker starts a run. |
 | `summarised` | Every step of the plan is done, the plan has a `summarise` step, and it gave a summary. `summary` holds the text. |
 | `processed` | Every step of the plan is done and the plan has no `summarise` step. No plan does this yet. |
-| `needs-extractor` | A step has no handler, the fetch is blocked (401, 403, 429 after one retry, a login page), the content type is not HTML, the page is too large, or the extracted text is shorter than the minimum length (D22). No summary. |
+| `needs-extractor` | A step has no handler, the fetch is blocked (401, 403, 429 after one retry, a login page), the content type is not HTML, the page is too large, or the extracted text is shorter than the minimum length (D22). For an `instagram` item the `InstagramCaption` handler stops here when the page has no caption, the account is unknown (a login page), or the caption is shorter than its own minimum (`Extract:InstagramMinCaptionLength`, default 40). No summary. |
 | `blocked-auth` | The summary step cannot log in to Claude Code (D20). Reprocess after the token is renewed. |
 | `blocked-quota` | The summary step hit the Claude Code usage or rate limit (BUG-3). The worker releases the job (the attempt does not count) with the delay `Worker:QuotaDelay` (default 1 hour). The next run starts at the first step, or at `fromStep`. |
 | `failed` | A step failed for good (for example 404), the plan has a `summarise` step that gave no summary, or the worker stopped after its maximum number of attempts (D18). Also when the URL, or a redirect target, is not a public address: the fetch step error starts with `blocked-address:` (SEC-1). |
@@ -137,7 +138,8 @@ Each step result has the fields in the client contract ("Step results"), includi
 | Handler | Configuration text |
 |---|---|
 | `GenericHttpFetch` | user agent, maximum bytes, maximum redirects |
-| `Readability` | minimum text length, metadata extraction version (`metadata=2`) |
+| `Readability` | minimum text length, metadata extraction version (`metadata=3`) |
+| `InstagramCaption` | minimum caption length, metadata extraction version (`metadata=3`) |
 | `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt |
 
 A `pipeline` result (a worker-level result) has no handler configuration: `configHash` is null.
@@ -158,6 +160,7 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 |---|---|
 | `GenericHttpFetch` | `statusCode`, `finalUrl`, `contentType`, `length` (bytes) |
 | `Readability` | `title`, `description`, `image`, `canonicalUrl`, `siteName`, `type` (`og:type`, else the schema.org `@type`), `author`, `publishedTime` (`article:*` meta, else JSON-LD `author` and `datePublished`), `video` (`og:video`), `language` (`lang` of the html element), `keywords` (array, at most 20: `article:tag`, meta keywords and JSON-LD keywords, no duplicates), `textLength`, and when text is stored: `contentRef` (the artifact name `text`) and `contentLength` |
+| `InstagramCaption` | `title` (account and first sentence of the caption), `author` (the account), `type` (`reel` or `post`, from the URL path), `textLength`, and when text is stored: `contentRef` and `contentLength`. `text` is `Instagram <reel or post> by <account>`, an empty line, then the caption with hashtags. The caption comes from `og:title` (`<Account> on Instagram: "<caption>"`), else `og:description` (`<n> likes, <n> comments - <account> on <date>: "<caption>"`), else the JSON-LD `caption` or `description`. The handler strips the prefix and the surrounding quotes. It makes no request: it reads only the stored fetch artifacts. |
 | `ClaudeCodeHeadless` | `summary`, `suggestedTags` (at most 5, only tags that exist, D39; the worker does not apply them), `model` |
 
 ## Claude Code call (ClaudeCodeHeadless)
