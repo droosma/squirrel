@@ -2,11 +2,11 @@
 # Prints the mutation matrix as JSON (a list of {name, tests, config}) for the files that changed.
 # Usage: mutation-plan.sh all            every job (manual run)
 #        mutation-plan.sh <base-ref>     only the jobs whose mutated project or test project changed since <base-ref>
-# A job runs when a changed path starts with one of its prefixes. A change to a shared build file runs every job.
+# A job runs when a changed path starts with one of its prefixes. A prefix with a leading ! removes a path (core's config excludes JobProcessor.cs; core-jobs mutates it). A change to a shared build file runs every job.
 set -euo pipefail
 
 # name | test project | Stryker config | path prefixes that affect the job (the mutated code and its tests)
-JOBS='core|tests/Squirrel.Core.Tests|stryker-config.json|src/Squirrel.Core/ tests/Squirrel.Core.Tests/
+JOBS='core|tests/Squirrel.Core.Tests|stryker-config.json|src/Squirrel.Core/ !src/Squirrel.Core/Pipeline/JobProcessor.cs tests/Squirrel.Core.Tests/
 api|tests/Squirrel.Api.Tests|stryker-config.json|src/Squirrel.Api/ tests/Squirrel.Api.Tests/
 adapters|tests/Squirrel.Adapters.Tests|stryker-config.json|src/Squirrel.Adapters/ tests/Squirrel.Adapters.Tests/
 api-web|tests/Squirrel.Api.Web.Tests|stryker-config.json|src/Squirrel.Api.Web/ tests/Squirrel.Api.Web.Tests/
@@ -32,8 +32,13 @@ while IFS='|' read -r name tests config prefixes; do
     if [ "$base" = all ]; then
         run=true
     else
+        mine="$changed"
         for prefix in $prefixes; do
-            if grep -q "^${prefix//./\\.}" <<< "$changed"; then run=true; break; fi
+            if [[ $prefix == !* ]]; then mine="$(grep -v "^${prefix#!}" <<< "$mine" || true)"; fi
+        done
+        for prefix in $prefixes; do
+            [[ $prefix == !* ]] && continue
+            if grep -q "^${prefix//./\\.}" <<< "$mine"; then run=true; break; fi
         done
     fi
     if [ "$run" = true ]; then
