@@ -35,7 +35,7 @@ Plain JSON, UTF-8, no base64 wrapping. Message TTL is `-1` (never expires).
 |---|---|---|
 | `itemId` | string | The item id. |
 | `reason` | string | `captured`, `reprocess` or `sweep`. |
-| `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract` or `summarise`. Absent means `fetch`. See "Runs and resume". |
+| `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract`, `summarise` or `links`. Absent means `fetch`. See "Runs and resume". |
 | `kind` | string, optional | What the job does. Absent (null) means `pipeline`: run the item's plan. No other kind exists yet. A worker that does not know the kind poisons the job. |
 | `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. |
 
@@ -83,7 +83,7 @@ The lease is lost when a later claim or an abandon, release or poison has the jo
 
 ## Plan (D51)
 
-The handler registry gives each item an ordered **plan**: for each step in the step order (`fetch`, `extract`, `summarise`), the first registered handler that can handle the item (by `sourceType` and URL).
+The handler registry gives each item an ordered **plan**: for each step in the step order (`fetch`, `extract`, `summarise`, `links`), the first registered handler that can handle the item (by `sourceType` and URL).
 A step with no handler is still in the plan, without a handler: the run stops there with `needs-extractor`. There is no DAG engine: the plan is a list, and the runner runs it in order.
 
 Each handler declares the artifacts it reads (inputs) and writes (outputs):
@@ -94,6 +94,10 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `extract` | `InstagramCaption` (only `sourceType` `instagram`, D58) | `page.html`, `page.json` | `text`, `title` |
 | `extract` | `Readability` | `page.html`, `page.json` | `text`, `title` |
 | `summarise` | `ClaudeCodeHeadless` | `text`, `title` | none (the summary goes into the item) |
+| `links` | `GitHubLinks` (D59) | `text`, `title` | none (the links go into the item) |
+
+`links` is an **optional** step: a plan has it only when a handler is registered. `GitHubLinks` handles every item, but does work only for `instagram` items.
+It does not change the item status. It never stops the run: a GitHub error gives a `done` step with `error` in the result and no links.
 
 ### Runs and resume
 
@@ -140,6 +144,7 @@ Each step result has the fields in the client contract ("Step results"), includi
 | `GenericHttpFetch` | user agent, maximum bytes, maximum redirects |
 | `Readability` | minimum text length, metadata extraction version (`metadata=3`) |
 | `InstagramCaption` | minimum caption length, metadata extraction version (`metadata=3`) |
+| `GitHubLinks` | maximum guesses, search words (`links=1`) |
 | `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt |
 
 A `pipeline` result (a worker-level result) has no handler configuration: `configHash` is null.
@@ -161,7 +166,20 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 | `GenericHttpFetch` | `statusCode`, `finalUrl`, `contentType`, `length` (bytes) |
 | `Readability` | `title`, `description`, `image`, `canonicalUrl`, `siteName`, `type` (`og:type`, else the schema.org `@type`), `author`, `publishedTime` (`article:*` meta, else JSON-LD `author` and `datePublished`), `video` (`og:video`), `language` (`lang` of the html element), `keywords` (array, at most 20: `article:tag`, meta keywords and JSON-LD keywords, no duplicates), `textLength`, and when text is stored: `contentRef` (the artifact name `text`) and `contentLength` |
 | `InstagramCaption` | `title` (account and first sentence of the caption), `author` (the account), `type` (`reel` or `post`, from the URL path), `textLength`, and when text is stored: `contentRef` and `contentLength`. `text` is `Instagram <reel or post> by <account>`, an empty line, then the caption with hashtags. The caption comes from `og:title` (`<Account> on Instagram: "<caption>"`), else `og:description` (`<n> likes, <n> comments - <account> on <date>: "<caption>"`), else the JSON-LD `caption` or `description`. The handler strips the prefix and the surrounding quotes. It makes no request: it reads only the stored fetch artifacts. |
+| `GitHubLinks` | `skipped` (true for a source type that is not `instagram`), `confirmed` and `guesses` (counts), `links` (the same entries as the item field), and `error` when GitHub could not be asked (rate limit, network) |
 | `ClaudeCodeHeadless` | `summary`, `suggestedTags` (at most 5, only tags that exist, D39; the worker does not apply them), `model` |
+
+## GitHub links (GitHubLinks, D59)
+
+Many reels say "comment X and I'll send you the link". The step finds the link without any request to Instagram. It reads only the stored `text`.
+
+1. **Caption candidates.** Every `github.com/<owner>/<repo>` in the text (with or without `https://`). Squirrel asks `GET /repos/<owner>/<repo>`. A 200 gives a link with status `confirmed` (the URL is the API `html_url`). A 404 drops the candidate.
+2. **Named project.** Only when step 1 gives no candidate. The author is the word after `from`, `by` or `@` in the caption. The query is the first words of the caption (letters and digits only) plus `user:<author>`. Squirrel asks `GET /search/repositories`. Each of the first 3 matches becomes a link with status `guess`. No author, or no match: no link.
+3. The caption is untrusted. The step makes no Claude call. It puts only letters, digits, `.`, `-` and `_` into a search query, so the caption cannot add search qualifiers.
+
+GitHub client rules: no token needed (60 core and 10 search requests per hour or minute); optional `GitHub:Token` from configuration (never from a file in git).
+At least `GitHub:MinInterval` (default 2 s) between two requests. On 403 or 429 the client waits `Retry-After`, else until `x-ratelimit-reset`, else `GitHub:RetryBaseDelay * 2^(try - 1)`, at most `GitHub:MaxRetryDelay` (default 60 s), and tries at most `GitHub:MaxRetries` (default 3) times more.
+The client sends no request to any host except `api.github.com`.
 
 ## Claude Code call (ClaudeCodeHeadless)
 

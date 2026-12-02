@@ -146,7 +146,7 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
 
     /// <summary>The list projection (contract v3, BUG-9): every field except text and steps.</summary>
     public const string ListFields =
-        "c.id, c.schemaVersion, c.url, c.title, c.note, c.sourceType, c.status, c.capturedAt, c.receivedAt, c.client, c.summary, c.tags, c.archivedAt, c.updatedAt";
+        "c.id, c.schemaVersion, c.url, c.title, c.note, c.sourceType, c.status, c.capturedAt, c.receivedAt, c.client, c.summary, c.tags, c.archivedAt, c.updatedAt, c.links";
 
     public static QueryDefinition BuildQuery(CaptureQuery query)
     {

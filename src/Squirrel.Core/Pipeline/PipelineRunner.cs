@@ -103,7 +103,7 @@ public sealed class PipelineRunner(
             return await FinishAsync(item.Id, missing, CaptureStatus.Failed, cancellationToken);
         }
 
-        return await SetStatusAsync(item.Id, i => i with { Status = CaptureStatus.Summarised, Summary = context.Summary }, CaptureStatus.Summarised, cancellationToken);
+        return await SetStatusAsync(item.Id, i => i with { Status = CaptureStatus.Summarised, Summary = context.Summary, Links = context.Links ?? i.Links }, CaptureStatus.Summarised, cancellationToken);
     }
 
     /// <summary>Sets status failed with a worker-level step result that says why (D18). False when the item is gone.</summary>

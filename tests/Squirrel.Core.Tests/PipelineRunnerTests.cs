@@ -195,6 +195,31 @@ public class PipelineRunnerTests
     }
 
     [Fact]
+    public async Task The_links_step_runs_after_the_summary_and_its_links_go_into_the_item()
+    {
+        var links = new FakeHandler(PipelineSteps.Links, "GitHubLinks", c =>
+        {
+            c.Links = [new ItemLink("https://github.com/a/b", LinkStatus.Confirmed, "a/b")];
+            return StepOutcome.Done(new JsonObject());
+        }, inputs: [Artifacts.Text, Artifacts.Title]);
+
+        var result = await Runner(Fetch(), Extract(), Summarise(), links).RunAsync(Stored, null, CancellationToken.None);
+
+        Assert.Equal(new PipelineResult(RunOutcome.Finished, CaptureStatus.Summarised), result);
+        Assert.Equal([new ItemLink("https://github.com/a/b", LinkStatus.Confirmed, "a/b")], Stored.Links);
+        Assert.Equal("links", Stored.Steps[^1].Step);
+    }
+
+    [Fact]
+    public async Task Without_a_links_handler_the_plan_has_no_links_step_and_the_item_has_no_links()
+    {
+        await Runner(Fetch(), Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
+
+        Assert.Null(Stored.Links);
+        Assert.DoesNotContain(Stored.Steps, s => s.Step == "links");
+    }
+
+    [Fact]
     public async Task The_outputs_of_done_steps_go_to_the_content_store_as_artifacts()
     {
         await Runner(Fetch(), Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);

@@ -1,0 +1,205 @@
+using System.Net;
+using System.Text.Json;
+using Squirrel.Core;
+using Squirrel.Pipeline;
+
+namespace Squirrel.Tests;
+
+public class GitHubLinksTests
+{
+    private sealed class StubGitHub(Func<string, string, GitHubRepo?>? repo = null, IReadOnlyList<GitHubRepo>? matches = null, bool down = false) : IGitHubClient
+    {
+        public List<string> Calls { get; } = [];
+
+        public Task<GitHubRepo?> GetRepoAsync(string owner, string name, CancellationToken cancellationToken)
+        {
+            Calls.Add($"repo {owner}/{name}");
+            return down ? throw new GitHubUnavailableException("rate limited") : Task.FromResult(repo?.Invoke(owner, name));
+        }
+
+        public Task<IReadOnlyList<GitHubRepo>> SearchReposAsync(string query, int max, CancellationToken cancellationToken)
+        {
+            Calls.Add($"search {query}");
+            return down ? throw new GitHubUnavailableException("rate limited") : Task.FromResult<IReadOnlyList<GitHubRepo>>((matches ?? []).Take(max).ToList());
+        }
+    }
+
+    private static GitHubRepo Repo(string fullName) => new(fullName, $"https://github.com/{fullName}");
+
+    private static PipelineContext Context(string caption, string sourceType = "instagram") =>
+        new(Items.New("a") with { SourceType = sourceType }) { Text = $"Instagram reel by shadcn\n\n{caption}" };
+
+    private static async Task<(StepOutcome Outcome, PipelineContext Context)> Run(IGitHubClient github, string caption, string sourceType = "instagram")
+    {
+        var context = Context(caption, sourceType);
+        return (await new GitHubLinks(github, new GitHubOptions()).RunAsync(context, CancellationToken.None), context);
+    }
+
+    [Fact]
+    public async Task A_github_url_in_the_caption_is_confirmed_by_the_api()
+    {
+        var github = new StubGitHub(repo: (o, n) => Repo($"{o}/{n}"));
+
+        var (outcome, context) = await Run(github, "Get it: https://github.com/shadcn-ui/ui/tree/main and github.com/vercel/next.js.git");
+
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        Assert.Equal(["repo shadcn-ui/ui", "repo vercel/next.js"], github.Calls);
+        Assert.Equal(
+            [new ItemLink("https://github.com/shadcn-ui/ui", "confirmed", "shadcn-ui/ui"), new ItemLink("https://github.com/vercel/next.js", "confirmed", "vercel/next.js")],
+            context.Links);
+    }
+
+    [Fact]
+    public async Task A_caption_repo_that_github_does_not_know_gives_no_link_and_no_search()
+    {
+        var github = new StubGitHub();
+
+        var (_, context) = await Run(github, "see github.com/nobody/nothing now");
+
+        Assert.Empty(context.Links!);
+        Assert.Equal(["repo nobody/nothing"], github.Calls);
+    }
+
+    [Fact]
+    public async Task A_named_project_and_author_gives_one_checked_guess()
+    {
+        var github = new StubGitHub(matches: [Repo("shadcn/skills")]);
+
+        var (outcome, context) = await Run(github, "Improve agent skill from shadcn, the creator of shadcn/ui. Comment PLAN and I'll send you the link");
+
+        Assert.Equal([new ItemLink("https://github.com/shadcn/skills", "guess", "shadcn/skills")], context.Links);
+        Assert.Equal("Improve agent skill from shadcn the user:shadcn", Assert.Single(github.Calls)[7..]);
+        Assert.Equal(1, JsonSerializer.SerializeToElement(outcome.Result).GetProperty("guesses").GetInt32());
+    }
+
+    [Fact]
+    public async Task No_match_gives_no_link()
+    {
+        var (_, context) = await Run(new StubGitHub(), "A tool from shadcn that does things");
+
+        Assert.Empty(context.Links!);
+    }
+
+    [Fact]
+    public async Task Many_matches_give_at_most_the_maximum_number_of_guesses_all_marked_as_guess()
+    {
+        var github = new StubGitHub(matches: [Repo("a/1"), Repo("a/2"), Repo("a/3"), Repo("a/4")]);
+
+        var (_, context) = await Run(github, "A tool by @a that does things");
+
+        Assert.Equal(3, context.Links!.Count);
+        Assert.All(context.Links, l => Assert.Equal(LinkStatus.Guess, l.Status));
+    }
+
+    [Fact]
+    public async Task A_caption_cannot_add_search_qualifiers()
+    {
+        var github = new StubGitHub();
+
+        await Run(github, "stars:>1 user:evil from bob org:x fork:true");
+
+        Assert.Equal("stars 1 user evil from bob user:bob", Assert.Single(github.Calls)[7..]);
+    }
+
+    [Fact]
+    public async Task A_caption_without_url_or_author_makes_no_request()
+    {
+        var github = new StubGitHub();
+
+        var (_, context) = await Run(github, "Comment PLAN and I will send you the link");
+
+        Assert.Empty(github.Calls);
+        Assert.Empty(context.Links!);
+    }
+
+    [Fact]
+    public async Task A_github_error_gives_a_done_step_with_the_error_and_no_links()
+    {
+        var (outcome, context) = await Run(new StubGitHub(down: true), "see github.com/a/b");
+
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        Assert.Empty(context.Links!);
+        Assert.Equal("rate limited", JsonSerializer.SerializeToElement(outcome.Result).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task Other_source_types_are_skipped_without_a_request()
+    {
+        var github = new StubGitHub();
+
+        var (outcome, context) = await Run(github, "see github.com/a/b", sourceType: "web");
+
+        Assert.Empty(github.Calls);
+        Assert.Null(context.Links);
+        Assert.True(JsonSerializer.SerializeToElement(outcome.Result).GetProperty("skipped").GetBoolean());
+    }
+}
+
+public class GitHubClientTests
+{
+    private static readonly GitHubOptions Fast = new() { MinInterval = TimeSpan.Zero, RetryBaseDelay = TimeSpan.FromMilliseconds(1), MaxRetryDelay = TimeSpan.FromMilliseconds(5), MaxRetries = 2 };
+
+    private static HttpResponseMessage Json(string json, HttpStatusCode status = HttpStatusCode.OK) =>
+        new(status) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+
+    private static GitHubClient Client(StubHttp http, GitHubOptions? options = null) =>
+        new(new HttpClient(http) { BaseAddress = new Uri("https://api.github.com/") }, options ?? Fast, TimeProvider.System);
+
+    [Fact]
+    public async Task A_rate_limit_response_is_retried_with_a_back_off_until_it_works()
+    {
+        var calls = 0;
+        var http = new StubHttp(_ => ++calls < 3 ? Json("{}", HttpStatusCode.Forbidden) : Json("""{"full_name":"a/b","html_url":"https://github.com/a/b"}"""));
+
+        var repo = await Client(http).GetRepoAsync("a", "b", CancellationToken.None);
+
+        Assert.Equal(new GitHubRepo("a/b", "https://github.com/a/b"), repo);
+        Assert.Equal(3, http.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_rate_limit_that_stays_throws_after_the_maximum_retries()
+    {
+        var http = new StubHttp(_ => Json("{}", (HttpStatusCode)429));
+
+        await Assert.ThrowsAsync<GitHubUnavailableException>(() => Client(http).GetRepoAsync("a", "b", CancellationToken.None));
+
+        Assert.Equal(3, http.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_404_gives_null_without_a_retry()
+    {
+        var http = new StubHttp(_ => Json("{}", HttpStatusCode.NotFound));
+
+        Assert.Null(await Client(http).GetRepoAsync("a", "b", CancellationToken.None));
+        Assert.Single(http.Requests);
+    }
+
+    [Fact]
+    public async Task A_search_reads_the_items_and_sends_the_token_only_when_configured()
+    {
+        var http = new StubHttp(_ => Json("""{"items":[{"full_name":"a/b","html_url":"https://github.com/a/b"},{"full_name":"x","html_url":"https://evil.example/x"}]}"""));
+
+        var plain = await Client(http).SearchReposAsync("q user:a", 3, CancellationToken.None);
+        await Client(http, new GitHubOptions { MinInterval = TimeSpan.Zero, Token = "tok" }).SearchReposAsync("q", 3, CancellationToken.None);
+
+        Assert.Equal([new GitHubRepo("a/b", "https://github.com/a/b")], plain);
+        Assert.Equal("https://api.github.com/search/repositories?per_page=3&q=q%20user%3Aa", http.Requests[0].RequestUri!.OriginalString);
+        Assert.Null(http.Requests[0].Headers.Authorization);
+        Assert.Equal("tok", http.Requests[1].Headers.Authorization!.Parameter);
+    }
+
+    [Fact]
+    public async Task The_pause_between_requests_uses_the_minimum_interval()
+    {
+        var http = new StubHttp(_ => Json("{}", HttpStatusCode.NotFound));
+        var client = Client(http, new GitHubOptions { MinInterval = TimeSpan.FromMilliseconds(200) });
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await client.GetRepoAsync("a", "b", CancellationToken.None);
+        await client.GetRepoAsync("a", "c", CancellationToken.None);
+
+        Assert.True(clock.ElapsedMilliseconds >= 180, $"{clock.ElapsedMilliseconds} ms");
+    }
+}

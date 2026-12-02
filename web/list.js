@@ -3,7 +3,7 @@
 // Edits need the network. Offline, the page says so and keeps the user's input (nothing is lost silently).
 // An open edit form is kept as a draft (D44): after a reload (for example an app update) it opens again with the input.
 // Every value from the API or a share is set with textContent (D21).
-import { isHttpUrl, normalizeNote, resolveUrl, STATE, summaryOf } from './lib/capture.js';
+import { isHttpUrl, normalizeNote, resolveUrl, STATE, linksOf, summaryOf } from './lib/capture.js';
 import { deleteRecord, listAll } from './lib/db.js';
 import { createDraft, draftKeys } from './lib/draft.js';
 import { buildQuery, editBody, failureMessage, FROM_STEPS, hasFilters, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
@@ -197,6 +197,8 @@ function serverItem(item) {
   if (help) li.append(line('status-help', help));
   const summary = summaryOf(item);
   if (summary) li.append(line('summary', summary));
+  const links = linksList(item);
+  if (links) li.append(links);
   li.append(itemActions(item, li));
   if (!isFinal(item.status)) watchItem(li, item);
   return li;
@@ -299,6 +301,26 @@ function applyItem(li, item) {
   else if (fresh) li.querySelector('.meta').after(fresh);
   const panel = li.querySelector('.step-details');
   if (panel && !panel.hidden) panel.replaceChildren(...stepLines(item.steps).map((text) => line('', text, 'li')));
+}
+
+/** CaptureItem.links (D59): a confirmed link is shown as found, a guess is labeled as a guess. Text only; only https links become anchors. */
+function linksList(item) {
+  const links = linksOf(item);
+  if (links.length === 0) return null;
+  const ul = document.createElement('ul');
+  ul.className = 'links';
+  for (const link of links) {
+    const li = document.createElement('li');
+    li.className = `link-${link.status}`;
+    li.append(line('link-label', link.status === 'confirmed' ? 'Link: ' : 'Possible link (a guess): ', 'span'));
+    const a = document.createElement('a');
+    a.href = link.url;
+    a.textContent = link.title;
+    a.rel = 'noopener noreferrer';
+    li.append(a);
+    ul.append(li);
+  }
+  return ul;
 }
 
 function itemActions(item, li) {
