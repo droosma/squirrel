@@ -510,3 +510,7 @@ t package (apm install output). Generated, do not commit.
 /.claude/skills/
 /.github/agents/
 /.github/skills/
+
+
+# APM dependencies
+apm_modules/
