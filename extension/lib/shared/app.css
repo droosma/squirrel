@@ -179,3 +179,5 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
 
 .edit-form { margin-top: 0.5rem; }
 .confirm { color: var(--warn); }
+
+.step-details { margin: 0.5rem 0 0; padding-left: 1.25rem; font-size: 0.9rem; overflow-wrap: anywhere; }
