@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildQuery, editBody, failureMessage, hasFilters, parseFilters, patchCapture } from '../lib/list-api.js';
+import { buildQuery, editBody, failureMessage, hasFilters, parseFilters, patchCapture, statusHelp } from '../lib/list-api.js';
 
 const DEFAULT = { status: '', sourceType: '', q: '', tags: [], untagged: false, archived: 'false' };
 
@@ -97,4 +97,11 @@ test('stepLines shows status and error per step, and a hint when empty', async (
 test('failureMessage uses the given verb', async () => {
   const { failureMessage } = await import('../lib/list-api.js');
   assert.match(failureMessage({ status: 500 }, 'Not queued'), /^Not queued \(HTTP 500\)/);
+});
+
+test('statusHelp: explains the three blocked statuses and nothing else', () => {
+  for (const status of ['needs-extractor', 'blocked-auth', 'blocked-quota']) assert.notEqual(statusHelp(status), '');
+  assert.match(statusHelp('blocked-auth'), /Reprocess/);
+  assert.equal(statusHelp('summarised'), '');
+  assert.equal(statusHelp('something-new'), '');
 });

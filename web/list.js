@@ -6,7 +6,7 @@
 import { isHttpUrl, normalizeNote, resolveUrl, STATE, summaryOf } from './lib/capture.js';
 import { deleteRecord, listAll } from './lib/db.js';
 import { createDraft, draftKeys } from './lib/draft.js';
-import { buildQuery, editBody, failureMessage, FROM_STEPS, hasFilters, parseFilters, reprocessBody, stepLines } from './lib/list-api.js';
+import { buildQuery, editBody, failureMessage, FROM_STEPS, hasFilters, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { fadeMs, focusTarget, matchesArchived, SHOW_MS } from './lib/remove-item.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
@@ -185,6 +185,8 @@ function serverItem(item) {
     onTag: filterByTag,
     capturedAt: item.capturedAt,
   });
+  const help = statusHelp(item.status);
+  if (help) li.append(line('status-help', help));
   const summary = summaryOf(item);
   if (summary) li.append(line('summary', summary));
   li.append(itemActions(item, li));
