@@ -240,6 +240,45 @@ public class LoginTests
         Assert.Null(response.Headers.Location);
     }
 
+    private static async Task<string> Providers(WebHostFactory factory)
+    {
+        var response = await factory.Client().GetAsync("/.auth/providers");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl!.ToString());
+        return await response.Content.ReadAsStringAsync();
+    }
+
+    [Fact]
+    public async Task Providers_lists_github_only()
+    {
+        using var factory = GitHubConfigured();
+        Assert.Equal("""{"providers":["github"]}""", await Providers(factory));
+    }
+
+    [Fact]
+    public async Task Providers_lists_microsoft_only()
+    {
+        using var factory = new WebHostFactory("Development", false, ("Auth:Microsoft:ClientId", "id"), ("Auth:Microsoft:ClientSecret", "secret"));
+        Assert.Equal("""{"providers":["aad"]}""", await Providers(factory));
+    }
+
+    [Fact]
+    public async Task Providers_lists_both_and_none()
+    {
+        using var both = GitHubConfigured(("Auth:Microsoft:ClientId", "id"), ("Auth:Microsoft:ClientSecret", "secret"));
+        using var none = new WebHostFactory("Production");
+        Assert.Equal("""{"providers":["aad","github"]}""", await Providers(both));
+        Assert.Equal("""{"providers":[]}""", await Providers(none));
+    }
+
+    [Fact]
+    public async Task Providers_lists_both_with_the_fake_login()
+    {
+        if (!SquirrelAuth.FakeLoginBuilt) return; // a Release build has no fake login (SEC-7)
+        using var factory = new WebHostFactory("Development", false, ("Auth:FakeLogin:Enabled", "true"));
+        Assert.Equal("""{"providers":["aad","github"]}""", await Providers(factory));
+    }
+
     [Fact]
     public async Task Configured_microsoft_login_is_enabled()
     {

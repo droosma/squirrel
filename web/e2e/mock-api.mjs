@@ -14,8 +14,9 @@ const TYPES = {
 };
 
 export function createMockApi() {
+  // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, clock: Date.UTC(2026, 10, 29, 12) };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12) };
   const now = () => new Date(state.clock += 1000).toISOString();
 
   function seed(items) {
@@ -67,6 +68,7 @@ export function createMockApi() {
   }
 
   async function api(req, res, url, body) {
+    if (state.forbidden) return send(res, 403);
     if (!state.auth || (state.requireCookie && !hasLoginCookie(req))) return send(res, 401);
     const id = decodeURIComponent(url.pathname.split('/')[3] ?? '');
     if (req.method === 'GET' && url.pathname === '/api/tags') return send(res, 200, { tags: tagList() });
@@ -141,7 +143,13 @@ export function createMockApi() {
       return api(req, res, url, body);
     }
     if (url.pathname === '/.auth/me') {
-      return send(res, 200, { clientPrincipal: state.auth ? { identityProvider: 'github', userId: '1', userDetails: 'tester', userRoles: ['authenticated'] } : null });
+      const signedIn = state.auth && (!state.requireCookie || hasLoginCookie(req));
+      return send(res, 200, { clientPrincipal: signedIn ? { identityProvider: 'github', userId: '1', userDetails: 'tester', userRoles: ['authenticated'] } : null });
+    }
+    if (url.pathname === '/.auth/providers') return send(res, 200, { providers: state.providers });
+    if (url.pathname.startsWith('/.auth/login/')) { // like the host: sign in, then go back to post_login_redirect_uri
+      res.setHeader('set-cookie', 'squirrel.auth=ok; Path=/; HttpOnly; Secure; SameSite=Lax');
+      return send(res, 302, '', 'text/plain', { location: url.searchParams.get('post_login_redirect_uri') ?? '/' });
     }
     if (url.pathname.startsWith('/__mock/')) return control(res, url);
     return staticFile(res, url);
@@ -167,11 +175,11 @@ const ARTICLE = `<!doctype html><html><head><title>Article tab title</title>
 
 const hasLoginCookie = (req) => /(^|;\s*)squirrel\.auth=ok(;|$)/.test(req.headers.cookie ?? '');
 
-function send(res, status, body, type = 'application/json') {
+function send(res, status, body, type = 'application/json', headers = {}) {
   if (body === undefined) {
-    res.writeHead(status);
+    res.writeHead(status, headers);
     return res.end();
   }
-  res.writeHead(status, { 'content-type': type });
+  res.writeHead(status, { 'content-type': type, ...headers });
   return res.end(typeof body === 'string' ? body : JSON.stringify(body));
 }

@@ -7,7 +7,7 @@ import { isHttpUrl, normalizeNote, resolveUrl, STATE, summaryOf } from './lib/ca
 import { deleteRecord, listAll } from './lib/db.js';
 import { createDraft, draftKeys } from './lib/draft.js';
 import { buildQuery, editBody, failureMessage, FROM_STEPS, hasFilters, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
-import { onSyncResult, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
+import { onSyncResult, renderAuthLink, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
 import { fadeMs, focusTarget, matchesArchived, SHOW_MS } from './lib/remove-item.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
@@ -26,6 +26,13 @@ const LOCAL_LABEL = {
   [STATE.pendingSync]: 'waiting to sync',
   [STATE.rejected]: 'rejected',
 };
+
+// Signed out: the welcome page replaces the filters and the server list. The outbox ("On this device") stays.
+async function showAuthProblem(banner) {
+  const welcome = await showAuth(banner, $('welcome'));
+  $('filters').hidden = welcome;
+  $('saved-section').hidden = welcome;
+}
 
 startServiceWorker();
 renderAuthLink($('auth-link'));

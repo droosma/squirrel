@@ -17,6 +17,13 @@
   </header>
   <main>
     <p id="banner" class="banner" hidden></p>
+    <section id="welcome" class="welcome" hidden>
+      <img src="/icons/icon.svg" alt="" width="72" height="72">
+      <h1>Squirrel</h1>
+      <p>Squirrel keeps the links you share, with your notes and tags, and summarises them for later.</p>
+      <div class="oauth-slot"></div>
+      <p class="status">Your shares stay on this device until you sign in.</p>
+    </section>
     <!-- A GET form puts the filters in the page URL. list.js passes them on to GET /api/captures. -->
     <form id="filters" method="get" action="/index.html">
       <div class="search-row">
@@ -66,7 +73,7 @@
       <h2>On this device</h2>
       <ul id="local-list" class="items"></ul>
     </section>
-    <section>
+    <section id="saved-section">
       <h2 id="saved-heading">Saved</h2>
       <p id="server-status" class="status" role="status"></p>
       <ul id="server-list" class="items"></ul>

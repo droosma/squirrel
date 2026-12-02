@@ -153,6 +153,21 @@ public static class SquirrelAuth
             return Results.Redirect(target);
         });
 
+        app.MapGet("/.auth/providers", async (HttpContext context, IAuthenticationSchemeProvider schemes) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var enabled = new List<string>();
+            foreach (var provider in Providers)
+            {
+                if (fakeLogin || await schemes.GetSchemeAsync(provider) is not null)
+                {
+                    enabled.Add(provider);
+                }
+            }
+
+            return Results.Json(new { providers = enabled });
+        });
+
         app.MapGet("/.auth/me", (HttpContext context) =>
         {
             context.Response.Headers.CacheControl = "no-store";
