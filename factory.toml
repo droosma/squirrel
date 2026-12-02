@@ -106,10 +106,10 @@ title_template = "{issue.title} (#{issue.number})"
 draft = false
 
 [shepherd]
-merge_method = "squash"
+merge_method = "rebase"
 # "required": a human approval is needed. "bypass_when_green": merge without
 # approval when CI is green and no review feedback is open.
-approval = "required"
+approval = "bypass_when_green"
 # Treat sessions with no state activity for this many seconds as stale.
 worker_stale_after_seconds = 3600
 max_review_rounds = 3
