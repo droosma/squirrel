@@ -359,6 +359,7 @@ cmd_os_upgrade() {
     log "Packages changed: restarting postgresql, squirrel-web and squirrel-worker"
     restart_postgresql_alone
     restart_services
+    wait_healthy || die "Squirrel is not healthy after the OS update. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
 }
 
 main() {
