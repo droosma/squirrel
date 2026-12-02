@@ -137,7 +137,7 @@ Each step result has the fields in the client contract ("Step results"), includi
 | Handler | Configuration text |
 |---|---|
 | `GenericHttpFetch` | user agent, maximum bytes, maximum redirects |
-| `Readability` | minimum text length |
+| `Readability` | minimum text length, metadata extraction version (`metadata=2`) |
 | `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt |
 
 A `pipeline` result (a worker-level result) has no handler configuration: `configHash` is null.
