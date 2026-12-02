@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
 using Squirrel.Core;
 
 namespace Squirrel.Tests;
@@ -169,7 +170,9 @@ public class PipelineRunnerTests
 
     private PipelineRunner Runner(params IHandler[] handlers) => Runner(new HandlerRegistry(handlers));
 
-    private PipelineRunner Runner(HandlerRegistry registry) => new(registry, store, store, store, new FixedTimeProvider(Now), new ListLogger<PipelineRunner>());
+    private readonly ListLogger<PipelineRunner> log = new();
+
+    private PipelineRunner Runner(HandlerRegistry registry) => new(registry, store, store, store, new FixedTimeProvider(Now), log);
 
     private List<CaptureStep> History => store.History.Where(h => h.ItemId == Id).Select(h => h.Step).ToList();
 
@@ -208,6 +211,48 @@ public class PipelineRunnerTests
         Assert.Equal(new PipelineResult(RunOutcome.Finished, CaptureStatus.Summarised), result);
         Assert.Equal([new ItemLink("https://github.com/a/b", LinkStatus.Confirmed, "a/b")], Stored.Links);
         Assert.Equal("links", Stored.Steps[^1].Step);
+    }
+
+    [Fact]
+    public async Task New_links_replace_the_links_of_an_earlier_run()
+    {
+        store.Items[Id] = Stored with { Links = [new ItemLink("https://github.com/old/old", LinkStatus.Guess, "old/old")] };
+        var links = new FakeHandler(PipelineSteps.Links, "GitHubLinks", c =>
+        {
+            c.Links = [new ItemLink("https://github.com/a/b", LinkStatus.Confirmed, "a/b")];
+            return StepOutcome.Done(new JsonObject());
+        });
+
+        await Runner(Fetch(), Extract(), Summarise(), links).RunAsync(Stored, null, CancellationToken.None);
+
+        Assert.Equal([new ItemLink("https://github.com/a/b", LinkStatus.Confirmed, "a/b")], Stored.Links);
+    }
+
+    [Fact]
+    public async Task The_log_has_one_line_per_step_and_a_warning_for_a_transient_failure_and_a_note_for_a_missing_artifact()
+    {
+        await Runner(Fetch(), Extract(c => StepOutcome.Stop(StepStatus.NeedsExtractor, "Thin content."))).RunAsync(Stored, null, CancellationToken.None);
+        await Runner(Fetch(_ => throw new HttpRequestException("HTTP 503"))).RunAsync(Stored, null, CancellationToken.None);
+        store.Contents.Clear();
+        await Runner(Fetch(), Extract(), Summarise()).RunAsync(Stored, PipelineSteps.Summarise, CancellationToken.None);
+
+        var lines = log.Entries.Select(e => (e.Level, e.Message)).ToList();
+        Assert.Matches(@"^a fetch GenericHttpFetch v1: done in \d+ ms$", lines[0].Message);
+        Assert.Matches(@"^a extract Readability v1: needs-extractor in \d+ ms: Thin content\.$", lines[1].Message);
+        Assert.Equal(LogLevel.Information, lines[1].Level);
+        Assert.Matches(@"^a fetch GenericHttpFetch v1: transient failure after \d+ ms: HTTP 503$", lines[2].Message);
+        Assert.Equal(LogLevel.Warning, lines[2].Level);
+        Assert.Equal("a: artifact text is not stored; the run starts at the first step instead of summarise.", lines[3].Message);
+    }
+
+    [Fact]
+    public async Task A_run_without_a_links_step_keeps_the_links_of_an_earlier_run()
+    {
+        store.Items[Id] = Stored with { Links = [new ItemLink("https://github.com/a/b", LinkStatus.Confirmed, "a/b")] };
+
+        await Runner(Fetch(), Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
+
+        Assert.Equal([new ItemLink("https://github.com/a/b", LinkStatus.Confirmed, "a/b")], Stored.Links);
     }
 
     [Fact]
@@ -538,6 +583,14 @@ public class CaptureItemStepTests
         Assert.Equal(["fetch/1/done", "extract/1/done"], replaced.Steps.Select(s => $"{s.Step}/{s.Version}/{s.Status}"));
         Assert.Equal(["fetch/1/failed", "extract/1/done", "fetch/2/done"], added.Steps.Select(s => $"{s.Step}/{s.Version}/{s.Status}"));
         Assert.Equal(2, item.Steps.Count);
+    }
+
+    [Fact]
+    public void With_step_does_not_replace_a_step_with_another_name_that_has_the_same_handler_and_version()
+    {
+        var item = new CaptureItem("a", 2, "u", null, null, null, "web", "captured", "t", "t", "c", null, [Step("extract", "1", "done")], [], null, "t");
+
+        Assert.Equal(["extract/1/done", "fetch/1/done"], item.WithStep(Step("fetch", "1", "done")).Steps.Select(s => $"{s.Step}/{s.Version}/{s.Status}"));
     }
 
     [Fact]

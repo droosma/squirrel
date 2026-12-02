@@ -10,6 +10,19 @@ public class CaptureItemTests
         ["rust"], "2026-11-02T00:00:00.000Z", "2026-11-03T00:00:00.000Z");
 
     [Fact]
+    public void Links_go_into_the_list_item_and_are_a_pipeline_field()
+    {
+        ItemLink[] links = [new("https://github.com/a/b", LinkStatus.Guess, "a/b")];
+        var withLinks = V2 with { Links = links };
+
+        Assert.Equal(links, CaptureListItem.From(withLinks).Links);
+        Assert.Null(CaptureListItem.From(V2).Links);
+        Assert.Equal(links, V2.WithPipelineFields(withLinks).Links);
+        Assert.Null(withLinks.WithPipelineFields(V2).Links);
+        Assert.Equal(links, withLinks.WithUserFields(V2).Links);
+    }
+
+    [Fact]
     public void A_v2_item_keeps_its_values()
     {
         Assert.Same(V2, V2.WithV2Defaults());
