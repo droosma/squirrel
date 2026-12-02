@@ -169,6 +169,15 @@ restart_services() {
     for service in $SERVICES; do rc-service "$service" restart >/dev/null; done
 }
 
+# Both services need postgresql, so OpenRC stops them when postgresql restarts and starts them again in the background.
+# A restart_services at the same time then fails ("Call to flock failed", "stopped by something else").
+# So: stop them first, then restart postgresql. The caller starts them after it.
+restart_postgresql_alone() {
+    local service
+    for service in $SERVICES; do rc-service --ifstarted "$service" stop >/dev/null; done
+    rc-service postgresql restart
+}
+
 # 200 from /health on loopback (the detailed answer, SEC-6) with a fresh worker heartbeat.
 wait_healthy() {
     for _ in $(seq 1 45); do
@@ -336,7 +345,7 @@ cmd_os_upgrade() {
         return 0
     fi
     log "Packages changed: restarting postgresql, squirrel-web and squirrel-worker"
-    rc-service postgresql restart
+    restart_postgresql_alone
     restart_services
 }
 
