@@ -175,6 +175,8 @@ an update makes one.
 | `squirrel-status` | Release, services, `/health`, newest backup, the OAuth callback URLs |
 | `squirrel-backup` | A `pg_dump` now |
 
+From the host, `pct exec <ctid> --` has no `/usr/local/bin` in its PATH. Use the full path, for example `pct exec <ctid> -- /usr/local/bin/squirrel-status`.
+
 An update unpacks the release into a new folder, runs the migration bundle (as the owner role), grants `squirrel_app` its rights,
 switches `current`, restarts `squirrel-web` and `squirrel-worker`, and waits up to 90 seconds for `/health` = 200 with a healthy worker
 heartbeat. If the new release does not become healthy, it switches back to the previous release and exits with an error.
