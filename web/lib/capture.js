@@ -114,3 +114,11 @@ export function toRequestBody(record) {
 export function summaryOf(item) {
   return typeof item?.summary === 'string' ? item.summary : null;
 }
+
+/** CaptureItem.links (D59): the entries with an https URL and a known status. A guess stays marked as a guess. */
+export function linksOf(item) {
+  if (!Array.isArray(item?.links)) return [];
+  return item.links
+    .filter((l) => l && (l.status === 'confirmed' || l.status === 'guess') && typeof l.url === 'string' && l.url.startsWith('https://') && isHttpUrl(l.url))
+    .map((l) => ({ url: l.url, status: l.status, title: typeof l.title === 'string' && l.title ? l.title : l.url }));
+}

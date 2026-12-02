@@ -48,6 +48,9 @@ public sealed class PipelineContext(CaptureItem item)
     /// <summary>Set by the summary step. The runner stores it as the item summary.</summary>
     public string? Summary { get; set; }
 
+    /// <summary>Set by the links step (D59). The runner stores it as the item links.</summary>
+    public IReadOnlyList<ItemLink>? Links { get; set; }
+
     /// <summary>The fetched page (artifacts page.html and page.json).</summary>
     public FetchedPage? Page
     {
@@ -122,8 +125,10 @@ public sealed class HandlerRegistry(IEnumerable<IHandler> handlers, IReadOnlyLis
     private readonly IReadOnlyList<IHandler> handlers = handlers.ToList();
     private readonly IReadOnlyList<string> steps = steps ?? PipelineSteps.InOrder;
 
+    /// <summary>The optional step <see cref="PipelineSteps.Links"/> is left out of the plan when no handler can do it.</summary>
     public IReadOnlyList<PlannedStep> Plan(CaptureItem item) =>
-        steps.Select(step => new PlannedStep(step, handlers.FirstOrDefault(h => h.Step == step && h.CanHandle(item)))).ToList();
+        steps.Select(step => new PlannedStep(step, handlers.FirstOrDefault(h => h.Step == step && h.CanHandle(item))))
+            .Where(p => p.Handler is not null || p.Step != PipelineSteps.Links).ToList();
 }
 
 /// <summary>The config hash of a handler (docs/pipeline-contract.md, "Step results and history").</summary>

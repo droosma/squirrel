@@ -447,6 +447,29 @@ public abstract class CaptureStoreContract
     }
 
     [Fact]
+    public async Task Pipeline_update_stores_links_and_the_list_shows_them_and_a_user_update_keeps_them()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
+        ItemLink[] links = [new("https://github.com/a/b", LinkStatus.Confirmed, "a/b"), new("https://github.com/c/d", LinkStatus.Guess, "c/d")];
+
+        await store.UpdatePipelineAsync("a", i => i with { Links = links }, CancellationToken.None);
+        await store.UpdateAsync("a", i => i with { Note = "n2", Links = null }, CancellationToken.None);
+
+        Assert.Equal(links, (await store.GetAsync("a", CancellationToken.None))!.Links);
+        Assert.Equal(links, (await store.ListAsync(All(), CancellationToken.None)).Items.Single().Links);
+    }
+
+    [Fact]
+    public async Task A_new_item_has_null_links()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
+
+        Assert.Null((await store.GetAsync("a", CancellationToken.None))!.Links);
+    }
+
+    [Fact]
     public async Task Pipeline_update_of_an_unknown_id_returns_null_and_creates_nothing()
     {
         var store = await EmptyStoreAsync();

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildCapture, findFirstHttpUrl, isHttpUrl, normalizeNote, NOTE_MAX, resolveUrl, summaryOf, toRequestBody,
+  buildCapture, findFirstHttpUrl, isHttpUrl, linksOf, normalizeNote, NOTE_MAX, resolveUrl, summaryOf, toRequestBody,
 } from '../lib/capture.js';
 
 test('resolveUrl step 1: uses url when it is an absolute http(s) URL', () => {
@@ -128,4 +128,18 @@ test('summaryOf reads the top-level summary only', () => {
   assert.equal(summaryOf({ summary: 'S' }), 'S');
   assert.equal(summaryOf({ summary: null, steps: [{ step: 'summarise', result: 'R' }] }), null);
   assert.equal(summaryOf({}), null);
+});
+
+test('linksOf keeps https links with a known status and keeps a guess marked as a guess', () => {
+  const item = { links: [
+    { url: 'https://github.com/a/b', status: 'confirmed', title: 'a/b' },
+    { url: 'https://github.com/c/d', status: 'guess', title: 'c/d' },
+    { url: 'javascript:alert(1)', status: 'confirmed', title: 'x' },
+    { url: 'http://github.com/e/f', status: 'confirmed', title: 'y' },
+    { url: 'https://github.com/g/h', status: 'verified', title: 'z' },
+    null,
+  ] };
+  assert.deepEqual(linksOf(item).map((l) => [l.url, l.status]), [['https://github.com/a/b', 'confirmed'], ['https://github.com/c/d', 'guess']]);
+  assert.deepEqual(linksOf({ links: null }), []);
+  assert.deepEqual(linksOf({}), []);
 });

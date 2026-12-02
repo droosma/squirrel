@@ -166,7 +166,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
             return true;
         }
 
-        error = new ErrorResponse("invalid-from-step", "fromStep must be fetch, extract or summarise.");
+        error = new ErrorResponse("invalid-from-step", "fromStep must be fetch, extract, summarise or links.");
         return false;
     }
 

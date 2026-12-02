@@ -45,11 +45,12 @@ public sealed record CaptureListItem(
     string? Summary,
     IReadOnlyList<string> Tags,
     string? ArchivedAt,
-    string UpdatedAt)
+    string UpdatedAt,
+    IReadOnlyList<ItemLink>? Links = null)
 {
     public static CaptureListItem From(CaptureItem item) =>
         new(item.Id, item.SchemaVersion, item.Url, item.Title, item.Note, item.SourceType, item.Status, item.CapturedAt, item.ReceivedAt, item.Client,
-            item.Summary, item.Tags, item.ArchivedAt, item.UpdatedAt);
+            item.Summary, item.Tags, item.ArchivedAt, item.UpdatedAt, item.Links);
 }
 
 /// <summary>
@@ -72,7 +73,8 @@ public sealed record CaptureItem(
     IReadOnlyList<CaptureStep> Steps,
     IReadOnlyList<string> Tags,
     string? ArchivedAt,
-    string UpdatedAt)
+    string UpdatedAt,
+    IReadOnlyList<ItemLink>? Links = null)
 {
     /// <summary>An item stored before v2 has no tags and no updatedAt: tags become [] and updatedAt becomes receivedAt.</summary>
     public CaptureItem WithV2Defaults() =>
@@ -82,9 +84,9 @@ public sealed record CaptureItem(
     public CaptureItem WithUserFields(CaptureItem source) =>
         this with { Note = source.Note, Tags = source.Tags, ArchivedAt = source.ArchivedAt, UpdatedAt = source.UpdatedAt };
 
-    /// <summary>This item with the pipeline fields (status, summary, steps) of <paramref name="source"/>. Stores write only these on a pipeline update.</summary>
+    /// <summary>This item with the pipeline fields (status, summary, links, steps) of <paramref name="source"/>. Stores write only these on a pipeline update.</summary>
     public CaptureItem WithPipelineFields(CaptureItem source) =>
-        this with { Status = source.Status, Summary = source.Summary, Steps = source.Steps };
+        this with { Status = source.Status, Summary = source.Summary, Links = source.Links, Steps = source.Steps };
 
     /// <summary>
     /// This item with <paramref name="step"/> in its steps: it replaces the entry with the same step, handler and version (D18),
@@ -127,6 +129,16 @@ public sealed record CaptureStep(
     public static IReadOnlyList<CaptureStep> LatestPerStep(IEnumerable<CaptureStep> history) =>
         history.Select((step, index) => (step, index)).GroupBy(s => s.step.Step, StringComparer.Ordinal)
             .Select(g => g.Last()).OrderBy(s => s.index).Select(s => s.step).ToList();
+}
+
+/// <summary>A link the worker found for an item (D59). Status is <see cref="LinkStatus"/>; Title is the repository name.</summary>
+public sealed record ItemLink(string Url, string Status, string Title);
+
+/// <summary>The status of an <see cref="ItemLink"/>. A guess is a search match that the text does not name.</summary>
+public static class LinkStatus
+{
+    public const string Confirmed = "confirmed";
+    public const string Guess = "guess";
 }
 
 /// <summary>Body of the 200 response of GET /api/tags.</summary>
@@ -203,9 +215,10 @@ public static class PipelineSteps
     public const string Fetch = "fetch";
     public const string Extract = "extract";
     public const string Summarise = "summarise";
+    public const string Links = "links";
     public const string Pipeline = "pipeline";
 
-    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise];
+    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links];
 }
 
 /// <summary>Artifact names in the content store (docs/pipeline-contract.md, "Artifacts").</summary>

@@ -347,7 +347,7 @@ Request body: empty, or a JSON object. Every field is optional. The server ignor
 
 | Field | Type | Meaning |
 |---|---|---|
-| `fromStep` | string | `fetch` (default): run every step. **(v3)** `extract`: keep the stored fetched page and run from the extract step. `summarise`: keep the stored extracted text and run only the summary. When the stored data for that step is missing, the worker runs every step. |
+| `fromStep` | string | `fetch` (default): run every step. **(v3)** `extract`: keep the stored fetched page and run from the extract step. `summarise`: keep the stored extracted text and run only the summary and the links. `links` (D59): keep the stored extracted text and run only the GitHub link lookup. When the stored data for that step is missing, the worker runs every step. |
 
 Rules:
 
@@ -365,7 +365,7 @@ Responses:
 | 403 | Logged in, but not on the allow-list | none |
 | 404 | No item with this id | `{ "error": "not-found", "message": "<text>" }` |
 
-Error codes for 400: `invalid-body` (not empty and not a JSON object, or `fromStep` not a string), `invalid-from-step` (`fromStep` not `fetch`, `extract` or `summarise`).
+Error codes for 400: `invalid-body` (not empty and not a JSON object, or `fromStep` not a string), `invalid-from-step` (`fromStep` not `fetch`, `extract`, `summarise` or `links`).
 The server validates the body before it looks up the item.
 
 ### GET /api/tags (v2)
@@ -425,7 +425,7 @@ Rename and merge of tags are not in v2.
 
 ## CaptureItem (stored, returned by GET /api/captures/{id})
 
-**(v3)** `CaptureListItem` (returned by `GET /api/captures` and `PATCH`) has the same fields without `text` and `steps`.
+**(v3)** `CaptureListItem` (returned by `GET /api/captures` and `PATCH`) has the same fields without `text` and `steps`. It has `links`.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -440,9 +440,10 @@ Rename and merge of tags are not in v2.
 | `client` | string | From the client. |
 | `summary` | string or null | The latest summary text. `null` at capture. The Summarise step sets it. |
 | `steps` | array | Empty at capture. Later each entry is `{ step, handler, version, status, startedAt, finishedAt, result, error, runId, configHash }`. See "Step results". Not in `CaptureListItem`. |
+| `links` | array or null | **(v3)** Links the worker found for the item (the GitHub lookup, D59). `null` when the lookup did not run. Each entry is `{ url, status, title }`. `status` is `confirmed` (the caption names the repository and the GitHub API found it) or `guess` (a GitHub search match that the caption does not name; the API found the repository, but the match is a guess). `title` is the repository name (`owner/repo`). `url` is a `https://github.com/...` URL. Clients show a `guess` as a guess, never as confirmed. The worker sets `links`; PATCH ignores it. |
 | `tags` | array of strings | **(v2)** Normalized tags, max 10. `[]` when there are none. Never `null`. |
 | `archivedAt` | string (ISO 8601) or null | **(v2)** When the user archived the item. `null` when not archived. Separate from `status`, which belongs to the pipeline. |
-| `updatedAt` | string (ISO 8601) | **(v2)** The last change by the user: set to `receivedAt` at create, then to the server time by each PATCH that changes a value. Pipeline changes (`status`, `summary`, `steps`) do not change it. |
+| `updatedAt` | string (ISO 8601) | **(v2)** The last change by the user: set to `receivedAt` at create, then to the server time by each PATCH that changes a value. Pipeline changes (`status`, `summary`, `links`, `steps`) do not change it. |
 
 **(v2)** All timestamps use the fixed-width UTC format of `capturedAt`.
 For items stored before v2, every response has all v2 fields: the store returns `tags` `[]`, `archivedAt` `null` and `updatedAt` equal to `receivedAt`. The schema change is additive (CLAUDE.md, expand/contract).
@@ -468,7 +469,7 @@ Each entry in `steps`:
 
 | Field | Type | Notes |
 |---|---|---|
-| `step` | string | `fetch`, `extract`, `summarise`, or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
+| `step` | string | `fetch`, `extract`, `summarise`, **(v3)** `links`, or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
 | `handler`, `version` | string | The handler name and version, for example `GenericHttpFetch` and `1`. |
 | `status` | string | `done`, `needs-extractor`, `blocked-auth`, **(v3)** `blocked-quota`, or `failed`. |
 | `startedAt`, `finishedAt` | string | Fixed-width UTC, like `capturedAt`. |

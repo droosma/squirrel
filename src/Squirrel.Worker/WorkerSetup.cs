@@ -29,6 +29,8 @@ public static class WorkerSetup
         services.AddSingleton(config.GetSection("Worker").Get<WorkerOptions>() ?? new WorkerOptions());
         services.AddSingleton(config.GetSection("Extract").Get<ExtractOptions>() ?? new ExtractOptions());
         services.AddSingleton(claude);
+        var github = config.GetSection("GitHub").Get<GitHubOptions>() ?? new GitHubOptions();
+        services.AddSingleton(github);
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IClaudeCli>(new ProcessClaudeCli(claude.Path));
 
@@ -37,6 +39,8 @@ public static class WorkerSetup
         services.AddSingleton<IHandler, InstagramCaptionExtract>();
         services.AddSingleton<IHandler, ReadabilityExtract>();
         services.AddSingleton<IHandler, ClaudeCodeHeadless>();
+        services.AddSingleton<IGitHubClient>(sp => new GitHubClient(CreateGitHubHttp(), github, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<IHandler, GitHubLinks>();
 
         services.AddSingleton<HandlerRegistry>();
         services.AddSingleton<PipelineRunner>();
@@ -44,6 +48,14 @@ public static class WorkerSetup
         services.AddSingleton<Sweeper>();
         services.AddHostedService<PipelineWorker>();
         services.AddHostedService<HeartbeatWriter>();
+    }
+
+    private static HttpClient CreateGitHubHttp()
+    {
+        var http = new HttpClient { BaseAddress = new Uri("https://api.github.com/"), Timeout = TimeSpan.FromSeconds(20) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd(GenericHttpFetch.UserAgent);
+        http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        return http;
     }
 }
 

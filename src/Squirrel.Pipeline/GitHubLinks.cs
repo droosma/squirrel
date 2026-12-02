@@ -1,0 +1,266 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Squirrel.Core;
+
+namespace Squirrel.Pipeline;
+
+/// <summary>GitHub settings (configuration section GitHub). The token is optional and comes only from configuration.</summary>
+public sealed class GitHubOptions
+{
+    public string? Token { get; set; }
+
+    /// <summary>The minimum time between two requests (60 core and 10 search requests per hour or minute without a token).</summary>
+    public TimeSpan MinInterval { get; set; } = TimeSpan.FromSeconds(2);
+
+    public int MaxRetries { get; set; } = 3;
+
+    public TimeSpan RetryBaseDelay { get; set; } = TimeSpan.FromSeconds(5);
+
+    public TimeSpan MaxRetryDelay { get; set; } = TimeSpan.FromSeconds(60);
+
+    public int MaxGuesses { get; set; } = 3;
+}
+
+/// <summary>A repository the GitHub API found.</summary>
+public sealed record GitHubRepo(string FullName, string HtmlUrl);
+
+/// <summary>The GitHub REST calls of the links step. The real one uses HTTP; tests use a stub.</summary>
+public interface IGitHubClient
+{
+    /// <summary>The repository, or null when GitHub answers 404. Throws <see cref="GitHubUnavailableException"/> when GitHub cannot answer.</summary>
+    Task<GitHubRepo?> GetRepoAsync(string owner, string repo, CancellationToken cancellationToken);
+
+    /// <summary>The matches of a repository search, best first.</summary>
+    Task<IReadOnlyList<GitHubRepo>> SearchReposAsync(string query, int max, CancellationToken cancellationToken);
+}
+
+public sealed class GitHubUnavailableException(string message) : Exception(message);
+
+/// <summary>
+/// GitHub REST client (api.github.com only). Waits <see cref="GitHubOptions.MinInterval"/> between requests and retries 403 and 429
+/// (rate limit) with the Retry-After or reset time, else exponential back-off. 5xx and network errors are retried the same way.
+/// </summary>
+public sealed class GitHubClient(HttpClient http, GitHubOptions options, TimeProvider time) : IGitHubClient
+{
+    private readonly SemaphoreSlim gate = new(1, 1);
+    private DateTimeOffset lastRequest = DateTimeOffset.MinValue;
+
+    public async Task<GitHubRepo?> GetRepoAsync(string owner, string repo, CancellationToken cancellationToken)
+    {
+        using var response = await SendAsync($"repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}", cancellationToken);
+        return response.StatusCode == HttpStatusCode.NotFound ? null : await ReadRepoAsync(response, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<GitHubRepo>> SearchReposAsync(string query, int max, CancellationToken cancellationToken)
+    {
+        using var response = await SendAsync($"search/repositories?per_page={max}&q={Uri.EscapeDataString(query)}", cancellationToken);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        return json.RootElement.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array
+            ? items.EnumerateArray().Select(Repo).OfType<GitHubRepo>().Take(max).ToList()
+            : [];
+    }
+
+    private async Task<GitHubRepo?> ReadRepoAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        return Repo(json.RootElement);
+    }
+
+    private static GitHubRepo? Repo(JsonElement element) =>
+        element.ValueKind == JsonValueKind.Object
+        && element.TryGetProperty("full_name", out var name) && name.ValueKind == JsonValueKind.String
+        && element.TryGetProperty("html_url", out var url) && url.ValueKind == JsonValueKind.String
+        && url.GetString()!.StartsWith("https://github.com/", StringComparison.Ordinal)
+            ? new GitHubRepo(name.GetString()!, url.GetString()!)
+            : null;
+
+    /// <summary>One GET with the pause and the retries. Returns a 200 or 404 response; anything else throws after the last retry.</summary>
+    private async Task<HttpResponseMessage> SendAsync(string path, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            await PauseAsync(cancellationToken);
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            if (!string.IsNullOrEmpty(options.Token))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.Token);
+            }
+
+            HttpResponseMessage? response = null;
+            string failure;
+            try
+            {
+                response = await http.SendAsync(request, cancellationToken);
+                if (response.StatusCode is HttpStatusCode.OK or HttpStatusCode.NotFound)
+                {
+                    return response;
+                }
+
+                failure = $"GitHub answered {(int)response.StatusCode}.";
+            }
+            catch (HttpRequestException ex)
+            {
+                failure = ex.Message;
+            }
+
+            var delay = response is null ? Backoff(attempt) : RetryDelay(response, attempt);
+            response?.Dispose();
+            if (attempt >= options.MaxRetries)
+            {
+                throw new GitHubUnavailableException(failure);
+            }
+
+            await Task.Delay(delay, time, cancellationToken);
+        }
+    }
+
+    private async Task PauseAsync(CancellationToken cancellationToken)
+    {
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            var wait = lastRequest + options.MinInterval - time.GetUtcNow();
+            if (wait > TimeSpan.Zero)
+            {
+                await Task.Delay(wait, time, cancellationToken);
+            }
+
+            lastRequest = time.GetUtcNow();
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private TimeSpan Backoff(int attempt) => Clamp(options.RetryBaseDelay * Math.Pow(2, attempt));
+
+    private TimeSpan RetryDelay(HttpResponseMessage response, int attempt)
+    {
+        if (response.Headers.RetryAfter?.Delta is { } after)
+        {
+            return Clamp(after);
+        }
+
+        if (response.Headers.TryGetValues("x-ratelimit-reset", out var reset) && long.TryParse(reset.First(), out var seconds))
+        {
+            return Clamp(DateTimeOffset.FromUnixTimeSeconds(seconds) - time.GetUtcNow());
+        }
+
+        return Backoff(attempt);
+    }
+
+    private TimeSpan Clamp(TimeSpan delay) => delay < TimeSpan.Zero ? TimeSpan.Zero : delay > options.MaxRetryDelay ? options.MaxRetryDelay : delay;
+}
+
+/// <summary>
+/// Links step (D59): finds the repository behind "comment X and I'll send you the link" posts. Reads only the stored text, sends nothing to Instagram.
+/// A repository named in the caption and found by the GitHub API is confirmed. A search match for a named project and author is a guess.
+/// The caption is untrusted: no Claude call, and only safe characters reach a search query. A GitHub error gives a done step without links.
+/// </summary>
+public sealed partial class GitHubLinks(IGitHubClient github, GitHubOptions options) : IHandler
+{
+    private const int MaxCaptionRepos = 5;
+    private const int MaxQueryWords = 6;
+
+    public string Step => PipelineSteps.Links;
+
+    public string Name => "GitHubLinks";
+
+    public string Version => "1";
+
+    public string Configuration => $"maxGuesses={options.MaxGuesses};maxQueryWords={MaxQueryWords};links=1";
+
+    public IReadOnlyList<string> Inputs => [Artifacts.Text, Artifacts.Title];
+
+    public bool CanHandle(CaptureItem item) => true;
+
+    public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
+    {
+        if (context.Item.SourceType != SourceTypes.Instagram)
+        {
+            return StepOutcome.Done(new JsonObject { ["skipped"] = true });
+        }
+
+        var caption = CaptionOf(context.Text ?? throw new InvalidOperationException("The links step needs extracted text."));
+        var links = new List<ItemLink>();
+        string? error = null;
+        try
+        {
+            await FindAsync(caption, links, cancellationToken);
+        }
+        catch (GitHubUnavailableException ex)
+        {
+            error = ex.Message;
+        }
+
+        context.Links = links;
+        var result = new JsonObject
+        {
+            ["confirmed"] = links.Count(l => l.Status == LinkStatus.Confirmed),
+            ["guesses"] = links.Count(l => l.Status == LinkStatus.Guess),
+            ["links"] = JsonSerializer.SerializeToNode(links, SquirrelJson.Options),
+        };
+        if (error is not null)
+        {
+            result["error"] = error;
+        }
+
+        return StepOutcome.Done(result);
+    }
+
+    private async Task FindAsync(string caption, List<ItemLink> links, CancellationToken cancellationToken)
+    {
+        var named = RepoUrl().Matches(caption)
+            .Select(m => (Owner: m.Groups["owner"].Value, Repo: m.Groups["repo"].Value.RemoveSuffix(".git")))
+            .Distinct().Take(MaxCaptionRepos).ToList();
+        foreach (var (owner, repo) in named)
+        {
+            if (await github.GetRepoAsync(owner, repo, cancellationToken) is { } found)
+            {
+                Add(links, found, LinkStatus.Confirmed);
+            }
+        }
+
+        if (named.Count > 0 || Author().Match(caption) is not { Success: true } author)
+        {
+            return;
+        }
+
+        var words = Word().Matches(caption).Select(m => m.Value).Take(MaxQueryWords);
+        var query = $"{string.Join(' ', words)} user:{author.Groups["name"].Value}";
+        foreach (var match in await github.SearchReposAsync(query, options.MaxGuesses, cancellationToken))
+        {
+            Add(links, match, LinkStatus.Guess);
+        }
+    }
+
+    private static void Add(List<ItemLink> links, GitHubRepo repo, string status)
+    {
+        if (!links.Any(l => l.Url == repo.HtmlUrl))
+        {
+            links.Add(new ItemLink(repo.HtmlUrl, status, repo.FullName));
+        }
+    }
+
+    /// <summary>The caption: the stored text without its first line ("Instagram reel by account") and the empty line after it.</summary>
+    private static string CaptionOf(string text) => text.StartsWith("Instagram ", StringComparison.Ordinal) && text.IndexOf("\n\n", StringComparison.Ordinal) is var i and >= 0 ? text[(i + 2)..] : text;
+
+    [GeneratedRegex(@"github\.com/(?<owner>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/(?<repo>[A-Za-z0-9._-]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex RepoUrl();
+
+    [GeneratedRegex(@"(?:\b(?:from|by)\s+@?|@)(?<name>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\b", RegexOptions.IgnoreCase)]
+    private static partial Regex Author();
+
+    [GeneratedRegex(@"[\p{L}\p{N}]+")]
+    private static partial Regex Word();
+}
+
+internal static class StringExtensions
+{
+    public static string RemoveSuffix(this string value, string suffix) =>
+        value.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) ? value[..^suffix.Length] : value;
+}

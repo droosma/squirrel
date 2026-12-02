@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Added
+
+- Instagram items get GitHub links: a repository named in the caption is confirmed by the GitHub API; a search match for a named project and author is shown as a guess (D59). Optional `GitHub:Token` setting.
+
 ## [0.3.0] - 2026-12-02
 
 This release adds the Instagram caption as the item text, so an Instagram share gets a summary.
