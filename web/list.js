@@ -11,6 +11,7 @@ import { onSyncResult, renderAuthLink, showAuthProblem as showAuth, startService
 import { fadeMs, focusTarget, matchesArchived, SHOW_MS } from './lib/remove-item.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
+import { delayFor, isExpired, isFinal, isSettled, liveLabel, MAX_PER_TICK, shouldPoll, stepsSignature } from './lib/watch.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -197,7 +198,107 @@ function serverItem(item) {
   const summary = summaryOf(item);
   if (summary) li.append(line('summary', summary));
   li.append(itemActions(item, li));
+  if (!isFinal(item.status)) watchItem(li, item);
   return li;
+}
+
+// Watch (issue #84): an item that is not final is polled with GET /api/captures/{id}. Only its own row changes.
+const watched = new Map(); // item id -> { li, baseline }
+let watchTimer = null;
+let watchTick = 0;
+let watchStart = 0;
+
+function watchItem(li, item, baseline = { status: item.status, signature: stepsSignature(item) }) {
+  watched.set(item.id, { li, baseline });
+  setLive(li, liveLabel(item.status));
+  watchTick = 0;
+  watchStart = Date.now();
+  scheduleWatch();
+}
+
+function scheduleWatch() {
+  clearTimeout(watchTimer);
+  watchTimer = null;
+  if (watched.size > 0 && !document.hidden) watchTimer = setTimeout(pollWatched, delayFor(watchTick));
+}
+
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(watchTimer);
+  watchTimer = null;
+  if (!document.hidden && watched.size > 0) pollWatched();
+});
+
+async function pollWatched() {
+  watchTimer = null;
+  for (const [id, w] of watched) if (!w.li.isConnected) watched.delete(id);
+  if (watched.size === 0) return;
+  if (isExpired(Date.now() - watchStart)) {
+    for (const { li } of watched.values()) setLive(li, 'Still processing. Reload later.');
+    watched.clear();
+    return;
+  }
+  if (!shouldPoll({ hidden: document.hidden, elapsedMs: Date.now() - watchStart })) return;
+  const batch = [...watched].slice(0, MAX_PER_TICK);
+  const results = await Promise.all(batch.map(([id, w]) => pollOne(id, w)));
+  if (results.includes('auth')) {
+    for (const { li } of watched.values()) setLive(li, '');
+    watched.clear();
+    await showAuthProblem($('banner'));
+    return;
+  }
+  watchTick++;
+  scheduleWatch();
+}
+
+async function pollOne(id, { li, baseline }) {
+  let res;
+  try {
+    res = await fetch(`/api/captures/${encodeURIComponent(id)}`, { credentials: 'same-origin', redirect: 'manual' });
+  } catch {
+    return 'retry'; // offline: try again on the next tick
+  }
+  if (res.status === 401 || res.status === 403 || res.type === 'opaqueredirect') return 'auth';
+  if (res.status === 404) watched.delete(id);
+  const item = res.ok ? await res.json().catch(() => null) : null;
+  if (!item || !li.isConnected) return 'retry';
+  applyItem(li, item);
+  if (isSettled(item, baseline)) {
+    watched.delete(id);
+    setLive(li, '');
+  } else {
+    setLive(li, liveLabel(item.status));
+  }
+  return 'ok';
+}
+
+const LIVE_TEXTS = new Set(['Queued…', 'Processing…', 'Still processing. Reload later.']);
+// Shows the live state in the row message, unless the row shows something else (for example a save error).
+function setLive(li, text) {
+  const message = li.querySelector('p.status');
+  if (message && (message.textContent === '' || LIVE_TEXTS.has(message.textContent))) message.textContent = text;
+}
+
+// Updates status, help, summary, tags and open step details of one row in place. The edit form and focus stay.
+function applyItem(li, item) {
+  const badge = li.querySelector('.meta .badge');
+  if (badge) badge.textContent = item.status;
+  for (const [cls, text] of [['status-help', statusHelp(item.status)], ['summary', summaryOf(item)]]) {
+    const old = li.querySelector(`:scope > p.${cls}`);
+    if (!text) old?.remove();
+    else if (old) old.textContent = text;
+    else li.querySelector('.actions')?.parentElement.before(line(cls, text));
+  }
+  // The summary line goes after the help line: keep that order.
+  const help = li.querySelector(':scope > p.status-help');
+  const summary = li.querySelector(':scope > p.summary');
+  if (help && summary && help.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_PRECEDING) summary.before(help);
+  const fresh = itemShell({ title: '', badges: [], tags: item.tags, onTag: filterByTag }).querySelector('.item-tags');
+  const tags = li.querySelector('.item-tags');
+  if (tags && fresh) tags.replaceWith(fresh);
+  else if (tags) tags.remove();
+  else if (fresh) li.querySelector('.meta').after(fresh);
+  const panel = li.querySelector('.step-details');
+  if (panel && !panel.hidden) panel.replaceChildren(...stepLines(item.steps).map((text) => line('', text, 'li')));
 }
 
 function itemActions(item, li) {
@@ -245,7 +346,11 @@ function itemActions(item, li) {
       button('Start', '', async () => {
         const result = await callApi('POST', item.id, reprocessBody(from.value), message, { busy: 'Queueing...', failed: 'Not queued' });
         if (!result) return;
-        message.textContent = 'Queued. Reload the list to see the new status.';
+        // The status stays as it is until the worker starts, so note what it is now (status and steps) to see the change.
+        const now = await callApi('GET', item.id, null, message, { busy: 'Queueing...', failed: 'Not loaded' });
+        const current = now?.body ?? item;
+        watchItem(li, current, { status: current.status, signature: stepsSignature(current) });
+        message.textContent = liveLabel('captured');
         back();
       }),
       button('Cancel', 'secondary', back),

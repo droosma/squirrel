@@ -280,6 +280,7 @@ test('list: archive shows "Archived." then removes the item; the archived view r
 });
 
 test('list: in "All", archive and unarchive update the item in place with no leftover text', async () => {
+  mock.state.items.get('s4').status = 'summarised'; // a captured item would show the live "Queued…" text
   await p.goto(`${base}/index.html?q=Plain&archived=all`);
   await clickButton('Archive');
   await p.waitFor(`document.querySelector('#server-list .badge:nth-child(3)')?.textContent === 'archived'`, { what: 'archived badge in place' });
@@ -311,8 +312,41 @@ test('list: Reprocess from a chosen step sends POST /reprocess and returns focus
   await clickButton('Start');
   const post = await until(() => requests('POST', '/api/captures/s4/reprocess')[0], 'POST reprocess');
   assert.deepEqual(post.body, { fromStep: 'extract' });
-  await p.waitFor(`document.getElementById('server-list').textContent.includes('Queued.')`);
+  await p.waitFor(`document.getElementById('server-list').textContent.includes('Queued…')`);
   assert.equal(await p.evaluate(`document.activeElement.textContent`), 'Reprocess');
+});
+
+const rowText = `document.querySelector('#server-list li').textContent`;
+
+test('list: a captured item updates by itself when the worker finishes it; only its row changes', async () => {
+  mock.seed([{ id: 'w1', url: 'https://example.com/w1', title: 'Watch me', capturedAt: '2026-11-30T10:00:00.000Z' }]);
+  try {
+    await p.goto(`${base}/index.html?q=Watch`);
+    await p.waitFor(`${rowText}.includes('Queued…')`, { what: 'queued label' });
+    const listGets = requests('GET', '/api/captures').length;
+    const item = mock.state.items.get('w1');
+    item.status = 'processing';
+    await p.waitFor(`${rowText}.includes('Processing…')`, { what: 'processing label', timeout: 8000 });
+    Object.assign(item, { status: 'summarised', summary: 'Done by the worker.', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }] });
+    await p.waitFor(`${rowText}.includes('Done by the worker.') && !${rowText}.includes('Processing…')`, { what: 'summary', timeout: 10000 });
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .badge').textContent`), 'summarised');
+    assert.equal(requests('GET', '/api/captures').length, listGets, 'the list is not fetched again');
+  } finally {
+    mock.state.items.delete('w1');
+  }
+});
+
+test('list: a 401 while polling shows the sign-in state', async () => {
+  mock.seed([{ id: 'w2', url: 'https://example.com/w2', title: 'Watch auth', capturedAt: '2026-11-30T10:00:00.000Z' }]);
+  try {
+    await p.goto(`${base}/index.html?q=Watch`);
+    await p.waitFor(`${rowText}.includes('Queued…')`, { what: 'queued label' });
+    mock.state.auth = false;
+    await p.waitFor(`!document.getElementById('welcome').hidden`, { what: 'welcome page', timeout: 8000 });
+  } finally {
+    mock.state.auth = true;
+    mock.state.items.delete('w2');
+  }
 });
 
 test('list: Details toggles the step history and sets aria-expanded', async () => {
