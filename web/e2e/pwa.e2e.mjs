@@ -331,6 +331,31 @@ test('list: Details toggles the step history and sets aria-expanded', async () =
   assert.equal(await p.evaluate(`document.querySelector('.step-details').hidden`), true);
 });
 
+test('list: needs-extractor, blocked-auth and blocked-quota show a badge and an explanation; the blocked-quota filter works', async () => {
+  const at = '2026-11-25T10:00:00.000Z';
+  mock.seed([
+    { id: 'st1', url: 'https://example.com/st1', title: 'Status needs', status: 'needs-extractor', capturedAt: at },
+    { id: 'st2', url: 'https://example.com/st2', title: 'Status auth', status: 'blocked-auth', capturedAt: at },
+    { id: 'st3', url: 'https://example.com/st3', title: 'Status quota', status: 'blocked-quota', capturedAt: at },
+  ]);
+  try {
+    await p.goto(`${base}/index.html?q=Status`);
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 3`, { what: 'three items' });
+    const rows = await p.evaluate(`[...document.querySelectorAll('#server-list li')].map((li) => li.textContent)`);
+    for (const [status, help] of [['needs-extractor', /cannot be read.*extractor/], ['blocked-auth', /cannot log in.*Renew the token/], ['blocked-quota', /usage limit.*No action needed/]]) {
+      const row = rows.find((t) => t.includes(status));
+      assert.ok(row, `a row shows the ${status} badge`);
+      assert.match(row, help);
+    }
+    await p.evaluate(`(() => { const s = document.querySelector('select[name=status]'); s.value = 'blocked-quota'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await until(() => requests('GET', '/api/captures').some((r) => r.query === '?status=blocked-quota&q=Status'), 'GET with status=blocked-quota');
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 1`, { what: 'one item' });
+    assert.deepEqual(await serverTitles(), ['Status quota']);
+  } finally {
+    for (const id of ['st1', 'st2', 'st3']) mock.state.items.delete(id);
+  }
+});
+
 test('list: an edit while offline says so and keeps the input', async () => {
   await p.goto(`${base}/index.html?q=Another`);
   await clickButton('Edit');
