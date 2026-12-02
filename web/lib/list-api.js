@@ -83,6 +83,17 @@ export function failureMessage(result, failed = 'Not saved') {
   return `${failed} (HTTP ${result.status}). Try again later.`;
 }
 
+const STATUS_HELP = {
+  'needs-extractor': 'The page cannot be read with the generic fetch. There is no summary. Reprocess it after an extractor exists.',
+  'blocked-auth': 'The worker cannot log in to Claude Code. Renew the token, then use Reprocess.',
+  'blocked-quota': 'The Claude Code usage limit is reached. The worker tries again by itself later. No action needed.',
+};
+
+/** A short explanation for a status that needs the reader's attention, or '' for any other status. */
+export function statusHelp(status) {
+  return STATUS_HELP[status] ?? '';
+}
+
 export const FROM_STEPS = ['fetch', 'extract', 'summarise'];
 
 /** Body for POST /api/captures/{id}/reprocess. An unknown step falls back to the default, `fetch`. */
