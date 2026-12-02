@@ -22,7 +22,8 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 
    | File | Is |
    |---|---|
-   | `squirrel-<version>-linux-musl-x64.tar.gz` | the server: web host, worker, migration bundle, these scripts |
+   | `squirrel-<version>-linux-musl-x64.tar.gz` | the server for x86-64 hosts: web host, worker, migration bundle, these scripts |
+   | `squirrel-<version>-linux-musl-arm64.tar.gz` | the same for arm64 hosts (Proxmox VE for arm64, or Alpine on a Raspberry Pi) |
    | `squirrel-extension-<version>.zip` | the browser extension (`extension/README.md`) |
    | `<file>.sha256` | the SHA-256 checksum of the file |
    | `<file>.sigstore.json` | the build provenance attestation of the file (a Sigstore bundle) |
