@@ -304,6 +304,33 @@ test('list: delete asks for confirmation, then sends DELETE', async () => {
   assert.equal(await p.evaluate(`document.activeElement.id`), 'saved-heading');
 });
 
+test('list: Reprocess from a chosen step sends POST /reprocess and returns focus to the button', async () => {
+  await p.goto(`${base}/index.html?q=Plain`);
+  await clickButton('Reprocess');
+  await p.evaluate(`(() => { const s = document.querySelector('select[aria-label="Reprocess from step"]'); s.value = 'extract'; })()`);
+  await clickButton('Start');
+  const post = await until(() => requests('POST', '/api/captures/s4/reprocess')[0], 'POST reprocess');
+  assert.deepEqual(post.body, { fromStep: 'extract' });
+  await p.waitFor(`document.getElementById('server-list').textContent.includes('Queued.')`);
+  assert.equal(await p.evaluate(`document.activeElement.textContent`), 'Reprocess');
+});
+
+test('list: Details toggles the step history and sets aria-expanded', async () => {
+  mock.state.items.get('s4').steps = [
+    { step: 'fetch', handler: 'GenericHttpFetch', version: 1, status: 'done', runId: 'r1', finishedAt: '2026-11-23T10:01:00.000Z' },
+    { step: 'extract', handler: 'Readability', version: 1, status: 'failed', runId: 'r1', error: 'boom' },
+  ];
+  await p.goto(`${base}/index.html?q=Plain`);
+  await clickButton('Details');
+  await p.waitFor(`document.querySelectorAll('.step-details:not([hidden]) li').length === 2`, { what: 'two steps' });
+  const text = await p.evaluate(`document.querySelector('.step-details').textContent`);
+  assert.match(text, /fetch: done/);
+  assert.match(text, /extract: failed .*error: boom/);
+  assert.equal(await p.evaluate(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Details').getAttribute('aria-expanded')`), 'true');
+  await clickButton('Details');
+  assert.equal(await p.evaluate(`document.querySelector('.step-details').hidden`), true);
+});
+
 test('list: an edit while offline says so and keeps the input', async () => {
   await p.goto(`${base}/index.html?q=Another`);
   await clickButton('Edit');

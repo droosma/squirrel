@@ -214,30 +214,34 @@ function itemActions(item, li) {
     if (matchesArchived(filters.archived, !archived)) li.replaceWith(serverItem(result.body));
     else removeWithStatus(li, archived ? 'Restored.' : 'Archived.');
   });
+  const restore = () => actions.replaceChildren(edit, details, reprocess, archive, remove);
   const remove = button('Delete', 'secondary danger', () => {
+    const cancel = button('Cancel', 'secondary', () => { restore(); remove.focus(); });
     actions.replaceChildren(
       line('confirm', 'Delete for good? There is no undo.', 'span'),
       button('Yes, delete', 'danger', async () => {
         if (await callApi('DELETE', item.id, null, message, { notFoundIsDone: true })) removeWithStatus(li, 'Deleted.');
       }),
-      button('Cancel', 'secondary', () => actions.replaceChildren(edit, details, reprocess, archive, remove)),
+      cancel,
     );
+    cancel.focus();
   });
   const reprocess = button('Reprocess', 'secondary', () => {
     const from = document.createElement('select');
     from.setAttribute('aria-label', 'Reprocess from step');
     from.append(...FROM_STEPS.map((step) => new Option(step, step)));
-    const restore = () => actions.replaceChildren(edit, details, reprocess, archive, remove);
+    const back = () => { restore(); reprocess.focus(); };
     actions.replaceChildren(
       from,
       button('Start', '', async () => {
         const result = await callApi('POST', item.id, reprocessBody(from.value), message, { busy: 'Queueing...', failed: 'Not queued' });
         if (!result) return;
         message.textContent = 'Queued. Reload the list to see the new status.';
-        restore();
+        back();
       }),
-      button('Cancel', 'secondary', restore),
+      button('Cancel', 'secondary', back),
     );
+    from.focus();
   });
   const panel = document.createElement('ul');
   panel.className = 'step-details';
@@ -245,13 +249,16 @@ function itemActions(item, li) {
   const details = button('Details', 'secondary', async () => {
     if (!panel.hidden) {
       panel.hidden = true;
+      details.setAttribute('aria-expanded', 'false');
       return;
     }
     const result = await callApi('GET', item.id, null, message, { busy: 'Loading...', failed: 'Not loaded' });
     if (!result) return;
     panel.replaceChildren(...stepLines(result.body?.steps).map((text) => line('', text, 'li')));
     panel.hidden = false;
+    details.setAttribute('aria-expanded', 'true');
   });
+  details.setAttribute('aria-expanded', 'false');
   actions.append(edit, details, reprocess, archive, remove);
   box.append(actions, panel, message);
   return box;
