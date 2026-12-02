@@ -46,11 +46,58 @@ public sealed record CaptureListItem(
     IReadOnlyList<string> Tags,
     string? ArchivedAt,
     string UpdatedAt,
-    IReadOnlyList<ItemLink>? Links = null)
+    IReadOnlyList<ItemLink>? Links = null,
+    IReadOnlyList<SuggestedTag>? SuggestedTags = null)
 {
     public static CaptureListItem From(CaptureItem item) =>
         new(item.Id, item.SchemaVersion, item.Url, item.Title, item.Note, item.SourceType, item.Status, item.CapturedAt, item.ReceivedAt, item.Client,
             item.Summary, item.Tags, item.ArchivedAt, item.UpdatedAt, item.Links);
+}
+
+/// <summary>A tag the summary step suggests (D39). Kind is <see cref="SuggestedTagKinds.Existing"/> or <see cref="SuggestedTagKinds.New"/>.</summary>
+public sealed record SuggestedTag(string Tag, string Kind)
+{
+    /// <summary>
+    /// Reads <c>suggestedTags</c> of a summarise result. Untrusted: stored data is checked again (normalized, valid kind, at most 8).
+    /// A plain string is an old result (before 2026-12-02) and counts as existing. Null when there is nothing to show.
+    /// </summary>
+    public static IReadOnlyList<SuggestedTag>? FromResult(JsonElement? result)
+    {
+        if (result is not { ValueKind: JsonValueKind.Object } root || !root.TryGetProperty("suggestedTags", out var array) || array.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var tags = new List<SuggestedTag>();
+        foreach (var element in array.EnumerateArray())
+        {
+            var (raw, kind) = element.ValueKind switch
+            {
+                JsonValueKind.String => (element.GetString(), SuggestedTagKinds.Existing),
+                JsonValueKind.Object => (
+                    element.TryGetProperty("tag", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null,
+                    element.TryGetProperty("kind", out var k) && k.ValueKind == JsonValueKind.String && k.GetString() == SuggestedTagKinds.New
+                        ? SuggestedTagKinds.New : SuggestedTagKinds.Existing),
+                _ => (null, SuggestedTagKinds.Existing),
+            };
+            var tag = raw is null ? "" : TagRules.Normalize(raw);
+            if (tag.Length > 0 && tags.All(x => x.Tag != tag))
+            {
+                tags.Add(new SuggestedTag(tag, kind));
+            }
+        }
+
+        return tags.Count == 0 ? null : tags.Take(SuggestedTagKinds.MaxTotal).ToList();
+    }
+}
+
+public static class SuggestedTagKinds
+{
+    public const string Existing = "existing";
+    public const string New = "new";
+    public const int MaxExisting = 5;
+    public const int MaxNew = 3;
+    public const int MaxTotal = MaxExisting + MaxNew;
 }
 
 /// <summary>

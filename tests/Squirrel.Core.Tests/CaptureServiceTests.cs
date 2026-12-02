@@ -31,6 +31,31 @@ public class CaptureServiceTests
     }
 
     [Fact]
+    public async Task List_items_carry_the_suggested_tags_of_the_summarise_result_checked_again()
+    {
+        var withSteps = new CaptureService(store, queue, new FixedTimeProvider(DateTimeOffset.UnixEpoch), logger, store);
+        await withSteps.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
+        store.Items[CaptureValidatorTests.Id] = store.Items[CaptureValidatorTests.Id] with { Summary = "s", Status = "summarised" };
+        var result = System.Text.Json.JsonDocument.Parse(
+            """{"suggestedTags":[{"tag":"Rust!","kind":"new"},"old-style",{"tag":"rust","kind":"bogus"},{"tag":"","kind":"new"}]}""").RootElement.Clone();
+        store.History.Add((CaptureValidatorTests.Id, new CaptureStep("summarise", "ClaudeCodeHeadless", "1", "done", null, null, result, null)));
+
+        var list = await withSteps.ListAsync(new CaptureQuery(null, null, null, 10), CancellationToken.None);
+
+        Assert.Equal(
+            [new SuggestedTag("rust", "new"), new SuggestedTag("old-style", "existing")],
+            Assert.Single(list.Items).SuggestedTags);
+    }
+
+    [Fact]
+    public async Task List_items_without_a_summary_or_step_store_have_null_suggested_tags()
+    {
+        await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
+
+        Assert.Null(Assert.Single((await service.ListAsync(new CaptureQuery(null, null, null, 10), CancellationToken.None)).Items).SuggestedTags);
+    }
+
+    [Fact]
     public async Task Duplicate_id_returns_existing_status_and_does_not_enqueue()
     {
         await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);

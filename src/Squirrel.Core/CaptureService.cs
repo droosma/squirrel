@@ -47,12 +47,33 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
     public async Task<CaptureListResponse> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
     {
         var page = await store.ListAsync(query, cancellationToken);
-        return new CaptureListResponse(page.Items, page.ContinuationToken);
+        var items = new List<CaptureListItem>();
+        foreach (var item in page.Items)
+        {
+            items.Add(await WithSuggestionsAsync(item, cancellationToken));
+        }
+
+        return new CaptureListResponse(items, page.ContinuationToken);
+    }
+
+    /// <summary>Adds the summary step's suggested tags (contract v3). Only an item with a summary can have them; the Azure host has no step store.</summary>
+    private async Task<CaptureListItem> WithSuggestionsAsync(CaptureListItem item, CancellationToken cancellationToken)
+    {
+        if (steps is null || item.Summary is null)
+        {
+            return item;
+        }
+
+        var latest = CaptureStep.LatestPerStep(await steps.ListAsync(item.Id, cancellationToken));
+        var summarise = latest.FirstOrDefault(s => s.Step == PipelineSteps.Summarise && s.Status == StepStatus.Done);
+        return summarise is null ? item : item with { SuggestedTags = SuggestedTag.FromResult(summarise.Result) };
     }
 
     /// <summary>Applies the patch. Does not enqueue and does not change the pipeline fields. Null when no item has this id.</summary>
     public async Task<CaptureListItem?> UpdateAsync(string id, CapturePatch patch, CancellationToken cancellationToken) =>
-        await store.UpdateAsync(id, item => patch.Apply(item, time.GetUtcNow()), cancellationToken) is { } item ? CaptureListItem.From(item) : null;
+        await store.UpdateAsync(id, item => patch.Apply(item, time.GetUtcNow()), cancellationToken) is { } item
+            ? await WithSuggestionsAsync(CaptureListItem.From(item), cancellationToken)
+            : null;
 
     /// <summary>The full item with the latest step result per step name (contract v3). Null when no item has this id.</summary>
     public async Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken)

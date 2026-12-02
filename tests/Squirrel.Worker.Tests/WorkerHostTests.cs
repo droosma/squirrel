@@ -90,8 +90,8 @@ public class WorkerHostTests
         Assert.NotNull(await host.Services.GetRequiredService<IHeartbeatStore>().LastBeatAsync(WorkerHeartbeat.Pipeline, CancellationToken.None));
         Assert.Equal(("summarised", "A page about Rust ownership."), (article.Status, article.Summary));
         Assert.Equal(["fetch", "extract", "summarise", "links"], article.Steps.Select(s => s.Step));
-        Assert.Equal("rust", article.Steps[2].Result!.Value.GetProperty("suggestedTags")[0].GetString());
-        Assert.Equal(1, article.Steps[2].Result!.Value.GetProperty("suggestedTags").GetArrayLength());
+        Assert.Equal("rust", article.Steps[2].Result!.Value.GetProperty("suggestedTags")[0].GetProperty("tag").GetString());
+        Assert.Equal(2, article.Steps[2].Result!.Value.GetProperty("suggestedTags").GetArrayLength()); // the fake also proposes a new tag
         Assert.Empty(article.Tags);
         Assert.NotNull(await host.Services.GetRequiredService<IContentStore>().ReadAsync(articleId, Artifacts.Text, CancellationToken.None));
         Assert.Equal(("needs-extractor", (string?)null), (reel.Status, reel.Summary));
