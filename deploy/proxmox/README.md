@@ -110,7 +110,7 @@ The answers go into the container in a file with mode 0600. The installer reads 
 
 ## What the installer does
 
-- Packages: `aspnetcore10-runtime`, `postgresql18`, `postgresql18-client`, `nftables`, `ca-certificates`, `tzdata`, `curl`, `bash`, `logrotate`,
+- Packages: the .NET runtime `aspnetcore10-runtime` (through `squirrel.sh runtime`, the one place that names it), `postgresql18`, `postgresql18-client`, `nftables`, `ca-certificates`, `tzdata`, `curl`, `bash`, `logrotate`,
   and `cosign` and `jq` for the release check (D55).
   No compilers. An SSH server is removed if the template has one: use `pct enter <ctid>`.
 - Claude Code from Anthropic's signed apk repository (stable channel; the key checksum is checked). The installed version is pinned in
@@ -139,8 +139,8 @@ The answers go into the container in a file with mode 0600. The installer reads 
     `100.64/10`, `fc00::/7`, `fe80::/10` and more). Public addresses stay open: apk, Claude Code and the worker's fetches need HTTPS,
     and so does `squirrel-update` (`api.github.com`, `github.com`, `release-assets.githubusercontent.com`, `tuf-repo-cdn.sigstore.dev`).
     The worker also refuses non-public fetch targets itself (SEC-1).
-- Cron (`/etc/periodic/daily`, 02:00): `squirrel-backup`, then `squirrel-os-upgrade` (`apk update && apk upgrade`; when a package changed,
-  restart `postgresql`, `squirrel-web` and `squirrel-worker`).
+- Cron (`/etc/periodic/daily`, 02:00): `squirrel-backup`, then `squirrel-os-upgrade` (`apk update`, the .NET runtime, `apk upgrade`;
+  when a package changed: stop `squirrel-web` and `squirrel-worker`, restart `postgresql`, then start both services).
 - Logs in `/var/log/squirrel/` (folder `root:root` 0755): `web.log` (owner `squirrel`), `worker.log` (owner `squirrel-worker`),
   `backup.log` and `os-upgrade.log` (root). `/etc/logrotate.d/squirrel` rotates them weekly and keeps 8 compressed files.
 
@@ -165,7 +165,8 @@ bash squirrel.sh --update <ctid> --tarball /root/squirrel-0.2.0-linux-musl-x64.t
 Get `squirrel.sh` for the host with
 `curl -fsSLO https://raw.githubusercontent.com/droosma/squirrel/<tag>/deploy/proxmox/ct/squirrel.sh`.
 Every update makes the same three checks as the install (checksum, version, provenance with `cosign`). `--skip-provenance` skips only
-the provenance check. The GitHub API needs no token: the repository is public. An unauthenticated client may make 60 API calls per hour,
+the provenance check. Before the migrations, the update installs the .NET runtime that the new release names (`squirrel.sh runtime`
+of that release). The GitHub API needs no token: the repository is public. An unauthenticated client may make 60 API calls per hour,
 an update makes one.
 
 | Command | Does |
@@ -247,3 +248,6 @@ an anonymous `POST https://<host>/api/captures` → 401.
 - `squirrel-update` without options runs against a fake GitHub API on loopback (`SQUIRREL_GITHUB_API`): latest release, "already
   current", a release with an older tarball, a missing tag. The real GitHub API and a tag attestation are first used by release `v0.1.0`.
 - The test token is not a real Claude token, so no summary runs in the test.
+- `squirrel-os-upgrade` runs once with a changed package: the test installs an older `logrotate` from Alpine 3.21 first.
+- `deploy/test/test-update-from-v0.1.0.sh` installs the real `v0.1.0` GitHub Release (with its provenance check) and updates it to a
+  build of the tree. v0.1.0 has only an x64 tarball, so on an arm64 Docker host the container runs emulated.
