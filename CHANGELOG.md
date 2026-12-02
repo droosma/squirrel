@@ -9,9 +9,18 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
+This release adds GitHub links and tag suggestions to Instagram items, and the list updates by itself.
+
 ### Added
 
 - Instagram items get GitHub links: a repository named in the caption is confirmed by the GitHub API; a search match for a named project and author is shown as a guess (D59). Optional `GitHub:Token` setting.
+- Suggested tags show as chips on an item. Tap a chip to add the tag. The chips cover existing tags and new ones (D39).
+
+### Changed
+
+- A list item in the PWA updates by itself when its processing finishes. You do not need to reload the list.
 
 ## [0.3.0] - 2026-12-02
 
@@ -110,7 +119,8 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.3.0...HEAD
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/droosma/squirrel/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/droosma/squirrel/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/droosma/squirrel/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/droosma/squirrel/releases/tag/v0.1.0
