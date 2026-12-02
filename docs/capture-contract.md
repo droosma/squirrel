@@ -88,6 +88,7 @@ The Azure host does not apply these checks: the platform owns `/.auth`, and Azur
 | `POST /.auth/logout` | Self-hosted host. Ends the session, then redirects (302) to `post_logout_redirect_uri` (query string), else to `/`. The same origin check as "Request checks" applies (403 without a body). (SEC-3) |
 | `GET /.auth/logout` | Self-hosted host: does not end the session. Returns an HTML page with a logout button that sends the POST above, so a plain link still works. SWA: ends the session and redirects. |
 | `GET /.auth/me` | Returns the current user (below). Always 200. |
+| `GET /.auth/providers` | Self-hosted host. Returns `{ "providers": ["aad", "github"] }`: the ids that `/.auth/login/{provider}` accepts on this host (never 404 for a listed id). With the fake login (Development), both ids. Always 200, `Cache-Control: no-store`. SWA has no such route: the PWA then offers `["aad"]`. |
 
 `post_login_redirect_uri` and `post_logout_redirect_uri` must be same-origin: a path that starts with `/` (not `//` or `/\`), or an absolute URL with the app's own scheme, host and port.
 The self-hosted host answers 400 to any other value, so a login link cannot redirect to another site.

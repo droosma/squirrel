@@ -446,3 +446,44 @@ test('BUG-1: offline, the save of a synced share keeps the draft and says so; on
   assert.deepEqual(patch.body, { note: 'typed after the sync', tags: ['later'] });
   await p.waitFor(`document.getElementById('status').textContent === 'Saved and synced.'`, { what: 'saved' });
 });
+
+test('welcome page: signed out shows one GitHub button; the login returns to the list; the 403 state has Log out', async () => {
+  Object.assign(mock.state, { requireCookie: true });
+  const text = (sel) => p.evaluate(`document.querySelector(${js(sel)})?.textContent ?? null`);
+  try {
+    await p.goto(`${base}/index.html?q=rust`);
+    await p.waitFor(`!document.getElementById('welcome').hidden`, { what: 'welcome page' });
+    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#welcome a.oauth')].map((a) => [a.textContent, a.getAttribute('href')])`),
+      [['Sign in with GitHub', '/.auth/login/github?post_login_redirect_uri=%2Findex.html%3Fq%3Drust']]);
+    assert.equal(await p.evaluate(`document.getElementById('filters').hidden`), true);
+    assert.equal(await p.evaluate(`document.body.innerHTML.includes('/.auth/login/aad')`), false);
+
+    await p.evaluate(`document.querySelector('#welcome a.oauth').click()`); // the host sets the cookie and redirects back
+    await p.waitFor(`location.pathname === '/index.html' && location.search === '?q=rust' && document.getElementById('welcome').hidden`, { what: 'back on the list' });
+    await until(() => requests('GET', '/api/captures').some((r) => r.query.includes('q=rust')), 'GET list after the login');
+
+    mock.state.forbidden = true;
+    await p.goto(`${base}/index.html`);
+    await p.waitFor(`!document.getElementById('banner').hidden`, { what: '403 banner' });
+    assert.match(await text('#banner'), /tester.*no access.*sign in with an allowed account/);
+    assert.equal(await p.evaluate(`document.querySelectorAll('#banner form.logout button').length`), 1);
+    assert.equal(await p.evaluate(`document.getElementById('welcome').hidden`), true);
+  } finally {
+    Object.assign(mock.state, { requireCookie: false, forbidden: false });
+  }
+});
+
+test('a share made while signed out still goes to the outbox; the note page banner has the sign-in button', async () => {
+  mock.state.auth = false;
+  try {
+    await p.goto(`${base}/index.html`);
+    await share({ title: 'Signed out share', text: 'https://signed-out.example/a' });
+    await stubClose();
+    await p.evaluate(`document.getElementById('save-plain').click()`);
+    await p.waitFor(`document.querySelector('#banner a.oauth-github') !== null`, { what: 'sign-in button in the banner' });
+    assert.match(await p.evaluate(`document.getElementById('banner').textContent`), /Your shares stay on this device until then/);
+    assert.equal(await p.evaluate(`document.getElementById('status').textContent`), 'Saved on this device.');
+  } finally {
+    mock.state.auth = true;
+  }
+});
