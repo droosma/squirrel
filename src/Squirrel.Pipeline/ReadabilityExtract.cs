@@ -15,9 +15,12 @@ public sealed class ExtractOptions
 }
 
 /// <summary>Page metadata from the HTML head: OpenGraph first, then the plain tags.</summary>
-public sealed record PageMetadata(string? Title, string? Description, string? Image, string? CanonicalUrl, string? SiteName)
+public sealed record PageMetadata(
+    string? Title, string? Description, string? Image, string? CanonicalUrl, string? SiteName,
+    string? Type, string? Author, string? PublishedTime, string? Video, string? Language, IReadOnlyList<string> Keywords)
 {
     private const int MaxLength = 1000;
+    private const int MaxKeywords = 20;
 
     public static PageMetadata Read(IHtmlDocument document, Uri baseUrl)
     {
@@ -27,12 +30,73 @@ public sealed record PageMetadata(string? Title, string? Description, string? Im
 
         string? Url(string? value) => value is not null && Uri.TryCreate(baseUrl, value, out var url) && url.Scheme is "http" or "https" ? url.AbsoluteUri : null;
 
+        var ld = ReadJsonLd(document);
+
+        string? Text(JsonNode? node) => Clip(node switch
+        {
+            JsonValue v => v.TryGetValue<string>(out var text) ? text : null,
+            JsonArray { Count: > 0 } a => Text(a[0]),
+            JsonObject o => Text(o["name"]),
+            _ => null,
+        });
+
+        var keywords = document.QuerySelectorAll("meta[property]")
+            .Where(m => string.Equals(m.GetAttribute("property"), "article:tag", StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.GetAttribute("content"))
+            .Concat((Meta("name", "keywords") ?? "").Split(','))
+            .Concat(ld?["keywords"] switch
+            {
+                JsonArray a => a.Select(Text),
+                var other => (Text(other) ?? "").Split(','),
+            })
+            .Select(Clip).OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxKeywords).ToList();
+
         return new PageMetadata(
             Meta("property", "og:title") ?? Meta("name", "twitter:title") ?? Clip(document.Title),
             Meta("property", "og:description") ?? Meta("name", "description") ?? Meta("name", "twitter:description"),
             Url(Meta("property", "og:image") ?? Meta("name", "twitter:image")),
             Url(document.QuerySelector("link[rel=canonical]")?.GetAttribute("href") ?? Meta("property", "og:url")),
-            Meta("property", "og:site_name"));
+            Meta("property", "og:site_name"),
+            Meta("property", "og:type") ?? Text(ld?["@type"]),
+            Meta("property", "article:author") ?? Text(ld?["author"]),
+            Meta("property", "article:published_time") ?? Text(ld?["datePublished"]),
+            Url(Meta("property", "og:video") ?? Meta("property", "og:video:url")),
+            Clip(document.DocumentElement?.GetAttribute("lang")),
+            keywords);
+    }
+
+    /// <summary>The first schema.org node with a type, from the page's JSON-LD scripts (also inside @graph). Bad JSON is skipped.</summary>
+    private static JsonObject? ReadJsonLd(IHtmlDocument document)
+    {
+        foreach (var script in document.QuerySelectorAll("script[type]")
+                     .Where(s => string.Equals(s.GetAttribute("type"), "application/ld+json", StringComparison.OrdinalIgnoreCase)))
+        {
+            JsonNode? root;
+            try
+            {
+                root = JsonNode.Parse(script.TextContent);
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                continue;
+            }
+
+            var nodes = root switch
+            {
+                JsonArray a => a.OfType<JsonObject>(),
+                JsonObject o when o["@graph"] is JsonArray g => g.OfType<JsonObject>(),
+                JsonObject o => [o],
+                _ => [],
+            };
+            var node = nodes.FirstOrDefault(n => n["@type"] is not null);
+            if (node is not null)
+            {
+                return node;
+            }
+        }
+
+        return null;
     }
 
     private static string? Clip(string? value)
@@ -78,6 +142,12 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
             ["image"] = metadata.Image,
             ["canonicalUrl"] = metadata.CanonicalUrl,
             ["siteName"] = metadata.SiteName,
+            ["type"] = metadata.Type,
+            ["author"] = metadata.Author,
+            ["publishedTime"] = metadata.PublishedTime,
+            ["video"] = metadata.Video,
+            ["language"] = metadata.Language,
+            ["keywords"] = new JsonArray(metadata.Keywords.Select(k => (JsonNode?)JsonValue.Create(k)).ToArray()),
             ["textLength"] = text.Length,
         };
         context.Title = title ?? context.Item.Title;
