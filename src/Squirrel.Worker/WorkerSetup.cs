@@ -34,6 +34,7 @@ public static class WorkerSetup
 
         services.AddSingleton<IHandler>(sp =>
             new GenericHttpFetch(new HttpClient(GenericHttpFetch.CreateHttpHandler(fetch)) { Timeout = fetch.Timeout }, fetch, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<IHandler, InstagramCaptionExtract>();
         services.AddSingleton<IHandler, ReadabilityExtract>();
         services.AddSingleton<IHandler, ClaudeCodeHeadless>();
 

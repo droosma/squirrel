@@ -12,6 +12,9 @@ public sealed class ExtractOptions
 {
     /// <summary>Extracted text shorter than this is thin content: needs-extractor, no summary (D22).</summary>
     public int MinTextLength { get; set; } = 500;
+
+    /// <summary>An Instagram caption shorter than this is no content: needs-extractor (D58). A caption is short by nature, so this is far below D22.</summary>
+    public int InstagramMinCaptionLength { get; set; } = 40;
 }
 
 /// <summary>Page metadata from the HTML head: OpenGraph first, then the plain tags.</summary>
@@ -19,6 +22,8 @@ public sealed record PageMetadata(
     string? Title, string? Description, string? Image, string? CanonicalUrl, string? SiteName,
     string? Type, string? Author, string? PublishedTime, string? Video, string? Language, IReadOnlyList<string> Keywords)
 {
+    public const string Version = "metadata=3";
+
     private const int MaxLength = 1000;
     private const int MaxKeywords = 20;
 
@@ -54,7 +59,7 @@ public sealed record PageMetadata(
 
         return new PageMetadata(
             Meta("property", "og:title") ?? Meta("name", "twitter:title") ?? Clip(document.Title),
-            Meta("property", "og:description") ?? Meta("name", "description") ?? Meta("name", "twitter:description"),
+            Meta("property", "og:description") ?? Meta("name", "description") ?? Meta("name", "twitter:description") ?? Text(ld?["caption"]) ?? Text(ld?["description"]),
             Url(Meta("property", "og:image") ?? Meta("name", "twitter:image")),
             Url(document.QuerySelector("link[rel=canonical]")?.GetAttribute("href") ?? Meta("property", "og:url")),
             Meta("property", "og:site_name"),
@@ -128,7 +133,7 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
 
     public string Version => "1";
 
-    public string Configuration => $"minTextLength={options.MinTextLength};metadata=2";
+    public string Configuration => $"minTextLength={options.MinTextLength};{PageMetadata.Version}";
 
     public IReadOnlyList<string> Inputs => [Artifacts.Html, Artifacts.Page];
 

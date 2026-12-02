@@ -95,7 +95,7 @@ public class WorkerHostTests
         Assert.Empty(article.Tags);
         Assert.NotNull(await host.Services.GetRequiredService<IContentStore>().ReadAsync(articleId, Artifacts.Text, CancellationToken.None));
         Assert.Equal(("needs-extractor", (string?)null), (reel.Status, reel.Summary));
-        Assert.StartsWith("Thin content", reel.Steps[^1].Error);
+        Assert.StartsWith("No Instagram caption", reel.Steps[^1].Error);
         Assert.Single(cli.Calls);
         Assert.Null(await store.GetAsync(goneId, CancellationToken.None));
         Assert.Empty(((InMemoryProcessingQueue)queue).Messages);
