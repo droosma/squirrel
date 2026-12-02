@@ -9,22 +9,35 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
+This release fixes the installer on a real Proxmox host (the backup step) and adds status details to the PWA list.
+
 ### Added
 
 - A `linux-musl-arm64` server tarball next to the `linux-musl-x64` one, each with a `.sha256` and a `.sigstore.json`.
   The installer, `squirrel-update` and `ct/squirrel.sh` pick the release and the Alpine template for the host architecture.
+- The extract step reads structured page metadata (JSON-LD and article meta tags) into its result.
+- The PWA list has a reprocess button and shows the details of each step.
+- The PWA list explains the statuses needs-extractor, blocked-auth and blocked-quota with badges and a filter.
+- A test that installs the v0.1.0 release and updates it to a build of this tree.
+- Options notes for future features (capture clients, local development, extractors, harvesting, behaviours and others) in docs/research/.
 
 ### Changed
 
 - `squirrel-update` installs the .NET runtime that the new release needs before it runs the migrations. `squirrel.sh runtime`
   is now the one place that names the runtime package. The installer, `squirrel-os-upgrade` and the CI checks use it too.
+- Tags use the EF Core `PrimitiveCollection` mapping, so the tag filter stays on the server in a later EF Core version.
 - Microsoft.IdentityModel.Validators 8.25.0. Squirrel stays on .NET 10: every other package is on its newest 10.x version.
 
 ### Fixed
 
+- The installer failed at the backup step on a real Proxmox host: the squirrel helpers now run by full path under `pct exec`.
 - `squirrel-os-upgrade` failed after a night with a changed package: OpenRC restarted `squirrel-web` and `squirrel-worker`
   together with PostgreSQL, and the second restart failed ("Call to flock failed", "stopped by something else").
-  It now stops both services before it restarts PostgreSQL, and starts them after it.
+  It now stops both services before it restarts PostgreSQL, and starts them after it, and waits for a healthy worker at the end.
+- A page with JSON-LD that has duplicate keys no longer breaks the extract step. The extractor skips that JSON-LD.
+- Keyboard focus stays on the list action after you use it, and the details toggle has `aria-expanded`.
 
 ## [0.1.0] - 2026-11-30
 
@@ -81,5 +94,6 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.1.0...HEAD
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/droosma/squirrel/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/droosma/squirrel/releases/tag/v0.1.0
