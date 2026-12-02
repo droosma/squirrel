@@ -9,6 +9,14 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-02
+
+This release fixes GitHub links on Instagram items: they now work with real captions.
+
+### Fixed
+
+- Instagram items now get a GitHub link when the caption names a repository in the way real captions do (D59).
+
 ## [0.4.0] - 2026-12-02
 
 This release adds GitHub links and tag suggestions to Instagram items, and the list updates by itself.
@@ -119,7 +127,8 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.4.0...HEAD
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/droosma/squirrel/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/droosma/squirrel/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/droosma/squirrel/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/droosma/squirrel/compare/v0.1.0...v0.2.0
