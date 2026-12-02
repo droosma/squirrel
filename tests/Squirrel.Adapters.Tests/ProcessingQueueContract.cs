@@ -19,6 +19,9 @@ public abstract class ProcessingQueueContract
     /// <summary>The messages in the poison store of the last queue from <see cref="EmptyQueueAsync"/>.</summary>
     protected abstract Task<IReadOnlyList<ProcessingMessage>> PoisonMessagesAsync();
 
+    /// <summary>Lets <paramref name="span"/> of queue time pass. Real adapters wait; the in-memory adapter moves a fake clock.</summary>
+    protected virtual Task PassTimeAsync(TimeSpan span) => Task.Delay(span);
+
     private static ProcessingMessage Message(string itemId) => new(itemId, ProcessingReason.Captured);
 
     [Fact]
@@ -67,7 +70,7 @@ public abstract class ProcessingQueueContract
 
         Assert.True(await queue.CompleteAsync(job, CancellationToken.None));
 
-        await Task.Delay(PastShortLease);
+        await PassTimeAsync(PastShortLease);
         Assert.Null(await queue.ClaimAsync(Lease, null, CancellationToken.None));
         Assert.False(await queue.CompleteAsync(job, CancellationToken.None));
     }
@@ -80,7 +83,7 @@ public abstract class ProcessingQueueContract
         var first = (await queue.ClaimAsync(ShortLease, null, CancellationToken.None))!;
         Assert.Null(await queue.ClaimAsync(Lease, null, CancellationToken.None));
 
-        await Task.Delay(PastShortLease);
+        await PassTimeAsync(PastShortLease);
         var second = await queue.ClaimAsync(Lease, null, CancellationToken.None);
 
         Assert.NotNull(second);
@@ -120,7 +123,7 @@ public abstract class ProcessingQueueContract
         Assert.True(await queue.AbandonAsync(first, ShortLease, CancellationToken.None));
         Assert.Null(await queue.ClaimAsync(Lease, null, CancellationToken.None));
 
-        await Task.Delay(PastShortLease);
+        await PassTimeAsync(PastShortLease);
         Assert.Equal(2, (await queue.ClaimAsync(Lease, null, CancellationToken.None))?.Attempts);
     }
 
@@ -208,7 +211,7 @@ public abstract class ProcessingQueueContract
         var job = (await queue.ClaimAsync(ShortLease, null, CancellationToken.None))!;
 
         var renewed = await queue.RenewAsync(job, Lease, CancellationToken.None);
-        await Task.Delay(PastShortLease);
+        await PassTimeAsync(PastShortLease);
 
         Assert.NotNull(renewed);
         Assert.Equal((job.Id, job.Message, job.Attempts), (renewed.Id, renewed.Message, renewed.Attempts));
@@ -222,7 +225,7 @@ public abstract class ProcessingQueueContract
         var queue = await EmptyQueueAsync();
         await queue.EnqueueAsync(Message("a"), CancellationToken.None);
         var first = (await queue.ClaimAsync(ShortLease, null, CancellationToken.None))!;
-        await Task.Delay(PastShortLease);
+        await PassTimeAsync(PastShortLease);
         var second = (await queue.ClaimAsync(Lease, null, CancellationToken.None))!;
 
         Assert.Null(await queue.RenewAsync(first, Lease, CancellationToken.None));
@@ -260,7 +263,7 @@ public abstract class ProcessingQueueContract
         Assert.True(await queue.ReleaseAsync(first, ShortLease, CancellationToken.None));
         Assert.Null(await queue.ClaimAsync(Lease, null, CancellationToken.None));
 
-        await Task.Delay(PastShortLease);
+        await PassTimeAsync(PastShortLease);
         Assert.Equal(1, (await queue.ClaimAsync(Lease, null, CancellationToken.None))?.Attempts);
     }
 

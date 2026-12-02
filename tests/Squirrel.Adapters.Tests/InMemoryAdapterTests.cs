@@ -40,9 +40,18 @@ public class InMemoryHeartbeatStoreTests : HeartbeatStoreContract
 
 public class InMemoryProcessingQueueTests : ProcessingQueueContract
 {
-    private InMemoryProcessingQueue queue = new();
+    private readonly FakeClock clock = new();
+    private InMemoryProcessingQueue queue;
 
-    protected override Task<IProcessingQueue> EmptyQueueAsync() => Task.FromResult<IProcessingQueue>(queue = new InMemoryProcessingQueue());
+    public InMemoryProcessingQueueTests() => queue = new InMemoryProcessingQueue(clock);
+
+    protected override Task<IProcessingQueue> EmptyQueueAsync() => Task.FromResult<IProcessingQueue>(queue = new InMemoryProcessingQueue(clock));
+
+    protected override Task PassTimeAsync(TimeSpan span)
+    {
+        clock.Now += span;
+        return Task.CompletedTask;
+    }
 
     protected override Task<IReadOnlyList<ProcessingMessage>> PoisonMessagesAsync() => Task.FromResult(queue.PoisonMessages);
 
@@ -57,4 +66,12 @@ public class InMemoryProcessingQueueTests : ProcessingQueueContract
 
         Assert.Equal([new ProcessingMessage("c", "reprocess")], queue.Messages);
     }
+}
+
+/// <summary>A clock that moves only when a test moves it, so lease and delay expiry do not depend on real time.</summary>
+internal sealed class FakeClock : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = new(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
+
+    public override DateTimeOffset GetUtcNow() => Now;
 }
