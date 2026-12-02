@@ -76,8 +76,10 @@ public sealed record PageMetadata(
             try
             {
                 root = JsonNode.Parse(script.TextContent);
+                // Parse fills objects lazily: a duplicate key throws on first access. Read every node here.
+                _ = root?.ToJsonString();
             }
-            catch (System.Text.Json.JsonException)
+            catch (Exception e) when (e is System.Text.Json.JsonException or ArgumentException)
             {
                 continue;
             }
@@ -118,7 +120,7 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
 
     public string Version => "1";
 
-    public string Configuration => $"minTextLength={options.MinTextLength}";
+    public string Configuration => $"minTextLength={options.MinTextLength};metadata=2";
 
     public IReadOnlyList<string> Inputs => [Artifacts.Html, Artifacts.Page];
 

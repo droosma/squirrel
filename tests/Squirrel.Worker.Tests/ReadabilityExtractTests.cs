@@ -124,6 +124,22 @@ public class ReadabilityExtractTests
     }
 
     [Fact]
+    public async Task Json_ld_with_duplicate_keys_is_skipped_not_a_crash()
+    {
+        var html = """
+            <html><head><title>Dup</title>
+              <script type="application/ld+json">{"@type":"A","@type":"B"}</script>
+              <script type="application/ld+json">{"@type":"Article","author":{"name":"X","name":"Y"}}</script>
+              <script type="application/ld+json">{"@type":"BlogPosting","author":"Good"}</script>
+            </head><body></body></html>
+            """;
+
+        var result = Result(await new ReadabilityExtract(new ExtractOptions()).RunAsync(Context(html), CancellationToken.None));
+
+        Assert.Equal(["BlogPosting", "Good"], [result.GetProperty("type").GetString(), result.GetProperty("author").GetString()]);
+    }
+
+    [Fact]
     public async Task Thin_content_is_needs_extractor_with_no_text_and_keeps_the_metadata()
     {
         // Like an Instagram reel page for a client without a session: OpenGraph tags, almost no text.
