@@ -17,7 +17,7 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 1. Create the OAuth apps (README.md, "Register the Microsoft (Entra) app" and "Register the GitHub OAuth app").
    Callback URLs: `https://<host>/signin-oidc` (Microsoft) and `https://<host>/signin-github` (GitHub).
 2. Know the nginx IP address. The firewall in the LXC lets only this address in, and the app trusts forwarded headers only from it.
-3. Pick a release tag from https://github.com/droosma/squirrel/releases, for example `v0.1.0`. A release has these files
+3. Pick a release tag from https://github.com/droosma/squirrel/releases, for example `v0.2.0`. A release has these files
    (the `release` workflow builds them for a tag `v*`, DESIGN.md D55, D56):
 
    | File | Is |
@@ -47,23 +47,23 @@ The trust chain (INST-1, D55):
 **A. One command on the host.** Use the same tag twice:
 
 ```bash
-TAG=v0.1.0
+TAG=v0.2.0
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/droosma/squirrel/$TAG/deploy/proxmox/ct/squirrel.sh)" _ --version "$TAG"
 ```
 
 **B. A tarball that you downloaded.** Put the tarball, its `.sha256` and its `.sigstore.json` in one folder on the host, then:
 
 ```bash
-TAG=v0.1.0
+TAG=v0.2.0
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/droosma/squirrel/$TAG/deploy/proxmox/ct/squirrel.sh)" _ \
-  --version "$TAG" --tarball /root/squirrel-0.1.0-linux-musl-x64.tar.gz
+  --version "$TAG" --tarball /root/squirrel-0.2.0-linux-musl-x64.tar.gz
 ```
 
 The LXC checks the tarball in the same way as in A. It still needs internet access for the Sigstore trust root.
 
 `--skip-provenance` skips only check 3. It is an escape hatch, for example for a tarball that you built yourself.
 Use it only when you checked the tarball in another way, for example with
-`gh attestation verify squirrel-0.1.0-linux-musl-x64.tar.gz --repo droosma/squirrel` on your PC.
+`gh attestation verify squirrel-0.2.0-linux-musl-x64.tar.gz --repo droosma/squirrel` on your PC.
 A workflow artifact of a manual `release` run is attested for `refs/heads/main`, not for a tag, so the LXC refuses it.
 
 Add `--dry-run` to see every `pveam`, `pct` and `pvesh` command without running it.
