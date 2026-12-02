@@ -84,6 +84,9 @@ export function createMockApi() {
     if (req.method === 'GET' && id && url.pathname.split('/').length === 4) {
       return item ? send(res, 200, item) : send(res, 404, { error: 'not-found', message: 'No such item.' });
     }
+    if (req.method === 'POST' && id && url.pathname.endsWith('/reprocess')) {
+      return item ? send(res, 202, { id, status: 'captured', fromStep: body.fromStep }) : send(res, 404, { error: 'not-found', message: 'No such item.' });
+    }
     if (req.method === 'PATCH' && id) {
       if (!item) return send(res, 404, { error: 'not-found', message: 'No such item.' });
       if ('note' in body) item.note = body.note;
