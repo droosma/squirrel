@@ -2,7 +2,7 @@
 // Set BROWSER_PATH to use another Chromium browser.
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -31,14 +31,17 @@ export async function launch({ extraArgs = [], pipe = false } = {}) {
   const exe = findBrowser();
   if (!exe) throw new Error('No Chromium browser found. Set BROWSER_PATH.');
   const profile = await mkdtemp(join(tmpdir(), 'squirrel-e2e-'));
-  const proc = spawn(exe, [
+  const args = [
     '--headless=new', pipe ? '--remote-debugging-pipe' : '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-sync', ...extraArgs, 'about:blank',
-  ], { stdio: pipe ? ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'ignore', 'pipe'] });
+    '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-sync', '--enable-logging=stderr', ...extraArgs, 'about:blank',
+  ];
+  const proc = spawn(exe, args, { stdio: pipe ? ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'ignore', 'pipe'] });
   let stderr = '';
-  proc.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-2000); });
+  proc.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-8000); });
+  let exit = null; // set when the browser process ends
+  proc.on('exit', (code, signal) => { exit = `exit code ${code}, signal ${signal}`; });
 
-  const transport = pipe ? pipeTransport(proc) : await socketTransport(profile, proc, exe, () => stderr);
+  const transport = pipe ? pipeTransport(proc) : await socketTransport(profile, proc, () => ({ exe, args, stderr, exit }));
   let nextId = 1;
   const pending = new Map();
   const listeners = [];
@@ -111,18 +114,26 @@ function pipeTransport(proc) {
 }
 
 /** CDP over a WebSocket: the browser writes its port to DevToolsActivePort in the profile. */
-async function socketTransport(profile, proc, exe, stderr) {
+async function socketTransport(profile, proc, diagnostics) {
   let endpoint = null;
   for (let i = 0; i < 300 && !endpoint; i++) { // a cold start on a CI runner can take more than 10 s
     await sleep(100);
+    if (diagnostics().exit) break; // the browser already ended: waiting longer cannot help
     try {
       const [port, path] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n');
       endpoint = `ws://127.0.0.1:${port.trim()}${path.trim()}`;
     } catch { /* not written yet */ }
   }
   if (!endpoint) {
+    const { exe, args, stderr, exit } = diagnostics();
+    const profileFiles = await readdir(profile).catch((err) => `unreadable: ${err.message}`);
     proc.kill();
-    throw new Error(`The browser (${exe}) did not open a DevTools port within 30 s. stderr:\n${stderr()}`);
+    throw new Error([
+      `The browser did not open a DevTools port (${exit ?? 'still running after 30 s'}).`,
+      `command: ${exe} ${args.join(' ')}`,
+      `profile files: ${JSON.stringify(profileFiles)}`,
+      `stderr (last 8000 chars):\n${stderr}`,
+    ].join('\n'));
   }
 
   const ws = new WebSocket(endpoint);
