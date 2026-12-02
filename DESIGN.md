@@ -224,7 +224,7 @@ Source: a comparison with Karakeep (https://github.com/karakeep-app/karakeep, ht
 - **OCR on images is a processing step**, for shared images and screenshots.
 - **Structured page metadata ("SEO data") matters; banner images do not.** `PageMetadata` (`src/Squirrel.Pipeline/ReadabilityExtract.cs`) reads only title, description, image, canonical URL and site name. Candidates: schema.org JSON-LD (type, author, datePublished, keywords), `article:*` meta (published time, author, tags), `og:type`, `og:video`, meta keywords, page language. Thin pages (Instagram, YouTube) carry their caption or description here.
 - **RSS = a timed background source with an interest filter.** The user wants "this is something you are interested in", not everything a feed publishes. The filter design is open.
-- **Hooks into the flow per item: an actor or queue model.** Behaviours attach to an item's flow (webhooks would be one behaviour). Builds on queue `kind`/`lane` (D50) and the plan per item (D51). Design open.
+- **Hooks into the flow per item: an actor or queue model.** Behaviours attach to an item's flow (webhooks would be one behaviour). Builds on queue `kind`/`lane` (D50) and the plan per item (D51). Design open. Options note: [docs/research/per-item-behaviours.md](docs/research/per-item-behaviours.md) (issue #14).
 - **Importers** (Pocket, browser bookmarks, Omnivore, Linkwarden): eventually.
 - Not discussed yet: client-side capture from the extension (send the rendered page, as Karakeep does with SingleFile), duplicate-URL modes, an MCP server (see Parked: Query port).
 
