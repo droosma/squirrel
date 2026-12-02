@@ -14,6 +14,18 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 - A `linux-musl-arm64` server tarball next to the `linux-musl-x64` one, each with a `.sha256` and a `.sigstore.json`.
   The installer, `squirrel-update` and `ct/squirrel.sh` pick the release and the Alpine template for the host architecture.
 
+### Changed
+
+- `squirrel-update` installs the .NET runtime that the new release needs before it runs the migrations. `squirrel.sh runtime`
+  is now the one place that names the runtime package. The installer, `squirrel-os-upgrade` and the CI checks use it too.
+- Microsoft.IdentityModel.Validators 8.25.0. Squirrel stays on .NET 10: every other package is on its newest 10.x version.
+
+### Fixed
+
+- `squirrel-os-upgrade` failed after a night with a changed package: OpenRC restarted `squirrel-web` and `squirrel-worker`
+  together with PostgreSQL, and the second restart failed ("Call to flock failed", "stopped by something else").
+  It now stops both services before it restarts PostgreSQL, and starts them after it.
+
 ## [0.1.0] - 2026-11-30
 
 The first public release. It holds the capture path, the processing pipeline and the self-hosted installer for Proxmox VE.
