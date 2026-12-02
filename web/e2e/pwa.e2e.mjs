@@ -390,6 +390,31 @@ test('list: needs-extractor, blocked-auth and blocked-quota show a badge and an 
   }
 });
 
+test('list: a confirmed link is shown as a link and a guess is labeled as a guess (D59)', async () => {
+  mock.seed([{
+    id: 'ln1', url: 'https://www.instagram.com/reel/Df75QIqDYcg/', title: 'Linked reel', sourceType: 'instagram', status: 'summarised', capturedAt: '2026-11-25T10:00:00.000Z',
+    summary: 'The shadcn Improve agent skill.',
+    links: [
+      { url: 'https://github.com/shadcn-ui/ui', status: 'confirmed', title: 'shadcn-ui/ui' },
+      { url: 'https://github.com/shadcn/skills', status: 'guess', title: 'shadcn/skills' },
+    ],
+  }]);
+  try {
+    await p.goto(`${base}/index.html?q=Linked`);
+    await p.waitFor(`document.querySelectorAll('#server-list .links li').length === 2`, { what: 'two links' });
+    const rows = await p.evaluate(`[...document.querySelectorAll('#server-list .links li')].map((li) => [li.textContent, li.querySelector('a').href])`);
+    assert.deepEqual(rows, [['Link: shadcn-ui/ui', 'https://github.com/shadcn-ui/ui'], ['Possible link (a guess): shadcn/skills', 'https://github.com/shadcn/skills']]);
+    if (process.env.SHOT) { // optional: save a screenshot as PR proof
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 780, height: 620, deviceScaleFactor: 1, mobile: false }, p.sessionId);
+      await p.evaluate('window.scrollTo(0, 280)');
+      const shot = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+      await (await import('node:fs/promises')).writeFile(process.env.SHOT, Buffer.from(shot.data, 'base64'));
+    }
+  } finally {
+    mock.state.items.delete('ln1');
+  }
+});
+
 test('list: an edit while offline says so and keeps the input', async () => {
   await p.goto(`${base}/index.html?q=Another`);
   await clickButton('Edit');
