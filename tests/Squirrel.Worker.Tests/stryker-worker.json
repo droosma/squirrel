@@ -1,7 +1,6 @@
 {
   "stryker-config": {
     "project": "Squirrel.Worker.csproj",
-    "since": { "ignore-changes-in": ["**/*.Tests.csproj"] },
     "reporters": ["html", "progress", "cleartext"],
     "thresholds": { "high": 90, "low": 70, "break": 50 }
   }

@@ -21,7 +21,7 @@ check() {
     git add -A && git commit -q -m change
     local json names
     json="$(bash "$plan" main)"
-    names="$(grep -o '"name":"[^"]*"' <<< "$json" | cut -d'"' -f4 | paste -sd, -)"
+    names="$(grep -o '"name":"[^"]*"' <<< "$json" | cut -d'"' -f4 | paste -sd, - || true)"
     echo "$label: $json"
     if [ "$names" != "$expected" ]; then echo "FAIL $label: expected [$expected] got [$names]"; fail=1; fi
 }
@@ -29,7 +29,7 @@ check() {
 check "JobProcessor only" "core-jobs" src/Squirrel.Core/Pipeline/JobProcessor.cs
 check "Core file" "core" src/Squirrel.Core/Access.cs
 check "Core and JobProcessor" "core,core-jobs" src/Squirrel.Core/Access.cs src/Squirrel.Core/Pipeline/JobProcessor.cs
-check "Test csproj bump" "api" tests/Squirrel.Api.Tests/Squirrel.Api.Tests.csproj
+check "Test csproj bump still runs its job" "api" tests/Squirrel.Api.Tests/Squirrel.Api.Tests.csproj
 check "Shared file" "core,api,adapters,api-web,pipeline,worker,core-jobs" Directory.Build.props
 check "Unrelated file" "" README.md
 exit "$fail"
