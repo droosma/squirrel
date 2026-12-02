@@ -223,7 +223,7 @@ Source: a comparison with Karakeep (https://github.com/karakeep-app/karakeep, ht
 - **Video and audio (yt-dlp) is a processing step**, owned by a source adapter (first: YouTube). It feeds transcription and analysis. It is not a capture feature.
 - **OCR on images is a processing step**, for shared images and screenshots.
 - **Structured page metadata ("SEO data") matters; banner images do not.** `PageMetadata` (`src/Squirrel.Pipeline/ReadabilityExtract.cs`) reads only title, description, image, canonical URL and site name. Candidates: schema.org JSON-LD (type, author, datePublished, keywords), `article:*` meta (published time, author, tags), `og:type`, `og:video`, meta keywords, page language. Thin pages (Instagram, YouTube) carry their caption or description here.
-- **RSS = a timed background source with an interest filter.** The user wants "this is something you are interested in", not everything a feed publishes. The filter design is open.
+- **RSS = a timed background source with an interest filter.** The user wants "this is something you are interested in", not everything a feed publishes. The filter design is open. Options note: [docs/research/rss-interest-filter.md](docs/research/rss-interest-filter.md) (issue #13).
 - **Hooks into the flow per item: an actor or queue model.** Behaviours attach to an item's flow (webhooks would be one behaviour). Builds on queue `kind`/`lane` (D50) and the plan per item (D51). Design open. Options note: [docs/research/per-item-behaviours.md](docs/research/per-item-behaviours.md) (issue #14).
 - **Importers** (Pocket, browser bookmarks, Omnivore, Linkwarden): eventually.
 - Duplicate-URL modes: options note in `docs/research/duplicate-url.md` (issue #16). No option chosen.
