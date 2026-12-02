@@ -227,7 +227,8 @@ Source: a comparison with Karakeep (https://github.com/karakeep-app/karakeep, ht
 - **Hooks into the flow per item: an actor or queue model.** Behaviours attach to an item's flow (webhooks would be one behaviour). Builds on queue `kind`/`lane` (D50) and the plan per item (D51). Design open.
 - **Importers** (Pocket, browser bookmarks, Omnivore, Linkwarden): eventually.
 - Duplicate-URL modes: options note in `docs/research/duplicate-url.md` (issue #16). No option chosen.
-- Not discussed yet: client-side capture from the extension (send the rendered page, as Karakeep does with SingleFile), an MCP server (see Parked: Query port).
+- Client-side capture from the extension (send the rendered page, as Karakeep does with SingleFile): options note in `docs/research/rendered-page-capture.md` (issue #15). No option chosen.
+- Not discussed yet: an MCP server (see Parked: Query port).
 
 ## Parked (with what unblocks each)
 
