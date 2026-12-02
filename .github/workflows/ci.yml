@@ -74,10 +74,12 @@ jobs:
       - name: Build the bundle
         run: dotnet ef migrations bundle --project src/Squirrel.Adapters --configuration Release --target-runtime linux-musl-x64 --output bundle/efbundle
       # Proof that the bundle runs where it will run: Alpine with the apk .NET runtime. A second run must find nothing to apply.
+      # The runtime comes from the same command as on the LXC (squirrel.sh runtime).
       - name: Run the bundle on Alpine against Postgres
         run: |
-          docker run --rm --network host -v "$PWD/bundle:/bundle:ro" alpine:3.23 sh -ec '
-            apk add --no-cache -q dotnet10-runtime
+          docker run --rm --network host -v "$PWD/bundle:/bundle:ro" -v "$PWD/deploy:/deploy:ro" alpine:3.23 sh -ec '
+            apk add -q bash
+            bash /deploy/proxmox/install/squirrel.sh runtime
             cs="Host=127.0.0.1;Database=squirrel;Username=squirrel;Password=squirrel"
             /bundle/efbundle --connection "$cs"
             /bundle/efbundle --connection "$cs" | tee /tmp/second.log

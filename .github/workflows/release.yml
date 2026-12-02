@@ -57,8 +57,9 @@ jobs:
           RID: ${{ matrix.rid }}
         run: |
           docker run --rm -e RID -v "$PWD/dist:/dist:ro" alpine:3.23 sh -ec '
-            apk add -q aspnetcore10-runtime
             mkdir /r && tar -xzf /dist/squirrel-*-$RID.tar.gz -C /r
+            apk add -q bash
+            bash /r/deploy/proxmox/install/squirrel.sh runtime
             cd /dist && sha256sum -c squirrel-*-$RID.tar.gz.sha256
             test -f /r/app/Squirrel.Api.Web.dll && test -f /r/app/wwwroot/index.html && test -f /r/worker/Squirrel.Worker.dll && test -f /r/deploy/proxmox/install/squirrel-install.sh
             chmod +x /r/efbundle && /r/efbundle --help > /dev/null

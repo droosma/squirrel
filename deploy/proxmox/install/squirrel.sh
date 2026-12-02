@@ -5,6 +5,7 @@
 #
 #   squirrel-update [--version <tag> | --from <tarball>] [--skip-provenance]
 #   squirrel.sh fetch (--version <tag> | --from <tarball>) --to <folder> [--skip-provenance]   (squirrel-install.sh uses it)
+#   squirrel.sh runtime   installs the .NET runtime of this release (squirrel-install.sh, squirrel-update and CI use it)
 #
 # Without --version and --from, squirrel-update installs the latest GitHub Release of $SQUIRREL_REPO (DESIGN.md D55).
 # It does nothing when that release is the current one. Every release is checked before anything in it runs (INST-1, D55):
@@ -30,6 +31,8 @@ SQUIRREL_REPO="${SQUIRREL_REPO:-droosma/squirrel}"
 # Only deploy/test/test-install.sh sets another API address. The provenance check does not trust the API.
 GITHUB_API="${SQUIRREL_GITHUB_API:-https://api.github.com}"
 OIDC_ISSUER=https://token.actions.githubusercontent.com
+# The ASP.NET Core runtime of this release, from the Alpine stable repositories (D32). The only place that names it.
+RUNTIME_PACKAGE=aspnetcore10-runtime
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
@@ -61,6 +64,13 @@ need_tools() {
         # shellcheck disable=SC2086 # one package name per word
         apk add -q $missing
     fi
+}
+
+# Installs RUNTIME_PACKAGE. squirrel-update runs it from the new release's script, so a release that needs another
+# runtime gets it before its migration bundle runs.
+ensure_runtime() {
+    apk update -q
+    apk add -q "$RUNTIME_PACKAGE"
 }
 
 # The build provenance check (INST-1, D55). cosign verifies the Sigstore bundle against the Sigstore public-good trust root
@@ -266,6 +276,8 @@ cmd_update() {
     chmod -R u=rwX,go=rX "$ROOT/releases/$new"
     chmod 0755 "$ROOT/releases/$new/efbundle"
     install_tools "$ROOT/releases/$new"
+    # The runtime that the new release needs, from the new release's own script (the migration bundle needs it too).
+    bash "$LIB_DIR/squirrel.sh" runtime
 
     # Expand/contract (D31): the previous release keeps working on the new schema, so a failed start can switch back.
     log "Applying database migrations"
@@ -337,7 +349,7 @@ cmd_backup() {
 cmd_os_upgrade() {
     local before after
     before="$(apk info -v | sort | md5sum)"
-    apk update -q
+    ensure_runtime
     apk upgrade -q
     after="$(apk info -v | sort | md5sum)"
     if [ "$before" = "$after" ]; then
@@ -359,6 +371,7 @@ main() {
     case "$cmd" in
         update) cmd_update "$@" ;;
         fetch) cmd_fetch "$@" ;;
+        runtime) ensure_runtime ;;
         rollback) cmd_rollback ;;
         status) cmd_status ;;
         backup) cmd_backup ;;
