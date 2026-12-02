@@ -52,7 +52,7 @@ Android share sheet
 |---|---|---|
 | D1 | v1 = capture + generic summary | Gives value from week one and proves the whole pipeline. |
 | D2 | Unreadable items are parked with status `needs-extractor` | Nothing is lost. Reprocessing fills them in later. |
-| D3 | Client = PWA with Web Share Target. On Android, read the URL from the `text` field (or `title`), because Android leaves `url` empty. Flow: the service worker saves the share, redirects (303) to a note page, then syncs | One web app is both the share target and the list view, also on desktop. No Play Store. |
+| D3 | Client = PWA with Web Share Target. On Android, read the URL from the `text` field (or `title`), because Android leaves `url` empty. Flow: the service worker saves the share, redirects (303) to a note page, then syncs | One web app is both the share target and the list view, also on desktop. No Play Store. Which Android browsers can install the PWA and appear in the share sheet: [docs/research/android-browser-install.md](docs/research/android-browser-install.md). |
 | D4 | Ports in v1: Capture (inbound), CaptureStore and ProcessingQueue (outbound) | You can swap clients, store and queue without changes to the core. Nothing speculative. |
 | D5 | Processing = one in-process pipeline runner with an `IHandler` contract and a handler registry | Handlers are easy to add, swap and test. One process is easy to debug. |
 | D6 | Every step stores its result with handler name + version | You can rerun one step with a new handler version and compare old and new output. This also implements D2. |
