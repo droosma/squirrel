@@ -260,6 +260,8 @@ lxc "apk add -q --repository https://dl-cdn.alpinelinux.org/alpine/v3.21/main 'l
 check "logrotate is older than the 3.23 version before the OS update" lxc "apk version -l '<' logrotate | grep -q '^logrotate-'"
 lxc "squirrel-os-upgrade" || fail "squirrel-os-upgrade with a changed package exits 0"
 check "logrotate is upgraded" lxc "! apk version -l '<' logrotate | grep -q '^logrotate-'"
+# The services need a few seconds to start after the restart: wait for a fresh worker heartbeat before the health checks.
+lxc "for _ in \$(seq 1 45); do curl -fs http://127.0.0.1:8080/health | grep -qF '\"worker\":\"healthy\"' && exit 0; sleep 2; done; exit 1" || true
 check "/health is 200 after the OS update" healthy
 check "/health: store, queue, migrations, worker and disk healthy after the OS update" health_has '"checks":{"store":"healthy","queue":"healthy","migrations":"healthy","worker":"healthy","disk":"healthy"}'
 os_upgrade_idle() {
