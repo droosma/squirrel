@@ -60,16 +60,40 @@ public class GitHubLinksTests
         Assert.Equal(["repo nobody/nothing"], github.Calls);
     }
 
+    private const string Caption1 = "Improve is a free, open source agent skill from shadcn, the creator of shadcn/ui. Your most capable model audits the codebase and writes self-contained plans, then cheaper models do the building, and it never edits your source code itself. Would you let your best model only plan? Comment PLAN and I'll send you the link. #claudecode #aitools #opensource #shadcn #aicoding";
+
+    private const string Caption2 = "... The board is based on RemiFM's open-source USB-LiDAR-VL53L9 design ...";
+
     [Fact]
-    public async Task A_named_project_and_author_gives_one_checked_guess()
+    public async Task Caption_1_gives_the_repo_whose_name_is_a_word_of_the_caption_with_one_search_for_the_author_only()
     {
-        var github = new StubGitHub(matches: [Repo("shadcn/skills")]);
+        var github = new StubGitHub(matches: [Repo("shadcn/improve"), Repo("shadcn/unrelated")]);
 
-        var (outcome, context) = await Run(github, "Improve agent skill from shadcn, the creator of shadcn/ui. Comment PLAN and I'll send you the link");
+        var (_, context) = await Run(github, Caption1);
 
-        Assert.Equal([new ItemLink("https://github.com/shadcn/skills", "guess", "shadcn/skills")], context.Links);
-        Assert.Equal("Improve agent skill from shadcn the user:shadcn", Assert.Single(github.Calls)[7..]);
-        Assert.Equal(1, JsonSerializer.SerializeToElement(outcome.Result).GetProperty("guesses").GetInt32());
+        Assert.Equal([new ItemLink("https://github.com/shadcn/improve", "confirmed", "shadcn/improve")], context.Links);
+        Assert.Equal("search user:shadcn", Assert.Single(github.Calls));
+    }
+
+    [Fact]
+    public async Task Caption_2_gives_the_repo_named_after_a_possessive_owner_by_an_exact_lookup()
+    {
+        var github = new StubGitHub(repo: (o, n) => o == "RemiFM" && n == "USB-LiDAR-VL53L9" ? Repo("RemiFM/USB-LiDAR-VL53L9") : null);
+
+        var (_, context) = await Run(github, Caption2);
+
+        Assert.Equal([new ItemLink("https://github.com/RemiFM/USB-LiDAR-VL53L9", "confirmed", "RemiFM/USB-LiDAR-VL53L9")], context.Links);
+        Assert.Equal(["repo RemiFM/USB-LiDAR-VL53L9"], github.Calls);
+    }
+
+    [Fact]
+    public async Task A_stop_word_is_never_an_author_or_a_search_term()
+    {
+        var github = new StubGitHub();
+
+        await Run(github, "Here is it, from the best. It's a tool that helps");
+
+        Assert.Empty(github.Calls);
     }
 
     [Fact]
@@ -81,14 +105,13 @@ public class GitHubLinksTests
     }
 
     [Fact]
-    public async Task Many_matches_give_at_most_the_maximum_number_of_guesses_all_marked_as_guess()
+    public async Task Many_matches_give_at_most_the_maximum_number_of_links()
     {
-        var github = new StubGitHub(matches: [Repo("a/1"), Repo("a/2"), Repo("a/3"), Repo("a/4")]);
+        var github = new StubGitHub(matches: [Repo("a/one"), Repo("a/two"), Repo("a/three"), Repo("a/four")]);
 
-        var (_, context) = await Run(github, "A tool by @a that does things");
+        var (_, context) = await Run(github, "A tool by @a: one two three four");
 
         Assert.Equal(3, context.Links!.Count);
-        Assert.All(context.Links, l => Assert.Equal(LinkStatus.Guess, l.Status));
     }
 
     [Fact]
@@ -98,7 +121,7 @@ public class GitHubLinksTests
 
         await Run(github, "stars:>1 user:evil from bob org:x fork:true");
 
-        Assert.Equal("stars 1 user evil from bob user:bob", Assert.Single(github.Calls)[7..]);
+        Assert.Equal("search user:bob", Assert.Single(github.Calls));
     }
 
     [Fact]
