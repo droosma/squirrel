@@ -20,6 +20,8 @@ This release fixes the installer on a real Proxmox host (the backup step) and ad
 - The extract step reads structured page metadata (JSON-LD and article meta tags) into its result.
 - The PWA list has a reprocess button and shows the details of each step.
 - The PWA list explains the statuses needs-extractor, blocked-auth and blocked-quota with badges and a filter.
+- A welcome page with one sign-in button per login provider of the host ("Sign in with GitHub", "Sign in with Microsoft") when nobody is signed in,
+  and `GET /.auth/providers` on the self-hosted web host, which lists those providers.
 - A test that installs the v0.1.0 release and updates it to a build of this tree.
 - Options notes for future features (capture clients, local development, extractors, harvesting, behaviours and others) in docs/research/.
 
@@ -32,6 +34,7 @@ This release fixes the installer on a real Proxmox host (the backup step) and ad
 
 ### Fixed
 
+- The login link went to `/.auth/login/aad` on a host with only GitHub configured, and returned 404. The PWA now links to the providers of the host.
 - The installer failed at the backup step on a real Proxmox host: the squirrel helpers now run by full path under `pct exec`.
 - `squirrel-os-upgrade` failed after a night with a changed package: OpenRC restarted `squirrel-web` and `squirrel-worker`
   together with PostgreSQL, and the second restart failed ("Call to flock failed", "stopped by something else").
