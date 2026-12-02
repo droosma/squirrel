@@ -240,7 +240,7 @@ Source: a comparison with Karakeep (https://github.com/karakeep-app/karakeep, ht
 | Knowledge store (graph + vectors) and entity resolution | v2. Options: Cosmos DB vector search, PostgreSQL + pgvector/Apache AGE, Neo4j. |
 | Query port (MCP server over the store) for deep dives in Claude Code | v2, or earlier if wanted. |
 | Digests, TTS, private podcast feed, research runs | v2+, after the knowledge store. |
-| Harvesting agent (an agent that reaches into sources and collects content), e.g. https://github.com/Panniantong/Agent-Reach | Raised by the user 2026-11-29 as a later idea. Revisit after capture polish and content collection. |
+| Harvesting agent (an agent that reaches into sources and collects content), e.g. https://github.com/Panniantong/Agent-Reach. Options note: [docs/research/harvesting-agent.md](docs/research/harvesting-agent.md) (issue #22), no option chosen | Raised by the user 2026-11-29 as a later idea. The owner's decision on the questions in the note. |
 | More capture clients (browser extension, email forward) | A need. The Capture port already supports them. |
 | Old items lack the `text` artifact (issue #24). Options: accept, SQL copy, read fallback, backfill job. See [docs/research/old-items-text-artifact.md](docs/research/old-items-text-artifact.md) | The owner's decision. |
 
