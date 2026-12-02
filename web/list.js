@@ -6,7 +6,7 @@
 import { isHttpUrl, normalizeNote, resolveUrl, STATE, summaryOf } from './lib/capture.js';
 import { deleteRecord, listAll } from './lib/db.js';
 import { createDraft, draftKeys } from './lib/draft.js';
-import { buildQuery, editBody, failureMessage, hasFilters, parseFilters } from './lib/list-api.js';
+import { buildQuery, editBody, failureMessage, FROM_STEPS, hasFilters, parseFilters, reprocessBody, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { fadeMs, focusTarget, matchesArchived, SHOW_MS } from './lib/remove-item.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
@@ -220,11 +220,40 @@ function itemActions(item, li) {
       button('Yes, delete', 'danger', async () => {
         if (await callApi('DELETE', item.id, null, message, { notFoundIsDone: true })) removeWithStatus(li, 'Deleted.');
       }),
-      button('Cancel', 'secondary', () => actions.replaceChildren(edit, archive, remove)),
+      button('Cancel', 'secondary', () => actions.replaceChildren(edit, details, reprocess, archive, remove)),
     );
   });
-  actions.append(edit, archive, remove);
-  box.append(actions, message);
+  const reprocess = button('Reprocess', 'secondary', () => {
+    const from = document.createElement('select');
+    from.setAttribute('aria-label', 'Reprocess from step');
+    from.append(...FROM_STEPS.map((step) => new Option(step, step)));
+    const restore = () => actions.replaceChildren(edit, details, reprocess, archive, remove);
+    actions.replaceChildren(
+      from,
+      button('Start', '', async () => {
+        const result = await callApi('POST', item.id, reprocessBody(from.value), message, { busy: 'Queueing...', failed: 'Not queued' });
+        if (!result) return;
+        message.textContent = 'Queued. Reload the list to see the new status.';
+        restore();
+      }),
+      button('Cancel', 'secondary', restore),
+    );
+  });
+  const panel = document.createElement('ul');
+  panel.className = 'step-details';
+  panel.hidden = true;
+  const details = button('Details', 'secondary', async () => {
+    if (!panel.hidden) {
+      panel.hidden = true;
+      return;
+    }
+    const result = await callApi('GET', item.id, null, message, { busy: 'Loading...', failed: 'Not loaded' });
+    if (!result) return;
+    panel.replaceChildren(...stepLines(result.body?.steps).map((text) => line('', text, 'li')));
+    panel.hidden = false;
+  });
+  actions.append(edit, details, reprocess, archive, remove);
+  box.append(actions, panel, message);
   return box;
 }
 
@@ -278,11 +307,11 @@ function editForm(item, li, message, close, restored) {
  * Sends PATCH or DELETE. Returns { body } on success. On failure it shows why in `message`
  * and returns null, so the caller keeps the user's input.
  */
-async function callApi(method, id, body, message, { notFoundIsDone = false } = {}) {
-  message.textContent = method === 'DELETE' ? 'Deleting...' : 'Saving...';
+async function callApi(method, id, body, message, { notFoundIsDone = false, busy = null, failed } = {}) {
+  message.textContent = busy ?? (method === 'DELETE' ? 'Deleting...' : 'Saving...');
   let res;
   try {
-    res = await fetch(`/api/captures/${encodeURIComponent(id)}`, {
+    res = await fetch(`/api/captures/${encodeURIComponent(id)}${method === 'POST' ? '/reprocess' : ''}`, {
       method,
       headers: body ? { 'content-type': 'application/json' } : {},
       body: body ? JSON.stringify(body) : undefined,
@@ -299,7 +328,7 @@ async function callApi(method, id, body, message, { notFoundIsDone = false } = {
     message.textContent = '';
     return { body: json };
   }
-  message.textContent = failureMessage({ status, error: json });
+  message.textContent = failureMessage({ status, error: json }, failed);
   if (status === 401 || status === 403) await showAuthProblem($('banner'));
   return null;
 }

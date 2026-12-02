@@ -80,3 +80,21 @@ test('patchCapture: offline, errors and a login redirect give a result for failu
   const redirect = await patchCapture('a', {}, async () => ({ ok: false, status: 0, type: 'opaqueredirect', json: async () => { throw new Error('no body'); } }));
   assert.deepEqual(redirect, { status: 401, error: null });
 });
+
+test('reprocessBody keeps a known step and defaults to fetch', async () => {
+  const { reprocessBody } = await import('../lib/list-api.js');
+  assert.deepEqual(reprocessBody('summarise'), { fromStep: 'summarise' });
+  assert.deepEqual(reprocessBody('nope'), { fromStep: 'fetch' });
+});
+
+test('stepLines shows status and error per step, and a hint when empty', async () => {
+  const { stepLines } = await import('../lib/list-api.js');
+  assert.deepEqual(stepLines([]), ['No step results yet.']);
+  const [line] = stepLines([{ step: 'fetch', status: 'failed', handler: 'GenericHttpFetch', version: '1', runId: 'r1', error: 'boom' }]);
+  assert.equal(line, 'fetch: failed | GenericHttpFetch v1 | run r1 | error: boom');
+});
+
+test('failureMessage uses the given verb', async () => {
+  const { failureMessage } = await import('../lib/list-api.js');
+  assert.match(failureMessage({ status: 500 }, 'Not queued'), /^Not queued \(HTTP 500\)/);
+});

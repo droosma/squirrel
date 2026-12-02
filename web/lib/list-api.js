@@ -75,10 +75,30 @@ export async function patchCapture(id, body, fetchFn = fetch) {
 }
 
 /** The text for a PATCH or DELETE that did not work. result: { offline } or { status, error }. */
-export function failureMessage(result) {
+export function failureMessage(result, failed = 'Not saved') {
   if (result.offline) return 'You are offline. Nothing was changed. Try again when you are online.';
-  if (result.status === 401 || result.status === 403) return 'Not saved: log in with an allowed account first.';
+  if (result.status === 401 || result.status === 403) return `${failed}: log in with an allowed account first.`;
   if (result.status === 404) return 'This item does not exist anymore.';
-  if (result.status === 400) return `Not saved: ${result.error?.message ?? 'the server rejected the change.'}`;
-  return `Not saved (HTTP ${result.status}). Try again later.`;
+  if (result.status === 400) return `${failed}: ${result.error?.message ?? 'the server rejected the change.'}`;
+  return `${failed} (HTTP ${result.status}). Try again later.`;
+}
+
+export const FROM_STEPS = ['fetch', 'extract', 'summarise'];
+
+/** Body for POST /api/captures/{id}/reprocess. An unknown step falls back to the default, `fetch`. */
+export function reprocessBody(fromStep) {
+  return { fromStep: FROM_STEPS.includes(fromStep) ? fromStep : 'fetch' };
+}
+
+/** One text line per step result for the detail view. Fields are plain text (D21): the caller sets them with textContent. */
+export function stepLines(steps) {
+  if (!Array.isArray(steps) || steps.length === 0) return ['No step results yet.'];
+  return steps.map((s) => {
+    const parts = [`${s.step}: ${s.status}`];
+    if (s.handler) parts.push(`${s.handler} v${s.version ?? '?'}`);
+    if (s.finishedAt) parts.push(`finished ${s.finishedAt}`);
+    if (s.runId) parts.push(`run ${s.runId}`);
+    if (s.error) parts.push(`error: ${s.error}`);
+    return parts.join(' | ');
+  });
 }
