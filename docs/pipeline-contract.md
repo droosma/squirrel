@@ -157,7 +157,7 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 | Handler | Fields |
 |---|---|
 | `GenericHttpFetch` | `statusCode`, `finalUrl`, `contentType`, `length` (bytes) |
-| `Readability` | `title`, `description`, `image`, `canonicalUrl`, `siteName`, `textLength`, and when text is stored: `contentRef` (the artifact name `text`) and `contentLength` |
+| `Readability` | `title`, `description`, `image`, `canonicalUrl`, `siteName`, `type` (`og:type`, else the schema.org `@type`), `author`, `publishedTime` (`article:*` meta, else JSON-LD `author` and `datePublished`), `video` (`og:video`), `language` (`lang` of the html element), `keywords` (array, at most 20: `article:tag`, meta keywords and JSON-LD keywords, no duplicates), `textLength`, and when text is stored: `contentRef` (the artifact name `text`) and `contentLength` |
 | `ClaudeCodeHeadless` | `summary`, `suggestedTags` (at most 5, only tags that exist, D39; the worker does not apply them), `model` |
 
 ## Claude Code call (ClaudeCodeHeadless)

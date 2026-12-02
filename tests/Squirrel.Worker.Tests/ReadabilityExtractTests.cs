@@ -51,6 +51,32 @@ public class ReadabilityExtractTests
     }
 
     [Fact]
+    public async Task Structured_metadata_comes_from_meta_tags_and_JSON_LD()
+    {
+        var html = """
+            <html lang="en"><head>
+              <meta property="og:type" content="video.other">
+              <meta property="og:video" content="/v/1.mp4">
+              <meta property="article:tag" content="rust">
+              <meta name="keywords" content="Rust, memory">
+              <script type="application/ld+json">not json</script>
+              <script type="application/ld+json">{"@graph":[{"@type":"Article","author":[{"@type":"Person","name":"Ann"}],"datePublished":"2026-01-02","keywords":["safety","rust"]}]}</script>
+            </head><body></body></html>
+            """;
+
+        var outcome = await new ReadabilityExtract(new ExtractOptions()).RunAsync(Context(html), CancellationToken.None);
+
+        var result = Result(outcome);
+        Assert.Equal("video.other", result.GetProperty("type").GetString());
+        Assert.Equal("Ann", result.GetProperty("author").GetString());
+        Assert.Equal("2026-01-02", result.GetProperty("publishedTime").GetString());
+        Assert.Equal("https://example.com/v/1.mp4", result.GetProperty("video").GetString());
+        Assert.Equal("en", result.GetProperty("language").GetString());
+        Assert.Equal(new[] { "rust", "memory", "safety" },
+            result.GetProperty("keywords").EnumerateArray().Select(k => k.GetString()));
+    }
+
+    [Fact]
     public async Task Thin_content_is_needs_extractor_with_no_text_and_keeps_the_metadata()
     {
         // Like an Instagram reel page for a client without a session: OpenGraph tags, almost no text.
