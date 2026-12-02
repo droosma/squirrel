@@ -77,6 +77,53 @@ public class ReadabilityExtractTests
     }
 
     [Fact]
+    public async Task Meta_tags_win_over_JSON_LD_and_the_social_tags_win_over_the_plain_ones()
+    {
+        var html = """
+            <html><head><title>Plain</title>
+              <meta property="og:title" content="OG title"><meta name="twitter:title" content="TW title">
+              <meta property="og:description" content="OG desc"><meta name="description" content="Plain desc">
+              <meta property="og:image" content="/og.png"><meta name="twitter:image" content="/tw.png">
+              <link rel="canonical" href="/canon"><meta property="og:url" content="/ogurl">
+              <meta property="og:type" content="article"><meta property="article:author" content="Meta Ann">
+              <meta property="article:published_time" content="2026-03-04">
+              <meta property="og:video" content="/a.mp4"><meta property="og:video:url" content="/b.mp4">
+              <script type="application/ld+json">{"@type":"BlogPosting","author":"Ld Bob","datePublished":"2020-01-01"}</script>
+            </head><body></body></html>
+            """;
+
+        var result = Result(await new ReadabilityExtract(new ExtractOptions()).RunAsync(Context(html), CancellationToken.None));
+
+        string? Get(string name) => result.GetProperty(name).GetString();
+        Assert.Equal(["OG title", "OG desc", "https://example.com/og.png", "https://example.com/canon"],
+            [Get("title"), Get("description"), Get("image"), Get("canonicalUrl")]);
+        Assert.Equal(["article", "Meta Ann", "2026-03-04", "https://example.com/a.mp4"],
+            [Get("type"), Get("author"), Get("publishedTime"), Get("video")]);
+    }
+
+    [Fact]
+    public async Task Fallback_tags_fill_in_when_the_primary_ones_are_missing()
+    {
+        var html = """
+            <html><head><title>Plain</title>
+              <meta name="twitter:title" content="TW title"><meta name="twitter:description" content="TW desc">
+              <meta name="twitter:image" content="/tw.png"><meta property="og:url" content="/ogurl">
+              <meta property="og:video:url" content="/b.mp4">
+              <script type="application/ld+json">[{"name":"no type"},{"@type":["Product","Thing"],"author":{"name":"Ld Bob"},"datePublished":"2020-01-01","keywords":"a, b"}]</script>
+            </head><body></body></html>
+            """;
+
+        var result = Result(await new ReadabilityExtract(new ExtractOptions()).RunAsync(Context(html), CancellationToken.None));
+
+        string? Get(string name) => result.GetProperty(name).GetString();
+        Assert.Equal(["TW title", "TW desc", "https://example.com/tw.png", "https://example.com/ogurl"],
+            [Get("title"), Get("description"), Get("image"), Get("canonicalUrl")]);
+        Assert.Equal(["Product", "Ld Bob", "2020-01-01", "https://example.com/b.mp4"],
+            [Get("type"), Get("author"), Get("publishedTime"), Get("video")]);
+        Assert.Equal(["a", "b"], result.GetProperty("keywords").EnumerateArray().Select(k => k.GetString()));
+    }
+
+    [Fact]
     public async Task Thin_content_is_needs_extractor_with_no_text_and_keeps_the_metadata()
     {
         // Like an Instagram reel page for a client without a session: OpenGraph tags, almost no text.
