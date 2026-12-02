@@ -240,6 +240,7 @@ Source: a comparison with Karakeep (https://github.com/karakeep-app/karakeep, ht
 | Digests, TTS, private podcast feed, research runs | v2+, after the knowledge store. |
 | Harvesting agent (an agent that reaches into sources and collects content), e.g. https://github.com/Panniantong/Agent-Reach | Raised by the user 2026-11-29 as a later idea. Revisit after capture polish and content collection. |
 | More capture clients (browser extension, email forward) | A need. The Capture port already supports them. |
+| Old items lack the `text` artifact (issue #24). Options: accept, SQL copy, read fallback, backfill job. See [docs/research/old-items-text-artifact.md](docs/research/old-items-text-artifact.md) | The owner's decision. |
 
 ## Things to verify before building
 
