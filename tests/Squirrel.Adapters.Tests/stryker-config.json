@@ -3,6 +3,7 @@
     "project": "Squirrel.Adapters.csproj",
     "mutate": ["**/*.cs", "!**/Migrations/**/*.cs", "!**/Postgres/SquirrelDbContext.cs"],
     "test-case-filter": "Backend!=AzureEmulators",
+    "since": { "ignore-changes": ["**/*.Tests.csproj"] },
     "reporters": ["html", "progress", "cleartext"],
     "thresholds": { "high": 85, "low": 70, "break": 58 }
   }
