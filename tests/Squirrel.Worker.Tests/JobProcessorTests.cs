@@ -150,6 +150,43 @@ public class JobProcessorTests
     }
 
     [Fact]
+    public async Task A_store_error_while_failing_the_item_leaves_the_job_for_the_next_claim_to_poison()
+    {
+        var steps = new FailingWorkerStepStore(store) { Fail = true };
+        var failingRunner = new PipelineRunner(new HandlerRegistry([fetchHandler]), store, store, steps, time, NullLogger<PipelineRunner>.Instance);
+        var failing = new JobProcessor(queue, store, failingRunner, options, time, NullLogger<JobProcessor>.Instance);
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await Enqueue("a");
+        for (var crash = 0; crash < options.MaxAttempts; crash++)
+        {
+            await queue.ClaimAsync(options.Lease, null, CancellationToken.None);
+            time.Now += options.Lease + TimeSpan.FromSeconds(1);
+        }
+
+        await Record.ExceptionAsync(() => failing.ProcessNextAsync(CancellationToken.None));
+
+        Assert.Empty(queue.PoisonMessages);
+        steps.Fail = false;
+        time.Now += options.Lease + TimeSpan.FromSeconds(1);
+        await failing.ProcessNextAsync(CancellationToken.None);
+        Assert.Equal("failed", (await Stored("a")).Status);
+        Assert.Single(queue.PoisonMessages);
+    }
+
+    private sealed class FailingWorkerStepStore(IStepStore inner) : IStepStore
+    {
+        public bool Fail { get; set; }
+
+        public Task<bool> AddAsync(string itemId, CaptureStep step, CancellationToken cancellationToken) =>
+            Fail && step.Handler == "Worker" ? throw new IOException("store down") : inner.AddAsync(itemId, step, cancellationToken);
+
+        public Task<IReadOnlyList<CaptureStep>> ListAsync(string itemId, CancellationToken cancellationToken) => inner.ListAsync(itemId, cancellationToken);
+
+        public Task<IReadOnlyDictionary<string, CaptureStep>> LatestStepsAsync(IReadOnlyCollection<string> itemIds, string step, CancellationToken cancellationToken) =>
+            inner.LatestStepsAsync(itemIds, step, cancellationToken);
+    }
+
+    [Fact]
     public async Task A_claim_above_the_maximum_attempts_poisons_without_running_for_example_after_crashes()
     {
         await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
@@ -289,7 +326,7 @@ public class JobProcessorTests
     }
 
     [Fact]
-    public async Task A_poison_that_finds_the_lease_lost_does_not_fail_the_item()
+    public async Task A_poison_that_finds_the_lease_lost_still_fails_the_item_first()
     {
         var lossy = new LeaseLosingQueue(queue);
         var processorWithLoss = new JobProcessor(lossy, store, runner, options, time, NullLogger<JobProcessor>.Instance);
@@ -303,7 +340,7 @@ public class JobProcessorTests
 
         await processorWithLoss.ProcessNextAsync(CancellationToken.None);
 
-        Assert.Equal("captured", (await Stored("a")).Status);
+        Assert.Equal("failed", (await Stored("a")).Status);
         Assert.Empty(queue.PoisonMessages);
     }
 

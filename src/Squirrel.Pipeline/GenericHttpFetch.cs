@@ -274,7 +274,7 @@ public sealed partial class GenericHttpFetch(HttpClient http, FetchOptions optio
         {
             return Encoding.GetEncoding(charset);
         }
-        catch (ArgumentException)
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
         {
             return null;
         }

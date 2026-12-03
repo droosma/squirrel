@@ -41,7 +41,7 @@ public sealed class PipelineRunner(
         var runId = Guid.NewGuid().ToString();
         var plan = registry.Plan(item);
         var context = new PipelineContext(item);
-        var start = await ResumeIndexAsync(item.Id, plan, fromStep, context, cancellationToken);
+        var start = await ResumeIndexAsync(item, plan, fromStep, context, cancellationToken);
 
         for (var index = start; index < plan.Count; index++)
         {
@@ -146,11 +146,18 @@ public sealed class PipelineRunner(
     /// The plan index to start at: the index of <paramref name="fromStep"/> when the content store holds every input that the steps
     /// from there on need and do not write themselves (those inputs go into the context), else 0 (the whole plan).
     /// </summary>
-    private async Task<int> ResumeIndexAsync(string itemId, IReadOnlyList<PlannedStep> plan, string? fromStep, PipelineContext context, CancellationToken cancellationToken)
+    private async Task<int> ResumeIndexAsync(CaptureItem item, IReadOnlyList<PlannedStep> plan, string? fromStep, PipelineContext context, CancellationToken cancellationToken)
     {
         var index = plan.Select(p => p.Step).ToList().IndexOf(fromStep ?? "");
         if (index <= 0)
         {
+            return 0;
+        }
+
+        var itemId = item.Id;
+        if (item.Summary is null && plan.Take(index).Any(p => p.Step == PipelineSteps.Summarise))
+        {
+            logger.LogInformation("{ItemId}: no summary is stored; the run starts at the first step instead of {Step}.", itemId, fromStep);
             return 0;
         }
 

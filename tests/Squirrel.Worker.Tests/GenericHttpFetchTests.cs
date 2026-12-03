@@ -79,6 +79,20 @@ public class GenericHttpFetchTests
         Assert.Single(http.Requests);
     }
 
+    [Fact]
+    public async Task An_unsupported_charset_falls_back_to_utf8()
+    {
+        var (handler, _) = Fetch(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(Encoding.UTF8.GetBytes("<p>café</p>")) { Headers = { { "Content-Type", "text/html; charset=utf-7" } } },
+        });
+        var context = Context();
+
+        await handler.RunAsync(context, CancellationToken.None);
+
+        Assert.Equal("<p>café</p>", context.Page!.Html);
+    }
+
     [Theory]
     [InlineData("http://127.0.0.1/")]
     [InlineData("http://127.1/")]

@@ -178,10 +178,9 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, Pi
     {
         var error = $"Stopped after {job.Attempts} attempts. Last error: {lastError ?? "unknown"}";
         logger.LogWarning("{ItemId}: {Error}", job.Message.ItemId, error);
-        if (await LeaseResultAsync(queue.PoisonAsync(job, cancellationToken), job, "poison"))
-        {
-            await runner.MarkFailedAsync(job.Message.ItemId, error, cancellationToken);
-        }
+        // Fail the item first: if the poison then throws, the job stays and the next claim poisons it again.
+        await runner.MarkFailedAsync(job.Message.ItemId, error, cancellationToken);
+        await LeaseResultAsync(queue.PoisonAsync(job, cancellationToken), job, "poison");
     }
 
     /// <summary>Logs a lost lease (then the queue changed nothing) and returns the queue's answer.</summary>
