@@ -392,7 +392,7 @@ function itemActions(item, li) {
     const from = document.createElement('select');
     from.setAttribute('aria-label', 'Reprocess from step');
     from.append(...FROM_STEPS.map((step) => new Option(step, step)));
-    const back = () => { restore(); reprocess.focus(); };
+    const back = () => { restore(); (reprocess.disabled ? details : reprocess).focus(); }; // a disabled button cannot take focus
     actions.replaceChildren(
       from,
       button('Start', '', async () => {

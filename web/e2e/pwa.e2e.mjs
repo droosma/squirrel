@@ -305,7 +305,7 @@ test('list: delete asks for confirmation, then sends DELETE', async () => {
   assert.equal(await p.evaluate(`document.activeElement.id`), 'saved-heading');
 });
 
-test('list: Reprocess from a chosen step sends POST /reprocess and returns focus to the button', async () => {
+test('list: Reprocess from a chosen step sends POST /reprocess and returns focus to the row actions', async () => {
   await p.goto(`${base}/index.html?q=Plain`);
   await clickButton('Reprocess');
   await p.evaluate(`(() => { const s = document.querySelector('select[aria-label="Reprocess from step"]'); s.value = 'extract'; })()`);
@@ -313,7 +313,7 @@ test('list: Reprocess from a chosen step sends POST /reprocess and returns focus
   const post = await until(() => requests('POST', '/api/captures/s4/reprocess')[0], 'POST reprocess');
   assert.deepEqual(post.body, { fromStep: 'extract' });
   await p.waitFor(`document.getElementById('server-list').textContent.includes('Queued…')`);
-  assert.equal(await p.evaluate(`document.activeElement.textContent`), 'Reprocess');
+  assert.equal(await p.evaluate(`document.activeElement.textContent`), 'Details', 'focus moves to Details: a disabled button cannot hold it');
   const reprocessDisabled = `[...document.querySelectorAll('#server-list button')].find((b) => b.textContent === 'Reprocess').disabled`;
   assert.equal(await p.evaluate(reprocessDisabled), true, 'disabled while the job is pending');
   mock.state.items.get('s4').steps = [{ step: 'extract', status: 'done', runId: 'r-again', finishedAt: '2026-12-01T10:00:00.000Z' }];
