@@ -127,6 +127,7 @@ jobs:
       - name: on-link IPv6 rule test
         run: |
           sudo apt-get install -y --no-install-recommends nftables
+          sudo useradd -r squirrel-worker # nft resolves the user name
           bash deploy/test/test-onlink6.sh
       - name: no password in argv test
         run: bash deploy/test/test-no-password-in-argv.sh

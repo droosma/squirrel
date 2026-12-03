@@ -14,5 +14,5 @@ grep -q 'meta skuid "squirrel-worker" ip6 daddr { 2001:db8:1:2::/64 } reject' <<
 ! grep -q 'fd12\|fe80' <<<"$out" || { echo "FAIL: ULA or link-local listed"; exit 1; }
 none="$(printf 'fe80::/64 dev eth0 proto kernel\n' | sh "$gen" --print)"
 ! grep -q reject <<<"$none" || { echo "FAIL: rule without a prefix"; exit 1; }
-if command -v nft >/dev/null; then nft -c -f - <<<"$out"; echo "nft -c ok"; else echo "nft not installed: syntax check skipped"; fi
+if command -v nft >/dev/null; then sudo=""; [ "$(id -u)" = 0 ] || sudo=sudo; $sudo nft -c -f - <<<"$out"; echo "nft -c ok"; else echo "nft not installed: syntax check skipped"; fi
 echo "PASS"
