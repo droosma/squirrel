@@ -1,0 +1,27 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { posix } from 'node:path';
+
+const root = new URL('../', import.meta.url);
+const read = (p) => readFileSync(new URL(p.slice(1), root), 'utf8');
+
+const swSource = readFileSync(new URL('sw.js', root), 'utf8');
+const list = /const SHELL_FILES = \[([\s\S]*?)\];/.exec(swSource)[1];
+const shell = [...list.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+
+// Static imports and re-exports with a relative specifier, also over several lines.
+const importsOf = (file) => [...read(file).matchAll(/^\s*(?:import|export)\s[^'";]*?from\s*['"](\.[^'"]+)['"]/gm)]
+  .map((m) => posix.join(posix.dirname(file), m[1]));
+
+test('SHELL_FILES lists every module a shell script imports (BUG-6, D44)', () => {
+  const scripts = shell.filter((f) => f.endsWith('.js'));
+  assert.ok(scripts.length > 5);
+  for (const file of scripts) {
+    for (const dep of importsOf(file)) assert.ok(shell.includes(dep), `${dep} (imported by ${file}) missing from SHELL_FILES`);
+  }
+});
+
+test('SHELL_FILES has no file that does not exist', () => {
+  for (const file of shell.filter((f) => f.endsWith('.js'))) assert.doesNotThrow(() => read(file), file);
+});
