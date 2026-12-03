@@ -2,7 +2,7 @@
 // with the user's cookie session (credentials: 'include'; see README.md for the cookie and CORS notes).
 // A capture stays in chrome.storage.local until a POST returns 200 or 201 (contract "Client notes").
 // All page and server text is set with textContent (D21).
-import { apiUrl, buildBody, draftFromPage, loginUrl, outcome, readPageMeta } from './lib/capture.js';
+import { apiUrl, buildBody, ignoreWhileRunning, draftFromPage, loginUrl, outcome, readPageMeta } from './lib/capture.js';
 import { createTagEditor } from './lib/shared/tag-editor.js';
 import { parseTagList } from './lib/shared/tags.js';
 
@@ -41,12 +41,16 @@ async function start(origin) {
   $('capture').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) $('capture').requestSubmit();
   });
-  $('capture').addEventListener('submit', async (event) => {
-    event.preventDefault();
+  const captureId = crypto.randomUUID(); // one id per popup: a retry is the same capture on the server
+  const submit = ignoreWhileRunning(async () => {
     $('save').disabled = true;
-    const body = buildBody(draft, { note: $('note').value, tags: editor.getTags() });
+    const body = buildBody(draft, { note: $('note').value, tags: editor.getTags() }, { id: captureId });
     await save(origin, body);
     $('save').disabled = false;
+  });
+  $('capture').addEventListener('submit', (event) => {
+    event.preventDefault();
+    submit();
   });
 }
 
