@@ -13,8 +13,18 @@ test('normalizeOrigin: https origins, bare host names, and http only for localho
   assert.equal(normalizeOrigin(null), null);
 });
 
-test('loginUrl uses the Microsoft login route of the contract', () => {
-  assert.equal(loginUrl('https://s.example'), 'https://s.example/.auth/login/aad');
+const providers = (list) => async () => ({ ok: true, json: async () => ({ providers: list }) });
+const O = 'https://s.example';
+
+test('loginUrl opens the login of the only provider', async () => {
+  assert.equal(await loginUrl(O, providers(['github'])), `${O}/.auth/login/github`);
+});
+
+test('loginUrl opens the app root for several providers, none, a bad answer or an error', async () => {
+  assert.equal(await loginUrl(O, providers(['github', 'aad'])), `${O}/`);
+  assert.equal(await loginUrl(O, providers([])), `${O}/`);
+  assert.equal(await loginUrl(O, async () => ({ ok: false })), `${O}/`);
+  assert.equal(await loginUrl(O, async () => { throw new Error('offline'); }), `${O}/`);
 });
 
 test('pickUrl: canonical only when it is on the same host and not the home page', () => {

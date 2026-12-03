@@ -6,8 +6,10 @@ const $ = (id) => document.getElementById(id);
 const ext = globalThis.browser ?? chrome;
 
 function showLogin(origin) {
-  $('login-link').href = loginUrl(origin);
-  $('login').hidden = false;
+  loginUrl(origin).then((url) => {
+    $('login-link').href = url;
+    $('login').hidden = false;
+  });
 }
 
 const { origin } = await ext.storage.sync.get('origin');

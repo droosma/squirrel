@@ -20,7 +20,7 @@ if (origin) {
 }
 
 async function start(origin) {
-  $('login').addEventListener('click', () => ext.tabs.create({ url: loginUrl(origin) }));
+  $('login').addEventListener('click', () => loginUrl(origin).then((url) => ext.tabs.create({ url })));
   await sendPending(origin);
 
   const [tab] = await ext.tabs.query({ active: true, currentWindow: true });

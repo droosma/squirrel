@@ -22,7 +22,23 @@ export function normalizeOrigin(input) {
   return null;
 }
 
-export const loginUrl = (origin) => `${origin}/.auth/login/aad`;
+
+/**
+ * Where "Log in" goes. One provider: its login URL. Several, none or an error: the app root,
+ * whose welcome page shows the buttons (same list as web/lib/page.js getProviders).
+ */
+export async function loginUrl(origin, fetchImpl = fetch) {
+  try {
+    const res = await fetchImpl(`${origin}/.auth/providers`);
+    const providers = res.ok ? (await res.json())?.providers : null;
+    if (Array.isArray(providers) && providers.length === 1 && typeof providers[0] === 'string') {
+      return `${origin}/.auth/login/${encodeURIComponent(providers[0])}`;
+    }
+  } catch {
+    // fall through to the app root
+  }
+  return `${origin}/`;
+}
 export const apiUrl = (origin, path) => `${origin}${path}`;
 
 function isHttpUrl(value) {
