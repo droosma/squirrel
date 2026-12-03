@@ -18,10 +18,12 @@ respawn_delay=5
 depend() {
 	need postgresql
 	use net dns
-	after nftables
+	need nftables
 }
 
 start_pre() {
+	# The on-link IPv6 prefixes can change between boots: read them now (issue #110).
+	/usr/local/lib/squirrel/squirrel-onlink6.sh || return 1
 	checkpath -d -m 0755 -o root:root /var/log/squirrel
 	checkpath -f -m 0640 -o squirrel-worker:squirrel-worker /var/log/squirrel/worker.log
 	checkpath -d -m 0700 -o squirrel-worker:squirrel-worker /var/lib/squirrel-worker
