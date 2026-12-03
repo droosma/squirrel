@@ -89,6 +89,7 @@ jobs:
         with:
           name: efbundle-linux-musl-x64
           path: bundle/efbundle
+          retention-days: 1 # nothing downloads it
 
   install-check:
     # The PWA install check against the real web host, not the mock API (web/e2e/install.host.mjs).
