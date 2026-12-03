@@ -96,8 +96,123 @@ public class StepConfigTests
     }
 }
 
+public class PipelineRunnerRunTests
+{
+    private static readonly CaptureItem Item = new("a", 2, "https://example.com/a", "Shared", null, null, "web", "captured", "t", "t", "c", null, [], [], null, "t");
+
+    private static (PipelineRunner Runner, InMemoryCaptureStore Store) Build(params IHandler[] handlers)
+    {
+        var store = new InMemoryCaptureStore();
+        store.Items[Item.Id] = Item;
+        var runner = new PipelineRunner(new HandlerRegistry(handlers, [PipelineSteps.Extract, PipelineSteps.Summarise]), store, store, store,
+            TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineRunner>.Instance);
+        return (runner, store);
+    }
+
+    [Fact]
+    public async Task A_finished_run_stores_summary_links_and_display_title()
+    {
+        ItemLink[] links = [new("https://b", LinkStatus.Confirmed, "repo")];
+        var (runner, store) = Build(
+            new FakeHandler(PipelineSteps.Extract, "E", c => { c.Title = "page"; c.Links = links; return StepOutcome.Done([]); }),
+            new FakeHandler(PipelineSteps.Summarise, "S", c => { c.Summary = "sum"; return StepOutcome.Done([]); }));
+
+        store.Items[Item.Id] = Item with { Summary = "old", Links = [new("https://old", LinkStatus.Confirmed, "old")] };
+
+        var result = await runner.RunAsync(Item, null, CancellationToken.None);
+
+        Assert.Equal(RunOutcome.Finished, result.Outcome);
+        var stored = store.Items[Item.Id];
+        Assert.Equal((CaptureStatus.Summarised, "sum", "repo"), (stored.Status, stored.Summary, stored.DisplayTitle));
+        Assert.Equal(links, stored.Links);
+        Assert.Equal(2, store.History.Count);
+    }
+
+    [Fact]
+    public async Task A_run_after_the_summarise_step_keeps_the_stored_summary_and_links()
+    {
+        var store = new InMemoryCaptureStore();
+        ItemLink[] links = [new("https://old", LinkStatus.Confirmed, "old")];
+        store.Items[Item.Id] = Item with { Summary = "old", Links = links };
+        var runner = new PipelineRunner(
+            new HandlerRegistry([new FakeHandler(PipelineSteps.Summarise, "S", _ => StepOutcome.Done([])), new FakeHandler(PipelineSteps.Links, "L", _ => StepOutcome.Done([]))],
+                [PipelineSteps.Summarise, PipelineSteps.Links]),
+            store, store, store, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineRunner>.Instance);
+
+        await runner.RunAsync(Item, PipelineSteps.Links, CancellationToken.None);
+
+        var stored = store.Items[Item.Id];
+        Assert.Equal((CaptureStatus.Summarised, "old"), (stored.Status, stored.Summary));
+        Assert.Equal(links, stored.Links);
+    }
+
+    private sealed class RejectingContent : IContentStore
+    {
+        public Task<bool> SaveAsync(string itemId, string name, string text, CancellationToken cancellationToken) => Task.FromResult(false);
+
+        public Task<string?> ReadAsync(string itemId, string name, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+    }
+
+    [Fact]
+    public async Task A_content_save_that_finds_no_item_ends_the_run()
+    {
+        var store = new InMemoryCaptureStore();
+        store.Items[Item.Id] = Item;
+        var runner = new PipelineRunner(
+            new HandlerRegistry([new FakeHandler(PipelineSteps.Extract, "E", c => { c.Text = "t"; return StepOutcome.Done([]); })], [PipelineSteps.Extract]),
+            store, new RejectingContent(), store, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineRunner>.Instance);
+
+        Assert.Equal(RunOutcome.ItemGone, (await runner.RunAsync(Item, null, CancellationToken.None)).Outcome);
+        Assert.Empty(store.History);
+    }
+
+    [Fact]
+    public async Task A_step_without_a_handler_needs_an_extractor()
+    {
+        var (runner, store) = Build(new FakeHandler(PipelineSteps.Extract, "E", _ => StepOutcome.Done([]), _ => false));
+
+        await runner.RunAsync(Item, null, CancellationToken.None);
+
+        Assert.Equal(CaptureStatus.NeedsExtractor, store.Items[Item.Id].Status);
+    }
+
+    [Fact]
+    public async Task A_deleted_item_is_gone()
+    {
+        var (runner, store) = Build();
+        store.Items.Clear();
+
+        Assert.Equal(RunOutcome.ItemGone, (await runner.RunAsync(Item, null, CancellationToken.None)).Outcome);
+    }
+
+    [Fact]
+    public async Task A_throwing_handler_is_a_transient_failure()
+    {
+        var (runner, store) = Build(new FakeHandler(PipelineSteps.Extract, "E", _ => throw new InvalidOperationException("boom")));
+
+        var result = await runner.RunAsync(Item, null, CancellationToken.None);
+
+        Assert.Equal((RunOutcome.Transient, "extract: boom"), (result.Outcome, result.Error));
+        Assert.Equal("boom", store.History.Single().Step.Error);
+    }
+}
+
 public class DisplayTitleTests
 {
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void A_blank_title_gives_null(string? extracted) => Assert.Null(PipelineRunner.DisplayTitleFor(null, extracted));
+
+    [Fact]
+    public void The_first_confirmed_link_title_wins_over_the_extracted_title()
+    {
+        ItemLink[] links = [new("https://a", "rejected", "skip"), new("https://b", LinkStatus.Confirmed, "repo")];
+        Assert.Equal("repo", PipelineRunner.DisplayTitleFor(links, "page"));
+        Assert.Equal("page", PipelineRunner.DisplayTitleFor(links[..1], " page "));
+    }
+
     [Fact]
     public void A_title_cut_does_not_split_a_surrogate_pair()
     {
