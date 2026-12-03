@@ -47,34 +47,32 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
     public async Task<CaptureListResponse> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
     {
         var page = await store.ListAsync(query, cancellationToken);
-        var withSummary = page.Items.Where(i => i.Summary is not null).Select(i => i.Id).ToList();
-        var latest = steps is null || withSummary.Count == 0
-            ? new Dictionary<string, CaptureStep>()
-            : await steps.LatestStepsAsync(withSummary, PipelineSteps.Summarise, cancellationToken);
-        var items = page.Items
-            .Select(i => latest.TryGetValue(i.Id, out var s) && s.Status == StepStatus.Done ? i with { SuggestedTags = SuggestedTag.FromResult(s.Result) } : i)
-            .ToList();
+        var items = await WithSuggestionsAsync(page.Items, cancellationToken);
 
         return new CaptureListResponse(items, page.ContinuationToken);
     }
 
-    /// <summary>Adds the summary step's suggested tags (contract v3). Only an item with a summary can have them; the Azure host has no step store.</summary>
-    private async Task<CaptureListItem> WithSuggestionsAsync(CaptureListItem item, CancellationToken cancellationToken)
+    /// <summary>Adds the summary step's suggested tags (contract v3), with one step-store call for all items. Only an item with a summary can have them; the Azure host has no step store.</summary>
+    private async Task<IReadOnlyList<CaptureListItem>> WithSuggestionsAsync(IReadOnlyList<CaptureListItem> items, CancellationToken cancellationToken)
     {
-        if (steps is null || item.Summary is null)
+        if (steps is null)
         {
-            return item;
+            return items;
         }
 
-        var latest = CaptureStep.LatestPerStep(await steps.ListAsync(item.Id, cancellationToken));
-        var summarise = latest.FirstOrDefault(s => s.Step == PipelineSteps.Summarise && s.Status == StepStatus.Done);
-        return summarise is null ? item : item with { SuggestedTags = SuggestedTag.FromResult(summarise.Result) };
+        var ids = items.Where(i => i.Summary is not null).Select(i => i.Id).ToList();
+        var latest = await steps.LatestStepsAsync(ids, PipelineSteps.Summarise, cancellationToken);
+        return items
+            .Select(i => latest.TryGetValue(i.Id, out var s) && s.Status == StepStatus.Done
+                ? i with { SuggestedTags = SuggestedTag.FromResult(s.Result) }
+                : i)
+            .ToList();
     }
 
     /// <summary>Applies the patch. Does not enqueue and does not change the pipeline fields. Null when no item has this id.</summary>
     public async Task<CaptureListItem?> UpdateAsync(string id, CapturePatch patch, CancellationToken cancellationToken) =>
         await store.UpdateAsync(id, item => patch.Apply(item, time.GetUtcNow()), cancellationToken) is { } item
-            ? await WithSuggestionsAsync(CaptureListItem.From(item), cancellationToken)
+            ? (await WithSuggestionsAsync([CaptureListItem.From(item)], cancellationToken))[0]
             : null;
 
     /// <summary>The full item with the latest step result per step name (contract v3). Null when no item has this id.</summary>
