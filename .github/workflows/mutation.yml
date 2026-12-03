@@ -46,7 +46,7 @@ jobs:
     # The adapters suite uses this server through SQUIRREL_TEST_POSTGRES, so Stryker's many test runs start no container.
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:18-alpine
         env:
           POSTGRES_USER: squirrel
           POSTGRES_PASSWORD: squirrel
