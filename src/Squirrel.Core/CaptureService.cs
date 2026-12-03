@@ -47,11 +47,13 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
     public async Task<CaptureListResponse> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
     {
         var page = await store.ListAsync(query, cancellationToken);
-        var items = new List<CaptureListItem>();
-        foreach (var item in page.Items)
-        {
-            items.Add(await WithSuggestionsAsync(item, cancellationToken));
-        }
+        var withSummary = page.Items.Where(i => i.Summary is not null).Select(i => i.Id).ToList();
+        var latest = steps is null || withSummary.Count == 0
+            ? new Dictionary<string, CaptureStep>()
+            : await steps.LatestStepsAsync(withSummary, PipelineSteps.Summarise, cancellationToken);
+        var items = page.Items
+            .Select(i => latest.TryGetValue(i.Id, out var s) && s.Status == StepStatus.Done ? i with { SuggestedTags = SuggestedTag.FromResult(s.Result) } : i)
+            .ToList();
 
         return new CaptureListResponse(items, page.ContinuationToken);
     }

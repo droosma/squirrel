@@ -37,6 +37,20 @@ public sealed class PostgresStepStore(IDbContextFactory<SquirrelDbContext> conte
             r.Result is null ? null : JsonSerializer.Deserialize<JsonElement>(r.Result), r.Error, r.RunId, r.ConfigHash)).ToList();
     }
 
+    public async Task<IReadOnlyDictionary<string, CaptureStep>> LatestStepsAsync(IReadOnlyCollection<string> itemIds, string step, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var ids = itemIds.ToArray();
+        var rows = await db.CaptureSteps.FromSql($"""
+            SELECT DISTINCT ON (item_id) * FROM capture_steps
+            WHERE step = {step} AND item_id = ANY({ids})
+            ORDER BY item_id, id DESC
+            """).AsNoTracking().ToListAsync(cancellationToken);
+        return rows.ToDictionary(r => r.ItemId, r => new CaptureStep(
+            r.Step, r.Handler, r.Version, r.Status, Format(r.StartedAt), Format(r.FinishedAt),
+            r.Result is null ? null : JsonSerializer.Deserialize<JsonElement>(r.Result), r.Error, r.RunId, r.ConfigHash));
+    }
+
     private static DateTimeOffset? Timestamp(string? value) => value is null ? null : SquirrelDbContext.ToTimestamp(value);
 
     private static string? Format(DateTimeOffset? value) => value is { } v ? CaptureValidator.FormatTimestamp(v) : null;

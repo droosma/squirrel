@@ -24,6 +24,17 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
     Task<IReadOnlyList<CaptureStep>> IStepStore.ListAsync(string itemId, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<CaptureStep>>(History.Where(h => h.ItemId == itemId).Select(h => h.Step).ToList());
 
+    /// <summary>How many times LatestStepsAsync ran.</summary>
+    public int LatestStepsCalls { get; private set; }
+
+    Task<IReadOnlyDictionary<string, CaptureStep>> IStepStore.LatestStepsAsync(IReadOnlyCollection<string> itemIds, string step, CancellationToken cancellationToken)
+    {
+        LatestStepsCalls++;
+        return Task.FromResult<IReadOnlyDictionary<string, CaptureStep>>(itemIds.Distinct()
+            .Select(id => (id, last: History.LastOrDefault(h => h.ItemId == id && h.Step.Step == step).Step))
+            .Where(x => x.last is not null).ToDictionary(x => x.id, x => x.last));
+    }
+
     public List<(string ItemId, string Name, string Text)> Contents { get; } = [];
 
     public Task<bool> SaveAsync(string itemId, string name, string text, CancellationToken cancellationToken)

@@ -48,6 +48,21 @@ public class CaptureServiceTests
     }
 
     [Fact]
+    public async Task List_makes_one_step_store_call_for_a_page_of_three_items()
+    {
+        var withSteps = new CaptureService(store, queue, new FixedTimeProvider(DateTimeOffset.UnixEpoch), logger, store);
+        foreach (var id in new[] { "a", "b", "c" })
+        {
+            store.Items[id] = new CaptureItem(id, 2, "https://example.com/" + id, null, null, null, "web", "summarised", "2026-11-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], "s", "2026-11-01T00:00:00.000Z");
+        }
+
+        var list = await withSteps.ListAsync(new CaptureQuery(null, null, null, 10), CancellationToken.None);
+
+        Assert.Equal(3, list.Items.Count);
+        Assert.Equal(1, store.LatestStepsCalls);
+    }
+
+    [Fact]
     public async Task List_items_without_a_summary_or_step_store_have_null_suggested_tags()
     {
         await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);

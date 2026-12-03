@@ -125,6 +125,16 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         }
     }
 
+    Task<IReadOnlyDictionary<string, CaptureStep>> IStepStore.LatestStepsAsync(IReadOnlyCollection<string> itemIds, string step, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult<IReadOnlyDictionary<string, CaptureStep>>(itemIds.Distinct()
+                .Select(id => (id, last: steps.GetValueOrDefault(id)?.LastOrDefault(s => s.Step == step)))
+                .Where(x => x.last is not null).ToDictionary(x => x.id, x => x.last!));
+        }
+    }
+
     public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken)
     {
         lock (gate)
