@@ -22,6 +22,8 @@ const TAG_FILTER_OPTIONS = 12;
 const EDIT_DRAFT = 'draft:edit:';
 let continuationToken = null;
 let tagList = [];
+let loadSeq = 0; // the latest loadServer call; an older answer is ignored
+let listLoaded = false;
 const editOpeners = new Map(); // item id -> opens its edit form (for drafts restored after a reload)
 
 const LOCAL_LABEL = {
@@ -52,7 +54,7 @@ onSyncResult(async (result) => {
   await renderLocal();
   if (result.auth) await showAuthProblem($('banner'));
   if (result.synced > 0) {
-    loadServer();
+    loadServer(null, true);
     loadTags();
   }
 });
@@ -176,17 +178,24 @@ function localItem(record) {
   return li;
 }
 
-async function loadServer(token = null) {
+// merge: a sync added items. Put the new ones at the top; keep rows, "More" pages and open edit forms.
+async function loadServer(token = null, merge = false) {
+  merge &&= listLoaded; // nothing to merge into before the first full load has finished
   const query = buildQuery(filters, token);
-  $('more').hidden = true;
-  $('server-status').textContent = 'Loading...';
+  const seq = ++loadSeq;
+  if (!merge) {
+    $('more').hidden = true;
+    $('server-status').textContent = 'Loading...';
+  }
   let res;
   try {
     res = await fetch(`/api/captures?${query}`, { credentials: 'same-origin', redirect: 'manual' });
   } catch {
+    if (seq !== loadSeq) return;
     $('server-status').textContent = 'Offline. Only items on this device are shown.';
     return;
   }
+  if (seq !== loadSeq) return; // a newer load is under way: ignore this older answer
   if (res.status === 401 || res.status === 403 || res.type === 'opaqueredirect') {
     $('server-status').textContent = '';
     await showAuthProblem($('banner'));
@@ -197,13 +206,21 @@ async function loadServer(token = null) {
     return;
   }
 
-  const body = await res.json();
+  const body = await res.json().catch(() => ({}));
+  if (seq !== loadSeq) return;
   const items = Array.isArray(body.items) ? body.items : [];
-  const nodes = items.map(serverItem);
-  if (token) $('server-list').append(...nodes);
-  else $('server-list').replaceChildren(...nodes);
-  continuationToken = typeof body.continuationToken === 'string' ? body.continuationToken : null;
-  $('more').hidden = continuationToken === null;
+  const list = $('server-list');
+  if (merge) {
+    const known = new Set([...list.children].map((li) => li.dataset.id));
+    list.prepend(...items.filter((item) => !known.has(item.id)).map(serverItem));
+  } else {
+    const nodes = items.map(serverItem);
+    if (token) list.append(...nodes);
+    else list.replaceChildren(...nodes);
+    continuationToken = typeof body.continuationToken === 'string' ? body.continuationToken : null;
+    $('more').hidden = continuationToken === null;
+    listLoaded = true;
+  }
   const status = $('server-status');
   status.textContent = '';
   if ($('server-list').children.length === 0) {
@@ -237,6 +254,7 @@ function serverItem(item) {
     onTag: filterByTag,
     capturedAt: item.capturedAt,
   });
+  li.dataset.id = item.id;
   const help = statusHelp(item.status);
   if (help) li.append(line('status-help', help));
   const summary = summaryOf(item);
@@ -332,6 +350,13 @@ function setLive(li, text) {
 function applyItem(li, item) {
   const badge = li.querySelector('.meta .badge');
   if (badge) badge.textContent = item.status;
+  const heading = li.querySelector(':scope > h3');
+  if (heading) heading.textContent = item.displayTitle || item.title || item.url || '(no title)';
+  const links = linksList(item);
+  const oldLinks = li.querySelector(':scope > ul.links');
+  if (oldLinks && links) oldLinks.replaceWith(links);
+  else if (oldLinks) oldLinks.remove();
+  else if (links) li.querySelector('.actions')?.parentElement.before(links);
   for (const [cls, text] of [['status-help', statusHelp(item.status)], ['summary', summaryOf(item)]]) {
     const old = li.querySelector(`:scope > p.${cls}`);
     if (!text) old?.remove();
