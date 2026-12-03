@@ -146,7 +146,7 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
 
     /// <summary>The list projection (contract v3, BUG-9): every field except text and steps.</summary>
     public const string ListFields =
-        "c.id, c.schemaVersion, c.url, c.title, c.note, c.sourceType, c.status, c.capturedAt, c.receivedAt, c.client, c.summary, c.tags, c.archivedAt, c.updatedAt, c.links";
+        "c.id, c.schemaVersion, c.url, c.title, c.note, c.sourceType, c.status, c.capturedAt, c.receivedAt, c.client, c.summary, c.tags, c.archivedAt, c.updatedAt, c.links, c.displayTitle";
 
     public static QueryDefinition BuildQuery(CaptureQuery query)
     {
@@ -167,7 +167,7 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         // CONTAINS with true ignores case. A missing note or title gives undefined, which does not match.
         for (var i = 0; i < query.Terms.Count; i++)
         {
-            filters.Add($"(CONTAINS(c.note, @q{i}, true) OR CONTAINS(c.title, @q{i}, true) OR CONTAINS(c.url, @q{i}, true))");
+            filters.Add($"(CONTAINS(c.note, @q{i}, true) OR CONTAINS(c.title, @q{i}, true) OR CONTAINS(c.displayTitle, @q{i}, true) OR CONTAINS(c.url, @q{i}, true))");
             parameters.Add(($"@q{i}", query.Terms[i]));
         }
 

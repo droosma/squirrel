@@ -112,7 +112,20 @@ public sealed class PipelineRunner(
             return await FinishAsync(item.Id, missing, CaptureStatus.Failed, cancellationToken);
         }
 
-        return await SetStatusAsync(item.Id, i => i with { Status = CaptureStatus.Summarised, Summary = context.Summary ?? i.Summary, Links = context.Links ?? i.Links }, CaptureStatus.Summarised, cancellationToken);
+        return await SetStatusAsync(item.Id, i => i with { Status = CaptureStatus.Summarised, Summary = context.Summary ?? i.Summary, Links = context.Links ?? i.Links, DisplayTitle = DisplayTitleFor(context.Links ?? i.Links, context.Title) }, CaptureStatus.Summarised, cancellationToken);
+    }
+
+    /// <summary>The list heading (D60): the first confirmed link title, else the extracted title cut to 200 characters, else null.</summary>
+    internal static string? DisplayTitleFor(IReadOnlyList<ItemLink>? links, string? extracted)
+    {
+        var repo = links?.FirstOrDefault(l => l.Status == LinkStatus.Confirmed)?.Title;
+        if (!string.IsNullOrWhiteSpace(repo))
+        {
+            return repo;
+        }
+
+        var title = extracted?.Trim();
+        return string.IsNullOrEmpty(title) ? null : title.Length > 200 ? title[..200] : title;
     }
 
     /// <summary>Sets status failed with a worker-level step result that says why (D18). False when the item is gone.</summary>

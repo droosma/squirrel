@@ -186,7 +186,7 @@ async function restoreEditDrafts() {
 
 function serverItem(item) {
   const li = itemShell({
-    title: item.title,
+    title: item.displayTitle || item.title,
     url: item.url,
     badges: [item.status, item.sourceType, item.archivedAt ? 'archived' : null],
     note: item.note,

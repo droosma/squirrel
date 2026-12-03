@@ -47,11 +47,12 @@ public sealed record CaptureListItem(
     string? ArchivedAt,
     string UpdatedAt,
     IReadOnlyList<ItemLink>? Links = null,
-    IReadOnlyList<SuggestedTag>? SuggestedTags = null)
+    IReadOnlyList<SuggestedTag>? SuggestedTags = null,
+    string? DisplayTitle = null)
 {
     public static CaptureListItem From(CaptureItem item) =>
         new(item.Id, item.SchemaVersion, item.Url, item.Title, item.Note, item.SourceType, item.Status, item.CapturedAt, item.ReceivedAt, item.Client,
-            item.Summary, item.Tags, item.ArchivedAt, item.UpdatedAt, item.Links);
+            item.Summary, item.Tags, item.ArchivedAt, item.UpdatedAt, item.Links, DisplayTitle: item.DisplayTitle);
 }
 
 /// <summary>A tag the summary step suggests (D39). Kind is <see cref="SuggestedTagKinds.Existing"/> or <see cref="SuggestedTagKinds.New"/>.</summary>
@@ -121,7 +122,8 @@ public sealed record CaptureItem(
     IReadOnlyList<string> Tags,
     string? ArchivedAt,
     string UpdatedAt,
-    IReadOnlyList<ItemLink>? Links = null)
+    IReadOnlyList<ItemLink>? Links = null,
+    string? DisplayTitle = null)
 {
     /// <summary>An item stored before v2 has no tags and no updatedAt: tags become [] and updatedAt becomes receivedAt.</summary>
     public CaptureItem WithV2Defaults() =>
@@ -131,9 +133,9 @@ public sealed record CaptureItem(
     public CaptureItem WithUserFields(CaptureItem source) =>
         this with { Note = source.Note, Tags = source.Tags, ArchivedAt = source.ArchivedAt, UpdatedAt = source.UpdatedAt };
 
-    /// <summary>This item with the pipeline fields (status, summary, links, steps) of <paramref name="source"/>. Stores write only these on a pipeline update.</summary>
+    /// <summary>This item with the pipeline fields (status, summary, links, displayTitle, steps) of <paramref name="source"/>. Stores write only these on a pipeline update.</summary>
     public CaptureItem WithPipelineFields(CaptureItem source) =>
-        this with { Status = source.Status, Summary = source.Summary, Links = source.Links, Steps = source.Steps };
+        this with { Status = source.Status, Summary = source.Summary, Links = source.Links, DisplayTitle = source.DisplayTitle, Steps = source.Steps };
 
     /// <summary>
     /// This item with <paramref name="step"/> in its steps: it replaces the entry with the same step, handler and version (D18),

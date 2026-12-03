@@ -231,7 +231,7 @@ Query parameters, all optional: `status`, `sourceType`, `continuationToken`, `pa
 Search with `q`:
 
 1. Split `q` on whitespace into terms.
-2. An item matches when every term is a substring of at least one of `note`, `title` or `url`. Different terms can match different fields.
+2. An item matches when every term is a substring of at least one of `note`, `title`, `displayTitle` or `url`. Different terms can match different fields.
 3. The match is case-insensitive. It does not ignore accents: `e` does not match `é`.
 4. All characters are literal. `%`, `_` and `*` are not wildcards.
 
@@ -441,6 +441,7 @@ Rename and merge of tags are not in v2.
 | `summary` | string or null | The latest summary text. `null` at capture. The Summarise step sets it. |
 | `steps` | array | Empty at capture. Later each entry is `{ step, handler, version, status, startedAt, finishedAt, result, error, runId, configHash }`. See "Step results". Not in `CaptureListItem`. |
 | `links` | array or null | **(v3)** Links the worker found for the item (the GitHub lookup, D59). `null` when the lookup did not run. Each entry is `{ url, status, title }`. `status` is `confirmed` (the caption names the repository and the GitHub API found it) or `guess` (a GitHub search match that the caption does not name; the API found the repository, but the match is a guess). `title` is the repository name (`owner/repo`). `url` is a `https://github.com/...` URL. Clients show a `guess` as a guess, never as confirmed. The worker sets `links`; PATCH ignores it. |
+| `displayTitle` | string or null | **(v3)** The heading a client shows first (D60). The worker sets it at the end of a run: the `title` of the first `confirmed` link, else the extracted title cut to 200 characters, else `null`. `null` before processing and on hosts with no pipeline (Azure). `title` keeps its meaning (as shared). Clients show `displayTitle`, else `title`, else `url`. The worker sets `displayTitle`; PATCH ignores it. |
 | `tags` | array of strings | **(v2)** Normalized tags, max 10. `[]` when there are none. Never `null`. |
 | `archivedAt` | string (ISO 8601) or null | **(v2)** When the user archived the item. `null` when not archived. Separate from `status`, which belongs to the pipeline. |
 | `suggestedTags` | array or null | **(v3)** Tags the summary step suggests: `[{ "tag": "rust", "kind": "existing" \| "new" }]`, at most 8. `null` when there are none or the host has no step store (Azure). Only in `CaptureListItem` (the full item has the same data in `steps`). The server validated every tag; a client never applies one without a tap. |

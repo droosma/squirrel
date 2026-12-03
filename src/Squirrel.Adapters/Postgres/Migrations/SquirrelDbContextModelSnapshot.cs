@@ -237,6 +237,10 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasColumnType("text")
                         .HasColumnName("client");
 
+                    b.Property<string>("DisplayTitle")
+                        .HasColumnType("text")
+                        .HasColumnName("display_title");
+
                     b.Property<string>("Links")
                         .HasColumnType("jsonb")
                         .HasColumnName("links");
