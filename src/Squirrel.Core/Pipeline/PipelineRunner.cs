@@ -90,6 +90,13 @@ public sealed class PipelineRunner(
             {
                 return Gone;
             }
+
+            // Store the summary now, so a later failing step does not lose it.
+            if (step == PipelineSteps.Summarise && context.Summary is { } summary
+                && await store.UpdatePipelineAsync(item.Id, i => i with { Summary = summary }, cancellationToken) is null)
+            {
+                return Gone;
+            }
         }
 
         if (!plan.Any(p => p.Step == PipelineSteps.Summarise))

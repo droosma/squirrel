@@ -35,6 +35,36 @@ public class GitHubLinksTests
         return (await new GitHubLinks(github, new GitHubOptions()).RunAsync(context, CancellationToken.None), context);
     }
 
+    private sealed class ThrowingGitHub(Exception ex) : IGitHubClient
+    {
+        public Task<GitHubRepo?> GetRepoAsync(string owner, string name, CancellationToken cancellationToken) => throw ex;
+
+        public Task<IReadOnlyList<GitHubRepo>> SearchReposAsync(string query, int max, CancellationToken cancellationToken) => throw ex;
+    }
+
+    public static TheoryData<Exception> Failures => new() { new TaskCanceledException("timeout"), new JsonException("bad body"), new InvalidOperationException("odd") };
+
+    [Theory]
+    [MemberData(nameof(Failures))]
+    public async Task Any_github_failure_is_recorded_as_an_error_and_the_step_is_done(Exception failure)
+    {
+        var (outcome, context) = await Run(new ThrowingGitHub(failure), "see github.com/a/b");
+
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        Assert.Equal(failure.Message, outcome.Result!["error"]!.GetValue<string>());
+        Assert.Empty(context.Links!);
+    }
+
+    [Fact]
+    public async Task A_cancelled_job_token_still_propagates()
+    {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            new GitHubLinks(new ThrowingGitHub(new TaskCanceledException()), new GitHubOptions()).RunAsync(Context("see github.com/a/b"), cts.Token));
+    }
+
     [Fact]
     public async Task A_github_url_in_the_caption_is_confirmed_by_the_api()
     {

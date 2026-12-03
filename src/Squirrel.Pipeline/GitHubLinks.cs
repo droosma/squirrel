@@ -197,8 +197,9 @@ public sealed partial class GitHubLinks(IGitHubClient github, GitHubOptions opti
         {
             await FindAsync(caption, links, cancellationToken);
         }
-        catch (GitHubUnavailableException ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            // The links step never stops the run: a timeout or a bad body is recorded, not retried (it would rerun the Claude call).
             error = ex.Message;
         }
 

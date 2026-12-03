@@ -341,6 +341,17 @@ public class PipelineRunnerTests
     }
 
     [Fact]
+    public async Task The_summary_is_stored_when_a_later_step_throws()
+    {
+        var links = new FakeHandler(PipelineSteps.Links, "GitHubLinks", _ => throw new InvalidOperationException("boom"));
+
+        var result = await Runner(Fetch(), Extract(), Summarise(), links).RunAsync(Stored, null, CancellationToken.None);
+
+        Assert.Equal(RunOutcome.Transient, result.Outcome);
+        Assert.Equal("Summary of the main text / Page title from <p>page</p>", Stored.Summary);
+    }
+
+    [Fact]
     public async Task An_auth_failure_at_summarise_sets_blocked_auth()
     {
         var result = await Runner(Fetch(), Extract(), Summarise(_ => StepOutcome.Stop(StepStatus.BlockedAuth, "Not logged in")))
