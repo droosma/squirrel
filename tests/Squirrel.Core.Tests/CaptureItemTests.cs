@@ -63,4 +63,20 @@ public class CaptureItemTests
 
         Assert.Equal(V2 with { Note = "n2", Tags = other.Tags, ArchivedAt = null, UpdatedAt = "2026-11-09T00:00:00.000Z" }, result);
     }
+
+    private static IReadOnlyList<SuggestedTag>? Tags(string json) => SuggestedTag.FromResult(JsonDocument.Parse(json).RootElement);
+
+    [Fact]
+    public void Suggested_tags_with_a_bad_kind_or_a_non_string_field_count_as_existing_or_are_dropped()
+    {
+        Assert.Equal(
+            [new SuggestedTag("a", "existing"), new SuggestedTag("b", "existing"), new SuggestedTag("c", "existing")],
+            Tags("""{"suggestedTags":[{"tag":"a","kind":"bogus"},{"tag":"b"},{"tag":"c","kind":5},{"tag":5,"kind":"new"},{"kind":"new"},[1],null]}"""));
+    }
+
+    [Fact]
+    public void Suggested_tags_without_a_usable_tag_give_null()
+    {
+        Assert.Null(Tags("""{"suggestedTags":[{"tag":5},[1],null,"###"]}"""));
+    }
 }
