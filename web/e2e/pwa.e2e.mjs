@@ -329,6 +329,11 @@ test('list: Remove on a rejected share asks first; Cancel keeps the record, Yes 
   await clickButton('Remove');
   await p.waitFor(`document.body.textContent.includes('This is the only copy')`, { what: 'confirm' });
   await p.waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent === 'Copy link')`, { what: 'Copy link' });
+  if (process.env.SHOT) { // optional: save a phone-width screenshot as PR proof
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 520, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+    const shot = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+    await (await import('node:fs/promises')).writeFile(process.env.SHOT, Buffer.from(shot.data, 'base64'));
+  }
   await clickButton('Cancel');
   assert.notEqual(await p.evaluate(idbValue('captures', rec.id)), null, 'Cancel keeps the record');
   await clickButton('Remove');
