@@ -214,6 +214,25 @@ public class PipelineRunnerTests
     }
 
     [Fact]
+    public async Task A_run_from_the_links_step_keeps_the_summary_and_stores_the_links()
+    {
+        await Runner(Fetch(), Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
+        var summary = Stored.Summary;
+        var links = new FakeHandler(PipelineSteps.Links, "GitHubLinks", c =>
+        {
+            c.Links = [new ItemLink("https://github.com/a/b", LinkStatus.Confirmed, "a/b")];
+            return StepOutcome.Done(new JsonObject());
+        });
+
+        var result = await Runner(Fetch(), Extract(), Summarise(), links).RunAsync(Stored, PipelineSteps.Links, CancellationToken.None);
+
+        Assert.Equal(new PipelineResult(RunOutcome.Finished, CaptureStatus.Summarised), result);
+        Assert.NotNull(summary);
+        Assert.Equal(summary, Stored.Summary);
+        Assert.Equal([new ItemLink("https://github.com/a/b", LinkStatus.Confirmed, "a/b")], Stored.Links);
+    }
+
+    [Fact]
     public async Task New_links_replace_the_links_of_an_earlier_run()
     {
         store.Items[Id] = Stored with { Links = [new ItemLink("https://github.com/old/old", LinkStatus.Guess, "old/old")] };
