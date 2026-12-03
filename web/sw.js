@@ -31,6 +31,7 @@ const SHELL_FILES = [
   '/lib/list-api.js',
   '/lib/page.js',
   '/lib/remove-item.js',
+  '/lib/row-rules.js',
   '/lib/suggestions.js',
   '/lib/sw-rules.js',
   '/lib/sync.js',

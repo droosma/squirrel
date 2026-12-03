@@ -8,7 +8,8 @@ import { deleteRecord, listAll } from './lib/db.js';
 import { createDraft, draftKeys } from './lib/draft.js';
 import { buildQuery, editBody, failureMessage, FROM_STEPS, hasFilters, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
-import { fadeMs, focusTarget, matchesArchived, SHOW_MS } from './lib/remove-item.js';
+import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
+import { archiveOutcome, suggestionPatch } from './lib/row-rules.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
 import { suggestionsFor } from './lib/suggestions.js';
@@ -341,7 +342,7 @@ function showSuggestions(li, item) {
     const b = chip(kind === 'new' ? `+ ${tag} (new)` : `+ ${tag}`, `Add ${kind} tag ${tag}`, `chip suggestion ${kind}`, async () => {
       b.disabled = true;
       const message = li.querySelector('p.status') ?? line('status', '');
-      const result = await callApi('PATCH', item.id, { tags: [...(item.tags ?? []), tag] }, message);
+      const result = await callApi('PATCH', item.id, suggestionPatch(item, tag), message);
       if (!result) {
         b.disabled = false;
         return;
@@ -373,7 +374,7 @@ function itemActions(item, li) {
     const result = await callApi('PATCH', item.id, { archived: !archived }, message);
     if (!result) return;
     // An item that still matches the "Show" filter (for example "All") is updated in place. Otherwise it leaves the list.
-    if (matchesArchived(filters.archived, !archived)) li.replaceWith(serverItem(result.body));
+    if (archiveOutcome(filters.archived, !archived) === 'replace') li.replaceWith(serverItem(result.body));
     else removeWithStatus(li, archived ? 'Restored.' : 'Archived.');
   });
   const restore = () => actions.replaceChildren(edit, details, reprocess, archive, remove);
