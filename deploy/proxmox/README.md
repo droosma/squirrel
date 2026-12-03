@@ -218,6 +218,12 @@ Both paths enter through nginx: pihole sends the host name to nginx on the LAN, 
 nginx (TLS with Let's Encrypt as today):
 
 ```nginx
+# Outside the server block (http context): the Connection header for /api/live (WebSocket).
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 443 ssl;
     server_name squirrel.example.com;
@@ -225,6 +231,9 @@ server {
 
     location / {
         proxy_pass http://<lxc ip>:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade           $http_upgrade;
+        proxy_set_header Connection        $connection_upgrade;
         proxy_set_header Host              $host;
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
