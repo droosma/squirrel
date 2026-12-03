@@ -5,6 +5,7 @@
 #
 #   squirrel-update [--version <tag> | --from <tarball>] [--skip-provenance]
 #   squirrel.sh fetch (--version <tag> | --from <tarball>) --to <folder> [--skip-provenance]   (squirrel-install.sh uses it)
+#   squirrel.sh tools <release-dir>   installs the scripts and services of a release folder (squirrel-update uses it)
 #   squirrel.sh runtime   installs the .NET runtime of this release (squirrel-install.sh, squirrel-update and CI use it)
 #
 # Without --version and --from, squirrel-update installs the latest GitHub Release of $SQUIRREL_REPO (DESIGN.md D55).
@@ -156,6 +157,7 @@ release_options() {
 }
 
 # Copies this script, the installer and the OpenRC services from a release folder (a new inode, so a running copy is not changed).
+# cmd_update runs it twice: the old script installs its own file list, then `squirrel.sh tools` of the new script installs the new list.
 install_tools() {
     local release="$1" cmd script service
     mkdir -p "$LIB_DIR"
@@ -174,6 +176,7 @@ install_tools() {
 
 switch_to() { ln -sfn "releases/$1" "$ROOT/current"; }
 
+# A failed restart must not end the script (set -e): the health gate decides, and cmd_update switches back.
 restart_services() {
     local service
     for service in $SERVICES; do rc-service "$service" restart >/dev/null; done
@@ -190,14 +193,14 @@ restart_postgresql_alone() {
 
 now_utc() { date -u +%Y-%m-%dT%H:%M:%S; }
 
-# 200 from /health on loopback (the detailed answer, SEC-6) with a worker heartbeat newer than $1, the UTC time (%Y-%m-%dT%H:%M:%S)
+# 200 from /health on loopback (the detailed answer, SEC-6) with a worker heartbeat in a later second than $1, the UTC time (%Y-%m-%dT%H:%M:%S)
 # taken before the restart. The old worker's last beat is at most 30 s old, so "worker":"healthy" alone proves nothing.
 # shortcut: compares whole seconds as text (fixed-width ISO times sort in time order); upgrade if the /health time format changes.
 wait_healthy() {
     local since="$1" beat
     for _ in $(seq 1 45); do
         beat="$(curl -fs "http://127.0.0.1:${SQUIRREL_PORT:-8080}/health" 2>/dev/null | sed -n 's/.*"worker":{"lastBeatAt":"\([^"]*\)".*/\1/p')"
-        if [ -n "$beat" ] && [ ! "${beat%%.*}" \< "$since" ]; then return 0; fi
+        if [ -n "$beat" ] && [ "${beat%%.*}" \> "$since" ]; then return 0; fi
         sleep 2
     done
     curl -sS "http://127.0.0.1:${SQUIRREL_PORT:-8080}/health" >&2 || true
@@ -283,6 +286,8 @@ cmd_update() {
     chmod -R u=rwX,go=rX "$ROOT/releases/$new"
     chmod 0755 "$ROOT/releases/$new/efbundle"
     install_tools "$ROOT/releases/$new"
+    # The tool list of the new release, from the new release's own script (the old script may not know every file).
+    bash "$LIB_DIR/squirrel.sh" tools "$ROOT/releases/$new"
     # The runtime that the new release needs, from the new release's own script (the migration bundle needs it too).
     bash "$LIB_DIR/squirrel.sh" runtime
 
@@ -293,7 +298,7 @@ cmd_update() {
 
     switch_to "$new"
     restart_at="$(now_utc)"
-    restart_services
+    restart_services || echo "warning: a service did not restart" >&2
     if wait_healthy "$restart_at"; then
         if [ -n "$old" ]; then echo "$old" > "$ROOT/previous"; fi
         prune_releases
@@ -304,7 +309,7 @@ cmd_update() {
         echo "error: release $new is not healthy, switching back to $old" >&2
         switch_to "$old"
         restart_at="$(now_utc)"
-        restart_services
+        restart_services || echo "warning: a service did not restart" >&2
         wait_healthy "$restart_at" || echo "error: release $old is not healthy either" >&2
     fi
     die "update to $new failed. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
@@ -320,7 +325,7 @@ cmd_rollback() {
     switch_to "$target"
     echo "$old" > "$ROOT/previous"
     restart_at="$(now_utc)"
-    restart_services
+    restart_services || echo "warning: a service did not restart" >&2
     wait_healthy "$restart_at" || die "release $target is not healthy. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
     log "Squirrel $target is running and healthy (run squirrel-rollback again to return to $old)"
 }
@@ -369,7 +374,7 @@ cmd_os_upgrade() {
     log "Packages changed: restarting postgresql, squirrel-web and squirrel-worker"
     restart_at="$(now_utc)"
     restart_postgresql_alone
-    restart_services
+    restart_services || echo "warning: a service did not restart" >&2
     wait_healthy "$restart_at" || die "Squirrel is not healthy after the OS update. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
 }
 
@@ -384,6 +389,7 @@ main() {
         update) cmd_update "$@" ;;
         fetch) cmd_fetch "$@" ;;
         runtime) ensure_runtime ;;
+        tools) install_tools "${1:?usage: squirrel.sh tools <release-dir>}" ;;
         rollback) cmd_rollback ;;
         status) cmd_status ;;
         backup) cmd_backup ;;
