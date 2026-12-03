@@ -9,9 +9,43 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-03
+
+This release gives items a better title, fixes the review findings on the worker and the PWA, and hardens the installer.
+
+### Added
+
+- Items get a `displayTitle` from the worker, and the PWA shows it in the list (D60).
+- Tag chips are 44 px high, and an Undo toast shows after you tap a suggested tag.
+- The PWA offers Copy link and asks for confirmation before it removes a rejected share.
+- The PWA list says that no items match when a filter finds nothing (#125). The status filter includes `processed`.
+- The PWA shell pages have a dark `theme-color`.
+
+### Changed
+
+- The `/health` report is cached for 5 seconds (#123).
+- The list page reads the step history of all items in one query (#113).
+- CI tests on PostgreSQL 18, the version the installer uses (#119).
+
 ### Fixed
 
+- A run from the links step keeps the summarised item (#102). The links step never fails the item, and the summary is stored before the links.
+- Links stay when GitHub fails on a reprocess (#115). GitHub retries only on 403 rate limit, 429 and 5xx (422 is empty, 401 is rejected).
+- A repository name in a caption loses trailing punctuation (#114).
+- The login-page rule applies only after a redirect (#117). The page title sits inside per-run nonce markers (#118).
+- The PWA rejects a share on 413 and 415 instead of a retry (#116).
+- The PWA Reprocess button is disabled while a job is pending, and it looks disabled.
+- A tapped suggestion keeps your other tag edits.
+- The live refresh in the PWA rotates its batch, so later items refresh too (#112).
+- The extension logs in through the host's provider list, uses one capture id per popup, and shows a clear message for a forbidden origin.
+- A store error during a run no longer leaks the job lease (#99).
+- The service worker shell includes `watch.js` and `suggestions.js`.
 - `squirrel-update` and the installer now pass the health gate only when the worker wrote a heartbeat after the restart. A new release whose worker fails at start no longer passes with the old worker's heartbeat (#103).
+
+### Security
+
+- The database password no longer appears in process arguments (#104).
+- The worker cannot reach on-link IPv6 prefixes (#110).
 
 ## [0.4.1] - 2026-12-02
 
@@ -131,7 +165,8 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.4.1...HEAD
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/droosma/squirrel/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/droosma/squirrel/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/droosma/squirrel/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/droosma/squirrel/compare/v0.2.0...v0.3.0
