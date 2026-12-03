@@ -314,6 +314,10 @@ test('list: Reprocess from a chosen step sends POST /reprocess and returns focus
   assert.deepEqual(post.body, { fromStep: 'extract' });
   await p.waitFor(`document.getElementById('server-list').textContent.includes('Queued…')`);
   assert.equal(await p.evaluate(`document.activeElement.textContent`), 'Reprocess');
+  const reprocessDisabled = `[...document.querySelectorAll('#server-list button')].find((b) => b.textContent === 'Reprocess').disabled`;
+  assert.equal(await p.evaluate(reprocessDisabled), true, 'disabled while the job is pending');
+  mock.state.items.get('s4').steps = [{ step: 'extract', status: 'done', runId: 'r-again', finishedAt: '2026-12-01T10:00:00.000Z' }];
+  await p.waitFor(`!(${reprocessDisabled})`, { what: 'Reprocess enabled when final', timeout: 8000 });
 });
 
 const rowText = `document.querySelector('#server-list li').textContent`;
