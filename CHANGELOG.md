@@ -9,6 +9,11 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Added
+
+- `GET /api/live` (self-hosted host): a WebSocket that pushes the progress of running items (`progress` and `settled` messages, docs/capture-contract.md).
+- **Owner action:** change the nginx sample for the WebSocket. Add the `map $http_upgrade $connection_upgrade` block and, in `location /`, `proxy_http_version 1.1`, `proxy_set_header Upgrade $http_upgrade` and `proxy_set_header Connection $connection_upgrade` (deploy/proxmox/README.md). Without it, `/api/live` does not connect.
+
 ### Fixed
 
 - `squirrel-update`, `squirrel-rollback` and `squirrel-os-upgrade`: a service that fails to restart no longer ends the script. The health gate decides, and a failed gate in `squirrel-update` switches back to the old release.

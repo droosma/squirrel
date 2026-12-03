@@ -424,6 +424,26 @@ Responses:
 
 Rename and merge of tags are not in v2.
 
+## Live updates (self-hosted host only)
+
+`GET /api/live` upgrades to a WebSocket that pushes the progress of running items. The Azure host has no `/api/live` (DESIGN.md D47).
+
+- **Handshake.** The same caller check as `/api`: 401 (not logged in) or 403 (not on the allow-list). The `Origin` header must be this site, else 403
+  (cross-site WebSocket hijacking). A request without `Origin` is not from a browser and passes. The server refuses before the upgrade.
+- **Messages** (server to client, JSON text frames). The server ignores every client message.
+
+```json
+{ "type": "progress", "id": "…", "status": "processing", "progress": { "step": "summarise", "index": 3, "total": 4 } }
+{ "type": "settled", "id": "…" }
+```
+
+- `progress` is sent when an item is in status `processing` and its `progress` is new or changed. `progress` is `null` when the item has none yet.
+  The first message after a connect also reports the items that already run. A client that connects later learns only of later changes,
+  so it reads `GET /api/captures?status=processing` first.
+- `settled` is sent when an id is no longer in status `processing`. The client then reads the item with `GET /api/captures/{id}`.
+- The host checks the allow-list for each open socket once per second. A user who leaves the allow-list gets close code 1008.
+- The server sends a WebSocket ping every 30 seconds (the Cloudflare idle limit is 100 seconds).
+
 ## CaptureItem (stored, returned by GET /api/captures/{id})
 
 **(v3)** `CaptureListItem` (returned by `GET /api/captures` and `PATCH`) has the same fields without `text` and `steps`. It has `links`, `displayTitle` and `progress`.

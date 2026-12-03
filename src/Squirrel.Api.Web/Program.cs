@@ -10,6 +10,8 @@ builder.Services.AddSingleton<CaptureService>();
 builder.Services.AddSingleton<CaptureEndpoints>();
 builder.Services.AddSingleton(AllowList.Parse(config["Auth:AllowedUsers"]));
 builder.Services.AddSingleton(ExtensionOrigins.Parse(config["Auth:ExtensionOrigins"]));
+builder.Services.AddSingleton<Func<AllowList>>(sp => () => sp.GetRequiredService<AllowList>());
+builder.Services.AddSingleton<LiveProgressHub>();
 builder.Services.AddSquirrelAdapters(config);
 builder.Services.AddSquirrelDiskCheck(config);
 builder.Services.AddSquirrelDataProtection(config);
@@ -35,6 +37,7 @@ app.UseStaticFiles(new StaticFileOptions
 app.MapSquirrelPwa(webRoot);
 
 app.UseAuthentication();
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = LiveEndpoints.KeepAlive });
 
 app.MapSquirrelAuth();
 
@@ -59,6 +62,7 @@ api.MapGet("/tags", async (HttpContext context, CaptureEndpoints endpoints) =>
 // Without an active service worker, a share cannot be saved. Same rule as staticwebapp.config.json.
 app.MapMethods("/share-target", ["GET", "POST"], () => Results.Redirect("/index.html?share=lost"));
 
+app.MapSquirrelLive();
 app.MapSquirrelHealth();
 
 app.Run();
