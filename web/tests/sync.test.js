@@ -124,9 +124,9 @@ test('network error and 5xx keep the record pending and ask for a retry', async 
 
 test('pending-note older than 10 minutes is promoted and posted; a newer one waits', async () => {
   const at = new Date(Date.UTC(2026, 0, 1, 1, 0)); // 01:00
-  const stale = record('stale', 49, 'pending-note'); // 00:49, 11 minutes old
-  const edge = record('edge', 50, 'pending-note'); // 00:50, exactly 10 minutes old
-  const fresh = record('fresh', 55, 'pending-note'); // 00:55, 5 minutes old
+  const stale = { ...record('stale', 49, 'pending-note'), seen: true }; // 00:49, 11 minutes old
+  const edge = { ...record('edge', 50, 'pending-note'), seen: true }; // 00:50, exactly 10 minutes old
+  const fresh = { ...record('fresh', 55, 'pending-note'), seen: true }; // 00:55, 5 minutes old
   const store = memoryStore([stale, edge, fresh]);
   const posted = [];
   const result = await syncPending({
@@ -143,6 +143,14 @@ test('pending-note older than 10 minutes is promoted and posted; a newer one wai
   assert.equal(result.pending, 2);
 });
 
+test('S1: a stale pending-note that was never seen is not promoted or posted', async () => {
+  const store = memoryStore([record('planted', 0, 'pending-note')]);
+  const posted = [];
+  await syncPending({ store, fetchFn: async (_u, init) => { posted.push(init.body); return respond(201); }, now: () => new Date(Date.UTC(2026, 0, 1, 1, 0)) });
+  assert.equal(store.map.get('planted').state, 'pending-note');
+  assert.equal(posted.length, 0);
+});
+
 test('an unexpected 4xx keeps the record pending without a retry request', async () => {
   const store = memoryStore([record('a', 1)]);
   const result = await syncPending({ store, fetchFn: async () => respond(404) });
@@ -152,8 +160,8 @@ test('an unexpected 4xx keeps the record pending without a retry request', async
 
 test('BUG-1: a stale pending-note with a note page draft is promoted with the draft note and tags', async () => {
   const at = new Date(Date.UTC(2026, 0, 1, 1, 0));
-  const typed = { ...record('typed', 30, 'pending-note'), schemaVersion: 1 }; // also a v1 record from an older worker
-  const tooLong = record('long', 31, 'pending-note');
+  const typed = { ...record('typed', 30, 'pending-note'), schemaVersion: 1, seen: true }; // also a v1 record from an older worker
+  const tooLong = { ...record('long', 31, 'pending-note'), seen: true };
   const store = memoryStore([typed, tooLong], {
     [noteDraftKey('typed')]: { note: '  half a thought ', tags: ['Rust'], tagInput: 'Machine Learning' },
     [noteDraftKey('long')]: { note: 'x'.repeat(2001), tags: [], tagInput: '' },
@@ -170,7 +178,7 @@ test('BUG-1: a stale pending-note with a note page draft is promoted with the dr
 });
 
 test('BUG-1: a draft that cannot be read does not stop the promotion', async () => {
-  const store = memoryStore([record('a', 0, 'pending-note')]);
+  const store = memoryStore([{ ...record('a', 0, 'pending-note'), seen: true }]);
   store.getValue = async () => { throw new Error('IndexedDB error'); };
   const result = await syncPending({ store, fetchFn: async () => respond(201), now: () => new Date(Date.UTC(2026, 0, 1, 1, 0)) });
   assert.equal(result.synced, 1);

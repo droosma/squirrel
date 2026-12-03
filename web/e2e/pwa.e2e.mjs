@@ -579,7 +579,7 @@ const idbValue = (store, key) => `new Promise((resolve, reject) => {
   };
 })`;
 
-async function promoteAndSync(id) {
+async function backdateAndSync(id) {
   await p.evaluate(`new Promise((resolve, reject) => {
     const r = indexedDB.open('squirrel');
     r.onsuccess = () => {
@@ -591,6 +591,10 @@ async function promoteAndSync(id) {
     };
   })`);
   await p.evaluate(`navigator.serviceWorker.ready.then((r) => r.active.postMessage({ type: 'sync' }))`);
+}
+
+async function promoteAndSync(id) {
+  await backdateAndSync(id);
   const post = await until(() => requests('POST', '/api/captures').find((r) => r.body.id === id), 'POST of the promoted share');
   await p.waitFor(`${idbValue('captures', id)}.then((r) => r === null)`, { what: 'synced record leaves the device' });
   return post;
@@ -645,6 +649,57 @@ test('BUG-1: offline, the save of a synced share keeps the draft and says so; on
   const patch = await until(() => requests('PATCH', `/api/captures/${id}`)[0], 'PATCH when online');
   assert.deepEqual(patch.body, { note: 'typed after the sync', tags: ['later'] });
   await p.waitFor(`document.getElementById('status').textContent === 'Saved and synced.'`, { what: 'saved' });
+});
+
+// S1: another site can POST a form to /share-target. Without a trusted input on the note page the record never syncs.
+test('S1: a cross-site form POST to /share-target stays on the device and is never posted', async () => {
+  await p.goto(`${base}/index.html`); // installs the worker on the app origin
+  await p.waitFor(`navigator.serviceWorker.ready.then(() => true)`, { what: 'service worker' });
+  const before = requests('POST', '/api/captures').length;
+  await p.goto(base.replace('127.0.0.1', 'localhost') + '/__mock/blank'); // another origin
+  await p.evaluate(`(() => {
+    const f = document.createElement('form');
+    f.method = 'POST'; f.action = ${js(base + '/share-target')}; f.enctype = 'multipart/form-data';
+    for (const [name, value] of Object.entries({ title: 'Planted', text: 'https://planted.example/a', url: '' })) {
+      const input = document.createElement('input'); input.name = name; input.value = value; f.append(input);
+    }
+    document.body.append(f);
+    f.submit();
+  })()`);
+  await p.waitFor(`location.origin === ${js(base)} && location.pathname === '/note.html'`, { what: 'note page after the planted POST' });
+  const id = await p.evaluate(`new URLSearchParams(location.search).get('id')`);
+  await p.waitFor(`document.getElementById('share').hidden === false`, { what: 'note page shown' });
+  await backdateAndSync(id);
+  await sleep(1000);
+  assert.equal(requests('POST', '/api/captures').length, before, 'no POST /api/captures');
+  assert.equal((await p.evaluate(idbValue('captures', id))).state, 'pending-note');
+
+  await p.goto(`${base}/index.html`);
+  await p.waitFor(`document.getElementById('local-list').textContent.includes('never opened')`, { what: 'unseen share on the list' });
+  if (process.env.SHOT) { // optional: save a phone-width screenshot as PR proof
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 820, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+    const shot = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+    await (await import('node:fs/promises')).writeFile(process.env.SHOT, Buffer.from(shot.data, 'base64'));
+  }
+  await clickButton('Discard');
+  await p.waitFor(`${idbValue('captures', id)}.then((r) => r === null)`, { what: 'discarded' });
+  assert.equal(requests('POST', '/api/captures').length, before);
+});
+
+test('S1: Save on an unseen share posts it', async () => {
+  await share({ title: 'Saved unseen', text: 'https://saved-unseen.example/a', url: '' });
+  const id = await p.evaluate(`new URLSearchParams(location.search).get('id')`);
+  await p.goto(`${base}/index.html`);
+  await clickButton('Save');
+  await until(() => requests('POST', '/api/captures').find((r) => r.body.id === id), 'POST after Save');
+});
+
+test('S1: a real share with one user input on the note page syncs after the wait', async () => {
+  await share({ title: 'Seen share', text: 'https://seen-share.example/a', url: '' });
+  const id = await p.evaluate(`new URLSearchParams(location.search).get('id')`);
+  await p.type('#note', 'x'); // trusted key events
+  await p.waitFor(`${idbValue('captures', id)}.then((r) => r?.seen === true)`, { what: 'seen flag' });
+  await promoteAndSync(id);
 });
 
 test('welcome page: signed out shows one GitHub button; the login returns to the list; the 403 state has Log out', async () => {

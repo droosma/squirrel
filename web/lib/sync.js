@@ -66,11 +66,13 @@ export async function syncPending({ store, fetchFn, now = () => new Date() }) {
  * NOTE_WAIT_MS (by capturedAt) becomes pending-sync. BUG-1: when the note page saved a draft for it, the record
  * takes the draft's note and tags, so typed input is not lost. The draft stays: a later save on the note page
  * sends PATCH. Without a draft, the note stays unchanged (empty).
+ * S1: only a record the user saw (`seen`, set by the first trusted input on the note page) is promoted. A cross-site
+ * form POST to /share-target never gets one, so it waits on the list for Save or Discard.
  */
 export async function promoteStaleNotes(store, at) {
   const cutoff = at.getTime() - NOTE_WAIT_MS;
   for (const record of await store.listByState(STATE.pendingNote)) {
-    if (Date.parse(record.capturedAt) <= cutoff) {
+    if (record.seen === true && Date.parse(record.capturedAt) <= cutoff) {
       const draft = await store.getValue(noteDraftKey(record.id)).catch(() => null);
       await store.put({ ...record, ...fromDraft(draft), state: STATE.pendingSync, updatedAt: at.toISOString() });
     }

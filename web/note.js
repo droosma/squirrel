@@ -36,6 +36,18 @@ onSyncResult(async (result) => {
 
 show();
 
+// S1: the first trusted input marks the share as seen, so the 10 minute promotion (lib/sync.js) may send it.
+// 'input' covers soft keyboards that send no keydown.
+const EVENTS = ['pointerdown', 'keydown', 'input'];
+for (const type of EVENTS) {
+  addEventListener(type, async function markSeen(event) {
+    if (!event.isTrusted) return;
+    for (const t of EVENTS) removeEventListener(t, markSeen);
+    const record = id ? await getRecord(id) : undefined;
+    if (record?.state === STATE.pendingNote && !record.seen) await putRecord({ ...record, seen: true });
+  });
+}
+
 async function show() {
   const record = id ? await getRecord(id) : undefined;
   if (!record) {
