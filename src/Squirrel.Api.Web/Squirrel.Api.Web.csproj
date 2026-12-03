@@ -1,0 +1,34 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <UserSecretsId>e8503e9e-2589-4bea-a50f-f909fdc72d3d</UserSecretsId>
+  </PropertyGroup>
+
+  <!--
+    A publish ships the PWA in wwwroot. Development serves the repo folder instead (Web:Root in appsettings.Development.json).
+    A plain copy, not Content items: linked wwwroot content would turn on static web assets, which need a wwwroot folder in the project.
+  -->
+  <Target Name="PublishPwa" AfterTargets="Publish">
+    <ItemGroup>
+      <PwaFile Include="..\..\web\**\*" Exclude="..\..\web\node_modules\**;..\..\web\tests\**;..\..\web\tools\**;..\..\web\package*.json;..\..\web\staticwebapp.config.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PwaFile)" DestinationFiles="@(PwaFile-&gt;'$(PublishDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <!-- Development settings (fake login, in-memory store) never ship in a publish (SEC-7). -->
+  <ItemGroup>
+    <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Squirrel.Adapters\Squirrel.Adapters.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AspNet.Security.OAuth.GitHub" Version="10.1.0" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.15" />
+    <PackageReference Include="Microsoft.IdentityModel.Validators" Version="8.25.0" />
+  </ItemGroup>
+
+</Project>

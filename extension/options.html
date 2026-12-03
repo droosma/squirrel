@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Squirrel settings</title>
+  <link rel="stylesheet" href="lib/shared/app.css">
+  <script type="module" src="options.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Squirrel settings</h1>
+    <form id="options">
+      <label for="origin">Squirrel server address</label>
+      <div class="search-row">
+        <input type="text" id="origin" placeholder="https://squirrel.example.com" autocomplete="url" spellcheck="false">
+        <button type="submit">Save</button>
+      </div>
+      <p class="hint tag-hint">The browser asks you to allow access to this address. The extension sends your saves there.</p>
+    </form>
+    <p id="status" class="status" role="status"></p>
+    <p id="login" hidden><a id="login-link" target="_blank" rel="noopener">Log in to Squirrel</a> in this browser, so the extension can use your session.</p>
+  </main>
+</body>
+</html>

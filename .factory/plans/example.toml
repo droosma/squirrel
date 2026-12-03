@@ -1,0 +1,135 @@
+# A design plan: Epic > Feature > Task. Create the issues with
+#   factory plan apply .factory/plans/example.toml --dry-run
+#   factory plan apply .factory/plans/example.toml
+
+[[epic]]
+key = "auth"
+title = "Users can sign in"
+priority = "p0"
+body = """
+### Outcome
+Users can authenticate with email and password so account-scoped pages and billing can ship.
+
+### Why now
+Today every page is public. We need user accounts and sessions before billing and private workspaces can launch.
+
+### Context and constraints
+The web app lives in `crates/web-app` and already exposes a `CredentialService` port. Sessions must use `HttpOnly`, `SameSite=Lax` cookies, and passwords must never be logged or echoed back in error responses.
+
+### Out of scope
+OAuth/SSO providers, MFA, and self-service password recovery.
+"""
+
+[[epic.feature]]
+key = "auth.password"
+title = "Password sign-in"
+priority = "p1"
+body = """
+### Capability and user flow
+Unauthenticated users visit `/signin`, submit an email and password, and receive an `HttpOnly` session cookie before being redirected to `/`. Malformed or invalid credentials return an inline error while keeping the entered email populated.
+
+### Context and background
+First feature of the authentication epic. Connects `crates/web-app/src/routes/signin.rs` to the existing `CredentialService` port and response cookie writer.
+
+### Design and constraints
+Use `SignInFormData` for form submissions and keep credential verification behind `CredentialService`. Never echo back the submitted password on error.
+
+### Out of scope
+Password recovery, session renewal, and remember-me cookies.
+
+### Feature acceptance criteria
+- [ ] Users can render and submit `/signin`, receive a session cookie on valid credentials, and see clear errors on invalid input.
+- [ ] Feature audit is complete with findings resolved or tracked.
+"""
+
+[[epic.feature.task]]
+key = "auth.form"
+title = "Sign-in form"
+priority = "p1"
+body = """
+### What to build
+Add `GET /signin` and `POST /signin` input validation in `crates/web-app/src/routes/signin.rs`. Do not add password recovery.
+
+### Value
+Users need a clear way to sign in before they can access account features.
+
+### Program design
+```rust
+pub struct SignInFormData {
+    pub email: String,
+    pub password: String,
+}
+
+pub fn validate_signin(form: &SignInFormData) -> Result<(), SignInError>
+```
+`GET /signin` returns the form; `POST /signin` runs `validate_signin` and delegates valid submissions to `CredentialService`.
+
+### Test plan
+- `GET /signin` -> 200 and renders email and password inputs.
+- `POST /signin` with empty fields or malformed email -> 400 with inline error and preserved email.
+- Isolation: handler tests use a fake `CredentialService`.
+- Command: `cargo test -p web-app signin`
+
+### PR proof
+Upload and embed a screenshot of `/signin` showing both the default form and the inline validation error state.
+"""
+acceptance = [
+  "GET /signin renders the form",
+  "Empty or malformed email shows an inline error",
+]
+
+[[epic.feature.task]]
+key = "auth.session"
+title = "Session cookie after sign-in"
+priority = "p1"
+blocked_by = ["auth.form"]
+body = """
+### What to build
+On valid credentials in `crates/web-app/src/routes/signin.rs`, set an `HttpOnly` session cookie and redirect to `/`. Do not add session renewal.
+
+### Value
+A secure session lets signed-in users access protected pages without re-entering credentials.
+
+### Program design
+No interface changes. `POST /signin` passes `SignInFormData` to `CredentialService::authenticate`, writes the `HttpOnly` cookie through the existing response interface, and returns `303 See Other` to `/`.
+
+### Test plan
+- Valid credentials -> 303 redirect to `/` with `Set-Cookie` containing `HttpOnly` and `SameSite=Lax`.
+- Invalid credentials -> 401 with email retained and password cleared.
+- Missing session result from `CredentialService` -> 500 error without setting a cookie.
+- Isolation: handler tests use a fake `CredentialService`.
+- Command: `cargo test -p web-app signin`
+
+### PR proof
+Include captured HTTP response output (or uploaded screenshot) demonstrating the `Set-Cookie` header and redirect on valid sign-in and 401 on invalid credentials.
+"""
+acceptance = [
+  "Valid credentials set the cookie and redirect",
+  "Invalid credentials return 401 and keep the form filled",
+]
+
+[[epic.feature.task]]
+key = "auth.audit"
+title = "Audit password sign-in feature"
+blocked_by = ["auth.form", "auth.session"]
+body = """
+### What to build
+Audit the completed password sign-in feature and fix small findings.
+
+### Value
+The feature fits the application and is ready to complete.
+
+### Program design
+No interface changes unless small audit fixes require cleanup. Review integration
+coherence, duplicated code, behavioral tests and their mocks, and
+clear, consistently named module interfaces.
+
+### Test plan
+Check that tests exercise real behavior rather than prose or ineffective mocks.
+Fix small findings here; create follow-up tasks for larger findings and keep the
+feature incomplete until they are resolved. Run `cargo test -p web-app`.
+
+### PR proof
+Internal audit task; if no user-facing output changes, state why proof is not applicable.
+"""
+acceptance = ["The feature audit is complete and its findings are resolved or tracked"]

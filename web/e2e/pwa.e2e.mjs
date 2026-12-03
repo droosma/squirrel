@@ -1,0 +1,744 @@
+// E2E tests for the PWA in headless Edge (or Chrome) against the mock API.
+// Run: cd web && npm run e2e. Not part of `npm test`, because it needs a browser.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { launch } from './browser.mjs';
+import { createMockApi } from './mock-api.mjs';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+let mock;
+let base;
+let browser;
+let p;
+
+async function until(fn, what, timeout = 10000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const value = fn();
+    if (value) return value;
+    await sleep(100);
+  }
+  throw new Error(`Timed out waiting for: ${what}`);
+}
+
+const requests = (method, path) => mock.state.requests.filter((r) => r.method === method && (!path || r.path === path));
+const js = (value) => JSON.stringify(value);
+
+async function clickChip(text, scope = 'document') {
+  await p.waitFor(`[...${scope}.querySelectorAll('button.chip')].some((b) => b.textContent === ${js(text)})`, { what: `chip ${text}` });
+  await p.evaluate(`[...${scope}.querySelectorAll('button.chip')].find((b) => b.textContent === ${js(text)}).click()`);
+}
+
+async function clickButton(text) {
+  await p.waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent === ${js(text)} && !b.closest('[hidden]'))`, { what: `button ${text}` });
+  await p.evaluate(`[...document.querySelectorAll('button')].find((b) => b.textContent === ${js(text)} && !b.closest('[hidden]')).click()`);
+}
+
+async function share(fields) {
+  await p.evaluate(`(() => {
+    const f = document.createElement('form');
+    f.method = 'POST'; f.action = '/share-target'; f.enctype = 'multipart/form-data';
+    for (const [name, value] of Object.entries(${js(fields)})) {
+      const input = document.createElement('input'); input.name = name; input.value = value; f.append(input);
+    }
+    document.body.append(f);
+    f.submit();
+  })()`);
+  await p.waitFor(`location.pathname === '/note.html' && !document.getElementById('share').hidden`, { what: 'note page' });
+}
+
+// window.close() is a stub: it only logs. The log also gets 'committed' when a write to the captures store commits,
+// so a test can prove the record is in IndexedDB before the page closes.
+async function stubClose() {
+  await p.evaluate(`(() => {
+    window.__log = [];
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (stores, mode, ...rest) {
+      const tx = transaction.call(this, stores, mode, ...rest);
+      if (mode === 'readwrite' && [].concat(stores).includes('captures')) tx.addEventListener('complete', () => window.__log.push('committed'));
+      return tx;
+    };
+    window.close = () => window.__log.push('close');
+  })()`);
+}
+
+const SAVED_CONFIRMATION = 'Saved ✓ — press Back to return. Open the list';
+
+// Waits until the list page loaded GET /api/captures with this query and rendered the result.
+async function listLoaded(search) {
+  await p.waitFor(`location.search === ${js(search)}`, { what: `page ${search}` });
+  await until(() => requests('GET', '/api/captures').some((r) => r.query === search), `GET ${search}`);
+  await p.waitFor(`document.getElementById('server-status').textContent !== 'Loading...'`, { what: 'list rendered' });
+}
+
+const serverTitles = () => p.evaluate(`[...document.querySelectorAll('#server-list li h3')].map((h) => h.textContent)`);
+
+before(async () => {
+  mock = createMockApi();
+  base = await mock.listen();
+  mock.seed([
+    { id: 's1', url: 'https://github.com/rust-lang/rust', title: 'Rust repo', note: 'needle in a haystack', tags: ['rust', 'tools'], capturedAt: '2026-11-20T10:00:00.000Z' },
+    { id: 's2', url: 'https://github.com/golang/go', title: 'Go repo', tags: ['go', 'tools'], capturedAt: '2026-11-21T10:00:00.000Z' },
+    { id: 's3', url: 'https://www.youtube.com/watch?v=1', title: 'A talk', tags: ['video'], capturedAt: '2026-11-22T10:00:00.000Z' },
+    { id: 's4', url: 'https://example.com/untagged', title: 'Plain page', tags: [], capturedAt: '2026-11-23T10:00:00.000Z' },
+    { id: 's5', url: 'https://github.com/x/y', title: 'Another rust thing', tags: ['rust'], capturedAt: '2026-11-24T10:00:00.000Z' },
+    { id: 's6', url: 'https://example.com/xss', title: '<img src=x onerror="window.pwned=1">', tags: [], capturedAt: '2026-11-01T10:00:00.000Z' },
+  ]);
+  browser = await launch({ extraArgs: process.env.CI ? ['--no-sandbox'] : [] }); // Linux CI runners need --no-sandbox
+  p = await browser.newPage();
+});
+
+after(async () => {
+  await browser?.close();
+  await mock?.close();
+});
+
+test('a pending v1 record from an older version survives the IndexedDB upgrade and posts as v1', async () => {
+  const v1 = { schemaVersion: 1, id: '11111111-1111-4111-8111-111111111111', url: null, title: 'Old share', text: 'https://old.example/a', note: 'from v1', capturedAt: '2026-11-01T08:00:00.000Z', client: 'pwa/1' };
+  await p.goto(`${base}/__mock/blank`); // no service worker yet: create the version 1 database like the old app did
+  await p.evaluate(`new Promise((resolve, reject) => {
+    const r = indexedDB.open('squirrel', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('captures', { keyPath: 'id' }).createIndex('state', 'state');
+    r.onsuccess = () => {
+      const tx = r.result.transaction('captures', 'readwrite');
+      tx.objectStore('captures').put({ ...${js(v1)}, state: 'pending-sync', updatedAt: 'x' });
+      tx.oncomplete = () => { r.result.close(); resolve(true); };
+    };
+    r.onerror = () => reject(r.error);
+  })`);
+  await p.goto(`${base}/index.html`);
+  const post = await until(() => requests('POST', '/api/captures').find((r) => r.body.id === v1.id), 'v1 POST');
+  assert.deepEqual(post.body, v1);
+  // The database is now version 2 and holds the tag cache.
+  await p.waitFor(`new Promise((resolve) => { const r = indexedDB.open('squirrel'); r.onsuccess = () => { const ok = r.result.version === 2 && r.result.objectStoreNames.contains('kv'); r.result.close(); resolve(ok); }; })`, { what: 'db version 2' });
+  await p.waitFor(`navigator.serviceWorker.controller !== null`, { what: 'service worker controls the page' });
+});
+
+test('share -> note page: tap two suggestions, add one new tag, save; the POST body matches contract v2', async () => {
+  await share({ title: 'Cool repo', text: 'Look at https://github.com/a/b', url: '' });
+  assert.equal(await p.evaluate(`document.getElementById('share-title').textContent`), 'Cool repo');
+  assert.equal(await p.evaluate(`document.getElementById('share-host').textContent`), 'github.com');
+  // Same-site suggestions come first.
+  await p.waitFor(`document.querySelector('.chips.suggestions button')?.textContent === '+ rust'`, { what: 'site suggestion first' });
+  await clickChip('+ rust');
+  await clickChip('+ tools');
+  // The help button toggles the tag hint.
+  assert.equal(await p.evaluate(`document.querySelector('.tag-help').hidden`), true);
+  await p.evaluate(`document.querySelector('.tag-help-toggle').click()`);
+  assert.equal(await p.evaluate(`document.querySelector('.tag-help-toggle').getAttribute('aria-expanded')`), 'true');
+  assert.match(await p.evaluate(`document.querySelector('.tag-help').hidden ? '' : document.querySelector('.tag-help').textContent`), /Enter or comma/);
+  await p.type('.tag-input', 'Machine Learning');
+  assert.equal(await p.evaluate(`document.querySelector('.tag-hint').textContent`), 'Saved as: machine-learning');
+  await p.press('Enter');
+  await p.waitFor(`document.querySelector('.chips.chosen').textContent.includes('machine-learning')`);
+  assert.equal(await p.evaluate(`location.pathname`), '/note.html', 'Enter in the tag input must not submit the form');
+  await p.type('#note', 'read this weekend');
+  await stubClose();
+  await p.evaluate(`document.getElementById('save').click()`);
+  // From a share: the record commits, then the page closes. The stub blocks the close, so the confirmation shows.
+  await p.waitFor(`window.__log.includes('close')`, { what: 'window.close()' });
+  assert.deepEqual(await p.evaluate(`window.__log`), ['committed', 'close']);
+  await p.waitFor(`!document.getElementById('saved').hidden`, { what: 'confirmation' });
+  assert.equal(await p.evaluate(`document.getElementById('saved').textContent`), SAVED_CONFIRMATION);
+  assert.equal(await p.evaluate(`document.querySelector('#saved a').getAttribute('href')`), '/index.html');
+
+  const post = await until(() => requests('POST', '/api/captures').find((r) => r.body.title === 'Cool repo'), 'POST');
+  const body = post.body;
+  assert.deepEqual(Object.keys(body).sort(), ['capturedAt', 'client', 'id', 'note', 'schemaVersion', 'tags', 'text', 'title', 'url']);
+  assert.equal(body.schemaVersion, 2);
+  assert.match(body.id, UUID);
+  assert.equal(body.url, null);
+  assert.equal(body.text, 'Look at https://github.com/a/b');
+  assert.equal(body.note, 'read this weekend');
+  assert.equal(body.client, 'pwa/1');
+  assert.match(body.capturedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+  assert.deepEqual(body.tags, ['rust', 'tools', 'machine-learning']);
+  await p.waitFor(`document.getElementById('status').textContent === 'Saved and synced.'`);
+});
+
+test('"Save without note or tags" is one tap and sends no note and no tags', async () => {
+  await share({ title: 'Quick one', text: 'https://quick.example/x', url: '' });
+  await clickChip('+ rust');
+  await p.type('#note', 'ignored');
+  await stubClose();
+  await p.evaluate(`document.getElementById('save-plain').click()`);
+  await p.waitFor(`window.__log.includes('close')`, { what: 'window.close()' });
+  assert.deepEqual(await p.evaluate(`window.__log`), ['committed', 'close']);
+  const post = await until(() => requests('POST', '/api/captures').find((r) => r.body.title === 'Quick one'), 'POST');
+  assert.equal(post.body.note, null);
+  assert.deepEqual(post.body.tags, []);
+});
+
+test('offline: the note page shows cached suggestions, saves locally, and syncs later', async () => {
+  mock.state.offline = true;
+  await share({ title: 'Offline share', text: 'https://github.com/off/line', url: '' });
+  await p.waitFor(`[...document.querySelectorAll('.chips.suggestions button')].map((b) => b.textContent).includes('+ rust')`, { what: 'cached suggestions' });
+  await clickChip('+ go');
+  await stubClose();
+  await p.evaluate(`document.getElementById('save').click()`);
+  await p.waitFor(`!document.getElementById('saved').hidden`, { what: 'confirmation while offline' });
+  await p.waitFor(`document.getElementById('status').textContent === 'Saved on this device. It syncs when you are online.'`, { what: 'offline status' });
+  mock.state.offline = false;
+  await p.goto(`${base}/index.html`);
+  const post = await until(() => requests('POST', '/api/captures').find((r) => r.body.title === 'Offline share'), 'POST after reconnect');
+  assert.deepEqual(post.body.tags, ['go']);
+});
+
+test('note page opened from the list: the save goes back to the list, no close', async () => {
+  await share({ title: 'From the list', text: 'https://list.example/a', url: '' });
+  const id = await p.evaluate(`new URLSearchParams(location.search).get('id')`);
+  await p.goto(`${base}/index.html`);
+  await p.waitFor(`[...document.querySelectorAll('a')].some((a) => a.getAttribute('href') === '/note.html?id=' + ${js(id)})`, { what: 'Add tags link' });
+  await p.evaluate(`[...document.querySelectorAll('a')].find((a) => a.getAttribute('href') === '/note.html?id=' + ${js(id)}).click()`);
+  await p.waitFor(`location.pathname === '/note.html' && !document.getElementById('share').hidden`, { what: 'note page from the list' });
+  await stubClose();
+  await p.evaluate(`window.__oldPage = true; document.getElementById('save-plain').click()`);
+  await p.waitFor(`location.pathname === '/index.html' && !window.__oldPage`, { what: 'back to the list' });
+  await until(() => requests('POST', '/api/captures').find((r) => r.body.id === id), 'POST');
+});
+
+test('list: search sends q and shows only matches; values render as text', async () => {
+  await p.goto(`${base}/index.html`);
+  await p.waitFor(`document.querySelectorAll('#server-list li').length > 0`);
+  assert.equal(await p.evaluate(`document.querySelectorAll('#server-list img').length`), 0);
+  assert.ok((await serverTitles()).includes('<img src=x onerror="window.pwned=1">'));
+  assert.equal(await p.evaluate(`window.pwned`), undefined);
+
+  await p.type('input[name=q]', 'needle');
+  await clickButton('Search');
+  await listLoaded('?q=needle');
+  assert.deepEqual(await serverTitles(), ['Rust repo']);
+  assert.ok(requests('GET', '/api/captures').some((r) => r.query === '?q=needle'));
+});
+
+test('list: a search with no match says so and offers a clear link', async () => {
+  await p.goto(`${base}/index.html?q=zzz`);
+  await listLoaded('?q=zzz');
+  assert.equal(await p.evaluate(`document.getElementById('server-status').textContent`), 'No items match. Clear filters');
+  assert.equal(await p.evaluate(`document.querySelector('#server-status a').getAttribute('href')`), '/index.html');
+});
+
+test('list: tag filter chips combine with AND; a chosen filter is removable', async () => {
+  await p.goto(`${base}/index.html`);
+  await clickChip('# rust', `document.getElementById('tag-filter')`);
+  await listLoaded('?tag=rust');
+  const rust = await serverTitles();
+  assert.ok(rust.includes('Rust repo') && rust.includes('Another rust thing'));
+  await clickChip('# tools', `document.getElementById('tag-filter')`);
+  await listLoaded('?tag=rust&tag=tools');
+  const both = await serverTitles();
+  assert.ok(both.includes('Rust repo'));
+  assert.ok(!both.includes('Another rust thing'));
+  await clickChip('rust \u00d7');
+  await p.waitFor(`location.search === '?tag=tools'`, { what: 'tag=tools' });
+});
+
+test('list: a tap on a tag of an item filters by it', async () => {
+  await p.goto(`${base}/index.html?q=Go+repo`);
+  await clickChip('# go', `document.getElementById('server-list')`);
+  await p.waitFor(`location.search === '?q=Go+repo&tag=go'`, { what: 'tag from item' });
+});
+
+test('list: "Untagged only" shows items without tags and hides the tag filter', async () => {
+  await p.goto(`${base}/index.html?tag=rust`);
+  await p.evaluate(`(() => { const c = document.querySelector('input[name=untagged]'); c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await listLoaded('?untagged=true');
+  const titles = await serverTitles();
+  assert.ok(titles.includes('Plain page'));
+  assert.ok(!titles.includes('Rust repo'));
+  assert.equal(await p.evaluate(`document.querySelectorAll('#tag-filter-options button').length`), 0);
+});
+
+test('list: edit note and tags with the chip editor; PATCH sends only the changes', async () => {
+  await p.goto(`${base}/index.html?q=haystack`);
+  await clickButton('Edit');
+  await p.waitFor(`document.querySelector('.edit-form')`);
+  assert.equal(await p.evaluate(`document.querySelector('#server-list .actions').checkVisibility()`), false, 'item buttons hide while editing');
+  await clickChip('tools \u00d7', `document.querySelector('.edit-form')`);
+  await clickChip('+ go', `document.querySelector('.edit-form')`);
+  await p.evaluate(`document.querySelector('.edit-form textarea').value = ''`);
+  await p.type('.edit-form textarea', 'new note');
+  await clickButton('Save');
+  const patch = await until(() => requests('PATCH', '/api/captures/s1')[0], 'PATCH');
+  assert.deepEqual(patch.body, { note: 'new note', tags: ['rust', 'go'] });
+  await p.waitFor(`!document.querySelector('.edit-form') && document.querySelector('#server-list .note')?.textContent === 'new note'`, { what: 'updated item' });
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#server-list .item-tags button')].map((b) => b.textContent)`), ['# rust', '# go']);
+});
+
+test('list: archive shows "Archived." then removes the item; the archived view restores it the same way', async () => {
+  await p.goto(`${base}/index.html?q=Plain`);
+  await clickButton('Archive');
+  const patch = await until(() => requests('PATCH', '/api/captures/s4')[0], 'PATCH archive');
+  assert.deepEqual(patch.body, { archived: true });
+  await p.waitFor(`document.querySelector('#server-list li [role=status]')?.textContent === 'Archived.'`, { what: '"Archived." in the item' });
+  // After about 2.5 s the item fades out and leaves the DOM. Focus moves to the list heading (no other item here).
+  await p.waitFor(`document.querySelectorAll('#server-list li').length === 0`, { what: 'archived item removed', timeout: 6000 });
+  assert.equal(await p.evaluate(`document.activeElement.id`), 'saved-heading');
+
+  await p.goto(`${base}/index.html?q=Plain&archived=true`);
+  await p.waitFor(`document.querySelector('#server-list .badge:nth-child(3)')?.textContent === 'archived'`, { what: 'archived badge' });
+  await clickButton('Unarchive');
+  const unarchive = await until(() => requests('PATCH', '/api/captures/s4')[1], 'PATCH unarchive');
+  assert.deepEqual(unarchive.body, { archived: false });
+  await p.waitFor(`document.querySelector('#server-list li [role=status]')?.textContent === 'Restored.'`, { what: '"Restored." in the item' });
+  await p.waitFor(`document.querySelectorAll('#server-list li').length === 0`, { what: 'restored item removed', timeout: 6000 });
+});
+
+test('list: in "All", archive and unarchive update the item in place with no leftover text', async () => {
+  mock.state.items.get('s4').status = 'summarised'; // a captured item would show the live "Queued…" text
+  await p.goto(`${base}/index.html?q=Plain&archived=all`);
+  await clickButton('Archive');
+  await p.waitFor(`document.querySelector('#server-list .badge:nth-child(3)')?.textContent === 'archived'`, { what: 'archived badge in place' });
+  await clickButton('Unarchive');
+  await p.waitFor(`!document.querySelector('#server-list .badge:nth-child(3)') && [...document.querySelectorAll('#server-list button')].some((b) => b.textContent === 'Archive')`, { what: 'active item in place' });
+  await sleep(3000); // longer than the status time: the item must not fade out
+  assert.equal(await p.evaluate(`document.querySelectorAll('#server-list li').length`), 1);
+  assert.equal(await p.evaluate(`document.querySelector('#server-list [role=status]').textContent`), '');
+  assert.equal(mock.state.items.get('s4').archivedAt, null);
+});
+
+test('list: delete asks for confirmation, then sends DELETE', async () => {
+  await p.goto(`${base}/index.html?q=talk`);
+  await clickButton('Delete');
+  assert.equal(requests('DELETE').length, 0, 'the first tap only asks');
+  await clickButton('Yes, delete');
+  await until(() => requests('DELETE', '/api/captures/s3')[0], 'DELETE');
+  await p.waitFor(`document.getElementById('server-list').textContent.includes('Deleted.')`);
+  assert.equal(mock.state.items.has('s3'), false);
+  // After about 2.5 s the deleted item fades out and leaves the DOM. Focus moves to the list heading (no other item here).
+  await p.waitFor(`document.querySelectorAll('#server-list li').length === 0`, { what: 'deleted item removed', timeout: 6000 });
+  assert.equal(await p.evaluate(`document.activeElement.id`), 'saved-heading');
+});
+
+test('list: Remove on a rejected share asks first; Cancel keeps the record, Yes removes it', async () => {
+  const rec = { schemaVersion: 2, id: '22222222-2222-4222-8222-222222222222', url: null, title: 'Bad share', text: 'https://bad.example/a', note: '', tags: [], capturedAt: '2026-11-01T08:00:00.000Z', client: 'pwa/1', state: 'rejected', error: { message: 'No.' }, updatedAt: 'x' };
+  await p.goto(`${base}/index.html`);
+  await p.evaluate(`new Promise((resolve, reject) => {
+    const r = indexedDB.open('squirrel');
+    r.onsuccess = () => {
+      const tx = r.result.transaction('captures', 'readwrite');
+      tx.objectStore('captures').put(${js(rec)});
+      tx.oncomplete = () => { r.result.close(); resolve(true); };
+      tx.onerror = () => reject(tx.error);
+    };
+    r.onerror = () => reject(r.error);
+  })`);
+  await p.goto(`${base}/index.html`);
+  await clickButton('Remove');
+  await p.waitFor(`document.body.textContent.includes('This is the only copy')`, { what: 'confirm' });
+  await p.waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent === 'Copy link')`, { what: 'Copy link' });
+  if (process.env.SHOT) { // optional: save a phone-width screenshot as PR proof
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 520, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+    const shot = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+    await (await import('node:fs/promises')).writeFile(process.env.SHOT, Buffer.from(shot.data, 'base64'));
+  }
+  await clickButton('Cancel');
+  assert.notEqual(await p.evaluate(idbValue('captures', rec.id)), null, 'Cancel keeps the record');
+  await clickButton('Remove');
+  await clickButton('Yes, remove');
+  await p.waitFor(`${idbValue('captures', rec.id)}.then((r) => r === null)`, { what: 'record removed' });
+});
+
+test('list: Reprocess from a chosen step sends POST /reprocess and returns focus to the row actions', async () => {
+  await p.goto(`${base}/index.html?q=Plain`);
+  await clickButton('Reprocess');
+  await p.evaluate(`(() => { const s = document.querySelector('select[aria-label="Reprocess from step"]'); s.value = 'extract'; })()`);
+  await clickButton('Start');
+  const post = await until(() => requests('POST', '/api/captures/s4/reprocess')[0], 'POST reprocess');
+  assert.deepEqual(post.body, { fromStep: 'extract' });
+  await p.waitFor(`document.getElementById('server-list').textContent.includes('Queued…')`);
+  assert.equal(await p.evaluate(`document.activeElement.textContent`), 'Details', 'focus moves to Details: a disabled button cannot hold it');
+  const reprocessDisabled = `[...document.querySelectorAll('#server-list button')].find((b) => b.textContent === 'Reprocess').disabled`;
+  assert.equal(await p.evaluate(reprocessDisabled), true, 'disabled while the job is pending');
+  mock.state.items.get('s4').steps = [{ step: 'extract', status: 'done', runId: 'r-again', finishedAt: '2026-12-01T10:00:00.000Z' }];
+  await p.waitFor(`!(${reprocessDisabled})`, { what: 'Reprocess enabled when final', timeout: 8000 });
+});
+
+const rowText = `document.querySelector('#server-list li').textContent`;
+
+test('list: a captured item updates by itself when the worker finishes it; only its row changes', async () => {
+  mock.seed([{ id: 'w1', url: 'https://example.com/w1', title: 'Watch me', capturedAt: '2026-11-30T10:00:00.000Z' }]);
+  try {
+    await p.goto(`${base}/index.html?q=Watch`);
+    await p.waitFor(`${rowText}.includes('Queued…')`, { what: 'queued label' });
+    const listGets = requests('GET', '/api/captures').length;
+    const item = mock.state.items.get('w1');
+    item.status = 'processing';
+    await p.waitFor(`${rowText}.includes('Processing…')`, { what: 'processing label', timeout: 8000 });
+    Object.assign(item, { status: 'summarised', summary: 'Done by the worker.', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }] });
+    await p.waitFor(`${rowText}.includes('Done by the worker.') && !${rowText}.includes('Processing…')`, { what: 'summary', timeout: 10000 });
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .badge').textContent`), 'summarised');
+    assert.equal(requests('GET', '/api/captures').length, listGets, 'the list is not fetched again');
+  } finally {
+    mock.state.items.delete('w1');
+  }
+});
+
+const suggestedStep = (suggestedTags) => ({ step: 'summarise', status: 'done', runId: 'r1', result: { suggestedTags } });
+const chipTexts = () => p.evaluate(`[...document.querySelectorAll('#server-list .item-suggestions button')].map((b) => b.textContent)`);
+
+test('list: suggested tags show as chips, new ones marked; a tap adds the tag and the chip goes', async () => {
+  mock.seed([{
+    id: 'g1', url: 'https://example.com/g1', title: 'Suggest me', status: 'summarised', summary: 'S.', tags: ['go'], capturedAt: '2026-11-30T10:00:00.000Z',
+    steps: [suggestedStep([{ tag: 'rust', kind: 'existing' }, { tag: 'go', kind: 'existing' }, { tag: 'new-idea', kind: 'new' }])],
+  }]);
+  try {
+    await p.goto(`${base}/index.html?q=Suggest`);
+    await p.waitFor(`document.querySelector('#server-list .item-suggestions')`, { what: 'suggestion chips' });
+    assert.deepEqual(await chipTexts(), ['+ rust', '+ new-idea (new)']); // "go" is hidden: the item has it
+    assert.deepEqual(mock.state.items.get('g1').tags, ['go'], 'nothing applied without a tap');
+    await clickChip('+ new-idea (new)', `document.querySelector('#server-list')`);
+    await p.waitFor(`!document.querySelector('#server-list').textContent.includes('+ new-idea')`, { what: 'chip gone' });
+    assert.deepEqual(mock.state.items.get('g1').tags, ['go', 'new-idea']);
+    assert.deepEqual(requests('PATCH', '/api/captures/g1').at(-1).body, { tags: ['go', 'new-idea'] });
+    assert.deepEqual(await chipTexts(), ['+ rust']);
+  } finally {
+    mock.state.items.delete('g1');
+  }
+});
+
+test('list: a tapped suggestion shows "Added <tag> · Undo"; Undo sends a PATCH that removes it; chips are 44 px high', async () => {
+  mock.seed([{
+    id: 'g4', url: 'https://example.com/g4', title: 'Undo me', status: 'summarised', summary: 'S.', tags: ['go'], capturedAt: '2026-11-30T10:00:00.000Z',
+    steps: [suggestedStep([{ tag: 'rust', kind: 'existing' }])],
+  }]);
+  try {
+    await p.goto(`${base}/index.html?q=Undo`);
+    await p.waitFor(`document.querySelector('#server-list .item-suggestions')`, { what: 'suggestion chips' });
+    const height = await p.evaluate(`document.querySelector('#server-list .item-suggestions button').getBoundingClientRect().height`);
+    assert.ok(height >= 44, `chip height ${height}`);
+    await clickChip('+ rust', `document.querySelector('#server-list')`);
+    await p.waitFor(`document.querySelector('#server-list .undo-toast')?.textContent.startsWith('Added rust')`, { what: 'undo toast' });
+    if (process.env.SHOT) { // optional: save a phone-width screenshot as PR proof
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 520, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+      await p.evaluate(`document.querySelector('#server-list .undo-toast').scrollIntoView({ block: 'center' })`);
+      const shot = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+      await (await import('node:fs/promises')).writeFile(process.env.SHOT, Buffer.from(shot.data, 'base64'));
+    }
+    await p.evaluate(`document.querySelector('#server-list .undo-toast button').click()`);
+    await until(() => requests('PATCH', '/api/captures/g4')[1], 'undo PATCH');
+    assert.deepEqual(requests('PATCH', '/api/captures/g4')[1].body, { tags: ['go'] });
+    assert.deepEqual(mock.state.items.get('g4').tags, ['go']);
+  } finally {
+    mock.state.items.delete('g4');
+  }
+});
+
+test('list: editing tags after a tapped suggestion keeps the tapped tag', async () => {
+  mock.seed([{
+    id: 'g3', url: 'https://example.com/g3', title: 'Tap then edit', status: 'summarised', summary: 'S.', capturedAt: '2026-11-30T10:00:00.000Z',
+    steps: [suggestedStep([{ tag: 'rust', kind: 'existing' }])],
+  }]);
+  try {
+    await p.goto(`${base}/index.html?q=Tap%20then`);
+    await p.waitFor(`document.querySelector('#server-list .item-suggestions')`, { what: 'suggestion chips' });
+    await clickChip('+ rust', `document.querySelector('#server-list')`);
+    await p.waitFor(`document.querySelector('#server-list .item-tags')`, { what: 'tag applied' });
+    await clickButton('Edit');
+    await p.waitFor(`document.querySelector('.edit-form')`);
+    await p.type('.edit-form .tag-input', 'go');
+    await clickButton('Save');
+    await until(() => requests('PATCH', '/api/captures/g3')[1], 'second PATCH');
+    assert.deepEqual(requests('PATCH', '/api/captures/g3')[1].body, { tags: ['rust', 'go'] });
+  } finally {
+    mock.state.items.delete('g3');
+  }
+});
+
+test('list: suggested tags appear when the row updates by itself', async () => {
+  mock.seed([{ id: 'g2', url: 'https://example.com/g2', title: 'Live suggest', capturedAt: '2026-11-30T10:00:00.000Z' }]);
+  try {
+    await p.goto(`${base}/index.html?q=Live%20suggest`);
+    await p.waitFor(`document.querySelector('#server-list li')`, { what: 'row' });
+    assert.deepEqual(await chipTexts(), []);
+    Object.assign(mock.state.items.get('g2'), { status: 'summarised', summary: 'Done.', steps: [suggestedStep([{ tag: 'fresh', kind: 'new' }])] });
+    await p.waitFor(`document.querySelector('#server-list .item-suggestions')`, { what: 'chips after the live update', timeout: 10000 });
+    assert.deepEqual(await chipTexts(), ['+ fresh (new)']);
+  } finally {
+    mock.state.items.delete('g2');
+  }
+});
+
+test('list: a 401 while polling shows the sign-in state', async () => {
+  mock.seed([{ id: 'w2', url: 'https://example.com/w2', title: 'Watch auth', capturedAt: '2026-11-30T10:00:00.000Z' }]);
+  try {
+    await p.goto(`${base}/index.html?q=Watch`);
+    await p.waitFor(`${rowText}.includes('Queued…')`, { what: 'queued label' });
+    mock.state.auth = false;
+    await p.waitFor(`!document.getElementById('welcome').hidden`, { what: 'welcome page', timeout: 8000 });
+  } finally {
+    mock.state.auth = true;
+    mock.state.items.delete('w2');
+  }
+});
+
+test('list: Details toggles the step history and sets aria-expanded', async () => {
+  mock.state.items.get('s4').steps = [
+    { step: 'fetch', handler: 'GenericHttpFetch', version: '1', status: 'done', runId: 'r1', finishedAt: '2026-11-23T10:01:00.000Z' },
+    { step: 'extract', handler: 'Readability', version: '1', status: 'failed', runId: 'r1', error: 'boom' },
+  ];
+  await p.goto(`${base}/index.html?q=Plain`);
+  await clickButton('Details');
+  await p.waitFor(`document.querySelectorAll('.step-details:not([hidden]) li').length === 2`, { what: 'two steps' });
+  const text = await p.evaluate(`document.querySelector('.step-details').textContent`);
+  assert.match(text, /fetch: done/);
+  assert.match(text, /extract: failed .*error: boom/);
+  assert.equal(await p.evaluate(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Details').getAttribute('aria-expanded')`), 'true');
+  await clickButton('Details');
+  assert.equal(await p.evaluate(`document.querySelector('.step-details').hidden`), true);
+});
+
+test('list: needs-extractor, blocked-auth and blocked-quota show a badge and an explanation; the blocked-quota filter works', async () => {
+  const at = '2026-11-25T10:00:00.000Z';
+  mock.seed([
+    { id: 'st1', url: 'https://example.com/st1', title: 'Status needs', status: 'needs-extractor', capturedAt: at },
+    { id: 'st2', url: 'https://example.com/st2', title: 'Status auth', status: 'blocked-auth', capturedAt: at },
+    { id: 'st3', url: 'https://example.com/st3', title: 'Status quota', status: 'blocked-quota', capturedAt: at },
+  ]);
+  try {
+    await p.goto(`${base}/index.html?q=Status`);
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 3`, { what: 'three items' });
+    const rows = await p.evaluate(`[...document.querySelectorAll('#server-list li')].map((li) => li.textContent)`);
+    for (const [status, help] of [['needs-extractor', /cannot be read.*extractor/], ['blocked-auth', /cannot log in.*Renew the token/], ['blocked-quota', /usage limit.*No action needed/]]) {
+      const row = rows.find((t) => t.includes(status));
+      assert.ok(row, `a row shows the ${status} badge`);
+      assert.match(row, help);
+    }
+    await p.evaluate(`(() => { const s = document.querySelector('select[name=status]'); s.value = 'blocked-quota'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await until(() => requests('GET', '/api/captures').some((r) => r.query === '?status=blocked-quota&q=Status'), 'GET with status=blocked-quota');
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 1`, { what: 'one item' });
+    assert.deepEqual(await serverTitles(), ['Status quota']);
+  } finally {
+    for (const id of ['st1', 'st2', 'st3']) mock.state.items.delete(id);
+  }
+});
+
+test('list: the heading is displayTitle, else title, else url', async () => {
+  mock.seed([
+    { id: 'dt1', url: 'https://www.instagram.com/reel/dt1/', title: null, displayTitle: 'shadcn-ui/ui', sourceType: 'instagram', status: 'summarised', capturedAt: '2026-11-25T10:00:00.000Z' },
+    { id: 'dt2', url: 'https://example.com/dt2', title: 'Shared dt', displayTitle: null, sourceType: 'web', status: 'summarised', capturedAt: '2026-11-25T09:00:00.000Z' },
+    { id: 'dt3', url: 'https://example.com/dt3', title: null, sourceType: 'web', status: 'summarised', capturedAt: '2026-11-25T08:00:00.000Z' },
+  ]);
+  try {
+    await p.goto(`${base}/index.html`);
+    await p.waitFor(`[...document.querySelectorAll('#server-list h3')].some((h) => h.textContent === 'shadcn-ui/ui')`, { what: 'displayTitle heading' });
+    const heads = await p.evaluate(`[...document.querySelectorAll('#server-list h3')].map((h) => h.textContent)`);
+    assert.deepEqual(heads.filter((h) => ['shadcn-ui/ui', 'Shared dt', 'https://example.com/dt3'].includes(h)), ['shadcn-ui/ui', 'Shared dt', 'https://example.com/dt3']);
+  } finally {
+    for (const id of ['dt1', 'dt2', 'dt3']) mock.state.items.delete(id);
+  }
+});
+
+test('list: a confirmed link is shown as a link and a guess is labeled as a guess (D59)', async () => {
+  mock.seed([{
+    id: 'ln1', url: 'https://www.instagram.com/reel/Df75QIqDYcg/', title: 'Linked reel', sourceType: 'instagram', status: 'summarised', capturedAt: '2026-11-25T10:00:00.000Z',
+    summary: 'The shadcn Improve agent skill.',
+    links: [
+      { url: 'https://github.com/shadcn-ui/ui', status: 'confirmed', title: 'shadcn-ui/ui' },
+      { url: 'https://github.com/shadcn/skills', status: 'guess', title: 'shadcn/skills' },
+    ],
+  }]);
+  try {
+    await p.goto(`${base}/index.html?q=Linked`);
+    await p.waitFor(`document.querySelectorAll('#server-list .links li').length === 2`, { what: 'two links' });
+    const rows = await p.evaluate(`[...document.querySelectorAll('#server-list .links li')].map((li) => [li.textContent, li.querySelector('a').href])`);
+    assert.deepEqual(rows, [['Link: shadcn-ui/ui', 'https://github.com/shadcn-ui/ui'], ['Possible link (a guess): shadcn/skills', 'https://github.com/shadcn/skills']]);
+    if (process.env.SHOT) { // optional: save a screenshot as PR proof
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 780, height: 620, deviceScaleFactor: 1, mobile: false }, p.sessionId);
+      await p.evaluate('window.scrollTo(0, 280)');
+      const shot = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+      await (await import('node:fs/promises')).writeFile(process.env.SHOT, Buffer.from(shot.data, 'base64'));
+    }
+  } finally {
+    mock.state.items.delete('ln1');
+  }
+});
+
+test('list: an edit while offline says so and keeps the input', async () => {
+  await p.goto(`${base}/index.html?q=Another`);
+  await clickButton('Edit');
+  mock.state.offline = true;
+  await p.type('.edit-form textarea', 'typed offline');
+  await clickButton('Save');
+  await p.waitFor(`document.querySelector('#server-list [role=status]').textContent.includes('offline')`, { what: 'offline message' });
+  assert.equal(await p.evaluate(`document.querySelector('.edit-form textarea').value`), 'typed offline');
+  mock.state.offline = false;
+});
+
+// BUG-1: the service worker promotes a pending-note after 10 minutes. The test makes the share 11 minutes old and asks
+// for a sync, like the next app start or Background Sync would.
+const idbValue = (store, key) => `new Promise((resolve, reject) => {
+  const r = indexedDB.open('squirrel');
+  r.onerror = () => reject(r.error);
+  r.onsuccess = () => {
+    const req = r.result.transaction(${js(store)}).objectStore(${js(store)}).get(${js(key)});
+    req.onsuccess = () => { r.result.close(); resolve(req.result ?? null); };
+    req.onerror = () => reject(req.error);
+  };
+})`;
+
+async function backdateAndSync(id) {
+  await p.evaluate(`new Promise((resolve, reject) => {
+    const r = indexedDB.open('squirrel');
+    r.onsuccess = () => {
+      const tx = r.result.transaction('captures', 'readwrite');
+      const s = tx.objectStore('captures');
+      s.get(${js(id)}).onsuccess = (e) => s.put({ ...e.target.result, capturedAt: new Date(Date.now() - 11 * 60000).toISOString() });
+      tx.oncomplete = () => { r.result.close(); resolve(true); };
+      tx.onerror = () => reject(tx.error);
+    };
+  })`);
+  await p.evaluate(`navigator.serviceWorker.ready.then((r) => r.active.postMessage({ type: 'sync' }))`);
+}
+
+async function promoteAndSync(id) {
+  await backdateAndSync(id);
+  const post = await until(() => requests('POST', '/api/captures').find((r) => r.body.id === id), 'POST of the promoted share');
+  await p.waitFor(`${idbValue('captures', id)}.then((r) => r === null)`, { what: 'synced record leaves the device' });
+  return post;
+}
+
+async function shareAndType(title, note) {
+  await share({ title, text: `https://${title.replaceAll(' ', '-').toLowerCase()}.example/a`, url: '' });
+  const id = await p.evaluate(`new URLSearchParams(location.search).get('id')`);
+  await p.type('#note', note);
+  await p.type('.tag-input', 'later');
+  await p.press('Enter');
+  await p.waitFor(`${idbValue('kv', `draft:note:${id}`)}.then((d) => d?.note === ${js(note)} && d.tags.includes('later'))`, { what: 'draft saved' });
+  return id;
+}
+
+async function replaceNote(text) {
+  await p.evaluate(`document.getElementById('note').select()`);
+  await browser.send('Input.insertText', { text }, p.sessionId);
+}
+
+test('BUG-1: the promotion posts the draft; a note typed after it is sent as PATCH', async () => {
+  const id = await shareAndType('Slow note', 'first words');
+  const post = await promoteAndSync(id);
+  assert.equal(post.body.note, 'first words', 'the promotion takes the draft note');
+  assert.deepEqual(post.body.tags, ['later']);
+
+  await replaceNote('final note');
+  await stubClose();
+  await p.evaluate(`document.getElementById('save').click()`);
+  const patch = await until(() => requests('PATCH', `/api/captures/${id}`)[0], 'PATCH');
+  assert.deepEqual(patch.body, { note: 'final note', tags: ['later'] });
+  await p.waitFor(`window.__log.includes('close')`, { what: 'window.close()' });
+  assert.equal(await p.evaluate(`document.getElementById('status').textContent`), 'Saved and synced.');
+  assert.equal(mock.state.items.get(id).note, 'final note');
+  assert.equal(await p.evaluate(idbValue('kv', `draft:note:${id}`)), null, 'draft cleared after the PATCH');
+});
+
+test('BUG-1: offline, the save of a synced share keeps the draft and says so; online it sends PATCH', async () => {
+  const id = await shareAndType('Offline later', 'kept');
+  await promoteAndSync(id);
+  await replaceNote('typed after the sync');
+  mock.state.offline = true;
+  await p.evaluate(`document.getElementById('save').click()`);
+  await p.waitFor(`document.getElementById('status').textContent.includes('offline')`, { what: 'offline message' });
+  assert.equal(await p.evaluate(`document.getElementById('share').hidden`), false, 'the form stays');
+  assert.equal((await p.evaluate(idbValue('kv', `draft:note:${id}`)))?.note, 'typed after the sync', 'the draft stays');
+  assert.equal(requests('PATCH', `/api/captures/${id}`).length, 0);
+
+  mock.state.offline = false;
+  await stubClose();
+  await p.evaluate(`document.getElementById('save').click()`);
+  const patch = await until(() => requests('PATCH', `/api/captures/${id}`)[0], 'PATCH when online');
+  assert.deepEqual(patch.body, { note: 'typed after the sync', tags: ['later'] });
+  await p.waitFor(`document.getElementById('status').textContent === 'Saved and synced.'`, { what: 'saved' });
+});
+
+// S1: another site can POST a form to /share-target. Without a trusted input on the note page the record never syncs.
+test('S1: a cross-site form POST to /share-target stays on the device and is never posted', async () => {
+  await p.goto(`${base}/index.html`); // installs the worker on the app origin
+  await p.waitFor(`navigator.serviceWorker.ready.then(() => true)`, { what: 'service worker' });
+  const before = requests('POST', '/api/captures').length;
+  await p.goto(base.replace('127.0.0.1', 'localhost') + '/__mock/blank'); // another origin
+  await p.evaluate(`(() => {
+    const f = document.createElement('form');
+    f.method = 'POST'; f.action = ${js(base + '/share-target')}; f.enctype = 'multipart/form-data';
+    for (const [name, value] of Object.entries({ title: 'Planted', text: 'https://planted.example/a', url: '' })) {
+      const input = document.createElement('input'); input.name = name; input.value = value; f.append(input);
+    }
+    document.body.append(f);
+    f.submit();
+  })()`);
+  await p.waitFor(`location.origin === ${js(base)} && location.pathname === '/note.html'`, { what: 'note page after the planted POST' });
+  const id = await p.evaluate(`new URLSearchParams(location.search).get('id')`);
+  await p.waitFor(`document.getElementById('share').hidden === false`, { what: 'note page shown' });
+  await backdateAndSync(id);
+  await sleep(1000);
+  assert.equal(requests('POST', '/api/captures').length, before, 'no POST /api/captures');
+  assert.equal((await p.evaluate(idbValue('captures', id))).state, 'pending-note');
+
+  await p.goto(`${base}/index.html`);
+  await p.waitFor(`document.getElementById('local-list').textContent.includes('never opened')`, { what: 'unseen share on the list' });
+  if (process.env.SHOT) { // optional: save a phone-width screenshot as PR proof
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 820, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+    const shot = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+    await (await import('node:fs/promises')).writeFile(process.env.SHOT, Buffer.from(shot.data, 'base64'));
+  }
+  await clickButton('Discard');
+  await p.waitFor(`${idbValue('captures', id)}.then((r) => r === null)`, { what: 'discarded' });
+  assert.equal(requests('POST', '/api/captures').length, before);
+});
+
+test('S1: Save on an unseen share posts it', async () => {
+  await share({ title: 'Saved unseen', text: 'https://saved-unseen.example/a', url: '' });
+  const id = await p.evaluate(`new URLSearchParams(location.search).get('id')`);
+  await p.goto(`${base}/index.html`);
+  await clickButton('Save');
+  await until(() => requests('POST', '/api/captures').find((r) => r.body.id === id), 'POST after Save');
+});
+
+test('S1: a real share with one user input on the note page syncs after the wait', async () => {
+  await share({ title: 'Seen share', text: 'https://seen-share.example/a', url: '' });
+  const id = await p.evaluate(`new URLSearchParams(location.search).get('id')`);
+  await p.type('#note', 'x'); // trusted key events
+  await p.waitFor(`${idbValue('captures', id)}.then((r) => r?.seen === true)`, { what: 'seen flag' });
+  await promoteAndSync(id);
+});
+
+test('welcome page: signed out shows one GitHub button; the login returns to the list; the 403 state has Log out', async () => {
+  Object.assign(mock.state, { requireCookie: true });
+  const text = (sel) => p.evaluate(`document.querySelector(${js(sel)})?.textContent ?? null`);
+  try {
+    await p.goto(`${base}/index.html?q=rust`);
+    await p.waitFor(`!document.getElementById('welcome').hidden`, { what: 'welcome page' });
+    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#welcome a.oauth')].map((a) => [a.textContent, a.getAttribute('href')])`),
+      [['Sign in with GitHub', '/.auth/login/github?post_login_redirect_uri=%2Findex.html%3Fq%3Drust']]);
+    assert.equal(await p.evaluate(`document.getElementById('filters').hidden`), true);
+    assert.equal(await p.evaluate(`document.body.innerHTML.includes('/.auth/login/aad')`), false);
+
+    await p.evaluate(`document.querySelector('#welcome a.oauth').click()`); // the host sets the cookie and redirects back
+    await p.waitFor(`location.pathname === '/index.html' && location.search === '?q=rust' && document.getElementById('welcome').hidden`, { what: 'back on the list' });
+    await until(() => requests('GET', '/api/captures').some((r) => r.query.includes('q=rust')), 'GET list after the login');
+
+    mock.state.forbidden = true;
+    await p.goto(`${base}/index.html`);
+    await p.waitFor(`!document.getElementById('banner').hidden`, { what: '403 banner' });
+    assert.match(await text('#banner'), /tester.*no access.*sign in with an allowed account/);
+    assert.equal(await p.evaluate(`document.querySelectorAll('#banner form.logout button').length`), 1);
+    assert.equal(await p.evaluate(`document.getElementById('welcome').hidden`), true);
+  } finally {
+    Object.assign(mock.state, { requireCookie: false, forbidden: false });
+  }
+});
+
+test('a share made while signed out still goes to the outbox; the note page banner has the sign-in button', async () => {
+  mock.state.auth = false;
+  try {
+    await p.goto(`${base}/index.html`);
+    await share({ title: 'Signed out share', text: 'https://signed-out.example/a' });
+    await stubClose();
+    await p.evaluate(`document.getElementById('save-plain').click()`);
+    await p.waitFor(`document.querySelector('#banner a.oauth-github') !== null`, { what: 'sign-in button in the banner' });
+    assert.match(await p.evaluate(`document.getElementById('banner').textContent`), /Your shares stay on this device until then/);
+    assert.equal(await p.evaluate(`document.getElementById('status').textContent`), 'Saved on this device.');
+  } finally {
+    mock.state.auth = true;
+  }
+});

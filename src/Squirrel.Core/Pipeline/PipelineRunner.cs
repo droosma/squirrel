@@ -1,0 +1,192 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+
+namespace Squirrel.Core;
+
+public enum RunOutcome
+{
+    /// <summary>The run ended with a final item status (Status).</summary>
+    Finished,
+
+    /// <summary>The item was deleted. Nothing more was written.</summary>
+    ItemGone,
+
+    /// <summary>A handler threw. The worker retries the job later (Error says why).</summary>
+    Transient,
+}
+
+public sealed record PipelineResult(RunOutcome Outcome, string? Status = null, string? Error = null);
+
+/// <summary>
+/// The in-process pipeline runner (D5, D51): runs the item's plan in order, passes artifacts through the context and the content store,
+/// and writes each step result with run id, handler name, version and config hash (D6) to the step store and the legacy steps column.
+/// Sets the item status: processing, then summarised, processed, needs-extractor, blocked-auth or failed.
+/// Every write checks that the item still exists, so a deleted item is never created again.
+/// </summary>
+public sealed class PipelineRunner(
+    HandlerRegistry registry, ICaptureStore store, IContentStore content, IStepStore steps, TimeProvider time, ILogger<PipelineRunner> logger)
+{
+    private static readonly PipelineResult Gone = new(RunOutcome.ItemGone);
+
+    /// <summary>Runs the plan for the item. <paramref name="fromStep"/> starts at that step when the content store holds what it needs.</summary>
+    public async Task<PipelineResult> RunAsync(CaptureItem item, string? fromStep, CancellationToken cancellationToken)
+    {
+        if (await store.UpdatePipelineAsync(item.Id, i => i with { Status = CaptureStatus.Processing }, cancellationToken) is null)
+        {
+            return Gone;
+        }
+
+        var runId = Guid.NewGuid().ToString();
+        var plan = registry.Plan(item);
+        var context = new PipelineContext(item);
+        var start = await ResumeIndexAsync(item.Id, plan, fromStep, context, cancellationToken);
+
+        foreach (var (step, handler) in plan.Skip(start))
+        {
+            if (handler is null)
+            {
+                var none = Record(runId, step, null, StepStatus.NeedsExtractor, Now(), null, $"No {step} handler for source type '{item.SourceType}'.");
+                return await FinishAsync(item.Id, none, CaptureStatus.NeedsExtractor, cancellationToken);
+            }
+
+            var startedAt = Now();
+            var clock = Stopwatch.StartNew();
+            StepOutcome outcome;
+            try
+            {
+                outcome = await handler.RunAsync(context, cancellationToken);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning("{ItemId} {Step} {Handler} v{Version}: transient failure after {Ms} ms: {Error}",
+                    item.Id, step, handler.Name, handler.Version, clock.ElapsedMilliseconds, ex.Message);
+                var failed = Record(runId, step, handler, StepStatus.Failed, startedAt, null, ex.Message);
+                return await SaveAsync(item.Id, failed, null, cancellationToken)
+                    ? new PipelineResult(RunOutcome.Transient, Error: $"{step}: {ex.Message}")
+                    : Gone;
+            }
+
+            logger.LogInformation("{ItemId} {Step} {Handler} v{Version}: {Status} in {Ms} ms{Error}",
+                item.Id, step, handler.Name, handler.Version, outcome.Status, clock.ElapsedMilliseconds, outcome.Error is null ? "" : ": " + outcome.Error);
+
+            var written = context.TakeWritten();
+            var record = Record(runId, step, handler, outcome.Status, startedAt, outcome.Result, outcome.Error);
+            if (outcome.Status != StepStatus.Done)
+            {
+                return await FinishAsync(item.Id, record, outcome.Status, cancellationToken);
+            }
+
+            foreach (var (name, value) in written)
+            {
+                if (!await content.SaveAsync(item.Id, name, value, cancellationToken))
+                {
+                    return Gone;
+                }
+            }
+
+            if (!await SaveAsync(item.Id, record, null, cancellationToken))
+            {
+                return Gone;
+            }
+
+            // Store the summary now, so a later failing step does not lose it.
+            if (step == PipelineSteps.Summarise && context.Summary is { } summary
+                && await store.UpdatePipelineAsync(item.Id, i => i with { Summary = summary }, cancellationToken) is null)
+            {
+                return Gone;
+            }
+        }
+
+        if (!plan.Any(p => p.Step == PipelineSteps.Summarise))
+        {
+            return await SetStatusAsync(item.Id, i => i with { Status = CaptureStatus.Processed }, CaptureStatus.Processed, cancellationToken);
+        }
+
+        // A run that starts after the summarise step (fromStep links) keeps the stored summary.
+        var summariseRan = plan.Skip(start).Any(p => p.Step == PipelineSteps.Summarise);
+        if (summariseRan && context.Summary is null)
+        {
+            var missing = Record(runId, PipelineSteps.Pipeline, null, StepStatus.Failed, Now(), null, "The summary step gave no summary.", "PipelineRunner");
+            return await FinishAsync(item.Id, missing, CaptureStatus.Failed, cancellationToken);
+        }
+
+        return await SetStatusAsync(item.Id, i => i with { Status = CaptureStatus.Summarised, Summary = context.Summary ?? i.Summary, Links = context.Links ?? i.Links, DisplayTitle = DisplayTitleFor(context.Links ?? i.Links, context.Title) }, CaptureStatus.Summarised, cancellationToken);
+    }
+
+    /// <summary>The list heading (D60): the first confirmed link title, else the extracted title cut to 200 characters, else null.</summary>
+    internal static string? DisplayTitleFor(IReadOnlyList<ItemLink>? links, string? extracted)
+    {
+        var repo = links?.FirstOrDefault(l => l.Status == LinkStatus.Confirmed)?.Title;
+        if (!string.IsNullOrWhiteSpace(repo))
+        {
+            return repo;
+        }
+
+        var title = extracted?.Trim();
+        return string.IsNullOrEmpty(title) ? null : title.Length > 200 ? title[..200] : title;
+    }
+
+    /// <summary>Sets status failed with a worker-level step result that says why (D18). False when the item is gone.</summary>
+    public async Task<bool> MarkFailedAsync(string itemId, string error, CancellationToken cancellationToken)
+    {
+        var record = Record(Guid.NewGuid().ToString(), PipelineSteps.Pipeline, null, StepStatus.Failed, Now(), null, error, "Worker");
+        return (await FinishAsync(itemId, record, CaptureStatus.Failed, cancellationToken)).Outcome != RunOutcome.ItemGone;
+    }
+
+    /// <summary>
+    /// The plan index to start at: the index of <paramref name="fromStep"/> when the content store holds every input that the steps
+    /// from there on need and do not write themselves (those inputs go into the context), else 0 (the whole plan).
+    /// </summary>
+    private async Task<int> ResumeIndexAsync(string itemId, IReadOnlyList<PlannedStep> plan, string? fromStep, PipelineContext context, CancellationToken cancellationToken)
+    {
+        var index = plan.Select(p => p.Step).ToList().IndexOf(fromStep ?? "");
+        if (index <= 0)
+        {
+            return 0;
+        }
+
+        var needed = new List<string>();
+        var produced = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var handler in plan.Skip(index).Select(p => p.Handler).TakeWhile(h => h is not null))
+        {
+            needed.AddRange(handler!.Inputs.Where(input => !produced.Contains(input)));
+            produced.UnionWith(handler.Outputs);
+        }
+
+        foreach (var name in needed.Distinct())
+        {
+            if (await content.ReadAsync(itemId, name, cancellationToken) is not { } value)
+            {
+                logger.LogInformation("{ItemId}: artifact {Artifact} is not stored; the run starts at the first step instead of {Step}.", itemId, name, fromStep);
+                return 0;
+            }
+
+            context.Load(name, value);
+        }
+
+        return index;
+    }
+
+    private async Task<PipelineResult> FinishAsync(string itemId, CaptureStep record, string status, CancellationToken cancellationToken) =>
+        await SaveAsync(itemId, record, status, cancellationToken) ? new PipelineResult(RunOutcome.Finished, status, record.Error) : Gone;
+
+    private async Task<PipelineResult> SetStatusAsync(string itemId, Func<CaptureItem, CaptureItem> change, string status, CancellationToken cancellationToken) =>
+        await store.UpdatePipelineAsync(itemId, change, cancellationToken) is null ? Gone : new PipelineResult(RunOutcome.Finished, status);
+
+    /// <summary>
+    /// Writes the result to the step store (history) and to the legacy steps column (expand/contract, docs/pipeline-contract.md),
+    /// and sets <paramref name="status"/> when it is not null. False when the item is gone.
+    /// </summary>
+    private async Task<bool> SaveAsync(string itemId, CaptureStep record, string? status, CancellationToken cancellationToken) =>
+        await steps.AddAsync(itemId, record, cancellationToken)
+        && await store.UpdatePipelineAsync(itemId, i => status is null ? i.WithStep(record) : i.WithStep(record) with { Status = status }, cancellationToken) is not null;
+
+    private string Now() => CaptureValidator.FormatTimestamp(time.GetUtcNow());
+
+    /// <summary>A step result. Without a handler: handler <paramref name="name"/> (default "none"), version "0" (or "1" for a named worker result), no config hash.</summary>
+    private CaptureStep Record(string runId, string step, IHandler? handler, string status, string startedAt, JsonObject? result, string? error, string? name = null) =>
+        new(step, handler?.Name ?? name ?? "none", handler?.Version ?? (name is null ? "0" : "1"), status, startedAt, Now(),
+            result is null ? null : JsonSerializer.SerializeToElement(result), error, runId, handler is null ? null : StepConfig.Hash(handler));
+}

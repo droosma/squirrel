@@ -1,0 +1,101 @@
+name: mutation
+
+# Mutation testing (Stryker.NET) is the quality gate of the PR flow: it runs on pull requests to main and mutates only
+# the files the PR changes (--since). The plan job starts only the matrix jobs whose mutated project or test project
+# the PR changes (.github/scripts/mutation-plan.sh); a change to a shared build file starts all of them.
+# A full run of everything: Actions -> mutation -> Run workflow.
+# It does not run on direct pushes. The break threshold is in each test project's stryker-config.json (Worker.Tests: stryker-*.json, one per mutated project).
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  plan:
+    name: plan (changed projects)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # the diff against the PR's base branch
+      - name: Jobs for the changed files
+        id: plan
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'all' }}
+        run: |
+          matrix="$(bash .github/scripts/mutation-plan.sh "$BASE")"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "Mutation jobs: $matrix"
+
+  mutation:
+    name: mutation (Stryker.NET)
+    needs: plan
+    if: needs.plan.outputs.matrix != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # The adapters suite uses this server through SQUIRREL_TEST_POSTGRES, so Stryker's many test runs start no container.
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: squirrel
+          POSTGRES_PASSWORD: squirrel
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U squirrel" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      SQUIRREL_TEST_POSTGRES: Host=127.0.0.1;Username=squirrel;Password=squirrel
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # --since compares with the PR's base branch
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restore tools
+        run: dotnet tool restore
+      - name: Stryker (${{ matrix.name }})
+        working-directory: ${{ matrix.tests }}
+        # PR: only files changed against the base branch; manual run: everything.
+        run: |
+          since=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then since="--since:origin/${{ github.base_ref }}"; fi
+          dotnet stryker $since --config-file "${{ matrix.config }}" --output "$GITHUB_WORKSPACE/stryker-${{ matrix.name }}"
+      - name: Mutation report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report-${{ matrix.name }}
+          path: stryker-${{ matrix.name }}/reports/
+          retention-days: 7
+
+  mutation-gate:
+    # One stable check name for branch protection (matrix job names are long and change with the matrix).
+    name: mutation-gate
+    # The plan must succeed. The mutation jobs must succeed, or be skipped because the plan found no affected project.
+    if: always()
+    needs: [plan, mutation]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: All required jobs succeeded
+        env:
+          PLAN: ${{ needs.plan.result }}
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+          MUTATION: ${{ needs.mutation.result }}
+        run: |
+          echo "plan=$PLAN matrix=$MATRIX mutation=$MUTATION"
+          [ "$PLAN" = success ] || exit 1
+          if [ "$MATRIX" = '[]' ]; then [ "$MUTATION" = skipped ]; else [ "$MUTATION" = success ]; fi

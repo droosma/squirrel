@@ -1,0 +1,116 @@
+# Factory configuration. Every key is optional; the values below are the defaults
+# unless marked "example". Relative paths resolve against the repository root.
+
+[repo]
+remote = "origin"
+main_branch = "main"
+
+[operator]
+# Accountable human, assigned to every claimed issue. "@me" = the gh user.
+login = "@me"
+
+[labels]
+claimed = "factory:claimed"
+blocked = "factory:blocked"
+suggestion = "factory:suggestion"
+pr = "factory:pr"
+needs_human = "factory:needs-human"
+epic = "type:epic"
+feature = "type:feature"
+task = "type:task"
+priority_prefix = "priority:"
+
+[select]
+claimable_kinds = ["task"]
+unlabeled_is_task = true
+
+[wip]
+# Claimed issues per operator, and the number of pooled worktrees.
+limit = 3
+
+[worktrees]
+path_template = "../{repo}.worktrees/slot-{slot}"
+branch_template = "factory/{issue}-{slug}"
+# Commands that warm a fresh worktree (example):
+# warmup = [["cargo", "build"], ["npm", "ci"]]
+warmup = [["dotnet", "build", "Squirrel.slnx"]]
+
+[agent]
+# Worker command. Placeholders: {prompt} {prompt_file} {cwd} {branch} {issue.number} {issue.title} {model} {session_id}
+# Commands are argument arrays, not shell strings. See README.md for Claude and Pi examples.
+model = "sonnet"
+command = [
+  "claude", "--dangerously-skip-permissions", "--model", "{model}",
+  "--session-id", "{session_id}", "{prompt}",
+]
+implement_prompt = ".factory/prompts/implement.md"
+fix_prompt = ".factory/prompts/fix.md"
+collapse_prompt = true
+
+[terminal]
+# Select Herdr's pane API or prepend wrap to the agent command. With wrap
+# selected, an empty list prints the command for you to start.
+#   Herdr:             
+launcher = "herdr"
+#   Windows Terminal:  wrap = ["wt", "-w", "0", "sp", "-d", "{cwd}", "--"]
+#   tmux:              wrap = ["tmux", "new-window", "-c", "{cwd}", "-n", "#{issue.number}"]
+wrap = []
+
+[verify]
+fail_fast = false
+# Maximum concurrent verify commands across worktrees (default 2).
+max_concurrent = 2
+# Deterministic verification suite (example):
+# steps = [
+#   { name = "fmt",    run = ["cargo", "fmt", "--all", "--check"] },
+#   { name = "clippy", run = ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"] },
+#   { name = "test",   run = ["cargo", "test", "--all"] },
+# ]
+# Fast subset of CI: skips the Postgres and Azure emulator suites (Testcontainers). CI still runs them.
+steps = [
+  { name = "browser",        run = ["node", "web/e2e/check-browser.mjs"] },
+  { name = "build",          run = ["dotnet", "build", "Squirrel.slnx"] },
+  { name = "test-dotnet",    run = ["dotnet", "test", "Squirrel.slnx", "--no-build", "--filter", "Backend!=Postgres&Backend!=AzureEmulators"] },
+  { name = "test-web",       run = ["npm", "test", "--prefix", "web"] },
+  { name = "test-extension", run = ["npm", "test", "--prefix", "extension"] },
+]
+
+[verify.review]
+# Light review is separate from factory verify and caches results by HEAD SHA.
+enabled = false
+model = "fusion"
+command = [
+  "copilot", "-p", "Read and follow the review prompt in {prompt_file}.",
+  "--silent", "--no-color",
+  "--log-level", "error", "--stream", "off", "--yolo", "--model", "{model}",
+]
+timeout_seconds = 600
+blocking_severities = ["high", "critical"]
+max_diff_bytes = 262144
+
+# Legacy structured-review preview limits.
+[verify.review.policy]
+rules_file = ".factory/review-rules.toml"
+max_file_bytes = 1048576
+max_context_bytes = 65536
+max_unit_bytes = 262144
+max_total_bytes = 33554432
+max_files = 1000
+max_output_bytes = 4194304
+timeout_seconds = 600
+blocking_severities = ["high", "critical"]
+exclude = []
+
+[submit]
+template = ".factory/templates/pull_request.md"
+title_template = "{issue.title} (#{issue.number})"
+draft = false
+
+[shepherd]
+merge_method = "rebase"
+# "required": a human approval is needed. "bypass_when_green": merge without
+# approval when CI is green and no review feedback is open.
+approval = "bypass_when_green"
+# Treat sessions with no state activity for this many seconds as stale.
+worker_stale_after_seconds = 3600
+max_review_rounds = 3

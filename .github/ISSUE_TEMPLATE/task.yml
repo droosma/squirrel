@@ -1,0 +1,60 @@
+name: Task
+description: One unit of work that one worker session implements, verifies and submits as one PR.
+labels: ["type:task"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A task is the factory's unit of work. Write it so an agent with no other context can
+        finish it: what to build, its value, program design, a test plan, required PR proof,
+        and observable acceptance criteria.
+        Every section is required and must be concrete. In Program design and Test plan, show
+        concrete code snippets (types, signatures, assertions, commands) instead of describing
+        them only in prose. Specify the actual proof artifact to upload to the PR.
+        Set urgency with a `priority:p0`..`priority:p3` label (default p2).
+        After you create the issue, use the **Relationships** panel: add the parent feature
+        ("Add parent") and every blocker ("Mark as blocked by"). The factory reads these
+        native relationships; it does not pick up a task while a blocker is open.
+  - type: textarea
+    id: change
+    attributes:
+      label: What to build
+      description: Describe the concrete change. Name affected files, modules, or commands and state what is out of scope.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Value
+      description: Explain who benefits, what problem this solves, and why the change matters.
+    validations:
+      required: true
+  - type: textarea
+    id: program_design
+    attributes:
+      label: Program design
+      description: Show concrete code snippets (fenced code blocks) for important function signatures, data/object definitions, and dependency interfaces, plus the call flow. Do not only describe them in prose. State explicitly when there are no interface changes.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Test plan
+      description: List concrete success, error, and edge cases with expected assertions (use code snippets or input/output tables rather than vague test-design prose). Include test isolation requirements and exact commands for automated or manual checks.
+    validations:
+      required: true
+  - type: textarea
+    id: proof
+    attributes:
+      label: PR proof
+      description: Specify the actual proof artifact the worker must upload or embed in the PR (for example, an uploaded screenshot, TUI recording, or captured command output for user- or externally facing changes). Do not accept a prose description of proof. For purely internal changes, state explicitly why proof is not applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Observable, testable statements. One per line.
+      value: "- [ ] "
+    validations:
+      required: true

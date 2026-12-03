@@ -1,0 +1,76 @@
+name: deploy
+
+# Deploys infra/main.bicep and the app to Azure on a manual run.
+# The Azure target is parked (DESIGN.md D24), so this does not run after ci. To restore that, add back:
+#   workflow_run: { workflows: [ci], types: [completed], branches: [main] }
+# One-time setup (identity, OIDC credential, environment variables): infra/bootstrap.ps1.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  RESOURCE_GROUP: rg-squirrel-prod
+
+jobs:
+  deploy:
+    name: deploy (production)
+    # Only a successful ci run of a push to main; a manual run deploys the selected ref.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # workflow_run: deploy exactly the commit that ci tested.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Infra what-if
+        run: az deployment group what-if --resource-group "$RESOURCE_GROUP" --template-file infra/main.bicep
+
+      - name: Infra deploy
+        id: infra
+        run: |
+          name=$(az deployment group create --resource-group "$RESOURCE_GROUP" --template-file infra/main.bicep \
+            --name "squirrel-${GITHUB_RUN_ID}" --query properties.outputs.staticWebAppName.value --output tsv)
+          echo "swa=$name" >> "$GITHUB_OUTPUT"
+
+      # Oryx is not used for the API: publish it here and deploy the output with skip_api_build.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Publish API
+        run: dotnet publish src/Squirrel.Api/Squirrel.Api.csproj -c Release -o publish/api
+
+      - name: Deployment token
+        id: token
+        run: |
+          token=$(az staticwebapp secrets list --name "${{ steps.infra.outputs.swa }}" --resource-group "$RESOURCE_GROUP" \
+            --query properties.apiKey --output tsv)
+          echo "::add-mask::$token"
+          echo "value=$token" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy app
+        uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1 # v1
+        with:
+          azure_static_web_apps_api_token: ${{ steps.token.outputs.value }}
+          action: upload
+          app_location: web
+          skip_app_build: true
+          api_location: publish/api
+          skip_api_build: true

@@ -1,0 +1,195 @@
+name: release
+
+# The self-hosted release (DESIGN.md D30, D34, D55-D57). One GitHub Release per tag v* holds:
+#   squirrel-<version>-linux-musl-x64.tar.gz   web host (framework-dependent, PWA in app/wwwroot), worker, migration bundle,
+#   squirrel-<version>-linux-musl-arm64.tar.gz deploy scripts and VERSION, one tarball per runtime id (built on its own runner)
+#   squirrel-extension-<version>.zip           the browser extension (manifest version = <version>)
+#   <file>.sha256                              the checksum of each file
+#   <file>.sigstore.json                       the build provenance attestation (Sigstore bundle) of each file
+# The release body is the section "## [<version>]" of CHANGELOG.md. Without that section the release fails.
+# The LXC checks a tarball with cosign against the .sigstore.json file: the certificate must name this workflow at
+# refs/tags/v<version> (deploy/proxmox/install/squirrel.sh). The attestations are also in the repository's attestation list.
+# A manual run builds and attests the same files and uploads them as a workflow artifact. It publishes no release, and its
+# attestations name refs/heads/<branch>, so the LXC refuses them.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  # One tarball per runtime id, built, checked on Alpine of the same architecture and attested on a native runner.
+  server:
+    name: server tarball (${{ matrix.rid }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { rid: linux-musl-x64, runner: ubuntu-24.04 }
+          - { rid: linux-musl-arm64, runner: ubuntu-24.04-arm }
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # A tag on a commit that is not on main must not become an attested release.
+      - name: Tag is a version on main
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the tag $TAG is not vMAJOR.MINOR.PATCH" >&2; exit 1; }
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "the tagged commit is not on main" >&2; exit 1; }
+      - name: Version
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-dev.$GITHUB_RUN_NUMBER.${GITHUB_SHA::7}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Build the server tarball
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          RID: ${{ matrix.rid }}
+        run: bash deploy/build-release.sh "$VERSION" "$RID"
+      # Proof that the tarball has the expected layout and that the bundle starts on Alpine with the apk runtime.
+      # The runner has the architecture of the tarball, so docker runs the native alpine image.
+      - name: Check the tarball on Alpine
+        env:
+          RID: ${{ matrix.rid }}
+        run: |
+          docker run --rm -e RID -v "$PWD/dist:/dist:ro" alpine:3.23 sh -ec '
+            mkdir /r && tar -xzf /dist/squirrel-*-$RID.tar.gz -C /r
+            apk add -q bash
+            bash /r/deploy/proxmox/install/squirrel.sh runtime
+            cd /dist && sha256sum -c squirrel-*-$RID.tar.gz.sha256
+            test -f /r/app/Squirrel.Api.Web.dll && test -f /r/app/wwwroot/index.html && test -f /r/worker/Squirrel.Worker.dll && test -f /r/deploy/proxmox/install/squirrel-install.sh
+            chmod +x /r/efbundle && /r/efbundle --help > /dev/null
+            cat /r/VERSION'
+      - name: Attest the server tarball
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/squirrel-${{ steps.version.outputs.version }}-${{ matrix.rid }}.tar.gz
+      # The bundle goes next to the file, so a download needs no GitHub API call to get it.
+      - name: Save the attestation bundle
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          RID: ${{ matrix.rid }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" "dist/squirrel-$VERSION-$RID.tar.gz.sigstore.json"
+          ls -l dist
+      - name: Upload the files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-${{ matrix.rid }}
+          retention-days: 1 # only the release job in this run downloads it
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+            dist/*.sigstore.json
+
+  release:
+    name: release (extension + GitHub release)
+    needs: server
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # A tag on a commit that is not on main must not become an attested release.
+      - name: Tag is a version on main
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the tag $TAG is not vMAJOR.MINOR.PATCH" >&2; exit 1; }
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "the tagged commit is not on main" >&2; exit 1; }
+      - name: Version
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-dev.$GITHUB_RUN_NUMBER.${GITHUB_SHA::7}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      # Before the build, so a tag without release notes fails fast.
+      - name: Release notes from CHANGELOG.md
+        if: github.ref_type == 'tag'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          bash deploy/release-notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+      - name: Build the extension zip
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash deploy/build-extension.sh "$VERSION"
+      - name: Check the extension zip
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          cd dist
+          sha256sum -c "squirrel-extension-$VERSION.zip.sha256"
+          files="$(unzip -Z1 "squirrel-extension-$VERSION.zip")"
+          for file in manifest.json popup.html options.html lib/capture.js lib/shared/tags.js lib/shared/tag-editor.js lib/shared/app.css icons/icon-192.png; do
+            grep -qx "$file" <<< "$files" || { echo "the zip has no $file" >&2; exit 1; }
+          done
+          if grep -E '^(e2e|tests|tools|node_modules)/|^package\.json$' <<< "$files"; then echo "the zip has test or tool files" >&2; exit 1; fi
+          manifest_version="$(unzip -p "squirrel-extension-$VERSION.zip" manifest.json | jq -r .version)"
+          echo "manifest version: $manifest_version"
+          if [ "$REF_TYPE" = tag ] && [ "$manifest_version" != "$VERSION" ]; then
+            echo "the manifest version $manifest_version is not the tag version $VERSION" >&2; exit 1
+          fi
+      - name: Attest the extension zip
+        id: attest-extension
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/squirrel-extension-${{ steps.version.outputs.version }}.zip
+      - name: Save the attestation bundle
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          EXTENSION_BUNDLE: ${{ steps.attest-extension.outputs.bundle-path }}
+        run: cp "$EXTENSION_BUNDLE" "dist/squirrel-extension-$VERSION.zip.sigstore.json"
+      - name: Download the server tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: server-*
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist
+      - name: Upload the files
+        # A tag run publishes the same files as release assets.
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          retention-days: 7
+          name: squirrel-${{ steps.version.outputs.version }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.sha256
+            dist/*.sigstore.json
+      - name: GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/*.sha256 dist/*.sigstore.json \
+            --title "Squirrel $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag

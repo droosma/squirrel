@@ -1,0 +1,77 @@
+import { afterEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DEFAULT_PROVIDERS, getProviders, loginUrl, showAuthProblem } from '../lib/page.js';
+
+// A tiny DOM: enough for page.js to build a banner and a welcome slot.
+class El {
+  constructor(tag) { this.tag = tag; this.children = []; this.hidden = false; this.attrs = {}; }
+  append(...kids) { this.children.push(...kids); }
+  replaceChildren(...kids) { this.children = kids; }
+  insertAdjacentHTML() {}
+  querySelector() { return this.slot ??= new El('div'); }
+  set textContent(v) { this.children = [{ text: v }]; }
+  set href(v) { this.attrs.href = v; }
+  get href() { return this.attrs.href; }
+  text() { return this.children.map((c) => c.text ?? c.text?.() ?? (c instanceof El ? c.text() : '')).join(''); }
+  all(tag) { return this.children.flatMap((c) => (c instanceof El ? [...(c.tag === tag ? [c] : []), ...c.all(tag)] : [])); }
+}
+globalThis.document = { createElement: (t) => new El(t), createTextNode: (text) => ({ text }) };
+globalThis.location = { pathname: '/index.html', search: '?q=a' };
+
+const realFetch = globalThis.fetch;
+afterEach(() => { globalThis.fetch = realFetch; });
+
+const respond = (routes) => async (url) => {
+  const r = routes[url];
+  if (r === 'throw') throw new Error('offline');
+  return r === undefined ? { ok: false, status: 404 } : { ok: true, status: 200, json: async () => r };
+};
+const ME = (principal) => ({ '/.auth/me': { clientPrincipal: principal } });
+
+test('providers: the host list is used; a missing route, bad body or offline falls back to aad', async () => {
+  globalThis.fetch = respond({ '/.auth/providers': { providers: ['github'] } });
+  assert.deepEqual(await getProviders(), ['github']);
+  globalThis.fetch = respond({});
+  assert.deepEqual(await getProviders(), DEFAULT_PROVIDERS);
+  globalThis.fetch = respond({ '/.auth/providers': { providers: 'github' } });
+  assert.deepEqual(await getProviders(), ['aad']);
+  globalThis.fetch = respond({ '/.auth/providers': 'throw' });
+  assert.deepEqual(await getProviders(), ['aad']);
+});
+
+test('loginUrl returns the user to the page they came from', () => {
+  assert.equal(loginUrl('github', '/index.html?q=a'), '/.auth/login/github?post_login_redirect_uri=%2Findex.html%3Fq%3Da');
+});
+
+test('state signed out: welcome page with one button per provider, banner hidden', async () => {
+  globalThis.fetch = respond({ ...ME(null), '/.auth/providers': { providers: ['github', 'aad'] } });
+  const banner = new El('p');
+  const welcome = new El('section');
+  assert.equal(await showAuthProblem(banner, welcome), true);
+  assert.equal(welcome.hidden, false);
+  assert.equal(banner.hidden, true);
+  const links = welcome.querySelector().all('a');
+  assert.deepEqual(links.map((a) => a.text()), ['Sign in with GitHub', 'Sign in with Microsoft']);
+  assert.match(links[0].href, /^\/\.auth\/login\/github\?post_login_redirect_uri=/);
+  assert.match(links[1].href, /^\/\.auth\/login\/aad\?/);
+});
+
+test('state signed out without a welcome page: banner with buttons and the outbox text', async () => {
+  globalThis.fetch = respond({ ...ME(null), '/.auth/providers': { providers: ['github'] } });
+  const banner = new El('p');
+  assert.equal(await showAuthProblem(banner), false);
+  assert.equal(banner.hidden, false);
+  assert.match(banner.text(), /Your shares stay on this device until then/);
+  assert.deepEqual(banner.all('a').map((a) => a.text()), ['Sign in with GitHub']);
+});
+
+test('state signed in but not allowed (403): account name, Log out form, no welcome page', async () => {
+  // The allowed state never calls showAuthProblem (the API answers 200); the e2e test covers it.
+  globalThis.fetch = respond(ME({ userDetails: 'octocat' }));
+  const banner = new El('p');
+  const welcome = new El('section');
+  assert.equal(await showAuthProblem(banner, welcome), false);
+  assert.match(banner.text(), /octocat.*no access.*sign in with an allowed account/);
+  assert.equal(banner.all('form').length, 1, 'Log out is a form (POST)');
+  assert.equal(welcome.hidden, true);
+});

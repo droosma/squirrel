@@ -1,0 +1,672 @@
+// List page: local items first (not yet on the server), then GET /api/captures, newest first.
+// Search, tag and archive filters; per item: edit note and tags, archive, delete (contract v2, D40).
+// Edits need the network. Offline, the page says so and keeps the user's input (nothing is lost silently).
+// An open edit form is kept as a draft (D44): after a reload (for example an app update) it opens again with the input.
+// Every value from the API or a share is set with textContent (D21).
+import { isHttpUrl, normalizeNote, resolveUrl, STATE, linksOf, summaryOf } from './lib/capture.js';
+import { deleteRecord, listAll, putRecord } from './lib/db.js';
+import { createDraft, draftKeys } from './lib/draft.js';
+import { buildQuery, editBody, failureMessage, FROM_STEPS, hasFilters, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
+import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
+import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
+import { archiveOutcome, suggestionPatch } from './lib/row-rules.js';
+import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
+import { createTagEditor } from './lib/tag-editor.js';
+import { suggestionsFor } from './lib/suggestions.js';
+import { delayFor, isExpired, isFinal, isSettled, liveLabel, nextBatch, shouldPoll, stepsSignature } from './lib/watch.js';
+
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const filters = parseFilters(params);
+const TAG_FILTER_OPTIONS = 12;
+const EDIT_DRAFT = 'draft:edit:';
+let continuationToken = null;
+let tagList = [];
+const editOpeners = new Map(); // item id -> opens its edit form (for drafts restored after a reload)
+
+const LOCAL_LABEL = {
+  [STATE.pendingNote]: 'waiting for a note',
+  [STATE.pendingSync]: 'waiting to sync',
+  [STATE.rejected]: 'rejected',
+};
+
+// Signed out: the welcome page replaces the filters and the server list. The outbox ("On this device") stays.
+async function showAuthProblem(banner) {
+  const welcome = await showAuth(banner, $('welcome'));
+  $('filters').hidden = welcome;
+  $('saved-section').hidden = welcome;
+}
+
+startServiceWorker();
+renderAuthLink($('auth-link'));
+setUpFilters();
+if (params.get('share') === 'lost') {
+  $('banner').textContent = 'A share did not reach Squirrel. Share it again.';
+  $('banner').hidden = false;
+}
+renderLocal();
+loadServer();
+loadTags();
+
+onSyncResult(async (result) => {
+  await renderLocal();
+  if (result.auth) await showAuthProblem($('banner'));
+  if (result.synced > 0) {
+    loadServer();
+    loadTags();
+  }
+});
+
+async function loadTags() {
+  tagList = await cachedTags();
+  renderTagFilter();
+  const fresh = await refreshTagCache();
+  if (fresh) {
+    tagList = fresh;
+    renderTagFilter();
+  }
+}
+
+function setUpFilters() {
+  const form = $('filters');
+  for (const name of ['q', 'status', 'sourceType', 'archived']) form.elements[name].value = filters[name];
+  form.elements.untagged.checked = filters.untagged;
+  form.addEventListener('change', (event) => {
+    if (event.target.name !== 'q') form.requestSubmit(); // the search box submits on Enter or the button
+  });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const untagged = form.elements.untagged.checked;
+    navigate({
+      status: form.elements.status.value,
+      sourceType: form.elements.sourceType.value,
+      q: form.elements.q.value,
+      archived: form.elements.archived.value,
+      untagged,
+      tags: untagged ? [] : filters.tags, // the server rejects untagged together with tag
+    });
+  });
+  $('more').addEventListener('click', () => loadServer(continuationToken));
+}
+
+/** The page URL holds the filters. Empty and default filters stay out of it. */
+function navigate(next) {
+  location.search = buildQuery(next).toString();
+}
+
+function filterByTag(tag) {
+  if (!filters.tags.includes(tag)) navigate({ ...filters, untagged: false, tags: [...filters.tags, tag] });
+}
+
+// Chosen tag filters are removable chips (AND). Below them: the most used tags as tap-to-add chips.
+function renderTagFilter() {
+  $('tag-filter-chosen').replaceChildren(...filters.tags.map((tag) =>
+    chip(`${tag} ×`, `Remove tag filter ${tag}`, 'chip chosen', () => navigate({ ...filters, tags: filters.tags.filter((t) => t !== tag) }))));
+  const options = filters.untagged ? [] : tagList.filter((t) => !filters.tags.includes(t.tag)).slice(0, TAG_FILTER_OPTIONS);
+  $('tag-filter-options').replaceChildren(...options.map(({ tag }) =>
+    chip(`# ${tag}`, `Filter by tag ${tag}`, 'chip suggestion', () => filterByTag(tag))));
+}
+
+async function renderLocal() {
+  // Local items have no server status, source type or archived state, so they show only without filters.
+  const records = hasFilters(filters) ? [] : (await listAll()).filter((r) => r.state in LOCAL_LABEL);
+  records.sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
+  $('local-list').replaceChildren(...records.map(localItem));
+  $('local').hidden = records.length === 0;
+}
+
+const unseen = (record) => record.state === STATE.pendingNote && !record.seen;
+
+function localItem(record) {
+  const li = itemShell({
+    title: record.title,
+    url: resolveUrl(record),
+    badges: [unseen(record) ? 'unseen share' : LOCAL_LABEL[record.state]],
+    note: record.note,
+    tags: record.tags,
+    capturedAt: record.capturedAt,
+  });
+  if (record.state === STATE.rejected) {
+    li.append(line('error', record.error?.message ?? 'The server rejected this capture.'));
+    if (record.text) li.append(line('shared-text', record.text));
+  }
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  if (record.state === STATE.rejected) {
+    // The rejected record is the only copy, so Remove asks first and offers Copy link so the URL is not lost.
+    const remove = button('Remove', 'secondary', () => {
+      const cancel = button('Cancel', 'secondary', () => { actions.replaceChildren(remove); remove.focus(); });
+      actions.replaceChildren(
+        line('confirm', 'Remove this share? This is the only copy.', 'span'),
+        button('Copy link', 'secondary', (e) => {
+          navigator.clipboard?.writeText(resolveUrl(record) || record.text || '').catch(() => {});
+          e.target.textContent = 'Copied';
+        }),
+        button('Yes, remove', 'danger', async () => {
+          await deleteRecord(record.id);
+          renderLocal();
+        }),
+        cancel,
+      );
+      cancel.focus();
+    });
+    actions.append(remove);
+  } else {
+    const a = document.createElement('a');
+    a.href = `/note.html?id=${encodeURIComponent(record.id)}`;
+    a.textContent = record.state === STATE.pendingNote ? 'Add tags or a note' : 'Edit tags or note';
+    actions.append(a);
+    if (unseen(record)) {
+      // S1: a share nobody opened never syncs by itself. The owner decides.
+      li.append(line('error', 'Shared to Squirrel but never opened. Save it or discard it.'));
+      actions.append(
+        button('Save', 'primary', async () => {
+          await putRecord({ ...record, seen: true, state: STATE.pendingSync, updatedAt: new Date().toISOString() });
+          await requestSyncAfterClose();
+          renderLocal();
+        }),
+        button('Discard', 'danger', async () => {
+          await deleteRecord(record.id);
+          renderLocal();
+        }),
+      );
+    }
+  }
+  li.append(actions);
+  return li;
+}
+
+async function loadServer(token = null) {
+  const query = buildQuery(filters, token);
+  $('more').hidden = true;
+  $('server-status').textContent = 'Loading...';
+  let res;
+  try {
+    res = await fetch(`/api/captures?${query}`, { credentials: 'same-origin', redirect: 'manual' });
+  } catch {
+    $('server-status').textContent = 'Offline. Only items on this device are shown.';
+    return;
+  }
+  if (res.status === 401 || res.status === 403 || res.type === 'opaqueredirect') {
+    $('server-status').textContent = '';
+    await showAuthProblem($('banner'));
+    return;
+  }
+  if (!res.ok) {
+    $('server-status').textContent = `Could not load the list (HTTP ${res.status}).`;
+    return;
+  }
+
+  const body = await res.json();
+  const items = Array.isArray(body.items) ? body.items : [];
+  const nodes = items.map(serverItem);
+  if (token) $('server-list').append(...nodes);
+  else $('server-list').replaceChildren(...nodes);
+  continuationToken = typeof body.continuationToken === 'string' ? body.continuationToken : null;
+  $('more').hidden = continuationToken === null;
+  const status = $('server-status');
+  status.textContent = '';
+  if ($('server-list').children.length === 0) {
+    if (hasFilters(filters)) {
+      const clear = document.createElement('a');
+      clear.href = '/index.html';
+      clear.textContent = 'Clear filters';
+      status.append('No items match. ', clear);
+    } else {
+      status.textContent = 'Nothing here yet.';
+    }
+  }
+  await restoreEditDrafts();
+}
+
+async function restoreEditDrafts() {
+  for (const key of await draftKeys(EDIT_DRAFT)) {
+    const open = editOpeners.get(key.slice(EDIT_DRAFT.length));
+    const draft = open ? await createDraft(key).load() : null;
+    if (draft) open(draft);
+  }
+}
+
+function serverItem(item) {
+  const li = itemShell({
+    title: item.displayTitle || item.title,
+    url: item.url,
+    badges: [item.status, item.sourceType, item.archivedAt ? 'archived' : null],
+    note: item.note,
+    tags: item.tags,
+    onTag: filterByTag,
+    capturedAt: item.capturedAt,
+  });
+  const help = statusHelp(item.status);
+  if (help) li.append(line('status-help', help));
+  const summary = summaryOf(item);
+  if (summary) li.append(line('summary', summary));
+  const links = linksList(item);
+  if (links) li.append(links);
+  li.append(itemActions(item, li));
+  showSuggestions(li, item);
+  if (!isFinal(item.status)) watchItem(li, item);
+  return li;
+}
+
+// Watch (issue #84): an item that is not final is polled with GET /api/captures/{id}. Only its own row changes.
+const watched = new Map(); // item id -> { li, baseline }
+let watchTimer = null;
+let watchTick = 0;
+let watchStart = 0;
+let watchCursor = 0;
+
+function watchItem(li, item, baseline = { status: item.status, signature: stepsSignature(item) }) {
+  watched.set(item.id, { li, baseline });
+  setLive(li, liveLabel(item.status));
+  watchTick = 0;
+  watchStart = Date.now();
+  scheduleWatch();
+}
+
+function scheduleWatch() {
+  clearTimeout(watchTimer);
+  watchTimer = null;
+  if (watched.size > 0 && !document.hidden) watchTimer = setTimeout(pollWatched, delayFor(watchTick));
+}
+
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(watchTimer);
+  watchTimer = null;
+  if (!document.hidden && watched.size > 0) pollWatched();
+});
+
+async function pollWatched() {
+  watchTimer = null;
+  for (const [id, w] of watched) if (!w.li.isConnected) watched.delete(id);
+  if (watched.size === 0) return;
+  if (isExpired(Date.now() - watchStart)) {
+    for (const { li } of watched.values()) setLive(li, 'Still processing. Reload later.');
+    watched.clear();
+    return;
+  }
+  if (!shouldPoll({ hidden: document.hidden, elapsedMs: Date.now() - watchStart })) return;
+  const next = nextBatch([...watched.keys()], watchCursor);
+  watchCursor = next.cursor;
+  const results = await Promise.all(next.batch.map((id) => pollOne(id, watched.get(id))));
+  if (results.includes('auth')) {
+    for (const { li } of watched.values()) setLive(li, '');
+    watched.clear();
+    await showAuthProblem($('banner'));
+    return;
+  }
+  watchTick++;
+  scheduleWatch();
+}
+
+async function pollOne(id, { li, baseline }) {
+  let res;
+  try {
+    res = await fetch(`/api/captures/${encodeURIComponent(id)}`, { credentials: 'same-origin', redirect: 'manual' });
+  } catch {
+    return 'retry'; // offline: try again on the next tick
+  }
+  if (res.status === 401 || res.status === 403 || res.type === 'opaqueredirect') return 'auth';
+  if (res.status === 404) watched.delete(id);
+  const item = res.ok ? await res.json().catch(() => null) : null;
+  if (!item || !li.isConnected) return 'retry';
+  applyItem(li, item);
+  if (isSettled(item, baseline)) {
+    watched.delete(id);
+    setLive(li, '');
+  } else {
+    setLive(li, liveLabel(item.status));
+  }
+  return 'ok';
+}
+
+const LIVE_TEXTS = new Set(['Queued…', 'Processing…', 'Still processing. Reload later.']);
+// Shows the live state in the row message, unless the row shows something else (for example a save error).
+function setLive(li, text) {
+  if (li.reprocessButton) li.reprocessButton.disabled = text === 'Queued…' || text === 'Processing…'; // no double queue while a job is pending
+  const message = li.querySelector('p.status');
+  if (message && (message.textContent === '' || LIVE_TEXTS.has(message.textContent))) message.textContent = text;
+}
+
+// Updates status, help, summary, tags and open step details of one row in place. The edit form and focus stay.
+function applyItem(li, item) {
+  const badge = li.querySelector('.meta .badge');
+  if (badge) badge.textContent = item.status;
+  for (const [cls, text] of [['status-help', statusHelp(item.status)], ['summary', summaryOf(item)]]) {
+    const old = li.querySelector(`:scope > p.${cls}`);
+    if (!text) old?.remove();
+    else if (old) old.textContent = text;
+    else li.querySelector('.actions')?.parentElement.before(line(cls, text));
+  }
+  // The summary line goes after the help line: keep that order.
+  const help = li.querySelector(':scope > p.status-help');
+  const summary = li.querySelector(':scope > p.summary');
+  if (help && summary && help.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_PRECEDING) summary.before(help);
+  const fresh = itemShell({ title: '', badges: [], tags: item.tags, onTag: filterByTag }).querySelector('.item-tags');
+  const tags = li.querySelector('.item-tags');
+  if (tags && fresh) tags.replaceWith(fresh);
+  else if (tags) tags.remove();
+  else if (fresh) li.querySelector('.meta').after(fresh);
+  showSuggestions(li, item);
+  const panel = li.querySelector('.step-details');
+  if (panel && !panel.hidden) panel.replaceChildren(...stepLines(item.steps).map((text) => line('', text, 'li')));
+}
+
+/** CaptureItem.links (D59): a confirmed link is shown as found, a guess is labeled as a guess. Text only; only https links become anchors. */
+function linksList(item) {
+  const links = linksOf(item);
+  if (links.length === 0) return null;
+  const ul = document.createElement('ul');
+  ul.className = 'links';
+  for (const link of links) {
+    const li = document.createElement('li');
+    li.className = `link-${link.status}`;
+    li.append(line('link-label', link.status === 'confirmed' ? 'Link: ' : 'Possible link (a guess): ', 'span'));
+    const a = document.createElement('a');
+    a.href = link.url;
+    a.textContent = link.title;
+    a.rel = 'noopener noreferrer';
+    li.append(a);
+    ul.append(li);
+  }
+  return ul;
+}
+
+// Suggested tags (D39) as tap-to-add chips, the same look as the editor's suggestions. A tap sends the PATCH; nothing else applies a tag.
+function showSuggestions(li, item) {
+  li.querySelector(':scope > .item-suggestions')?.remove();
+  const suggestions = suggestionsFor(item);
+  if (suggestions.length === 0) return;
+  const row = document.createElement('div');
+  row.className = 'chips item-suggestions';
+  row.setAttribute('aria-label', 'Suggested tags');
+  row.append(...suggestions.map(({ tag, kind }) => {
+    const b = chip(kind === 'new' ? `+ ${tag} (new)` : `+ ${tag}`, `Add ${kind} tag ${tag}`, `chip suggestion ${kind}`, async () => {
+      b.disabled = true;
+      const message = li.querySelector('p.status') ?? line('status', '');
+      const result = await callApi('PATCH', item.id, suggestionPatch(item, tag), message);
+      if (!result) {
+        b.disabled = false;
+        return;
+      }
+      const fresh = serverItem(result.body); // one source of truth: the edit form reads the new item, as after an edit save
+      li.replaceWith(fresh);
+      offerUndo(fresh, item, tag);
+    });
+    return b;
+  }));
+  li.querySelector('.actions')?.parentElement.before(row);
+}
+
+// "Added <tag> · Undo" for SHOW_MS. Undo sends a PATCH with the tags from before the tap.
+function offerUndo(li, item, tag) {
+  const toast = line('status undo-toast', `Added ${tag} · `);
+  toast.setAttribute('role', 'status');
+  const text = document.createTextNode('');
+  const undo = button('Undo', 'secondary small', async () => {
+    undo.disabled = true;
+    const result = await callApi('PATCH', item.id, { tags: item.tags ?? [] }, toast);
+    if (result) toast.closest('li')?.replaceWith(serverItem(result.body));
+    else undo.disabled = false;
+  });
+  toast.append(undo, text);
+  li.append(toast);
+  setTimeout(() => toast.remove(), SHOW_MS);
+}
+
+function itemActions(item, li) {
+  const box = document.createElement('div');
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  const message = line('status', '');
+  message.setAttribute('role', 'status');
+  const archived = Boolean(item.archivedAt);
+
+  // restored: a draft from before a reload. The form opens once.
+  const openEdit = (restored = null) => {
+    if (actions.hidden) return;
+    actions.hidden = true;
+    box.insertBefore(editForm(item, li, message, () => { actions.hidden = false; }, restored), message);
+  };
+  editOpeners.set(item.id, openEdit);
+  const edit = button('Edit', 'secondary', () => openEdit());
+  const archive = button(archived ? 'Unarchive' : 'Archive', 'secondary', async () => {
+    const result = await callApi('PATCH', item.id, { archived: !archived }, message);
+    if (!result) return;
+    // An item that still matches the "Show" filter (for example "All") is updated in place. Otherwise it leaves the list.
+    if (archiveOutcome(filters.archived, !archived) === 'replace') li.replaceWith(serverItem(result.body));
+    else removeWithStatus(li, archived ? 'Restored.' : 'Archived.');
+  });
+  const restore = () => actions.replaceChildren(edit, details, reprocess, archive, remove);
+  const remove = button('Delete', 'secondary danger', () => {
+    const cancel = button('Cancel', 'secondary', () => { restore(); remove.focus(); });
+    actions.replaceChildren(
+      line('confirm', 'Delete for good? There is no undo.', 'span'),
+      button('Yes, delete', 'danger', async () => {
+        if (await callApi('DELETE', item.id, null, message, { notFoundIsDone: true })) removeWithStatus(li, 'Deleted.');
+      }),
+      cancel,
+    );
+    cancel.focus();
+  });
+  const reprocess = button('Reprocess', 'secondary', () => {
+    const from = document.createElement('select');
+    from.setAttribute('aria-label', 'Reprocess from step');
+    from.append(...FROM_STEPS.map((step) => new Option(step, step)));
+    const back = () => { restore(); (reprocess.disabled ? details : reprocess).focus(); }; // a disabled button cannot take focus
+    actions.replaceChildren(
+      from,
+      button('Start', '', async () => {
+        const result = await callApi('POST', item.id, reprocessBody(from.value), message, { busy: 'Queueing...', failed: 'Not queued' });
+        if (!result) return;
+        // The status stays as it is until the worker starts, so note what it is now (status and steps) to see the change.
+        const now = await callApi('GET', item.id, null, message, { busy: 'Queueing...', failed: 'Not loaded' });
+        const current = now?.body ?? item;
+        watchItem(li, current, { status: current.status, signature: stepsSignature(current) });
+        message.textContent = liveLabel('captured');
+        back();
+      }),
+      button('Cancel', 'secondary', back),
+    );
+    from.focus();
+  });
+  li.reprocessButton = reprocess;
+  const panel = document.createElement('ul');
+  panel.className = 'step-details';
+  panel.hidden = true;
+  const details = button('Details', 'secondary', async () => {
+    if (!panel.hidden) {
+      panel.hidden = true;
+      details.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    const result = await callApi('GET', item.id, null, message, { busy: 'Loading...', failed: 'Not loaded' });
+    if (!result) return;
+    panel.replaceChildren(...stepLines(result.body?.steps).map((text) => line('', text, 'li')));
+    panel.hidden = false;
+    details.setAttribute('aria-expanded', 'true');
+  });
+  details.setAttribute('aria-expanded', 'false');
+  actions.append(edit, details, reprocess, archive, remove);
+  box.append(actions, panel, message);
+  return box;
+}
+
+function editForm(item, li, message, close, restored) {
+  const form = document.createElement('form');
+  form.className = 'edit-form';
+  const draft = createDraft(EDIT_DRAFT + item.id);
+  const saveDraft = () => draft.save({ note: note.value, ...editor.getDraft() });
+  const editor = createTagEditor({
+    tagList, url: item.url, initial: restored?.tags ?? (Array.isArray(item.tags) ? item.tags : []), initialInput: restored?.tagInput ?? '', onChange: saveDraft,
+  });
+  const note = document.createElement('textarea');
+  note.rows = 3;
+  note.maxLength = 2000;
+  note.value = restored?.note ?? item.note ?? '';
+  note.setAttribute('aria-label', 'Note');
+  note.addEventListener('input', saveDraft);
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  actions.append(button('Save', '', null, 'submit'), button('Cancel', 'secondary', () => {
+    draft.clear();
+    form.remove();
+    message.textContent = '';
+    close();
+  }));
+  form.append(line('label', 'Tags'), editor.element, line('label', 'Note'), note, actions);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const normalized = normalizeNote(note.value);
+    if (normalized.error) {
+      message.textContent = normalized.error;
+      return;
+    }
+    const body = editBody(item, { note: normalized.note, tags: editor.getTags() });
+    if (!body) {
+      draft.clear();
+      form.remove();
+      close();
+      return;
+    }
+    const result = await callApi('PATCH', item.id, body, message);
+    if (!result) return; // The form stays open with the user's input, and the draft stays.
+    draft.clear();
+    li.replaceWith(serverItem(result.body)); // contract: replace the local copy with the 200 response
+    loadTags();
+  });
+  return form;
+}
+
+/**
+ * Sends PATCH or DELETE. Returns { body } on success. On failure it shows why in `message`
+ * and returns null, so the caller keeps the user's input.
+ */
+async function callApi(method, id, body, message, { notFoundIsDone = false, busy = null, failed } = {}) {
+  message.textContent = busy ?? (method === 'DELETE' ? 'Deleting...' : 'Saving...');
+  let res;
+  try {
+    res = await fetch(`/api/captures/${encodeURIComponent(id)}${method === 'POST' ? '/reprocess' : ''}`, {
+      method,
+      headers: body ? { 'content-type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined,
+      credentials: 'same-origin',
+      redirect: 'manual',
+    });
+  } catch {
+    message.textContent = failureMessage({ offline: true });
+    return null;
+  }
+  const status = res.type === 'opaqueredirect' ? 401 : res.status;
+  const json = await res.json().catch(() => null);
+  if (res.ok || (notFoundIsDone && status === 404)) {
+    message.textContent = '';
+    return { body: json };
+  }
+  message.textContent = failureMessage({ status, error: json }, failed);
+  if (status === 401 || status === 403) await showAuthProblem($('banner'));
+  return null;
+}
+
+// The item shows `text` ("Deleted.", "Archived." or "Restored.") for a moment, then fades out and leaves the DOM
+// (lib/remove-item.js). Focus stays on the item while it shows, then moves to a neighbour or the heading, so it is never lost.
+function removeWithStatus(li, text) {
+  const status = line('status', text);
+  status.setAttribute('role', 'status');
+  li.replaceChildren(status);
+  li.tabIndex = -1;
+  li.focus();
+  setTimeout(() => {
+    if (!li.isConnected) return; // the list was loaded again in the meantime
+    const fade = fadeMs(matchMedia('(prefers-reduced-motion: reduce)').matches);
+    // max-height needs a start value to animate from.
+    li.style.maxHeight = `${li.scrollHeight}px`;
+    li.getBoundingClientRect();
+    li.classList.add('removing');
+    setTimeout(() => {
+      const hadFocus = li.contains(document.activeElement) || document.activeElement === document.body;
+      const target = focusTarget({ next: li.nextElementSibling, previous: li.previousElementSibling, heading: $('saved-heading') });
+      li.remove();
+      if (hadFocus) {
+        target.tabIndex = -1;
+        target.focus();
+      }
+    }, fade);
+  }, SHOW_MS);
+}
+
+function itemShell({ title, url, badges, note, tags, onTag, capturedAt }) {
+  const li = document.createElement('li');
+  li.className = 'item';
+
+  const heading = document.createElement('h3');
+  heading.textContent = title || url || '(no title)';
+  li.append(heading);
+
+  if (url) {
+    // Only http/https become links, so a javascript: URL from the data cannot run.
+    if (isHttpUrl(url)) {
+      const a = document.createElement('a');
+      a.href = url;
+      a.textContent = url;
+      a.rel = 'noopener noreferrer';
+      a.target = '_blank';
+      a.className = 'url';
+      li.append(a);
+    } else {
+      li.append(line('url', url));
+    }
+  }
+
+  const meta = document.createElement('p');
+  meta.className = 'meta';
+  for (const badge of badges.filter(Boolean)) {
+    const span = document.createElement('span');
+    span.className = 'badge';
+    span.textContent = String(badge);
+    meta.append(span);
+  }
+  const when = Date.parse(capturedAt);
+  if (!Number.isNaN(when)) {
+    const time = document.createElement('time');
+    time.dateTime = capturedAt;
+    time.textContent = new Date(when).toLocaleString();
+    meta.append(time);
+  }
+  li.append(meta);
+
+  if (Array.isArray(tags) && tags.length > 0) {
+    const row = document.createElement('div');
+    row.className = 'chips item-tags';
+    // A tap on a tag of a server item filters the list by that tag.
+    row.append(...tags.map((tag) => (onTag
+      ? chip(`# ${tag}`, `Filter by tag ${tag}`, 'chip tag', () => onTag(tag))
+      : line('chip tag', `# ${tag}`, 'span'))));
+    li.append(row);
+  }
+
+  if (note) li.append(line('note', note));
+  return li;
+}
+
+function button(label, className, onClick, type = 'button') {
+  const b = document.createElement('button');
+  b.type = type;
+  if (className) b.className = className;
+  b.textContent = label;
+  if (onClick) b.addEventListener('click', onClick);
+  return b;
+}
+
+function chip(label, ariaLabel, className, onClick) {
+  const b = button(label, className, onClick);
+  b.setAttribute('aria-label', ariaLabel);
+  return b;
+}
+
+function line(className, value, tag = 'p') {
+  const p = document.createElement(tag);
+  p.className = className;
+  p.textContent = String(value);
+  return p;
+}

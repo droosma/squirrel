@@ -1,0 +1,141 @@
+# Items from HANDOFF.md and DESIGN.md that had no GitHub issue (2026-12-02).
+#   factory plan apply .factory/plans/handoff-gaps.toml --dry-run
+
+[[task]]
+key = "gh-rulesets"
+title = "Set branch and tag rulesets and 2FA on GitHub (INST-1 rest)"
+priority = "p1"
+body = """
+### What to build
+Operator task (GitHub settings, no code). Add a ruleset that protects `main` (no force-push, no delete, PR + green CI required) and a tag ruleset for `v*` (only the owner creates tags, no delete, no update). Confirm 2FA on the owner account.
+
+### Value
+The release check (D55) pins the certificate identity to `release.yml@refs/tags/v<version>`. Anyone who can push or move a `v*` tag can publish a release that passes that check. Review backlog INST-1 left this open: "branch/tag rulesets and 2FA are GitHub settings, set them after the history squash."
+
+### Program design
+No code. Use the GitHub UI or `gh api repos/droosma/squirrel/rulesets`.
+
+### Test plan
+- `gh api repos/droosma/squirrel/rulesets` lists both rulesets.
+- A force-push to `main` from a test clone is refused.
+
+### PR proof
+Not applicable: settings change. Record the ruleset ids in a comment on this issue and mark INST-1 done in `docs/reviews/2026-11-29-review-backlog.md`.
+"""
+acceptance = [
+  "A ruleset protects main and a ruleset protects v* tags",
+  "INST-1 in the review backlog says the rulesets are set",
+]
+
+[[task]]
+key = "mutation-waste"
+title = "Mutation plan: stop the extra core job and the full-project runs for test csproj bumps"
+priority = "p3"
+body = """
+### What to build
+Cut the rest waste in `.github/scripts/mutation-plan.sh` that HANDOFF.md records:
+1. A change to `src/Squirrel.Core/Pipeline/JobProcessor.cs` also runs the `core` job, because the `core` prefix `src/Squirrel.Core/` matches it. The `core-jobs` job already covers that file.
+2. A Dependabot bump of a test `.csproj` mutates the whole project.
+
+Trend tracking of the scores stays out of scope (deferred by the owner).
+
+### Value
+Fewer Stryker minutes per PR, with the same mutation gate.
+
+### Program design
+Keep the `JOBS` table shape. Option for 1: check the `core` exclusion only if `core` mutates `JobProcessor.cs` today; if `stryker-config.json` for core already excludes it, exclude the path from the `core` prefixes. Option for 2: a change that touches only a test project's `.csproj` runs the job with `--since` (changed files only), not a full run. Do not weaken the gate.
+
+### Test plan
+- Add a small self-check script (bash) that runs `mutation-plan.sh` against fixture diffs: JobProcessor-only change gives only `core-jobs`; a test csproj bump gives the expected reduced job; a shared file gives all jobs.
+- shellcheck 0.9.0 clean.
+
+### PR proof
+Paste the plan JSON for each fixture diff in the PR.
+"""
+acceptance = [
+  "A JobProcessor.cs-only change runs only core-jobs",
+  "A test csproj bump no longer mutates the whole project",
+  "The mutation gate still passes and still fails on a real score drop",
+]
+
+[[task]]
+key = "extractor-port"
+title = "Extractor port and source-specific extractors (GitHub, arXiv, Reddit)"
+priority = "p3"
+body = """
+### What to build
+Design task (needs-design). DESIGN.md "Parked" lists "Source-specific extractors (GitHub, arXiv, YouTube, Reddit, podcasts) + the Extractor port", unblocked by "v1 in daily use. Pick the first extractor by the biggest group of parked items." YouTube (#11) and podcasts (#21) have issues. The port itself and the GitHub, arXiv and Reddit extractors do not.
+
+Known facts (PROGRESS.md probe 2026-11-29): GitHub, arXiv and BBC summarise fine with the generic path. Reddit returns an 8 KB shell titled "Reddit" with no OpenGraph, so it ends `needs-extractor`.
+
+### Value
+Items that end `needs-extractor` get content without a manual step.
+
+### Program design
+Open. Count the `needs-extractor` items by host first, then pick. Relate to #10 (structured metadata) and #14 (per-item behaviours).
+
+### Test plan
+Defined when the design is chosen.
+
+### PR proof
+Design note in `docs/research/` or a DESIGN.md decision.
+"""
+acceptance = ["A design note names the Extractor port shape and the first extractor, with the count of needs-extractor items by host"]
+
+[[task]]
+key = "email-capture"
+title = "More capture clients: email forward"
+priority = "p3"
+body = """
+### What to build
+Design task (needs-design). DESIGN.md "Parked" lists "More capture clients (browser extension, email forward)", unblocked by "a need". The browser extension exists (D56). Email forward does not.
+
+### Value
+Capture from a mail client without the PWA.
+
+### Program design
+Open. The Capture port already supports new clients. Questions: inbound mail path on the self-hosted LXC (no inbound ports today), sender allow-list on immutable ids, how a mail maps to url + note.
+
+### Test plan
+Defined when the design is chosen.
+
+### PR proof
+Design note, or close this issue if the owner has no need.
+"""
+acceptance = ["The owner confirms a need and a design, or closes the issue"]
+
+[[task]]
+key = "pve-dev-install"
+title = "Test the installer and squirrel-update on the dev Proxmox host"
+priority = "p1"
+body = """
+### What to build
+Run the real Proxmox path that so far ran only in the LXC emulation (`deploy/test/test-install.sh`): the host script `deploy/proxmox/ct/squirrel.sh` from a release tag creates the LXC, installs v0.1.0, then `squirrel-update` moves it to the newest release. Fix what breaks. This is the first half of #6. The nginx route, the Cloudflare route and the phone test stay in #6 (owner).
+
+### Dev host rules (from the owner)
+- Connect with `ssh pve-dev` (root, key set up). Use `pvesh`, `pct`, `qm`; add `--output-format json` to `pvesh`.
+- Squirrel guest ids: 9100-9199 only. Tag every guest `squirrel`. Do not touch guests outside the range.
+- Do not change the host: no packages, network, storage, firewall, users or reboots. It is bare metal; ask the owner before any host-level action.
+- Secrets are in root-only files on the host, for example `/root/squirrel-dev.env`. Source them on the host. Do not print or copy their values.
+- Remove the guests you created when the test is done. Report each guest id you created or removed.
+- Host facts (2026-12-02): x86_64, pve-manager 9.3.1.
+
+### Value
+The installer has never run on real Proxmox. The owner's install (#6) should not be the first real run.
+
+### Program design
+No new code unless a real-host failure needs a fix. If the host script hard-codes something the dev host lacks (storage, bridge, template), make it a documented option, do not change the host.
+
+### Test plan
+- Install from the v0.1.0 release on pve-dev in guest 9100-9199: services healthy, `/health` reports the worker heartbeat.
+- `squirrel-update` to the newest release, then rollback and forward.
+- Guest removed at the end.
+
+### PR proof
+Paste the command output (guest id, versions, `/health` responses) in the PR. Only if a code fix was needed; otherwise complete the task with the evidence.
+"""
+acceptance = [
+  "A fresh install from a release passes on real Proxmox",
+  "squirrel-update, rollback and forward pass on real Proxmox",
+  "Every created guest is removed and listed in the report",
+]

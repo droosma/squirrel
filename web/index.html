@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#6b4423">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1c1610">
+  <title>Squirrel</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/list.js"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/index.html">Squirrel</a>
+    <span id="auth-link"></span>
+  </header>
+  <main>
+    <p id="banner" class="banner" hidden></p>
+    <section id="welcome" class="welcome" hidden>
+      <img src="/icons/icon.svg" alt="" width="72" height="72">
+      <h1>Squirrel</h1>
+      <p>Squirrel keeps the links you share, with your notes and tags, and summarises them for later.</p>
+      <div class="oauth-slot"></div>
+      <p class="status">Your shares stay on this device until you sign in.</p>
+    </section>
+    <!-- A GET form puts the filters in the page URL. list.js passes them on to GET /api/captures. -->
+    <form id="filters" method="get" action="/index.html">
+      <div class="search-row">
+        <input type="search" name="q" maxlength="200" placeholder="Search note, title, link" aria-label="Search">
+        <button type="submit">Search</button>
+      </div>
+      <div class="filter-row">
+      <label>Status
+        <select name="status">
+          <option value="">All</option>
+          <option value="captured">captured</option>
+          <option value="processing">processing</option>
+          <option value="summarised">summarised</option>
+          <option value="processed">processed</option>
+          <option value="needs-extractor">needs-extractor</option>
+          <option value="failed">failed</option>
+          <option value="blocked-auth">blocked-auth</option>
+          <option value="blocked-quota">blocked-quota</option>
+        </select>
+      </label>
+      <label>Source
+        <select name="sourceType">
+          <option value="">All</option>
+          <option value="web">web</option>
+          <option value="github">github</option>
+          <option value="arxiv">arxiv</option>
+          <option value="youtube">youtube</option>
+          <option value="reddit">reddit</option>
+          <option value="instagram">instagram</option>
+          <option value="podcast">podcast</option>
+        </select>
+      </label>
+      <label>Show
+        <select name="archived">
+          <option value="false">Active</option>
+          <option value="true">Archived</option>
+          <option value="all">All</option>
+        </select>
+      </label>
+      </div>
+      <label class="check"><input type="checkbox" name="untagged" value="true"> Untagged only</label>
+      <div id="tag-filter" class="tag-filter">
+        <div id="tag-filter-chosen" class="chips chosen" aria-label="Tag filter"></div>
+        <div id="tag-filter-options" class="chips suggestions" aria-label="Filter by tag"></div>
+      </div>
+    </form>
+    <section id="local" hidden>
+      <h2>On this device</h2>
+      <ul id="local-list" class="items"></ul>
+    </section>
+    <section id="saved-section">
+      <h2 id="saved-heading">Saved</h2>
+      <p id="server-status" class="status" role="status"></p>
+      <ul id="server-list" class="items"></ul>
+      <button type="button" id="more" class="secondary" hidden>Load more</button>
+    </section>
+  </main>
+</body>
+</html>
