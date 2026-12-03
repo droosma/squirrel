@@ -8,11 +8,11 @@ out="$(printf '%s\n' \
   '2001:db8:1:2::/64 dev eth0 proto ra metric 1024 expires 1790sec' \
   'fd12:3456::/64 dev eth0 proto kernel metric 256' \
   'fe80::/64 dev eth0 proto kernel metric 256' \
-  'default via fe80::1 dev eth0 proto ra metric 1024' | "$gen" --print)"
+  'default via fe80::1 dev eth0 proto ra metric 1024' | sh "$gen" --print)"
 echo "$out"
 grep -q 'meta skuid "squirrel-worker" ip6 daddr { 2001:db8:1:2::/64 } reject' <<<"$out" || { echo "FAIL: global prefix rule"; exit 1; }
 ! grep -q 'fd12\|fe80' <<<"$out" || { echo "FAIL: ULA or link-local listed"; exit 1; }
-none="$(printf 'fe80::/64 dev eth0 proto kernel\n' | "$gen" --print)"
+none="$(printf 'fe80::/64 dev eth0 proto kernel\n' | sh "$gen" --print)"
 ! grep -q reject <<<"$none" || { echo "FAIL: rule without a prefix"; exit 1; }
 if command -v nft >/dev/null; then nft -c -f - <<<"$out"; echo "nft -c ok"; else echo "nft not installed: syntax check skipped"; fi
 echo "PASS"
