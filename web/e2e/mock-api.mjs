@@ -16,7 +16,7 @@ const TYPES = {
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12) };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12) };
   const now = () => new Date(state.clock += 1000).toISOString();
 
   function seed(items) {
@@ -141,6 +141,7 @@ export function createMockApi() {
       // "Offline": the connection drops, so fetch() in the page rejects like it does without a network.
       if (state.offline) return req.socket.destroy();
       state.requests.push({ method: req.method, path: url.pathname, query: url.search, body, cookie: hasLoginCookie(req), origin: req.headers.origin ?? null });
+      if (state.postDelay && req.method === 'POST' && url.pathname === '/api/captures') await new Promise((r) => setTimeout(r, state.postDelay)); // slow network
       return api(req, res, url, body);
     }
     if (url.pathname === '/.auth/me') {

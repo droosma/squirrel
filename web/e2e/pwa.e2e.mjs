@@ -651,6 +651,29 @@ test('BUG-1: offline, the save of a synced share keeps the draft and says so; on
   await p.waitFor(`document.getElementById('status').textContent === 'Saved and synced.'`, { what: 'saved' });
 });
 
+test('CQ-1: a note saved while the sync POST is slow reaches the server and shows on the item', async () => {
+  const id = await shareAndType('Slow post', 'first words');
+  mock.state.postDelay = 2000;
+  const before = requests('POST', '/api/captures').length;
+  await backdateAndSync(id);
+  await until(() => requests('POST', '/api/captures').length > before, 'POST started');
+  await replaceNote('saved during the POST');
+  await stubClose();
+  await p.evaluate(`document.getElementById('save').click()`);
+  const patch = await until(() => requests('PATCH', `/api/captures/${id}`)[0], 'PATCH');
+  mock.state.postDelay = 0;
+  assert.deepEqual(patch.body, { note: 'saved during the POST', tags: ['later'] });
+  await p.waitFor(`${idbValue('captures', id)}.then((r) => r === null)`, { what: 'record removed after the PATCH' });
+  assert.equal(mock.state.items.get(id).note, 'saved during the POST');
+  await p.goto(`${base}/index.html?q=during`);
+  await p.waitFor(`document.getElementById('server-list').textContent.includes('saved during the POST')`, { what: 'note on the item' });
+  if (process.env.SHOT2) {
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 900, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+    const shot = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+    await (await import('node:fs/promises')).writeFile(process.env.SHOT2, Buffer.from(shot.data, 'base64'));
+  }
+});
+
 // S1: another site can POST a form to /share-target. Without a trusted input on the note page the record never syncs.
 test('S1: a cross-site form POST to /share-target stays on the device and is never posted', async () => {
   await p.goto(`${base}/index.html`); // installs the worker on the app origin
