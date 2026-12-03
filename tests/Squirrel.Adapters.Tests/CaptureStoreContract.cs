@@ -477,6 +477,23 @@ public abstract class CaptureStoreContract
     }
 
     [Fact]
+    public async Task Pipeline_update_stores_progress_and_a_user_update_does_not_change_it()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
+        var progress = new RunProgress("summarise", 3, 4);
+
+        await store.UpdatePipelineAsync("a", i => i with { Progress = progress }, CancellationToken.None);
+        await store.UpdateAsync("a", i => i with { Note = "n2", Progress = null }, CancellationToken.None);
+
+        Assert.Equal(progress, (await store.GetAsync("a", CancellationToken.None))!.Progress);
+        Assert.Equal(progress, (await store.ListAsync(All(), CancellationToken.None)).Items.Single().Progress);
+
+        await store.UpdatePipelineAsync("a", i => i with { Progress = null }, CancellationToken.None);
+        Assert.Null((await store.GetAsync("a", CancellationToken.None))!.Progress);
+    }
+
+    [Fact]
     public async Task A_new_item_has_null_links()
     {
         var store = await EmptyStoreAsync();

@@ -648,6 +648,74 @@ public class PipelineRunnerTests
         Assert.Equal("again: the main text / Page title from <p>page</p>", Stored.Summary);
     }
 
+    private readonly List<RunProgress?> seenProgress = [];
+
+    private IReadOnlyList<IHandler> SpyingPlan(Func<PipelineContext, StepOutcome>? extractRun = null) =>
+    [
+        Fetch(c =>
+        {
+            seenProgress.Add(Stored.Progress);
+            c.Page = new FetchedPage(new Uri(c.Item.Url), "text/html", "<p>page</p>");
+            return StepOutcome.Done([]);
+        }),
+        Extract(extractRun ?? (c =>
+        {
+            seenProgress.Add(Stored.Progress);
+            c.Title = "t";
+            c.Text = "the main text";
+            return StepOutcome.Done([]);
+        })),
+        Summarise(c =>
+        {
+            seenProgress.Add(Stored.Progress);
+            c.Summary = "s";
+            return StepOutcome.Done([]);
+        }),
+        new FakeHandler(PipelineSteps.Links, "GitHubLinks", _ =>
+        {
+            seenProgress.Add(Stored.Progress);
+            return StepOutcome.Done([]);
+        }, inputs: [Artifacts.Text, Artifacts.Title]),
+    ];
+
+    [Fact]
+    public async Task Progress_names_the_running_step_and_is_cleared_with_the_final_status()
+    {
+        await Runner(SpyingPlan().ToArray()).RunAsync(Stored, null, CancellationToken.None);
+
+        Assert.Equal([new("fetch", 1, 4), new("extract", 2, 4), new("summarise", 3, 4), new("links", 4, 4)], seenProgress);
+        Assert.Equal((CaptureStatus.Summarised, (RunProgress?)null), (Stored.Status, Stored.Progress));
+    }
+
+    [Fact]
+    public async Task A_failed_step_clears_progress_with_the_failed_status()
+    {
+        await Runner(SpyingPlan(_ => StepOutcome.Stop(StepStatus.Failed, "boom", [])).ToArray()).RunAsync(Stored, null, CancellationToken.None);
+
+        Assert.Equal((CaptureStatus.Failed, (RunProgress?)null), (Stored.Status, Stored.Progress));
+    }
+
+    [Fact]
+    public async Task Mark_failed_clears_progress()
+    {
+        store.Items[Id] = Stored with { Progress = new RunProgress("fetch", 1, 4) };
+
+        await Runner().MarkFailedAsync(Id, "x", CancellationToken.None);
+
+        Assert.Null(Stored.Progress);
+    }
+
+    [Fact]
+    public async Task A_run_from_step_summarise_reports_index_3_of_4()
+    {
+        await Runner(SpyingPlan().ToArray()).RunAsync(Stored, null, CancellationToken.None);
+        seenProgress.Clear();
+
+        await Runner(SpyingPlan().ToArray()).RunAsync(Stored, PipelineSteps.Summarise, CancellationToken.None);
+
+        Assert.Equal([new("summarise", 3, 4), new("links", 4, 4)], seenProgress);
+    }
+
     [Fact]
     public async Task From_step_extract_reuses_the_stored_page_and_runs_extract_and_summarise()
     {

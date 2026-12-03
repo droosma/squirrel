@@ -55,6 +55,10 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
                 new ValueComparer<IReadOnlyList<ItemLink>?>(
                     (a, b) => JsonSerializer.Serialize(a, SquirrelJson.Options) == JsonSerializer.Serialize(b, SquirrelJson.Options),
                     v => JsonSerializer.Serialize(v, SquirrelJson.Options).GetHashCode(StringComparison.Ordinal)));
+            // v3 column (expand only): null for every row of the previous release.
+            capture.Property(c => c.Progress).HasColumnType("jsonb").HasConversion(
+                v => v == null ? null : JsonSerializer.Serialize(v, SquirrelJson.Options),
+                v => v == null ? null : JsonSerializer.Deserialize<RunProgress>(v, SquirrelJson.Options));
             // The list query: newest first, optionally filtered on one or both columns (keyset on captured_at, id).
             capture.HasIndex(c => new { c.CapturedAt, c.Id });
             capture.HasIndex(c => new { c.Status, c.CapturedAt, c.Id });
