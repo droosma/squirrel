@@ -248,6 +248,18 @@ public class PipelineRunnerTests
     }
 
     [Fact]
+    public async Task A_links_step_that_leaves_links_null_keeps_the_stored_links()
+    {
+        var old = new ItemLink("https://github.com/old/old", LinkStatus.Guess, "old/old");
+        store.Items[Id] = Stored with { Links = [old] };
+        var links = new FakeHandler(PipelineSteps.Links, "GitHubLinks", c => StepOutcome.Done(new JsonObject()));
+
+        await Runner(Fetch(), Extract(), Summarise(), links).RunAsync(Stored, null, CancellationToken.None);
+
+        Assert.Equal([old], Stored.Links);
+    }
+
+    [Fact]
     public async Task The_log_has_one_line_per_step_and_a_warning_for_a_transient_failure_and_a_note_for_a_missing_artifact()
     {
         await Runner(Fetch(), Extract(c => StepOutcome.Stop(StepStatus.NeedsExtractor, "Thin content."))).RunAsync(Stored, null, CancellationToken.None);

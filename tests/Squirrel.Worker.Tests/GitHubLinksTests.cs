@@ -52,7 +52,7 @@ public class GitHubLinksTests
 
         Assert.Equal(StepStatus.Done, outcome.Status);
         Assert.Equal(failure.Message, outcome.Result!["error"]!.GetValue<string>());
-        Assert.Empty(context.Links!);
+        Assert.Null(context.Links);
     }
 
     [Fact]
@@ -269,7 +269,7 @@ public class GitHubLinksTests
         var (outcome, context) = await Run(new StubGitHub(down: true), "see github.com/a/b");
 
         Assert.Equal(StepStatus.Done, outcome.Status);
-        Assert.Empty(context.Links!);
+        Assert.Null(context.Links);
         Assert.Equal("rate limited", JsonSerializer.SerializeToElement(outcome.Result).GetProperty("error").GetString());
     }
 

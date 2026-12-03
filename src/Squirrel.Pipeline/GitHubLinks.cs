@@ -226,7 +226,8 @@ public sealed partial class GitHubLinks(IGitHubClient github, GitHubOptions opti
             error = ex.Message;
         }
 
-        context.Links = links;
+        // An error with nothing found leaves Links null, so the runner keeps the stored links (reprocess).
+        context.Links = error is not null && links.Count == 0 ? null : links;
         var result = new JsonObject
         {
             ["confirmed"] = links.Count(l => l.Status == LinkStatus.Confirmed),
