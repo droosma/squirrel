@@ -142,3 +142,26 @@ export function outcome(status, code = null) {
   if (status === 401 || status === 403 || status === 0) return 'login'; // 0: an opaque redirect
   return 'retry';
 }
+
+/** True when a POST result ends the retry: saved, or a 400 that retrying cannot fix. */
+export function dropsPending(result) {
+  return result === 'saved' || result === 'rejected';
+}
+
+/** The popup status line after a POST: login, origin and retry keep the capture for the next popup. */
+export function saveStatus(result, error, extensionOrigin) {
+  if (result === 'saved') return 'Saved.';
+  if (result === 'rejected') return `The server rejected this page: ${error?.message ?? 'unknown error'}`;
+  if (result === 'login') return 'Not sent yet: log in to Squirrel first. The extension keeps this page and sends it when you open it again.';
+  if (result === 'origin') return originStatus(extensionOrigin);
+  return 'Not sent yet: the server is not reachable. The extension keeps this page and tries again when you open it.';
+}
+
+export function originStatus(extensionOrigin) {
+  return `Not sent yet: the server does not know this extension. Add ${extensionOrigin} to Auth:ExtensionOrigins on the server. The extension keeps this page and sends it when you open it again.`;
+}
+
+/** Status line for captures left in the pending store, or '' for none. */
+export function pendingStatus(left) {
+  return left > 0 ? `${left} earlier ${left === 1 ? 'page is' : 'pages are'} waiting to be sent.` : '';
+}

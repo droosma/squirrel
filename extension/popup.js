@@ -2,7 +2,7 @@
 // with the user's cookie session (credentials: 'include'; see README.md for the cookie and CORS notes).
 // A capture stays in chrome.storage.local until a POST returns 200 or 201 (contract "Client notes").
 // All page and server text is set with textContent (D21).
-import { apiUrl, buildBody, ignoreWhileRunning, draftFromPage, loginUrl, outcome, readPageMeta } from './lib/capture.js';
+import { apiUrl, buildBody, dropsPending, ignoreWhileRunning, draftFromPage, loginUrl, originStatus, outcome, pendingStatus, readPageMeta, saveStatus } from './lib/capture.js';
 import { createTagEditor } from './lib/shared/tag-editor.js';
 import { parseTagList } from './lib/shared/tags.js';
 
@@ -111,20 +111,13 @@ async function save(origin, body) {
   await setPending({ ...(await getPending()), [body.id]: body });
   $('status').textContent = 'Saving...';
   const { result, error } = await post(origin, body);
-  if (result === 'saved' || result === 'rejected') await removePending(body.id); // a 400 does not get better by retrying
+  if (dropsPending(result)) await removePending(body.id); // a 400 does not get better by retrying
+  $('status').textContent = saveStatus(result, error, location.origin);
   if (result === 'saved') {
     $('capture').hidden = true;
-    $('status').textContent = 'Saved.';
     setTimeout(() => window.close(), 800);
-  } else if (result === 'rejected') {
-    $('status').textContent = `The server rejected this page: ${error?.message ?? 'unknown error'}`;
   } else if (result === 'login') {
-    $('status').textContent = 'Not sent yet: log in to Squirrel first. The extension keeps this page and sends it when you open it again.';
     showLogin();
-  } else if (result === 'origin') {
-    $('status').textContent = originMessage();
-  } else {
-    $('status').textContent = 'Not sent yet: the server is not reachable. The extension keeps this page and tries again when you open it.';
   }
 }
 
@@ -140,14 +133,10 @@ async function sendPending(origin) {
   }
   const left = Object.keys(await getPending()).length;
   if (stopped === 'origin') {
-    $('status').textContent = originMessage();
+    $('status').textContent = originStatus(location.origin);
     return;
   }
-  if (left > 0) $('status').textContent = `${left} earlier ${left === 1 ? 'page is' : 'pages are'} waiting to be sent.`;
-}
-
-function originMessage() {
-  return `Not sent yet: the server does not know this extension. Add ${location.origin} to Auth:ExtensionOrigins on the server. The extension keeps this page and sends it when you open it again.`;
+  if (left > 0) $('status').textContent = pendingStatus(left);
 }
 
 function showLogin() {

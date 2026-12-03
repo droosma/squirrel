@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBody, ignoreWhileRunning, CLIENT, draftFromPage, loginUrl, normalizeOrigin, outcome, pickUrl, readPageMeta } from '../lib/capture.js';
+import { buildBody, dropsPending, pendingStatus, saveStatus, ignoreWhileRunning, CLIENT, draftFromPage, loginUrl, normalizeOrigin, outcome, pickUrl, readPageMeta } from '../lib/capture.js';
 
 test('normalizeOrigin: https origins, bare host names, and http only for localhost', () => {
   assert.equal(normalizeOrigin(' https://squirrel.example.com/some/path '), 'https://squirrel.example.com');
@@ -149,4 +149,31 @@ test('ignoreWhileRunning: a call during a running one is ignored, and a later ca
 test('buildBody keeps the given id across calls', () => {
   const draft = { url: 'https://a.example/' };
   assert.equal(buildBody(draft, {}, { id: 'x' }).id, buildBody(draft, {}, { id: 'x' }).id);
+});
+
+test('ignoreWhileRunning: a failing call frees the guard', async () => {
+  let calls = 0;
+  const submit = ignoreWhileRunning(async () => { calls++; throw new Error('boom'); });
+  await assert.rejects(submit());
+  await assert.rejects(submit());
+  assert.equal(calls, 2);
+});
+
+test('dropsPending: only saved and rejected end the retry', () => {
+  assert.deepEqual(['saved', 'rejected', 'login', 'origin', 'retry'].map(dropsPending), [true, true, false, false, false]);
+});
+
+test('saveStatus: one message per result; the rejected message shows the server text', () => {
+  assert.equal(saveStatus('saved', null, O), 'Saved.');
+  assert.match(saveStatus('rejected', { message: 'bad url' }, O), /rejected this page: bad url$/);
+  assert.match(saveStatus('rejected', null, O), /unknown error$/);
+  assert.match(saveStatus('login', null, O), /log in to Squirrel first/);
+  assert.match(saveStatus('origin', null, O), new RegExp(`Add ${O} to Auth:ExtensionOrigins`));
+  assert.match(saveStatus('retry', null, O), /not reachable/);
+});
+
+test('pendingStatus: singular, plural and none', () => {
+  assert.equal(pendingStatus(0), '');
+  assert.equal(pendingStatus(1), '1 earlier page is waiting to be sent.');
+  assert.equal(pendingStatus(2), '2 earlier pages are waiting to be sent.');
 });
