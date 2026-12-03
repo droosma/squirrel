@@ -244,7 +244,7 @@ public sealed partial class GitHubLinks(IGitHubClient github, GitHubOptions opti
     private async Task FindAsync(string caption, List<ItemLink> links, CancellationToken cancellationToken)
     {
         var named = RepoUrl().Matches(caption)
-            .Select(m => (Owner: m.Groups["owner"].Value, Repo: m.Groups["repo"].Value.RemoveSuffix(".git")))
+            .Select(m => (Owner: m.Groups["owner"].Value, Repo: m.Groups["repo"].Value.TrimEnd('.', ',', ')', ':', ';').RemoveSuffix(".git")))
             .Distinct().Take(MaxCaptionRepos).ToList();
         foreach (var (owner, repo) in named)
         {
