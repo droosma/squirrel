@@ -53,13 +53,21 @@ public class CaptureServiceTests
         var withSteps = new CaptureService(store, queue, new FixedTimeProvider(DateTimeOffset.UnixEpoch), logger, store);
         foreach (var id in new[] { "a", "b", "c" })
         {
-            store.Items[id] = new CaptureItem(id, 2, "https://example.com/" + id, null, null, null, "web", "summarised", "2026-11-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z") with { Summary = "s" };
+            store.Items[id] = new CaptureItem(id, 2, "https://example.com/" + id, null, null, null, "web", "summarised", "2026-11-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z") with { Summary = id == "c" ? null : "s" };
         }
+
+        var tags = System.Text.Json.JsonDocument.Parse("""{"suggestedTags":[{"tag":"rust","kind":"new"}]}""").RootElement.Clone();
+        store.History.Add(("a", new CaptureStep("summarise", "H", "1", "done", null, null, tags, null)));
+        store.History.Add(("b", new CaptureStep("summarise", "H", "1", "done", null, null, tags, null)));
+        store.History.Add(("b", new CaptureStep("summarise", "H", "1", "failed", null, null, null, "why")));
+        store.History.Add(("c", new CaptureStep("summarise", "H", "1", "done", null, null, tags, null)));
 
         var list = await withSteps.ListAsync(new CaptureQuery(null, null, null, 10), CancellationToken.None);
 
-        Assert.Equal(3, list.Items.Count);
         Assert.Equal(1, store.LatestStepsCalls);
+        Assert.Equal([new SuggestedTag("rust", "new")], list.Items.Single(i => i.Id == "a").SuggestedTags);
+        Assert.Null(list.Items.Single(i => i.Id == "b").SuggestedTags);
+        Assert.Null(list.Items.Single(i => i.Id == "c").SuggestedTags);
     }
 
     [Fact]
