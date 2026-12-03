@@ -97,7 +97,7 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `links` | `GitHubLinks` (D59) | `text`, `title` | none (the links go into the item) |
 
 `links` is an **optional** step: a plan has it only when a handler is registered. `GitHubLinks` handles every item, but does work only for `instagram` items.
-It does not change the item status. It never stops the run: a GitHub error gives a `done` step with `error` in the result and no links.
+It does not change the item status. It never stops the run: a GitHub error gives a `done` step with `error` in the result. When the error comes with no links found, the step sets no links and the item keeps its stored links (a reprocess does not lose them). A successful search that finds nothing sets an empty list.
 
 ### Runs and resume
 
