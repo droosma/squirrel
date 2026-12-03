@@ -96,6 +96,16 @@ public class ClaudeOutputTests
 
     [Fact]
     public void Long_errors_are_cut() => Assert.Equal(500, Parse(new string('x', 2000), exitCode: 1).Error!.Length - "Claude Code exited with 1: ".Length);
+
+    [Fact]
+    public void An_error_message_cut_does_not_split_a_surrogate_pair()
+    {
+        var stdout = JsonSerializer.Serialize(new { is_error = true, api_error_status = 529, result = new string('e', 499) + "😀tail" });
+
+        var output = Parse(stdout, exitCode: 1);
+
+        Assert.Equal(new string('e', 499), output.Error);
+    }
 }
 
 public class SummaryPromptTests
@@ -213,16 +223,6 @@ public class SummaryPromptTests
         var summary = SummaryPrompt.CleanSummary(new string('s', 1999) + "😀tail");
 
         Assert.Equal(new string('s', 1999), summary);
-    }
-
-    [Fact]
-    public void An_error_message_cut_does_not_split_a_surrogate_pair()
-    {
-        var stdout = JsonSerializer.Serialize(new { is_error = true, api_error_status = 529, result = new string('e', 499) + "😀tail" });
-
-        var output = Parse(stdout, exitCode: 1);
-
-        Assert.Equal(new string('e', 499), output.Error);
     }
 
     private static string After(IReadOnlyList<string> arguments, string flag) => arguments[arguments.ToList().IndexOf(flag) + 1];
