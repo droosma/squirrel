@@ -12,7 +12,7 @@ import { fadeMs, focusTarget, matchesArchived, SHOW_MS } from './lib/remove-item
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
 import { suggestionsFor } from './lib/suggestions.js';
-import { delayFor, isExpired, isFinal, isSettled, liveLabel, MAX_PER_TICK, shouldPoll, stepsSignature } from './lib/watch.js';
+import { delayFor, isExpired, isFinal, isSettled, liveLabel, nextBatch, shouldPoll, stepsSignature } from './lib/watch.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -211,6 +211,7 @@ const watched = new Map(); // item id -> { li, baseline }
 let watchTimer = null;
 let watchTick = 0;
 let watchStart = 0;
+let watchCursor = 0;
 
 function watchItem(li, item, baseline = { status: item.status, signature: stepsSignature(item) }) {
   watched.set(item.id, { li, baseline });
@@ -242,8 +243,9 @@ async function pollWatched() {
     return;
   }
   if (!shouldPoll({ hidden: document.hidden, elapsedMs: Date.now() - watchStart })) return;
-  const batch = [...watched].slice(0, MAX_PER_TICK);
-  const results = await Promise.all(batch.map(([id, w]) => pollOne(id, w)));
+  const next = nextBatch([...watched.keys()], watchCursor);
+  watchCursor = next.cursor;
+  const results = await Promise.all(next.batch.map((id) => pollOne(id, watched.get(id))));
   if (results.includes('auth')) {
     for (const { li } of watched.values()) setLive(li, '');
     watched.clear();
