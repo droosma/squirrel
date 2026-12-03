@@ -109,7 +109,7 @@ public sealed partial class GenericHttpFetch(HttpClient http, FetchOptions optio
             return StepOutcome.Stop(StepStatus.NeedsExtractor, $"Blocked: HTTP {status}.", result);
         }
 
-        if (LoginPath().IsMatch(finalUrl.AbsolutePath))
+        if (finalUrl != url && LoginPath().IsMatch(finalUrl.AbsolutePath))
         {
             return StepOutcome.Stop(StepStatus.NeedsExtractor, $"Redirected to a login page ({finalUrl.Host}{finalUrl.AbsolutePath}).", result);
         }
