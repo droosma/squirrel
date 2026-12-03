@@ -1,9 +1,9 @@
 // Minimal Chrome DevTools Protocol client for headless Edge or Chrome. No third-party packages.
 // Set BROWSER_PATH to use another Chromium browser.
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const CANDIDATES = [
@@ -16,8 +16,21 @@ const CANDIDATES = [
   '/usr/bin/chromium',
 ].filter(Boolean);
 
+// Playwright Chromium download (the only browser on some aarch64 machines): chrome under chromium-N/chrome-linux-arm64 in ~/.cache/ms-playwright.
+export function playwrightChromium(cacheDir = join(homedir(), '.cache', 'ms-playwright')) {
+  let versions;
+  try { versions = readdirSync(cacheDir).sort().reverse(); } catch { return null; } // newest first
+  for (const v of versions) {
+    for (const dir of ['chrome-linux64', 'chrome-linux-arm64', 'chrome-linux']) {
+      const exe = join(cacheDir, v, dir, 'chrome');
+      if (v.startsWith('chromium-') && existsSync(exe)) return exe;
+    }
+  }
+  return null;
+}
+
 export function findBrowser() {
-  return CANDIDATES.find((p) => existsSync(p)) ?? null;
+  return CANDIDATES.find((p) => existsSync(p)) ?? playwrightChromium();
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

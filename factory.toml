@@ -68,6 +68,7 @@ max_concurrent = 2
 # ]
 # Fast subset of CI: skips the Postgres and Azure emulator suites (Testcontainers). CI still runs them.
 steps = [
+  { name = "browser",        run = ["node", "web/e2e/check-browser.mjs"] },
   { name = "build",          run = ["dotnet", "build", "Squirrel.slnx"] },
   { name = "test-dotnet",    run = ["dotnet", "test", "Squirrel.slnx", "--no-build", "--filter", "Backend!=Postgres&Backend!=AzureEmulators"] },
   { name = "test-web",       run = ["npm", "test", "--prefix", "web"] },
