@@ -73,7 +73,7 @@ The lease is lost when a later claim or an abandon, release or poison has the jo
 - A message can point to a deleted item. The worker then completes the job and does no work. Later writes to a deleted item do nothing; the worker never creates an item again.
 - The worker skips a `captured` or `sweep` job when the item already has a final status (`summarised`, `processed`, `needs-extractor`, `failed`, `blocked-auth`). It always runs a `reprocess` job.
 - A claim with more attempts than `Worker:MaxAttempts` poisons the job and sets the item to `failed` with a `pipeline` step that says why (D18). So does a transient failure on the last allowed attempt.
-- A transient failure (a handler throws) abandons the job with back-off: `RetryBaseDelay * 2^(attempt - 1)`, at most `RetryMaxDelay`.
+- A transient failure (a handler throws, or a store call of the run throws) abandons the job with back-off: `RetryBaseDelay * 2^(attempt - 1)`, at most `RetryMaxDelay`.
 - One worker loop. It claims from the lanes in `Worker:Lanes` (comma-separated, priority order, `default` is the default lane; default `default`): the first lane with a visible job wins. No parallel jobs.
 - While a job runs, the worker renews its lease every third of `Worker:Lease`. When a renewal finds the lease lost, the worker stops the run and leaves the job and the item to the new claimer.
 - Shutdown during a run: the worker stops the run, sets the item status back to the status it had before the run (when it is still `processing`), and releases the job (the attempt does not count).

@@ -169,6 +169,17 @@ public class GenericHttpFetchTests
     }
 
     [Fact]
+    public async Task A_NUL_character_in_the_body_is_removed()
+    {
+        var (handler, _) = Fetch(_ => StubHttp.Html("<p>a\0b</p>"));
+        var context = Context();
+
+        await handler.RunAsync(context, CancellationToken.None);
+
+        Assert.Equal("<p>ab</p>", context.Page!.Html);
+    }
+
+    [Fact]
     public async Task The_charset_of_the_content_type_decodes_the_body()
     {
         var (handler, _) = Fetch(_ => new HttpResponseMessage(HttpStatusCode.OK)
