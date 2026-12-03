@@ -382,6 +382,12 @@ test('list: a tapped suggestion shows "Added <tag> · Undo"; Undo sends a PATCH 
     assert.ok(height >= 44, `chip height ${height}`);
     await clickChip('+ rust', `document.querySelector('#server-list')`);
     await p.waitFor(`document.querySelector('#server-list .undo-toast')?.textContent.startsWith('Added rust')`, { what: 'undo toast' });
+    if (process.env.SHOT) { // optional: save a phone-width screenshot as PR proof
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 520, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+      await p.evaluate(`document.querySelector('#server-list .undo-toast').scrollIntoView({ block: 'center' })`);
+      const shot = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+      await (await import('node:fs/promises')).writeFile(process.env.SHOT, Buffer.from(shot.data, 'base64'));
+    }
     await p.evaluate(`document.querySelector('#server-list .undo-toast button').click()`);
     await until(() => requests('PATCH', '/api/captures/g4')[1], 'undo PATCH');
     assert.deepEqual(requests('PATCH', '/api/captures/g4')[1].body, { tags: ['go'] });
