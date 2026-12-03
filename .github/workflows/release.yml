@@ -40,6 +40,17 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # A tag on a commit that is not on main must not become an attested release.
+      - name: Tag is a version on main
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the tag $TAG is not vMAJOR.MINOR.PATCH" >&2; exit 1; }
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "the tagged commit is not on main" >&2; exit 1; }
       - name: Version
         id: version
         run: |
@@ -49,7 +60,10 @@ jobs:
         with:
           global-json-file: global.json
       - name: Build the server tarball
-        run: bash deploy/build-release.sh "${{ steps.version.outputs.version }}" "${{ matrix.rid }}"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          RID: ${{ matrix.rid }}
+        run: bash deploy/build-release.sh "$VERSION" "$RID"
       # Proof that the tarball has the expected layout and that the bundle starts on Alpine with the apk runtime.
       # The runner has the architecture of the tarball, so docker runs the native alpine image.
       - name: Check the tarball on Alpine
@@ -97,6 +111,17 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # A tag on a commit that is not on main must not become an attested release.
+      - name: Tag is a version on main
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the tag $TAG is not vMAJOR.MINOR.PATCH" >&2; exit 1; }
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "the tagged commit is not on main" >&2; exit 1; }
       - name: Version
         id: version
         run: |
@@ -105,11 +130,15 @@ jobs:
       # Before the build, so a tag without release notes fails fast.
       - name: Release notes from CHANGELOG.md
         if: github.ref_type == 'tag'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          bash deploy/release-notes.sh "${{ steps.version.outputs.version }}" > "$RUNNER_TEMP/notes.md"
+          bash deploy/release-notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
       - name: Build the extension zip
-        run: bash deploy/build-extension.sh "${{ steps.version.outputs.version }}"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash deploy/build-extension.sh "$VERSION"
       - name: Check the extension zip
         env:
           VERSION: ${{ steps.version.outputs.version }}
