@@ -1,6 +1,7 @@
 // Sync logic for the service worker. The store and fetch are injected, so node --test can run it.
 import { normalizeNote, SCHEMA_VERSION, STATE, toRequestBody } from './capture.js';
 import { normalizeTags } from './tags.js';
+import { patchCapture } from './list-api.js';
 
 export const SYNC_TAG = 'squirrel-sync';
 export const CAPTURES_ENDPOINT = '/api/captures';
@@ -13,13 +14,15 @@ export const noteDraftKey = (id) => `draft:note:${id}`;
  * Posts every record in state pending-sync to POST /api/captures, oldest first.
  * First promotes pending-note records older than 10 minutes to pending-sync.
  *
- * - 200/201: delete the local record. The server list shows it from then on.
+ * - 200/201: delete the local record. The server list shows it from then on. CQ-1: when the record changed during the
+ *   POST (Save on the note page), or the answer is 200 (the server ignored the body), send the note and tags with PATCH
+ *   first and keep the record until the PATCH works.
  * - 400, 413, 415: set state rejected and keep the error body, so the user sees why.
  * - 401, 403 or a redirect: keep pending, stop, and report `auth`.
  * - network error or 5xx: keep pending and report `retry` (Background Sync tries again).
  * - other status: keep pending, no retry request.
  *
- * store: { listByState(state), put(record), remove(id), getValue(key) }
+ * store: { listByState(state), get(id), put(record), remove(id), getValue(key) }
  * Returns { synced, rejected, pending, auth: null | 'required' | 'forbidden', retry }.
  */
 export async function syncPending({ store, fetchFn, now = () => new Date() }) {
@@ -44,8 +47,15 @@ export async function syncPending({ store, fetchFn, now = () => new Date() }) {
     }
 
     if (res.status === 200 || res.status === 201) {
-      await store.remove(record.id);
-      result.synced++;
+      const patched = await patchLatest(store, record, res.status === 200 && Boolean(record.note || record.tags?.length), fetchFn);
+      if (patched === 'done') {
+        result.synced++;
+      } else if (patched === 'auth') {
+        result.auth = 'required';
+        break;
+      } else {
+        result.retry = true;
+      }
     } else if (res.status === 400 || res.status === 413 || res.status === 415) {
       await store.put({ ...record, state: STATE.rejected, error: await readError(res), updatedAt: now().toISOString() });
       result.rejected++;
@@ -59,6 +69,25 @@ export async function syncPending({ store, fetchFn, now = () => new Date() }) {
 
   result.pending = records.length - result.synced - result.rejected;
   return result;
+}
+
+// Removes the record once the server has its latest note and tags. Returns 'done', 'auth' or 'retry'.
+// shortcut: a Save between the last get() and remove() is still lost (IndexedDB has no compare-and-delete), narrow window.
+async function patchLatest(store, sent, forcePatch, fetchFn) {
+  let current = sent;
+  for (let force = forcePatch; ; force = false) {
+    const latest = await store.get(sent.id);
+    if (!latest) return 'done';
+    if (!force && latest.updatedAt === current.updatedAt) {
+      await store.remove(sent.id);
+      return 'done';
+    }
+    const body = { note: latest.note };
+    if (latest.schemaVersion === SCHEMA_VERSION) body.tags = normalizeTags(latest.tags);
+    const out = await patchCapture(sent.id, body, fetchFn);
+    if (!out.ok) return out.status === 401 || out.status === 403 ? 'auth' : 'retry';
+    current = latest;
+  }
 }
 
 /**
