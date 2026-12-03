@@ -53,7 +53,7 @@ public class CaptureServiceTests
         var withSteps = new CaptureService(store, queue, new FixedTimeProvider(DateTimeOffset.UnixEpoch), logger, store);
         foreach (var id in new[] { "a", "b", "c" })
         {
-            store.Items[id] = new CaptureItem(id, 2, "https://example.com/" + id, null, null, null, "web", "summarised", "2026-11-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], "s", "2026-11-01T00:00:00.000Z");
+            store.Items[id] = new CaptureItem(id, 2, "https://example.com/" + id, null, null, null, "web", "summarised", "2026-11-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z") with { Summary = "s" };
         }
 
         var list = await withSteps.ListAsync(new CaptureQuery(null, null, null, 10), CancellationToken.None);
