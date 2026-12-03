@@ -280,6 +280,13 @@ public class GitHubClientTests
     private static HttpResponseMessage Json(string json, HttpStatusCode status = HttpStatusCode.OK) =>
         new(status) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
 
+    private static HttpResponseMessage RateLimited()
+    {
+        var response = Json("{}", HttpStatusCode.Forbidden);
+        response.Headers.Add("x-ratelimit-remaining", "0");
+        return response;
+    }
+
     private static GitHubClient Client(StubHttp http, GitHubOptions? options = null) =>
         new(new HttpClient(http) { BaseAddress = new Uri("https://api.github.com/") }, options ?? Fast, TimeProvider.System);
 
@@ -287,7 +294,7 @@ public class GitHubClientTests
     public async Task A_rate_limit_response_is_retried_with_a_back_off_until_it_works()
     {
         var calls = 0;
-        var http = new StubHttp(_ => ++calls < 3 ? Json("{}", HttpStatusCode.Forbidden) : Json("""{"full_name":"a/b","html_url":"https://github.com/a/b"}"""));
+        var http = new StubHttp(_ => ++calls < 3 ? RateLimited() : Json("""{"full_name":"a/b","html_url":"https://github.com/a/b"}"""));
 
         var repo = await Client(http).GetRepoAsync("a", "b", CancellationToken.None);
 
@@ -304,6 +311,46 @@ public class GitHubClientTests
 
         Assert.Equal(3, http.Requests.Count);
         Assert.Equal("https://api.github.com/repos/a/b", http.Requests[0].RequestUri!.OriginalString);
+    }
+
+    [Fact]
+    public async Task A_503_is_retried_until_the_maximum()
+    {
+        var http = new StubHttp(_ => Json("{}", HttpStatusCode.ServiceUnavailable));
+
+        await Assert.ThrowsAsync<GitHubUnavailableException>(() => Client(http).GetRepoAsync("a", "b", CancellationToken.None));
+
+        Assert.Equal(3, http.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_422_search_gives_no_repositories_without_a_retry()
+    {
+        var http = new StubHttp(_ => Json("""{"message":"Validation Failed","status":"422"}""", HttpStatusCode.UnprocessableEntity));
+
+        Assert.Empty(await Client(http).SearchReposAsync("user:nobody", 5, CancellationToken.None));
+        Assert.Single(http.Requests);
+    }
+
+    [Fact]
+    public async Task A_401_throws_token_rejected_without_a_retry()
+    {
+        var http = new StubHttp(_ => Json("{}", HttpStatusCode.Unauthorized));
+
+        var ex = await Assert.ThrowsAsync<GitHubUnavailableException>(() => Client(http).GetRepoAsync("a", "b", CancellationToken.None));
+
+        Assert.Equal("GitHub token rejected.", ex.Message);
+        Assert.Single(http.Requests);
+    }
+
+    [Fact]
+    public async Task A_403_without_rate_limit_headers_is_not_retried()
+    {
+        var http = new StubHttp(_ => Json("{}", HttpStatusCode.Forbidden));
+
+        await Assert.ThrowsAsync<GitHubUnavailableException>(() => Client(http).GetRepoAsync("a", "b", CancellationToken.None));
+
+        Assert.Single(http.Requests);
     }
 
     [Fact]
