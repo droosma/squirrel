@@ -382,12 +382,21 @@ test('list: a settled item shows its display title and links without a reload (C
     await p.goto(`${base}/index.html?q=Reel`);
     await p.waitFor(`${rowText}.includes('Queued…')`, { what: 'queued label' });
     assert.deepEqual(await p.evaluate(`document.querySelectorAll('#server-list .links li').length`), 0);
+    const shot = async (name) => { // optional: SHOT=<prefix> saves phone-width screenshots as PR proof
+      if (!process.env.SHOT) return;
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 360, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+      await p.evaluate(`document.querySelector('#server-list').scrollIntoView()`);
+      const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+      await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-${name}.png`, Buffer.from(data.data, 'base64'));
+    };
+    await shot('before');
     Object.assign(mock.state.items.get('w2'), {
       status: 'summarised', summary: 'Done.', displayTitle: 'shadcn-ui/ui', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }],
       links: [{ url: 'https://github.com/shadcn-ui/ui', status: 'confirmed', title: 'shadcn-ui/ui' }],
     });
     await p.waitFor(`document.querySelector('#server-list h3').textContent === 'shadcn-ui/ui'`, { what: 'new heading', timeout: 10000 });
     await p.waitFor(`document.querySelector('#server-list .links li')?.textContent === 'Link: shadcn-ui/ui'`, { what: 'link row' });
+    await shot('after');
   } finally {
     mock.state.items.delete('w2');
   }
