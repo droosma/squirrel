@@ -124,6 +124,10 @@ jobs:
           shellcheck deploy/proxmox/install/*.initd
       - name: health gate test
         run: bash deploy/test/test-health-gate.sh
+      - name: on-link IPv6 rule test
+        run: |
+          sudo apt-get install -y --no-install-recommends nftables
+          bash deploy/test/test-onlink6.sh
       - name: no password in argv test
         run: bash deploy/test/test-no-password-in-argv.sh
 

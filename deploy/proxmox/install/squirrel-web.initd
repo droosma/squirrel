@@ -17,7 +17,7 @@ respawn_delay=5
 depend() {
 	need postgresql
 	use net
-	after nftables
+	need nftables
 }
 
 start_pre() {
