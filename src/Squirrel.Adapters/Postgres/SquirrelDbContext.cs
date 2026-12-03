@@ -173,7 +173,7 @@ public sealed class CaptureStepRow
     public string? Error { get; set; }
 }
 
-/// <summary>For dotnet ef (migrations, bundle). The bundle gets the real connection string from --connection.</summary>
+/// <summary>For dotnet ef (migrations, bundle). The bundle gets the real connection string from Postgres__ConnectionString.</summary>
 public sealed class SquirrelDbContextFactory : IDesignTimeDbContextFactory<SquirrelDbContext>
 {
     public SquirrelDbContext CreateDbContext(string[] args)

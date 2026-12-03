@@ -149,7 +149,8 @@ psql_admin() { su -s /bin/sh postgres -c "psql -q -v ON_ERROR_STOP=1 $*"; }
 # Creates ROLE with LOGIN when it does not exist and sets its password.
 login_role() {
     if [ "$(psql_admin "-tA -c \"SELECT 1 FROM pg_roles WHERE rolname = '$1'\"")" != 1 ]; then psql_admin "-c \"CREATE ROLE $1 LOGIN\""; fi
-    psql_admin "-c \"ALTER ROLE $1 PASSWORD '$2'\""
+    # On stdin, not in -c: argv is world-readable in /proc.
+    printf "ALTER ROLE %s PASSWORD '%s';\n" "$1" "$2" | psql_admin
 }
 
 # Two roles (INST-2): squirrel owns the database and runs the migrations; squirrel_app is the role of both services and
