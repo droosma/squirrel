@@ -280,6 +280,7 @@ async function pollOne(id, { li, baseline }) {
 const LIVE_TEXTS = new Set(['Queued…', 'Processing…', 'Still processing. Reload later.']);
 // Shows the live state in the row message, unless the row shows something else (for example a save error).
 function setLive(li, text) {
+  if (li.reprocessButton) li.reprocessButton.disabled = text === 'Queued…' || text === 'Processing…'; // no double queue while a job is pending
   const message = li.querySelector('p.status');
   if (message && (message.textContent === '' || LIVE_TEXTS.has(message.textContent))) message.textContent = text;
 }
@@ -408,6 +409,7 @@ function itemActions(item, li) {
     );
     from.focus();
   });
+  li.reprocessButton = reprocess;
   const panel = document.createElement('ul');
   panel.className = 'step-details';
   panel.hidden = true;
