@@ -40,7 +40,7 @@ public interface IGitHubClient
 public sealed class GitHubUnavailableException(string message) : Exception(message);
 
 /// <summary>
-/// GitHub REST client (api.github.com only). Waits <see cref="GitHubOptions.MinInterval"/> between requests and retries 403 and 429
+/// GitHub REST client (api.github.com only). Waits <see cref="GitHubOptions.MinInterval"/> between requests and retries 403 (with rate-limit headers) and 429
 /// (rate limit) with the Retry-After or reset time, else exponential back-off. 5xx and network errors are retried the same way.
 /// </summary>
 public sealed class GitHubClient(HttpClient http, GitHubOptions options, TimeProvider time) : IGitHubClient
@@ -57,6 +57,11 @@ public sealed class GitHubClient(HttpClient http, GitHubOptions options, TimePro
     public async Task<IReadOnlyList<GitHubRepo>> SearchReposAsync(string query, int max, CancellationToken cancellationToken)
     {
         using var response = await SendAsync($"search/repositories?per_page={max}&q={Uri.EscapeDataString(query)}", cancellationToken);
+        if (response.StatusCode == HttpStatusCode.UnprocessableEntity)
+        {
+            return []; // GitHub cannot search an unknown user: no repositories.
+        }
+
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         return json.RootElement.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array
             ? items.EnumerateArray().Select(Repo).OfType<GitHubRepo>().Take(max).ToList()
@@ -77,7 +82,7 @@ public sealed class GitHubClient(HttpClient http, GitHubOptions options, TimePro
             ? new GitHubRepo(name.GetString()!, url.GetString()!)
             : null;
 
-    /// <summary>One GET with the pause and the retries. Returns a 200 or 404 response; anything else throws after the last retry.</summary>
+    /// <summary>One GET with the pause and the retries. Returns a 200, 404 or 422 response. 401 and other non-retryable statuses throw at once; 403 (rate limit), 429 and 5xx throw after the last retry.</summary>
     private async Task<HttpResponseMessage> SendAsync(string path, CancellationToken cancellationToken)
     {
         for (var attempt = 0; ; attempt++)
@@ -94,12 +99,23 @@ public sealed class GitHubClient(HttpClient http, GitHubOptions options, TimePro
             try
             {
                 response = await http.SendAsync(request, cancellationToken);
-                if (response.StatusCode is HttpStatusCode.OK or HttpStatusCode.NotFound)
+                if (response.StatusCode is HttpStatusCode.OK or HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity)
                 {
                     return response;
                 }
 
+                if (response.StatusCode == HttpStatusCode.Unauthorized)
+                {
+                    response.Dispose();
+                    throw new GitHubUnavailableException("GitHub token rejected.");
+                }
+
                 failure = $"GitHub answered {(int)response.StatusCode}.";
+                if (!IsRetryable(response))
+                {
+                    response.Dispose();
+                    throw new GitHubUnavailableException(failure);
+                }
             }
             catch (HttpRequestException ex)
             {
@@ -116,6 +132,13 @@ public sealed class GitHubClient(HttpClient http, GitHubOptions options, TimePro
             await Task.Delay(delay, time, cancellationToken);
         }
     }
+
+    /// <summary>429, 5xx, and a 403 that carries rate-limit headers. Other statuses (400, plain 403) will not change on a retry.</summary>
+    private static bool IsRetryable(HttpResponseMessage response) =>
+        response.StatusCode is HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError
+        || (response.StatusCode == HttpStatusCode.Forbidden
+            && (response.Headers.RetryAfter is not null
+                || response.Headers.TryGetValues("x-ratelimit-remaining", out var left) && left.First() == "0"));
 
     private async Task PauseAsync(CancellationToken cancellationToken)
     {
