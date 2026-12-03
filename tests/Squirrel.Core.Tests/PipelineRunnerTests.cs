@@ -215,7 +215,7 @@ public class PipelineRunnerTests
 
     private static FakeHandler ConfirmedLink() => new(PipelineSteps.Links, "GitHubLinks", c =>
     {
-        c.Links = [new ItemLink("https://github.com/a/b", LinkStatus.Guess, "x/guess"), new ItemLink("https://github.com/a/b", LinkStatus.Confirmed, "a/b")];
+        c.Links = [new ItemLink("https://github.com/a/b", "guess", "x/guess"), new ItemLink("https://github.com/a/b", LinkStatus.Confirmed, "a/b")];
         return StepOutcome.Done(new JsonObject());
     }, inputs: [Artifacts.Text, Artifacts.Title]);
 
@@ -290,7 +290,7 @@ public class PipelineRunnerTests
     [Fact]
     public async Task New_links_replace_the_links_of_an_earlier_run()
     {
-        store.Items[Id] = Stored with { Links = [new ItemLink("https://github.com/old/old", LinkStatus.Guess, "old/old")] };
+        store.Items[Id] = Stored with { Links = [new ItemLink("https://github.com/old/old", "guess", "old/old")] };
         var links = new FakeHandler(PipelineSteps.Links, "GitHubLinks", c =>
         {
             c.Links = [new ItemLink("https://github.com/a/b", LinkStatus.Confirmed, "a/b")];
@@ -305,7 +305,7 @@ public class PipelineRunnerTests
     [Fact]
     public async Task A_links_step_that_leaves_links_null_keeps_the_stored_links()
     {
-        var old = new ItemLink("https://github.com/old/old", LinkStatus.Guess, "old/old");
+        var old = new ItemLink("https://github.com/old/old", "guess", "old/old");
         store.Items[Id] = Stored with { Links = [old] };
         var links = new FakeHandler(PipelineSteps.Links, "GitHubLinks", c => StepOutcome.Done(new JsonObject()));
 

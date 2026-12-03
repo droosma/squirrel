@@ -451,7 +451,7 @@ public abstract class CaptureStoreContract
     {
         var store = await EmptyStoreAsync();
         await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
-        ItemLink[] links = [new("https://github.com/a/b", LinkStatus.Confirmed, "a/b"), new("https://github.com/c/d", LinkStatus.Guess, "c/d")];
+        ItemLink[] links = [new("https://github.com/a/b", LinkStatus.Confirmed, "a/b"), new("https://github.com/c/d", "guess", "c/d")];
 
         await store.UpdatePipelineAsync("a", i => i with { Links = links }, CancellationToken.None);
         await store.UpdateAsync("a", i => i with { Note = "n2", Links = null }, CancellationToken.None);

@@ -12,7 +12,7 @@ public class CaptureItemTests
     [Fact]
     public void Links_go_into_the_list_item_and_are_a_pipeline_field()
     {
-        ItemLink[] links = [new("https://github.com/a/b", LinkStatus.Guess, "a/b")];
+        ItemLink[] links = [new("https://github.com/a/b", "guess", "a/b")];
         var withLinks = V2 with { Links = links };
 
         Assert.Equal(links, CaptureListItem.From(withLinks).Links);
