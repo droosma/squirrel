@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shell test: the owner password never appears in argv of the efbundle or psql calls (issue #104).
 # Usage: deploy/test/test-no-password-in-argv.sh
-# shellcheck disable=SC2329,SC2317,SC2034
+# shellcheck disable=SC2329,SC2317,SC2034,SC2016
 set -u
 cd "$(dirname "$0")/../proxmox/install" || exit 1
 fail=0
