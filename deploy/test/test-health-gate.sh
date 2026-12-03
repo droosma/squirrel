@@ -36,7 +36,10 @@ update_case() { # name, gate result (0|1), expected current release
     echo 2.0.0 > "$t/new/VERSION"
     : > "$t/new/efbundle"
     # The new release's own script: its tool list has one more file.
-    printf '#!/bin/sh\ncase "$1" in tools) touch "%s/lib/extra.sh" ;; esac\n' "$t" > "$t/new/deploy/proxmox/install/squirrel.sh"
+    cat > "$t/new/deploy/proxmox/install/squirrel.sh" <<EOF
+#!/bin/sh
+case "\$1" in tools) touch "$t/lib/extra.sh" ;; esac
+EOF
     tar -czf "$t/rel.tgz" -C "$t/new" .
     ln -s releases/1.0.0 "$t/root/current"
     (
@@ -48,7 +51,6 @@ update_case() { # name, gate result (0|1), expected current release
         rc-service() { return 1; }
         sleep() { :; }
         wait_healthy() { return "$gate"; }
-        # shellcheck disable=SC2317
         cmd_update --from "$t/rel.tgz" --skip-provenance
     ) >"$t/out" 2>&1
     got="$(basename "$(readlink "$t/root/current")")"
