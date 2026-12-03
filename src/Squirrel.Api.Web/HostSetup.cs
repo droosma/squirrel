@@ -26,6 +26,7 @@ public static class HostSetup
     {
         services.AddSquirrelStorage(config);
         var health = services.AddHealthChecks();
+        CacheHealth(services);
         health.Add(config["Store:Provider"] switch
         {
             "Cosmos" => Probe("store", sp => ct => sp.GetRequiredService<Container>().ReadContainerAsync(cancellationToken: ct)),
@@ -49,6 +50,39 @@ public static class HostSetup
             health.Add(new HealthCheckRegistration(
                 "worker", sp => new WorkerCheck(sp.GetRequiredService<IHeartbeatStore>(), sp.GetService<TimeProvider>() ?? TimeProvider.System),
                 failureStatus: null, tags: null, timeout: ProbeTimeout));
+        }
+    }
+
+    /// <summary>The public /health must not be a cheap way to load the database: the report is reused for <see cref="HealthCache.Window"/>.</summary>
+    private static void CacheHealth(IServiceCollection services)
+    {
+        var inner = services.Single(d => d.ServiceType == typeof(HealthCheckService));
+        services.Remove(inner);
+        services.AddSingleton<HealthCheckService>(sp => new HealthCache(
+            (HealthCheckService)ActivatorUtilities.CreateInstance(sp, inner.ImplementationType!), sp.GetService<TimeProvider>() ?? TimeProvider.System));
+    }
+
+    /// <summary>Runs the checks at most once per <see cref="Window"/>; callers inside the window, also concurrent ones, share one report.</summary>
+    public sealed class HealthCache(HealthCheckService inner, TimeProvider time) : HealthCheckService
+    {
+        public static readonly TimeSpan Window = TimeSpan.FromSeconds(5);
+        private readonly object gate = new();
+        private (DateTimeOffset At, Task<HealthReport> Report)? cached;
+
+        public override Task<HealthReport> CheckHealthAsync(Func<HealthCheckRegistration, bool>? predicate, CancellationToken cancellationToken = default)
+        {
+            lock (gate)
+            {
+                var now = time.GetUtcNow();
+                if (cached is not { } hit || now - hit.At >= Window || hit.Report.IsFaulted || hit.Report.IsCanceled)
+                {
+                    // The checks have their own timeout; a caller's cancellation must not fail the shared run.
+                    hit = (now, inner.CheckHealthAsync(predicate, CancellationToken.None));
+                    cached = hit;
+                }
+
+                return hit.Report.WaitAsync(cancellationToken);
+            }
         }
     }
 
