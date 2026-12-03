@@ -175,3 +175,22 @@ test('BUG-1: a draft that cannot be read does not stop the promotion', async () 
   const result = await syncPending({ store, fetchFn: async () => respond(201), now: () => new Date(Date.UTC(2026, 0, 1, 1, 0)) });
   assert.equal(result.synced, 1);
 });
+
+for (const status of [413, 415]) {
+  test(`${status} marks the record rejected with a reason and does not retry`, async () => {
+    const store = memoryStore([record('a', 1)]);
+    const result = await syncPending({ store, fetchFn: async () => respond(status) });
+    assert.equal(result.rejected, 1);
+    assert.equal(result.retry, false);
+    assert.equal(store.map.get('a').state, 'rejected');
+    assert.equal(store.map.get('a').error.status, status);
+    assert.ok(store.map.get('a').error.message);
+  });
+}
+
+test('503 keeps the record pending', async () => {
+  const store = memoryStore([record('a', 1)]);
+  const result = await syncPending({ store, fetchFn: async () => respond(503) });
+  assert.equal(result.retry, true);
+  assert.equal(store.map.get('a').state, 'pending-sync');
+});

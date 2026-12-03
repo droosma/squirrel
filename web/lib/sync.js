@@ -14,7 +14,7 @@ export const noteDraftKey = (id) => `draft:note:${id}`;
  * First promotes pending-note records older than 10 minutes to pending-sync.
  *
  * - 200/201: delete the local record. The server list shows it from then on.
- * - 400: set state rejected and keep the error body, so the user sees why.
+ * - 400, 413, 415: set state rejected and keep the error body, so the user sees why.
  * - 401, 403 or a redirect: keep pending, stop, and report `auth`.
  * - network error or 5xx: keep pending and report `retry` (Background Sync tries again).
  * - other status: keep pending, no retry request.
@@ -46,7 +46,7 @@ export async function syncPending({ store, fetchFn, now = () => new Date() }) {
     if (res.status === 200 || res.status === 201) {
       await store.remove(record.id);
       result.synced++;
-    } else if (res.status === 400) {
+    } else if (res.status === 400 || res.status === 413 || res.status === 415) {
       await store.put({ ...record, state: STATE.rejected, error: await readError(res), updatedAt: now().toISOString() });
       result.rejected++;
     } else if (res.status === 401 || res.status === 403 || res.type === 'opaqueredirect') {
