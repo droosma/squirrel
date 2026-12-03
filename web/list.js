@@ -131,10 +131,24 @@ function localItem(record) {
   const actions = document.createElement('div');
   actions.className = 'actions';
   if (record.state === STATE.rejected) {
-    actions.append(button('Remove', 'secondary', async () => {
-      await deleteRecord(record.id);
-      renderLocal();
-    }));
+    // The rejected record is the only copy, so Remove asks first and offers Copy link so the URL is not lost.
+    const remove = button('Remove', 'secondary', () => {
+      const cancel = button('Cancel', 'secondary', () => { actions.replaceChildren(remove); remove.focus(); });
+      actions.replaceChildren(
+        line('confirm', 'Remove this share? This is the only copy.', 'span'),
+        button('Copy link', 'secondary', (e) => {
+          navigator.clipboard?.writeText(resolveUrl(record) || record.text || '').catch(() => {});
+          e.target.textContent = 'Copied';
+        }),
+        button('Yes, remove', 'danger', async () => {
+          await deleteRecord(record.id);
+          renderLocal();
+        }),
+        cancel,
+      );
+      cancel.focus();
+    });
+    actions.append(remove);
   } else {
     const a = document.createElement('a');
     a.href = `/note.html?id=${encodeURIComponent(record.id)}`;

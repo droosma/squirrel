@@ -312,6 +312,30 @@ test('list: delete asks for confirmation, then sends DELETE', async () => {
   assert.equal(await p.evaluate(`document.activeElement.id`), 'saved-heading');
 });
 
+test('list: Remove on a rejected share asks first; Cancel keeps the record, Yes removes it', async () => {
+  const rec = { schemaVersion: 2, id: '22222222-2222-4222-8222-222222222222', url: null, title: 'Bad share', text: 'https://bad.example/a', note: '', tags: [], capturedAt: '2026-11-01T08:00:00.000Z', client: 'pwa/1', state: 'rejected', error: { message: 'No.' }, updatedAt: 'x' };
+  await p.goto(`${base}/index.html`);
+  await p.evaluate(`new Promise((resolve, reject) => {
+    const r = indexedDB.open('squirrel');
+    r.onsuccess = () => {
+      const tx = r.result.transaction('captures', 'readwrite');
+      tx.objectStore('captures').put(${js(rec)});
+      tx.oncomplete = () => { r.result.close(); resolve(true); };
+      tx.onerror = () => reject(tx.error);
+    };
+    r.onerror = () => reject(r.error);
+  })`);
+  await p.goto(`${base}/index.html`);
+  await clickButton('Remove');
+  await p.waitFor(`document.body.textContent.includes('This is the only copy')`, { what: 'confirm' });
+  await p.waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent === 'Copy link')`, { what: 'Copy link' });
+  await clickButton('Cancel');
+  assert.notEqual(await p.evaluate(idbValue('captures', rec.id)), null, 'Cancel keeps the record');
+  await clickButton('Remove');
+  await clickButton('Yes, remove');
+  await p.waitFor(`${idbValue('captures', rec.id)}.then((r) => r === null)`, { what: 'record removed' });
+});
+
 test('list: Reprocess from a chosen step sends POST /reprocess and returns focus to the row actions', async () => {
   await p.goto(`${base}/index.html?q=Plain`);
   await clickButton('Reprocess');
