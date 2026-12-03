@@ -5,6 +5,15 @@ export const DELAYS_MS = [2000, 5000, 15000, 30000]; // after the last one, the 
 export const LIMIT_MS = 15 * 60 * 1000;
 export const MAX_PER_TICK = 5;
 
+/** Round-robin batch of at most `max` ids starting at `cursor` (an index; wraps, so it survives ids dropping out). */
+export function nextBatch(ids, cursor, max = MAX_PER_TICK) {
+  const n = ids.length;
+  if (n === 0) return { batch: [], cursor: 0 };
+  const start = cursor % n;
+  const size = Math.min(max, n);
+  return { batch: Array.from({ length: size }, (_, i) => ids[(start + i) % n]), cursor: (start + size) % n };
+}
+
 export function isFinal(status) {
   return FINAL_STATUSES.includes(status);
 }
