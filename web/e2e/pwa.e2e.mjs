@@ -359,6 +359,27 @@ test('list: suggested tags show as chips, new ones marked; a tap adds the tag an
   }
 });
 
+test('list: editing tags after a tapped suggestion keeps the tapped tag', async () => {
+  mock.seed([{
+    id: 'g3', url: 'https://example.com/g3', title: 'Tap then edit', status: 'summarised', summary: 'S.', capturedAt: '2026-11-30T10:00:00.000Z',
+    steps: [suggestedStep([{ tag: 'rust', kind: 'existing' }])],
+  }]);
+  try {
+    await p.goto(`${base}/index.html?q=Tap%20then`);
+    await p.waitFor(`document.querySelector('#server-list .item-suggestions')`, { what: 'suggestion chips' });
+    await clickChip('+ rust', `document.querySelector('#server-list')`);
+    await p.waitFor(`document.querySelector('#server-list .item-tags')`, { what: 'tag applied' });
+    await clickButton('Edit');
+    await p.waitFor(`document.querySelector('.edit-form')`);
+    await p.type('.edit-form .tag-input', 'go');
+    await clickButton('Save');
+    await until(() => requests('PATCH', '/api/captures/g3')[1], 'second PATCH');
+    assert.deepEqual(requests('PATCH', '/api/captures/g3')[1].body, { tags: ['rust', 'go'] });
+  } finally {
+    mock.state.items.delete('g3');
+  }
+});
+
 test('list: suggested tags appear when the row updates by itself', async () => {
   mock.seed([{ id: 'g2', url: 'https://example.com/g2', title: 'Live suggest', capturedAt: '2026-11-30T10:00:00.000Z' }]);
   try {

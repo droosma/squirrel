@@ -343,8 +343,7 @@ function showSuggestions(li, item) {
         b.disabled = false;
         return;
       }
-      item = { ...item, ...result.body };
-      applyItem(li, item);
+      li.replaceWith(serverItem(result.body)); // one source of truth: the edit form reads the new item, as after an edit save
     });
     return b;
   }));
