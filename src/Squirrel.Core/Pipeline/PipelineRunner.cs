@@ -104,13 +104,15 @@ public sealed class PipelineRunner(
             return await SetStatusAsync(item.Id, i => i with { Status = CaptureStatus.Processed }, CaptureStatus.Processed, cancellationToken);
         }
 
-        if (context.Summary is null)
+        // A run that starts after the summarise step (fromStep links) keeps the stored summary.
+        var summariseRan = plan.Skip(start).Any(p => p.Step == PipelineSteps.Summarise);
+        if (summariseRan && context.Summary is null)
         {
             var missing = Record(runId, PipelineSteps.Pipeline, null, StepStatus.Failed, Now(), null, "The summary step gave no summary.", "PipelineRunner");
             return await FinishAsync(item.Id, missing, CaptureStatus.Failed, cancellationToken);
         }
 
-        return await SetStatusAsync(item.Id, i => i with { Status = CaptureStatus.Summarised, Summary = context.Summary, Links = context.Links ?? i.Links }, CaptureStatus.Summarised, cancellationToken);
+        return await SetStatusAsync(item.Id, i => i with { Status = CaptureStatus.Summarised, Summary = context.Summary ?? i.Summary, Links = context.Links ?? i.Links }, CaptureStatus.Summarised, cancellationToken);
     }
 
     /// <summary>Sets status failed with a worker-level step result that says why (D18). False when the item is gone.</summary>
