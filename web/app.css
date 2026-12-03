@@ -80,6 +80,7 @@ button {
 }
 
 button.secondary { background: transparent; color: var(--accent); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
 form.logout { display: inline; }
 button.link { padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; }
 
