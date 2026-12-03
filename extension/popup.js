@@ -96,7 +96,8 @@ async function post(origin, body) {
       redirect: 'manual',
     });
     const status = statusOf(res);
-    return { result: outcome(status), error: status === 400 ? await res.json().catch(() => null) : null };
+    const error = status === 400 || status === 403 ? await res.json().catch(() => null) : null;
+    return { result: outcome(status, error?.error), error };
   } catch {
     return { result: outcome(null), error: null };
   }
@@ -116,6 +117,8 @@ async function save(origin, body) {
   } else if (result === 'login') {
     $('status').textContent = 'Not sent yet: log in to Squirrel first. The extension keeps this page and sends it when you open it again.';
     showLogin();
+  } else if (result === 'origin') {
+    $('status').textContent = originMessage();
   } else {
     $('status').textContent = 'Not sent yet: the server is not reachable. The extension keeps this page and tries again when you open it.';
   }
@@ -123,14 +126,24 @@ async function save(origin, body) {
 
 /** Sends captures that an earlier popup could not send. Stops at the first login or network problem. */
 async function sendPending(origin) {
+  let stopped = null;
   for (const body of Object.values(await getPending())) {
     const { result } = await post(origin, body);
+    stopped = result;
     if (result === 'login') showLogin();
-    if (result === 'login' || result === 'retry') break;
+    if (result === 'login' || result === 'origin' || result === 'retry') break;
     await removePending(body.id);
   }
   const left = Object.keys(await getPending()).length;
+  if (stopped === 'origin') {
+    $('status').textContent = originMessage();
+    return;
+  }
   if (left > 0) $('status').textContent = `${left} earlier ${left === 1 ? 'page is' : 'pages are'} waiting to be sent.`;
+}
+
+function originMessage() {
+  return `Not sent yet: the server does not know this extension. Add ${location.origin} to Auth:ExtensionOrigins on the server. The extension keeps this page and sends it when you open it again.`;
 }
 
 function showLogin() {
