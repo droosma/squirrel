@@ -118,11 +118,13 @@ export function buildBody(draft, { note = '', tags = [] } = {}, { id = crypto.ra
 
 /**
  * What to do after a POST (contract: keep the capture until 200 or 201).
- * status: the HTTP status, or null for a network error. Returns 'saved' | 'rejected' | 'login' | 'retry'.
+ * status: the HTTP status, or null for a network error. code: the error code of the body, when known.
+ * Returns 'saved' | 'rejected' | 'login' | 'origin' | 'retry'. 'origin': 403 forbidden-origin (a setup error, not a login).
  */
-export function outcome(status) {
+export function outcome(status, code = null) {
   if (status === 200 || status === 201) return 'saved';
   if (status === 400) return 'rejected';
+  if (status === 403 && code === 'forbidden-origin') return 'origin';
   if (status === 401 || status === 403 || status === 0) return 'login'; // 0: an opaque redirect
   return 'retry';
 }

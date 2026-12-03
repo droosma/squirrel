@@ -124,6 +124,9 @@ test('outcome: keep the capture until 200 or 201', () => {
   assert.equal(outcome(401), 'login');
   assert.equal(outcome(403), 'login');
   assert.equal(outcome(0), 'login');
+  assert.equal(outcome(403, 'forbidden-origin'), 'origin');
+  assert.equal(outcome(403, 'other'), 'login');
+  assert.equal(outcome(401, 'forbidden-origin'), 'login');
   assert.equal(outcome(null), 'retry');
   assert.equal(outcome(503), 'retry');
 });
