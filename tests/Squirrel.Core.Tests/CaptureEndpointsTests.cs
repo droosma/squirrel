@@ -78,6 +78,20 @@ public class CaptureEndpointsTests
     }
 
     [Fact]
+    public async Task Get_during_a_run_returns_progress_and_after_it_null()
+    {
+        await Post(Body());
+        store.Items[Id] = store.Items[Id] with { Status = "processing", Progress = new RunProgress("summarise", 3, 4) };
+
+        var running = Json(await endpoints.GetAsync(Allowed, Id, CancellationToken.None));
+        store.Items[Id] = store.Items[Id] with { Status = "summarised", Progress = null };
+        var done = Json(await endpoints.GetAsync(Allowed, Id, CancellationToken.None));
+
+        Assert.Equal("""{"step":"summarise","index":3,"total":4}""", running.GetProperty("progress").GetRawText());
+        Assert.Equal(JsonValueKind.Null, done.GetProperty("progress").ValueKind);
+    }
+
+    [Fact]
     public async Task Post_existing_id_is_200_with_current_status()
     {
         await Post(Body());

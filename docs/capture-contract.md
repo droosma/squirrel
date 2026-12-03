@@ -275,6 +275,7 @@ Request body (JSON object). Every field is optional. An absent field stays uncha
 | Field | Type | Meaning |
 |---|---|---|
 | `note` | string or null | Replaces the note. `null` clears it. Max 2000 characters. The server removes every NUL character (U+0000) first. |
+| `progress` | object or null | **(v3)** The step the runner works on now (D61): `{ "step": "summarise", "index": 3, "total": 4 }`. `index` starts at 1. `total` is the number of steps in the plan of this run (a `fromStep` run counts the whole plan, so `fromStep: summarise` starts at index 3 of 4). `null` when no run is active, and on hosts with no pipeline (Azure, D47). The worker sets `progress`; PATCH ignores it. |
 | `tags` | array of strings | Replaces the whole tag list. The server normalizes it (see "Tags"). `[]` removes all tags. `null` is not valid. |
 | `archived` | boolean | `true`: archive. Sets `archivedAt` to the server time, or keeps the existing `archivedAt` if the item is already archived. `false`: unarchive. Sets `archivedAt` to `null`. |
 
@@ -425,7 +426,7 @@ Rename and merge of tags are not in v2.
 
 ## CaptureItem (stored, returned by GET /api/captures/{id})
 
-**(v3)** `CaptureListItem` (returned by `GET /api/captures` and `PATCH`) has the same fields without `text` and `steps`. It has `links`.
+**(v3)** `CaptureListItem` (returned by `GET /api/captures` and `PATCH`) has the same fields without `text` and `steps`. It has `links`, `displayTitle` and `progress`.
 
 | Field | Type | Notes |
 |---|---|---|

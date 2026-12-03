@@ -76,6 +76,12 @@ At the end of a run that reaches the `summarised` status (also a `fromStep: link
 2. the extracted `title` artifact, trimmed and cut to 200 characters, else
 3. `null`.
 
+## Run progress (D61)
+
+The runner sets the item field `progress` (`{ step, index, total }`, `index` from 1, `total` = plan length) with one item update before each step starts. The same update sets status `processing`.
+A `fromStep` run reports the plan index of the step, so `fromStep: summarise` starts at index 3 of 4.
+The runner sets `progress` to `null` in the same update that sets a final status (also on a failed step, a step without handler, and `MarkFailedAsync`). A transient failure leaves `progress` as it is; the retry sets it again.
+
 ## Worker rules
 
 - A message can point to a deleted item. The worker then completes the job and does no work. Later writes to a deleted item do nothing; the worker never creates an item again.
