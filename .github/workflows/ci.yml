@@ -124,6 +124,8 @@ jobs:
           shellcheck deploy/proxmox/install/*.initd
       - name: health gate test
         run: bash deploy/test/test-health-gate.sh
+      - name: no password in argv test
+        run: bash deploy/test/test-no-password-in-argv.sh
 
   web-test:
     name: test (web + extension)

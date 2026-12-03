@@ -210,7 +210,8 @@ migrate() {
     [ -r "$MIGRATE_ENV" ] || die "$MIGRATE_ENV is missing. Run squirrel-install.sh first."
     connection="$(sed -n "s/^Postgres__ConnectionString_Owner='\(.*\)'$/\1/p" "$MIGRATE_ENV")"
     [ -n "$connection" ] || die "$MIGRATE_ENV has no Postgres__ConnectionString_Owner"
-    "$ROOT/releases/$release/efbundle" --connection "$connection"
+    # In the environment, not argv: any user can read /proc/<pid>/cmdline. The design-time factory reads this variable.
+    Postgres__ConnectionString="$connection" "$ROOT/releases/$release/efbundle"
 }
 
 # The services' role squirrel_app gets data access only: no DDL, and the migration history is read-only (INST-2).
