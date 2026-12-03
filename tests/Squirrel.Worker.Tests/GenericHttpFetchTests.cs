@@ -286,6 +286,14 @@ public class GenericHttpFetchTests
     }
 
     [Fact]
+    public async Task A_direct_200_at_a_login_like_path_is_fetched()
+    {
+        var (handler, _) = Fetch(_ => StubHttp.Html("<p>docs</p>"));
+
+        Assert.Equal(StepStatus.Done, (await handler.RunAsync(Context("https://example.com/docs/login"), CancellationToken.None)).Status);
+    }
+
+    [Fact]
     public async Task A_path_that_only_contains_login_is_not_a_login_page()
     {
         var (handler, _) = Fetch(_ => StubHttp.Html("<p>x</p>"));
