@@ -213,6 +213,13 @@ test('list: search sends q and shows only matches; values render as text', async
   assert.ok(requests('GET', '/api/captures').some((r) => r.query === '?q=needle'));
 });
 
+test('list: a search with no match says so and offers a clear link', async () => {
+  await p.goto(`${base}/index.html?q=zzz`);
+  await listLoaded('?q=zzz');
+  assert.equal(await p.evaluate(`document.getElementById('server-status').textContent`), 'No items match. Clear filters');
+  assert.equal(await p.evaluate(`document.querySelector('#server-status a').getAttribute('href')`), '/index.html');
+});
+
 test('list: tag filter chips combine with AND; a chosen filter is removable', async () => {
   await p.goto(`${base}/index.html`);
   await clickChip('# rust', `document.getElementById('tag-filter')`);

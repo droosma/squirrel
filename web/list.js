@@ -172,7 +172,18 @@ async function loadServer(token = null) {
   else $('server-list').replaceChildren(...nodes);
   continuationToken = typeof body.continuationToken === 'string' ? body.continuationToken : null;
   $('more').hidden = continuationToken === null;
-  $('server-status').textContent = $('server-list').children.length === 0 ? 'Nothing here yet.' : '';
+  const status = $('server-status');
+  status.textContent = '';
+  if ($('server-list').children.length === 0) {
+    if (hasFilters(filters)) {
+      const clear = document.createElement('a');
+      clear.href = '/index.html';
+      clear.textContent = 'Clear filters';
+      status.append('No items match. ', clear);
+    } else {
+      status.textContent = 'Nothing here yet.';
+    }
+  }
   await restoreEditDrafts();
 }
 
