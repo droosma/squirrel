@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Fixed
+
+- `squirrel-update` and the installer now pass the health gate only when the worker wrote a heartbeat after the restart. A new release whose worker fails at start no longer passes with the old worker's heartbeat (#103).
+
 ## [0.4.1] - 2026-12-02
 
 This release fixes GitHub links on Instagram items: they now work with real captions.

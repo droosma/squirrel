@@ -249,10 +249,14 @@ write_env() {
     } | write_file "$MIGRATE_ENV" root:root 0600
 }
 
-# 200 from /health on loopback (the detailed answer, SEC-6) with a fresh worker heartbeat.
+# 200 from /health on loopback (the detailed answer, SEC-6) with a worker heartbeat newer than $1, the UTC time (%Y-%m-%dT%H:%M:%S)
+# taken before the restart. The old worker's last beat is at most 30 s old, so "worker":"healthy" alone proves nothing.
+# shortcut: compares whole seconds as text (fixed-width ISO times sort in time order); upgrade if the /health time format changes.
 wait_healthy() {
+    local since="$1" beat
     for _ in $(seq 1 45); do
-        if curl -fs "http://127.0.0.1:$SQUIRREL_PORT/health" 2>/dev/null | grep -qF '"worker":"healthy"'; then return 0; fi
+        beat="$(curl -fs "http://127.0.0.1:$SQUIRREL_PORT/health" 2>/dev/null | sed -n 's/.*"worker":{"lastBeatAt":"\([^"]*\)".*/\1/p')"
+        if [ -n "$beat" ] && [ ! "${beat%%.*}" \< "$since" ]; then return 0; fi
         sleep 2
     done
     curl -sS "http://127.0.0.1:$SQUIRREL_PORT/health" >&2 || true
@@ -374,9 +378,10 @@ main() {
     rc-update add squirrel-web default >/dev/null
     rc-update add squirrel-worker default >/dev/null
     # A changed config takes effect only after a restart (an update to the current release does not restart).
+    restart_at="$(date -u +%Y-%m-%dT%H:%M:%S)"
     rc-service squirrel-web restart >/dev/null
     rc-service squirrel-worker restart >/dev/null
-    wait_healthy || die "squirrel-web or squirrel-worker is not healthy. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
+    wait_healthy "$restart_at" || die "squirrel-web or squirrel-worker is not healthy. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
 
     # pct exec runs with a minimal PATH that lacks /usr/local/bin: call the helpers by full path.
     /usr/local/bin/squirrel-backup >/dev/null

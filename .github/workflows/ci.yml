@@ -122,6 +122,8 @@ jobs:
           shellcheck --version
           find deploy -name '*.sh' -print0 | xargs -0 shellcheck -x
           shellcheck deploy/proxmox/install/*.initd
+      - name: health gate test
+        run: bash deploy/test/test-health-gate.sh
 
   web-test:
     name: test (web + extension)

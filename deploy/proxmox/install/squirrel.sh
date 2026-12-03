@@ -188,10 +188,16 @@ restart_postgresql_alone() {
     rc-service postgresql restart
 }
 
-# 200 from /health on loopback (the detailed answer, SEC-6) with a fresh worker heartbeat.
+now_utc() { date -u +%Y-%m-%dT%H:%M:%S; }
+
+# 200 from /health on loopback (the detailed answer, SEC-6) with a worker heartbeat newer than $1, the UTC time (%Y-%m-%dT%H:%M:%S)
+# taken before the restart. The old worker's last beat is at most 30 s old, so "worker":"healthy" alone proves nothing.
+# shortcut: compares whole seconds as text (fixed-width ISO times sort in time order); upgrade if the /health time format changes.
 wait_healthy() {
+    local since="$1" beat
     for _ in $(seq 1 45); do
-        if curl -fs "http://127.0.0.1:${SQUIRREL_PORT:-8080}/health" 2>/dev/null | grep -qF '"worker":"healthy"'; then return 0; fi
+        beat="$(curl -fs "http://127.0.0.1:${SQUIRREL_PORT:-8080}/health" 2>/dev/null | sed -n 's/.*"worker":{"lastBeatAt":"\([^"]*\)".*/\1/p')"
+        if [ -n "$beat" ] && [ ! "${beat%%.*}" \< "$since" ]; then return 0; fi
         sleep 2
     done
     curl -sS "http://127.0.0.1:${SQUIRREL_PORT:-8080}/health" >&2 || true
@@ -285,8 +291,9 @@ cmd_update() {
     grant_app_role
 
     switch_to "$new"
+    restart_at="$(now_utc)"
     restart_services
-    if wait_healthy; then
+    if wait_healthy "$restart_at"; then
         if [ -n "$old" ]; then echo "$old" > "$ROOT/previous"; fi
         prune_releases
         log "Squirrel $new is running and healthy"
@@ -295,8 +302,9 @@ cmd_update() {
     if [ -n "$old" ]; then
         echo "error: release $new is not healthy, switching back to $old" >&2
         switch_to "$old"
+        restart_at="$(now_utc)"
         restart_services
-        wait_healthy || echo "error: release $old is not healthy either" >&2
+        wait_healthy "$restart_at" || echo "error: release $old is not healthy either" >&2
     fi
     die "update to $new failed. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
 }
@@ -310,8 +318,9 @@ cmd_rollback() {
     log "Rolling back from $old to $target"
     switch_to "$target"
     echo "$old" > "$ROOT/previous"
+    restart_at="$(now_utc)"
     restart_services
-    wait_healthy || die "release $target is not healthy. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
+    wait_healthy "$restart_at" || die "release $target is not healthy. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
     log "Squirrel $target is running and healthy (run squirrel-rollback again to return to $old)"
 }
 
@@ -357,9 +366,10 @@ cmd_os_upgrade() {
         return 0
     fi
     log "Packages changed: restarting postgresql, squirrel-web and squirrel-worker"
+    restart_at="$(now_utc)"
     restart_postgresql_alone
     restart_services
-    wait_healthy || die "Squirrel is not healthy after the OS update. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
+    wait_healthy "$restart_at" || die "Squirrel is not healthy after the OS update. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
 }
 
 main() {
