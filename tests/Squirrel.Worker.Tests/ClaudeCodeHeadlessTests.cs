@@ -207,6 +207,24 @@ public class SummaryPromptTests
         Assert.Equal(2000, SummaryPrompt.CleanSummary(new string('s', 3000)).Length);
     }
 
+    [Fact]
+    public void A_summary_cut_does_not_split_a_surrogate_pair()
+    {
+        var summary = SummaryPrompt.CleanSummary(new string('s', 1999) + "😀tail");
+
+        Assert.Equal(new string('s', 1999), summary);
+    }
+
+    [Fact]
+    public void An_error_message_cut_does_not_split_a_surrogate_pair()
+    {
+        var stdout = JsonSerializer.Serialize(new { is_error = true, api_error_status = 529, result = new string('e', 499) + "😀tail" });
+
+        var output = Parse(stdout, exitCode: 1);
+
+        Assert.Equal(new string('e', 499), output.Error);
+    }
+
     private static string After(IReadOnlyList<string> arguments, string flag) => arguments[arguments.ToList().IndexOf(flag) + 1];
 }
 

@@ -39,6 +39,18 @@ public class InstagramCaptionExtractTests
     }
 
     [Fact]
+    public async Task A_title_cut_does_not_split_a_surrogate_pair()
+    {
+        var sentence = new string('a', 79) + "😀 tail.";
+        var html = $$"""<html><head><meta property="og:title" content="ann on Instagram: &quot;{{sentence}}&quot;"></head></html>""";
+        var context = Context(html, "https://www.instagram.com/p/AbC/");
+
+        await Run(context, min: 1);
+
+        Assert.Equal("ann: " + new string('a', 79), context.Title);
+    }
+
+    [Fact]
     public async Task The_description_prefix_is_stripped_when_there_is_no_og_title()
     {
         var html = $$"""<html><head><meta property="og:description" content="5 likes, 0 comments - ann on May 2, 2026: &quot;{{Caption}}&quot;."></head></html>""";

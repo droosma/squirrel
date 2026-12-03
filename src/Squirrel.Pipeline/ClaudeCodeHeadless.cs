@@ -159,7 +159,7 @@ public static class SummaryPrompt
     public static string CleanSummary(string summary)
     {
         var text = new string(summary.Where(c => !char.IsControl(c) || c == '\n').ToArray()).Trim();
-        return text.Length > ClaudeCodeHeadless.MaxSummaryLength ? text[..ClaudeCodeHeadless.MaxSummaryLength] : text;
+        return CaptureValidator.Truncate(text, ClaudeCodeHeadless.MaxSummaryLength)!;
     }
 
     /// <summary>
@@ -273,5 +273,5 @@ public sealed record ClaudeOutput(ClaudeOutputKind Kind, string? Summary, IReadO
     private static string? StringValue(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    private static string Clip(string text) => text.Length > MaxErrorLength ? text[..MaxErrorLength] : text;
+    private static string Clip(string text) => CaptureValidator.Truncate(text, MaxErrorLength)!;
 }

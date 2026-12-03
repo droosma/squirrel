@@ -117,7 +117,7 @@ public sealed record PageMetadata(
     private static string? Clip(string? value)
     {
         var text = value?.Trim();
-        return string.IsNullOrEmpty(text) ? null : text.Length > MaxLength ? text[..MaxLength] : text;
+        return string.IsNullOrEmpty(text) ? null : CaptureValidator.Truncate(text, MaxLength);
     }
 }
 

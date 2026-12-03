@@ -96,6 +96,15 @@ public class StepConfigTests
     }
 }
 
+public class DisplayTitleTests
+{
+    [Fact]
+    public void A_title_cut_does_not_split_a_surrogate_pair()
+    {
+        Assert.Equal(new string('t', 199), PipelineRunner.DisplayTitleFor(null, new string('t', 199) + "😀tail"));
+    }
+}
+
 public class PipelineContextTests
 {
     private static readonly CaptureItem Item = new("a", 2, "https://example.com/a", "Shared", null, null, "web", "captured", "t", "t", "c", null, [], [], null, "t");

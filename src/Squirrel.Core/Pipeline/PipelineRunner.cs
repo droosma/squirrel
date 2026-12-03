@@ -125,7 +125,7 @@ public sealed class PipelineRunner(
         }
 
         var title = extracted?.Trim();
-        return string.IsNullOrEmpty(title) ? null : title.Length > 200 ? title[..200] : title;
+        return string.IsNullOrEmpty(title) ? null : CaptureValidator.Truncate(title, 200);
     }
 
     /// <summary>Sets status failed with a worker-level step result that says why (D18). False when the item is gone.</summary>
