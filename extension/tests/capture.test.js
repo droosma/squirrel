@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBody, CLIENT, draftFromPage, loginUrl, normalizeOrigin, outcome, pickUrl, readPageMeta } from '../lib/capture.js';
+import { buildBody, ignoreWhileRunning, CLIENT, draftFromPage, loginUrl, normalizeOrigin, outcome, pickUrl, readPageMeta } from '../lib/capture.js';
 
 test('normalizeOrigin: https origins, bare host names, and http only for localhost', () => {
   assert.equal(normalizeOrigin(' https://squirrel.example.com/some/path '), 'https://squirrel.example.com');
@@ -129,4 +129,24 @@ test('outcome: keep the capture until 200 or 201', () => {
   assert.equal(outcome(401, 'forbidden-origin'), 'login');
   assert.equal(outcome(null), 'retry');
   assert.equal(outcome(503), 'retry');
+});
+
+test('ignoreWhileRunning: a call during a running one is ignored, and a later call runs', async () => {
+  let release;
+  let calls = 0;
+  const submit = ignoreWhileRunning(() => { calls++; return new Promise((r) => { release = r; }); });
+  const first = submit();
+  await submit();
+  assert.equal(calls, 1);
+  release();
+  await first;
+  const again = submit();
+  assert.equal(calls, 2);
+  release();
+  await again;
+});
+
+test('buildBody keeps the given id across calls', () => {
+  const draft = { url: 'https://a.example/' };
+  assert.equal(buildBody(draft, {}, { id: 'x' }).id, buildBody(draft, {}, { id: 'x' }).id);
 });

@@ -101,6 +101,20 @@ export function draftFromPage(tab, meta) {
 }
 
 /** POST /api/captures body, schemaVersion 2. `id` and `now` are injectable for tests. */
+/** Wraps an async function so a call while one is running is ignored (double click, held Ctrl+Enter). */
+export function ignoreWhileRunning(fn) {
+  let running = false;
+  return async (...args) => {
+    if (running) return;
+    running = true;
+    try {
+      return await fn(...args);
+    } finally {
+      running = false;
+    }
+  };
+}
+
 export function buildBody(draft, { note = '', tags = [] } = {}, { id = crypto.randomUUID(), now = new Date() } = {}) {
   const trimmed = typeof note === 'string' ? note.trim() : '';
   return {
