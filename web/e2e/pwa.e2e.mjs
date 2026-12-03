@@ -376,6 +376,62 @@ test('list: a captured item updates by itself when the worker finishes it; only 
   }
 });
 
+test('list: a settled item shows its display title and links without a reload (CQ-4)', async () => {
+  mock.seed([{ id: 'w2', url: 'https://www.instagram.com/reel/w2/', title: 'Reel', sourceType: 'instagram', capturedAt: '2026-11-30T10:00:00.000Z' }]);
+  try {
+    await p.goto(`${base}/index.html?q=Reel`);
+    await p.waitFor(`${rowText}.includes('Queued…')`, { what: 'queued label' });
+    assert.deepEqual(await p.evaluate(`document.querySelectorAll('#server-list .links li').length`), 0);
+    Object.assign(mock.state.items.get('w2'), {
+      status: 'summarised', summary: 'Done.', displayTitle: 'shadcn-ui/ui', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }],
+      links: [{ url: 'https://github.com/shadcn-ui/ui', status: 'confirmed', title: 'shadcn-ui/ui' }],
+    });
+    await p.waitFor(`document.querySelector('#server-list h3').textContent === 'shadcn-ui/ui'`, { what: 'new heading', timeout: 10000 });
+    await p.waitFor(`document.querySelector('#server-list .links li')?.textContent === 'Link: shadcn-ui/ui'`, { what: 'link row' });
+  } finally {
+    mock.state.items.delete('w2');
+  }
+});
+
+test('list: a sync adds new items on top and an older answer never replaces a newer one (CQ-13)', async () => {
+  mock.seed([
+    { id: 'o1', url: 'https://example.com/o1', title: 'Order one', status: 'summarised', capturedAt: '2026-11-30T10:00:00.000Z' },
+    { id: 'o2', url: 'https://example.com/o2', title: 'Order stale', status: 'summarised', capturedAt: '2026-11-30T11:00:00.000Z' },
+  ]);
+  try {
+    await p.goto(`${base}/index.html?q=Order`);
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 2`, { what: 'two items' });
+    // Hold the first list answer until the second one has arrived.
+    await p.evaluate(`(() => {
+      const real = window.fetch;
+      let calls = 0;
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      window.fetch = async (...args) => {
+        const n = url_is_list(args[0]) ? ++calls : 0;
+        const res = await real(...args);
+        if (n === 1) await gate; else if (n === 2) setTimeout(release, 300);
+        return res;
+      };
+      function url_is_list(u) { return String(u).startsWith('/api/captures?'); }
+      document.querySelector('#server-list li').dataset.keep = 'yes'; // an existing row must stay
+    })()`);
+    const sync = `navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'sync-result', synced: 1 } }))`;
+    await p.evaluate(sync); // request 1 sees o2 ("Order stale")
+    mock.state.items.delete('o2');
+    mock.seed([{ id: 'o3', url: 'https://example.com/o3', title: 'Order new', status: 'summarised', capturedAt: '2026-11-30T12:00:00.000Z' }]);
+    await p.evaluate(sync); // request 2 sees o1 and o3
+    await p.waitFor(`document.querySelectorAll('#server-list li').length >= 3`, { what: 'new item added', timeout: 5000 });
+    await new Promise((r) => setTimeout(r, 800)); // the held answer arrives now
+    const titles = await serverTitles();
+    assert.ok(titles.includes('Order new'), 'the new item is shown');
+    assert.ok(titles.includes('Order one'), 'the existing row stays');
+    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list li[data-keep]').length`), 1, 'rows are not replaced');
+  } finally {
+    for (const id of ['o1', 'o2', 'o3']) mock.state.items.delete(id);
+  }
+});
+
 const suggestedStep = (suggestedTags) => ({ step: 'summarise', status: 'done', runId: 'r1', result: { suggestedTags } });
 const chipTexts = () => p.evaluate(`[...document.querySelectorAll('#server-list .item-suggestions button')].map((b) => b.textContent)`);
 
