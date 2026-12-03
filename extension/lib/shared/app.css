@@ -154,7 +154,7 @@ input[type="text"], input[type="search"] {
 .chip {
   font-size: 0.95rem;
   padding: 0.35rem 0.75rem;
-  min-height: 2.25rem; /* a tap target, no keyboard needed */
+  min-height: 2.75rem; /* 44 px tap target (WCAG 2.5.5) */
   border-radius: 999px;
   border: 1px solid var(--accent);
   background: transparent;
@@ -163,15 +163,16 @@ input[type="text"], input[type="search"] {
 .chip.chosen { background: var(--accent); color: var(--accent-fg); }
 .chip.suggestion.site { border-style: solid; border-width: 2px; }
 .chip.match, .chip.suggestion.new { border-style: dashed; }
-.item-suggestions .chip { min-height: 0; padding: 0.1rem 0.6rem; font-size: 0.85rem; }
+.item-suggestions .chip { padding: 0.1rem 0.6rem; font-size: 0.85rem; }
 span.chip.tag { display: inline-flex; align-items: center; min-height: 0; padding: 0 0.5rem; font-size: 0.85rem; }
-.item-tags .chip { min-height: 0; padding: 0.1rem 0.6rem; font-size: 0.85rem; }
+.item-tags button.chip { padding: 0.1rem 0.6rem; font-size: 0.85rem; }
 
 .tag-input-row, .search-row { display: flex; gap: 0.5rem; margin-top: 0.25rem; }
 .tag-input-row input, .search-row input { flex: 1; }
 .tag-hint, .tag-help { text-align: left; }
 button.tag-help-toggle { min-width: 2.25rem; font-style: italic; font-weight: 700; }
 button.small { padding: 0.35rem 0.75rem; }
+.undo-toast button { min-height: 2.75rem; }
 button.danger { background: var(--warn); border-color: var(--warn); color: var(--accent-fg); }
 button.secondary.danger { background: transparent; color: var(--warn); }
 
