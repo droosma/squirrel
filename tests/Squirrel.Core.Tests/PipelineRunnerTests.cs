@@ -139,11 +139,27 @@ public class PipelineRunnerRunTests
                 [PipelineSteps.Summarise, PipelineSteps.Links]),
             store, store, store, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineRunner>.Instance);
 
-        await runner.RunAsync(Item, PipelineSteps.Links, CancellationToken.None);
+        await runner.RunAsync(store.Items[Item.Id], PipelineSteps.Links, CancellationToken.None);
 
         var stored = store.Items[Item.Id];
         Assert.Equal((CaptureStatus.Summarised, "old"), (stored.Status, stored.Summary));
         Assert.Equal(links, stored.Links);
+    }
+
+    [Fact]
+    public async Task A_run_after_the_summarise_step_with_no_stored_summary_starts_at_the_first_step()
+    {
+        var store = new InMemoryCaptureStore();
+        store.Items[Item.Id] = Item with { Status = CaptureStatus.BlockedAuth };
+        var ran = new List<string>();
+        FakeHandler Step(string name) => new(name, name, _ => { ran.Add(name); return StepOutcome.Done([]); });
+        var runner = new PipelineRunner(
+            new HandlerRegistry([Step(PipelineSteps.Summarise), Step(PipelineSteps.Links)], [PipelineSteps.Summarise, PipelineSteps.Links]),
+            store, store, store, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineRunner>.Instance);
+
+        await runner.RunAsync(store.Items[Item.Id], PipelineSteps.Links, CancellationToken.None);
+
+        Assert.Equal([PipelineSteps.Summarise, PipelineSteps.Links], ran);
     }
 
     private sealed class RejectingContent : IContentStore
