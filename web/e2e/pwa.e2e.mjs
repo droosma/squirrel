@@ -370,6 +370,27 @@ test('list: suggested tags show as chips, new ones marked; a tap adds the tag an
   }
 });
 
+test('list: a tapped suggestion shows "Added <tag> · Undo"; Undo sends a PATCH that removes it; chips are 44 px high', async () => {
+  mock.seed([{
+    id: 'g4', url: 'https://example.com/g4', title: 'Undo me', status: 'summarised', summary: 'S.', tags: ['go'], capturedAt: '2026-11-30T10:00:00.000Z',
+    steps: [suggestedStep([{ tag: 'rust', kind: 'existing' }])],
+  }]);
+  try {
+    await p.goto(`${base}/index.html?q=Undo`);
+    await p.waitFor(`document.querySelector('#server-list .item-suggestions')`, { what: 'suggestion chips' });
+    const height = await p.evaluate(`document.querySelector('#server-list .item-suggestions button').getBoundingClientRect().height`);
+    assert.ok(height >= 44, `chip height ${height}`);
+    await clickChip('+ rust', `document.querySelector('#server-list')`);
+    await p.waitFor(`document.querySelector('#server-list .undo-toast')?.textContent.startsWith('Added rust')`, { what: 'undo toast' });
+    await p.evaluate(`document.querySelector('#server-list .undo-toast button').click()`);
+    await until(() => requests('PATCH', '/api/captures/g4')[1], 'undo PATCH');
+    assert.deepEqual(requests('PATCH', '/api/captures/g4')[1].body, { tags: ['go'] });
+    assert.deepEqual(mock.state.items.get('g4').tags, ['go']);
+  } finally {
+    mock.state.items.delete('g4');
+  }
+});
+
 test('list: editing tags after a tapped suggestion keeps the tapped tag', async () => {
   mock.seed([{
     id: 'g3', url: 'https://example.com/g3', title: 'Tap then edit', status: 'summarised', summary: 'S.', capturedAt: '2026-11-30T10:00:00.000Z',

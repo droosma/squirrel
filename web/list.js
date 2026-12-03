@@ -357,11 +357,29 @@ function showSuggestions(li, item) {
         b.disabled = false;
         return;
       }
-      li.replaceWith(serverItem(result.body)); // one source of truth: the edit form reads the new item, as after an edit save
+      const fresh = serverItem(result.body); // one source of truth: the edit form reads the new item, as after an edit save
+      li.replaceWith(fresh);
+      offerUndo(fresh, item, tag);
     });
     return b;
   }));
   li.querySelector('.actions')?.parentElement.before(row);
+}
+
+// "Added <tag> · Undo" for SHOW_MS. Undo sends a PATCH with the tags from before the tap.
+function offerUndo(li, item, tag) {
+  const toast = line('status undo-toast', `Added ${tag} · `);
+  toast.setAttribute('role', 'status');
+  const text = document.createTextNode('');
+  const undo = button('Undo', 'secondary small', async () => {
+    undo.disabled = true;
+    const result = await callApi('PATCH', item.id, { tags: item.tags ?? [] }, toast);
+    if (result) toast.closest('li')?.replaceWith(serverItem(result.body));
+    else undo.disabled = false;
+  });
+  toast.append(undo, text);
+  li.append(toast);
+  setTimeout(() => toast.remove(), SHOW_MS);
 }
 
 function itemActions(item, li) {
