@@ -258,7 +258,8 @@ public sealed partial class GenericHttpFetch(HttpClient http, FetchOptions optio
     {
         var encoding = EncodingFor(contentType?.CharSet?.Trim('"')) ?? EncodingFor(MetaCharset(bytes)) ?? Encoding.UTF8;
         using var reader = new StreamReader(new MemoryStream(bytes), encoding, detectEncodingFromByteOrderMarks: true);
-        return reader.ReadToEnd();
+        // PostgreSQL text cannot hold U+0000.
+        return reader.ReadToEnd().Replace("\0", "");
     }
 
     /// <summary>The encoding for a charset name, or null when the name is empty or unknown.</summary>

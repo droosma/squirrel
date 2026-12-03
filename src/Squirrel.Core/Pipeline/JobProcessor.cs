@@ -120,6 +120,12 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, Pi
 
             result = new PipelineResult(RunOutcome.Transient, Error: "lease lost");
         }
+        catch (Exception ex)
+        {
+            // A store error outside the handler try/catch (content, steps, pipeline update) is a transient failure: the attempt counts and the lease stops below.
+            logger.LogWarning(ex, "{ItemId}: the run of job {JobId} failed outside a handler.", item.Id, job.Id);
+            result = new PipelineResult(RunOutcome.Transient, Error: ex.Message);
+        }
 
         await lease.StopAsync();
         job = lease.Job;

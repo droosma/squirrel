@@ -109,6 +109,46 @@ public class JobProcessorTests
         Assert.Empty(queue.Messages);
     }
 
+    private JobProcessor ThrowingStoreProcessor() => new(queue, store,
+        new PipelineRunner(new HandlerRegistry([fetchHandler, new FakeHandler(PipelineSteps.Extract, "Extract", c => { c.Text = "t"; return StepOutcome.Done([]); })]),
+            store, new ThrowingContent(), store, time, NullLogger<PipelineRunner>.Instance),
+        options, time, NullLogger<JobProcessor>.Instance);
+
+    private sealed class ThrowingContent : IContentStore
+    {
+        public Task<bool> SaveAsync(string itemId, string name, string text, CancellationToken cancellationToken) => throw new IOException("disk full");
+
+        public Task<string?> ReadAsync(string itemId, string name, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+    }
+
+    [Fact]
+    public async Task A_store_error_during_the_run_abandons_the_job_with_back_off_and_stops_the_lease()
+    {
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await Enqueue("a");
+
+        await ThrowingStoreProcessor().ProcessNextAsync(CancellationToken.None);
+
+        time.Now += TimeSpan.FromSeconds(31);
+        Assert.Equal(2, (await queue.ClaimAsync(TimeSpan.FromMinutes(1), null, CancellationToken.None))!.Attempts);
+    }
+
+    [Fact]
+    public async Task Store_errors_at_every_attempt_poison_the_job_and_fail_the_item()
+    {
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await Enqueue("a");
+        var failing = ThrowingStoreProcessor();
+
+        await failing.ProcessNextAsync(CancellationToken.None);
+        time.Now += TimeSpan.FromMinutes(1);
+        await failing.ProcessNextAsync(CancellationToken.None);
+
+        Assert.Equal("failed", (await Stored("a")).Status);
+        Assert.Single(queue.PoisonMessages);
+        Assert.Empty(queue.Messages);
+    }
+
     [Fact]
     public async Task A_claim_above_the_maximum_attempts_poisons_without_running_for_example_after_crashes()
     {
