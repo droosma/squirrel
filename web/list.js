@@ -4,10 +4,10 @@
 // An open edit form is kept as a draft (D44): after a reload (for example an app update) it opens again with the input.
 // Every value from the API or a share is set with textContent (D21).
 import { isHttpUrl, normalizeNote, resolveUrl, STATE, linksOf, summaryOf } from './lib/capture.js';
-import { deleteRecord, listAll } from './lib/db.js';
+import { deleteRecord, listAll, putRecord } from './lib/db.js';
 import { createDraft, draftKeys } from './lib/draft.js';
 import { buildQuery, editBody, failureMessage, FROM_STEPS, hasFilters, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
-import { onSyncResult, renderAuthLink, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
+import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
 import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
 import { archiveOutcome, suggestionPatch } from './lib/row-rules.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
@@ -115,11 +115,13 @@ async function renderLocal() {
   $('local').hidden = records.length === 0;
 }
 
+const unseen = (record) => record.state === STATE.pendingNote && !record.seen;
+
 function localItem(record) {
   const li = itemShell({
     title: record.title,
     url: resolveUrl(record),
-    badges: [LOCAL_LABEL[record.state]],
+    badges: [unseen(record) ? 'unseen share' : LOCAL_LABEL[record.state]],
     note: record.note,
     tags: record.tags,
     capturedAt: record.capturedAt,
@@ -154,6 +156,21 @@ function localItem(record) {
     a.href = `/note.html?id=${encodeURIComponent(record.id)}`;
     a.textContent = record.state === STATE.pendingNote ? 'Add tags or a note' : 'Edit tags or note';
     actions.append(a);
+    if (unseen(record)) {
+      // S1: a share nobody opened never syncs by itself. The owner decides.
+      li.append(line('error', 'Shared to Squirrel but never opened. Save it or discard it.'));
+      actions.append(
+        button('Save', 'primary', async () => {
+          await putRecord({ ...record, seen: true, state: STATE.pendingSync, updatedAt: new Date().toISOString() });
+          await requestSyncAfterClose();
+          renderLocal();
+        }),
+        button('Discard', 'danger', async () => {
+          await deleteRecord(record.id);
+          renderLocal();
+        }),
+      );
+    }
   }
   li.append(actions);
   return li;
