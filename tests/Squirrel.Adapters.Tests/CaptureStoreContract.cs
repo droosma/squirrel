@@ -461,6 +461,22 @@ public abstract class CaptureStoreContract
     }
 
     [Fact]
+    public async Task Pipeline_update_stores_the_display_title_and_search_matches_it()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("b", Day(2)), CancellationToken.None);
+
+        await store.UpdatePipelineAsync("a", i => i with { DisplayTitle = "shadcn-ui/Ui" }, CancellationToken.None);
+        await store.UpdateAsync("a", i => i with { Note = "n2", DisplayTitle = null }, CancellationToken.None);
+
+        Assert.Equal("shadcn-ui/Ui", (await store.GetAsync("a", CancellationToken.None))!.DisplayTitle);
+        Assert.Equal("shadcn-ui/Ui", (await store.ListAsync(All(), CancellationToken.None)).Items.Single(i => i.Id == "a").DisplayTitle);
+        Assert.Equal(["a"], await AllIds(store, Search("SHADCN ui")));
+        Assert.Null((await store.GetAsync("b", CancellationToken.None))!.DisplayTitle);
+    }
+
+    [Fact]
     public async Task A_new_item_has_null_links()
     {
         var store = await EmptyStoreAsync();

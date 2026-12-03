@@ -57,7 +57,7 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
         {
             var pattern = "%" + LikeEscape().Replace(term, @"\$0") + "%";
             captures = captures.Where(c =>
-                EF.Functions.ILike(c.Note!, pattern, @"\") || EF.Functions.ILike(c.Title!, pattern, @"\") || EF.Functions.ILike(c.Url, pattern, @"\"));
+                EF.Functions.ILike(c.Note!, pattern, @"\") || EF.Functions.ILike(c.Title!, pattern, @"\") || EF.Functions.ILike(c.DisplayTitle!, pattern, @"\") || EF.Functions.ILike(c.Url, pattern, @"\"));
         }
 
         if (query.Tags.Count > 0)
@@ -83,13 +83,13 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
             .Select(c => new
             {
                 c.Id, c.SchemaVersion, c.Url, c.Title, c.Note, c.SourceType, c.Status, c.CapturedAt, c.ReceivedAt, c.Client, c.Summary, c.Tags, c.ArchivedAt,
-                c.UpdatedAt, c.Links,
+                c.UpdatedAt, c.Links, c.DisplayTitle,
             })
             .ToListAsync(cancellationToken);
         var page = matches.Take(query.PageSize)
             .Select(c => new CaptureListItem(
                 c.Id, c.SchemaVersion, c.Url, c.Title, c.Note, c.SourceType, c.Status, c.CapturedAt, c.ReceivedAt, c.Client, c.Summary, c.Tags, c.ArchivedAt,
-                c.UpdatedAt ?? c.ReceivedAt, c.Links))
+                c.UpdatedAt ?? c.ReceivedAt, c.Links, DisplayTitle: c.DisplayTitle))
             .ToList();
         return new CapturePage(page, matches.Count > query.PageSize ? KeysetToken.Encode(page[^1].CapturedAt, page[^1].Id) : null);
     }
@@ -106,6 +106,7 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
             .SetProperty(c => c.Status, stored.Status)
             .SetProperty(c => c.Summary, stored.Summary)
             .SetProperty(c => c.Links, stored.Links)
+            .SetProperty(c => c.DisplayTitle, stored.DisplayTitle)
             .SetProperty(c => c.Steps, stored.Steps), cancellationToken);
 
     public async Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken)

@@ -68,6 +68,14 @@ The lease is lost when a later claim or an abandon, release or poison has the jo
 
 `priorAttempts` (integer, optional) is the Storage Queue adapter's own field in the message body: the claims of an earlier copy of the message. Other adapters and the worker ignore it.
 
+## Display title (D60)
+
+At the end of a run that reaches the `summarised` status (also a `fromStep: links` run), the runner sets the item field `displayTitle`:
+
+1. the `title` of the first link with status `confirmed` (the repository name), else
+2. the extracted `title` artifact, trimmed and cut to 200 characters, else
+3. `null`.
+
 ## Worker rules
 
 - A message can point to a deleted item. The worker then completes the job and does no work. Later writes to a deleted item do nothing; the worker never creates an item again.

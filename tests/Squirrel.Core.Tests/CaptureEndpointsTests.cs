@@ -317,6 +317,19 @@ public class CaptureEndpointsTests
     }
 
     [Fact]
+    public async Task The_display_title_is_in_the_list_and_the_full_item_and_patch_ignores_it()
+    {
+        await Post(V2Body());
+        store.Items[Id] = store.Items[Id] with { DisplayTitle = "owner/repo" };
+
+        var patched = await Patch(Id, """{"note":"x","displayTitle":"hacked"}""");
+
+        Assert.Equal("owner/repo", Json(patched).GetProperty("displayTitle").GetString());
+        Assert.Equal("owner/repo", Json(await endpoints.GetAsync(Allowed, Id, CancellationToken.None)).GetProperty("displayTitle").GetString());
+        Assert.Equal("owner/repo", Json(await Get()).GetProperty("items")[0].GetProperty("displayTitle").GetString());
+    }
+
+    [Fact]
     public async Task Get_one_is_200_with_the_full_item_and_the_latest_result_per_step()
     {
         await Post(V2Body(tags: """["a"]"""));

@@ -448,6 +448,22 @@ test('list: needs-extractor, blocked-auth and blocked-quota show a badge and an 
   }
 });
 
+test('list: the heading is displayTitle, else title, else url', async () => {
+  mock.seed([
+    { id: 'dt1', url: 'https://www.instagram.com/reel/dt1/', title: null, displayTitle: 'shadcn-ui/ui', sourceType: 'instagram', status: 'summarised', capturedAt: '2026-11-25T10:00:00.000Z' },
+    { id: 'dt2', url: 'https://example.com/dt2', title: 'Shared dt', displayTitle: null, sourceType: 'web', status: 'summarised', capturedAt: '2026-11-25T09:00:00.000Z' },
+    { id: 'dt3', url: 'https://example.com/dt3', title: null, sourceType: 'web', status: 'summarised', capturedAt: '2026-11-25T08:00:00.000Z' },
+  ]);
+  try {
+    await p.goto(`${base}/index.html`);
+    await p.waitFor(`[...document.querySelectorAll('#server-list h3')].some((h) => h.textContent === 'shadcn-ui/ui')`, { what: 'displayTitle heading' });
+    const heads = await p.evaluate(`[...document.querySelectorAll('#server-list h3')].map((h) => h.textContent)`);
+    assert.deepEqual(heads.filter((h) => ['shadcn-ui/ui', 'Shared dt', 'https://example.com/dt3'].includes(h)), ['shadcn-ui/ui', 'Shared dt', 'https://example.com/dt3']);
+  } finally {
+    for (const id of ['dt1', 'dt2', 'dt3']) mock.state.items.delete(id);
+  }
+});
+
 test('list: a confirmed link is shown as a link and a guess is labeled as a guess (D59)', async () => {
   mock.seed([{
     id: 'ln1', url: 'https://www.instagram.com/reel/Df75QIqDYcg/', title: 'Linked reel', sourceType: 'instagram', status: 'summarised', capturedAt: '2026-11-25T10:00:00.000Z',

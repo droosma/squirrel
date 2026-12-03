@@ -252,7 +252,7 @@ public sealed record CaptureQuery(string? Status, string? SourceType, string? Co
     public bool Matches(CaptureItem item) =>
         (Status is null || item.Status == Status)
         && (SourceType is null || item.SourceType == SourceType)
-        && Terms.All(term => Contains(item.Note, term) || Contains(item.Title, term) || Contains(item.Url, term))
+        && Terms.All(term => Contains(item.Note, term) || Contains(item.Title, term) || Contains(item.DisplayTitle, term) || Contains(item.Url, term))
         && Tags.All(tag => item.Tags.Contains(tag, StringComparer.Ordinal))
         && (!Untagged || item.Tags.Count == 0)
         && Archived switch

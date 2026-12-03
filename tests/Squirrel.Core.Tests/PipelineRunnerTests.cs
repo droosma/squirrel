@@ -213,6 +213,61 @@ public class PipelineRunnerTests
         Assert.Equal("links", Stored.Steps[^1].Step);
     }
 
+    private static FakeHandler ConfirmedLink() => new(PipelineSteps.Links, "GitHubLinks", c =>
+    {
+        c.Links = [new ItemLink("https://github.com/a/b", LinkStatus.Guess, "x/guess"), new ItemLink("https://github.com/a/b", LinkStatus.Confirmed, "a/b")];
+        return StepOutcome.Done(new JsonObject());
+    }, inputs: [Artifacts.Text, Artifacts.Title]);
+
+    [Fact]
+    public async Task The_display_title_is_the_first_confirmed_link_title()
+    {
+        await Runner(Fetch(), Extract(), Summarise(), ConfirmedLink()).RunAsync(Stored, null, CancellationToken.None);
+
+        Assert.Equal("a/b", Stored.DisplayTitle);
+    }
+
+    [Fact]
+    public async Task Without_a_confirmed_link_the_display_title_is_the_extracted_title_cut_to_200_characters()
+    {
+        await Runner(Fetch(), Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
+        Assert.Equal("Page title from <p>page</p>", Stored.DisplayTitle);
+
+        var longTitle = Extract(c =>
+        {
+            c.Title = "  " + new string('x', 300) + "  ";
+            c.Text = "t";
+            return StepOutcome.Done(new JsonObject());
+        });
+        await Runner(Fetch(), longTitle, Summarise()).RunAsync(Stored, null, CancellationToken.None);
+        Assert.Equal(new string('x', 200), Stored.DisplayTitle);
+    }
+
+    [Fact]
+    public async Task With_no_link_and_no_title_the_display_title_is_null()
+    {
+        var noTitle = Extract(c =>
+        {
+            c.Text = "t";
+            return StepOutcome.Done(new JsonObject());
+        });
+        store.Items[Id] = Stored with { DisplayTitle = "old" };
+
+        await Runner(Fetch(), noTitle, Summarise()).RunAsync(Stored, null, CancellationToken.None);
+
+        Assert.Null(Stored.DisplayTitle);
+    }
+
+    [Fact]
+    public async Task A_run_from_the_links_step_updates_the_display_title()
+    {
+        await Runner(Fetch(), Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
+
+        await Runner(Fetch(), Extract(), Summarise(), ConfirmedLink()).RunAsync(Stored, PipelineSteps.Links, CancellationToken.None);
+
+        Assert.Equal("a/b", Stored.DisplayTitle);
+    }
+
     [Fact]
     public async Task A_run_from_the_links_step_keeps_the_summary_and_stores_the_links()
     {
