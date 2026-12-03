@@ -36,6 +36,22 @@ public class ProcessClaudeCliTests
     }
 
     [Fact]
+    public async Task A_child_that_keeps_the_output_pipe_open_after_the_process_exits_ends_in_a_timeout()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // The shell background job syntax below is POSIX only.
+        }
+
+        var clock = Stopwatch.StartNew();
+
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            new ProcessClaudeCli("/bin/sh").RunAsync(["-c", "sleep 20 & exit 0"], "", TimeSpan.FromSeconds(1), CancellationToken.None));
+
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(15), $"took {clock.Elapsed}");
+    }
+
+    [Fact]
     public async Task The_process_gets_the_claude_variables_but_not_the_other_worker_variables()
     {
         var suffix = Guid.NewGuid().ToString("N");
