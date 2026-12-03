@@ -30,7 +30,7 @@ Start-Container 'squirrel-cosmos' @('-p', '8081:8081', '-p', '8080:8080', '-p', 
 
 # Local-only password: the port listens on 127.0.0.1 only.
 Start-Container 'squirrel-postgres' @('-p', '127.0.0.1:5433:5432', '-e', 'POSTGRES_USER=squirrel', '-e', 'POSTGRES_PASSWORD=squirrel',
-    '-e', 'POSTGRES_DB=squirrel', 'postgres:17-alpine')
+    '-e', 'POSTGRES_DB=squirrel', 'postgres:18-alpine')
 
 Wait-Until 'Azurite' { (Invoke-WebRequest 'http://127.0.0.1:10001/' -SkipHttpErrorCheck -TimeoutSec 2).StatusCode -gt 0 }
 Wait-Until 'Cosmos emulator' { (Invoke-RestMethod 'http://127.0.0.1:8080/ready' -SkipHttpErrorCheck -TimeoutSec 2).ready }

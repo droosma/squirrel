@@ -40,7 +40,7 @@ public class PostgresHealthTests
             return server;
         }
 
-        var container = new PostgreSqlBuilder("postgres:17-alpine").Build();
+        var container = new PostgreSqlBuilder("postgres:18-alpine").Build();
         await container.StartAsync();
         return container.GetConnectionString();
     });
