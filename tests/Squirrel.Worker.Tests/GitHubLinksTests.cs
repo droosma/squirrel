@@ -79,6 +79,19 @@ public class GitHubLinksTests
             context.Links);
     }
 
+    [Theory]
+    [InlineData("see github.com/foo/bar.", "foo/bar")]
+    [InlineData("see github.com/foo/bar.git.", "foo/bar")]
+    [InlineData("github.com/foo/bar.js", "foo/bar.js")]
+    public async Task Trailing_punctuation_is_not_part_of_the_repo_name(string caption, string expected)
+    {
+        var github = new StubGitHub(repo: (o, n) => Repo($"{o}/{n}"));
+
+        await Run(github, caption);
+
+        Assert.Equal([$"repo {expected}"], github.Calls);
+    }
+
     [Fact]
     public async Task A_caption_repo_that_github_does_not_know_gives_no_link_and_no_search()
     {
