@@ -2,7 +2,7 @@
 # Shell test for wait_healthy in squirrel.sh and squirrel-install.sh: only a worker beat from the restart on passes the gate.
 # Usage: deploy/test/test-health-gate.sh
 # Stubs and the port are used by the function loaded with eval.
-# shellcheck disable=SC2329,SC2034
+# shellcheck disable=SC2329,SC2317,SC2034
 set -u
 cd "$(dirname "$0")/../proxmox/install" || exit 1
 fail=0
