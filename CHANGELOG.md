@@ -9,6 +9,13 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Fixed
+
+- `squirrel-update`, `squirrel-rollback` and `squirrel-os-upgrade`: a service that fails to restart no longer ends the script. The health gate decides, and a failed gate in `squirrel-update` switches back to the old release.
+- `squirrel-update` installs the scripts and services of the new release with the new release's own file list (`squirrel.sh tools <release-dir>`).
+- The health gate needs a worker beat in a later second than the restart. A beat from the same second no longer passes.
+- Updates from 0.4.1 or older run the old script, which cannot install the new file list. Before such an update to 0.5.0 or later, copy `squirrel-onlink6.sh` from the release to `/usr/local/lib/squirrel/` (mode 0755). The 0.4.1 script did not copy it, and the 0.5.0 worker service needs it.
+
 ## [0.5.0] - 2026-12-03
 
 This release gives items a better title, fixes the review findings on the worker and the PWA, and hardens the installer.
