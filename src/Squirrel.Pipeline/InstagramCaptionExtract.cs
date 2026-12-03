@@ -46,7 +46,7 @@ public sealed partial class InstagramCaptionExtract(ExtractOptions options) : IH
         }
 
         var sentence = FirstSentence().Match(caption).Value.Trim();
-        var title = $"{account}: {(sentence.Length > MaxTitleSentence ? sentence[..MaxTitleSentence] : sentence)}";
+        var title = $"{account}: {(CaptureValidator.Truncate(sentence, MaxTitleSentence))}";
         var text = $"Instagram {kind} by {account}\n\n{caption}";
         context.Title = title;
         context.Text = text;

@@ -51,6 +51,17 @@ public class ReadabilityExtractTests
     }
 
     [Fact]
+    public async Task A_metadata_cut_does_not_split_a_surrogate_pair()
+    {
+        var html = Article(ArticleText).Replace("Rust ownership explained\">", new string('t', 999) + "😀tail\">", StringComparison.Ordinal);
+        var context = Context(html);
+
+        await new ReadabilityExtract(new ExtractOptions()).RunAsync(context, CancellationToken.None);
+
+        Assert.Equal(new string('t', 999), context.Title);
+    }
+
+    [Fact]
     public async Task Structured_metadata_comes_from_meta_tags_and_JSON_LD()
     {
         var html = """
