@@ -197,10 +197,10 @@ public class GitHubLinksTests
         var handler = new GitHubLinks(github, new GitHubOptions());
 
         Assert.Equal(1, result.GetProperty("confirmed").GetInt32());
-        Assert.Equal(0, result.GetProperty("guesses").GetInt32());
+        Assert.False(result.TryGetProperty("guesses", out _));
         Assert.Equal("https://github.com/bob/one", result.GetProperty("links")[0].GetProperty("url").GetString());
         Assert.Equal("GitHubLinks", handler.Name);
-        Assert.Equal("maxGuesses=3;links=2", handler.Configuration);
+        Assert.Equal("links=2", handler.Configuration);
     }
 
     [Fact]

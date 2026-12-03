@@ -120,7 +120,6 @@ button.link { padding: 0; border: 0; background: none; color: var(--accent); tex
 .note { font-style: italic; white-space: pre-wrap; }
 .summary, .shared-text { white-space: pre-wrap; }
 .links { list-style: none; padding: 0; margin: 0.5rem 0; }
-.link-guess .link-label { font-style: italic; }
 .error, .warning { color: var(--warn); }
 .hint { margin: 0.25rem 0; font-size: 0.85rem; color: var(--muted); text-align: right; }
 .status { color: var(--muted); }

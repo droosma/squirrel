@@ -21,7 +21,6 @@ public sealed class GitHubOptions
 
     public TimeSpan MaxRetryDelay { get; set; } = TimeSpan.FromSeconds(60);
 
-    public int MaxGuesses { get; set; } = 3;
 }
 
 /// <summary>A repository the GitHub API found.</summary>
@@ -189,6 +188,7 @@ public sealed partial class GitHubLinks(IGitHubClient github, GitHubOptions opti
     private const int MaxCaptionRepos = 5;
     private const int MaxPossessiveLookups = 2;
     private const int MaxAuthorRepos = 30;
+    private const int MaxAuthorMatches = 3;
 
     private static readonly HashSet<string> StopWords = new(
         ["the", "a", "an", "and", "or", "of", "to", "in", "on", "it", "is", "this", "that", "my", "our", "your", "his", "her", "its", "new", "open", "source", "open-source", "free", "design", "project", "repo", "tool", "here", "there", "let", "what", "who", "me", "you", "i", "we"],
@@ -198,9 +198,9 @@ public sealed partial class GitHubLinks(IGitHubClient github, GitHubOptions opti
 
     public string Name => "GitHubLinks";
 
-    public string Version => "2";
+    public string Version => "3";
 
-    public string Configuration => $"maxGuesses={options.MaxGuesses};links=2";
+    public string Configuration => "links=2";
 
     public IReadOnlyList<string> Inputs => [Artifacts.Text, Artifacts.Title];
 
@@ -231,7 +231,6 @@ public sealed partial class GitHubLinks(IGitHubClient github, GitHubOptions opti
         var result = new JsonObject
         {
             ["confirmed"] = links.Count(l => l.Status == LinkStatus.Confirmed),
-            ["guesses"] = links.Count(l => l.Status == LinkStatus.Guess),
             ["links"] = JsonSerializer.SerializeToNode(links, SquirrelJson.Options),
         };
         if (error is not null)
@@ -283,7 +282,7 @@ public sealed partial class GitHubLinks(IGitHubClient github, GitHubOptions opti
         // The query holds only the author: GitHub search ANDs words, so caption words would find nothing.
         var words = Token().Matches(caption).Select(m => m.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var repos = await github.SearchReposAsync($"user:{author.Groups["name"].Value}", MaxAuthorRepos, cancellationToken);
-        foreach (var match in repos.Where(r => r.FullName.Split('/')[^1] is var name && !StopWords.Contains(name) && words.Contains(name)).Take(options.MaxGuesses))
+        foreach (var match in repos.Where(r => r.FullName.Split('/')[^1] is var name && !StopWords.Contains(name) && words.Contains(name)).Take(MaxAuthorMatches))
         {
             Add(links, match, LinkStatus.Confirmed);
         }
