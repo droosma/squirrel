@@ -7,6 +7,7 @@ function memoryStore(records, values = {}) {
   const map = new Map(records.map((r) => [r.id, r]));
   return {
     map,
+    async get(id) { return map.get(id); },
     async getValue(key) { return values[key]; },
     async listByState(state) { return [...map.values()].filter((r) => r.state === state); },
     async put(record) { map.set(record.id, record); },
@@ -201,4 +202,51 @@ test('503 keeps the record pending', async () => {
   const result = await syncPending({ store, fetchFn: async () => respond(503) });
   assert.equal(result.retry, true);
   assert.equal(store.map.get('a').state, 'pending-sync');
+});
+
+test('CQ-1: a note saved while the POST runs is sent with PATCH, and the record goes after it', async () => {
+  const store = memoryStore([record('a', 1)]);
+  const calls = [];
+  const events = [];
+  const origRemove = store.remove;
+  store.remove = async (id) => { events.push('remove'); return origRemove(id); };
+  const result = await syncPending({
+    store,
+    fetchFn: async (url, init) => {
+      calls.push({ url, method: init.method, body: init.body });
+      if (init.method === 'POST') {
+        const r = store.map.get('a');
+        store.map.set('a', { ...r, schemaVersion: 2, note: 'late', tags: ['x'], updatedAt: '2030-01-01T00:00:00.000Z' });
+        return respond(201);
+      }
+      events.push('patch');
+      return { status: 200, ok: true, type: 'basic', json: async () => ({}) };
+    },
+  });
+  assert.deepEqual(calls.map((c) => c.method), ['POST', 'PATCH']);
+  assert.equal(calls[1].url, `${CAPTURES_ENDPOINT}/a`);
+  assert.deepEqual(JSON.parse(calls[1].body), { note: 'late', tags: ['x'] });
+  assert.deepEqual(events, ['patch', 'remove']);
+  assert.equal(result.synced, 1);
+});
+
+test('CQ-1: a failed PATCH keeps the record; the next sync (POST answers 200) sends the PATCH again', async () => {
+  const store = memoryStore([{ ...record('a', 1), note: 'first' }]);
+  let patchOk = false;
+  const methods = [];
+  const fetchFn = async (url, init) => {
+    methods.push(init.method);
+    if (init.method === 'POST') {
+      if (methods.length === 1) store.map.set('a', { ...store.map.get('a'), note: 'late', updatedAt: '2030-01-01T00:00:00.000Z' });
+      return respond(methods.length === 1 ? 201 : 200);
+    }
+    return patchOk ? { status: 200, ok: true, type: 'basic', json: async () => ({}) } : { status: 503, ok: false, type: 'basic', json: async () => null };
+  };
+  const first = await syncPending({ store, fetchFn });
+  assert.equal(first.retry, true);
+  assert.equal(store.map.size, 1);
+  patchOk = true;
+  await syncPending({ store, fetchFn });
+  assert.deepEqual(methods, ['POST', 'PATCH', 'POST', 'PATCH']);
+  assert.equal(store.map.size, 0);
 });
