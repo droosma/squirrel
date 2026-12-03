@@ -9,7 +9,7 @@ namespace Squirrel.Pipeline;
 /// from a project folder load. The directory is deleted afterwards. The process gets a minimal environment (INST-2): the operating
 /// system basics, the Claude Code variables (CLAUDE_CODE_*, ANTHROPIC_*, DISABLE_UPDATES, DISABLE_AUTOUPDATER) and nothing else,
 /// so the database connection string and other worker secrets never reach the CLI or the page text it reads.
-/// One timeout covers the whole call, the input write included (BUG-2). A CLI that exits before it read its input (broken pipe)
+/// One timeout covers the whole call, the input write and the output reads included (BUG-2, CQ-7). A CLI that exits before it read its input (broken pipe)
 /// still gives its output, so its error message is not lost.
 /// </summary>
 public sealed class ProcessClaudeCli(string path) : IClaudeCli
@@ -69,16 +69,26 @@ public sealed class ProcessClaudeCli(string path) : IClaudeCli
             {
                 await WriteInputAsync(process, stdin, limit.Token);
                 await process.WaitForExitAsync(limit.Token);
+                // A child that keeps the pipe open would block these reads for ever (CQ-7), so the same limit applies.
+                await Task.WhenAll(stdout, stderr).WaitAsync(limit.Token);
             }
             catch (OperationCanceledException)
             {
-                process.Kill(entireProcessTree: true);
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException)
+                {
+                    // The process already exited; only a background child holds the pipe. The tree walk has nothing to find.
+                }
+
                 await process.WaitForExitAsync(CancellationToken.None);
                 cancellationToken.ThrowIfCancellationRequested();
                 throw new TimeoutException($"Claude Code did not finish within {timeout}.");
             }
 
-            return new ClaudeCliResult(process.ExitCode, await stdout, await stderr);
+            return new ClaudeCliResult(process.ExitCode, stdout.Result, stderr.Result);
         }
         finally
         {
