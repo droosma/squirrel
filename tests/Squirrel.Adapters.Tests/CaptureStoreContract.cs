@@ -328,6 +328,17 @@ public abstract class CaptureStoreContract
     }
 
     [Fact]
+    public async Task Search_is_case_insensitive_for_non_ascii_letters()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("cafe", Day(2), note: "café"), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("uml", Day(1), note: "Über straße"), CancellationToken.None);
+
+        Assert.Equal(["cafe"], await AllIds(store, Search("CAFÉ")));
+        Assert.Equal(["uml"], await AllIds(store, Search("über")));
+    }
+
+    [Fact]
     public async Task Search_treats_wildcards_and_backslash_as_literal_characters_and_does_not_ignore_accents()
     {
         var store = await EmptyStoreAsync();
