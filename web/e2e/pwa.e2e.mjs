@@ -1084,9 +1084,25 @@ test('list: the filters sit behind a Filters button; the list starts under the s
     assert.equal(await p.evaluate(`document.getElementById('filter-summary').textContent`), 'Filters (1)');
     assert.deepEqual(await serverTitles(), ['Broken page']);
     await p.evaluate(`document.getElementById('filter-panel').open = true`);
+    const chip = await p.evaluate(`(() => { const b = document.querySelector('#tag-filter-options .chip'); return b && b.getBoundingClientRect().height; })()`);
+    assert.ok(chip && chip < 32, `filter tag chip is a small pill, not ${chip}px`);
     await pageShots('filters-open');
   } finally {
     mock.state.items.delete('x1');
+  }
+});
+
+test('list: a summarised row shows the summary before small tag pills (#229)', async (t) => {
+  mock.seed([{ id: 's1', url: 'https://arxiv.org/abs/1706.03762', title: 'Attention Is All You Need', sourceType: 'arxiv', capturedAt: '2026-11-30T09:00:00.000Z', status: 'summarised', summary: 'Introduces the Transformer, a network built only on attention.', tags: ['ml', 'papers'] }]);
+  try {
+    await p.goto(`${base}/index.html?q=Attention`);
+    await p.waitFor(`document.querySelector('#server-list .item-tags')`, { what: 'tags' });
+    assert.equal(await p.evaluate(`document.querySelector('#server-list p.summary').nextElementSibling.classList.contains('item-tags')`), true);
+    assert.ok(await p.evaluate(`document.querySelector('#server-list .item-tags button').getBoundingClientRect().height < 32`), 'small pill');
+    await p.evaluate(`document.getElementById('local').hidden = true`);
+    await shotRows('row-tags', 420);
+  } finally {
+    mock.state.items.delete('s1');
   }
 });
 

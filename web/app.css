@@ -214,7 +214,9 @@ input[type="text"], input[type="search"] {
 .chip.match, .chip.suggestion.new { border-style: dashed; }
 .item-suggestions .chip { padding: 0.1rem 0.6rem; font-size: 0.85rem; }
 span.chip.tag { display: inline-flex; align-items: center; min-height: 0; padding: 0 0.5rem; font-size: 0.85rem; }
-.item-tags button.chip { padding: 0.1rem 0.6rem; font-size: 0.85rem; }
+.item-tags button.chip, #tag-filter .chip { position: relative; min-height: 0; padding: 0.1rem 0.6rem; font-size: 0.85rem; }
+/* small pill, 44 px invisible tap area (WCAG 2.5.5) */
+.item-tags button.chip::after, #tag-filter .chip::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 2.75rem; transform: translateY(-50%); }
 
 .tag-input-row, .search-row { display: flex; gap: 0.5rem; margin-top: 0.25rem; }
 .tag-input-row input, .search-row input { flex: 1; }
@@ -241,7 +243,6 @@ button.secondary.danger { background: transparent; color: var(--warn); }
   cursor: pointer;
 }
 #filter-panel > summary::-webkit-details-marker { display: none; }
-#tag-filter .chip { padding: 0.1rem 0.6rem; font-size: 0.85rem; } /* the .item-tags size; min-height keeps the 44 px tap target */
 label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center; }
 
 .edit-form { margin-top: 0.5rem; }
