@@ -281,6 +281,7 @@ public static class Artifacts
     public const string Page = "page.json";
     public const string Text = "text";
     public const string Title = "title";
+    public const string SummaryTitle = "summary-title";
 }
 
 public static class ProcessingReason

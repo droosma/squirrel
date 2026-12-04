@@ -235,20 +235,29 @@ public class DisplayTitleTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
-    public void A_blank_title_gives_null(string? extracted) => Assert.Null(PipelineRunner.DisplayTitleFor(null, extracted));
+    public void A_blank_title_gives_null(string? extracted) => Assert.Null(PipelineRunner.DisplayTitleFor(null, null, extracted));
+
+    [Fact]
+    public void The_summary_title_wins_over_the_extracted_title_and_a_blank_one_does_not()
+    {
+        Assert.Equal("Summary", PipelineRunner.DisplayTitleFor(null, " Summary ", "page"));
+        Assert.Equal("page", PipelineRunner.DisplayTitleFor(null, "   ", "page"));
+        Assert.Equal("page", PipelineRunner.DisplayTitleFor(null, null, "page"));
+        Assert.Null(PipelineRunner.DisplayTitleFor(null, "", null));
+    }
 
     [Fact]
     public void The_first_confirmed_link_title_wins_over_the_extracted_title()
     {
         ItemLink[] links = [new("https://a", "rejected", "skip"), new("https://b", LinkStatus.Confirmed, "repo")];
-        Assert.Equal("repo", PipelineRunner.DisplayTitleFor(links, "page"));
-        Assert.Equal("page", PipelineRunner.DisplayTitleFor(links[..1], " page "));
+        Assert.Equal("repo", PipelineRunner.DisplayTitleFor(links, "summary", "page"));
+        Assert.Equal("page", PipelineRunner.DisplayTitleFor(links[..1], null, " page "));
     }
 
     [Fact]
     public void A_title_cut_does_not_split_a_surrogate_pair()
     {
-        Assert.Equal(new string('t', 199), PipelineRunner.DisplayTitleFor(null, new string('t', 199) + "😀tail"));
+        Assert.Equal(new string('t', 199), PipelineRunner.DisplayTitleFor(null, null, new string('t', 199) + "😀tail"));
     }
 }
 
@@ -422,6 +431,24 @@ public class PipelineRunnerTests
         await Runner(Fetch(), Extract(), Summarise(), ConfirmedLink()).RunAsync(Stored, PipelineSteps.Links, CancellationToken.None);
 
         Assert.Equal("a/b", Stored.DisplayTitle);
+    }
+
+    [Fact]
+    public async Task A_run_from_the_links_step_uses_the_stored_summary_title()
+    {
+        var withTitle = Summarise(c =>
+        {
+            c.Summary = "S";
+            c.Set(Artifacts.SummaryTitle, "What it is about");
+            return StepOutcome.Done(new JsonObject());
+        });
+        await Runner(Fetch(), Extract(), withTitle).RunAsync(Stored, null, CancellationToken.None);
+        Assert.Equal("What it is about", Stored.DisplayTitle);
+        var other = new FakeHandler(PipelineSteps.Links, "GitHubLinks", _ => StepOutcome.Done(new JsonObject()));
+
+        await Runner(Fetch(), Extract(), Summarise(), other).RunAsync(Stored, PipelineSteps.Links, CancellationToken.None);
+
+        Assert.Equal("What it is about", Stored.DisplayTitle);
     }
 
     [Fact]

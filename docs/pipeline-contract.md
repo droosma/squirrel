@@ -68,13 +68,14 @@ The lease is lost when a later claim or an abandon, release or poison has the jo
 
 `priorAttempts` (integer, optional) is the Storage Queue adapter's own field in the message body: the claims of an earlier copy of the message. Other adapters and the worker ignore it.
 
-## Display title (D60)
+## Display title (D60, amended by D62)
 
 At the end of a run that reaches the `summarised` status (also a `fromStep: links` run), the runner sets the item field `displayTitle`:
 
 1. the `title` of the first link with status `confirmed` (the repository name), else
-2. the extracted `title` artifact, trimmed and cut to 200 characters, else
-3. `null`.
+2. the `summary-title` artifact (the summary step's title, D62; ignored when blank), else
+3. the extracted `title` artifact, trimmed and cut to 200 characters, else
+4. `null`.
 
 ## Run progress (D61)
 
@@ -107,7 +108,7 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `fetch` | `GenericHttpFetch` | none | `page.html`, `page.json` |
 | `extract` | `InstagramCaption` (only `sourceType` `instagram`, D58) | `page.html`, `page.json` | `text`, `title` |
 | `extract` | `Readability` | `page.html`, `page.json` | `text`, `title` |
-| `summarise` | `ClaudeCodeHeadless` | `text`, `title` | none (the summary goes into the item) |
+| `summarise` | `ClaudeCodeHeadless` | `text`, `title` | `summary-title` (written only when not empty; the summary goes into the item) |
 | `links` | `GitHubLinks` (D59) | `text`, `title` | none (the links go into the item) |
 
 `links` is an **optional** step: a plan has it only when a handler is registered. `GitHubLinks` handles every item, but does work only for `instagram` items.
@@ -143,6 +144,7 @@ Large or intermediate data is not in the item. It is in the content store, one t
 | `page.json` | `{ "finalUrl": "...", "contentType": "..." }` of the fetch. |
 | `text` | The extracted main text. |
 | `title` | The page title from the extract step, else the shared title, else empty. |
+| `summary-title` | The title from the summary step (D62): plain text, at most 80 characters. Not stored when empty after cleaning. A run from `links` reads it when stored. |
 
 Later handlers add artifacts (for example audio or a transcript) with new names.
 Before D51, the extracted text was stored under the name `extract/Readability/1`. Such items have no `text` artifact, so a reprocess from `summarise` runs every step.
@@ -181,7 +183,7 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 | `Readability` | `title`, `description`, `image`, `canonicalUrl`, `siteName`, `type` (`og:type`, else the schema.org `@type`), `author`, `publishedTime` (`article:*` meta, else JSON-LD `author` and `datePublished`), `video` (`og:video`), `language` (`lang` of the html element), `keywords` (array, at most 20: `article:tag`, meta keywords and JSON-LD keywords, no duplicates), `textLength`, and when text is stored: `contentRef` (the artifact name `text`) and `contentLength` |
 | `InstagramCaption` | `title` (account and first sentence of the caption), `author` (the account), `type` (`reel` or `post`, from the URL path), `textLength`, and when text is stored: `contentRef` and `contentLength`. `text` is `Instagram <reel or post> by <account>`, an empty line, then the caption with hashtags. The caption comes from `og:title` (`<Account> on Instagram: "<caption>"`), else `og:description` (`<n> likes, <n> comments - <account> on <date>: "<caption>"`), else the JSON-LD `caption` or `description`. The handler strips the prefix and the surrounding quotes. It makes no request: it reads only the stored fetch artifacts. |
 | `GitHubLinks` | `skipped` (true for a source type that is not `instagram`), `confirmed` (count), `links` (the same entries as the item field), and `error` when GitHub could not be asked (rate limit, network) |
-| `ClaudeCodeHeadless` | `summary`, `suggestedTags`, `model`. `suggestedTags` is an array of `{ "tag", "kind" }` (D39, amended 2026-12-02): `kind` is `existing` (at most 5) or `new` (at most 3). Claude may return any tag. The worker normalizes each one with the tag rules and drops the empty ones and the duplicates. A tag that equals an existing tag after a variant rule (the same without `-`, or with or without a final `s`) becomes that existing tag. The worker applies none of them: the user adds one by a tap (PATCH of `tags`). Older results hold plain strings; a reader treats a string as `existing`. |
+| `ClaudeCodeHeadless` | `summary`, `title` (D62), `suggestedTags`, `model`. `suggestedTags` is an array of `{ "tag", "kind" }` (D39, amended 2026-12-02): `kind` is `existing` (at most 5) or `new` (at most 3). Claude may return any tag. The worker normalizes each one with the tag rules and drops the empty ones and the duplicates. A tag that equals an existing tag after a variant rule (the same without `-`, or with or without a final `s`) becomes that existing tag. The worker applies none of them: the user adds one by a tap (PATCH of `tags`). Older results hold plain strings; a reader treats a string as `existing`. |
 
 ## GitHub links (GitHubLinks, D59)
 
