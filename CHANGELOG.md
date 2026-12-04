@@ -9,6 +9,16 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-04
+
+This release makes the list rows compact and moves the list filters behind a Filters button.
+
+### Changed
+
+- List rows are compact. Each row shows the source and status chips with the date on top, then the title, a small link, the summary, and small tag pills. Running rows show the squirrel next to the step label, the segmented bar and the voice line (#228, #229).
+- The row actions (Edit, Details, Reprocess, Archive, Delete) are in one menu for each row. Failed and blocked rows show a Retry button (#228).
+- Status, Source, Show, "Untagged only" and the tag filter are behind a "Filters" button that shows how many filters are active. The search box stays visible (#229).
+
 ## [0.8.0] - 2026-12-04
 
 This release adds a squirrel to the app and replaces the step progress bar with a segmented bar.
@@ -225,7 +235,8 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.8.0...HEAD
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/droosma/squirrel/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/droosma/squirrel/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/droosma/squirrel/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/droosma/squirrel/compare/v0.5.0...v0.6.0
