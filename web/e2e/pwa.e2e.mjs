@@ -900,3 +900,10 @@ test('a share made while signed out still goes to the outbox; the note page bann
     mock.state.auth = true;
   }
 });
+
+test('list: the Fraunces wordmark font loads from the host (font-src self)', async () => {
+  await p.goto(`${base}/index.html`);
+  await p.waitFor(`document.getElementById('server-status').textContent !== 'Loading...'`, { what: 'list rendered' });
+  assert.equal(await p.evaluate(`document.fonts.load('600 16px Fraunces').then((f) => f.length)`), 1);
+  assert.equal(await p.evaluate(`document.fonts.check('600 16px Fraunces')`), true);
+});
