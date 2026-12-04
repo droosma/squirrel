@@ -35,13 +35,15 @@ public sealed class FakeClaudeCli(Func<ClaudeCliResult> result) : IClaudeCli
 {
     public List<(IReadOnlyList<string> Arguments, string Stdin)> Calls { get; } = [];
 
-    public static ClaudeCliResult Success(string summary, params string[] tags) => new(0, System.Text.Json.JsonSerializer.Serialize(new
+    public static ClaudeCliResult Success(string summary, params string[] tags) => WithTitle(summary, "A title", tags);
+
+    public static ClaudeCliResult WithTitle(string summary, string title, params string[] tags) => new(0, System.Text.Json.JsonSerializer.Serialize(new
     {
         type = "result",
         is_error = false,
         result = "",
         modelUsage = new Dictionary<string, object> { ["claude-sonnet-x"] = new { } },
-        structured_output = new { summary, tags },
+        structured_output = new { summary, title, tags },
     }), "");
 
     public Task<ClaudeCliResult> RunAsync(IReadOnlyList<string> arguments, string stdin, TimeSpan timeout, CancellationToken cancellationToken)

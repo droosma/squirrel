@@ -14,17 +14,17 @@ public class ClaudeOutputTests
     {
         var output = Parse("""
             {"type":"result","is_error":false,"result":"{\"summary\":\"ignored\"}","modelUsage":{"claude-sonnet-4-6":{"inputTokens":2}},
-             "structured_output":{"summary":"A page about Rust.","tags":["rust", 7, "cli"]}}
+             "structured_output":{"summary":"A page about Rust.","title":"Rust","tags":["rust", 7, "cli"]}}
             """);
 
-        Assert.Equal(new ClaudeOutput(ClaudeOutputKind.Success, "A page about Rust.", output.Tags, "claude-sonnet-4-6", null), output);
+        Assert.Equal(new ClaudeOutput(ClaudeOutputKind.Success, "A page about Rust.", "Rust", output.Tags, "claude-sonnet-4-6", null), output);
         Assert.Equal(["rust", "cli"], output.Tags);
     }
 
     [Fact]
     public void Missing_tags_give_an_empty_list()
     {
-        var output = Parse("""{"is_error":false,"structured_output":{"summary":"S"}}""");
+        var output = Parse("""{"is_error":false,"structured_output":{"summary":"S","title":"T"}}""");
 
         Assert.Equal((ClaudeOutputKind.Success, "S"), (output.Kind, output.Summary));
         Assert.Empty(output.Tags);
@@ -55,6 +55,7 @@ public class ClaudeOutputTests
     [Theory]
     [InlineData("""{"is_error":false,"result":"just text"}""")]
     [InlineData("""{"is_error":false,"structured_output":{"tags":[]}}""")]
+    [InlineData("""{"is_error":false,"structured_output":{"summary":"S","tags":[]}}""")]
     [InlineData("""{"is_error":false,"structured_output":"text"}""")]
     [InlineData("[]")]
     public void Output_without_a_structured_summary_is_an_error(string stdout) => Assert.Equal(ClaudeOutputKind.Error, Parse(stdout).Kind);
@@ -140,8 +141,30 @@ public class SummaryPromptTests
     {
         var schema = JsonDocument.Parse(SummaryPrompt.Schema).RootElement;
 
-        Assert.Equal(["summary", "tags"], schema.GetProperty("required").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(["summary", "title", "tags"], schema.GetProperty("required").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(8, schema.GetProperty("properties").GetProperty("tags").GetProperty("maxItems").GetInt32());
+    }
+
+    [Fact]
+    public void The_system_prompt_has_the_title_rule()
+    {
+        Assert.Contains("Write a title of at most 80 characters that says what the page is about, not how it asks for attention. Name the author or creator only when it helps. No quotes, no emoji, no trailing period.", SummaryPrompt.SystemPrompt);
+        Assert.Contains("The page title and the page text are both inside the block.", SummaryPrompt.SystemPrompt);
+    }
+
+    [Theory]
+    [InlineData("  Rust\nownership guide ", "Rustownership guide")]
+    [InlineData("😀🔥", "")]
+    [InlineData("Guide 🚀", "Guide")]
+    [InlineData("   ", "")]
+    public void A_title_is_cleaned_to_one_line_of_plain_text(string title, string expected) => Assert.Equal(expected, SummaryPrompt.CleanTitle(title));
+
+    [Fact]
+    public void A_long_title_is_cut_to_80_without_a_lone_surrogate()
+    {
+        var cleaned = SummaryPrompt.CleanTitle(new string('é', 79) + "𝒳" + new string('x', 120));
+
+        Assert.Equal(new string('é', 79), cleaned);
     }
 
     [Fact]
@@ -249,11 +272,40 @@ public class ClaudeCodeHeadlessTests
 
         Assert.Equal(StepStatus.Done, outcome.Status);
         Assert.Equal("A page about Rust.", context.Summary);
-        Assert.Equal("""{"summary":"A page about Rust.","suggestedTags":[{"tag":"rust","kind":"existing"},{"tag":"cli","kind":"existing"},{"tag":"new-tag","kind":"new"}],"model":"claude-sonnet-x"}""", JsonSerializer.Serialize(outcome.Result));
+        Assert.Equal("A title", context.Get(Artifacts.SummaryTitle));
+        Assert.Equal("""{"summary":"A page about Rust.","title":"A title","suggestedTags":[{"tag":"rust","kind":"existing"},{"tag":"cli","kind":"existing"},{"tag":"new-tag","kind":"new"}],"model":"claude-sonnet-x"}""", JsonSerializer.Serialize(outcome.Result));
         var call = Assert.Single(cli.Calls);
         Assert.Equal(SummaryPrompt.Request(["rust", "cli"]), call.Arguments[1]);
         var nonce = System.Text.RegularExpressions.Regex.Match(call.Stdin, "<<<PAGE-([0-9A-F]{12}) START>>>").Groups[1].Value;
         Assert.Equal(SummaryPrompt.Input("https://example.com/rust", "Rust", "Page text", 60_000, nonce), call.Stdin);
+    }
+
+    [Fact]
+    public async Task The_summary_title_artifact_is_the_cleaned_title_cut_to_80()
+    {
+        var (outcome, context, _) = await Run(() => FakeClaudeCli.WithTitle("S", " " + new string('é', 79) + "𝒳" + new string('x', 120)));
+
+        Assert.Equal(new string('é', 79), context.Get(Artifacts.SummaryTitle));
+        Assert.Equal(new string('é', 79), outcome.Result!["title"]!.GetValue<string>());
+        Console.WriteLine(JsonSerializer.Serialize(outcome.Result));
+    }
+
+    [Fact]
+    public async Task An_emoji_only_title_gives_no_artifact()
+    {
+        var (outcome, context, _) = await Run(() => FakeClaudeCli.WithTitle("S", "😀🔥"));
+
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        Assert.Null(context.Get(Artifacts.SummaryTitle));
+        Assert.DoesNotContain(context.TakeWritten(), w => w.Key == Artifacts.SummaryTitle);
+    }
+
+    [Fact]
+    public async Task A_missing_title_in_the_output_fails_the_step()
+    {
+        var missing = new ClaudeCliResult(0, """{"is_error":false,"structured_output":{"summary":"S","tags":[]}}""", "");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Run(() => missing));
     }
 
     [Fact]

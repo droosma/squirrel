@@ -119,16 +119,21 @@ public sealed class PipelineRunner(
             return await FinishAsync(item.Id, missing, CaptureStatus.Failed, cancellationToken);
         }
 
-        return await SetStatusAsync(item.Id, i => i with { Status = CaptureStatus.Summarised, Summary = context.Summary ?? i.Summary, Links = context.Links ?? i.Links, DisplayTitle = DisplayTitleFor(context.Links ?? i.Links, context.Title) }, CaptureStatus.Summarised, cancellationToken);
+        return await SetStatusAsync(item.Id, i => i with { Status = CaptureStatus.Summarised, Summary = context.Summary ?? i.Summary, Links = context.Links ?? i.Links, DisplayTitle = DisplayTitleFor(context.Links ?? i.Links, context.Get(Artifacts.SummaryTitle), context.Title) }, CaptureStatus.Summarised, cancellationToken);
     }
 
-    /// <summary>The list heading (D60): the first confirmed link title, else the extracted title cut to 200 characters, else null.</summary>
-    internal static string? DisplayTitleFor(IReadOnlyList<ItemLink>? links, string? extracted)
+    /// <summary>The list heading (D60, D62): the first confirmed link title, else the summary title, else the extracted title cut to 200 characters, else null.</summary>
+    internal static string? DisplayTitleFor(IReadOnlyList<ItemLink>? links, string? summaryTitle, string? extracted)
     {
         var repo = links?.FirstOrDefault(l => l.Status == LinkStatus.Confirmed)?.Title;
         if (!string.IsNullOrWhiteSpace(repo))
         {
             return repo;
+        }
+
+        if (!string.IsNullOrWhiteSpace(summaryTitle))
+        {
+            return summaryTitle.Trim();
         }
 
         var title = extracted?.Trim();
@@ -176,6 +181,12 @@ public sealed class PipelineRunner(
             }
 
             context.Load(name, value);
+        }
+
+        // Optional: the summary title of an earlier run (a run from links does not write it again).
+        if (plan.Take(index).Any(p => p.Step == PipelineSteps.Summarise) && await content.ReadAsync(item.Id, Artifacts.SummaryTitle, cancellationToken) is { } summaryTitle)
+        {
+            context.Load(Artifacts.SummaryTitle, summaryTitle);
         }
 
         return index;
