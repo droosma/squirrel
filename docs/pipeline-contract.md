@@ -187,7 +187,7 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 
 Many reels say "comment X and I'll send you the link". The step finds the link without any request to Instagram. It reads only the stored `text`.
 
-1. **Caption candidates.** Every `github.com/<owner>/<repo>` in the text (with or without `https://`). Squirrel asks `GET /repos/<owner>/<repo>`. A 200 gives a link with status `confirmed` (the URL is the API `html_url`). A 404 drops the candidate.
+1. **Caption candidates.** The first 2 `github.com/<owner>/<repo>` in the text (with or without `https://`). Squirrel asks `GET /repos/<owner>/<repo>`. A 200 gives a link with status `confirmed` (the URL is the API `html_url`). A 404 drops the candidate.
 2. **Owner's repository.** Only when step 1 gives no candidate. A possessive in the caption (`<Owner>'s`, not a stop word such as `it's`) is the owner. Squirrel takes the next 2 caption tokens that are not stop words (letters, digits, `.`, `-`, `_`) and asks `GET /repos/<owner>/<token>` for each, in order. The first 200 gives a link with status `confirmed` (the caption names both the owner and the repository) and ends the step.
 3. **Named author.** Only when steps 1 and 2 give no link. The author is the word after `from`, `by` or `@` in the caption (not a stop word). The query is `user:<author>` only: GitHub search ANDs words, so caption words would match nothing. Squirrel asks `GET /search/repositories` for the first 30 matches and keeps those whose repository name is a word or hyphenated token of the caption (case-insensitive, not a stop word). Each of the first 3 kept repositories is `confirmed`: the caption names the owner and the repository name. No author, or no kept repository: no link.
 
