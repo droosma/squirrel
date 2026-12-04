@@ -1,21 +1,35 @@
 // App updates (D44). The service worker of a new version waits. This page decides when it takes over:
-// - at startup: a new version is ready within STARTUP_WINDOW_MS of the page load and the user did nothing yet;
-// - else when the page becomes hidden (the user switched away).
-// Then the page reloads once on controllerchange. No prompt. Drafts (lib/draft.js) keep typed input over the reload.
+// - at once when the page is hidden, or when the user has not tapped, clicked or typed since the page load;
+// - else a bar "A new version of Squirrel is ready." with a Reload button. If the user ignores it, the next
+//   switch-away updates.
+// Then the page reloads once on controllerchange. Drafts (lib/draft.js) keep typed input over the reload.
 
-export const STARTUP_WINDOW_MS = 2000;
 export const CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const INTERACTIONS = ['pointerdown', 'keydown', 'input'];
 
 /**
- * What to do with the waiting worker: 'now' (activate and reload), 'on-hide' (wait until the page is hidden)
+ * What to do with the waiting worker: 'now' (activate and reload), 'prompt' (show the Update ready bar)
  * or 'not-yet' (no new version is waiting).
  */
-export function updateAction({ waiting, hidden, interacted, sinceLoadMs }) {
+export function updateAction({ waiting, hidden, interacted }) {
   if (!waiting) return 'not-yet';
-  if (hidden) return 'now';
-  if (!interacted && sinceLoadMs <= STARTUP_WINDOW_MS) return 'now';
-  return 'on-hide';
+  return hidden || !interacted ? 'now' : 'prompt';
+}
+
+/** Appends the Update ready bar (one at most). Text is static; styles are in app.css (CSP). */
+function showUpdateBar(onReload) {
+  if (document.querySelector('.update-bar')) return;
+  const bar = document.createElement('div');
+  bar.className = 'update-bar';
+  bar.setAttribute('role', 'status');
+  const text = document.createElement('span');
+  text.textContent = 'A new version of Squirrel is ready.';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Reload';
+  button.addEventListener('click', onReload);
+  bar.append(text, button);
+  document.body.append(bar);
 }
 
 /**
@@ -56,9 +70,14 @@ export async function watchForUpdates(registered, { beforeReload = async () => {
       waiting: Boolean(registration.waiting),
       hidden: document.visibilityState === 'hidden',
       interacted,
-      sinceLoadMs: performance.now(),
     });
     if (action === 'now') registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+    if (action === 'prompt') {
+      showUpdateBar(async () => {
+        await beforeReload();
+        registration.waiting?.postMessage({ type: 'SKIP_WAITING' });
+      });
+    }
     return action === 'now';
   }
 

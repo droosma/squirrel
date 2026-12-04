@@ -227,6 +227,13 @@ button.small { padding: 0.35rem 0.75rem; }
 button.danger { background: var(--warn); border-color: var(--warn); color: var(--accent-fg); }
 button.secondary.danger { background: transparent; color: var(--warn); }
 
+.update-bar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
+  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+  padding: 0.5rem 1rem; background: var(--bg); border-top: 1px solid var(--accent);
+}
+.update-bar button { min-height: 2.75rem; }
+
 .sticky-actions { position: sticky; bottom: 0; background: var(--bg); padding: 0.75rem 0; }
 
 .filter-row { display: flex; gap: 1rem; margin-top: 0.5rem; }

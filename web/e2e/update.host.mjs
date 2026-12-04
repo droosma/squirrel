@@ -4,7 +4,7 @@
 // - no mixed versions (BUG-6): a page loaded after a deploy, before the new version activates, gets the old HTML with
 //   the old JS. No page load mixes the HTML and the JS of two versions;
 // - a share stored while the host is down survives the update and syncs after login;
-// - path B: after an interaction, the new version waits until the page is hidden;
+// - path B: after an interaction, a bar offers Reload; the new version also activates when the page is hidden;
 // - drafts: typed note and tags survive a forced reload, on the note page and in the list's edit form.
 // Run: dotnet build src/Squirrel.Api.Web, then cd web && npm run check:install.
 import { after, before, test } from 'node:test';
@@ -51,7 +51,7 @@ async function deploy(build) {
 /**
  * Installs the new version and waits until it is waiting, on a page that does not run lib/update.js (/version.json).
  * The next page load then starts with a new version ready: the path A condition. The install time of a freshly started
- * host is then not part of the check (an install that takes longer than STARTUP_WINDOW_MS correctly gives path B).
+ * host is then not part of the check.
  * The decision rules have unit tests (tests/update.test.js).
  */
 async function installNewVersion(v) {
@@ -193,6 +193,7 @@ test('path B: after an interaction, the new version waits and activates when the
   await p.waitFor(`navigator.serviceWorker.getRegistration().then((r) => r.waiting !== null)`, { timeout: 20000, what: 'new version waiting' });
   await sleep(1000);
   assert.equal(await p.evaluate(`window.__oldPage === true`), true, 'no reload while the user is on the page');
+  assert.equal(await p.evaluate(`document.querySelectorAll('.update-bar[role=status]').length`), 1, 'one Update ready bar');
   assert.equal(await build(), 'v2');
 
   await p.evaluate(`Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
@@ -240,4 +241,19 @@ test('list edit form: typed input survives a forced reload; cancel clears the dr
   // A failed Background Sync run rejects on purpose (the browser retries it), while the host was down.
   const errors = workerErrors.filter((e) => e.sourceURL?.startsWith(base) && !e.errorMessage.includes('retry later'));
   assert.deepEqual(errors, [], 'service worker errors');
+});
+
+test('Update ready bar: Reload on the note page runs the new version and keeps the draft', async () => {
+  await p.goto(`${base}/index.html`);
+  await share({ title: 'Bar share', text: 'https://bar.example/a', url: '' });
+  await p.type('#note', 'typed before the bar'); // an interaction
+  await deploy('v4');
+  await p.evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await p.waitFor(`document.querySelector('.update-bar button') !== null`, { timeout: 20000, what: 'update bar' });
+  assert.equal(await p.evaluate(`document.querySelector('.update-bar').textContent`), 'A new version of Squirrel is ready.Reload');
+  await p.evaluate(`window.__oldPage = true; document.querySelector('.update-bar button').click()`);
+  await p.waitFor(`!window.__oldPage && document.documentElement.dataset.build === undefined && document.getElementById('note')?.value === 'typed before the bar'`, { timeout: 20000, what: 'reload with draft' });
+  assert.equal(await p.evaluate(`document.querySelector('.update-bar')`), null);
+  await p.goto(`${base}/index.html`);
+  assert.equal(await build(), 'v4');
 });
