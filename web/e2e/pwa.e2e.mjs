@@ -411,7 +411,7 @@ test('list: the live socket moves the step bar and a settled message loads the f
     await until(() => mock.liveClients() > 0, 'socket open');
     const shot = async (name) => { // optional: SHOT=<prefix> saves phone-width light and dark screenshots as PR proof
       if (!process.env.SHOT) return;
-      await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 360, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 2, mobile: true }, p.sessionId);
       await p.evaluate(`document.querySelector('#server-list').scrollIntoView()`);
       await new Promise((r) => setTimeout(r, 700)); // let the width transition finish
       for (const scheme of ['light', 'dark']) {
@@ -466,7 +466,7 @@ test('list: a settled item shows its display title and links without a reload (C
     assert.deepEqual(await p.evaluate(`document.querySelectorAll('#server-list .links li').length`), 0);
     const shot = async (name) => { // optional: SHOT=<prefix> saves phone-width screenshots as PR proof
       if (!process.env.SHOT) return;
-      await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 360, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 2, mobile: true }, p.sessionId);
       await p.evaluate(`document.querySelector('#server-list').scrollIntoView()`);
       const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
       await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-${name}.png`, Buffer.from(data.data, 'base64'));
@@ -939,9 +939,9 @@ test('list: the Fraunces wordmark font loads from the host (font-src self)', asy
   assert.equal(await p.evaluate(`document.fonts.check('600 16px Fraunces')`), true);
 });
 
-const shotRows = async (name) => { // optional: SHOT=<prefix> saves phone-width light and dark screenshots as PR proof
+const shotRows = async (name, height = 360) => { // optional: SHOT=<prefix> saves phone-width light and dark screenshots as PR proof
   if (!process.env.SHOT) return;
-  await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 360, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+  await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 2, mobile: true }, p.sessionId);
   await p.evaluate(`document.querySelector('#server-list').scrollIntoView()`);
   await new Promise((r) => setTimeout(r, 700));
   for (const scheme of ['light', 'dark']) {
@@ -1044,5 +1044,23 @@ test('list: a failed row shows Retry in the art column; it posts fetch and the r
     await shotRows('retry');
   } finally {
     mock.state.items.delete('r1');
+  }
+});
+
+test('list: phone-width proof shots of the compact rows and the open menu (#228, SHOT only)', async (t) => {
+  if (!process.env.SHOT) return t.skip('SHOT not set');
+  mock.seed([
+    { id: 'p1', url: 'https://www.instagram.com/reel/abc123/', title: 'Building a personal agent setup with Claude Code', sourceType: 'instagram', capturedAt: '2026-11-30T10:00:00.000Z', status: 'processing', progress: { step: 'extract', index: 2, total: 4 } },
+    { id: 'p2', url: 'https://arxiv.org/abs/1706.03762', title: 'Attention Is All You Need', sourceType: 'arxiv', capturedAt: '2026-11-30T09:00:00.000Z', status: 'summarised', summary: 'Introduces the Transformer, a network built only on attention.', tags: ['ml', 'papers'] },
+    { id: 'p3', url: 'https://example.com/members/article', title: 'example.com/members/article', sourceType: 'web', capturedAt: '2026-11-30T08:00:00.000Z', status: 'failed' },
+  ]);
+  try {
+    await p.goto(`${base}/index.html?q=`);
+    await p.waitFor(`document.querySelectorAll('#server-list li').length >= 3`, { what: 'rows' });
+    await shotRows('list', 760);
+    await p.evaluate(`document.querySelectorAll('#server-list .row-menu summary')[1].click()`);
+    await shotRows('menu', 760);
+  } finally {
+    for (const id of ['p1', 'p2', 'p3']) mock.state.items.delete(id);
   }
 });

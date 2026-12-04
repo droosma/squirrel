@@ -771,7 +771,8 @@ function itemShell({ title, url, badges, note, tags, onTag, capturedAt }) {
   if (!Number.isNaN(when)) {
     const time = document.createElement('time');
     time.dateTime = capturedAt;
-    time.textContent = new Date(when).toLocaleString();
+    time.textContent = new Date(when).toLocaleDateString();
+    time.title = new Date(when).toLocaleString();
     meta.append(time);
   }
   li.append(meta);
