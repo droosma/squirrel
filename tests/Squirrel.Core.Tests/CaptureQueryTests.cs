@@ -50,7 +50,7 @@ public class CaptureQueryTests
     public void More_than_ten_values_are_an_invalid_filter_naming_the_parameter(string name)
     {
         Assert.Null(Parse(string.Join("&", Enumerable.Repeat($"{name}=x", 11)), out var error));
-        Assert.Equal("invalid-filter", error!.Code);
+        Assert.Equal("invalid-filter", error!.Error);
         Assert.Contains(name, error.Message);
         Assert.NotNull(Parse(string.Join("&", Enumerable.Repeat($"{name}=x", 10)), out _));
     }
@@ -74,7 +74,7 @@ public class CaptureQueryTests
     [Fact]
     public void A_repeated_single_value_parameter_uses_the_first_value()
     {
-        Assert.Equal("captured", Parse("status=captured&status=failed").Status);
+        Assert.Equal(7, Parse("pageSize=7&pageSize=9").PageSize);
     }
 
     [Theory]
