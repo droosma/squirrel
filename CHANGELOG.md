@@ -11,12 +11,13 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [0.7.0] - 2026-12-04
 
-This release gives every item a descriptive title and restyles the step progress bar.
+This release gives every item a descriptive title, restyles the step progress bar, and adds colour tones and rounder shapes to the app.
 
 ### Changed
 
 - The title of an item is now a descriptive title that Claude writes in the summary step (D62). A confirmed GitHub link title still wins (D60).
 - The step progress bar uses the app colours and the pill shape, in light and dark (#207).
+- Status badges use colour tones (info, ok, attention, danger), and buttons and cards have rounder corners (#211).
 - **Owner action:** items saved before this release keep their old title. To get the new title, reprocess each item from the "summarise" step.
 
 ## [0.6.0] - 2026-12-04
