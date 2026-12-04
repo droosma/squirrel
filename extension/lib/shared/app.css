@@ -207,9 +207,22 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
 .oauth-github { background: #24292f; border-color: #57606a; color: #fff; }
 
 .run-progress { display: flex; align-items: center; gap: 0.5rem; color: var(--muted); }
-.run-progress progress { flex: 1; max-width: 20rem; }
+.run-progress progress { flex: 1; max-width: 20rem; appearance: none; -webkit-appearance: none; height: 0.5rem; border: 0; border-radius: 999px; background: var(--border); overflow: hidden; }
+.run-progress progress::-webkit-progress-bar { background: var(--border); border-radius: 999px; }
+.run-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; transition: width 0.3s ease; }
+.run-progress progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; transition: width 0.3s ease; }
+.run-progress progress:indeterminate,
+.run-progress progress:indeterminate::-webkit-progress-bar {
+  background: linear-gradient(90deg, transparent 0 35%, var(--accent) 35% 65%, transparent 65% 100%) var(--border);
+  background-size: 200% 100%;
+  background-repeat: no-repeat;
+  animation: run-progress-slide 1.2s linear infinite;
+}
+.run-progress progress:indeterminate::-moz-progress-bar { background: transparent; }
+@keyframes run-progress-slide { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .run-progress progress:indeterminate { animation: none; }
-  .run-progress progress:indeterminate::-webkit-progress-bar,
-  .run-progress progress:indeterminate::-moz-progress-bar { animation: none; }
+  .run-progress progress::-webkit-progress-value,
+  .run-progress progress::-moz-progress-bar { transition: none; }
+  .run-progress progress:indeterminate,
+  .run-progress progress:indeterminate::-webkit-progress-bar { animation: none; background: var(--accent); }
 }

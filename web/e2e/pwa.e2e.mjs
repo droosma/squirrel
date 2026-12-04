@@ -386,15 +386,24 @@ test('list: the live socket moves the step bar and a settled message loads the f
     await p.goto(`${base}/index.html?q=Live`);
     await p.waitFor(`${rowText}.includes('Processing…') && document.querySelector('#server-list progress:not([value])')`, { what: 'indeterminate bar' });
     await until(() => mock.liveClients() > 0, 'socket open');
-    mock.push({ type: 'progress', id: 'l1', status: 'processing', progress: { step: 'extract', index: 2, total: 4 } });
-    await p.waitFor(`${rowText}.includes('Step 2 of 4: extract')`, { what: 'step label' });
-    const shot = async (name) => { // optional: SHOT=<prefix> saves phone-width screenshots as PR proof
+    const shot = async (name) => { // optional: SHOT=<prefix> saves phone-width light and dark screenshots as PR proof
       if (!process.env.SHOT) return;
       await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 360, deviceScaleFactor: 2, mobile: true }, p.sessionId);
       await p.evaluate(`document.querySelector('#server-list').scrollIntoView()`);
-      const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
-      await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-${name}.png`, Buffer.from(data.data, 'base64'));
+      await new Promise((r) => setTimeout(r, 700)); // let the width transition finish
+      for (const scheme of ['light', 'dark']) {
+        await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+        const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+        await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-${name}-${scheme}.png`, Buffer.from(data.data, 'base64'));
+      }
+      await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, p.sessionId);
     };
+    const bar = (prop) => p.evaluate(`getComputedStyle(document.querySelector('#server-list progress'))['${prop}']`);
+    assert.equal(await bar('borderTopLeftRadius'), '999px'); // pill bar (#207)
+    assert.notEqual(await bar('animationName'), 'none'); // queued bar slides
+    await shot('queued');
+    mock.push({ type: 'progress', id: 'l1', status: 'processing', progress: { step: 'extract', index: 2, total: 4 } });
+    await p.waitFor(`${rowText}.includes('Step 2 of 4: extract')`, { what: 'step label' });
     await shot('running');
     assert.equal(await p.evaluate(`document.querySelector('#server-list progress').value + '/' + document.querySelector('#server-list progress').max`), '1/4');
     Object.assign(mock.state.items.get('l1'), { status: 'summarised', summary: 'Settled by socket.' });
