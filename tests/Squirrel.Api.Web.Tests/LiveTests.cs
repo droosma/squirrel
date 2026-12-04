@@ -37,7 +37,7 @@ public sealed class LiveTests : IDisposable
         public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref calls);
-            Assert.Equal("processing", query.Status);
+            Assert.Equal(["processing"], query.Statuses);
             lock (Items)
             {
                 return Task.FromResult(new CapturePage([.. Items.Where(i => i.Status == "processing")], null));
