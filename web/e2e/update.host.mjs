@@ -251,6 +251,14 @@ test('Update ready bar: Reload on the note page runs the new version and keeps t
   await p.evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await p.waitFor(`document.querySelector('.update-bar button') !== null`, { timeout: 20000, what: 'update bar' });
   assert.equal(await p.evaluate(`document.querySelector('.update-bar').textContent`), 'A new version of Squirrel is ready.Reload');
+  if (process.env.SHOT) { // optional: SHOT=<prefix> saves phone-width light and dark screenshots as PR proof
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 640, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+    for (const scheme of ['light', 'dark']) {
+      await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+      const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+      await writeFile(`${process.env.SHOT}-update-bar-${scheme}.png`, Buffer.from(data.data, 'base64'));
+    }
+  }
   await p.evaluate(`window.__oldPage = true; document.querySelector('.update-bar button').click()`);
   await p.waitFor(`!window.__oldPage && document.documentElement.dataset.build === undefined && document.getElementById('note')?.value === 'typed before the bar'`, { timeout: 20000, what: 'reload with draft' });
   assert.equal(await p.evaluate(`document.querySelector('.update-bar')`), null);
