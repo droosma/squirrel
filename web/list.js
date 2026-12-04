@@ -9,7 +9,7 @@ import { createDraft, draftKeys } from './lib/draft.js';
 import { buildQuery, editBody, failureMessage, FROM_STEPS, hasFilters, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
 import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
-import { archiveOutcome, suggestionPatch } from './lib/row-rules.js';
+import { archiveOutcome, suggestionPatch, toneFor } from './lib/row-rules.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
 import { connectLive } from './lib/live.js';
@@ -250,7 +250,7 @@ function serverItem(item) {
   const li = itemShell({
     title: item.displayTitle || item.title,
     url: item.url,
-    badges: [item.status, item.sourceType, item.archivedAt ? 'archived' : null],
+    badges: [{ text: item.status, tone: toneFor(item.status) }, item.sourceType, item.archivedAt ? 'archived' : null],
     note: item.note,
     tags: item.tags,
     onTag: filterByTag,
@@ -385,7 +385,11 @@ function showBar(li, item) {
 // Updates status, help, summary, tags and open step details of one row in place. The edit form and focus stay.
 function applyItem(li, item) {
   const badge = li.querySelector('.meta .badge');
-  if (badge) badge.textContent = item.status;
+  if (badge) {
+    badge.textContent = item.status;
+    const tone = toneFor(item.status);
+    badge.className = tone ? `badge tone-${tone}` : 'badge';
+  }
   const heading = li.querySelector(':scope > h3');
   if (heading) heading.textContent = item.displayTitle || item.title || item.url || '(no title)';
   const links = linksList(item);
@@ -682,8 +686,8 @@ function itemShell({ title, url, badges, note, tags, onTag, capturedAt }) {
   meta.className = 'meta';
   for (const badge of badges.filter(Boolean)) {
     const span = document.createElement('span');
-    span.className = 'badge';
-    span.textContent = String(badge);
+    span.className = badge.tone ? `badge tone-${badge.tone}` : 'badge';
+    span.textContent = String(badge.text ?? badge);
     meta.append(span);
   }
   const when = Date.parse(capturedAt);
