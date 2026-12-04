@@ -9,6 +9,16 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-04
+
+This release gives every item a descriptive title and restyles the step progress bar.
+
+### Changed
+
+- The title of an item is now a descriptive title that Claude writes in the summary step (D62). A confirmed GitHub link title still wins (D60).
+- The step progress bar uses the app colours and the pill shape, in light and dark (#207).
+- **Owner action:** items saved before this release keep their old title. To get the new title, reprocess each item from the "summarise" step.
+
 ## [0.6.0] - 2026-12-04
 
 This release adds a step progress bar to the PWA list and fixes the findings of the code review and the security review.
@@ -199,7 +209,8 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.6.0...HEAD
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/droosma/squirrel/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/droosma/squirrel/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/droosma/squirrel/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/droosma/squirrel/compare/v0.4.0...v0.4.1
