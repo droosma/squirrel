@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { delayFor, FINAL_STATUSES, isFinal, isSettled, LIMIT_MS, liveLabel, nextBatch, shouldPoll, stepsSignature } from '../lib/watch.js';
+import { delayFor, FINAL_STATUSES, isFinal, isSettled, LIMIT_MS, nextBatch, shouldPoll, stepsSignature } from '../lib/watch.js';
 
 test('final statuses', () => {
   assert.deepEqual(FINAL_STATUSES.filter((s) => !isFinal(s)), []);
@@ -30,11 +30,6 @@ test('a captured item settles when it gets a final status', () => {
   const baseline = { status: 'captured', signature: stepsSignature({}) };
   assert.equal(isSettled({ status: 'captured' }, baseline), false);
   assert.equal(isSettled({ status: 'summarised', steps: [] }, baseline), true);
-});
-
-test('live labels', () => {
-  assert.equal(liveLabel('processing'), 'Processing…');
-  assert.equal(liveLabel('captured'), 'Queued…');
 });
 
 test('nextBatch rotates through all ids and drops finished ones', () => {

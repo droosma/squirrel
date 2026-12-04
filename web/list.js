@@ -12,8 +12,10 @@ import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
 import { archiveOutcome, suggestionPatch } from './lib/row-rules.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
+import { connectLive } from './lib/live.js';
+import { barFor } from './lib/progress.js';
 import { suggestionsFor } from './lib/suggestions.js';
-import { delayFor, isExpired, isFinal, isSettled, liveLabel, nextBatch, shouldPoll, stepsSignature } from './lib/watch.js';
+import { delayFor, isExpired, isFinal, isSettled, nextBatch, shouldPoll, stepsSignature } from './lib/watch.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -273,10 +275,23 @@ let watchTimer = null;
 let watchTick = 0;
 let watchStart = 0;
 let watchCursor = 0;
+let live = null; // the /api/live socket (lib/live.js), opened with the first watched item
+let liveOpen = false; // while it is open, the poll watch only checks at the slowest delay
+
+function onProgress({ id, status, progress }) {
+  const w = watched.get(id);
+  if (w?.li.isConnected) showBar(w.li, { status, progress });
+}
+
+function onSettled({ id }) {
+  const w = watched.get(id);
+  if (w) pollOne(id, w);
+}
 
 function watchItem(li, item, baseline = { status: item.status, signature: stepsSignature(item) }) {
   watched.set(item.id, { li, baseline });
-  setLive(li, liveLabel(item.status));
+  showBar(li, item);
+  live ??= connectLive({ onProgress, onSettled, onState: (open) => { if (open !== liveOpen) { liveOpen = open; scheduleWatch(); } } });
   watchTick = 0;
   watchStart = Date.now();
   scheduleWatch();
@@ -285,7 +300,7 @@ function watchItem(li, item, baseline = { status: item.status, signature: stepsS
 function scheduleWatch() {
   clearTimeout(watchTimer);
   watchTimer = null;
-  if (watched.size > 0 && !document.hidden) watchTimer = setTimeout(pollWatched, delayFor(watchTick));
+  if (watched.size > 0 && !document.hidden) watchTimer = setTimeout(pollWatched, delayFor(liveOpen ? Infinity : watchTick));
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -299,7 +314,10 @@ async function pollWatched() {
   for (const [id, w] of watched) if (!w.li.isConnected) watched.delete(id);
   if (watched.size === 0) return;
   if (isExpired(Date.now() - watchStart)) {
-    for (const { li } of watched.values()) setLive(li, 'Still processing. Reload later.');
+    for (const { li } of watched.values()) {
+      showBar(li, null);
+      setLive(li, 'Still processing. Reload later.');
+    }
     watched.clear();
     return;
   }
@@ -308,7 +326,7 @@ async function pollWatched() {
   watchCursor = next.cursor;
   const results = await Promise.all(next.batch.map((id) => pollOne(id, watched.get(id))));
   if (results.includes('auth')) {
-    for (const { li } of watched.values()) setLive(li, '');
+    for (const { li } of watched.values()) showBar(li, null);
     watched.clear();
     await showAuthProblem($('banner'));
     return;
@@ -331,19 +349,37 @@ async function pollOne(id, { li, baseline }) {
   applyItem(li, item);
   if (isSettled(item, baseline)) {
     watched.delete(id);
-    setLive(li, '');
+    showBar(li, null);
   } else {
-    setLive(li, liveLabel(item.status));
+    showBar(li, item);
   }
   return 'ok';
 }
 
-const LIVE_TEXTS = new Set(['Queued…', 'Processing…', 'Still processing. Reload later.']);
-// Shows the live state in the row message, unless the row shows something else (for example a save error).
+// Shows a message in the row message, unless the row shows something else (for example a save error).
 function setLive(li, text) {
-  if (li.reprocessButton) li.reprocessButton.disabled = text === 'Queued…' || text === 'Processing…'; // no double queue while a job is pending
   const message = li.querySelector('p.status');
-  if (message && (message.textContent === '' || LIVE_TEXTS.has(message.textContent))) message.textContent = text;
+  if (message && (message.textContent === '' || message.textContent === 'Still processing. Reload later.')) message.textContent = text;
+}
+
+// The bar of a running row (lib/progress.js). A null item removes it. A not final item without a bar rule shows as queued.
+function showBar(li, item) {
+  const bar = item && (barFor(item) ?? barFor({ status: 'captured' }));
+  if (li.reprocessButton) li.reprocessButton.disabled = Boolean(bar); // no double queue while a job is pending
+  let box = li.querySelector(':scope > .run-progress');
+  if (!bar) return box?.remove();
+  if (!box) {
+    box = line('run-progress', '', 'div');
+    box.append(document.createElement('progress'), line('', '', 'span'));
+    li.querySelector('.actions')?.parentElement.before(box);
+  }
+  const [meter, label] = box.children;
+  if (bar.value === null) meter.removeAttribute('value');
+  else meter.value = bar.value;
+  if (bar.max === null) meter.removeAttribute('max');
+  else meter.max = bar.max;
+  meter.setAttribute('aria-label', bar.label);
+  label.textContent = bar.label;
 }
 
 // Updates status, help, summary, tags and open step details of one row in place. The edit form and focus stay.
@@ -488,7 +524,6 @@ function itemActions(item, li) {
         const now = await callApi('GET', item.id, null, message, { busy: 'Queueing...', failed: 'Not loaded' });
         const current = now?.body ?? item;
         watchItem(li, current, { status: current.status, signature: stepsSignature(current) });
-        message.textContent = liveLabel('captured');
         back();
       }),
       button('Cancel', 'secondary', back),

@@ -376,6 +376,46 @@ test('list: a captured item updates by itself when the worker finishes it; only 
   }
 });
 
+test('list: the live socket moves the step bar and a settled message loads the final item (#191)', async () => {
+  mock.state.live = true;
+  mock.seed([{ id: 'l1', url: 'https://example.com/l1', title: 'Live me', capturedAt: '2026-11-30T10:00:00.000Z', status: 'processing' }]);
+  try {
+    await p.goto(`${base}/index.html?q=Live`);
+    await p.waitFor(`${rowText}.includes('Processing…') && document.querySelector('#server-list progress:not([value])')`, { what: 'indeterminate bar' });
+    await until(() => mock.liveClients() > 0, 'socket open');
+    mock.push({ type: 'progress', id: 'l1', status: 'processing', progress: { step: 'extract', index: 2, total: 4 } });
+    await p.waitFor(`${rowText}.includes('Step 2 of 4: extract')`, { what: 'step label' });
+    const shot = async (name) => { // optional: SHOT=<prefix> saves phone-width screenshots as PR proof
+      if (!process.env.SHOT) return;
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 360, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+      await p.evaluate(`document.querySelector('#server-list').scrollIntoView()`);
+      const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+      await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-${name}.png`, Buffer.from(data.data, 'base64'));
+    };
+    await shot('running');
+    assert.equal(await p.evaluate(`document.querySelector('#server-list progress').value + '/' + document.querySelector('#server-list progress').max`), '1/4');
+    Object.assign(mock.state.items.get('l1'), { status: 'summarised', summary: 'Settled by socket.' });
+    mock.push({ type: 'settled', id: 'l1' });
+    await p.waitFor(`${rowText}.includes('Settled by socket.') && !document.querySelector('#server-list progress')`, { what: 'final item', timeout: 5000 });
+    await shot('settled');
+  } finally {
+    mock.state.live = false;
+    mock.state.items.delete('l1');
+  }
+});
+
+test('list: with the socket refused, the poll watch still fills the bar and settles the row (#191)', async () => {
+  mock.seed([{ id: 'l2', url: 'https://example.com/l2', title: 'Poll me', capturedAt: '2026-11-30T10:00:00.000Z', status: 'processing', progress: { step: 'fetch', index: 1, total: 4 } }]);
+  try {
+    await p.goto(`${base}/index.html?q=Poll`);
+    await p.waitFor(`${rowText}.includes('Step 1 of 4: fetch')`, { what: 'bar from the list answer' });
+    Object.assign(mock.state.items.get('l2'), { status: 'summarised', summary: 'Settled by poll.', progress: null });
+    await p.waitFor(`${rowText}.includes('Settled by poll.') && !document.querySelector('#server-list progress')`, { what: 'settled by poll', timeout: 10000 });
+  } finally {
+    mock.state.items.delete('l2');
+  }
+});
+
 test('list: a settled item shows its display title and links without a reload (CQ-4)', async () => {
   mock.seed([{ id: 'w2', url: 'https://www.instagram.com/reel/w2/', title: 'Reel', sourceType: 'instagram', capturedAt: '2026-11-30T10:00:00.000Z' }]);
   try {

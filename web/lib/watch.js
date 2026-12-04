@@ -42,8 +42,3 @@ export function stepsSignature(item) {
 export function isSettled(item, baseline) {
   return isFinal(item.status) && (item.status !== baseline.status || stepsSignature(item) !== baseline.signature);
 }
-
-/** The row text while an item is watched. A status that is not final and not `captured` shows as processing. */
-export function liveLabel(status) {
-  return status === 'processing' ? 'Processing…' : 'Queued…';
-}
