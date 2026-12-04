@@ -205,6 +205,7 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
 /* Welcome page and sign-in buttons. */
 .welcome { text-align: center; padding: 1.5rem 0; }
 .welcome h1 { font-family: Fraunces, Georgia, serif; font-weight: 600; font-size: 2.2rem; margin: 0.25rem 0; }
+.welcome svg { display: block; margin: 0 auto; }
 .welcome .voice { font-size: 1.1rem; }
 .saved-row { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.5rem; }
 .saved-row .voice { margin: 0; }
