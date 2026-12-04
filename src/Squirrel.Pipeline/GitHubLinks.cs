@@ -185,7 +185,7 @@ public sealed class GitHubClient(HttpClient http, GitHubOptions options, TimePro
 /// </summary>
 public sealed partial class GitHubLinks(IGitHubClient github, GitHubOptions options) : IHandler
 {
-    private const int MaxCaptionRepos = 5;
+    private const int MaxCaptionRepos = 2;
     private const int MaxPossessiveLookups = 2;
     private const int MaxAuthorRepos = 30;
     private const int MaxAuthorMatches = 3;
