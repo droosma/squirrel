@@ -49,4 +49,32 @@ public class WriteRulesTests
 
     [Fact]
     public void Origin_is_checked_before_content_type() => Assert.Equal(403, Status(["https://evil.example"], hasBody: true, contentType: "text/plain"));
+
+    [Fact]
+    public void Refusals_carry_the_contract_error_code_and_a_message()
+    {
+        var origin = WriteRules.Check(["https://evil.example"], "", App, Extensions, false, null)!;
+        var media = WriteRules.Check([], "", App, Extensions, true, "text/plain")!;
+
+        Assert.Equal(new ErrorResponse("forbidden-origin", "The request must come from this site or an allowed browser extension."), origin.Body);
+        Assert.Equal(new ErrorResponse("unsupported-media-type", "The body must have Content-Type: application/json."), media.Body);
+    }
+
+    [Fact]
+    public void Extension_origins_are_trimmed_and_empty_entries_dropped()
+    {
+        var origins = ExtensionOrigins.Parse(" chrome-extension://a/ , ,moz-extension://b ");
+
+        Assert.True(origins.Contains("chrome-extension://a"));
+        Assert.True(origins.Contains("moz-extension://b"));
+        Assert.False(origins.Contains(""));
+        Assert.False(origins.Contains(" chrome-extension://a/ "));
+    }
+
+    [Fact]
+    public void No_setting_means_no_extension_origin()
+    {
+        Assert.False(ExtensionOrigins.Parse(null).Contains(""));
+        Assert.False(ExtensionOrigins.Parse("").Contains("chrome-extension://a"));
+    }
 }
