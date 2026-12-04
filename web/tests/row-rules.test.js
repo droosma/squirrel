@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { archiveOutcome, suggestionPatch } from '../lib/row-rules.js';
+import { archiveOutcome, suggestionPatch, toneFor } from '../lib/row-rules.js';
 import { suggestionsFor } from '../lib/suggestions.js';
 
 test('suggestionPatch adds the tapped tag after the item tags', () => {
@@ -29,4 +29,15 @@ test('archiveOutcome: the row stays when it still matches the Show filter, else 
   assert.equal(archiveOutcome('false', false), 'replace');
   assert.equal(archiveOutcome('true', false), 'remove'); // Archived list, item now restored
   assert.equal(archiveOutcome('true', true), 'replace');
+});
+
+test('toneFor maps each status to its tone', () => {
+  const table = {
+    captured: 'info', processing: 'info', summarised: 'ok', processed: 'ok',
+    'needs-extractor': 'attn', 'blocked-quota': 'attn', failed: 'danger', 'blocked-auth': 'danger',
+  };
+  for (const [status, tone] of Object.entries(table)) assert.equal(toneFor(status), tone, status);
+  assert.equal(toneFor(undefined), null);
+  assert.equal(toneFor('weird'), null);
+  assert.equal(toneFor('toString'), null);
 });

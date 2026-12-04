@@ -7,6 +7,16 @@ export function suggestionPatch(item, tag) {
   return { tags: have.includes(tag) ? [...have] : [...have, tag] };
 }
 
+const TONES = {
+  captured: 'info', processing: 'info', summarised: 'ok', processed: 'ok',
+  'needs-extractor': 'attn', 'blocked-quota': 'attn', failed: 'danger', 'blocked-auth': 'danger',
+};
+
+/** Tone of a status badge (D63): 'info' | 'ok' | 'attn' | 'danger', or null for an unknown status. */
+export function toneFor(status) {
+  return Object.hasOwn(TONES, status) ? TONES[status] : null;
+}
+
 /** After an archive toggle: 'replace' keeps the row (it still matches the "Show" filter), 'remove' makes it leave the list. */
 export function archiveOutcome(filter, archivedNow) {
   return matchesArchived(filter, archivedNow) ? 'replace' : 'remove';
