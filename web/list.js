@@ -9,7 +9,7 @@ import { createDraft, draftKeys } from './lib/draft.js';
 import { buildQuery, editBody, failureMessage, FROM_STEPS, hasFilters, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
 import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
-import { archiveOutcome, suggestionPatch, toneFor } from './lib/row-rules.js';
+import { archiveOutcome, isProblem, suggestionPatch, toneFor } from './lib/row-rules.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
 import { connectLive } from './lib/live.js';
@@ -252,22 +252,20 @@ function serverItem(item) {
   const li = itemShell({
     title: item.displayTitle || item.title,
     url: item.url,
-    badges: [{ text: item.status, tone: toneFor(item.status) }, item.sourceType, item.archivedAt ? 'archived' : null],
+    badges: [item.sourceType, { text: item.status, tone: toneFor(item.status), status: true }, item.archivedAt ? 'archived' : null],
     note: item.note,
     tags: item.tags,
     onTag: filterByTag,
     capturedAt: item.capturedAt,
   });
   li.dataset.id = item.id;
-  const help = statusHelp(item.status);
-  if (help) li.append(line('status-help', help));
   const summary = summaryOf(item);
   if (summary) li.append(line('summary', summary));
   const links = linksList(item);
   if (links) li.append(links);
   li.append(itemActions(item, li));
+  if (isProblem(item.status)) setRowArt(li, 'stuck', 56, item);
   showSuggestions(li, item);
-  if (squirrelFor(item.status) === 'stuck') setRowArt(li, 'stuck', 56);
   if (!isFinal(item.status)) watchItem(li, item);
   return li;
 }
@@ -368,19 +366,48 @@ function setLive(li, text) {
 
 const STASH_MS = 4000;
 
-function artBox(state, width) {
+const tail = (li) => li.querySelector(':scope > .row-tail'); // the insert point: everything above it is the card body
+
+// The art box: the squirrel on the left, one column on its right. A problem row adds the help text and Retry to the column.
+function artBox(state, width, item, li) {
   const box = line('run-art', '', 'div');
   box.dataset.state = state;
-  box.append(squirrelArt(document, state, width), line('voice', VOICE[state]));
+  const col = line('run-col', '', 'div');
+  col.append(line('voice', VOICE[state]));
+  if (state === 'stuck') col.append(line('status-help', statusHelp(item.status)), retryButton(item, li, li.querySelector('p.status')));
+  box.append(squirrelArt(document, state, width), col);
   return box;
 }
 
+function retryButton(item, li, message) {
+  const b = button('Retry', 'secondary', async () => {
+    b.disabled = true;
+    if (!(await startReprocess(item, li, message, 'fetch'))) b.disabled = false;
+  });
+  return b;
+}
+
+// POST /reprocess, then note what the item is now (status and steps) and start the watch. False when the request failed.
+async function startReprocess(item, li, message, from) {
+  const result = await callApi('POST', item.id, reprocessBody(from), message, { busy: 'Queueing...', failed: 'Not queued' });
+  if (!result) return false;
+  // The status stays as it is until the worker starts, so note what it is now (status and steps) to see the change.
+  const now = await callApi('GET', item.id, null, message, { busy: 'Queueing...', failed: 'Not loaded' });
+  const current = now?.body ?? item;
+  watchItem(li, current, { status: current.status, signature: stepsSignature(current) });
+  return true;
+}
+
 // The art that sits on the row itself, outside the run box: Stuck for a problem row, Stashed for a row that just settled.
-function setRowArt(li, state, width) {
+function setRowArt(li, state, width, item) {
   const old = li.querySelector(':scope > .run-art');
-  if (old?.dataset.state === state) return;
+  if (old?.dataset.state === state) {
+    const help = old.querySelector('.status-help');
+    if (help && item) help.textContent = statusHelp(item.status);
+    return;
+  }
   old?.remove();
-  if (state) li.querySelector('.actions')?.parentElement.before(artBox(state, width));
+  if (state) tail(li).before(artBox(state, width, item, li));
 }
 
 function showStashed(li) {
@@ -396,13 +423,19 @@ function showBar(li, item) {
   if (!bar) return box?.remove();
   if (!box) {
     box = line('run-progress', '', 'div');
-    box.append(line('', '', 'div'), line('step-bar', '', 'div'), line('', '', 'span'));
-    li.querySelector('.actions')?.parentElement.before(box);
+    box.append(line('run-col', '', 'div'));
+    box.lastChild.append(line('step-label', '', 'span'), line('step-bar', '', 'div'), line('voice', '', 'p'));
+    tail(li).before(box);
   }
   li.querySelector(':scope > .run-art')?.remove();
-  const [art, steps, label] = box.children;
-  const state = squirrelFor(item.status) ?? 'holding';
-  if (art.firstChild?.dataset.state !== state) art.replaceChildren(artBox(state, 78));
+  const state = [null, 'stuck'].includes(squirrelFor(item.status)) ? 'holding' : squirrelFor(item.status); // a queued retry of a problem row is not stuck
+  if (box.dataset.state !== state) {
+    box.dataset.state = state;
+    box.querySelector('svg')?.remove();
+    box.prepend(squirrelArt(document, state, 78));
+    box.querySelector('.voice').textContent = VOICE[state];
+  }
+  const steps = box.querySelector('.step-bar');
   const { count, done, now } = segmentsFor(bar);
   steps.className = bar.value === null ? 'step-bar waiting' : 'step-bar';
   steps.setAttribute('role', 'progressbar');
@@ -413,12 +446,12 @@ function showBar(li, item) {
   if (bar.value !== null) steps.setAttribute('aria-valuenow', bar.value);
   else steps.removeAttribute('aria-valuenow');
   steps.replaceChildren(...Array.from({ length: count }, (_, i) => line(i < done ? 'seg done' : i === now ? 'seg now' : 'seg', '', 'span')));
-  label.textContent = bar.label;
+  box.querySelector('.step-label').textContent = bar.label;
 }
 
 // Updates status, help, summary, tags and open step details of one row in place. The edit form and focus stay.
 function applyItem(li, item) {
-  const badge = li.querySelector('.meta .badge');
+  const badge = li.querySelector('.meta .badge[data-status]');
   if (badge) {
     badge.textContent = item.status;
     const tone = toneFor(item.status);
@@ -426,28 +459,24 @@ function applyItem(li, item) {
   }
   const heading = li.querySelector(':scope > h3');
   if (heading) heading.textContent = item.displayTitle || item.title || item.url || '(no title)';
+  li.querySelector('.row-menu summary')?.setAttribute('aria-label', `Actions for ${heading.textContent}`);
   const links = linksList(item);
   const oldLinks = li.querySelector(':scope > ul.links');
   if (oldLinks && links) oldLinks.replaceWith(links);
   else if (oldLinks) oldLinks.remove();
-  else if (links) li.querySelector('.actions')?.parentElement.before(links);
-  for (const [cls, text] of [['status-help', statusHelp(item.status)], ['summary', summaryOf(item)]]) {
-    const old = li.querySelector(`:scope > p.${cls}`);
-    if (!text) old?.remove();
-    else if (old) old.textContent = text;
-    else li.querySelector('.actions')?.parentElement.before(line(cls, text));
-  }
-  // The summary line goes after the help line: keep that order.
-  const help = li.querySelector(':scope > p.status-help');
-  const summary = li.querySelector(':scope > p.summary');
-  if (help && summary && help.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_PRECEDING) summary.before(help);
+  else if (links) tail(li).before(links);
+  const text = summaryOf(item);
+  const old = li.querySelector(':scope > p.summary');
+  if (!text) old?.remove();
+  else if (old) old.textContent = text;
+  else tail(li).before(line('summary', text));
   const fresh = itemShell({ title: '', badges: [], tags: item.tags, onTag: filterByTag }).querySelector('.item-tags');
   const tags = li.querySelector('.item-tags');
   if (tags && fresh) tags.replaceWith(fresh);
   else if (tags) tags.remove();
-  else if (fresh) li.querySelector('.meta').after(fresh);
+  else if (fresh) (li.querySelector(':scope > .url') ?? heading).after(fresh);
   showSuggestions(li, item);
-  if (squirrelFor(item.status) === 'stuck') setRowArt(li, 'stuck', 56);
+  if (isProblem(item.status)) setRowArt(li, 'stuck', 56, item);
   const panel = li.querySelector('.step-details');
   if (panel && !panel.hidden) panel.replaceChildren(...stepLines(item.steps).map((text) => line('', text, 'li')));
 }
@@ -495,7 +524,7 @@ function showSuggestions(li, item) {
     });
     return b;
   }));
-  li.querySelector('.actions')?.parentElement.before(row);
+  tail(li).before(row);
 }
 
 // "Added <tag> · Undo" for SHOW_MS. Undo sends a PATCH with the tags from before the tap.
@@ -514,18 +543,54 @@ function offerUndo(li, item, tag) {
   setTimeout(() => toast.remove(), SHOW_MS);
 }
 
+// The menu button sits at the end of the chip row. The panel holds the actions. Edit form, step details and message
+// stay in the row tail below the card body, so they stay visible when the menu closes.
+function rowMenu(title, actionsBox) {
+  const menu = document.createElement('details');
+  menu.className = 'row-menu';
+  const summary = document.createElement('summary');
+  summary.setAttribute('aria-label', `Actions for ${title}`);
+  summary.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>'; // static markup, no data
+  const panel = document.createElement('div');
+  panel.className = 'row-menu-panel';
+  panel.append(actionsBox);
+  menu.append(summary, panel);
+  return menu;
+}
+
+// One open menu at a time; Escape closes it and returns focus to its button.
+document.addEventListener('toggle', (event) => {
+  if (!event.target.matches?.('.row-menu[open]')) return;
+  for (const other of document.querySelectorAll('.row-menu[open]')) if (other !== event.target) other.open = false;
+}, true);
+document.addEventListener('keydown', (event) => {
+  const menu = event.key === 'Escape' && document.querySelector('.row-menu[open]');
+  if (!menu) return;
+  menu.open = false;
+  menu.querySelector('summary').focus();
+});
+
 function itemActions(item, li) {
   const box = document.createElement('div');
+  box.className = 'row-tail';
   const actions = document.createElement('div');
   actions.className = 'actions';
   const message = line('status', '');
   message.setAttribute('role', 'status');
   const archived = Boolean(item.archivedAt);
+  const title = li.querySelector(':scope > h3').textContent;
+  const menu = rowMenu(title, actions);
+  li.querySelector('.meta').append(menu);
+  const closeMenu = (focus = false) => { // an action has finished
+    menu.open = false;
+    if (focus) menu.querySelector('summary').focus();
+  };
 
   // restored: a draft from before a reload. The form opens once.
   const openEdit = (restored = null) => {
     if (actions.hidden) return;
     actions.hidden = true;
+    closeMenu();
     box.insertBefore(editForm(item, li, message, () => { actions.hidden = false; }, restored), message);
   };
   editOpeners.set(item.id, openEdit);
@@ -553,17 +618,11 @@ function itemActions(item, li) {
     const from = document.createElement('select');
     from.setAttribute('aria-label', 'Reprocess from step');
     from.append(...FROM_STEPS.map((step) => new Option(step, step)));
-    const back = () => { restore(); (reprocess.disabled ? details : reprocess).focus(); }; // a disabled button cannot take focus
+    const back = () => { restore(); closeMenu(true); }; // the menu button takes focus: the closed panel cannot
     actions.replaceChildren(
       from,
       button('Start', '', async () => {
-        const result = await callApi('POST', item.id, reprocessBody(from.value), message, { busy: 'Queueing...', failed: 'Not queued' });
-        if (!result) return;
-        // The status stays as it is until the worker starts, so note what it is now (status and steps) to see the change.
-        const now = await callApi('GET', item.id, null, message, { busy: 'Queueing...', failed: 'Not loaded' });
-        const current = now?.body ?? item;
-        watchItem(li, current, { status: current.status, signature: stepsSignature(current) });
-        back();
+        if (await startReprocess(item, li, message, from.value)) back();
       }),
       button('Cancel', 'secondary', back),
     );
@@ -574,6 +633,7 @@ function itemActions(item, li) {
   panel.className = 'step-details';
   panel.hidden = true;
   const details = button('Details', 'secondary', async () => {
+    closeMenu(true);
     if (!panel.hidden) {
       panel.hidden = true;
       details.setAttribute('aria-expanded', 'false');
@@ -587,7 +647,7 @@ function itemActions(item, li) {
   });
   details.setAttribute('aria-expanded', 'false');
   actions.append(edit, details, reprocess, archive, remove);
-  box.append(actions, panel, message);
+  box.append(panel, message);
   return box;
 }
 
@@ -698,6 +758,24 @@ function itemShell({ title, url, badges, note, tags, onTag, capturedAt }) {
   const li = document.createElement('li');
   li.className = 'item';
 
+  const meta = document.createElement('p');
+  meta.className = 'meta';
+  for (const badge of badges.filter(Boolean)) {
+    const span = document.createElement('span');
+    span.className = badge.tone ? `badge tone-${badge.tone}` : 'badge';
+    if (badge.status) span.dataset.status = '';
+    span.textContent = String(badge.text ?? badge);
+    meta.append(span);
+  }
+  const when = Date.parse(capturedAt);
+  if (!Number.isNaN(when)) {
+    const time = document.createElement('time');
+    time.dateTime = capturedAt;
+    time.textContent = new Date(when).toLocaleString();
+    meta.append(time);
+  }
+  li.append(meta);
+
   const heading = document.createElement('h3');
   heading.textContent = title || url || '(no title)';
   li.append(heading);
@@ -716,23 +794,6 @@ function itemShell({ title, url, badges, note, tags, onTag, capturedAt }) {
       li.append(line('url', url));
     }
   }
-
-  const meta = document.createElement('p');
-  meta.className = 'meta';
-  for (const badge of badges.filter(Boolean)) {
-    const span = document.createElement('span');
-    span.className = badge.tone ? `badge tone-${badge.tone}` : 'badge';
-    span.textContent = String(badge.text ?? badge);
-    meta.append(span);
-  }
-  const when = Date.parse(capturedAt);
-  if (!Number.isNaN(when)) {
-    const time = document.createElement('time');
-    time.dateTime = capturedAt;
-    time.textContent = new Date(when).toLocaleString();
-    meta.append(time);
-  }
-  li.append(meta);
 
   if (Array.isArray(tags) && tags.length > 0) {
     const row = document.createElement('div');

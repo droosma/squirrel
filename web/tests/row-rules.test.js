@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { archiveOutcome, suggestionPatch, toneFor } from '../lib/row-rules.js';
+import { archiveOutcome, isProblem, suggestionPatch, toneFor } from '../lib/row-rules.js';
 import { suggestionsFor } from '../lib/suggestions.js';
 
 test('suggestionPatch adds the tapped tag after the item tags', () => {
@@ -40,4 +40,9 @@ test('toneFor maps each status to its tone', () => {
   assert.equal(toneFor(undefined), null);
   assert.equal(toneFor('weird'), null);
   assert.equal(toneFor('toString'), null);
+});
+
+test('isProblem is true for the four problem statuses only', () => {
+  for (const status of ['failed', 'needs-extractor', 'blocked-auth', 'blocked-quota']) assert.equal(isProblem(status), true, status);
+  for (const status of ['captured', 'processing', 'summarised', 'processed', undefined]) assert.equal(isProblem(status), false, String(status));
 });
