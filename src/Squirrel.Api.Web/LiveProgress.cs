@@ -150,7 +150,7 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
         Dictionary<string, RunProgress?> now = [];
         try
         {
-            var query = new CaptureQuery("processing", null, null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
+            var query = new CaptureQuery(["processing"], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
             do
             {
                 var page = await captures.ListAsync(query, stop);

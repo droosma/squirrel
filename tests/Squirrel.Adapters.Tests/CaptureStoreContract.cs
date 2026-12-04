@@ -65,7 +65,7 @@ public abstract class CaptureStoreContract
 
         Assert.Equal(new CreateResult(true, "summarised"), await store.CreateIfAbsentAsync(item, CancellationToken.None));
 
-        var page = await store.ListAsync(new CaptureQuery(null, null, null, 50) { Archived = ArchivedFilter.All }, CancellationToken.None);
+        var page = await store.ListAsync(new CaptureQuery([], [], null, 50) { Archived = ArchivedFilter.All }, CancellationToken.None);
         Assert.Equal(JsonSerializer.Serialize(CaptureListItem.From(item), SquirrelJson.Options), JsonSerializer.Serialize(Assert.Single(page.Items), SquirrelJson.Options));
         Assert.Null(page.ContinuationToken);
         Assert.Equal(JsonSerializer.Serialize(item, SquirrelJson.Options), JsonSerializer.Serialize(await store.GetAsync("a", CancellationToken.None), SquirrelJson.Options));
@@ -95,7 +95,7 @@ public abstract class CaptureStoreContract
         var result = await store.CreateIfAbsentAsync(Item("a", Day(2)), CancellationToken.None);
 
         Assert.Equal(new CreateResult(false, "summarised"), result);
-        var page = await store.ListAsync(new CaptureQuery(null, null, null, 50), CancellationToken.None);
+        var page = await store.ListAsync(new CaptureQuery([], [], null, 50), CancellationToken.None);
         Assert.Equal(Day(1), Assert.Single(page.Items).CapturedAt);
     }
 
@@ -119,11 +119,24 @@ public abstract class CaptureStoreContract
         await store.CreateIfAbsentAsync(Item("new", Day(3), sourceType: "github"), CancellationToken.None);
         await store.CreateIfAbsentAsync(Item("mid", Day(2), status: "failed"), CancellationToken.None);
 
-        Assert.Equal(["new", "mid", "old"], await AllIds(store, new CaptureQuery(null, null, null, 50)));
-        Assert.Equal(["new", "old"], await AllIds(store, new CaptureQuery(null, "github", null, 50)));
-        Assert.Equal(["mid"], await AllIds(store, new CaptureQuery("failed", null, null, 50)));
-        Assert.Equal(["mid"], await AllIds(store, new CaptureQuery("failed", "web", null, 50)));
-        Assert.Empty(await AllIds(store, new CaptureQuery("failed", "github", null, 50)));
+        Assert.Equal(["new", "mid", "old"], await AllIds(store, new CaptureQuery([], [], null, 50)));
+        Assert.Equal(["new", "old"], await AllIds(store, new CaptureQuery([], ["github"], null, 50)));
+        Assert.Equal(["mid"], await AllIds(store, new CaptureQuery(["failed"], [], null, 50)));
+        Assert.Equal(["mid"], await AllIds(store, new CaptureQuery(["failed"], ["web"], null, 50)));
+        Assert.Empty(await AllIds(store, new CaptureQuery(["failed"], ["github"], null, 50)));
+    }
+
+    [Fact]
+    public async Task Several_statuses_and_source_types_match_any_value_and_combine_with_and()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("c1", Day(1)), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("f1", Day(2), status: "failed"), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("b1", Day(3), status: "blocked-auth", sourceType: "github"), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("b2", Day(4), status: "blocked-auth"), CancellationToken.None);
+
+        Assert.Equal(["b2", "b1", "f1"], await AllIds(store, new CaptureQuery(["failed", "blocked-auth"], [], null, 50)));
+        Assert.Equal(["b2", "f1"], await AllIds(store, new CaptureQuery(["failed", "blocked-auth"], ["web"], null, 50)));
     }
 
     [Fact]
@@ -135,10 +148,11 @@ public abstract class CaptureStoreContract
             await store.CreateIfAbsentAsync(Item(id, Day(day), status: status), CancellationToken.None);
         }
 
-        Assert.Equal(["e", "d", "c", "b", "a"], await AllIds(store, new CaptureQuery(null, null, null, 1)));
-        Assert.Equal(["e", "d", "c", "b", "a"], await AllIds(store, new CaptureQuery(null, null, null, 2)));
-        Assert.Equal(["e", "d", "c", "b", "a"], await AllIds(store, new CaptureQuery(null, null, null, 5)));
-        Assert.Equal(["e", "d", "b", "a"], await AllIds(store, new CaptureQuery("captured", null, null, 1)));
+        Assert.Equal(["e", "d", "c", "b", "a"], await AllIds(store, new CaptureQuery([], [], null, 1)));
+        Assert.Equal(["e", "d", "c", "b", "a"], await AllIds(store, new CaptureQuery([], [], null, 2)));
+        Assert.Equal(["e", "d", "c", "b", "a"], await AllIds(store, new CaptureQuery([], [], null, 5)));
+        Assert.Equal(["e", "d", "b", "a"], await AllIds(store, new CaptureQuery(["captured"], [], null, 1)));
+        Assert.Equal(["e", "d", "c", "b", "a"], await AllIds(store, new CaptureQuery(["failed", "captured"], ["web"], null, 1)));
     }
 
     [Fact]
@@ -147,10 +161,10 @@ public abstract class CaptureStoreContract
         var store = await EmptyStoreAsync();
         await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
         await store.CreateIfAbsentAsync(Item("b", Day(2)), CancellationToken.None);
-        var first = await store.ListAsync(new CaptureQuery(null, null, null, 1), CancellationToken.None);
+        var first = await store.ListAsync(new CaptureQuery([], [], null, 1), CancellationToken.None);
 
         await store.CreateIfAbsentAsync(Item("c", Day(3)), CancellationToken.None);
-        var rest = await AllIds(store, new CaptureQuery(null, null, first.ContinuationToken, 1));
+        var rest = await AllIds(store, new CaptureQuery([], [], first.ContinuationToken, 1));
 
         Assert.Equal("b", Assert.Single(first.Items).Id);
         Assert.Equal(["a"], rest);
@@ -164,10 +178,10 @@ public abstract class CaptureStoreContract
         var store = await EmptyStoreAsync();
         await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
 
-        await Assert.ThrowsAsync<InvalidContinuationTokenException>(() => store.ListAsync(new CaptureQuery(null, null, token, 50), CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidContinuationTokenException>(() => store.ListAsync(new CaptureQuery([], [], token, 50), CancellationToken.None));
     }
 
-    private static CaptureQuery All(int pageSize = 50) => new(null, null, null, pageSize) { Archived = ArchivedFilter.All };
+    private static CaptureQuery All(int pageSize = 50) => new([], [], null, pageSize) { Archived = ArchivedFilter.All };
 
     private static async Task<CaptureListItem> Single(ICaptureStore store, string id) =>
         (await store.ListAsync(All(100), CancellationToken.None)).Items.Single(i => i.Id == id);
@@ -180,7 +194,7 @@ public abstract class CaptureStoreContract
         var store = await EmptyStoreAsync();
         await StoreV1ItemAsync(store, "old", Day(1));
 
-        var item = Assert.Single((await store.ListAsync(new CaptureQuery(null, null, null, 50) { Untagged = true }, CancellationToken.None)).Items);
+        var item = Assert.Single((await store.ListAsync(new CaptureQuery([], [], null, 50) { Untagged = true }, CancellationToken.None)).Items);
         Assert.Equal(("old", 1), (item.Id, item.SchemaVersion));
         Assert.Empty(item.Tags);
         Assert.Null(item.ArchivedAt);
@@ -270,15 +284,15 @@ public abstract class CaptureStoreContract
         await store.CreateIfAbsentAsync(Item("active", Day(2)), CancellationToken.None);
         await store.CreateIfAbsentAsync(Item("done", Day(1), archivedAt: Day(3)), CancellationToken.None);
 
-        Assert.Equal(["active"], await AllIds(store, new CaptureQuery(null, null, null, 50)));
-        Assert.Equal(["done"], await AllIds(store, new CaptureQuery(null, null, null, 50) { Archived = ArchivedFilter.Archived }));
+        Assert.Equal(["active"], await AllIds(store, new CaptureQuery([], [], null, 50)));
+        Assert.Equal(["done"], await AllIds(store, new CaptureQuery([], [], null, 50) { Archived = ArchivedFilter.Archived }));
         Assert.Equal(["active", "done"], await AllIds(store, All()));
 
         await store.UpdateAsync("done", i => i with { ArchivedAt = null }, CancellationToken.None);
         await store.UpdateAsync("active", i => i with { ArchivedAt = Day(4) }, CancellationToken.None);
 
-        Assert.Equal(["done"], await AllIds(store, new CaptureQuery(null, null, null, 50)));
-        Assert.Equal(["active"], await AllIds(store, new CaptureQuery(null, null, null, 50) { Archived = ArchivedFilter.Archived }));
+        Assert.Equal(["done"], await AllIds(store, new CaptureQuery([], [], null, 50)));
+        Assert.Equal(["active"], await AllIds(store, new CaptureQuery([], [], null, 50) { Archived = ArchivedFilter.Archived }));
     }
 
     [Fact]
@@ -291,13 +305,13 @@ public abstract class CaptureStoreContract
         await store.CreateIfAbsentAsync(Item("none", Day(1)), CancellationToken.None);
         await store.CreateIfAbsentAsync(Item("archived", Day(5), tags: ["a"], archivedAt: Day(5)), CancellationToken.None);
 
-        Assert.Equal(["ab", "a"], await AllIds(store, new CaptureQuery(null, null, null, 50) { Tags = ["a"] }));
-        Assert.Equal(["ab"], await AllIds(store, new CaptureQuery(null, null, null, 50) { Tags = ["a", "b"] }));
-        Assert.Empty(await AllIds(store, new CaptureQuery(null, null, null, 50) { Tags = ["a", "c"] }));
-        Assert.Empty(await AllIds(store, new CaptureQuery(null, null, null, 50) { Tags = ["A"] }));
+        Assert.Equal(["ab", "a"], await AllIds(store, new CaptureQuery([], [], null, 50) { Tags = ["a"] }));
+        Assert.Equal(["ab"], await AllIds(store, new CaptureQuery([], [], null, 50) { Tags = ["a", "b"] }));
+        Assert.Empty(await AllIds(store, new CaptureQuery([], [], null, 50) { Tags = ["a", "c"] }));
+        Assert.Empty(await AllIds(store, new CaptureQuery([], [], null, 50) { Tags = ["A"] }));
         Assert.Equal(["archived", "ab", "a"], await AllIds(store, All() with { Tags = ["a"] }));
-        Assert.Equal(["none"], await AllIds(store, new CaptureQuery(null, null, null, 50) { Untagged = true }));
-        Assert.Equal(["ab"], await AllIds(store, new CaptureQuery("captured", "web", null, 50) { Tags = ["b"], Terms = ["ab"] }));
+        Assert.Equal(["none"], await AllIds(store, new CaptureQuery([], [], null, 50) { Untagged = true }));
+        Assert.Equal(["ab"], await AllIds(store, new CaptureQuery(["captured"], ["web"], null, 50) { Tags = ["b"], Terms = ["ab"] }));
     }
 
     [Fact]

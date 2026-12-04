@@ -48,6 +48,19 @@ public class CaptureV2Tests : IClassFixture<CaptureV2Tests.Host>
         (await Json(await Send(HttpMethod.Get, "/api/captures?pageSize=100&" + query, Allowed))).GetProperty("items").EnumerateArray()
             .Select(i => i.GetProperty("id").GetString()!).ToList();
 
+    [Fact]
+    public async Task Status_and_source_type_accept_several_values()
+    {
+        var id = await Create();
+
+        Assert.Contains(id, await Ids("status=failed&status=captured"));
+        Assert.Contains(id, await Ids("status=captured&sourceType=pdf&sourceType=web"));
+        Assert.DoesNotContain(id, await Ids("status=failed&status=blocked-auth"));
+        var response = await Send(HttpMethod.Get, "/api/captures?" + string.Join("&", Enumerable.Repeat("sourceType=web", 11)), Allowed);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("sourceType", (await Json(response)).GetProperty("message").GetString());
+    }
+
     [Theory]
     [InlineData(null, HttpStatusCode.Unauthorized)]
     [InlineData(Other, HttpStatusCode.Forbidden)]

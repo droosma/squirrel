@@ -152,11 +152,12 @@ public enum ArchivedFilter
 /// The filters of GET /api/captures. All filters combine with AND.
 /// Terms: every term is a case-insensitive, literal substring of note, title, displayTitle or url. Tags: the item has every tag (normalized).
 /// </summary>
-public sealed record CaptureQuery(string? Status, string? SourceType, string? ContinuationToken, int PageSize)
+public sealed record CaptureQuery(IReadOnlyList<string> Statuses, IReadOnlyList<string> SourceTypes, string? ContinuationToken, int PageSize)
 {
     public const int DefaultPageSize = 50;
     public const int MaxPageSize = 100;
     public const int MaxSearchLength = 200;
+    public const int MaxFilterValues = 10;
 
     public IReadOnlyList<string> Terms { get; init; } = [];
 
@@ -175,6 +176,8 @@ public sealed record CaptureQuery(string? Status, string? SourceType, string? Co
         error = null;
         string? First(string name) => values(name) is [var value, ..] && value.Length > 0 ? value : null;
 
+        List<string> Multi(string name) => values(name).Where(v => v.Length > 0).ToList();
+
         var size = DefaultPageSize;
         if (First("pageSize") is { } pageSize)
         {
@@ -185,6 +188,17 @@ public sealed record CaptureQuery(string? Status, string? SourceType, string? Co
             }
 
             size = Math.Min(size, MaxPageSize);
+        }
+
+        var statuses = Multi("status");
+        var sourceTypes = Multi("sourceType");
+        foreach (var (name, list) in new[] { ("status", statuses), ("sourceType", sourceTypes) })
+        {
+            if (list.Count > MaxFilterValues)
+            {
+                error = InvalidFilter($"{name} can be given at most {MaxFilterValues} times.");
+                return null;
+            }
         }
 
         var q = First("q") ?? "";
@@ -239,7 +253,7 @@ public sealed record CaptureQuery(string? Status, string? SourceType, string? Co
             return null;
         }
 
-        return new CaptureQuery(First("status"), First("sourceType"), First("continuationToken"), size)
+        return new CaptureQuery(statuses, sourceTypes, First("continuationToken"), size)
         {
             Terms = q.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
             Tags = tags,
@@ -250,8 +264,8 @@ public sealed record CaptureQuery(string? Status, string? SourceType, string? Co
 
     /// <summary>The contract's search and filter rules for one item. The in-memory store uses this; the other stores translate it to their query language.</summary>
     public bool Matches(CaptureItem item) =>
-        (Status is null || item.Status == Status)
-        && (SourceType is null || item.SourceType == SourceType)
+        (Statuses.Count == 0 || Statuses.Contains(item.Status))
+        && (SourceTypes.Count == 0 || SourceTypes.Contains(item.SourceType))
         && Terms.All(term => Contains(item.Note, term) || Contains(item.Title, term) || Contains(item.DisplayTitle, term) || Contains(item.Url, term))
         && Tags.All(tag => item.Tags.Contains(tag, StringComparer.Ordinal))
         && (!Untagged || item.Tags.Count == 0)

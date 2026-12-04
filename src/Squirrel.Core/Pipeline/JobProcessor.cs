@@ -268,7 +268,7 @@ public sealed class Sweeper(ICaptureStore store, IProcessingQueue queue, TimePro
         }
 
         var cutoff = time.GetUtcNow() - options.StuckAfter;
-        var query = new CaptureQuery(CaptureStatus.Captured, null, null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
+        var query = new CaptureQuery([CaptureStatus.Captured], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
         var count = 0;
         do
         {
