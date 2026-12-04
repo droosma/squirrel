@@ -21,3 +21,10 @@ export function toneFor(status) {
 export function archiveOutcome(filter, archivedNow) {
   return matchesArchived(filter, archivedNow) ? 'replace' : 'remove';
 }
+
+const PROBLEM = new Set(['failed', 'needs-extractor', 'blocked-auth', 'blocked-quota']);
+
+/** A row that needs the reader (shows Stuck and Retry): failed, needs-extractor, blocked-auth or blocked-quota. */
+export function isProblem(status) {
+  return PROBLEM.has(status);
+}

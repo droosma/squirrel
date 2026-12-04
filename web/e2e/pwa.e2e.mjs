@@ -33,7 +33,13 @@ async function clickChip(text, scope = 'document') {
 
 async function clickButton(text) {
   await p.waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent === ${js(text)} && !b.closest('[hidden]'))`, { what: `button ${text}` });
-  await p.evaluate(`[...document.querySelectorAll('button')].find((b) => b.textContent === ${js(text)} && !b.closest('[hidden]')).click()`);
+  // A row action lives in the overflow menu: open the menu first, as a user does.
+  await p.evaluate(`(() => {
+    const b = [...document.querySelectorAll('button')].find((x) => x.textContent === ${js(text)} && !x.closest('[hidden]'));
+    const menu = b.closest('details.row-menu');
+    if (menu) menu.open = true;
+    b.click();
+  })()`);
 }
 
 async function share(fields) {
@@ -367,7 +373,7 @@ test('list: Reprocess from a chosen step sends POST /reprocess and returns focus
   const post = await until(() => requests('POST', '/api/captures/s4/reprocess')[0], 'POST reprocess');
   assert.deepEqual(post.body, { fromStep: 'extract' });
   await p.waitFor(`document.getElementById('server-list').textContent.includes('Queued…')`);
-  assert.equal(await p.evaluate(`document.activeElement.textContent`), 'Details', 'focus moves to Details: a disabled button cannot hold it');
+  assert.equal(await p.evaluate(`document.activeElement.matches('.row-menu summary')`), true, 'the menu closes and its button takes focus');
   const reprocessDisabled = `[...document.querySelectorAll('#server-list button')].find((b) => b.textContent === 'Reprocess').disabled`;
   assert.equal(await p.evaluate(reprocessDisabled), true, 'disabled while the job is pending');
   mock.state.items.get('s4').steps = [{ step: 'extract', status: 'done', runId: 'r-again', finishedAt: '2026-12-01T10:00:00.000Z' }];
@@ -385,11 +391,11 @@ test('list: a captured item updates by itself when the worker finishes it; only 
     const item = mock.state.items.get('w1');
     item.status = 'processing';
     await p.waitFor(`${rowText}.includes('Processing…')`, { what: 'processing label', timeout: 8000 });
-    assert.equal(await p.evaluate(`document.querySelector('#server-list .badge').className`), 'badge tone-info');
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .badge[data-status]').className`), 'badge tone-info');
     Object.assign(item, { status: 'summarised', summary: 'Done by the worker.', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }] });
     await p.waitFor(`${rowText}.includes('Done by the worker.') && !${rowText}.includes('Processing…')`, { what: 'summary', timeout: 10000 });
-    assert.equal(await p.evaluate(`document.querySelector('#server-list .badge').textContent`), 'summarised');
-    assert.equal(await p.evaluate(`document.querySelector('#server-list .badge').className`), 'badge tone-ok');
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .badge[data-status]').textContent`), 'summarised');
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .badge[data-status]').className`), 'badge tone-ok');
     assert.equal(requests('GET', '/api/captures').length, listGets, 'the list is not fetched again');
   } finally {
     mock.state.items.delete('w1');
@@ -620,7 +626,7 @@ test('list: a failed row has the danger tone on its status badge', async () => {
   try {
     await p.goto(`${base}/index.html?q=Tone`);
     await p.waitFor(`document.querySelector('#server-list .badge')`, { what: 'badge' });
-    assert.equal(await p.evaluate(`document.querySelector('#server-list .badge').className`), 'badge tone-danger');
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .badge[data-status]').className`), 'badge tone-danger');
   } finally {
     mock.state.items.delete('tf1');
   }
@@ -979,5 +985,64 @@ test('list: a queued row holds the nut with a waiting bar; reduced motion stops 
   } finally {
     mock.state.items.delete('q1');
     mock.state.items.delete('q2');
+  }
+});
+
+const visible = (text) => p.evaluate(`[...document.querySelectorAll('#server-list button')].some((b) => b.textContent === ${js(text)} && b.checkVisibility())`);
+
+test('list: the row actions live in an overflow menu; Escape closes it and one row opens at a time (#228)', async () => {
+  mock.seed([
+    { id: 'm1', url: 'https://example.com/m1', title: 'Menu one', capturedAt: '2026-11-30T10:00:00.000Z', status: 'summarised' },
+    { id: 'm2', url: 'https://example.com/m2', title: 'Menu two', capturedAt: '2026-11-30T09:00:00.000Z', status: 'summarised' },
+  ]);
+  try {
+    await p.goto(`${base}/index.html?q=Menu`);
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 2`, { what: 'rows' });
+    for (const name of ['Edit', 'Details', 'Reprocess', 'Archive', 'Delete']) assert.equal(await visible(name), false, `${name} hidden`);
+    assert.equal(await p.evaluate(`document.querySelector('.row-menu summary').getAttribute('aria-label')`), 'Actions for Menu one');
+    const rows = `document.querySelectorAll('#server-list li')`;
+    await p.evaluate(`${rows}[0].querySelector('summary').click()`);
+    for (const name of ['Edit', 'Details', 'Reprocess', 'Archive', 'Delete']) assert.equal(await visible(name), true, `${name} visible`);
+    await p.evaluate(`${rows}[1].querySelector('summary').click()`);
+    await p.waitFor(`!${rows}[0].querySelector('.row-menu').open && ${rows}[1].querySelector('.row-menu').open`, { what: 'the first menu closes' });
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, p.sessionId);
+    await p.waitFor(`!document.querySelector('.row-menu[open]')`, { what: 'Escape closes the menu' });
+    assert.equal(await p.evaluate(`document.activeElement.matches('.row-menu summary')`), true);
+  } finally {
+    mock.state.items.delete('m1');
+    mock.state.items.delete('m2');
+  }
+});
+
+test('list: the menu button is reachable with Tab and opens with Enter (#228)', async () => {
+  mock.seed([{ id: 'k1', url: 'https://example.com/k1', title: 'Key one', capturedAt: '2026-11-30T10:00:00.000Z', status: 'summarised' }]);
+  try {
+    await p.goto(`${base}/index.html?q=Key`);
+    await p.waitFor(`document.querySelector('.row-menu summary')`, { what: 'menu' });
+    await p.evaluate(`document.querySelector('.row-menu summary').focus()`);
+    assert.equal(await p.evaluate(`document.activeElement.getAttribute('aria-label')`), 'Actions for Key one');
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' }, p.sessionId);
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, p.sessionId);
+    await p.waitFor(`document.querySelector('.row-menu').open`, { what: 'Enter opens the menu' });
+    assert.equal(await visible('Delete'), true);
+    assert.ok(await p.evaluate(`document.querySelector('.row-menu summary').getBoundingClientRect().height >= 44`), '44 px target');
+  } finally {
+    mock.state.items.delete('k1');
+  }
+});
+
+test('list: a failed row shows Retry in the art column; it posts fetch and the row holds the nut (#228)', async () => {
+  mock.seed([{ id: 'r1', url: 'https://example.com/r1', title: 'Retry one', capturedAt: '2026-11-30T10:00:00.000Z', status: 'failed' }]);
+  try {
+    await p.goto(`${base}/index.html?q=Retry`);
+    await p.waitFor(`document.querySelector('#server-list .run-art .run-col button')`, { what: 'Retry' });
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .run-art .run-col button').textContent`), 'Retry');
+    await p.evaluate(`document.querySelector('#server-list .run-art .run-col button').click()`);
+    const post = await until(() => requests('POST', '/api/captures/r1/reprocess')[0], 'POST reprocess');
+    assert.deepEqual(post.body, { fromStep: 'fetch' });
+    await p.waitFor(`document.querySelector('#server-list svg.squirrel-holding, #server-list svg.squirrel-burying')`, { what: 'running squirrel' });
+    await shotRows('retry');
+  } finally {
+    mock.state.items.delete('r1');
   }
 });
