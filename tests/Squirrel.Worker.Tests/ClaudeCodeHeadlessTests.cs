@@ -287,7 +287,6 @@ public class ClaudeCodeHeadlessTests
 
         Assert.Equal(new string('é', 79), context.Get(Artifacts.SummaryTitle));
         Assert.Equal(new string('é', 79), outcome.Result!["title"]!.GetValue<string>());
-        Console.WriteLine(JsonSerializer.Serialize(outcome.Result));
     }
 
     [Fact]

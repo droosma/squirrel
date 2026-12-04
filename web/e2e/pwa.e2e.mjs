@@ -634,15 +634,20 @@ test('list: needs-extractor, blocked-auth and blocked-quota show a badge and an 
 
 test('list: the heading is displayTitle, else title, else url', async () => {
   mock.seed([
-    { id: 'dt1', url: 'https://www.instagram.com/reel/dt1/', title: null, displayTitle: 'shadcn-ui/ui', sourceType: 'instagram', status: 'summarised', capturedAt: '2026-11-25T10:00:00.000Z' },
+    { id: 'dt1', url: 'https://www.instagram.com/reel/dt1/', title: "Comment JARVIS and I'll send you the setup", displayTitle: 'Build a personal JARVIS assistant with Claude Code', sourceType: 'instagram', status: 'summarised', capturedAt: '2026-11-25T10:00:00.000Z' },
     { id: 'dt2', url: 'https://example.com/dt2', title: 'Shared dt', displayTitle: null, sourceType: 'web', status: 'summarised', capturedAt: '2026-11-25T09:00:00.000Z' },
     { id: 'dt3', url: 'https://example.com/dt3', title: null, sourceType: 'web', status: 'summarised', capturedAt: '2026-11-25T08:00:00.000Z' },
   ]);
   try {
     await p.goto(`${base}/index.html`);
-    await p.waitFor(`[...document.querySelectorAll('#server-list h3')].some((h) => h.textContent === 'shadcn-ui/ui')`, { what: 'displayTitle heading' });
+    await p.waitFor(`[...document.querySelectorAll('#server-list h3')].some((h) => h.textContent === 'Build a personal JARVIS assistant with Claude Code')`, { what: 'displayTitle heading' });
     const heads = await p.evaluate(`[...document.querySelectorAll('#server-list h3')].map((h) => h.textContent)`);
-    assert.deepEqual(heads.filter((h) => ['shadcn-ui/ui', 'Shared dt', 'https://example.com/dt3'].includes(h)), ['shadcn-ui/ui', 'Shared dt', 'https://example.com/dt3']);
+    assert.deepEqual(heads.filter((h) => ['Build a personal JARVIS assistant with Claude Code', 'Shared dt', 'https://example.com/dt3'].includes(h)), ['Build a personal JARVIS assistant with Claude Code', 'Shared dt', 'https://example.com/dt3']);
+    if (process.env.SHOT) { // optional: save a screenshot as PR proof
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 780, height: 480, deviceScaleFactor: 1, mobile: false }, p.sessionId);
+      const shot = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+      await (await import('node:fs/promises')).writeFile(process.env.SHOT, Buffer.from(shot.data, 'base64'));
+    }
   } finally {
     for (const id of ['dt1', 'dt2', 'dt3']) mock.state.items.delete(id);
   }
