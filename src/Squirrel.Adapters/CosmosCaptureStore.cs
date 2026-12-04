@@ -10,8 +10,10 @@ namespace Squirrel.Adapters;
 /// </summary>
 public sealed class CosmosCaptureStore(Container container) : ICaptureStore
 {
-    /// <summary>How often an update reads again after another write changed the item between its read and its write.</summary>
-    /// <summary>The pipeline worker and the user can write the same item at the same time, so allow more than a few rounds.</summary>
+    /// <summary>
+    /// How often an update reads again after another write changed the item between its read and its write.
+    /// The pipeline worker and the user can write the same item at the same time, so allow more than a few rounds.
+    /// </summary>
     private const int UpdateAttempts = 10;
 
     /// <summary>Direct mode unless <paramref name="connectionMode"/> is set. The Linux (vNext) emulator supports only "Gateway".</summary>
