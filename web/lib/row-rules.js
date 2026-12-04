@@ -28,3 +28,8 @@ const PROBLEM = new Set(['failed', 'needs-extractor', 'blocked-auth', 'blocked-q
 export function isProblem(status) {
   return PROBLEM.has(status);
 }
+
+/** Number of active filters for the "Filters (n)" summary: status, source, a non-default "Show", untagged, and each tag. */
+export function activeFilterCount(filters) {
+  return [filters.status, filters.sourceType, filters.archived !== 'false', filters.untagged].filter(Boolean).length + filters.tags.length;
+}

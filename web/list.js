@@ -9,7 +9,7 @@ import { createDraft, draftKeys } from './lib/draft.js';
 import { buildQuery, editBody, failureMessage, FROM_STEPS, hasFilters, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
 import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
-import { archiveOutcome, isProblem, suggestionPatch, toneFor } from './lib/row-rules.js';
+import { activeFilterCount, archiveOutcome, isProblem, suggestionPatch, toneFor } from './lib/row-rules.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
 import { connectLive } from './lib/live.js';
@@ -77,6 +77,9 @@ function setUpFilters() {
   const form = $('filters');
   for (const name of ['q', 'status', 'sourceType', 'archived']) form.elements[name].value = filters[name];
   form.elements.untagged.checked = filters.untagged;
+  const count = activeFilterCount(filters);
+  $('filter-summary').textContent = count ? `Filters (${count})` : 'Filters';
+  $('filter-panel').open = filters.tags.length > 0; // chosen tag chips show only in the panel; the other filters show in the count
   form.addEventListener('change', (event) => {
     if (event.target.name !== 'q') form.requestSubmit(); // the search box submits on Enter or the button
   });

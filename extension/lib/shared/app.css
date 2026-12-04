@@ -227,7 +227,21 @@ button.secondary.danger { background: transparent; color: var(--warn); }
 
 .sticky-actions { position: sticky; bottom: 0; background: var(--bg); padding: 0.75rem 0; }
 
-.filter-row { display: flex; gap: 1rem; }
+.filter-row { display: flex; gap: 1rem; margin-top: 0.5rem; }
+#filter-panel > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 1rem;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  color: var(--accent);
+  cursor: pointer;
+}
+#filter-panel > summary::-webkit-details-marker { display: none; }
+#tag-filter .chip { padding: 0.1rem 0.6rem; font-size: 0.85rem; } /* the .item-tags size; min-height keeps the 44 px tap target */
 label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center; }
 
 .edit-form { margin-top: 0.5rem; }
