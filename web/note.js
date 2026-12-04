@@ -13,6 +13,7 @@ import { link, onSyncResult, requestSyncAfterClose, showAuthProblem, startServic
 import { noteDraftKey } from './lib/sync.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
+import { squirrelArt } from './lib/squirrel.js';
 import { hostOf } from './lib/tags.js';
 
 const $ = (id) => document.getElementById(id);
@@ -76,6 +77,7 @@ async function show() {
     tagList: await cachedTags(), url, initial: restored?.tags ?? record.tags ?? [], initialInput: restored?.tagInput ?? '', onChange: saveDraft,
   });
   $('tags').replaceChildren(editor.element);
+  $('share-art').replaceChildren(squirrelArt(document, 'holding', 88));
   $('share').hidden = false;
   const fresh = await refreshTagCache();
   if (fresh) editor.setTagList(fresh);

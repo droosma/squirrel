@@ -120,6 +120,8 @@ test('share -> note page: tap two suggestions, add one new tag, save; the POST b
   await share({ title: 'Cool repo', text: 'Look at https://github.com/a/b', url: '' });
   assert.equal(await p.evaluate(`document.getElementById('share-title').textContent`), 'Cool repo');
   assert.equal(await p.evaluate(`document.getElementById('share-host').textContent`), 'github.com');
+  assert.equal(await p.evaluate(`!!document.querySelector('#share svg.squirrel-holding')`), true);
+  assert.equal(await p.evaluate(`document.querySelector('#share .voice').textContent`), 'Got it. Saved on this device.');
   // Same-site suggestions come first.
   await p.waitFor(`document.querySelector('.chips.suggestions button')?.textContent === '+ rust'`, { what: 'site suggestion first' });
   await clickChip('+ rust');
@@ -875,6 +877,8 @@ test('welcome page: signed out shows one GitHub button; the login returns to the
     await p.waitFor(`!document.getElementById('welcome').hidden`, { what: 'welcome page' });
     assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#welcome a.oauth')].map((a) => [a.textContent, a.getAttribute('href')])`),
       [['Sign in with GitHub', '/.auth/login/github?post_login_redirect_uri=%2Findex.html%3Fq%3Drust']]);
+    assert.equal(await p.evaluate(`!!document.querySelector('#welcome svg.squirrel-burying')`), true);
+    assert.equal(await text('#welcome .voice'), "Share a link. I'll bury it, and dig it up when you need it.");
     assert.equal(await p.evaluate(`document.getElementById('filters').hidden`), true);
     assert.equal(await p.evaluate(`document.body.innerHTML.includes('/.auth/login/aad')`), false);
 

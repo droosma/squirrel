@@ -38,6 +38,7 @@ const LOCAL_LABEL = {
 // Signed out: the welcome page replaces the filters and the server list. The outbox ("On this device") stays.
 async function showAuthProblem(banner) {
   const welcome = await showAuth(banner, $('welcome'));
+  if (welcome) $('welcome-art').replaceChildren(squirrelArt(document, 'burying', 240));
   $('filters').hidden = welcome;
   $('saved-section').hidden = welcome;
 }
