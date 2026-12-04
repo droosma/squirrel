@@ -9,17 +9,39 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-04
+
+This release adds a step progress bar to the PWA list and fixes the findings of the code review and the security review.
+
 ### Added
 
+- Items have a `progress` field: the step that runs now (D61).
 - `GET /api/live` (self-hosted host): a WebSocket that pushes the progress of running items (`progress` and `settled` messages, docs/capture-contract.md).
-- **Owner action:** change the nginx sample for the WebSocket. Add the `map $http_upgrade $connection_upgrade` block and, in `location /`, `proxy_http_version 1.1`, `proxy_set_header Upgrade $http_upgrade` and `proxy_set_header Connection $connection_upgrade` (deploy/proxmox/README.md). Without it, `/api/live` does not connect.
+- The PWA list shows a step progress bar on every running item.
+- **Owner action:** the reverse proxy must pass WebSocket upgrades for `/api/live`. In the nginx sample, add the `map $http_upgrade $connection_upgrade` block and, in `location /`, `proxy_http_version 1.1`, `proxy_set_header Upgrade $http_upgrade` and `proxy_set_header Connection $connection_upgrade` (README.md, deploy/proxmox/README.md). In Nginx Proxy Manager, turn on the "Websockets Support" switch of the proxy host. Without it, the list falls back to polling and the progress bar updates more slowly.
+
+### Changed
+
+- CI, mutation tests and test-only changes (#98, #159, #179, #181) do not change how Squirrel works.
 
 ### Fixed
 
-- `squirrel-update`, `squirrel-rollback` and `squirrel-os-upgrade`: a service that fails to restart no longer ends the script. The health gate decides, and a failed gate in `squirrel-update` switches back to the old release.
-- `squirrel-update` installs the scripts and services of the new release with the new release's own file list (`squirrel.sh tools <release-dir>`).
-- The health gate needs a worker beat in a later second than the restart. A beat from the same second no longer passes.
+- A note that you save while the PWA syncs the item is kept and sent after the sync (#172).
+- A summary or title no longer cuts a character in two at the end of a text (#173).
+- The PWA list refresh updates the heading and links, ignores older list answers, and keeps new items when it syncs (#174).
+- The pipeline handles three edge cases in the runner and the fetch step (#175).
+- The Claude CLI output read has a time limit after the process exits, so a stuck read no longer blocks the worker (#176).
+- The links step asks GitHub for at most 2 repositories from a caption (#177).
+- The extension treats 413 and 415 as a rejected capture and shows rejected captures that wait to be sent (#178).
+- `squirrel-update`, `squirrel-rollback` and `squirrel-os-upgrade`: a service that fails to restart no longer ends the script. The health gate decides, and a failed gate in `squirrel-update` switches back to the old release (#171).
+- `squirrel-update` installs the scripts and services of the new release with the new release's own file list (`squirrel.sh tools <release-dir>`) (#171).
+- The health gate needs a worker beat in a later second than the restart. A beat from the same second no longer passes (#171).
 - Updates from 0.4.1 or older run the old script, which cannot install the new file list. Before such an update to 0.5.0 or later, copy `squirrel-onlink6.sh` from the release to `/usr/local/lib/squirrel/` (mode 0755). The 0.4.1 script did not copy it, and the 0.5.0 worker service needs it.
+
+### Security
+
+- A shared page is saved only after a trusted input in the PWA. A web page can no longer plant a capture through the share target (S1, #170).
+- The Azure host applies the origin and content-type checks on data changes through `/api` (S3, #180).
 
 ## [0.5.0] - 2026-12-03
 
@@ -177,7 +199,8 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.5.0...HEAD
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/droosma/squirrel/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/droosma/squirrel/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/droosma/squirrel/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/droosma/squirrel/compare/v0.3.0...v0.4.0
