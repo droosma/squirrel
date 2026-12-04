@@ -165,7 +165,10 @@ test('"Save without note or tags" is one tap and sends no note and no tags', asy
   await stubClose();
   await p.evaluate(`document.getElementById('save-plain').click()`);
   await p.waitFor(`window.__log.includes('close')`, { what: 'window.close()' });
-  assert.deepEqual(await p.evaluate(`window.__log`), ['committed', 'close']);
+  // The debounced draft save may commit once more before the tap; close must come last, after a commit.
+  const log = await p.evaluate(`window.__log`);
+  assert.equal(log.at(-1), 'close');
+  assert.ok(log.slice(0, -1).length > 0 && log.slice(0, -1).every((e) => e === 'committed'));
   const post = await until(() => requests('POST', '/api/captures').find((r) => r.body.title === 'Quick one'), 'POST');
   assert.equal(post.body.note, null);
   assert.deepEqual(post.body.tags, []);

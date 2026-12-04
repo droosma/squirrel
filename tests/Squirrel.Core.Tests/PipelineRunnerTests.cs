@@ -119,7 +119,7 @@ public class PipelineRunnerRunTests
 
         store.Items[Item.Id] = Item with { Summary = "old", Links = [new("https://old", LinkStatus.Confirmed, "old")] };
 
-        var result = await runner.RunAsync(Item, null, CancellationToken.None);
+        var result = await runner.RunAsync(store.Items[Item.Id], null, CancellationToken.None);
 
         Assert.Equal(RunOutcome.Finished, result.Outcome);
         var stored = store.Items[Item.Id];
@@ -144,6 +144,22 @@ public class PipelineRunnerRunTests
         var stored = store.Items[Item.Id];
         Assert.Equal((CaptureStatus.Summarised, "old"), (stored.Status, stored.Summary));
         Assert.Equal(links, stored.Links);
+    }
+
+    [Fact]
+    public async Task A_run_with_a_stored_summary_and_an_early_step_resumes_at_the_requested_step()
+    {
+        var store = new InMemoryCaptureStore();
+        store.Items[Item.Id] = Item with { Summary = "old" };
+        var ran = new List<string>();
+        FakeHandler Step(string name) => new(name, name, _ => { ran.Add(name); return StepOutcome.Done([]); });
+        var runner = new PipelineRunner(
+            new HandlerRegistry([Step(PipelineSteps.Extract), Step(PipelineSteps.Summarise), Step(PipelineSteps.Links)], [PipelineSteps.Extract, PipelineSteps.Summarise, PipelineSteps.Links]),
+            store, store, store, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineRunner>.Instance);
+
+        await runner.RunAsync(store.Items[Item.Id], PipelineSteps.Links, CancellationToken.None);
+
+        Assert.Equal([PipelineSteps.Links], ran);
     }
 
     [Fact]

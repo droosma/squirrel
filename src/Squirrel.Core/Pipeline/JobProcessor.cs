@@ -183,16 +183,13 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, Pi
         await LeaseResultAsync(queue.PoisonAsync(job, cancellationToken), job, "poison");
     }
 
-    /// <summary>Logs a lost lease (then the queue changed nothing) and returns the queue's answer.</summary>
-    private async Task<bool> LeaseResultAsync(Task<bool> operation, QueueJob job, string name)
+    /// <summary>Logs a lost lease (then the queue changed nothing).</summary>
+    private async Task LeaseResultAsync(Task<bool> operation, QueueJob job, string name)
     {
-        if (await operation)
+        if (!await operation)
         {
-            return true;
+            logger.LogWarning("{ItemId}: {Operation} of job {JobId} found the lease lost; nothing changed.", job.Message.ItemId, name, job.Id);
         }
-
-        logger.LogWarning("{ItemId}: {Operation} of job {JobId} found the lease lost; nothing changed.", job.Message.ItemId, name, job.Id);
-        return false;
     }
 
     private static string? LastError(CaptureItem item) => item.Steps.LastOrDefault(s => s.Error is not null)?.Error;

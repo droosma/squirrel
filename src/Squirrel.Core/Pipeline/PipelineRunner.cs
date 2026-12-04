@@ -154,10 +154,8 @@ public sealed class PipelineRunner(
             return 0;
         }
 
-        var itemId = item.Id;
         if (item.Summary is null && plan.Take(index).Any(p => p.Step == PipelineSteps.Summarise))
         {
-            logger.LogInformation("{ItemId}: no summary is stored; the run starts at the first step instead of {Step}.", itemId, fromStep);
             return 0;
         }
 
@@ -171,9 +169,9 @@ public sealed class PipelineRunner(
 
         foreach (var name in needed.Distinct())
         {
-            if (await content.ReadAsync(itemId, name, cancellationToken) is not { } value)
+            if (await content.ReadAsync(item.Id, name, cancellationToken) is not { } value)
             {
-                logger.LogInformation("{ItemId}: artifact {Artifact} is not stored; the run starts at the first step instead of {Step}.", itemId, name, fromStep);
+                logger.LogInformation("{ItemId}: artifact {Artifact} is not stored; the run starts at the first step instead of {Step}.", item.Id, name, fromStep);
                 return 0;
             }
 
