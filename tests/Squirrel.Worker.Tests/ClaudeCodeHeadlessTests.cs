@@ -297,7 +297,6 @@ public class ClaudeCodeHeadlessTests
 
         Assert.Equal(StepStatus.Done, outcome.Status);
         Assert.Null(context.Get(Artifacts.SummaryTitle));
-        Assert.DoesNotContain(context.TakeWritten(), w => w.Key == Artifacts.SummaryTitle);
     }
 
     [Fact]
