@@ -22,6 +22,8 @@ const SHELL_FILES = [
   '/index.html',
   '/note.html',
   '/app.css',
+  '/fonts/fraunces-600.woff2',
+  '/fonts/fraunces-400-italic.woff2',
   '/squirrel.css',
   '/list.js',
   '/note.js',

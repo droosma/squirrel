@@ -25,3 +25,10 @@ test('SHELL_FILES lists every module a shell script imports (BUG-6, D44)', () =>
 test('SHELL_FILES has no file that does not exist', () => {
   for (const file of shell.filter((f) => f.endsWith('.js'))) assert.doesNotThrow(() => read(file), file);
 });
+
+test('SHELL_FILES has the Fraunces fonts and they exist on disk', () => {
+  for (const file of ['/fonts/fraunces-600.woff2', '/fonts/fraunces-400-italic.woff2']) {
+    assert.ok(shell.includes(file), file);
+    assert.ok(readFileSync(new URL(file.slice(1), root)).length > 1000, file);
+  }
+});

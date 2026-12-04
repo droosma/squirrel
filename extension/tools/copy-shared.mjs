@@ -8,6 +8,8 @@ export const SHARED = [
   ['web/lib/tags.js', 'extension/lib/shared/tags.js'],
   ['web/lib/tag-editor.js', 'extension/lib/shared/tag-editor.js'],
   ['web/app.css', 'extension/lib/shared/app.css'],
+  ['web/fonts/fraunces-600.woff2', 'extension/lib/shared/fonts/fraunces-600.woff2'],
+  ['web/fonts/fraunces-400-italic.woff2', 'extension/lib/shared/fonts/fraunces-400-italic.woff2'],
   ['web/icons/icon-192.png', 'extension/icons/icon-192.png'],
 ];
 
