@@ -150,7 +150,7 @@ public enum ArchivedFilter
 
 /// <summary>
 /// The filters of GET /api/captures. All filters combine with AND.
-/// Terms: every term is a case-insensitive, literal substring of note, title or url. Tags: the item has every tag (normalized).
+/// Terms: every term is a case-insensitive, literal substring of note, title, displayTitle or url. Tags: the item has every tag (normalized).
 /// </summary>
 public sealed record CaptureQuery(string? Status, string? SourceType, string? ContinuationToken, int PageSize)
 {

@@ -127,7 +127,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
         return new EndpointResult(200, await service.ListTagsAsync(cancellationToken));
     }
 
-    /// <summary>An empty body, or a JSON object with an optional fromStep: one of the pipeline steps (fetch, extract, summarise).</summary>
+    /// <summary>An empty body, or a JSON object with an optional fromStep: one of the pipeline steps (fetch, extract, summarise, links).</summary>
     private static bool TryParseFromStep(string body, out string? fromStep, out ErrorResponse? error)
     {
         fromStep = null;
