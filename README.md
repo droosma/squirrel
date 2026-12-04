@@ -169,6 +169,17 @@ proxy_set_header X-Forwarded-Proto $scheme;
 proxy_set_header X-Forwarded-Host  $host;
 ```
 
+`/api/live` is a WebSocket. The proxy must pass the upgrade, or the list falls back to polling. In nginx, add this in the http context and in `location /`
+(full sample: deploy/proxmox/README.md). In Nginx Proxy Manager, turn on the "Websockets Support" switch of the proxy host.
+
+```nginx
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+# in location /:
+proxy_http_version 1.1;
+proxy_set_header Upgrade    $http_upgrade;
+proxy_set_header Connection $connection_upgrade;
+```
+
 ### Edge settings (nginx and Cloudflare)
 
 The host sets `Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy` itself. Set these at the edge:
@@ -215,7 +226,7 @@ The `release` workflow builds the release tarball (a tag `v*` publishes a GitHub
 
 ## Releases
 
-A tag `v<version>` (for example `v0.5.0`) runs the `release` workflow. It publishes one GitHub Release with the server tarball,
+A tag `v<version>` (for example `v0.6.0`) runs the `release` workflow. It publishes one GitHub Release with the server tarball,
 the browser extension zip, a `.sha256` file and a `.sigstore.json` build provenance attestation for each (DESIGN.md D55, D56).
 The release notes are the section `## [<version>]` of [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog 1.1.0, D57).
 
