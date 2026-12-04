@@ -1,10 +1,22 @@
-# Capture contract v3
+# Capture contract v4
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v4
+
+v4 changes only the list filters and adds one endpoint (DESIGN.md D64). Request and response bodies of the other endpoints do not change. Rows marked **(v4)** are new or changed.
+
+| Change | Parameter | Values | Limit | Error |
+|---|---|---|---|---|
+| **(v4)** `GET /api/captures` accepts a repeated parameter | `status` | any status value; repeat (`?status=failed&status=blocked-auth`). Values combine with OR. | at most 10 values | 400 `invalid-filter` |
+| **(v4)** Same, for the source | `sourceType` | any source type; repeat. Values combine with OR. | at most 10 values | 400 `invalid-filter` |
+| **(v4)** New endpoint `GET /api/captures/counts` | `status`, `sourceType`, `q`, `tag`, `untagged`, `archived` (same values and limits as the list); no `pageSize`, no `continuationToken` | as the list | as the list | 400 `invalid-filter`, 401, 403 (as the list) |
+
+A single `status` or `sourceType` value works as in v3. An empty value counts as absent. Different parameters still combine with AND.
 
 ## What is new in v3
 
@@ -215,7 +227,7 @@ The server answers 400 `invalid-tags` only for a malformed `tags` value:
 
 ### GET /api/captures
 
-Query parameters, all optional: `status`, `sourceType`, `continuationToken`, `pageSize` (default 50, max 100), **(v2)** `q`, `tag`, `untagged`, `archived`.
+Query parameters, all optional: **(v4)** `status` and `sourceType` (each can repeat, see below), `continuationToken`, `pageSize` (default 50, max 100), **(v2)** `q`, `tag`, `untagged`, `archived`.
 
 **(v2)** New filter parameters:
 
@@ -237,7 +249,9 @@ Search with `q`:
 
 The search does not cover `text`, `summary` or `tags`. Use `tag` for tags.
 
-All filters combine with AND: `status`, `sourceType`, `q`, `tag`, `untagged` and `archived`.
+**(v4)** `status` and `sourceType` can repeat (`?status=failed&status=blocked-auth`). The values of one parameter combine with OR: the item has any of the given values. At most 10 values per parameter, else 400 `invalid-filter`. An empty value (`status=`) counts as absent.
+
+All parameters combine with AND: `status`, `sourceType`, `q`, `tag`, `untagged` and `archived`. So `?status=failed&status=blocked-auth&sourceType=web` means (failed OR blocked-auth) AND web.
 
 Response 200:
 
@@ -263,6 +277,21 @@ A page can hold fewer than `pageSize` items, also when `continuationToken` is no
 **(v2)** `invalid-filter` cases: `q` longer than 200 characters; more than 10 `tag` values; a `tag` value that normalizes to empty; `untagged` not `true` or `false`; `archived` not `false`, `true` or `all`; `untagged=true` together with `tag`.
 
 Error codes for 400: `invalid-page-size`, `invalid-continuation-token`, **(v2)** `invalid-filter`.
+
+### GET /api/captures/counts (v4)
+
+**(v4)** Counts for the filter pane of a client (D64). It takes the same filter parameters as `GET /api/captures` (`status`, `sourceType`, `q`, `tag`, `untagged`, `archived`) with the same values, limits and rules. It takes no `pageSize` and no `continuationToken`. It has the same errors (400 `invalid-filter`, 401, 403) and the same access rule as the list.
+
+Response 200:
+
+```json
+{ "total": 12, "status": { "captured": 3, "failed": 1 }, "sourceType": { "web": 9, "github": 3 } }
+```
+
+- `total`: the number of items that match every filter. It equals the number of items the list returns over all pages.
+- `status`: per status value, the number of items that match every filter **except** `status` (facet counts).
+- `sourceType`: per source type, the number of items that match every filter **except** `sourceType`.
+- A value with count 0 is absent. A client shows 0 for the values it knows.
 
 ### PATCH /api/captures/{id} (v2)
 
