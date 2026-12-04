@@ -79,6 +79,18 @@ public class GitHubLinksTests
             context.Links);
     }
 
+    [Fact]
+    public async Task A_caption_with_five_repo_urls_makes_at_most_two_lookups_and_three_requests()
+    {
+        var github = new StubGitHub(repo: (_, _) => null);
+
+        await Run(github, "github.com/a/one github.com/b/two github.com/c/three github.com/d/four github.com/e/five");
+
+        Assert.Equal(["repo a/one", "repo b/two"], github.Calls.Take(2));
+        Assert.Equal(2, github.Calls.Count(c => c.StartsWith("repo ")));
+        Assert.True(github.Calls.Count <= 3);
+    }
+
     [Theory]
     [InlineData("see github.com/foo/bar.", "foo/bar")]
     [InlineData("see github.com/foo/bar.git.", "foo/bar")]
