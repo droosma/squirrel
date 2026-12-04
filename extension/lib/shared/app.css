@@ -222,23 +222,15 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
 }
 .oauth-github { background: #24292f; border-color: #57606a; color: #fff; }
 
-.run-progress { display: flex; align-items: center; gap: 0.5rem; color: var(--muted); }
-.run-progress progress { flex: 1; max-width: 20rem; appearance: none; -webkit-appearance: none; height: 0.5rem; border: 0; border-radius: 999px; background: var(--border); overflow: hidden; }
-.run-progress progress::-webkit-progress-bar { background: var(--border); border-radius: 999px; }
-.run-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; transition: width 0.3s ease; }
-.run-progress progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; transition: width 0.3s ease; }
-.run-progress progress:indeterminate,
-.run-progress progress:indeterminate::-webkit-progress-bar {
-  background: linear-gradient(90deg, transparent 0 35%, var(--accent) 35% 65%, transparent 65% 100%) var(--border);
-  background-size: 200% 100%;
-  background-repeat: no-repeat;
-  animation: run-progress-slide 1.2s linear infinite;
-}
-.run-progress progress:indeterminate::-moz-progress-bar { background: transparent; }
-@keyframes run-progress-slide { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.run-progress { display: flex; flex-direction: column; gap: 0.4rem; color: var(--muted); }
+.run-art { display: flex; align-items: center; gap: 0.6rem; }
+.run-art .voice { margin: 0; font-family: 'Fraunces', serif; }
+.step-bar { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; max-width: 20rem; }
+.seg { height: 0.5rem; border-radius: 999px; background: var(--border); }
+.seg.done, .seg.now { background: var(--accent); }
+.seg.now { animation: seg-pulse 1.2s ease-in-out infinite; }
+.step-bar.waiting { animation: seg-pulse 2.4s ease-in-out infinite; }
+@keyframes seg-pulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) {
-  .run-progress progress::-webkit-progress-value,
-  .run-progress progress::-moz-progress-bar { transition: none; }
-  .run-progress progress:indeterminate,
-  .run-progress progress:indeterminate::-webkit-progress-bar { animation: none; background: var(--accent); }
+  .seg.now, .step-bar.waiting { animation: none; }
 }

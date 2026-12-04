@@ -11,3 +11,9 @@ export function barFor(item) {
   if (item?.status === 'captured') return { value: null, max: null, label: 'Queued…' };
   return null;
 }
+
+/** The segments of a bar from barFor: { count, done, now }. An indeterminate bar has 4 segments, none done and none current. */
+export function segmentsFor(bar) {
+  if (bar.value === null) return { count: 4, done: 0, now: null };
+  return { count: bar.max, done: bar.value, now: bar.value };
+}
