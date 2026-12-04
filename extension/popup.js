@@ -2,7 +2,7 @@
 // with the user's cookie session (credentials: 'include'; see README.md for the cookie and CORS notes).
 // A capture stays in chrome.storage.local until a POST returns 200 or 201 (contract "Client notes").
 // All page and server text is set with textContent (D21).
-import { apiUrl, buildBody, dropsPending, ignoreWhileRunning, draftFromPage, loginUrl, originStatus, outcome, pendingStatus, readPageMeta, saveStatus } from './lib/capture.js';
+import { apiUrl, buildBody, dropsPending, ignoreWhileRunning, draftFromPage, loginUrl, originStatus, outcome, pendingStatus, readPageMeta, rejectedStatus, saveStatus } from './lib/capture.js';
 import { createTagEditor } from './lib/shared/tag-editor.js';
 import { parseTagList } from './lib/shared/tags.js';
 
@@ -100,7 +100,7 @@ async function post(origin, body) {
       redirect: 'manual',
     });
     const status = statusOf(res);
-    const error = status === 400 || status === 403 ? await res.json().catch(() => null) : null;
+    const error = status === 400 || status === 403 || status === 413 || status === 415 ? await res.json().catch(() => null) : null;
     return { result: outcome(status, error?.error), error };
   } catch {
     return { result: outcome(null), error: null };
@@ -124,8 +124,10 @@ async function save(origin, body) {
 /** Sends captures that an earlier popup could not send. Stops at the first login or network problem. */
 async function sendPending(origin) {
   let stopped = null;
+  const rejected = [];
   for (const body of Object.values(await getPending())) {
-    const { result } = await post(origin, body);
+    const { result, error } = await post(origin, body);
+    if (result === 'rejected') rejected.push(error?.message ?? 'unknown error');
     stopped = result;
     if (result === 'login') showLogin();
     if (result === 'login' || result === 'origin' || result === 'retry') break;
@@ -136,7 +138,8 @@ async function sendPending(origin) {
     $('status').textContent = originStatus(location.origin);
     return;
   }
-  if (left > 0) $('status').textContent = pendingStatus(left);
+  const text = [rejectedStatus(rejected), left > 0 ? pendingStatus(left) : ''].filter(Boolean).join(' ');
+  if (text) $('status').textContent = text;
 }
 
 function showLogin() {
