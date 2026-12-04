@@ -13,7 +13,8 @@ import { archiveOutcome, suggestionPatch, toneFor } from './lib/row-rules.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
 import { connectLive } from './lib/live.js';
-import { barFor } from './lib/progress.js';
+import { barFor, segmentsFor } from './lib/progress.js';
+import { squirrelArt, squirrelFor, VOICE } from './lib/squirrel.js';
 import { suggestionsFor } from './lib/suggestions.js';
 import { delayFor, isExpired, isFinal, isSettled, nextBatch, shouldPoll, stepsSignature } from './lib/watch.js';
 
@@ -265,6 +266,7 @@ function serverItem(item) {
   if (links) li.append(links);
   li.append(itemActions(item, li));
   showSuggestions(li, item);
+  if (squirrelFor(item.status) === 'stuck') setRowArt(li, 'stuck', 56);
   if (!isFinal(item.status)) watchItem(li, item);
   return li;
 }
@@ -350,6 +352,7 @@ async function pollOne(id, { li, baseline }) {
   if (isSettled(item, baseline)) {
     watched.delete(id);
     showBar(li, null);
+    if (item.status === 'summarised' || item.status === 'processed') showStashed(li);
   } else {
     showBar(li, item);
   }
@@ -362,6 +365,28 @@ function setLive(li, text) {
   if (message && (message.textContent === '' || message.textContent === 'Still processing. Reload later.')) message.textContent = text;
 }
 
+const STASH_MS = 4000;
+
+function artBox(state, width) {
+  const box = line('run-art', '', 'div');
+  box.dataset.state = state;
+  box.append(squirrelArt(document, state, width), line('voice', VOICE[state]));
+  return box;
+}
+
+// The art that sits on the row itself, outside the run box: Stuck for a problem row, Stashed for a row that just settled.
+function setRowArt(li, state, width) {
+  const old = li.querySelector(':scope > .run-art');
+  if (old?.dataset.state === state) return;
+  old?.remove();
+  if (state) li.querySelector('.actions')?.parentElement.before(artBox(state, width));
+}
+
+function showStashed(li) {
+  setRowArt(li, 'stashed', 78);
+  setTimeout(() => li.querySelector(':scope > .run-art[data-state="stashed"]')?.remove(), STASH_MS);
+}
+
 // The bar of a running row (lib/progress.js). A null item removes it. A not final item without a bar rule shows as queued.
 function showBar(li, item) {
   const bar = item && (barFor(item) ?? barFor({ status: 'captured' }));
@@ -370,15 +395,23 @@ function showBar(li, item) {
   if (!bar) return box?.remove();
   if (!box) {
     box = line('run-progress', '', 'div');
-    box.append(document.createElement('progress'), line('', '', 'span'));
+    box.append(line('', '', 'div'), line('step-bar', '', 'div'), line('', '', 'span'));
     li.querySelector('.actions')?.parentElement.before(box);
   }
-  const [meter, label] = box.children;
-  if (bar.value === null) meter.removeAttribute('value');
-  else meter.value = bar.value;
-  if (bar.max === null) meter.removeAttribute('max');
-  else meter.max = bar.max;
-  meter.setAttribute('aria-label', bar.label);
+  li.querySelector(':scope > .run-art')?.remove();
+  const [art, steps, label] = box.children;
+  const state = squirrelFor(item.status) ?? 'holding';
+  if (art.firstChild?.dataset.state !== state) art.replaceChildren(artBox(state, 78));
+  const { count, done, now } = segmentsFor(bar);
+  steps.className = bar.value === null ? 'step-bar waiting' : 'step-bar';
+  steps.setAttribute('role', 'progressbar');
+  steps.setAttribute('aria-label', bar.label);
+  steps.setAttribute('aria-valuemin', '0');
+  if (bar.max !== null) steps.setAttribute('aria-valuemax', bar.max);
+  else steps.removeAttribute('aria-valuemax');
+  if (bar.value !== null) steps.setAttribute('aria-valuenow', bar.value);
+  else steps.removeAttribute('aria-valuenow');
+  steps.replaceChildren(...Array.from({ length: count }, (_, i) => line(i < done ? 'seg done' : i === now ? 'seg now' : 'seg', '', 'span')));
   label.textContent = bar.label;
 }
 
@@ -413,6 +446,7 @@ function applyItem(li, item) {
   else if (tags) tags.remove();
   else if (fresh) li.querySelector('.meta').after(fresh);
   showSuggestions(li, item);
+  if (squirrelFor(item.status) === 'stuck') setRowArt(li, 'stuck', 56);
   const panel = li.querySelector('.step-details');
   if (panel && !panel.hidden) panel.replaceChildren(...stepLines(item.steps).map((text) => line('', text, 'li')));
 }

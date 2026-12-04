@@ -386,7 +386,7 @@ test('list: the live socket moves the step bar and a settled message loads the f
   mock.seed([{ id: 'l1', url: 'https://example.com/l1', title: 'Live me', capturedAt: '2026-11-30T10:00:00.000Z', status: 'processing' }]);
   try {
     await p.goto(`${base}/index.html?q=Live`);
-    await p.waitFor(`${rowText}.includes('Processing…') && document.querySelector('#server-list progress:not([value])')`, { what: 'indeterminate bar' });
+    await p.waitFor(`${rowText}.includes('Processing…') && document.querySelector('#server-list .step-bar.waiting')`, { what: 'indeterminate bar' });
     await until(() => mock.liveClients() > 0, 'socket open');
     const shot = async (name) => { // optional: SHOT=<prefix> saves phone-width light and dark screenshots as PR proof
       if (!process.env.SHOT) return;
@@ -400,18 +400,25 @@ test('list: the live socket moves the step bar and a settled message loads the f
       }
       await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, p.sessionId);
     };
-    const bar = (prop) => p.evaluate(`getComputedStyle(document.querySelector('#server-list progress'))['${prop}']`);
-    assert.equal(await bar('borderTopLeftRadius'), '999px'); // pill bar (#207)
-    assert.notEqual(await bar('animationName'), 'none'); // queued bar slides
+    assert.equal(await p.evaluate(`!!document.querySelector('#server-list svg.squirrel-burying')`), true);
+    assert.notEqual(await p.evaluate(`getComputedStyle(document.querySelector('#server-list .step-bar')).animationName`), 'none'); // queued bar pulses
     await shot('queued');
     mock.push({ type: 'progress', id: 'l1', status: 'processing', progress: { step: 'extract', index: 2, total: 4 } });
     await p.waitFor(`${rowText}.includes('Step 2 of 4: extract')`, { what: 'step label' });
     await shot('running');
-    assert.equal(await p.evaluate(`document.querySelector('#server-list progress').value + '/' + document.querySelector('#server-list progress').max`), '1/4');
+    const q = (js) => p.evaluate(js);
+    assert.equal(await q(`!!document.querySelector('#server-list svg.squirrel-burying')`), true);
+    assert.equal(await q(`document.querySelectorAll('#server-list .seg').length`), 4);
+    assert.equal(await q(`document.querySelectorAll('#server-list .seg.done').length`), 1);
+    assert.equal(await q(`document.querySelectorAll('#server-list .seg')[1].classList.contains('now')`), true);
+    assert.equal(await q(`document.querySelector('#server-list .step-bar').getAttribute('aria-valuenow')`), '1');
+    assert.equal(await q(`document.querySelector('#server-list .step-bar').getAttribute('aria-label')`), 'Step 2 of 4: extract');
     Object.assign(mock.state.items.get('l1'), { status: 'summarised', summary: 'Settled by socket.' });
     mock.push({ type: 'settled', id: 'l1' });
-    await p.waitFor(`${rowText}.includes('Settled by socket.') && !document.querySelector('#server-list progress')`, { what: 'final item', timeout: 5000 });
+    await p.waitFor(`${rowText}.includes('Settled by socket.') && !document.querySelector('#server-list .step-bar')`, { what: 'final item', timeout: 5000 });
+    await p.waitFor(`!!document.querySelector('#server-list svg.squirrel-stashed')`, { what: 'stashed art' });
     await shot('settled');
+    await p.waitFor(`!document.querySelector('#server-list svg.squirrel-stashed')`, { what: 'stashed art gone', timeout: 6000 });
   } finally {
     mock.state.live = false;
     mock.state.items.delete('l1');
@@ -424,7 +431,7 @@ test('list: with the socket refused, the poll watch still fills the bar and sett
     await p.goto(`${base}/index.html?q=Poll`);
     await p.waitFor(`${rowText}.includes('Step 1 of 4: fetch')`, { what: 'bar from the list answer' });
     Object.assign(mock.state.items.get('l2'), { status: 'summarised', summary: 'Settled by poll.', progress: null });
-    await p.waitFor(`${rowText}.includes('Settled by poll.') && !document.querySelector('#server-list progress')`, { what: 'settled by poll', timeout: 10000 });
+    await p.waitFor(`${rowText}.includes('Settled by poll.') && !document.querySelector('#server-list .step-bar')`, { what: 'settled by poll', timeout: 10000 });
   } finally {
     mock.state.items.delete('l2');
   }
@@ -906,4 +913,38 @@ test('list: the Fraunces wordmark font loads from the host (font-src self)', asy
   await p.waitFor(`document.getElementById('server-status').textContent !== 'Loading...'`, { what: 'list rendered' });
   assert.equal(await p.evaluate(`document.fonts.load('600 16px Fraunces').then((f) => f.length)`), 1);
   assert.equal(await p.evaluate(`document.fonts.check('600 16px Fraunces')`), true);
+});
+
+test('list: a failed row shows the Stuck squirrel and a loaded settled row shows no art (#214)', async () => {
+  mock.seed([
+    { id: 'f1', url: 'https://example.com/f1', title: 'Stuck one', capturedAt: '2026-11-30T10:00:00.000Z', status: 'failed' },
+    { id: 'f2', url: 'https://example.com/f2', title: 'Stuck one done', capturedAt: '2026-11-30T09:00:00.000Z', status: 'summarised' },
+  ]);
+  try {
+    await p.goto(`${base}/index.html?q=Stuck`);
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 2`, { what: 'rows' });
+    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list svg.squirrel-stuck').length`), 1);
+    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list svg.squirrel').length`), 1);
+  } finally {
+    mock.state.items.delete('f1');
+    mock.state.items.delete('f2');
+  }
+});
+
+test('list: a queued row holds the nut with a waiting bar; reduced motion stops the animations (#214)', async () => {
+  mock.seed([{ id: 'q1', url: 'https://example.com/q1', title: 'Queued one', capturedAt: '2026-11-30T10:00:00.000Z', status: 'captured' }, { id: 'q2', url: 'https://example.com/q2', title: 'Queued two', capturedAt: '2026-11-30T09:00:00.000Z', status: 'processing', progress: { step: 'extract', index: 2, total: 4 } }]);
+  try {
+    await p.goto(`${base}/index.html?q=Queued`);
+    await p.waitFor(`document.querySelector('#server-list svg.squirrel-holding') && document.querySelector('#server-list .step-bar.waiting') && document.querySelector('#server-list .sq-body')`, { what: 'queued row' });
+    const name = (sel) => p.evaluate(`getComputedStyle(document.querySelector('${sel}')).animationName`);
+    assert.notEqual(await name('#server-list .step-bar'), 'none');
+    await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, p.sessionId);
+    assert.equal(await name('#server-list .step-bar'), 'none');
+    assert.equal(await name('#server-list .seg.now'), 'none');
+    assert.equal(await name('#server-list .sq-body'), 'none');
+    await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] }, p.sessionId);
+  } finally {
+    mock.state.items.delete('q1');
+    mock.state.items.delete('q2');
+  }
 });
