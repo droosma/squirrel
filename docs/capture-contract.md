@@ -67,9 +67,9 @@ Setting `Auth:AllowedUsers` (environment variable `Auth__AllowedUsers`): comma-s
 **(v2)** These rules apply to every endpoint in this file, also the new ones.
 The server checks authentication and the allow-list first. It answers 401 or 403 before it reads the body, validates parameters or looks up an item. So a 404 never tells an unauthorized caller that an id exists.
 
-### Request checks (self-hosted host)
+### Request checks (both hosts)
 
-After the caller check, and before it reads the body, the self-hosted host checks every `/api` request that changes data (POST, PATCH, DELETE) (SEC-3, SEC-4):
+Before it reads the body, each host checks every `/api` request that changes data (POST, PATCH, DELETE) (SEC-3, SEC-4):
 
 | Status | When | Body |
 |---|---|---|
@@ -78,7 +78,7 @@ After the caller check, and before it reads the body, the self-hosted host check
 | 413 | The body is larger than 1 MiB (1048576 bytes). | `{ "error": "body-too-large", "message": "<text>" }` |
 
 Clients send JSON bodies with `Content-Type: application/json`. The PWA and the extension already do.
-The Azure host does not apply these checks: the platform owns `/.auth`, and Azure is a capture-only target that is parked (D47).
+Both hosts apply the 403 and 415 checks with the same code (`WriteRules` in Core), on the capture endpoints that change data. The self-hosted host runs them after the caller check. The Azure host runs them before the caller check, so a cross-site request gets 403 even without a login. On Azure the app origin is the `X-Forwarded-Host` (https) or, without it, the request URL, and `Auth:ExtensionOrigins` is read from the Function app settings. The 413 check is for the self-hosted host only. The platform owns `/.auth` on Azure (D47).
 
 ### Login routes
 

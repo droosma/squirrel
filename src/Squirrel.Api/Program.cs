@@ -15,4 +15,6 @@ builder.Services.AddSingleton<CaptureService>();
 builder.Services.AddSingleton<CaptureEndpoints>();
 builder.Services.AddSingleton(sp => AllowList.Parse(sp.GetRequiredService<IConfiguration>()["Auth:AllowedUsers"]));
 
+builder.Services.AddSingleton(sp => ExtensionOrigins.Parse(sp.GetRequiredService<IConfiguration>()["Auth:ExtensionOrigins"]));
+
 builder.Build().Run();

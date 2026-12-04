@@ -21,7 +21,7 @@ public class CaptureFunctionsTests
     public CaptureFunctionsTests()
     {
         var service = new CaptureService(store, queue, new FixedTimeProvider(new DateTimeOffset(2026, 11, 27, 21, 0, 0, TimeSpan.Zero)), new ListLogger<CaptureService>());
-        functions = new CaptureFunctions(new CaptureEndpoints(service, AllowList.Parse("aad:u-allowed"), new ListLogger<CaptureEndpoints>()));
+        functions = new CaptureFunctions(new CaptureEndpoints(service, AllowList.Parse("aad:u-allowed"), new ListLogger<CaptureEndpoints>()), ExtensionOrigins.Parse("chrome-extension://abc"));
     }
 
     private static string Body() =>
@@ -162,4 +162,30 @@ public class CaptureFunctionsTests
     private static CaptureItem Item() =>
         new(Id, 2, "https://github.com/o/r", null, null, "n", "github", "captured", "2026-11-27T20:15:30.000Z", "2026-11-27T21:00:00.000Z", "pwa/1", null, [],
             [], null, "2026-11-27T21:00:00.000Z");
+
+    [Theory]
+    [InlineData("Origin", "https://evil.example", HttpStatusCode.Forbidden, "forbidden-origin")]
+    [InlineData("Sec-Fetch-Site", "cross-site", HttpStatusCode.Forbidden, "forbidden-origin")]
+    [InlineData("Content-Type", "text/plain", HttpStatusCode.UnsupportedMediaType, "unsupported-media-type")]
+    public async Task Post_from_another_site_or_with_a_non_json_body_is_refused_and_stores_nothing(string header, string value, HttpStatusCode status, string code)
+    {
+        var response = (FakeHttpResponseData)await functions.PostCapture(new FakeHttpRequestData("POST", Url, Body(), Allowed, (header, value)), CancellationToken.None);
+
+        Assert.Equal(status, response.StatusCode);
+        Assert.Contains($"\"error\":\"{code}\"", response.ReadBody());
+        Assert.Equal(HttpStatusCode.OK, (await Get("", Allowed)).StatusCode);
+        Assert.DoesNotContain(Id, (await Get("", Allowed)).ReadBody());
+    }
+
+    [Fact]
+    public async Task Delete_with_another_origin_is_refused_but_the_app_origin_and_an_extension_origin_pass()
+    {
+        var other = (FakeHttpResponseData)await functions.DeleteCapture(new FakeHttpRequestData("DELETE", Url + "/" + Id, null, Allowed, ("Origin", "https://evil.example")), Id, CancellationToken.None);
+        var app = (FakeHttpResponseData)await functions.DeleteCapture(new FakeHttpRequestData("DELETE", Url + "/" + Id, null, Allowed, ("Origin", "http://localhost:7071")), Id, CancellationToken.None);
+        var extension = (FakeHttpResponseData)await functions.DeleteCapture(new FakeHttpRequestData("DELETE", Url + "/" + Id, null, Allowed, ("Origin", "chrome-extension://abc")), Id, CancellationToken.None);
+
+        Assert.Equal(HttpStatusCode.Forbidden, other.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, app.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, extension.StatusCode);
+    }
 }

@@ -51,14 +51,11 @@ public static class RequestGuards
                 return await next(invocation);
             }
 
-            if (!IsAllowedOrigin(request, context.RequestServices.GetRequiredService<ExtensionOrigins>()))
+            if (WriteRules.Check(
+                    request.Headers.Origin.ToArray(), request.Headers["Sec-Fetch-Site"].ToString(), AppOrigin(request),
+                    context.RequestServices.GetRequiredService<ExtensionOrigins>(), HasBody(request), request.ContentType) is { } refused)
             {
-                return Error(StatusCodes.Status403Forbidden, "forbidden-origin", "The request must come from this site or an allowed browser extension.");
-            }
-
-            if (HasBody(request) && !request.HasJsonContentType())
-            {
-                return Error(StatusCodes.Status415UnsupportedMediaType, "unsupported-media-type", "The body must have Content-Type: application/json.");
+                return Results.Json(refused.Body, SquirrelJson.Options, statusCode: refused.StatusCode);
             }
 
             if (request.ContentLength > MaxApiBodyBytes)
@@ -69,23 +66,11 @@ public static class RequestGuards
             return await next(invocation);
         });
 
-    /// <summary>
-    /// CSRF check (SEC-3) for a request that changes data. An Origin header must be this site or a configured extension origin.
-    /// "Origin: null" (a privacy-sensitive context) passes only with Sec-Fetch-Site same-origin. Without Origin, Sec-Fetch-Site must be
-    /// same-origin or none. A request with neither header is not from a browser, so it passes.
-    /// </summary>
-    public static bool IsAllowedOrigin(HttpRequest request, ExtensionOrigins extensionOrigins)
-    {
-        var origins = request.Headers.Origin;
-        var site = request.Headers["Sec-Fetch-Site"].ToString();
-        return origins.Count switch
-        {
-            0 => site is "" or "same-origin" or "none",
-            1 when origins[0] == "null" => site == "same-origin",
-            1 => string.Equals(origins[0], $"{request.Scheme}://{request.Host.Value}", StringComparison.OrdinalIgnoreCase) || extensionOrigins.Contains(origins[0]!),
-            _ => false,
-        };
-    }
+    /// <summary>CSRF check (SEC-3) for a request that changes data; the rule lives in <see cref="WriteRules"/>.</summary>
+    public static bool IsAllowedOrigin(HttpRequest request, ExtensionOrigins extensionOrigins) =>
+        WriteRules.IsAllowedOrigin(request.Headers.Origin.ToArray(), request.Headers["Sec-Fetch-Site"].ToString(), AppOrigin(request), extensionOrigins);
+
+    private static string AppOrigin(HttpRequest request) => $"{request.Scheme}://{request.Host.Value}";
 
     /// <summary>The body of an /api request, or null when it is larger than <see cref="MaxApiBodyBytes"/>.</summary>
     public static async Task<string?> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
@@ -112,18 +97,4 @@ public static class RequestGuards
 
     private static IResult Error(int status, string code, string message) =>
         Results.Json(new ErrorResponse(code, message), SquirrelJson.Options, statusCode: status);
-}
-
-/// <summary>
-/// Origins of the browser extension that may change data with the login cookie (SEC-3), from Auth:ExtensionOrigins:
-/// comma-separated exact origins, for example <c>chrome-extension://&lt;id&gt;</c> or <c>moz-extension://&lt;uuid&gt;</c>. Empty: none.
-/// </summary>
-public sealed class ExtensionOrigins(IEnumerable<string> origins)
-{
-    private readonly HashSet<string> origins = new(origins, StringComparer.OrdinalIgnoreCase);
-
-    public static ExtensionOrigins Parse(string? setting) =>
-        new((setting ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(origin => origin.TrimEnd('/')));
-
-    public bool Contains(string origin) => origins.Contains(origin);
 }
