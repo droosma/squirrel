@@ -116,12 +116,25 @@ test('a pending v1 record from an older version survives the IndexedDB upgrade a
   await p.waitFor(`navigator.serviceWorker.controller !== null`, { what: 'service worker controls the page' });
 });
 
+// optional: SHOT=<prefix> saves phone-width light and dark screenshots of the page as PR proof
+async function pageShots(name, height = 700) {
+  if (!process.env.SHOT) return;
+  await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+  for (const scheme of ['light', 'dark']) {
+    await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+    const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+    await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-${name}-${scheme}.png`, Buffer.from(data.data, 'base64'));
+  }
+  await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, p.sessionId);
+}
+
 test('share -> note page: tap two suggestions, add one new tag, save; the POST body matches contract v2', async () => {
   await share({ title: 'Cool repo', text: 'Look at https://github.com/a/b', url: '' });
   assert.equal(await p.evaluate(`document.getElementById('share-title').textContent`), 'Cool repo');
   assert.equal(await p.evaluate(`document.getElementById('share-host').textContent`), 'github.com');
   assert.equal(await p.evaluate(`!!document.querySelector('#share svg.squirrel-holding')`), true);
   assert.equal(await p.evaluate(`document.querySelector('#share .voice').textContent`), 'Got it. Saved on this device.');
+  await pageShots('share');
   // Same-site suggestions come first.
   await p.waitFor(`document.querySelector('.chips.suggestions button')?.textContent === '+ rust'`, { what: 'site suggestion first' });
   await clickChip('+ rust');
@@ -878,6 +891,7 @@ test('welcome page: signed out shows one GitHub button; the login returns to the
     assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#welcome a.oauth')].map((a) => [a.textContent, a.getAttribute('href')])`),
       [['Sign in with GitHub', '/.auth/login/github?post_login_redirect_uri=%2Findex.html%3Fq%3Drust']]);
     assert.equal(await p.evaluate(`!!document.querySelector('#welcome svg.squirrel-burying')`), true);
+    await pageShots('welcome');
     assert.equal(await text('#welcome .voice'), "Share a link. I'll bury it, and dig it up when you need it.");
     assert.equal(await p.evaluate(`document.getElementById('filters').hidden`), true);
     assert.equal(await p.evaluate(`document.body.innerHTML.includes('/.auth/login/aad')`), false);
