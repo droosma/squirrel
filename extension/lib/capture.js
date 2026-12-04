@@ -137,7 +137,7 @@ export function buildBody(draft, { note = '', tags = [] } = {}, { id = crypto.ra
  */
 export function outcome(status, code = null) {
   if (status === 200 || status === 201) return 'saved';
-  if (status === 400) return 'rejected';
+  if (status === 400 || status === 413 || status === 415) return 'rejected'; // too large, unsupported type: retrying cannot fix them
   if (status === 403 && code === 'forbidden-origin') return 'origin';
   if (status === 401 || status === 403 || status === 0) return 'login'; // 0: an opaque redirect
   return 'retry';
@@ -159,6 +159,13 @@ export function saveStatus(result, error, extensionOrigin) {
 
 export function originStatus(extensionOrigin) {
   return `Not sent yet: the server does not know this extension. Add ${extensionOrigin} to Auth:ExtensionOrigins on the server. The extension keeps this page and sends it when you open it again.`;
+}
+
+/** Status line for pending captures the server rejected and the popup dropped, or '' for none. */
+export function rejectedStatus(messages) {
+  if (messages.length === 0) return '';
+  const n = messages.length;
+  return `The server rejected ${n} earlier ${n === 1 ? 'page' : 'pages'} and the extension dropped ${n === 1 ? 'it' : 'them'}: ${messages.join('; ')}`;
 }
 
 /** Status line for captures left in the pending store, or '' for none. */

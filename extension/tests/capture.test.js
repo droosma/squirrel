@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBody, dropsPending, pendingStatus, saveStatus, ignoreWhileRunning, CLIENT, draftFromPage, loginUrl, normalizeOrigin, outcome, pickUrl, readPageMeta } from '../lib/capture.js';
+import { buildBody, dropsPending, pendingStatus, rejectedStatus, saveStatus, ignoreWhileRunning, CLIENT, draftFromPage, loginUrl, normalizeOrigin, outcome, pickUrl, readPageMeta } from '../lib/capture.js';
 
 test('normalizeOrigin: https origins, bare host names, and http only for localhost', () => {
   assert.equal(normalizeOrigin(' https://squirrel.example.com/some/path '), 'https://squirrel.example.com');
@@ -121,6 +121,9 @@ test('outcome: keep the capture until 200 or 201', () => {
   assert.equal(outcome(201), 'saved');
   assert.equal(outcome(200), 'saved');
   assert.equal(outcome(400), 'rejected');
+  assert.equal(outcome(413), 'rejected');
+  assert.equal(outcome(415), 'rejected');
+  assert.equal(dropsPending(outcome(413)), true);
   assert.equal(outcome(401), 'login');
   assert.equal(outcome(403), 'login');
   assert.equal(outcome(0), 'login');
@@ -176,4 +179,10 @@ test('pendingStatus: singular, plural and none', () => {
   assert.equal(pendingStatus(0), '');
   assert.equal(pendingStatus(1), '1 earlier page is waiting to be sent.');
   assert.equal(pendingStatus(2), '2 earlier pages are waiting to be sent.');
+});
+
+test('rejectedStatus: shows the count and the server messages', () => {
+  assert.equal(rejectedStatus([]), '');
+  assert.equal(rejectedStatus(['too big']), 'The server rejected 1 earlier page and the extension dropped it: too big');
+  assert.match(rejectedStatus(['a', 'b']), /rejected 2 earlier pages and the extension dropped them: a; b$/);
 });
