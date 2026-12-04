@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { archiveOutcome, isProblem, suggestionPatch, toneFor } from '../lib/row-rules.js';
+import { activeFilterCount, archiveOutcome, isProblem, suggestionPatch, toneFor } from '../lib/row-rules.js';
 import { suggestionsFor } from '../lib/suggestions.js';
 
 test('suggestionPatch adds the tapped tag after the item tags', () => {
@@ -45,4 +45,14 @@ test('toneFor maps each status to its tone', () => {
 test('isProblem is true for the four problem statuses only', () => {
   for (const status of ['failed', 'needs-extractor', 'blocked-auth', 'blocked-quota']) assert.equal(isProblem(status), true, status);
   for (const status of ['captured', 'processing', 'summarised', 'processed', undefined]) assert.equal(isProblem(status), false, String(status));
+});
+
+test('activeFilterCount counts status, source, a non-default show, untagged and each tag', () => {
+  const base = { status: '', sourceType: '', archived: 'false', untagged: false, tags: [] };
+  assert.equal(activeFilterCount(base), 0);
+  assert.equal(activeFilterCount({ ...base, status: 'failed' }), 1);
+  assert.equal(activeFilterCount({ ...base, archived: 'all' }), 1);
+  assert.equal(activeFilterCount({ ...base, untagged: true }), 1);
+  assert.equal(activeFilterCount({ ...base, tags: ['a', 'b'] }), 2);
+  assert.equal(activeFilterCount({ status: 'failed', sourceType: 'web', archived: 'true', untagged: true, tags: ['a'] }), 5);
 });

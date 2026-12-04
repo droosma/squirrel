@@ -33,6 +33,8 @@
         <input type="search" name="q" maxlength="200" placeholder="Search note, title, link" aria-label="Search">
         <button type="submit">Search</button>
       </div>
+      <details id="filter-panel">
+      <summary id="filter-summary">Filters</summary>
       <div class="filter-row">
       <label>Status
         <select name="status">
@@ -72,6 +74,7 @@
         <div id="tag-filter-chosen" class="chips chosen" aria-label="Tag filter"></div>
         <div id="tag-filter-options" class="chips suggestions" aria-label="Filter by tag"></div>
       </div>
+      </details>
     </form>
     <section id="local" hidden>
       <h2>On this device</h2>

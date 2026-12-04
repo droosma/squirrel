@@ -1064,3 +1064,35 @@ test('list: phone-width proof shots of the compact rows and the open menu (#228,
     for (const id of ['p1', 'p2', 'p3']) mock.state.items.delete(id);
   }
 });
+
+test('list: the filters sit behind a Filters button; the list starts under the search row (#229)', async () => {
+  mock.seed([{ id: 'x1', url: 'https://example.com/x1', title: 'Broken page', capturedAt: '2026-11-30T10:00:00.000Z', status: 'failed' }]);
+  try {
+    await p.goto(`${base}/index.html`);
+    await p.waitFor(`document.querySelectorAll('#server-list li').length > 0`, { what: 'rows' });
+    assert.equal(await p.evaluate(`document.getElementById('filter-panel').open`), false);
+    assert.equal(await p.evaluate(`document.getElementById('filter-summary').textContent`), 'Filters');
+    await p.evaluate(`document.getElementById('local').hidden = true`); // shares left by earlier tests
+    const gap = await p.evaluate(`document.querySelector('#server-list li').getBoundingClientRect().top - document.querySelector('.search-row').getBoundingClientRect().bottom`);
+    assert.ok(gap < 160, `first row ${gap}px below the search row`);
+    assert.ok(await p.evaluate(`document.getElementById('filter-summary').getBoundingClientRect().height >= 44`));
+    await pageShots('filters-closed');
+
+    await p.evaluate(`document.getElementById('filter-panel').open = true`);
+    await p.evaluate(`(() => { const s = document.querySelector('select[name=status]'); s.value = 'failed'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await listLoaded('?status=failed');
+    assert.equal(await p.evaluate(`document.getElementById('filter-summary').textContent`), 'Filters (1)');
+    assert.deepEqual(await serverTitles(), ['Broken page']);
+    await p.evaluate(`document.getElementById('filter-panel').open = true`);
+    await pageShots('filters-open');
+  } finally {
+    mock.state.items.delete('x1');
+  }
+});
+
+test('list: a tag chip in a row adds a tag filter and the count goes up (#229)', async () => {
+  await p.goto(`${base}/index.html?q=Go+repo`);
+  await clickChip('# go', `document.getElementById('server-list')`);
+  await p.waitFor(`location.search === '?q=Go+repo&tag=go'`, { what: 'tag from item' });
+  await p.waitFor(`document.getElementById('filter-summary').textContent === 'Filters (1)'`, { what: 'count' });
+});
