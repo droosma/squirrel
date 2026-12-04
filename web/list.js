@@ -264,6 +264,7 @@ function serverItem(item) {
   li.dataset.id = item.id;
   const summary = summaryOf(item);
   if (summary) li.append(line('summary', summary));
+  tagsAfterSummary(li);
   const links = linksList(item);
   if (links) li.append(links);
   li.append(itemActions(item, li));
@@ -369,6 +370,11 @@ function setLive(li, text) {
 
 const STASH_MS = 4000;
 
+// The summary comes before the tags.
+function tagsAfterSummary(li) {
+  const tags = li.querySelector(':scope > .item-tags');
+  if (tags) li.querySelector(':scope > p.summary')?.after(tags);
+}
 const tail = (li) => li.querySelector(':scope > .row-tail'); // the insert point: everything above it is the card body
 
 // The art box: the squirrel on the left, one column on its right. A problem row adds the help text and Retry to the column.
@@ -478,6 +484,7 @@ function applyItem(li, item) {
   if (tags && fresh) tags.replaceWith(fresh);
   else if (tags) tags.remove();
   else if (fresh) (li.querySelector(':scope > .url') ?? heading).after(fresh);
+  tagsAfterSummary(li);
   showSuggestions(li, item);
   if (isProblem(item.status)) setRowArt(li, 'stuck', 56, item);
   const panel = li.querySelector('.step-details');
