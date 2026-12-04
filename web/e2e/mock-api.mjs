@@ -2,6 +2,7 @@
 // (docs/capture-contract.md). It records every /api request so tests can check the bodies.
 // Tests change `state` directly. Helper pages live under /__mock/ (not part of the contract).
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +17,7 @@ const TYPES = {
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12) };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12) };
   const now = () => new Date(state.clock += 1000).toISOString();
 
   function seed(items) {
@@ -157,9 +158,27 @@ export function createMockApi() {
     return staticFile(res, url);
   });
 
+  // /api/live (contract: Live updates): a bare WebSocket server. `state.live` is false by default, so the poll watch runs at its fast delays; a test sets it to true to accept the upgrade.
+  const sockets = new Set();
+  server.on('upgrade', (req, socket) => {
+    if (new URL(req.url, 'http://localhost').pathname !== '/api/live' || !state.live) return socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
+    const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => {});
+  });
+  function push(message) { // server to client text frame (payload under 64 KiB)
+    const payload = Buffer.from(JSON.stringify(message));
+    const head = payload.length < 126 ? Buffer.from([0x81, payload.length]) : Buffer.from([0x81, 126, payload.length >> 8, payload.length & 255]);
+    for (const socket of sockets) socket.write(Buffer.concat([head, payload]));
+  }
+
   return {
     state,
     seed,
+    push,
+    liveClients: () => sockets.size,
     async listen() {
       await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
       return `http://127.0.0.1:${server.address().port}`;
