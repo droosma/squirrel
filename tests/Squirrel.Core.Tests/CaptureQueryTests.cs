@@ -19,7 +19,7 @@ public class CaptureQueryTests
         return query!;
     }
 
-    private static (string?, string?, string?, int) Scalars(CaptureQuery query) => (query.Status, query.SourceType, query.ContinuationToken, query.PageSize);
+    private static (string, string, string?, int) Scalars(CaptureQuery query) => (string.Join(",", query.Statuses), string.Join(",", query.SourceTypes), query.ContinuationToken, query.PageSize);
 
     private static CaptureItem Item(string? note = null, string? title = null, string url = "https://example.com/a", string[]? tags = null, string? archivedAt = null) =>
         new("a", 2, url, title, "text is not searched", note, "web", "captured", "2026-11-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z", "pwa/1", null, [],
@@ -29,18 +29,37 @@ public class CaptureQueryTests
     public void Defaults_to_page_size_50_and_no_filters()
     {
         var query = Parse("");
-        Assert.Equal((null, null, null, 50), Scalars(query));
+        Assert.Equal(("", "", null, 50), Scalars(query));
         Assert.Empty(query.Terms);
         Assert.Empty(query.Tags);
         Assert.False(query.Untagged);
         Assert.Equal(ArchivedFilter.NotArchived, query.Archived);
     }
 
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("status=", "")]
+    [InlineData("status=failed", "failed")]
+    [InlineData("status=failed&status=blocked-auth", "failed,blocked-auth")]
+    public void Status_takes_every_non_empty_value(string queryString, string expected) =>
+        Assert.Equal(expected, string.Join(",", Parse(queryString).Statuses));
+
+    [Theory]
+    [InlineData("status")]
+    [InlineData("sourceType")]
+    public void More_than_ten_values_are_an_invalid_filter_naming_the_parameter(string name)
+    {
+        Assert.Null(Parse(string.Join("&", Enumerable.Repeat($"{name}=x", 11)), out var error));
+        Assert.Equal("invalid-filter", error!.Code);
+        Assert.Contains(name, error.Message);
+        Assert.NotNull(Parse(string.Join("&", Enumerable.Repeat($"{name}=x", 10)), out _));
+    }
+
     [Fact]
     public void Empty_values_count_as_absent()
     {
         var query = Parse("status=&sourceType=&continuationToken=&pageSize=&q=&untagged=&archived=");
-        Assert.Equal((null, null, null, 50), Scalars(query));
+        Assert.Equal(("", "", null, 50), Scalars(query));
         Assert.Empty(query.Terms);
         Assert.False(query.Untagged);
         Assert.Equal(ArchivedFilter.NotArchived, query.Archived);

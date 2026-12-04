@@ -42,14 +42,14 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
             ? db.Captures
             : db.Captures.FromSql($"SELECT * FROM captures WHERE (captured_at, id) < ({after.CapturedAt.ToUniversalTime()}, {after.Id})")).AsNoTracking();
 
-        if (query.Status is not null)
+        if (query.Statuses.Count > 0)
         {
-            captures = captures.Where(c => c.Status == query.Status);
+            captures = captures.Where(c => query.Statuses.Contains(c.Status));
         }
 
-        if (query.SourceType is not null)
+        if (query.SourceTypes.Count > 0)
         {
-            captures = captures.Where(c => c.SourceType == query.SourceType);
+            captures = captures.Where(c => query.SourceTypes.Contains(c.SourceType));
         }
 
         // Case-insensitive substring per term (ILIKE). \ escapes %, _ and \ itself, so every character is literal.

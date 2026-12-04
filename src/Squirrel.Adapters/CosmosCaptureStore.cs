@@ -154,16 +154,16 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
     {
         var filters = new List<string>();
         var parameters = new List<(string Name, object Value)>();
-        if (query.Status is not null)
+        if (query.Statuses.Count > 0)
         {
-            filters.Add("c.status = @status");
-            parameters.Add(("@status", query.Status));
+            filters.Add("ARRAY_CONTAINS(@statuses, c.status)");
+            parameters.Add(("@statuses", query.Statuses.ToArray()));
         }
 
-        if (query.SourceType is not null)
+        if (query.SourceTypes.Count > 0)
         {
-            filters.Add("c.sourceType = @sourceType");
-            parameters.Add(("@sourceType", query.SourceType));
+            filters.Add("ARRAY_CONTAINS(@sourceTypes, c.sourceType)");
+            parameters.Add(("@sourceTypes", query.SourceTypes.ToArray()));
         }
 
         // CONTAINS with true ignores case. A missing note or title gives undefined, which does not match.

@@ -40,7 +40,7 @@ public class CaptureServiceTests
             """{"suggestedTags":[{"tag":"Rust!","kind":"new"},"old-style",{"tag":"rust","kind":"bogus"},{"tag":"","kind":"new"}]}""").RootElement.Clone();
         store.History.Add((CaptureValidatorTests.Id, new CaptureStep("summarise", "ClaudeCodeHeadless", "1", "done", null, null, result, null)));
 
-        var list = await withSteps.ListAsync(new CaptureQuery(null, null, null, 10), CancellationToken.None);
+        var list = await withSteps.ListAsync(new CaptureQuery([], [], null, 10), CancellationToken.None);
 
         Assert.Equal(
             [new SuggestedTag("rust", "new"), new SuggestedTag("old-style", "existing")],
@@ -62,7 +62,7 @@ public class CaptureServiceTests
         store.History.Add(("b", new CaptureStep("summarise", "H", "1", "failed", null, null, null, "why")));
         store.History.Add(("c", new CaptureStep("summarise", "H", "1", "done", null, null, tags, null)));
 
-        var list = await withSteps.ListAsync(new CaptureQuery(null, null, null, 10), CancellationToken.None);
+        var list = await withSteps.ListAsync(new CaptureQuery([], [], null, 10), CancellationToken.None);
 
         Assert.Equal(1, store.LatestStepsCalls);
         Assert.Equal([new SuggestedTag("rust", "new")], list.Items.Single(i => i.Id == "a").SuggestedTags);
@@ -75,7 +75,7 @@ public class CaptureServiceTests
     {
         await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
 
-        Assert.Null(Assert.Single((await service.ListAsync(new CaptureQuery(null, null, null, 10), CancellationToken.None)).Items).SuggestedTags);
+        Assert.Null(Assert.Single((await service.ListAsync(new CaptureQuery([], [], null, 10), CancellationToken.None)).Items).SuggestedTags);
     }
 
     [Fact]
@@ -130,11 +130,11 @@ public class CaptureServiceTests
             await service.CaptureAsync(CaptureValidatorTests.Valid() with { Id = id, CapturedAt = at }, CancellationToken.None);
         }
 
-        var first = await service.ListAsync(new CaptureQuery(null, null, null, 2), CancellationToken.None);
+        var first = await service.ListAsync(new CaptureQuery([], [], null, 2), CancellationToken.None);
         Assert.Equal(["00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003"], first.Items.Select(i => i.Id));
         Assert.NotNull(first.ContinuationToken);
 
-        var second = await service.ListAsync(new CaptureQuery(null, null, first.ContinuationToken, 2), CancellationToken.None);
+        var second = await service.ListAsync(new CaptureQuery([], [], first.ContinuationToken, 2), CancellationToken.None);
         Assert.Equal(["00000000-0000-0000-0000-000000000001"], second.Items.Select(i => i.Id));
         Assert.Null(second.ContinuationToken);
     }
