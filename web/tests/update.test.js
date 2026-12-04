@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { cacheNameFor, isVersioned, routeFor } from '../lib/sw-rules.js';
-import { STARTUP_WINDOW_MS, updateAction } from '../lib/update.js';
+import { updateAction } from '../lib/update.js';
 
 test('version placeholder: an unreplaced placeholder means unknown ("dev")', () => {
   assert.equal(isVersioned('__SQUIRREL_VERSION__'), false);
@@ -42,19 +42,17 @@ test('routes: share POST, API and login pass through; with a version, navigation
 });
 
 test('update decision: nothing waiting -> not yet', () => {
-  assert.equal(updateAction({ waiting: false, hidden: true, interacted: false, sinceLoadMs: 0 }), 'not-yet');
+  assert.equal(updateAction({ waiting: false, hidden: true, interacted: false }), 'not-yet');
 });
 
-test('update decision A: at startup, before any interaction -> now', () => {
-  assert.equal(updateAction({ waiting: true, hidden: false, interacted: false, sinceLoadMs: 300 }), 'now');
-  assert.equal(updateAction({ waiting: true, hidden: false, interacted: false, sinceLoadMs: STARTUP_WINDOW_MS }), 'now');
+test('update decision: hidden -> now, also after an interaction', () => {
+  assert.equal(updateAction({ waiting: true, hidden: true, interacted: true }), 'now');
 });
 
-test('update decision B: after an interaction or after the startup window -> on hide', () => {
-  assert.equal(updateAction({ waiting: true, hidden: false, interacted: true, sinceLoadMs: 300 }), 'on-hide');
-  assert.equal(updateAction({ waiting: true, hidden: false, interacted: false, sinceLoadMs: STARTUP_WINDOW_MS + 1 }), 'on-hide');
+test('update decision: not interacted -> now, no time limit', () => {
+  assert.equal(updateAction({ waiting: true, hidden: false, interacted: false }), 'now');
 });
 
-test('update decision B: the page is hidden -> now, also after an interaction', () => {
-  assert.equal(updateAction({ waiting: true, hidden: true, interacted: true, sinceLoadMs: 600000 }), 'now');
+test('update decision: interacted and visible -> prompt', () => {
+  assert.equal(updateAction({ waiting: true, hidden: false, interacted: true }), 'prompt');
 });
