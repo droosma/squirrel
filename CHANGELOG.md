@@ -9,6 +9,21 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
+
+This release adds a squirrel to the app and replaces the step progress bar with a segmented bar.
+
+### Added
+
+- A squirrel on running and problem rows, with a voice line: Holding while queued, Burying while processing, Stuck on failed or blocked items. A short Stashed moment shows when a run settles live (#214).
+- The squirrel on the welcome and share pages (#215).
+- Self-hosted Fraunces font for the wordmark and the voice lines (#212).
+
+### Changed
+
+- The step progress bar is a segmented bar, one segment for each pipeline step, and the current step pulses (#214).
+- Reduced motion stops every animation.
+
 ## [0.7.0] - 2026-12-04
 
 This release gives every item a descriptive title, restyles the step progress bar, and adds colour tones and rounder shapes to the app.
@@ -210,7 +225,8 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.7.0...HEAD
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/droosma/squirrel/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/droosma/squirrel/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/droosma/squirrel/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/droosma/squirrel/compare/v0.4.1...v0.5.0

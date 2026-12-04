@@ -226,7 +226,7 @@ The `release` workflow builds the release tarball (a tag `v*` publishes a GitHub
 
 ## Releases
 
-A tag `v<version>` (for example `v0.7.0`) runs the `release` workflow. It publishes one GitHub Release with the server tarball,
+A tag `v<version>` (for example `v0.8.0`) runs the `release` workflow. It publishes one GitHub Release with the server tarball,
 the browser extension zip, a `.sha256` file and a `.sigstore.json` build provenance attestation for each (DESIGN.md D55, D56).
 The release notes are the section `## [<version>]` of [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog 1.1.0, D57).
 
