@@ -23,12 +23,24 @@ public sealed class FakeFunctionContext : FunctionContext
 
 public sealed class FakeHttpRequestData : HttpRequestData
 {
-    public FakeHttpRequestData(string method, string url, string? body = null, string? principal = null)
+    public FakeHttpRequestData(string method, string url, string? body = null, string? principal = null, params (string Name, string Value)[] headers)
         : base(new FakeFunctionContext())
     {
         Method = method;
         Url = new Uri(url);
         Body = new MemoryStream(Encoding.UTF8.GetBytes(body ?? ""));
+        if (!string.IsNullOrEmpty(body))
+        {
+            Headers.Add("Content-Length", Encoding.UTF8.GetByteCount(body).ToString());
+            Headers.Add("Content-Type", "application/json");
+        }
+
+        foreach (var (name, value) in headers)
+        {
+            Headers.Remove(name);
+            Headers.Add(name, value);
+        }
+
         if (principal is not null)
         {
             Headers.Add("x-ms-client-principal", principal);
