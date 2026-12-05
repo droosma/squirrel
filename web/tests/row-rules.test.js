@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeFilterCount, groupCount, displayUrl, archiveOutcome, isProblem, suggestionPatch, toneFor } from '../lib/row-rules.js';
+import { activeFilterCount, groupCount, displayUrl, archiveOutcome, isProblem, rowHeading, suggestionPatch, toneFor } from '../lib/row-rules.js';
 import { suggestionsFor } from '../lib/suggestions.js';
 
 test('suggestionPatch adds the tapped tag after the item tags', () => {
@@ -76,4 +76,12 @@ test('groupCount adds the statuses of a group and treats absent as 0', () => {
 test('activeFilterCount counts blocked as one and each source', () => {
   const base = { archived: 'false', untagged: false, tags: [] };
   assert.equal(activeFilterCount({ ...base, status: ['blocked-auth', 'blocked-quota', 'failed'], sourceType: ['web'] }), 3);
+});
+
+test('rowHeading shows the short link once for an untitled row', () => {
+  const url = 'https://www.example.com/members/article';
+  assert.deepEqual(rowHeading({ title: 'T', url }), { title: 'T', showUrlLine: true });
+  assert.deepEqual(rowHeading({ title: 'T' }), { title: 'T', showUrlLine: false });
+  assert.deepEqual(rowHeading({ url }), { title: 'example.com/members/article', showUrlLine: false });
+  assert.deepEqual(rowHeading({}), { title: '(no title)', showUrlLine: false });
 });

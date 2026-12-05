@@ -1060,6 +1060,19 @@ test('list: a failed row shows Retry in the art column; it posts fetch and the r
   }
 });
 
+test('list: an untitled failed row shows its short link once, without a scheme', async () => {
+  mock.seed([{ id: 'u1', url: 'https://example.com/members/article', sourceType: 'web', capturedAt: '2026-11-30T10:00:00.000Z', status: 'failed' }]);
+  try {
+    await p.goto(`${base}/index.html?q=`);
+    await p.waitFor(`document.querySelector('#server-list li h3 a')`, { what: 'row' });
+    assert.equal(await p.evaluate(`document.querySelector('#server-list li').textContent.split('example.com/members/article').length - 1`), 1);
+    assert.equal(await p.evaluate(`document.querySelector('#server-list li h3 a').href`), 'https://example.com/members/article');
+    assert.ok(!(await p.evaluate(`document.querySelector('#server-list li').textContent`)).includes('https://'));
+  } finally {
+    mock.state.items.delete('u1');
+  }
+});
+
 test('list: phone-width proof shots of the compact rows and the open menu (#228, SHOT only)', async (t) => {
   if (!process.env.SHOT) return t.skip('SHOT not set');
   mock.seed([
