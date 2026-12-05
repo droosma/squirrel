@@ -684,13 +684,13 @@ test('list: the heading is displayTitle, else title, else url', async () => {
   mock.seed([
     { id: 'dt1', url: 'https://www.instagram.com/reel/dt1/', title: "Comment JARVIS and I'll send you the setup", displayTitle: 'Build a personal JARVIS assistant with Claude Code', sourceType: 'instagram', status: 'summarised', capturedAt: '2026-11-25T10:00:00.000Z' },
     { id: 'dt2', url: 'https://example.com/dt2', title: 'Shared dt', displayTitle: null, sourceType: 'web', status: 'summarised', capturedAt: '2026-11-25T09:00:00.000Z' },
-    { id: 'dt3', url: 'https://example.com/dt3', title: null, sourceType: 'web', status: 'summarised', capturedAt: '2026-11-25T08:00:00.000Z' },
+    { id: 'dt3', url: 'example.com/dt3', title: null, sourceType: 'web', status: 'summarised', capturedAt: '2026-11-25T08:00:00.000Z' },
   ]);
   try {
     await p.goto(`${base}/index.html`);
     await p.waitFor(`[...document.querySelectorAll('#server-list h3')].some((h) => h.textContent === 'Build a personal JARVIS assistant with Claude Code')`, { what: 'displayTitle heading' });
     const heads = await p.evaluate(`[...document.querySelectorAll('#server-list h3')].map((h) => h.textContent)`);
-    assert.deepEqual(heads.filter((h) => ['Build a personal JARVIS assistant with Claude Code', 'Shared dt', 'https://example.com/dt3'].includes(h)), ['Build a personal JARVIS assistant with Claude Code', 'Shared dt', 'https://example.com/dt3']);
+    assert.deepEqual(heads.filter((h) => ['Build a personal JARVIS assistant with Claude Code', 'Shared dt', 'example.com/dt3'].includes(h)), ['Build a personal JARVIS assistant with Claude Code', 'Shared dt', 'example.com/dt3']);
     if (process.env.SHOT) { // optional: save a screenshot as PR proof
       await browser.send('Emulation.setDeviceMetricsOverride', { width: 780, height: 480, deviceScaleFactor: 1, mobile: false }, p.sessionId);
       const shot = await browser.send('Page.captureScreenshot', {}, p.sessionId);
@@ -1064,13 +1064,13 @@ test('list: an untitled failed row shows its short link once, without a scheme',
   mock.seed([{ id: 'u1', url: 'https://example.com/members/article', sourceType: 'web', capturedAt: '2026-11-30T10:00:00.000Z', status: 'failed' }]);
   try {
     await p.goto(`${base}/index.html?q=`);
-    await p.waitFor(`document.querySelector('#server-list li h3 a')`, { what: 'row' });
-    assert.equal(await p.evaluate(`document.querySelector('#server-list li').textContent.split('example.com/members/article').length - 1`), 1);
-    assert.equal(await p.evaluate(`document.querySelector('#server-list li h3 a').href`), 'https://example.com/members/article');
-    assert.ok(!(await p.evaluate(`document.querySelector('#server-list li').textContent`)).includes('https://'));
+    await p.waitFor(`document.querySelector('#server-list li[data-id=u1] h3 a')`, { what: 'row' });
+    assert.equal(await p.evaluate(`document.querySelector('#server-list li[data-id=u1]').textContent.split('example.com/members/article').length - 1`), 1);
+    assert.equal(await p.evaluate(`document.querySelector('#server-list li[data-id=u1] h3 a').href`), 'https://example.com/members/article');
+    assert.ok(!(await p.evaluate(`document.querySelector('#server-list li[data-id=u1]').textContent`)).includes('https://'));
     // 390px: the link breaks at / not inside a word
     await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: true }, p.sessionId);
-    assert.equal(await p.evaluate(`(() => { const a = document.querySelector('#server-list li h3 a'); return a.scrollWidth <= a.parentElement.clientWidth; })()`), true);
+    assert.equal(await p.evaluate(`(() => { const a = document.querySelector('#server-list li[data-id=u1] h3 a'); return a.scrollWidth <= a.parentElement.clientWidth; })()`), true);
     if (process.env.SHOT) for (const width of [390, 1280]) { // optional: SHOT=<prefix> saves light and dark screenshots as PR proof
       await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 420, deviceScaleFactor: 2, mobile: width < 600 }, p.sessionId);
       await p.evaluate(width < 600 ? `document.querySelector('#server-list').scrollIntoView()` : `scrollTo(0, 0)`);
