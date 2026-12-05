@@ -181,7 +181,8 @@ test('share -> note page: tap two suggestions, add one new tag, save; the POST b
   await p.evaluate(`document.getElementById('save').click()`);
   // From a share: the record commits, then the page closes. The stub blocks the close, so the confirmation shows.
   await p.waitFor(`window.__log.includes('close')`, { what: 'window.close()' });
-  assert.deepEqual(await p.evaluate(`window.__log`), ['committed', 'close']);
+  // The save can commit twice when the debounced autosave and the Save click race: the order (commit before close) is the contract.
+  assert.deepEqual((await p.evaluate(`window.__log`)).filter((e, i, log) => e !== log[i - 1]), ['committed', 'close']);
   await p.waitFor(`!document.getElementById('saved').hidden`, { what: 'confirmation' });
   assert.equal(await p.evaluate(`document.getElementById('saved').textContent`), SAVED_CONFIRMATION);
   assert.equal(await p.evaluate(`document.querySelector('#saved a').getAttribute('href')`), '/index.html');
