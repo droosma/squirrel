@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+
 namespace Squirrel.Core;
 
 /// <summary>
@@ -49,4 +51,20 @@ public sealed class AllowList
         caller is null ? Access.Unauthenticated
         : entries.Contains((caller.Provider, caller.UserId)) ? Access.Allowed
         : Access.Forbidden;
+
+    /// <summary>Returns 401 or 403 without a body, or null when the caller is on the allow-list.</summary>
+    public EndpointResult? Deny(CallerIdentity? caller, ILogger logger)
+    {
+        if (IsEmpty)
+        {
+            logger.LogWarning("Auth:AllowedUsers is empty, so every request is denied.");
+        }
+
+        return Check(caller) switch
+        {
+            Access.Allowed => null,
+            Access.Forbidden => new EndpointResult(403, null),
+            _ => new EndpointResult(401, null),
+        };
+    }
 }

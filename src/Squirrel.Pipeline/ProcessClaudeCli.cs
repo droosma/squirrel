@@ -1,7 +1,3 @@
-using System.Collections;
-using System.Diagnostics;
-using System.Text;
-
 namespace Squirrel.Pipeline;
 
 /// <summary>
@@ -16,8 +12,6 @@ namespace Squirrel.Pipeline;
 /// </summary>
 public sealed class ProcessClaudeCli(string path) : IClaudeCli
 {
-    private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-
     private static readonly HashSet<string> PassedNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TEMP", "TMP",
@@ -36,64 +30,8 @@ public sealed class ProcessClaudeCli(string path) : IClaudeCli
         var workingDirectory = Directory.CreateTempSubdirectory("squirrel-claude-");
         try
         {
-            var user = ChildUser.Claude;
-            var (file, args) = user is null ? (path, arguments) : ChildUser.Wrap(user, ChildUser.ClaudeRunner, [path, .. arguments]);
-            var start = new ProcessStartInfo(file)
-            {
-                WorkingDirectory = workingDirectory.FullName,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardInputEncoding = Utf8,
-                StandardOutputEncoding = Utf8,
-                StandardErrorEncoding = Utf8,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            foreach (var argument in args)
-            {
-                start.ArgumentList.Add(argument);
-            }
-
-            start.Environment.Clear();
-            foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
-            {
-                if (variable.Key is string name && IsPassed(name))
-                {
-                    start.Environment[name] = variable.Value as string;
-                }
-            }
-
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            limit.CancelAfter(timeout);
-            using var process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start '{path}'.");
-            var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-            var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
-            try
-            {
-                await WriteInputAsync(process, stdin, limit.Token);
-                await process.WaitForExitAsync(limit.Token);
-                // A child that keeps the pipe open would block these reads for ever (CQ-7), so the same limit applies.
-                await Task.WhenAll(stdout, stderr).WaitAsync(limit.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                ChildUser.KillAll(user);
-                try
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
-                {
-                    // The process already exited (only a background child holds the pipe), or it runs as another user and KillAll ended it.
-                }
-
-                await process.WaitForExitAsync(CancellationToken.None);
-                cancellationToken.ThrowIfCancellationRequested();
-                throw new TimeoutException($"Claude Code did not finish within {timeout}.");
-            }
-
-            return new ClaudeCliResult(process.ExitCode, stdout.Result, stderr.Result);
+            var result = await ChildProcess.RunAsync(path, arguments, workingDirectory.FullName, timeout, cancellationToken, stdin, IsPassed, claude: true);
+            return new ClaudeCliResult(result.ExitCode, result.Stdout, result.Stderr);
         }
         finally
         {
@@ -105,21 +43,6 @@ public sealed class ProcessClaudeCli(string path) : IClaudeCli
             {
                 // A file can stay locked for a moment after the process ends. The temp folder is cleaned up by the OS later.
             }
-        }
-    }
-
-    /// <summary>Writes the input and closes the stream. A broken pipe (the CLI exited early) ends the write; the output says why.</summary>
-    private static async Task WriteInputAsync(Process process, string stdin, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await process.StandardInput.WriteAsync(stdin.AsMemory(), cancellationToken);
-            await process.StandardInput.FlushAsync(cancellationToken);
-            process.StandardInput.Close();
-        }
-        catch (IOException)
-        {
-            // Broken pipe: the process does not read any more input.
         }
     }
 }

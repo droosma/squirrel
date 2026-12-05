@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Squirrel.Adapters;
 using Squirrel.Core;
 
@@ -528,20 +529,35 @@ public class JobProcessorTests
     public async Task The_lease_is_renewed_every_third_of_the_lease_while_a_job_runs()
     {
         var counting = new RenewCountingQueue(queue);
+        var leaseTime = new FakeTimeProvider(time.Now);
+        var started = new TaskCompletionSource();
+        using var release = new ManualResetEventSlim();
         var slow = new FakeHandler(PipelineSteps.Fetch, "Slow", c =>
         {
-            Thread.Sleep(700);
+            started.SetResult();
+            release.Wait(TimeSpan.FromSeconds(10));
             c.Page = new FetchedPage(new Uri(c.Item.Url), "text/html", "x");
             return StepOutcome.Done([]);
         });
         var slowRunner = new PipelineRunner(new HandlerRegistry([slow], [PipelineSteps.Fetch]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
-        var slowProcessor = new JobProcessor(counting, store, store, slowRunner, new WorkerOptions { Lease = TimeSpan.FromMilliseconds(300) }, time, NullLogger<JobProcessor>.Instance);
+        var slowProcessor = new JobProcessor(counting, store, store, slowRunner, new WorkerOptions { Lease = TimeSpan.FromMilliseconds(300) }, leaseTime, NullLogger<JobProcessor>.Instance);
         await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
         await Enqueue("a");
 
-        await slowProcessor.ProcessNextAsync(CancellationToken.None);
+        var run = Task.Run(() => slowProcessor.ProcessNextAsync(CancellationToken.None));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        // The first third of the lease: no renewal yet. Then each third renews once (a step before the timer exists is lost, so repeat it).
+        leaseTime.Advance(TimeSpan.FromMilliseconds(99));
+        Assert.Equal(0, counting.Renewals);
+        for (var steps = 0; counting.Renewals < 3; steps++)
+        {
+            Assert.True(steps < 1_000_000, "the lease was not renewed");
+            leaseTime.Advance(TimeSpan.FromMilliseconds(100));
+            await Task.Yield();
+        }
 
-        Assert.InRange(counting.Renewals, 3, 8);
+        release.Set();
+        await run.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Empty(queue.Messages);
         Assert.Equal("processed", (await Stored("a")).Status);
     }

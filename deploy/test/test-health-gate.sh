@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shell test for wait_healthy in squirrel.sh and squirrel-install.sh: only a worker beat from the restart on passes the gate.
+# Shell test for wait_healthy in squirrel.sh (squirrel-install.sh calls it through "squirrel.sh wait-healthy"): only a worker beat from the restart on passes the gate.
 # Usage: deploy/test/test-health-gate.sh
 # Stubs and the port are used by the function loaded with eval.
 # shellcheck disable=SC2329,SC2317,SC2034
@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../proxmox/install" || exit 1
 fail=0
 body='{"status":"healthy","checks":{"worker":"healthy"},"worker":{"lastBeatAt":"@BEAT@","ageSeconds":5}}'
 
-for script in squirrel.sh squirrel-install.sh; do
+for script in squirrel.sh; do
     # Load only the function; stub curl, sleep and seq so a failing gate returns at once.
     eval "$(sed -n '/^wait_healthy() {/,/^}/p' "$script")"
     SQUIRREL_PORT=8080
