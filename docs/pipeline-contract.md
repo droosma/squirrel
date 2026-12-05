@@ -129,12 +129,23 @@ It does not change the item status. It never stops the run: a GitHub error gives
 | `processing` | The worker starts a run. |
 | `summarised` | Every step of the plan is done, the plan has a `summarise` step, and it gave a summary. `summary` holds the text. |
 | `processed` | Every step of the plan is done and the plan has no `summarise` step. No plan does this yet. |
-| `needs-extractor` | A step has no handler, the fetch is blocked (401, 403, 429 after one retry, a login page), the content type is not HTML, the page is too large, or the extracted text is shorter than the minimum length (D22). For an `instagram` item the `InstagramCaption` handler stops here when the page has no caption, the account is unknown (a login page), or the caption is shorter than its own minimum (`Extract:InstagramMinCaptionLength`, default 40). No summary. For a `youtube` item see "YouTube handlers": `YouTubeMetadata` and `YouTubeTranscript` stop here with `youtube-too-long` or `youtube-extractor-failed`. |
+| `needs-extractor` | A step has no handler, the fetch is blocked (401, 403, 429 after one retry, a login page), the content type is not HTML, the page is too large, the extracted text is shorter than the minimum length (D22), or the `extract` step hits a limit (see "Extract limits": `extract-too-deep`, `extract-timeout`). For an `instagram` item the `InstagramCaption` handler stops here when the page has no caption, the account is unknown (a login page), or the caption is shorter than its own minimum (`Extract:InstagramMinCaptionLength`, default 40). No summary. For a `youtube` item see "YouTube handlers": `YouTubeMetadata` and `YouTubeTranscript` stop here with `youtube-too-long` or `youtube-extractor-failed`. |
 | `blocked-auth` | The summary step cannot log in to Claude Code (D20). Reprocess after the token is renewed. |
 | `blocked-quota` | The summary step hit the Claude Code usage or rate limit (BUG-3). The worker releases the job (the attempt does not count) with the delay `Worker:QuotaDelay` (default 1 hour). The next run starts at the first step, or at `fromStep`. |
 | `failed` | A step failed for good (for example 404), the plan has a `summarise` step that gave no summary, or the worker stopped after its maximum number of attempts (D18). Also when the URL, or a redirect target, is not a public address: the fetch step error starts with `blocked-address:` (SEC-1). The same prefix is used by `YouTubeMetadata` and `YouTubeTranscript` when the loopback proxy refuses a host (D75). |
 
 The worker never changes `summary` except when the summary step is done.
+
+## Extract limits
+
+A hostile page can make the Readability parse very slow (about quadratic in nesting depth; 10 kB of nested `<div>` took 95 s, SEC-12-01). `ReadabilityExtract` has two limits. Both end the step `needs-extractor`, final, with no retry.
+
+| Limit | Config | Default | Error |
+|---|---|---|---|
+| Element nesting depth, from a fast scan of the tags before parsing | `Extract:MaxDepth` | 256 | `extract-too-deep: nesting <n>, limit <max>` |
+| Time for the whole parse | `Extract:Timeout` (`hh:mm:ss`) | 30 s | `extract-timeout: no result in <s> s` |
+
+The page size is already limited by `Fetch:MaxBytes`. SmartReader and AngleSharp take no cancellation token, so the parse runs on a separate background thread. On timeout the worker abandons that thread and goes on. `ReadabilityExtract.AbandonedParses` counts the threads still running. The depth cap and `Fetch:MaxBytes` bound how long an abandoned thread runs.
 
 ## Artifacts (content store)
 

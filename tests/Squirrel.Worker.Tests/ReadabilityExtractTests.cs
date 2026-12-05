@@ -50,6 +50,30 @@ public class ReadabilityExtractTests
         Assert.Equal(("text", context.Text.Length), (result.GetProperty("contentRef").GetString(), result.GetProperty("contentLength").GetInt32()));
     }
 
+    private static string Nested(int depth) => "<html><body>" + string.Concat(Enumerable.Repeat("<div>", depth)) + "x" + string.Concat(Enumerable.Repeat("</div>", depth)) + "</body></html>";
+
+    [Fact]
+    public async Task A_deeply_nested_page_ends_needs_extractor_before_parsing()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var outcome = await new ReadabilityExtract(new ExtractOptions()).RunAsync(Context(Nested(2000)), CancellationToken.None);
+
+        Assert.Equal(StepStatus.NeedsExtractor, outcome.Status);
+        Assert.StartsWith("extract-too-deep", outcome.Error);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task A_parse_over_the_time_limit_ends_needs_extractor_extract_timeout()
+    {
+        // Depth 300 passes the cap; the 1 ms limit is far below the parse time. The abandoned thread ends on its own.
+        var options = new ExtractOptions { Timeout = TimeSpan.FromMilliseconds(1), MaxDepth = 10_000 };
+        var outcome = await new ReadabilityExtract(options).RunAsync(Context(Nested(300)), CancellationToken.None);
+
+        Assert.Equal(StepStatus.NeedsExtractor, outcome.Status);
+        Assert.StartsWith("extract-timeout", outcome.Error);
+    }
+
     [Fact]
     public async Task A_metadata_cut_does_not_split_a_surrogate_pair()
     {
