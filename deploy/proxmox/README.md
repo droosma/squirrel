@@ -79,7 +79,7 @@ Set an environment variable before the command to change a default, for example 
 | `var_ram` | `4096` | Memory in MB. Claude Code needs at least 4 GB |
 | `var_swap` | `512` | Swap in MB |
 | `var_disk` | `8` | Root disk in GB |
-| `var_version` | `3.23` | Alpine version. If no template exists, the newest Alpine template is used |
+| `var_version` | `3.25` | Alpine version. If no template exists, the newest Alpine template is used. Proxmox has no 3.25 template yet (3.23 and 3.24): the install then upgrades the new guest to 3.25 in place (`ALPINE_TARGET`, DESIGN.md D70) |
 | `var_unprivileged` | `1` | Unprivileged container. Nesting is always off (D32) |
 | `var_hostname` | `squirrel` | Container host name |
 | `var_ctid` | next free id | Container id |

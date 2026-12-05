@@ -77,7 +77,7 @@ jobs:
       # The runtime comes from the same command as on the LXC (squirrel.sh runtime).
       - name: Run the bundle on Alpine against Postgres
         run: |
-          docker run --rm --network host -v "$PWD/bundle:/bundle:ro" -v "$PWD/deploy:/deploy:ro" alpine:3.23 sh -ec '
+          docker run --rm --network host -v "$PWD/bundle:/bundle:ro" -v "$PWD/deploy:/deploy:ro" alpine:3.25 sh -ec '
             apk add -q bash
             bash /deploy/proxmox/install/squirrel.sh runtime
             cs="Host=127.0.0.1;Database=squirrel;Username=squirrel;Password=squirrel"

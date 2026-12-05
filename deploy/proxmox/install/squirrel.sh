@@ -6,7 +6,7 @@
 #   squirrel-update [--version <tag> | --from <tarball>] [--skip-provenance]
 #   squirrel.sh fetch (--version <tag> | --from <tarball>) --to <folder> [--skip-provenance]   (squirrel-install.sh uses it)
 #   squirrel.sh tools <release-dir>   installs the scripts and services of a release folder (squirrel-update uses it)
-#   squirrel.sh runtime   installs the .NET runtime of this release (squirrel-install.sh, squirrel-update and CI use it)
+#   squirrel.sh runtime   moves Alpine to ALPINE_TARGET, then installs the .NET runtime of this release (squirrel-install.sh, squirrel-update and CI use it)
 #
 # Without --version and --from, squirrel-update installs the latest GitHub Release of $SQUIRREL_REPO (DESIGN.md D55).
 # It does nothing when that release is the current one. Every release is checked before anything in it runs (INST-1, D55):
@@ -34,6 +34,8 @@ GITHUB_API="${SQUIRREL_GITHUB_API:-https://api.github.com}"
 OIDC_ISSUER=https://token.actions.githubusercontent.com
 # The ASP.NET Core runtime of this release, from the Alpine stable repositories (D32). The only place that names it.
 RUNTIME_PACKAGE=aspnetcore10-runtime
+# The Alpine release every guest runs (D70). The only place that names it.
+ALPINE_TARGET=3.25
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
@@ -65,6 +67,25 @@ need_tools() {
         # shellcheck disable=SC2086 # one package name per word
         apk add -q $missing
     fi
+}
+
+# Moves the guest to ALPINE_TARGET in place (D70), one release at a time (Alpine upgrade procedure). Only the Alpine
+# lines of /etc/apk/repositories change (other repositories, such as Claude Code's, stay). Idempotent: it does nothing on
+# the target release. Under set -e a failed apk stops the update before the new release switches.
+ensure_alpine() {
+    local current next
+    [ -r /etc/alpine-release ] || return 0
+    current="$(cut -d. -f1,2 /etc/alpine-release)"
+    while [ "$current" != "$ALPINE_TARGET" ] && [ "$(printf '%s\n%s\n' "$current" "$ALPINE_TARGET" | sort -V | head -n 1)" = "$current" ]; do
+        next="${current%.*}.$((${current#*.} + 1))"
+        if [ "$(printf '%s\n%s\n' "$next" "$ALPINE_TARGET" | sort -V | head -n 1)" != "$next" ] || [ "$next" = "$current" ]; then next="$ALPINE_TARGET"; fi
+        log "Upgrading Alpine $current -> $next"
+        sed -i -E "s#(/alpine/)v$current(/)#\1v$next\2#" /etc/apk/repositories
+        apk update
+        apk upgrade --available
+        current="$next"
+    done
+    log "Alpine $(cat /etc/alpine-release) (target $ALPINE_TARGET)"
 }
 
 # Installs RUNTIME_PACKAGE. squirrel-update runs it from the new release's script, so a release that needs another
@@ -388,7 +409,7 @@ main() {
     case "$cmd" in
         update) cmd_update "$@" ;;
         fetch) cmd_fetch "$@" ;;
-        runtime) ensure_runtime ;;
+        runtime) ensure_alpine; ensure_runtime ;;
         tools) install_tools "${1:?usage: squirrel.sh tools <release-dir>}" ;;
         rollback) cmd_rollback ;;
         status) cmd_status ;;
