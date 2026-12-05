@@ -39,38 +39,38 @@
       <summary id="filter-summary"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h3M11 12h9M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span id="filter-label">Filters</span></summary>
       <div class="filter-body">
       <div class="filter-row">
-      <label>Status
-        <select name="status">
-          <option value="">All</option>
-          <option value="captured">captured</option>
-          <option value="processing">processing</option>
-          <option value="summarised">summarised</option>
-          <option value="processed">processed</option>
-          <option value="needs-extractor">needs-extractor</option>
-          <option value="failed">failed</option>
-          <option value="blocked-auth">blocked-auth</option>
-          <option value="blocked-quota">blocked-quota</option>
-        </select>
-      </label>
-      <label>Source
-        <select name="sourceType">
-          <option value="">All</option>
-          <option value="web">web</option>
-          <option value="github">github</option>
-          <option value="arxiv">arxiv</option>
-          <option value="youtube">youtube</option>
-          <option value="reddit">reddit</option>
-          <option value="instagram">instagram</option>
-          <option value="podcast">podcast</option>
-        </select>
-      </label>
-      <label>Show
-        <select name="archived">
-          <option value="false">Active</option>
-          <option value="true">Archived</option>
-          <option value="all">All</option>
-        </select>
-      </label>
+      <details class="fgroup" open>
+        <summary>Status</summary>
+        <fieldset>
+          <legend class="visually-hidden">Status</legend>
+          <label class="check"><input type="checkbox" name="status" value="captured"> <span>captured</span><span class="n" data-count="status:captured">0</span></label>
+          <label class="check"><input type="checkbox" name="status" value="processing"> <span>processing</span><span class="n" data-count="status:processing">0</span></label>
+          <label class="check"><input type="checkbox" name="status" value="summarised"> <span>summarised</span><span class="n" data-count="status:summarised">0</span></label>
+          <label class="check"><input type="checkbox" name="status" value="processed"> <span>processed</span><span class="n" data-count="status:processed">0</span></label>
+          <label class="check"><input type="checkbox" name="status" value="needs-extractor"> <span>needs-extractor</span><span class="n" data-count="status:needs-extractor">0</span></label>
+          <label class="check"><input type="checkbox" name="status" value="blocked"> <span>blocked</span><span class="n" data-count="status:blocked">0</span></label>
+          <label class="check"><input type="checkbox" name="status" value="failed"> <span>failed</span><span class="n" data-count="status:failed">0</span></label>
+        </fieldset>
+      </details>
+      <details class="fgroup" open>
+        <summary>Source</summary>
+        <fieldset>
+          <legend class="visually-hidden">Source</legend>
+          <label class="check"><input type="checkbox" name="sourceType" value="web"> <span>web</span><span class="n" data-count="sourceType:web">0</span></label>
+          <label class="check"><input type="checkbox" name="sourceType" value="github"> <span>github</span><span class="n" data-count="sourceType:github">0</span></label>
+          <label class="check"><input type="checkbox" name="sourceType" value="arxiv"> <span>arxiv</span><span class="n" data-count="sourceType:arxiv">0</span></label>
+          <label class="check"><input type="checkbox" name="sourceType" value="youtube"> <span>youtube</span><span class="n" data-count="sourceType:youtube">0</span></label>
+          <label class="check"><input type="checkbox" name="sourceType" value="reddit"> <span>reddit</span><span class="n" data-count="sourceType:reddit">0</span></label>
+          <label class="check"><input type="checkbox" name="sourceType" value="instagram"> <span>instagram</span><span class="n" data-count="sourceType:instagram">0</span></label>
+          <label class="check"><input type="checkbox" name="sourceType" value="podcast"> <span>podcast</span><span class="n" data-count="sourceType:podcast">0</span></label>
+        </fieldset>
+      </details>
+      <fieldset class="fgroup show">
+        <legend>Show</legend>
+        <label class="check"><input type="radio" name="archived" value="false" checked> Active</label>
+        <label class="check"><input type="radio" name="archived" value="true"> Archived</label>
+        <label class="check"><input type="radio" name="archived" value="all"> All</label>
+      </fieldset>
       </div>
       <label class="check"><input type="checkbox" name="untagged" value="true"> Untagged only</label>
       <div id="tag-filter" class="tag-filter">

@@ -29,9 +29,22 @@ export function isProblem(status) {
   return PROBLEM.has(status);
 }
 
-/** Number of active filters for the "Filters (n)" summary: status, source, a non-default "Show", untagged, and each tag. */
+/** One checkbox that stands for several statuses. */
+export const STATUS_GROUPS = { blocked: ['blocked-auth', 'blocked-quota'] };
+
+/** The checkbox value of a status: 'blocked-auth' -> 'blocked'; any other status is its own value. */
+export function statusBox(status) {
+  return Object.keys(STATUS_GROUPS).find((box) => STATUS_GROUPS[box].includes(status)) ?? status;
+}
+
+/** Count for a checkbox value from the counts response ({ status } or { sourceType }); 'blocked' adds its statuses; absent is 0. */
+export function groupCount(counts, value) {
+  return (STATUS_GROUPS[value] ?? [value]).reduce((sum, v) => sum + (counts?.[v] ?? 0), 0);
+}
+
+/** Number of active filters for the "Filters (n)" summary: each checked status box and source, a non-default "Show", untagged, and each tag. */
 export function activeFilterCount(filters) {
-  return [filters.status, filters.sourceType, filters.archived !== 'false', filters.untagged].filter(Boolean).length + filters.tags.length;
+  return new Set(filters.status.map(statusBox)).size + filters.sourceType.length + (filters.archived !== 'false') + Number(filters.untagged) + filters.tags.length;
 }
 
 /** The URL as the card shows it: host and path without the scheme and a leading 'www.'. An invalid URL stays as it is. */

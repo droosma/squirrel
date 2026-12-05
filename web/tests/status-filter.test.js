@@ -8,7 +8,8 @@ test('the status filter offers every status of the capture contract', () => {
   const section = read('../../docs/capture-contract.md').split('## Item status')[1].split(/\n## /)[0];
   const contract = [...section.matchAll(/^\| `([a-z-]+)` \|/gm)].map((m) => m[1]);
   assert.ok(contract.includes('processed'));
-  const select = read('../index.html').match(/<select name="status">([\s\S]*?)<\/select>/)[1];
-  const options = [...select.matchAll(/<option value="([^"]+)">/g)].map((m) => m[1]);
-  assert.deepEqual([...options].sort(), [...contract].sort());
+  const html = read('../index.html');
+  const options = [...html.matchAll(/<input type="checkbox" name="status" value="([^"]+)"/g)].map((m) => m[1]);
+  const sent = options.flatMap((v) => (v === 'blocked' ? ['blocked-auth', 'blocked-quota'] : [v]));
+  assert.deepEqual([...sent].sort(), [...contract].sort());
 });

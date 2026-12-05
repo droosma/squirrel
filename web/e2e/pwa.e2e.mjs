@@ -671,10 +671,10 @@ test('list: needs-extractor, blocked-auth and blocked-quota show a badge and an 
       assert.ok(row, `a row shows the ${status} badge`);
       assert.match(row, help);
     }
-    await p.evaluate(`(() => { const s = document.querySelector('select[name=status]'); s.value = 'blocked-quota'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await until(() => requests('GET', '/api/captures').some((r) => r.query === '?status=blocked-quota&q=Status'), 'GET with status=blocked-quota');
-    await p.waitFor(`document.querySelectorAll('#server-list li').length === 1`, { what: 'one item' });
-    assert.deepEqual(await serverTitles(), ['Status quota']);
+    await p.evaluate(`(() => { const s = document.querySelector('input[name=status][value=blocked]'); s.checked = true; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await until(() => requests('GET', '/api/captures').some((r) => r.query === '?status=blocked-auth&status=blocked-quota&q=Status'), 'GET with both blocked statuses');
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 2`, { what: 'two items' });
+    assert.deepEqual((await serverTitles()).sort(), ['Status auth', 'Status quota']);
   } finally {
     for (const id of ['st1', 'st2', 'st3']) mock.state.items.delete(id);
   }
@@ -1092,7 +1092,7 @@ test('list: the filters sit behind a Filters button; the list starts under the s
     await pageShots('filters-closed');
 
     await p.evaluate(`document.getElementById('filter-panel').open = true`);
-    await p.evaluate(`(() => { const s = document.querySelector('select[name=status]'); s.value = 'failed'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await p.evaluate(`(() => { const s = document.querySelector('input[name=status][value=failed]'); s.checked = true; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await listLoaded('?status=failed');
     assert.equal(await p.evaluate(`document.getElementById('filter-summary').textContent`), 'Filters (1)');
     assert.deepEqual(await serverTitles(), ['Broken page']);
@@ -1116,6 +1116,39 @@ test('list: a summarised row shows the summary before small tag pills (#229)', a
     await shotRows('row-tags', 420);
   } finally {
     mock.state.items.delete('s1');
+  }
+});
+
+test('list: Status and Source are checkbox groups with counts; several values filter with OR (#239)', async () => {
+  const at = '2026-11-30T10:00:00.000Z';
+  mock.seed([
+    { id: 'cg1', url: 'https://example.com/cg1', title: 'Group failed', status: 'failed', sourceType: 'web', capturedAt: at },
+    { id: 'cg2', url: 'https://example.com/cg2', title: 'Group auth', status: 'blocked-auth', sourceType: 'github', capturedAt: at },
+    { id: 'cg3', url: 'https://example.com/cg3', title: 'Group quota', status: 'blocked-quota', sourceType: 'web', capturedAt: at },
+    { id: 'cg4', url: 'https://example.com/cg4', title: 'Group done', status: 'processed', sourceType: 'web', capturedAt: at },
+  ]);
+  try {
+    await p.goto(`${base}/index.html?q=Group`);
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 4`, { what: 'four rows' });
+    await p.evaluate(`document.getElementById('filter-panel').open = true`);
+    const n = (key) => p.evaluate(`document.querySelector('[data-count="${key}"]').textContent`);
+    await p.waitFor(`document.querySelector('[data-count="status:blocked"]').textContent === '2'`, { what: 'blocked count' });
+    assert.equal(await n('status:failed'), '1');
+    assert.equal(await n('status:captured'), '0');
+    assert.equal(await n('sourceType:web'), '3');
+    const tick = (v) => p.evaluate(`(() => { const s = document.querySelector('input[name=status][value=${v}]'); s.checked = true; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await tick('failed');
+    await p.waitFor(`location.search === '?status=failed&q=Group'`, { what: 'failed in URL' });
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 1`, { what: 'one row' });
+    await tick('blocked');
+    await p.waitFor(`location.search === '?status=blocked-auth&status=blocked-quota&status=failed&q=Group'`, { what: 'URL with three statuses' });
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 3`, { what: 'three rows' });
+    assert.equal(await p.evaluate(`document.getElementById('filter-summary').textContent`), 'Filters (2)');
+    assert.equal(await p.evaluate(`document.querySelectorAll('input[name=status]:checked').length`), 2);
+    await p.evaluate(`document.getElementById('filter-panel').open = true`);
+    await pageShots('filters-groups', 900);
+  } finally {
+    for (const id of ['cg1', 'cg2', 'cg3', 'cg4']) mock.state.items.delete(id);
   }
 });
 

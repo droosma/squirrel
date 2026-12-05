@@ -254,7 +254,19 @@ button.secondary.danger { background: transparent; color: var(--warn); }
 
 .sticky-actions { position: sticky; bottom: 0; background: var(--bg); padding: 0.75rem 0; }
 
-.filter-row { display: flex; gap: 1rem; margin-top: 0.5rem; }
+.filter-row { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.5rem; }
+.filter-body { max-height: 70vh; overflow-y: auto; }
+.fgroup { border: 0; margin: 0; padding: 0; min-width: 0; }
+.fgroup > summary { cursor: pointer; font-weight: 600; min-height: 36px; display: flex; align-items: center; justify-content: space-between; list-style: none; }
+.fgroup > summary::-webkit-details-marker { display: none; }
+.fgroup > summary::after { content: ''; width: 0.5rem; height: 0.5rem; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); transition: transform 0.15s; }
+.fgroup[open] > summary::after { transform: rotate(-135deg); }
+.fgroup fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.fgroup legend { font-weight: 600; padding: 0; }
+.fgroup label.check { min-height: 36px; }
+.fgroup .n { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fgroup.show { display: flex; flex-wrap: wrap; column-gap: 1rem; }
+.fgroup.show legend { width: 100%; }
 #filter-panel > summary {
   list-style: none;
   display: flex;

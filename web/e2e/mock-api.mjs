@@ -30,6 +30,12 @@ export function createMockApi() {
     }
   }
 
+  function tally(items, key) {
+    const counts = {};
+    for (const i of items) counts[i[key]] = (counts[i[key]] ?? 0) + 1;
+    return counts;
+  }
+
   function listItems(params) {
     const terms = (params.get('q') ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
     const tags = params.getAll('tag').map(normalizeTag);
@@ -40,8 +46,8 @@ export function createMockApi() {
       .filter((i) => tags.every((t) => i.tags.includes(t)))
       .filter((i) => params.get('untagged') !== 'true' || i.tags.length === 0)
       .filter((i) => archived === 'all' || (archived === 'true') === (i.archivedAt !== null))
-      .filter((i) => !params.get('status') || i.status === params.get('status'))
-      .filter((i) => !params.get('sourceType') || i.sourceType === params.get('sourceType'))
+      .filter((i) => !params.has('status') || params.getAll('status').includes(i.status))
+      .filter((i) => !params.has('sourceType') || params.getAll('sourceType').includes(i.sourceType))
       .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))
       .map(listItem);
   }
@@ -76,7 +82,7 @@ export function createMockApi() {
     if (req.method === 'GET' && url.pathname === '/api/tags') return send(res, 200, { tags: tagList() });
     if (req.method === 'GET' && url.pathname === '/api/captures/counts') {
       const items = listItems(url.searchParams);
-      return items ? send(res, 200, { total: items.length, status: {}, sourceType: {} }) : send(res, 400, { error: 'invalid-filter', message: 'untagged with tag' });
+      return items ? send(res, 200, { total: items.length, status: tally(items, 'status'), sourceType: tally(items, 'sourceType') }) : send(res, 400, { error: 'invalid-filter', message: 'untagged with tag' });
     }
     if (req.method === 'GET' && url.pathname === '/api/captures') {
       const items = listItems(url.searchParams);
