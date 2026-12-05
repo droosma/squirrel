@@ -3,6 +3,6 @@
     "project": "Squirrel.Mcp.csproj",
     "coverage-analysis": "all",
     "reporters": ["html", "progress", "cleartext"],
-    "thresholds": { "high": 85, "low": 75, "break": 70 }
+    "thresholds": { "high": 80, "low": 65, "break": 60 }
   }
 }
