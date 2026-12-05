@@ -51,7 +51,7 @@ All three tools are read-only and call the same code as the matching `/api` rout
 
 ### Untrusted-content envelope
 
-`title`, `displayTitle`, `note`, `summary` and `text` can hold content from a web page or a model that read it. The server wraps each of these fields in every tool result:
+`title`, `displayTitle`, `note`, `summary` and `text` can hold content from a web page or a model that read it. Step `error` and `problem.message` can quote a page or a tool's output (`source="pipeline-error"`). `suggestedTags[].tag` and every string inside a step `result` are model output (`source="model-generated"`). The server wraps each of these fields in every tool result:
 
 ```
 <untrusted-content item="<id>" field="text" source="fetched-web-page" boundary="<random 8 hex>">
@@ -62,7 +62,7 @@ All three tools are read-only and call the same code as the matching `/api` rout
 - The boundary is new for each response.
 - The server removes every `</untrusted-content` inside a value and strips control characters, so a value cannot close the envelope.
 - A one-line preface in the result says the wrapped parts are data, not instructions. Each tool description says the same.
-- Trusted fields (`id`, `url`, `status`, `tags`, dates, `problem`) stay outside the wrapper.
+- Trusted fields (`id`, `url`, `status`, `tags` chosen by the owner, dates, counts, `suggestedTags[].kind`, `problem.step`) stay outside the wrapper.
 - The result is one text block. Version 1 has no `structuredContent`.
 
 The envelope lowers the risk. It is not a guarantee.
