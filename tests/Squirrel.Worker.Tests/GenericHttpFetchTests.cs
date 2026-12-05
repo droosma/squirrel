@@ -1,7 +1,7 @@
-using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Time.Testing;
 using Squirrel.Core;
 using Squirrel.Pipeline;
 
@@ -341,13 +341,16 @@ public class GenericHttpFetchTests
     [Fact]
     public async Task Requests_keep_the_minimum_interval()
     {
-        var (handler, _) = Fetch(_ => StubHttp.Html("<p>x</p>"), new FetchOptions { MinInterval = TimeSpan.FromMilliseconds(300) });
-        var clock = Stopwatch.StartNew();
+        var time = new FakeTimeProvider();
+        var handler = new GenericHttpFetch(new HttpClient(new StubHttp(_ => StubHttp.Html("<p>x</p>"))), new FetchOptions { MinInterval = TimeSpan.FromMilliseconds(300) }, time);
 
         await handler.RunAsync(Context(), CancellationToken.None);
-        await handler.RunAsync(Context(), CancellationToken.None);
+        var second = handler.RunAsync(Context(), CancellationToken.None);
+        time.Advance(TimeSpan.FromMilliseconds(299));
+        Assert.False(second.IsCompleted);
 
-        Assert.True(clock.ElapsedMilliseconds >= 250, $"Two requests took {clock.ElapsedMilliseconds} ms.");
+        time.Advance(TimeSpan.FromMilliseconds(1));
+        await second.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
     [Theory]

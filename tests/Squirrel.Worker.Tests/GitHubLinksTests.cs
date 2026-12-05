@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.Extensions.Time.Testing;
 using Squirrel.Core;
 using Squirrel.Pipeline;
 
@@ -32,7 +33,7 @@ public class GitHubLinksTests
     private static async Task<(StepOutcome Outcome, PipelineContext Context)> Run(IGitHubClient github, string caption, string sourceType = "instagram")
     {
         var context = Context(caption, sourceType);
-        return (await new GitHubLinks(github, new GitHubOptions()).RunAsync(context, CancellationToken.None), context);
+        return (await new GitHubLinks(github).RunAsync(context, CancellationToken.None), context);
     }
 
     private sealed class ThrowingGitHub(Exception ex) : IGitHubClient
@@ -62,7 +63,7 @@ public class GitHubLinksTests
         await cts.CancelAsync();
 
         await Assert.ThrowsAsync<TaskCanceledException>(() =>
-            new GitHubLinks(new ThrowingGitHub(new TaskCanceledException()), new GitHubOptions()).RunAsync(Context("see github.com/a/b"), cts.Token));
+            new GitHubLinks(new ThrowingGitHub(new TaskCanceledException())).RunAsync(Context("see github.com/a/b"), cts.Token));
     }
 
     private const string ReelPage = """
@@ -275,7 +276,7 @@ public class GitHubLinksTests
 
         var (outcome, _) = await Run(github, "by bob: one");
         var result = JsonSerializer.SerializeToElement(outcome.Result);
-        var handler = new GitHubLinks(github, new GitHubOptions());
+        var handler = new GitHubLinks(github);
 
         Assert.Equal(1, result.GetProperty("confirmed").GetInt32());
         Assert.False(result.TryGetProperty("guesses", out _));
@@ -483,13 +484,16 @@ public class GitHubClientTests
     [Fact]
     public async Task The_pause_between_requests_uses_the_minimum_interval()
     {
+        var time = new FakeTimeProvider();
         var http = new StubHttp(_ => Json("{}", HttpStatusCode.NotFound));
-        var client = Client(http, new GitHubOptions { MinInterval = TimeSpan.FromMilliseconds(200) });
+        var client = new GitHubClient(new HttpClient(http) { BaseAddress = new Uri("https://api.github.com/") }, new GitHubOptions { MinInterval = TimeSpan.FromMilliseconds(200) }, time);
 
-        var clock = System.Diagnostics.Stopwatch.StartNew();
         await client.GetRepoAsync("a", "b", CancellationToken.None);
-        await client.GetRepoAsync("a", "c", CancellationToken.None);
+        var second = client.GetRepoAsync("a", "c", CancellationToken.None);
+        time.Advance(TimeSpan.FromMilliseconds(199));
+        Assert.False(second.IsCompleted);
 
-        Assert.True(clock.ElapsedMilliseconds >= 180, $"{clock.ElapsedMilliseconds} ms");
+        time.Advance(TimeSpan.FromMilliseconds(1));
+        await second.WaitAsync(TimeSpan.FromSeconds(10));
     }
 }

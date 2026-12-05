@@ -271,13 +271,14 @@ public class LoginTests
         Assert.Equal("""{"providers":[]}""", await Providers(none));
     }
 
+#if DEBUG // a Release build has no fake login (SEC-7)
     [Fact]
     public async Task Providers_lists_both_with_the_fake_login()
     {
-        if (!SquirrelAuth.FakeLoginBuilt) return; // a Release build has no fake login (SEC-7)
         using var factory = new WebHostFactory("Development", false, ("Auth:FakeLogin:Enabled", "true"));
         Assert.Equal("""{"providers":["aad","github"]}""", await Providers(factory));
     }
+#endif
 
     [Fact]
     public async Task Configured_microsoft_login_is_enabled()
