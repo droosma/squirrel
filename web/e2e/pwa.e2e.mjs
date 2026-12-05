@@ -1344,6 +1344,7 @@ test('account menu: create a token (secret shown once, Copy), then revoke it (#2
   await p.evaluate(`(() => { const f = document.querySelector('.token-form'); f.name.value = 'laptop'; f.requestSubmit(); })()`);
   await p.waitFor(`!document.querySelector('.token-secret').hidden`, { what: 'secret box' });
   assert.equal(await p.evaluate(`document.querySelector('.token-value').textContent`), 'sqp_mockt1');
+  await p.waitFor(`document.querySelector('.token-row strong')`, { what: 'token row' });
   assert.equal(await p.evaluate(`document.querySelector('.token-row strong').textContent`), 'laptop');
   assert.equal(await p.evaluate(`document.querySelector('.token-list').textContent.includes('sqp_')`), false); // the list never shows the secret
   assert.equal(await p.evaluate(`[...document.querySelectorAll('.token-secret button')].some((b) => b.textContent === 'Copy')`), true);
