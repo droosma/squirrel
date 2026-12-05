@@ -1491,3 +1491,53 @@ test('list: a failed card shows the problem line in the warn colour, then Retry;
     mock.state.items.delete('pl2');
   }
 });
+
+test('list: a created message pops the new row in at the top, once, only when it matches the filters (#345)', async () => {
+  mock.state.live = true;
+  mock.seed([{ id: 'n0', url: 'https://example.com/n0', title: 'Popin old', capturedAt: '2026-11-30T10:00:00.000Z', status: 'summarised' }]);
+  try {
+    await p.goto(`${base}/index.html?q=Popin`);
+    await p.waitFor(`${rowText}.includes('Popin old')`, { what: 'first page' });
+    await until(() => mock.liveClients() > 0, 'socket open without a watched item');
+    const ids = () => p.evaluate(`[...document.querySelectorAll('#server-list > li')].map((li) => li.dataset.id).join()`);
+
+    // The class lasts 200 ms, shorter than a poll: record it as it happens.
+    await p.evaluate(`window.__pop = []; new MutationObserver(() => { const li = document.querySelector('#server-list > li.pop-in'); if (li) window.__pop.push(getComputedStyle(li).animationName); }).observe(document.getElementById('server-list'), { subtree: true, childList: true, attributes: true })`);
+    mock.seed([{ id: 'n1', url: 'https://example.com/n1', title: 'Popin new', capturedAt: '2026-12-01T10:00:00.000Z', status: 'captured' }]);
+    mock.push({ type: 'created', id: 'n1' });
+    await p.waitFor(`document.querySelector('#server-list > li')?.dataset.id === 'n1'`, { what: 'new row at the top' });
+    assert.deepEqual(await p.evaluate(`[...new Set(window.__pop)]`), ['pop-in']);
+    assert.equal(await p.evaluate(`document.getElementById('announce').textContent`), 'New item: Popin new');
+    await p.waitFor(`!document.querySelector('#server-list > li.pop-in')`, { what: 'pop-in class removed' });
+    await p.waitFor(`document.getElementById('link-count').textContent === '2 links'`, { what: 'count' });
+    if (process.env.SHOT) { // optional: SHOT=<prefix> saves light and dark screenshots at 390 and 1280 px as PR proof
+      for (const [width, mobile] of [[390, true], [1280, false]]) {
+        await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 2, mobile }, p.sessionId);
+        for (const scheme of ['light', 'dark']) {
+          await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+          const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+          await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-popin-${width}-${scheme}.png`, Buffer.from(data.data, 'base64'));
+        }
+      }
+      await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, p.sessionId);
+      await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
+    }
+
+    mock.push({ type: 'created', id: 'n1' }); // the same id again: no second row
+    mock.seed([{ id: 'n2', url: 'https://example.com/n2', title: 'Other thing', capturedAt: '2026-12-02T10:00:00.000Z', status: 'captured' }]);
+    mock.push({ type: 'created', id: 'n2' }); // does not match q=Popin
+    await sleep(700);
+    assert.equal(await ids(), 'n1,n0');
+
+    await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, p.sessionId);
+    mock.seed([{ id: 'n3', url: 'https://example.com/n3', title: 'Popin calm', capturedAt: '2026-12-03T10:00:00.000Z', status: 'captured' }]);
+    mock.push({ type: 'created', id: 'n3' });
+    await p.waitFor(`document.querySelector('#server-list > li')?.dataset.id === 'n3'`, { what: 'third row' });
+    assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('#server-list > li')).animationName`), 'none');
+    assert.equal(await ids(), 'n3,n1,n0');
+  } finally {
+    await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] }, p.sessionId);
+    mock.state.live = false;
+    for (const id of ['n0', 'n1', 'n2', 'n3']) mock.state.items.delete(id);
+  }
+});

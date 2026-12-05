@@ -125,8 +125,13 @@ button.link { padding: 0; border: 0; background: none; color: var(--accent); tex
   transition: opacity 0.3s ease, max-height 0.3s ease, padding 0.3s ease, border-width 0.3s ease;
 }
 
+/* A new item that arrived over the live socket pops in (list.js onCreated). */
+.item.pop-in { animation: pop-in 0.2s ease-out; }
+@keyframes pop-in { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+
 @media (prefers-reduced-motion: reduce) {
   .item.removing { transition: none; }
+  .item.pop-in { animation: none; }
 }
 
 .url { display: block; color: var(--muted); font: 0.85rem ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: none; }

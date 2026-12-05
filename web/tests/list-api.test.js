@@ -118,3 +118,17 @@ test('parseFilters and buildQuery round trip lists of status and sourceType', ()
   assert.equal(buildQuery(f).toString(), search);
   assert.deepEqual(parseFilters(new URLSearchParams('')).status, []);
 });
+
+test('matchesFilters: status, source, archived, tags and search terms combine with AND', async () => {
+  const { matchesFilters } = await import('../lib/list-api.js');
+  const item = { status: 'captured', sourceType: 'web', title: 'Rust Ownership', url: 'https://example.com/a', tags: ['rust'], archivedAt: null };
+  const f = (over) => ({ ...DEFAULT, ...over });
+  assert.equal(matchesFilters(item, DEFAULT), true);
+  assert.equal(matchesFilters(item, f({ q: 'ownership RUST' })), true);
+  assert.equal(matchesFilters(item, f({ q: 'python' })), false);
+  assert.equal(matchesFilters(item, f({ status: ['failed'] })), false);
+  assert.equal(matchesFilters(item, f({ sourceType: ['web'], tags: ['rust'] })), true);
+  assert.equal(matchesFilters(item, f({ untagged: true })), false);
+  assert.equal(matchesFilters({ ...item, archivedAt: 'x' }, DEFAULT), false);
+  assert.equal(matchesFilters({ ...item, archivedAt: 'x' }, f({ archived: 'all' })), true);
+});

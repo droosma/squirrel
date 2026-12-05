@@ -4,7 +4,7 @@ using Squirrel.Core;
 
 namespace Squirrel.Api.Web;
 
-/// <summary>GET /api/live (docs/capture-contract.md, "Live updates"): a WebSocket that pushes the progress of running items.</summary>
+/// <summary>GET /api/live (docs/capture-contract.md, "Live updates"): a WebSocket that pushes the progress of running items and new captures.</summary>
 public static class LiveEndpoints
 {
     public static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(30);
@@ -47,8 +47,8 @@ public static class LiveEndpoints
 }
 
 /// <summary>
-/// One shared loop for all open sockets. It runs only while a socket is open. Once per second it reads the items in status processing,
-/// compares them with the last result and sends the changes to every socket. A socket whose user left the allow-list closes with 1008.
+/// One shared loop for all open sockets. It runs only while a socket is open. Once per second it reads the items in status processing and the newest page of items,
+/// compares them with the last result and sends the changes to every socket (progress, settled, created). A socket whose user left the allow-list closes with 1008.
 /// </summary>
 public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, Func<AllowList> allowList, ILogger<LiveProgressHub> logger)
 {
@@ -58,6 +58,7 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
     private readonly List<Client> clients = [];
     private CancellationTokenSource? loopStop;
     private Dictionary<string, RunProgress?> last = [];
+    private HashSet<string>? seen; // ids of the newest page at the last tick; null until the first tick of a loop
 
     private sealed record Client(WebSocket Socket, CallerIdentity Caller, TaskCompletionSource Done);
 
@@ -71,6 +72,7 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
             if (loopStop is null)
             {
                 last = [];
+                seen = null;
                 loopStop = new CancellationTokenSource();
                 _ = Task.Run(() => LoopAsync(loopStop.Token));
             }
@@ -148,8 +150,12 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
         }
 
         Dictionary<string, RunProgress?> now = [];
+        List<string> newest;
         try
         {
+            var first = await captures.ListAsync(new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All }, stop);
+            newest = [.. first.Items.Select(i => i.Id)];
+
             var query = new CaptureQuery(["processing"], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
             do
             {
@@ -171,6 +177,13 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
         }
 
         var messages = new List<string>();
+        if (seen is not null)
+        {
+            // The page is newest first: send the oldest new item first.
+            messages.AddRange(newest.Where(id => !seen.Contains(id)).Reverse().Select(id => JsonSerializer.Serialize(new { type = "created", id }, SquirrelJson.Options)));
+        }
+
+        seen = [.. newest];
         foreach (var (id, progress) in now)
         {
             if (!last.TryGetValue(id, out var before) || before != progress)

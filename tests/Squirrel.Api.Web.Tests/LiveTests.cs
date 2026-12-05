@@ -36,11 +36,14 @@ public sealed class LiveTests : IDisposable
 
         public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
         {
-            Interlocked.Increment(ref calls);
-            Assert.Equal(["processing"], query.Statuses);
+            if (query.Statuses.Count > 0)
+            {
+                Interlocked.Increment(ref calls); // one tick = one processing read
+            }
+
             lock (Items)
             {
-                return Task.FromResult(new CapturePage([.. Items.Where(i => i.Status == "processing")], null));
+                return Task.FromResult(new CapturePage([.. Items.Where(i => query.Statuses.Count == 0 || query.Statuses.Contains(i.Status))], null));
             }
         }
 
@@ -147,6 +150,22 @@ public sealed class LiveTests : IDisposable
             """{"type":"settled","id":"a"}""",
         ], log);
         Assert.Null(await Receive(socket, 200));
+    }
+
+    [Fact]
+    public async Task A_capture_stored_after_the_connect_gets_one_created_message()
+    {
+        SetItems(Item("old", "captured", null));
+        using var socket = await Connect();
+        await WaitForCalls(1);
+        await Tick(2);
+        Assert.Null(await Receive(socket, 200)); // "old" was there before the connect
+
+        SetItems(Item("new", "captured", null), Item("old", "captured", null));
+        await Tick(3);
+        Assert.Equal("{\"type\":\"created\",\"id\":\"new\"}", await Receive(socket));
+        await Tick(4);
+        Assert.Null(await Receive(socket, 200)); // once only
     }
 
     [Fact]
