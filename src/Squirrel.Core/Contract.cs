@@ -215,10 +215,12 @@ public sealed record CaptureStep(
 /// <summary>A link the worker found for an item (D59). Status is <see cref="LinkStatus"/>; Title is the repository name.</summary>
 public sealed record ItemLink(string Url, string Status, string Title);
 
-/// <summary>The status of an <see cref="ItemLink"/>. The worker only produces <c>confirmed</c> (the legacy <c>guess</c> value is gone since v0.4.1).</summary>
+/// <summary>The status of an <see cref="ItemLink"/>. The worker produces <c>confirmed</c>, and <c>guess</c> for a name-only match from the page keywords (#348).</summary>
 public static class LinkStatus
 {
     public const string Confirmed = "confirmed";
+
+    public const string Guess = "guess";
 }
 
 /// <summary>Body of the 200 response of GET /api/tags.</summary>

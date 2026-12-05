@@ -112,7 +112,7 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `extract` | `InstagramCaption` (only `sourceType` `instagram`, D58) | `page.html`, `page.json` | `text`, `title` |
 | `extract` | `Readability` | `page.html`, `page.json` | `text`, `title` |
 | `summarise` | `ClaudeCodeHeadless` | `text`, `title`, and the item `note` (D79) | `summary-title` (always written; empty when the title is empty after cleaning, so an earlier title does not stay; the summary goes into the item). A `text` longer than `Claude:MaxInputChars` is split at spaces into parts of at most that size (at most 8 parts; the rest is cut). Each part gets its own call, and the last call reads the part summaries, so the summary covers the whole text. |
-| `links` | `GitHubLinks` (D59) | `text`, `title` | none (the links go into the item) |
+| `links` | `GitHubLinks` (D59) | `text`, `title`, `page.html` (only its `meta[name=keywords]`, #348) | none (the links go into the item) |
 | `distil` | `KnowledgeDistil` (D83) | `text`, `title`, and the item `note` and summary | none (topics, entities, links and claims go into the knowledge store; the questions go into the step result) |
 
 `links` is an **optional** step: a plan has it only when a handler is registered. `GitHubLinks` handles every item, but does work only for `instagram` items.
@@ -267,9 +267,11 @@ Many reels say "comment X and I'll send you the link". The step finds the link w
 2. **Owner's repository.** Only when step 1 gives no candidate. A possessive in the caption (`<Owner>'s`, not a stop word such as `it's`) is the owner. Squirrel takes the next 2 caption tokens that are not stop words (letters, digits, `.`, `-`, `_`) and asks `GET /repos/<owner>/<token>` for each, in order. The first 200 gives a link with status `confirmed` (the caption names both the owner and the repository) and ends the step.
 3. **Named author.** Only when steps 1 and 2 give no link. The author is the word after `from`, `by` or `@` in the caption (not a stop word). The query is `user:<author>` only: GitHub search ANDs words, so caption words would match nothing. Squirrel asks `GET /search/repositories` for the first 30 matches and keeps those whose repository name is a word or hyphenated token of the caption (case-insensitive, not a stop word). Each of the first 3 kept repositories is `confirmed`: the caption names the owner and the repository name. No author, or no kept repository: no link.
 
-At most 3 GitHub requests per item (2 lookups and 1 search). Stop words never enter a query.
+4. **Page keywords (#348).** Only when steps 1 to 3 give no link. The step reads `meta[name=keywords]` of the stored `page.html` (comments are never read; the first 20 keywords). A keyword is a candidate when it is one token of letters, digits and `-` (at most 39 characters) and not a stop word. The first 3 candidates are owners and the first 3 are repositories. Squirrel asks `GET /repos/<owner>/<repo>` for each pair with different owner and repository (at most 6 requests, in order). The first 200 gives a `confirmed` link and ends the step. Else Squirrel asks one `GET /search/repositories` with `<first candidate> in:name` and takes the first result whose name equals the candidate (case-insensitive). With at least 50 stars (`stargazers_count`) it is `confirmed`; with fewer it is a `guess`. A page without the keywords meta, or a stored item without `page.html`, gives no keyword lookup.
 
-4. The caption is untrusted. The step makes no Claude call. It puts only letters, digits, `.`, `-` and `_` into a search query, so the caption cannot add search qualifiers.
+At most 3 GitHub requests per item for steps 1 to 3 (2 lookups and 1 search), and at most 7 more for step 4. Stop words never enter a query.
+
+5. The caption is untrusted. The step makes no Claude call. It puts only letters, digits, `.`, `-` and `_` into a search query (a keyword: only letters, digits and `-`), so the caption cannot add search qualifiers.
 
 GitHub client rules: no token needed (60 core and 10 search requests per hour or minute); optional `GitHub:Token` from configuration (never from a file in git).
 At least `GitHub:MinInterval` (default 2 s) between two requests. On 403 or 429 the client waits `Retry-After`, else until `x-ratelimit-reset`, else `GitHub:RetryBaseDelay * 2^(try - 1)`, at most `GitHub:MaxRetryDelay` (default 60 s), and tries at most `GitHub:MaxRetries` (default 3) times more.
