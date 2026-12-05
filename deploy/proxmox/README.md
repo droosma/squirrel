@@ -126,13 +126,14 @@ The answers go into the container in a file with mode 0600. The installer reads 
   both services and has only `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the tables (the migration history is read-only).
   `squirrel-update` grants these after every migration.
 - Two system users without a login shell (INST-2): `squirrel` runs `squirrel-web` (no home, `/var/empty`); `squirrel-worker` runs
-  `squirrel-worker` (home `/var/lib/squirrel-worker`, mode 0700, for the Claude Code state).
+  `squirrel-worker` (home `/var/lib/squirrel-worker`, mode 0700). The worker runs its children through `doas` as `squirrel-media` (yt-dlp, ffmpeg, whisper) and `squirrel-claude` (Claude Code, state in `/var/lib/squirrel-claude`), so they cannot read `worker.env` (SEC-12-05, D82).
 - Config files in `/etc/squirrel/`. GSS is off in the connection strings, so `krb5-libs` is not necessary.
 
   | File | Owner, mode | Holds |
   |---|---|---|
   | `squirrel.env` | `root:squirrel` 0640 | web host config, OAuth secrets, the `squirrel_app` password, `AllowedHosts` = the host name, `localhost` and `127.0.0.1`, `Auth__ExtensionOrigins` |
-  | `worker.env` | `root:squirrel-worker` 0640 | worker config, the Claude Code token, the `squirrel_app` password |
+  | `worker.env` | `root:squirrel-worker` 0640 | worker config, the `squirrel_app` password |
+  | `claude.env` | `root:squirrel-claude` 0640 | the Claude Code token (D82). The CLI runs as `squirrel-claude` through `doas` |
   | `migrate.env` | `root:root` 0600 | the `squirrel` owner password for the migration bundle |
 
 - Releases in `/opt/squirrel/releases/<version>/` (`app/` and `worker/`), owned by root and read-only for the services.

@@ -46,6 +46,7 @@ public sealed class YtDlpRunner(string path) : IYtDlpRunner
         var workingDirectory = Directory.CreateTempSubdirectory("squirrel-ytdlp-");
         try
         {
+            ChildUser.Share(workingDirectory.FullName);
             return await ChildProcess.RunAsync(path, arguments, workingDirectory.FullName, timeout, cancellationToken);
         }
         finally
@@ -76,7 +77,9 @@ public static class ChildProcess
     /// <summary>Throws <see cref="TimeoutException"/> when the process runs longer than <paramref name="timeout"/>.</summary>
     public static async Task<YtDlpResult> RunAsync(string path, IEnumerable<string> arguments, string workingDirectory, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        var start = new ProcessStartInfo(path)
+        var user = ChildUser.Media;
+        var (file, args) = ChildUser.Wrap(user, path, arguments);
+        var start = new ProcessStartInfo(file)
         {
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
@@ -86,7 +89,7 @@ public static class ChildProcess
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        foreach (var argument in arguments)
+        foreach (var argument in args)
         {
             start.ArgumentList.Add(argument);
         }
@@ -112,13 +115,14 @@ public static class ChildProcess
         }
         catch (OperationCanceledException)
         {
+            ChildUser.KillAll(user);
             try
             {
                 process.Kill(entireProcessTree: true);
             }
-            catch (InvalidOperationException)
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
             {
-                // The process already exited; only a background child holds the pipe.
+                // The process already exited (only a background child holds the pipe), or it runs as another user and KillAll ended it.
             }
 
             await process.WaitForExitAsync(CancellationToken.None);
