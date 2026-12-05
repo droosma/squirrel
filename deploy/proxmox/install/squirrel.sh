@@ -255,6 +255,12 @@ ensure_media() {
             echo "Media__YtDlpPath='/usr/local/lib/squirrel/ytdlp/yt-dlp'" >> /etc/squirrel/worker.env
         fi
     fi
+    # D85: Azure AI Speech lines only when both variables are set and the worker env has none yet.
+    if [ -f /etc/squirrel/worker.env ] && [ -n "${SQUIRREL_AZURE_SPEECH_ENDPOINT:-}" ] && [ -n "${SQUIRREL_AZURE_SPEECH_KEY:-}" ] \
+        && ! grep -q '^Media__AzureSpeech__Key=' /etc/squirrel/worker.env; then
+        printf "Media__Transcriber='azure-speech'\nMedia__AzureSpeech__Endpoint='%s'\nMedia__AzureSpeech__Key='%s'\n" \
+            "$SQUIRREL_AZURE_SPEECH_ENDPOINT" "$SQUIRREL_AZURE_SPEECH_KEY" >> /etc/squirrel/worker.env
+    fi
     ensure_knowledge_env /etc/squirrel/worker.env "$ENV_FILE"
     ensure_children
 }

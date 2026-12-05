@@ -212,6 +212,29 @@ public sealed class YouTubeTranscriptTests : IDisposable
     }
 
     [Fact]
+    public async Task A_transcription_failure_fails_the_step_and_a_limit_needs_an_extractor()
+    {
+        var failed = await Run(Ytdlp(auto: null, manual: null), Context(languages: []), new FakeTranscriber(_ => throw new TranscriptionException("HTTP 503")));
+        var limit = await Run(Ytdlp(auto: null, manual: null), Context(languages: []), new FakeTranscriber(_ => throw new TranscriptionLimitException("over 500 MB")));
+
+        Assert.Equal(StepStatus.Failed, failed.Status);
+        Assert.StartsWith("transcription-failed:", failed.Error);
+        Assert.Equal(StepStatus.NeedsExtractor, limit.Status);
+        Assert.StartsWith("transcription-limit:", limit.Error);
+    }
+
+    [Fact]
+    public async Task The_result_records_the_transcriber_audio_seconds_and_elapsed_seconds()
+    {
+        var outcome = await Run(Ytdlp(auto: null, manual: null), Context(duration: 600, languages: []));
+
+        var result = Result(outcome);
+        Assert.Equal("fake", result.GetProperty("transcriber").GetString());
+        Assert.Equal(600, result.GetProperty("audioSeconds").GetInt32());
+        Assert.True(result.TryGetProperty("elapsedSeconds", out _));
+    }
+
+    [Fact]
     public async Task A_transcription_timeout_is_a_final_failed_result_and_the_folder_is_gone()
     {
         var transcriber = new FakeTranscriber(_ => throw new TimeoutException("whisper-cli did not finish"));

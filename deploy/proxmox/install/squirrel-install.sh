@@ -16,6 +16,7 @@
 #   SQUIRREL_ALLOWED_USERS   comma-separated immutable ids, for example github:12345678 (D35); empty denies everyone
 #   SQUIRREL_MS_CLIENT_ID, SQUIRREL_MS_CLIENT_SECRET   Microsoft login (optional)
 #   SQUIRREL_GH_CLIENT_ID, SQUIRREL_GH_CLIENT_SECRET   GitHub login (optional)
+#   SQUIRREL_AZURE_SPEECH_ENDPOINT, SQUIRREL_AZURE_SPEECH_KEY   Azure AI Speech transcription (optional, D85). Both or neither
 #   SQUIRREL_CLAUDE_TOKEN    Claude Code token from `claude setup-token` (D12). Only the Claude Code child can read it (SEC-12-05).
 #                            Empty: the worker sets every summary to blocked-auth (D20)
 #   SQUIRREL_CLAUDE_VERSION  claude-code apk version to pin (default: the newest in the stable channel)
@@ -87,6 +88,8 @@ configure() {
     if [ -n "$SQUIRREL_MS_CLIENT_ID" ]; then ask SQUIRREL_MS_CLIENT_SECRET "Microsoft client secret" "" secret; fi
     ask SQUIRREL_GH_CLIENT_ID "GitHub client id (empty: no GitHub login)"
     if [ -n "$SQUIRREL_GH_CLIENT_ID" ]; then ask SQUIRREL_GH_CLIENT_SECRET "GitHub client secret" "" secret; fi
+    : "${SQUIRREL_AZURE_SPEECH_ENDPOINT:=$(existing Media__AzureSpeech__Endpoint)}" # a re-run keeps the lines (D85)
+    : "${SQUIRREL_AZURE_SPEECH_KEY:=$(existing Media__AzureSpeech__Key)}"
     : "${SQUIRREL_CLAUDE_TOKEN:=$(existing CLAUDE_CODE_OAUTH_TOKEN)}" # the token lives in claude.env under this name
     ask SQUIRREL_CLAUDE_TOKEN "Claude Code token from 'claude setup-token' (empty: summaries wait as blocked-auth)" "" secret
     ask SQUIRREL_EXTENSION_ORIGINS "Browser extension origins, comma-separated" "$RELEASE_EXTENSION_ORIGIN"
@@ -253,6 +256,12 @@ write_env() {
         line Worker__Lanes default,media,knowledge
         line Knowledge__Owner "${SQUIRREL_ALLOWED_USERS%%,*}"
         line Media__YtDlpPath /usr/local/lib/squirrel/ytdlp/yt-dlp
+        # D85: Azure AI Speech only when the owner sets both variables. The key stays in this file (0640), never in git or logs.
+        if [ -n "${SQUIRREL_AZURE_SPEECH_ENDPOINT:-}" ] && [ -n "${SQUIRREL_AZURE_SPEECH_KEY:-}" ]; then
+            line Media__Transcriber azure-speech
+            line Media__AzureSpeech__Endpoint "$SQUIRREL_AZURE_SPEECH_ENDPOINT"
+            line Media__AzureSpeech__Key "$SQUIRREL_AZURE_SPEECH_KEY"
+        fi
         line Claude__Path /usr/bin/claude
     } | write_file "$WORKER_ENV" root:squirrel-worker 0640
     {
