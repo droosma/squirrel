@@ -13,7 +13,7 @@ for script in squirrel-ytdlp-update.sh squirrel-media-selftest.sh; do
     su() { echo "su argv: $*"; }
     id() { if [ "${1:-}" = -u ]; then echo 0; else return 0; fi; }
     out="$(as_worker /tmp/yt-dlp --version)"
-    check "$script: root runs the binary through su squirrel-worker" 'grep -q "su argv: -s /bin/sh squirrel-worker -c exec \"\$@\" sh /tmp/yt-dlp --version" <<<"$out"'
+    check "$script: root runs the binary through su squirrel-worker" 'grep -q "su argv: -s /bin/sh squirrel-worker -c exec \"\$@\" -- sh /tmp/yt-dlp --version" <<<"$out"'
     id() { if [ "${1:-}" = -u ]; then echo 0; else return 1; fi; }
     check "$script: root without the squirrel-worker user stops" '! (as_worker /bin/true) 2>/dev/null'
     id() { if [ "${1:-}" = -u ]; then echo 1000; fi; }
