@@ -48,6 +48,8 @@ api.MapPost("/captures", (HttpContext context, CaptureEndpoints endpoints) =>
     WithBody(context, body => endpoints.PostAsync(SquirrelAuth.Caller(context.User), body, context.RequestAborted)));
 api.MapGet("/captures", async (HttpContext context, CaptureEndpoints endpoints) =>
     ToResult(await endpoints.ListAsync(SquirrelAuth.Caller(context.User), name => context.Request.Query[name].ToArray()!, context.RequestAborted)));
+api.MapGet("/captures/counts", async (HttpContext context, CaptureEndpoints endpoints) =>
+    ToResult(await endpoints.CountsAsync(SquirrelAuth.Caller(context.User), name => context.Request.Query[name].ToArray()!, context.RequestAborted)));
 api.MapGet("/captures/{id}", async (HttpContext context, string id, CaptureEndpoints endpoints) =>
     ToResult(await endpoints.GetAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
 api.MapPatch("/captures/{id}", (HttpContext context, string id, CaptureEndpoints endpoints) =>

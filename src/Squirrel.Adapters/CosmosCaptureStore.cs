@@ -60,6 +60,27 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         }
     }
 
+    public async Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken) => new(
+        (await ReadAllAsync<int>(BuildQuery(query, "SELECT VALUE COUNT(1) FROM c", ""), cancellationToken)).Sum(),
+        await GroupAsync("status", query with { Statuses = [] }, cancellationToken),
+        await GroupAsync("sourceType", query with { SourceTypes = [] }, cancellationToken));
+
+    private async Task<Dictionary<string, int>> GroupAsync(string field, CaptureQuery query, CancellationToken cancellationToken) =>
+        (await ReadAllAsync<CountRow>(BuildQuery(query, $"SELECT c.{field} AS k, COUNT(1) AS n FROM c", $" GROUP BY c.{field}"), cancellationToken))
+        .ToDictionary(x => x.K!, x => x.N);
+
+    private async Task<List<T>> ReadAllAsync<T>(QueryDefinition definition, CancellationToken cancellationToken)
+    {
+        var rows = new List<T>();
+        using var iterator = container.GetItemQueryIterator<T>(definition);
+        while (iterator.HasMoreResults)
+        {
+            rows.AddRange(await iterator.ReadNextAsync(cancellationToken));
+        }
+
+        return rows;
+    }
+
     public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
         ReplaceAsync(id, current => current.WithUserFields(change(current)), cancellationToken);
 
@@ -150,7 +171,7 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
     public const string ListFields =
         "c.id, c.schemaVersion, c.url, c.title, c.note, c.sourceType, c.status, c.capturedAt, c.receivedAt, c.client, c.summary, c.tags, c.archivedAt, c.updatedAt, c.links, c.displayTitle, c.progress";
 
-    public static QueryDefinition BuildQuery(CaptureQuery query)
+    public static QueryDefinition BuildQuery(CaptureQuery query, string? select = null, string orderBy = " ORDER BY c.capturedAt DESC")
     {
         var filters = new List<string>();
         var parameters = new List<(string Name, object Value)>();
@@ -197,9 +218,11 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
 
         var where = filters.Count == 0 ? "" : " WHERE " + string.Join(" AND ", filters);
         return parameters.Aggregate(
-            new QueryDefinition($"SELECT {ListFields} FROM c{where} ORDER BY c.capturedAt DESC"),
+            new QueryDefinition($"{select ?? $"SELECT {ListFields} FROM c"}{where}{orderBy}"),
             (definition, parameter) => definition.WithParameter(parameter.Name, parameter.Value));
     }
+
+    private sealed record CountRow(string? K, int N);
 
     private sealed record TaggedItem(IReadOnlyList<string> Tags, string Url, string? UpdatedAt, string ReceivedAt);
 }

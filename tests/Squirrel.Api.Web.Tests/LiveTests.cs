@@ -44,6 +44,7 @@ public sealed class LiveTests : IDisposable
             }
         }
 
+        public Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<CreateResult> CreateIfAbsentAsync(CaptureItem item, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken) => throw new NotSupportedException();
