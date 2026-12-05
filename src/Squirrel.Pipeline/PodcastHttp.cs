@@ -7,13 +7,13 @@ namespace Squirrel.Pipeline;
 public sealed record PodcastResponse(Uri FinalUrl, int Status, string MediaType, byte[]? Body, bool TooLarge);
 
 /// <summary>
-/// The GET of the podcast handlers (D85). Every connection goes through <see cref="SafeConnect"/> (the HttpClient must use
+/// The GET of the podcast handlers (D86). Every connection goes through <see cref="SafeConnect"/> (the HttpClient must use
 /// <see cref="GenericHttpFetch.CreateHttpHandler"/>), redirects are followed here and the IP literal of every hop is checked.
-/// Honest user agent first. Only <c>pocketcasts.com</c> that answers 403 gets one retry with a browser-like user agent (D85).
+/// Honest user agent first. Only <c>pocketcasts.com</c> that answers 403 gets one retry with a browser-like user agent (D86).
 /// </summary>
 public sealed class PodcastHttp(HttpClient http, FetchOptions options)
 {
-    /// <summary>A current desktop browser string, sent only to pocketcasts.com after a 403 (D85).</summary>
+    /// <summary>A current desktop browser string, sent only to pocketcasts.com after a 403 (D86).</summary>
     public const string BrowserUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
     private static readonly int[] Redirects = [301, 302, 303, 307, 308];

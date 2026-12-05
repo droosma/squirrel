@@ -18,7 +18,7 @@ public sealed record PodcastEpisode(
     IReadOnlyList<PodcastTranscriptLink> Transcripts, IReadOnlyList<string> ResolvedBy, string? Notes = null);
 
 /// <summary>
-/// Fetch step for a podcast item (D85): follows the share link to the episode (at most <c>Media:MaxHops</c> page reads, each through the public-address fence).
+/// Fetch step for a podcast item (D86): follows the share link to the episode (at most <c>Media:MaxHops</c> page reads, each through the public-address fence).
 /// Order: redirects, then the page (feed link, audio enclosure, og:audio, JSON-LD PodcastEpisode, a link to the show's own page), then the feed item.
 /// Writes episode.json and title. Nothing found: needs-extractor (podcast-unresolved). No transcript and too long or too large: needs-extractor (podcast-too-long, podcast-too-large).
 /// A target that is not a public address: failed (blocked-address). A timeout, 5xx or network error throws, so the worker retries later.

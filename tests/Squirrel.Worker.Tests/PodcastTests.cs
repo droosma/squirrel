@@ -577,7 +577,7 @@ public sealed class PodcastTests : IDisposable
     [Fact]
     public async Task A_transcription_timeout_is_a_final_failed_result_and_the_folder_is_removed()
     {
-        var transcriber = new ThrowingTranscriber();
+        var transcriber = new ThrowingTranscriber(new TimeoutException("too slow"));
 
         var outcome = await Extract(new StubHttp(_ => Audio()), WithEpisode(Ep("Notes.")), transcriber);
 
@@ -586,11 +586,24 @@ public sealed class PodcastTests : IDisposable
         Assert.Empty(Directory.GetDirectories(root));
     }
 
-    private sealed class ThrowingTranscriber : ITranscriber
+    private sealed class ThrowingTranscriber(Exception error) : ITranscriber
     {
         public string Description => "throwing";
 
-        public Task<string> TranscribeAsync(string wavPath, TimeSpan timeout, CancellationToken cancellationToken) => throw new TimeoutException("too slow");
+        public Task<string> TranscribeAsync(string wavPath, TimeSpan timeout, CancellationToken cancellationToken) => throw error;
+    }
+
+    [Theory]
+    [InlineData("limit", StepStatus.NeedsExtractor, "transcription-limit: too long for the engine")]
+    [InlineData("failed", StepStatus.Failed, "transcription-failed: engine broke")]
+    public async Task A_transcription_engine_error_ends_with_its_reason_and_the_folder_is_removed(string kind, string status, string error)
+    {
+        Exception ex = kind == "limit" ? new TranscriptionLimitException("too long for the engine") : new TranscriptionException("engine broke");
+
+        var outcome = await Extract(new StubHttp(_ => Audio()), WithEpisode(Ep("Notes.")), new ThrowingTranscriber(ex));
+
+        Assert.Equal((status, error), (outcome.Status, outcome.Error));
+        Assert.Empty(Directory.GetDirectories(root));
     }
 
     [Fact]
