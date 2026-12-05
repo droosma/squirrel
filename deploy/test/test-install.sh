@@ -144,7 +144,8 @@ check "the LAN host's web server answers nginx (control)" from_nginx "curl -s --
 check "egress: the worker cannot reach a LAN host" fails worker_curl "http://$OTHER_IP:8081/"
 check "egress: the worker cannot reach the metadata address" fails worker_curl http://169.254.169.254/
 check "egress: the worker reaches a public HTTPS site" worker_curl https://dl-cdn.alpinelinux.org/alpine/
-check "nftables rejects IPv6 output of the worker" lxc "nft list ruleset | grep 'meta skuid { \"squirrel-worker\", \"squirrel-media\", \"squirrel-claude\" } oifname != \"lo\" meta nfproto ipv6 reject'"
+# nft 1.1 prints user ids, not names, and "reject with icmpv6" for an IPv6 reject: match the list of the three ids.
+check "nftables rejects IPv6 output of the worker" lxc "ids=\$(id -u squirrel-worker),\ \$(id -u squirrel-media),\ \$(id -u squirrel-claude); nft list ruleset | grep -E \"skuid \\{ \$ids \\} oifname != .lo. (meta nfproto ipv6 reject|reject with icmpv6)\""
 check "no squirrel_onlink table" fails lxc "nft list ruleset | grep -q squirrel_onlink"
 check "egress: DNS works" lxc "nslookup dl-cdn.alpinelinux.org"
 check "web env file is root:squirrel 0640" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/squirrel.env)\" = 'root:squirrel 640' ]"
@@ -207,7 +208,7 @@ lxc "su -s /bin/sh postgres -c \"psql -q squirrel -c \\\"INSERT INTO queue_jobs 
 lxc "squirrel-update --from /root/$(basename "$(tarball "$V2")") --skip-provenance" || fail "squirrel-update exits 0"
 check "current release is $V2" current_is "$V2"
 check "/health is 200 after the update" healthy
-check "after the update: IPv6 reject rule and no squirrel_onlink table" lxc "nft list ruleset | grep -q 'meta nfproto ipv6 reject' && ! nft list ruleset | grep -q squirrel_onlink"
+check "after the update: IPv6 reject rule and no squirrel_onlink table" lxc "nft list ruleset | grep -qE 'meta nfproto ipv6 reject|reject with icmpv6' && ! nft list ruleset | grep -q squirrel_onlink"
 check "the queue row survived the update" health_has '"queue":{"depth":0,"poisoned":1}'
 # Both use the current release ($V2), which squirrel-update would accept as "already current" without the checks.
 # --skip-provenance: only the checksum can stop these two.
@@ -226,7 +227,7 @@ check "current release is still $V2 after the refusals" current_is "$V2"
 # its worker run adds a step row. The URL refuses the connection, so the fetch step ends as a (failed) result at once.
 rollback_writes() {
     local id="rollback-$RANDOM" n
-    lxc "su -s /bin/sh postgres -c \"psql -q -v ON_ERROR_STOP=1 squirrel -c \\\"INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client) VALUES ('$id', 2, 'http://127.0.0.1:9/', 'web', 'captured', now(), now(), 'test'); INSERT INTO queue_jobs (item_id, reason) VALUES ('$id', 'captured')\\\"\"" || return 1
+    lxc "su -s /bin/sh postgres -c \"psql -q -v ON_ERROR_STOP=1 squirrel -c \\\"INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client) VALUES ('$id', 2, 'http://127.0.0.1:9/', 'web', 'captured', now(), now(), 'test'); INSERT INTO queue_jobs (item_id, reason, attempts) VALUES ('$id', 'captured', 0)\\\"\"" || return 1
     [ "$(lxc "su -s /bin/sh postgres -c \"psql -tA squirrel -c \\\"SELECT count(*) FROM captures WHERE id = '$id'\\\"\"")" = 1 ] || return 1
     for _ in $(seq 60); do
         n="$(lxc "su -s /bin/sh postgres -c \"psql -tA squirrel -c \\\"SELECT count(*) FROM capture_steps WHERE item_id = '$id'\\\"\"")"

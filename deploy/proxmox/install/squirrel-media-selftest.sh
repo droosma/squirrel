@@ -23,7 +23,7 @@ die() { echo "error: $*" >&2; exit 1; }
 as_worker() {
     if [ "$(id -u)" = 0 ]; then
         id squirrel-worker >/dev/null 2>&1 || die "user squirrel-worker is missing"
-        su -s /bin/sh squirrel-worker -c 'exec "$@"' sh "$@"
+        su -s /bin/sh squirrel-worker -c 'exec "$@"' -- sh "$@"
     else
         "$@"
     fi

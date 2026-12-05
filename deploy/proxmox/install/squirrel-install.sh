@@ -87,6 +87,7 @@ configure() {
     if [ -n "$SQUIRREL_MS_CLIENT_ID" ]; then ask SQUIRREL_MS_CLIENT_SECRET "Microsoft client secret" "" secret; fi
     ask SQUIRREL_GH_CLIENT_ID "GitHub client id (empty: no GitHub login)"
     if [ -n "$SQUIRREL_GH_CLIENT_ID" ]; then ask SQUIRREL_GH_CLIENT_SECRET "GitHub client secret" "" secret; fi
+    : "${SQUIRREL_CLAUDE_TOKEN:=$(existing CLAUDE_CODE_OAUTH_TOKEN)}" # the token lives in claude.env under this name
     ask SQUIRREL_CLAUDE_TOKEN "Claude Code token from 'claude setup-token' (empty: summaries wait as blocked-auth)" "" secret
     ask SQUIRREL_EXTENSION_ORIGINS "Browser extension origins, comma-separated" "$RELEASE_EXTENSION_ORIGIN"
 
@@ -411,8 +412,15 @@ main() {
     rc-update add squirrel-worker default >/dev/null
     # A changed config takes effect only after a restart (an update to the current release does not restart).
     restart_at="$(date -u +%Y-%m-%dT%H:%M:%S)"
-    rc-service squirrel-web restart >/dev/null
-    rc-service squirrel-worker restart >/dev/null
+    # Restarting nftables or PostgreSQL makes OpenRC restart the services that need them in the background. Until that ends,
+    # a restart here fails with "Call to flock failed" (OpenRC 0.6x): try again.
+    for service in squirrel-web squirrel-worker; do
+        for attempt in 1 2 3 4 5 6; do
+            if rc-service "$service" restart >/dev/null 2>&1; then break; fi
+            if [ "$attempt" = 6 ]; then die "$service did not restart"; fi
+            sleep 5
+        done
+    done
     wait_healthy "$restart_at" || die "squirrel-web or squirrel-worker is not healthy. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
 
     # pct exec runs with a minimal PATH that lacks /usr/local/bin: call the helpers by full path.

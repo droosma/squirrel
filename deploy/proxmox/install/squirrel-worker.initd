@@ -23,6 +23,8 @@ depend() {
 
 start_pre() {
 	# Reject IPv6 output of the worker and remove the old squirrel_onlink table (issue #264).
+	# squirrel-update of v0.1.0 installs this init script and restarts the worker before it installs the new tools: take the script from the release.
+	[ -x /usr/local/lib/squirrel/squirrel-onlink6.sh ] || install -m 0755 /opt/squirrel/current/deploy/proxmox/install/squirrel-onlink6.sh /usr/local/lib/squirrel/squirrel-onlink6.sh || return 1
 	/usr/local/lib/squirrel/squirrel-onlink6.sh || return 1
 	checkpath -d -m 0755 -o root:root /var/log/squirrel
 	checkpath -f -m 0640 -o squirrel-worker:squirrel-worker /var/log/squirrel/worker.log
