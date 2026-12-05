@@ -87,8 +87,9 @@ switch_back_case() {
         wait_healthy() { [ "$(cat "$t/lib/initd")" = 1.0.0 ]; }
         cmd_update --from "$t/rel.tgz" --skip-provenance
     ) >"$t/out" 2>&1
-    [ "$(cat "$t/lib/initd")" = 1.0.0 ] && [ "$(basename "$(readlink "$t/root/current")")" = 1.0.0 ] \
-        || { echo "FAIL switch back: old tools not restored"; sed 's/^/     /' "$t/out"; fail=1; return; }
+    if [ "$(cat "$t/lib/initd")" != 1.0.0 ] || [ "$(basename "$(readlink "$t/root/current")")" != 1.0.0 ]; then
+        echo "FAIL switch back: old tools not restored"; sed 's/^/     /' "$t/out"; fail=1; return
+    fi
     echo "ok   switch back: tools of the old release restored"
     rm -rf "$t"
 }
