@@ -351,11 +351,11 @@ public sealed class InMemoryProcessingQueue(TimeProvider time) : IProcessingQueu
             held.Attempts--;
         }));
 
-    public Task<bool> IsEmptyAsync(CancellationToken cancellationToken)
+    public Task<bool> IsEmptyAsync(IReadOnlyList<string?> lanes, CancellationToken cancellationToken)
     {
         lock (gate)
         {
-            return Task.FromResult(jobs.Count == 0);
+            return Task.FromResult(!jobs.Any(j => lanes.Contains(j.Message.Lane)));
         }
     }
 

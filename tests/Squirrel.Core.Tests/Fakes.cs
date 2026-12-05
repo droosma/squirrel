@@ -159,7 +159,7 @@ public sealed class FakeProcessingQueue : IProcessingQueue
 
     public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-    public Task<bool> IsEmptyAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<bool> IsEmptyAsync(IReadOnlyList<string?> lanes, CancellationToken cancellationToken) => throw new NotSupportedException();
 }
 
 public sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider

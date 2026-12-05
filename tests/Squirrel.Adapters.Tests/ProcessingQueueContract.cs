@@ -211,7 +211,7 @@ public abstract class ProcessingQueueContract
         Assert.True(await queue.PoisonAsync(last, CancellationToken.None));
 
         Assert.Equal(message, Assert.Single(await PoisonMessagesAsync()));
-        Assert.True(await queue.IsEmptyAsync(CancellationToken.None));
+        Assert.True(await queue.IsEmptyAsync(AllLanes, CancellationToken.None));
     }
 
     [Fact]
@@ -261,7 +261,7 @@ public abstract class ProcessingQueueContract
         Assert.False(await queue.CompleteAsync(second, CancellationToken.None));
         Assert.False(await queue.ReleaseAsync(second, TimeSpan.Zero, CancellationToken.None));
         Assert.True(await queue.CompleteAsync(third, CancellationToken.None));
-        Assert.True(await queue.IsEmptyAsync(CancellationToken.None));
+        Assert.True(await queue.IsEmptyAsync(AllLanes, CancellationToken.None));
     }
 
     [Fact]
@@ -278,23 +278,37 @@ public abstract class ProcessingQueueContract
         Assert.Equal(1, (await queue.ClaimAsync(Lease, null, CancellationToken.None))?.Attempts);
     }
 
+    private static readonly string?[] AllLanes = [null, "slow"];
+
+    [Fact]
+    public async Task Is_empty_looks_only_at_the_given_lanes()
+    {
+        var queue = await EmptyQueueAsync();
+        await queue.EnqueueAsync(new ProcessingMessage("a", ProcessingReason.Captured, Lane: "slow"), CancellationToken.None);
+
+        Assert.True(await queue.IsEmptyAsync([null], CancellationToken.None));
+        Assert.False(await queue.IsEmptyAsync(["slow"], CancellationToken.None));
+        Assert.False(await queue.IsEmptyAsync([null, "slow"], CancellationToken.None));
+        Assert.True(await queue.IsEmptyAsync(["never-used"], CancellationToken.None));
+    }
+
     [Fact]
     public async Task Is_empty_counts_visible_leased_and_delayed_jobs_in_every_lane_but_not_poisoned_ones()
     {
         var queue = await EmptyQueueAsync();
-        Assert.True(await queue.IsEmptyAsync(CancellationToken.None));
+        Assert.True(await queue.IsEmptyAsync(AllLanes, CancellationToken.None));
 
         await queue.EnqueueAsync(new ProcessingMessage("a", ProcessingReason.Captured, Lane: "slow"), CancellationToken.None);
-        Assert.False(await queue.IsEmptyAsync(CancellationToken.None));
+        Assert.False(await queue.IsEmptyAsync(AllLanes, CancellationToken.None));
         var job = (await queue.ClaimAsync(Lease, "slow", CancellationToken.None))!;
-        Assert.False(await queue.IsEmptyAsync(CancellationToken.None));
+        Assert.False(await queue.IsEmptyAsync(AllLanes, CancellationToken.None));
         Assert.True(await queue.AbandonAsync(job, Lease, CancellationToken.None));
-        Assert.False(await queue.IsEmptyAsync(CancellationToken.None));
+        Assert.False(await queue.IsEmptyAsync(AllLanes, CancellationToken.None));
 
         var other = await EmptyQueueAsync();
         await other.EnqueueAsync(Message("b"), CancellationToken.None);
         Assert.True(await other.PoisonAsync((await other.ClaimAsync(Lease, null, CancellationToken.None))!, CancellationToken.None));
-        Assert.True(await other.IsEmptyAsync(CancellationToken.None));
+        Assert.True(await other.IsEmptyAsync(AllLanes, CancellationToken.None));
     }
 
     [Fact]
