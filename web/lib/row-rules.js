@@ -56,3 +56,9 @@ export function displayUrl(url) {
     return url;
   }
 }
+
+/** Heading of a row: its title, else its short link (and then no URL line, it would repeat), else '(no title)'. */
+export function rowHeading({ title, url }) {
+  if (title) return { title, showUrlLine: Boolean(url) };
+  return { title: url ? displayUrl(url) : '(no title)', showUrlLine: false };
+}

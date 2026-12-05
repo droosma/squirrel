@@ -9,7 +9,7 @@ import { createDraft, draftKeys } from './lib/draft.js';
 import { buildQuery, editBody, failureMessage, fetchCounts, FROM_STEPS, hasFilters, linkCountLabel, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
 import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
-import { activeFilterCount, archiveOutcome, groupCount, isProblem, STATUS_GROUPS, statusBox, suggestionPatch, toneFor } from './lib/row-rules.js';
+import { activeFilterCount, archiveOutcome, groupCount, isProblem, rowHeading, STATUS_GROUPS, statusBox, suggestionPatch, toneFor } from './lib/row-rules.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
 import { connectLive } from './lib/live.js';
@@ -512,7 +512,7 @@ function applyItem(li, item) {
     badge.className = tone ? `badge tone-${tone}` : 'badge';
   }
   const heading = li.querySelector(':scope > h3');
-  if (heading) heading.textContent = item.displayTitle || item.title || item.url || '(no title)';
+  if (heading) syncHeading(li, { title: item.displayTitle || item.title, url: item.url });
   li.querySelector('.row-menu summary')?.setAttribute('aria-label', `Actions for ${heading.textContent}`);
   const links = linksList(item);
   const oldLinks = li.querySelector(':scope > ul.links');
@@ -810,6 +810,27 @@ function removeWithStatus(li, text) {
   }, SHOW_MS);
 }
 
+// Only http/https become links, so a javascript: URL from the data cannot run.
+function urlElement(url, className, text) {
+  if (!isHttpUrl(url)) return line(className, text);
+  const a = document.createElement('a');
+  a.href = url;
+  a.append(...text.split(/(?<=[/?-])/).flatMap((part) => [part, document.createElement('wbr')]).slice(0, -1)); // break at / ? - first
+  a.rel = 'noopener noreferrer';
+  a.target = '_blank';
+  a.className = className;
+  return a;
+}
+
+// Fills the h3 and the URL line of a row. An untitled row shows its short link once, as the title.
+function syncHeading(li, { title, url }) {
+  const heading = li.querySelector(':scope > h3');
+  const rule = rowHeading({ title, url });
+  heading.replaceChildren(rule.showUrlLine || !isHttpUrl(url) ? rule.title : urlElement(url, '', rule.title));
+  li.querySelector(':scope > .url')?.remove();
+  if (rule.showUrlLine) heading.after(urlElement(url, 'url', displayUrl(url)));
+}
+
 function itemShell({ title, url, badges, note, tags, onTag, capturedAt }) {
   const li = document.createElement('li');
   li.className = 'item';
@@ -834,23 +855,8 @@ function itemShell({ title, url, badges, note, tags, onTag, capturedAt }) {
   li.append(meta);
 
   const heading = document.createElement('h3');
-  heading.textContent = title || url || '(no title)';
   li.append(heading);
-
-  if (url) {
-    // Only http/https become links, so a javascript: URL from the data cannot run.
-    if (isHttpUrl(url)) {
-      const a = document.createElement('a');
-      a.href = url;
-      a.textContent = displayUrl(url);
-      a.rel = 'noopener noreferrer';
-      a.target = '_blank';
-      a.className = 'url';
-      li.append(a);
-    } else {
-      li.append(line('url', displayUrl(url)));
-    }
-  }
+  syncHeading(li, { title, url });
 
   if (Array.isArray(tags) && tags.length > 0) {
     const row = document.createElement('div');
