@@ -65,6 +65,7 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
             var mark = proxy.Mark;
             string? text = null;
             var source = "";
+            TimeSpan? elapsed = null;
             if (hasCaptions && options.Captions != "off")
             {
                 foreach (var (kind, flag) in new[] { ("captions-manual", "--write-subs"), ("captions-auto", "--write-auto-subs") })
@@ -107,7 +108,7 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
                     return stop;
                 }
 
-                (text, source) = (outcome.Text, "whisper");
+                (text, source, elapsed) = (outcome.Text, transcriber is AzureSpeechTranscriber ? "azure-speech" : "whisper", outcome.Elapsed);
             }
 
             if (string.IsNullOrWhiteSpace(text))
@@ -118,6 +119,13 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
             context.Text = text;
             var result = Result(duration);
             result["source"] = source;
+            if (elapsed is { } took)
+            {
+                result["transcriber"] = transcriber.Description;
+                result["audioSeconds"] = duration;
+                result["elapsedSeconds"] = (int)took.TotalSeconds;
+            }
+
             result["ytDlpVersion"] = await runner.VersionAsync(cancellationToken);
             result["textLength"] = text.Length;
             result["contentRef"] = Artifacts.Text;
@@ -198,7 +206,7 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
         }
     }
 
-    private async Task<(string? Text, StepOutcome? Stop)> TranscribeAudioAsync(string id, string folder, int duration, CancellationToken cancellationToken)
+    private async Task<(string? Text, StepOutcome? Stop, TimeSpan Elapsed)> TranscribeAudioAsync(string id, string folder, int duration, CancellationToken cancellationToken)
     {
         var download = await RunYtDlpAsync(
             folder, ["--format", "bestaudio", "--max-filesize", $"{media.MaxAudioMegabytes}M"], id, media.DownloadTimeout, cancellationToken);
@@ -206,19 +214,28 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
         if (download.ExitCode != 0 || audio is null)
         {
             var reason = download.ExitCode != 0 ? FirstLine(download) : $"no audio file (the audio may be over {media.MaxAudioMegabytes} MB)";
-            return (null, StepOutcome.Stop(StepStatus.NeedsExtractor, $"youtube-extractor-failed: {reason}", Result(duration)));
+            return (null, StepOutcome.Stop(StepStatus.NeedsExtractor, $"youtube-extractor-failed: {reason}", Result(duration)), TimeSpan.Zero);
         }
 
         var wav = Path.Combine(folder, "audio.wav");
         await converter.ToWavAsync(audio, wav, media.ConvertTimeout, cancellationToken);
         File.Delete(audio);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            return (await transcriber.TranscribeAsync(wav, TimeSpan.FromSeconds(Math.Max(60, duration * media.TranscriptionTimeoutFactor)), cancellationToken), null);
+            return (await transcriber.TranscribeAsync(wav, TimeSpan.FromSeconds(Math.Max(60, duration * media.TranscriptionTimeoutFactor)), cancellationToken), null, watch.Elapsed);
         }
         catch (TimeoutException ex)
         {
-            return (null, StepOutcome.Stop(StepStatus.Failed, $"transcription-timeout: {ex.Message}", Result(duration)));
+            return (null, StepOutcome.Stop(StepStatus.Failed, $"transcription-timeout: {ex.Message}", Result(duration)), watch.Elapsed);
+        }
+        catch (TranscriptionLimitException ex)
+        {
+            return (null, StepOutcome.Stop(StepStatus.NeedsExtractor, $"transcription-limit: {ex.Message}", Result(duration)), watch.Elapsed);
+        }
+        catch (TranscriptionException ex)
+        {
+            return (null, StepOutcome.Stop(StepStatus.Failed, $"transcription-failed: {ex.Message}", Result(duration)), watch.Elapsed);
         }
     }
 }

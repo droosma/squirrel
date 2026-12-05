@@ -53,7 +53,7 @@ public static class WorkerSetup
         {
             services.AddSingleton<IHandler, YouTubeMetadata>();
             services.AddSingleton<IAudioConverter>(new FfmpegConverter(media.FfmpegPath));
-            services.AddSingleton<ITranscriber>(new WhisperCppTranscriber(media.WhisperPath, media.WhisperModelPath, media.WhisperLanguage));
+            services.AddSingleton(CreateTranscriber(media));
             YouTubeTranscript.CleanStale(media.TempRoot);
             services.AddSingleton<IHandler, YouTubeTranscript>();
         }
@@ -84,6 +84,24 @@ public static class WorkerSetup
     {
         var section = config.GetSection("YouTube");
         return typeof(MediaOptions).GetProperties().Select(p => p.Name).Where(n => section[n] is not null).Select(n => "YouTube:" + n).ToList();
+    }
+
+    /// <summary>
+    /// D85: <c>whisper</c> (default) or <c>azure-speech</c>. A missing endpoint or key, or an unknown value, fails at start (no silent fallback).
+    /// The Azure call uses a plain client: the endpoint is the owner's own configured service, like api.github.com, not a fetched URL.
+    /// </summary>
+    public static ITranscriber CreateTranscriber(MediaOptions media)
+    {
+        switch (media.Transcriber)
+        {
+            case "whisper":
+                return new WhisperCppTranscriber(media.WhisperPath, media.WhisperModelPath, media.WhisperLanguage);
+            case "azure-speech":
+                AzureSpeechTranscriber.Validate(media.AzureSpeech);
+                return new AzureSpeechTranscriber(new HttpClient { Timeout = Timeout.InfiniteTimeSpan }, media.AzureSpeech);
+            default:
+                throw new InvalidOperationException($"Media:Transcriber '{media.Transcriber}' is not known. Use whisper or azure-speech.");
+        }
     }
 
     private static HttpClient CreateGitHubHttp()

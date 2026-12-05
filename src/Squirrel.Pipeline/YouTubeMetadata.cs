@@ -39,6 +39,11 @@ public sealed class MediaOptions
 
     /// <summary>The whisper.cpp language: a code such as <c>en</c>, or <c>auto</c>.</summary>
     public string WhisperLanguage { get; set; } = "auto";
+
+    /// <summary><c>whisper</c> (default, D73) or <c>azure-speech</c> (D85).</summary>
+    public string Transcriber { get; set; } = "whisper";
+
+    public AzureSpeechOptions AzureSpeech { get; set; } = new();
 }
 
 /// <summary>YouTube-only settings (configuration section YouTube).</summary>
