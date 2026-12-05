@@ -41,6 +41,10 @@ public static class WorkerSetup
         if (youtube.Enabled)
         {
             services.AddSingleton<IHandler, YouTubeMetadata>();
+            services.AddSingleton<IAudioConverter>(new FfmpegConverter(youtube.FfmpegPath));
+            services.AddSingleton<ITranscriber>(new WhisperCppTranscriber(youtube.WhisperPath, youtube.WhisperModelPath, youtube.WhisperLanguage));
+            YouTubeTranscript.CleanStale(youtube.TempRoot);
+            services.AddSingleton<IHandler, YouTubeTranscript>();
         }
 
         services.AddSingleton<IHandler>(sp =>

@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Added
 
+- `YouTubeTranscript` extract handler: manual then auto captions, else audio download, ffmpeg and whisper.cpp. A transcript longer than `Claude:MaxInputChars` is summarised in parts, so the summary covers the whole talk. Only active with `YouTube:Enabled` (#294).
 - README section "Connect Claude Code (MCP)": create a token, register the server, and the limits (read-only, 90-day expiry, what `q` covers, prompt-injection risk) (#277).
 
 ## [0.12.0] - 2026-12-05
