@@ -1,10 +1,67 @@
-# Capture contract v5
+# Capture contract v6
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v6
+
+v6 adds token routes and the `/mcp` endpoint for MCP clients (DESIGN.md D67 to D69). It is additive: existing routes, request bodies and responses do not change. `schemaVersion` of capture bodies stays 2.
+
+### Token routes (self-hosted host only)
+
+A personal access token (PAT) lets a non-interactive client read the collection on `/mcp`. These routes accept the cookie session only. A bearer token on them gives 401. They use the same checks as other writes (origin, JSON, 1 MiB cap). A user sees and changes only their own tokens.
+
+| Route | Meaning |
+|---|---|
+| `POST /api/tokens` | Body `{ "name": "<1 to 80 characters>" }`. Creates a token with scope `read` and a lifetime of 90 days. Response 201 with `id`, `name`, `createdAt`, `expiresAt` and `token` (`sqp_` + 32 random bytes in base64url). The secret is in this response only. |
+| `GET /api/tokens` | Response 200 `{ "tokens": [ ... ] }`. Each entry has `id`, `name`, `createdAt`, `expiresAt`, `lastUsedAt` (or null) and `revokedAt` (or null). It never has the secret. |
+| `DELETE /api/tokens/{id}` | Revokes the token (sets `revokedAt`). Response 204. An unknown id, or the id of another user's token, is 404 `not-found`. |
+
+The server stores only the SHA-256 hash of the secret. Azure maps no token route (D47).
+
+### `/mcp` endpoint (self-hosted host only)
+
+- Transport: MCP Streamable HTTP, stateless, one endpoint `/mcp`.
+- Authentication: `Authorization: Bearer sqp_...` on `/mcp` only. `/api/*` keeps accepting only the cookie. The token goes in the header, never in the query string. The server never logs it.
+- 401 for a missing, malformed, unknown, expired or revoked token. Every reason has the same response body.
+- 403 when the token owner `(provider, userId)` is not on the allow-list. The check runs on every request, so removing a user stops their tokens at once.
+- 403 when the `Origin` header is present and invalid (the rule of `/api` writes). A request with no `Origin` passes.
+- `x-ms-client-principal` is ignored: a request with only that header gets 401.
+- Azure never maps `/mcp` (D47).
+- The token has scope `read`. No tool writes.
+
+### Tools
+
+All three tools are read-only and call the same code as the matching `/api` route, so access rules, limits and errors are the same. A contract error (`invalid-filter`, `invalid-continuation-token`, not found) comes back as an MCP tool error that carries the contract `message`. Parameter names follow the query parameters of `GET /api/captures`.
+
+| Tool | Parameters | Result |
+|---|---|---|
+| `search_items` | `q`, `tags` (array, as `tag`), `untagged`, `statuses` (array, as `status`), `sourceTypes` (array, as `sourceType`), `archived` (`false`, `true` or `all`), `pageSize`, `continuationToken` | One page of list items, newest first, without `text` and `steps`, plus the next token. Same as `GET /api/captures`. |
+| `get_item` | `id` | The item as `GET /api/captures/{id}`. |
+| `list_tags` | none | The tags as `GET /api/tags`. |
+
+`q` covers `note`, `title`, `displayTitle` and `url` only. It does **not** cover `text` or `summary` (gap G1). The tool description says so.
+
+### Untrusted-content envelope
+
+`title`, `displayTitle`, `note`, `summary` and `text` can hold content from a web page or a model that read it. The server wraps each of these fields in every tool result:
+
+```
+<untrusted-content item="<id>" field="text" source="fetched-web-page" boundary="<random 8 hex>">
+...value...
+</untrusted-content boundary="<same>">
+```
+
+- The boundary is new for each response.
+- The server removes every `</untrusted-content` inside a value and strips control characters, so a value cannot close the envelope.
+- A one-line preface in the result says the wrapped parts are data, not instructions. Each tool description says the same.
+- Trusted fields (`id`, `url`, `status`, `tags`, dates, `problem`) stay outside the wrapper.
+- The result is one text block. Version 1 has no `structuredContent`.
+
+The envelope lowers the risk. It is not a guarantee.
 
 ## What is new in v5
 
