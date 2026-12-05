@@ -545,6 +545,26 @@ test('list: a sync adds new items on top and an older answer never replaces a ne
   }
 });
 
+test('list: "Load more" comes back after a failed page load and loads the next page (CQ-12-13)', async () => {
+  const ids = Array.from({ length: 55 }, (_, i) => `pg${i}`);
+  mock.seed(ids.map((id, i) => ({ id, url: `https://example.com/${id}`, title: `Paged ${i}`, status: 'summarised', capturedAt: new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString() })));
+  try {
+    await p.goto(`${base}/index.html?q=Paged`);
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 50 && !document.getElementById('more').hidden`, { what: 'first page and More' });
+    mock.state.listFailures = 1;
+    await p.evaluate(`document.getElementById('more').click()`);
+    await p.waitFor(`document.getElementById('server-status').textContent.includes('Could not load the list')`, { what: 'failure message' });
+    assert.equal(await p.evaluate(`document.getElementById('more').hidden`), false, 'More is back after the failure');
+    await p.evaluate(`document.getElementById('more').scrollIntoView()`);
+    await tokenShots('more-after-failure');
+    await p.evaluate(`document.getElementById('more').click()`);
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 55 && document.getElementById('more').hidden`, { what: 'second page' });
+  } finally {
+    mock.state.listFailures = 0;
+    for (const id of ids) mock.state.items.delete(id);
+  }
+});
+
 const suggestedStep = (suggestedTags) => ({ step: 'summarise', status: 'done', runId: 'r1', result: { suggestedTags } });
 const chipTexts = () => p.evaluate(`[...document.querySelectorAll('#server-list .item-suggestions button')].map((b) => b.textContent)`);
 
@@ -1370,11 +1390,27 @@ test('list: the account menu opens with Enter and a click, shows name and Log ou
   }
 });
 
+test('account menu: no Access tokens entry on a host without token routes (CQ-12-18)', async () => {
+  mock.state.tokensServed = false;
+  try {
+    await p.goto(`${base}/index.html`);
+    await p.waitFor(`document.querySelector('.account-menu summary')`, { what: 'account menu' });
+    await until(() => requests('GET', '/api/tokens').length > 0, 'probe of /api/tokens');
+    await sleep(300);
+    assert.equal(await p.evaluate(`[...document.querySelectorAll('.account-panel button')].map((b) => b.textContent).join()`), 'Log out');
+    await p.evaluate(`document.querySelector('.account-menu summary').click()`);
+    await tokenShots('menu-without-tokens');
+  } finally {
+    mock.state.tokensServed = true;
+  }
+});
+
 test('account menu: create a token (secret shown once, Copy), then revoke it (#274)', async () => {
   mock.state.tokens = [];
   await p.goto(`${base}/index.html`);
   await p.waitFor(`document.querySelector('.account-menu summary')`, { what: 'account menu' });
   await p.evaluate(`document.querySelector('.account-menu summary').click()`);
+  await p.waitFor(`[...document.querySelectorAll('.account-panel button')].some((b) => b.textContent === 'Access tokens')`, { what: 'Access tokens entry' });
   await p.evaluate(`[...document.querySelectorAll('.account-panel button')].find((b) => b.textContent === 'Access tokens').click()`);
   await p.waitFor(`document.querySelector('dialog.token-dialog[open]')`, { what: 'token dialog' });
   assert.equal(await p.evaluate(`!document.querySelector('.account-menu').open`), true);

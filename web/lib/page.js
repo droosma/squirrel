@@ -155,7 +155,9 @@ export async function renderAuthLink(el) {
   tokens.className = 'link';
   tokens.textContent = 'Access tokens';
   tokens.addEventListener('click', () => { menu.open = false; openTokenDialog(); });
-  panel.append(name, tokens, logoutForm('Log out'));
+  panel.append(name, logoutForm('Log out'));
+  // A host without token routes (Cosmos/Functions, D47) answers 404: show the entry only when /api/tokens is served.
+  fetch('/api/tokens', { credentials: 'same-origin' }).then((r) => { if (r.status !== 404) name.after(tokens); }, () => name.after(tokens));
   menu.append(summary, panel);
   menu.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && menu.open) {
