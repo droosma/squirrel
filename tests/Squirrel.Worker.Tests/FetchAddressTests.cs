@@ -16,8 +16,8 @@ public class FetchAddressTests
     [InlineData("100.128.0.1", true)]
     [InlineData("172.15.255.255", true)]
     [InlineData("172.32.0.1", true)]
-    [InlineData("2606:4700:4700::1111", true)]
-    [InlineData("2002:101:101::1", true)]
+    [InlineData("2606:4700:4700::1111", false)]
+    [InlineData("2002:101:101::1", false)]
     [InlineData("::ffff:1.1.1.1", true)]
     [InlineData("0.0.0.0", false)]
     [InlineData("0.1.2.3", false)]
@@ -51,7 +51,7 @@ public class FetchAddressTests
     [InlineData("2001:0:4136:e378:8000:63bf:3fff:fdd2", false)]
     [InlineData("2002:7f00:1::1", false)]
     [InlineData("2002:a9fe:a9fe::1", false)]
-    public void Only_public_unicast_addresses_are_public(string address, bool expected) =>
+    public void Only_public_ipv4_addresses_are_public(string address, bool expected) =>
         Assert.Equal(expected, PublicAddress.IsPublic(IPAddress.Parse(address)));
 
     [Fact]
@@ -86,10 +86,34 @@ public class FetchAddressTests
     }
 
     [Fact]
+    public async Task A_host_with_only_AAAA_records_fails_with_a_clear_error_and_no_connection()
+    {
+        await using var server = new TinyServer(_ => Page("<p>x</p>"));
+        var fetch = Fetch(_ => [IPAddress.Parse("2606:4700:4700::1111")]);
+
+        var outcome = await fetch.RunAsync(new PipelineContext(Items.New("a", url: $"http://v6only.test:{server.Port}/")), CancellationToken.None);
+
+        Assert.Equal((StepStatus.Failed, "no-ipv4-address: v6only.test has no IPv4 address."), (outcome.Status, outcome.Error));
+        Assert.Equal(0, server.Requests);
+    }
+
+    [Fact]
+    public async Task A_redirect_to_a_host_with_only_AAAA_records_fails_after_one_request()
+    {
+        await using var server = new TinyServer(port => $"HTTP/1.1 302 Found\r\nLocation: http://v6only.test:{port}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        var fetch = Fetch(host => host == "public.test" ? [IPAddress.Loopback] : [IPAddress.Parse("2606:4700:4700::1111")]);
+
+        var outcome = await fetch.RunAsync(new PipelineContext(Items.New("a", url: $"http://public.test:{server.Port}/")), CancellationToken.None);
+
+        Assert.Equal((StepStatus.Failed, "no-ipv4-address: v6only.test has no IPv4 address."), (outcome.Status, outcome.Error));
+        Assert.Equal(1, server.Requests);
+    }
+
+    [Fact]
     public async Task A_mixed_answer_connects_only_to_an_allowed_address()
     {
         await using var server = new TinyServer(_ => Page("<p>ok</p>"));
-        var fetch = Fetch(_ => [IPAddress.Parse("192.168.1.10"), IPAddress.Loopback]);
+        var fetch = Fetch(_ => [IPAddress.Parse("2606:4700:4700::1111"), IPAddress.Parse("192.168.1.10"), IPAddress.Loopback]);
 
         var outcome = await fetch.RunAsync(new PipelineContext(Items.New("a", url: $"http://mixed.test:{server.Port}/")), CancellationToken.None);
 

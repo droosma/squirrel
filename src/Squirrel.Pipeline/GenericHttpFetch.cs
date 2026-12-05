@@ -204,7 +204,7 @@ public sealed partial class GenericHttpFetch(HttpClient http, FetchOptions optio
             && url.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6
             && !(IPAddress.TryParse(url.IdnHost, out var address) && PublicAddress.IsPublic(address)))
         {
-            throw new BlockedAddressException(url.IdnHost);
+            throw new BlockedAddressException(url.IdnHost, true);
         }
     }
 
