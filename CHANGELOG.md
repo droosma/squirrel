@@ -9,6 +9,23 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-05
+
+This release shows why an item stopped and polishes the list at phone width.
+
+### Added
+
+- List items and `GET /api/captures/{id}` carry `problem` (the step and a short message) for an item that stopped (capture contract v5, D65, #255).
+
+### Changed
+
+- A failed or blocked card shows why it stopped, for example "fetch: the page answered 403", in the warn colour above Retry (#256).
+
+### Fixed
+
+- An item without a title shows its short link once, without `https://`, and long links no longer break inside a word (#254).
+- At phone width the search placeholder fits next to Filters, queued cards use the small squirrel, and filter tags have no `#` (#257).
+
 ## [0.10.0] - 2026-12-05
 
 This release gives the list a desktop layout with a filter pane and a card grid, and adds checkbox filters with counts.
@@ -252,7 +269,8 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.10.0...HEAD
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/droosma/squirrel/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/droosma/squirrel/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/droosma/squirrel/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/droosma/squirrel/compare/v0.7.0...v0.8.0
