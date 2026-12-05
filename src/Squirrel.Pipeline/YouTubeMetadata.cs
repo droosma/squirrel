@@ -8,7 +8,7 @@ namespace Squirrel.Pipeline;
 /// <summary>YouTube settings (configuration section YouTube).</summary>
 public sealed class YouTubeOptions
 {
-    /// <summary>Register YouTubeMetadata (D71 note). Off until YouTubeTranscript exists (#296): without it a youtube item has no html artifact for ReadabilityExtract.</summary>
+    /// <summary>Register YouTubeMetadata and YouTubeTranscript (D71 note). Off until #296 turns it on.</summary>
     public bool Enabled { get; set; }
 
     /// <summary>The yt-dlp binary (D74).</summary>
@@ -18,6 +18,33 @@ public sealed class YouTubeOptions
     public int MaxDurationMinutes { get; set; } = 90;
 
     public TimeSpan MetadataTimeout { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary><c>manual-then-auto</c> (default), <c>manual</c> or <c>off</c> (D72).</summary>
+    public string Captions { get; set; } = "manual-then-auto";
+
+    /// <summary>The caption language (yt-dlp --sub-langs <c>&lt;value&gt;.*</c>). No caption in this language: audio transcription.</summary>
+    public string CaptionLanguage { get; set; } = "en";
+
+    public TimeSpan DownloadTimeout { get; set; } = TimeSpan.FromMinutes(15);
+
+    public TimeSpan ConvertTimeout { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>The transcription timeout is this factor times the audio duration (D76).</summary>
+    public double TranscriptionTimeoutFactor { get; set; } = 2;
+
+    public int MaxAudioMegabytes { get; set; } = 200;
+
+    /// <summary>The parent of the per-run temp folders. Empty: the system temp folder. The guest uses /var/lib/squirrel-worker/tmp.</summary>
+    public string TempRoot { get; set; } = "";
+
+    public string FfmpegPath { get; set; } = "ffmpeg";
+
+    public string WhisperPath { get; set; } = "whisper-cli";
+
+    public string WhisperModelPath { get; set; } = "";
+
+    /// <summary>The whisper.cpp language: a code such as <c>en</c>, or <c>auto</c>.</summary>
+    public string WhisperLanguage { get; set; } = "auto";
 }
 
 /// <summary>
@@ -153,5 +180,5 @@ public sealed partial class YouTubeMetadata(IYtDlpRunner runner, PublicAddressPr
     private static partial Regex IdPattern();
 
     [GeneratedRegex(@"urlopen error|timed out|Temporary failure|Connection (reset|refused)|Network is unreachable|HTTP Error 5\d\d|Name or service not known", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex NetworkError();
+    internal static partial Regex NetworkError();
 }

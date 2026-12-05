@@ -23,11 +23,6 @@ public interface IYtDlpRunner
 /// </summary>
 public sealed class YtDlpRunner(string path) : IYtDlpRunner
 {
-    private static readonly HashSet<string> PassedNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR",
-    };
-
     private string? version;
 
     public async Task<string> VersionAsync(CancellationToken cancellationToken)
@@ -51,57 +46,7 @@ public sealed class YtDlpRunner(string path) : IYtDlpRunner
         var workingDirectory = Directory.CreateTempSubdirectory("squirrel-ytdlp-");
         try
         {
-            var start = new ProcessStartInfo(path)
-            {
-                WorkingDirectory = workingDirectory.FullName,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            foreach (var argument in arguments)
-            {
-                start.ArgumentList.Add(argument);
-            }
-
-            start.Environment.Clear();
-            foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
-            {
-                if (variable.Key is string name && PassedNames.Contains(name))
-                {
-                    start.Environment[name] = variable.Value as string;
-                }
-            }
-
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            limit.CancelAfter(timeout);
-            using var process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start '{path}'.");
-            var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-            var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
-            try
-            {
-                await process.WaitForExitAsync(limit.Token);
-                await Task.WhenAll(stdout, stderr).WaitAsync(limit.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                try
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-                catch (InvalidOperationException)
-                {
-                    // The process already exited; only a background child holds the pipe.
-                }
-
-                await process.WaitForExitAsync(CancellationToken.None);
-                cancellationToken.ThrowIfCancellationRequested();
-                throw new TimeoutException($"yt-dlp did not finish within {timeout}.");
-            }
-
-            return new YtDlpResult(process.ExitCode, stdout.Result, stderr.Result);
+            return await ChildProcess.RunAsync(path, arguments, workingDirectory.FullName, timeout, cancellationToken);
         }
         finally
         {
@@ -114,5 +59,73 @@ public sealed class YtDlpRunner(string path) : IYtDlpRunner
                 // A file can stay locked for a moment after the process ends. The OS cleans the temp folder later.
             }
         }
+    }
+}
+
+/// <summary>
+/// Runs a child process with a cleared environment (only <see cref="PassedNames"/>), one timeout for the whole call and a kill of the
+/// whole process tree on timeout or cancel. Used for yt-dlp, ffmpeg and whisper.cpp.
+/// </summary>
+public static class ChildProcess
+{
+    private static readonly HashSet<string> PassedNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR",
+    };
+
+    /// <summary>Throws <see cref="TimeoutException"/> when the process runs longer than <paramref name="timeout"/>.</summary>
+    public static async Task<YtDlpResult> RunAsync(string path, IEnumerable<string> arguments, string workingDirectory, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var start = new ProcessStartInfo(path)
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        start.Environment.Clear();
+        foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
+        {
+            if (variable.Key is string name && PassedNames.Contains(name))
+            {
+                start.Environment[name] = variable.Value as string;
+            }
+        }
+
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(timeout);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start '{path}'.");
+        var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        try
+        {
+            await process.WaitForExitAsync(limit.Token);
+            await Task.WhenAll(stdout, stderr).WaitAsync(limit.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+                // The process already exited; only a background child holds the pipe.
+            }
+
+            await process.WaitForExitAsync(CancellationToken.None);
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new TimeoutException($"{Path.GetFileName(path)} did not finish within {timeout}.");
+        }
+
+        return new YtDlpResult(process.ExitCode, stdout.Result, stderr.Result);
     }
 }

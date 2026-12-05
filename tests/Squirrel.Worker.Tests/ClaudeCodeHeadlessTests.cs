@@ -208,10 +208,10 @@ public class SummaryPromptTests
     }
 
     [Fact]
-    public void The_version_is_4_and_the_note_prompt_is_in_the_config_hash_text()
+    public void The_version_is_5_and_the_note_prompt_is_in_the_config_hash_text()
     {
         var handler = new ClaudeCodeHeadless(null!, null!, new ClaudeOptions());
-        Assert.Equal("4", handler.Version);
+        Assert.Equal("5", handler.Version);
         Assert.Contains("NOTE-nonce", handler.Configuration);
     }
 
@@ -289,6 +289,39 @@ public class ClaudeCodeHeadlessTests
         var context = new PipelineContext(Items.New("a", url: "https://example.com/rust")) { Text = "Page text", Title = "Rust" };
         var outcome = await new ClaudeCodeHeadless(cli, store, options ?? new ClaudeOptions { Model = "sonnet" }).RunAsync(context, CancellationToken.None);
         return (outcome, context, cli);
+    }
+
+    [Fact]
+    public async Task A_text_over_the_input_limit_is_summarised_in_parts_and_the_last_call_reads_the_part_summaries()
+    {
+        var calls = 0;
+        var text = string.Join(' ', Enumerable.Range(0, 60).Select(i => $"word{i:D3}"));
+        var context = new PipelineContext(Items.New("a", url: "https://example.com/talk")) { Text = text, Title = "Talk" };
+        var cli = new FakeClaudeCli(() => FakeClaudeCli.Success(++calls < 4 ? $"part summary {calls}" : "Final summary."));
+
+        var outcome = await new ClaudeCodeHeadless(cli, store, new ClaudeOptions { MaxInputChars = 200 }).RunAsync(context, CancellationToken.None);
+
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        Assert.Equal("Final summary.", context.Summary);
+        Assert.Equal(4, cli.Calls.Count);
+        Assert.All(cli.Calls.Take(3), c => Assert.DoesNotContain("[text cut]", c.Stdin));
+        var parts = cli.Calls.Take(3).Select(c => c.Stdin).ToList();
+        Assert.Contains("word000", parts[0]);
+        Assert.Contains("word059", parts[2]);
+        Assert.Contains("Part 1: part summary 1", cli.Calls[3].Stdin);
+        Assert.Contains("Part 3: part summary 3", cli.Calls[3].Stdin);
+        Assert.DoesNotContain("word000", cli.Calls[3].Stdin);
+    }
+
+    [Fact]
+    public async Task A_usage_limit_in_a_part_stops_the_step()
+    {
+        var quota = new ClaudeCliResult(1, """{"is_error":true,"api_error_status":429,"result":"usage limit reached"}""", "");
+        var context = new PipelineContext(Items.New("a")) { Text = new string('x', 300), Title = "T" };
+
+        var outcome = await new ClaudeCodeHeadless(new FakeClaudeCli(() => quota), store, new ClaudeOptions { MaxInputChars = 100 }).RunAsync(context, CancellationToken.None);
+
+        Assert.Equal(StepStatus.BlockedQuota, outcome.Status);
     }
 
     [Fact]

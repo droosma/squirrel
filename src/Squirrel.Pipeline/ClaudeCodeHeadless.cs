@@ -39,17 +39,22 @@ public sealed record ClaudeCliResult(int ExitCode, string Stdout, string Stderr)
 /// Summarise v1 (D12, D21): `claude -p` with the page on stdin, no tools, no settings files, no MCP servers, no slash commands,
 /// permission mode dontAsk, in an empty working directory (the CLI runner makes it). Not --bare: bare mode ignores the OAuth login.
 /// Output is untrusted text. Tag suggestions prefer existing tags and may hold up to 3 new ones (D39); they are stored, not applied.
+/// Text longer than MaxInputChars is summarised in parts of at most that size, and the final call reads the part summaries, so the
+/// summary covers the whole text (at most MaxParts parts; design 2.2).
 /// An auth failure gives blocked-auth (D20), a usage limit gives blocked-quota (BUG-3); any other CLI failure throws, so the worker retries.
 /// </summary>
 public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, ClaudeOptions options) : IHandler
 {
     public const int MaxSummaryLength = 2000;
 
+    /// <summary>A text beyond this many parts is cut (at MaxParts × MaxInputChars characters).</summary>
+    public const int MaxParts = 8;
+
     public string Step => PipelineSteps.Summarise;
 
     public string Name => "ClaudeCodeHeadless";
 
-    public string Version => "4";
+    public string Version => "5";
 
     public string Configuration =>
         $"model={options.Model}\nmaxInputChars={options.MaxInputChars}\nmaxTagsInPrompt={options.MaxTagsInPrompt}\nmaxNewTags={SuggestedTagKinds.MaxNew}\n"
@@ -66,20 +71,32 @@ public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, Clau
         var text = context.Text ?? throw new InvalidOperationException("The summary step needs extracted text.");
         var tags = (await store.ListTagsAsync(cancellationToken)).Select(t => t.Tag).Take(options.MaxTagsInPrompt).ToList();
 
-        var output = await cli.RunAsync(
-            SummaryPrompt.Arguments(options.Model, tags), SummaryPrompt.Input(context.Item.Url, context.Title, text, options.MaxInputChars, note: context.Item.Note), options.Timeout, cancellationToken);
-        var parsed = ClaudeOutput.Parse(output);
-        switch (parsed.Kind)
+        var input = text;
+        if (text.Length > options.MaxInputChars)
         {
-            case ClaudeOutputKind.AuthFailure:
-                return StepOutcome.Stop(StepStatus.BlockedAuth, parsed.Error!);
-            case ClaudeOutputKind.QuotaLimit:
-                return StepOutcome.Stop(StepStatus.BlockedQuota, parsed.Error!);
-            case ClaudeOutputKind.Error:
-                throw new InvalidOperationException(parsed.Error);
+            var partSummaries = new List<string>();
+            foreach (var part in Split(text, options.MaxInputChars).Take(MaxParts))
+            {
+                var (partParsed, stop) = await CallAsync(context, part, [], cancellationToken);
+                if (stop is not null)
+                {
+                    return stop;
+                }
+
+                partSummaries.Add(SummaryPrompt.CleanSummary(partParsed!.Summary!));
+            }
+
+            input = "The text is long. Below are the summaries of its consecutive parts, in order.\n\n"
+                + string.Join("\n\n", partSummaries.Select((p, i) => $"Part {i + 1}: {p}"));
         }
 
-        var summary = SummaryPrompt.CleanSummary(parsed.Summary!);
+        var (parsed, failure) = await CallAsync(context, input, tags, cancellationToken);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        var summary = SummaryPrompt.CleanSummary(parsed!.Summary!);
         if (summary.Length == 0)
         {
             throw new InvalidOperationException("Claude Code returned an empty summary.");
@@ -99,6 +116,41 @@ public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, Clau
             ["suggestedTags"] = new JsonArray(suggested.Select(t => (JsonNode)new JsonObject { ["tag"] = t.Tag, ["kind"] = t.Kind }).ToArray()),
             ["model"] = parsed.Model ?? NullIfEmpty(options.Model),
         });
+    }
+
+    /// <summary>One CLI call. A stop outcome for an auth failure or usage limit; any other failure throws, so the worker retries.</summary>
+    private async Task<(ClaudeOutput? Parsed, StepOutcome? Stop)> CallAsync(PipelineContext context, string text, IReadOnlyList<string> tags, CancellationToken cancellationToken)
+    {
+        var output = await cli.RunAsync(
+            SummaryPrompt.Arguments(options.Model, tags), SummaryPrompt.Input(context.Item.Url, context.Title, text, options.MaxInputChars, note: context.Item.Note), options.Timeout, cancellationToken);
+        var parsed = ClaudeOutput.Parse(output);
+        return parsed.Kind switch
+        {
+            ClaudeOutputKind.AuthFailure => (null, StepOutcome.Stop(StepStatus.BlockedAuth, parsed.Error!)),
+            ClaudeOutputKind.QuotaLimit => (null, StepOutcome.Stop(StepStatus.BlockedQuota, parsed.Error!)),
+            ClaudeOutputKind.Error => throw new InvalidOperationException(parsed.Error),
+            _ => (parsed, null),
+        };
+    }
+
+    /// <summary>Parts of at most <paramref name="size"/> characters, each cut after the last space when there is one.</summary>
+    private static IEnumerable<string> Split(string text, int size)
+    {
+        for (var start = 0; start < text.Length;)
+        {
+            var length = Math.Min(size, text.Length - start);
+            if (start + length < text.Length)
+            {
+                var space = text.LastIndexOf(' ', start + length - 1, length);
+                if (space > start)
+                {
+                    length = space - start + 1;
+                }
+            }
+
+            yield return text.Substring(start, length);
+            start += length;
+        }
     }
 
     private static string? NullIfEmpty(string value) => value.Length == 0 ? null : value;
