@@ -22,7 +22,7 @@ priority_prefix = "priority:"
 
 [select]
 claimable_kinds = ["task"]
-unlabeled_is_task = true
+unlabeled_is_task = false
 
 [wip]
 # Claimed issues per operator, and the number of pooled worktrees.
