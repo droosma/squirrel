@@ -137,6 +137,7 @@ install_claude_code() {
 }
 
 # One system user per service (D33, INST-2). No login shell. Only the worker has a home: Claude Code keeps its state there.
+# create_users <squirrel.sh>
 create_users() {
     getent group squirrel >/dev/null || addgroup -S squirrel
     id squirrel >/dev/null 2>&1 || adduser -S -D -H -h /var/empty -s /sbin/nologin -G squirrel -g squirrel squirrel
@@ -145,22 +146,8 @@ create_users() {
     mkdir -p "$WORKER_HOME"
     chown squirrel-worker:squirrel-worker "$WORKER_HOME"
     chmod 0700 "$WORKER_HOME"
-    # SEC-12-05, D82: the children run as other users, so they cannot read worker.env or /proc/<worker>/environ.
-    local child
-    for child in squirrel-media squirrel-claude; do
-        getent group "$child" >/dev/null || addgroup -S "$child"
-        id "$child" >/dev/null 2>&1 || adduser -S -D -H -h "/var/lib/$child" -s /sbin/nologin -G "$child" -g "$child" "$child"
-        mkdir -p "/var/lib/$child"
-        chown "$child:$child" "/var/lib/$child"
-        chmod 0700 "/var/lib/$child"
-    done
-    # Work folders of the media tools: the worker owns them, the group squirrel-media writes (setgid: new folders keep the group).
-    mkdir -p "$EXCHANGE"
-    chown squirrel-worker:squirrel-media "$EXCHANGE"
-    chmod 2770 "$EXCHANGE"
-    mkdir -p /etc/doas.d
-    printf 'permit nopass squirrel-worker as squirrel-media\npermit nopass squirrel-worker as squirrel-claude\n' > /etc/doas.d/doas.conf
-    chmod 0644 /etc/doas.d/doas.conf
+    # SEC-12-05, D82: the media and Claude Code children (users, doas rule): one function in squirrel.sh, shared with the update.
+    bash "$1" children
 }
 
 new_password() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
@@ -385,7 +372,7 @@ main() {
     configure
     install_packages "$ops"
     install_claude_code
-    create_users
+    create_users "$ops"
     setup_postgres
     write_env
     setup_firewall

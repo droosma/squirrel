@@ -202,6 +202,11 @@ check "service logs belong to their services" lxc "[ \"\$(stat -c %U /var/log/sq
 check "logrotate config is valid and covers the logs" lxc "logrotate -d /etc/logrotate.d/squirrel 2>&1 | grep -q '/var/log/squirrel/web.log'"
 lxc "squirrel-status" || true
 
+echo "== A guest from v0.12.1: no child users, no doas rule, no claude.env, the token in worker.env (SEC-12-05 follow-up)"
+# The update of v0.12.1 calls only "tools" and "runtime" of the new script: the old layout must be rebuilt by that path (no children call).
+lxc "rc-service squirrel-worker stop; sed -i '/^SQUIRREL_MEDIA_USER=/d;/^SQUIRREL_CLAUDE_USER=/d' /etc/squirrel/worker.env; printf \"SQUIRREL_CLAUDE_TOKEN='test-claude-token'\\nCLAUDE_CODE_OAUTH_TOKEN='test-claude-token'\\n\" >> /etc/squirrel/worker.env; rm -f /etc/squirrel/claude.env /etc/doas.d/doas.conf; deluser squirrel-media; deluser squirrel-claude; chown squirrel-worker:squirrel-worker /var/lib/squirrel-exchange; rc-service squirrel-worker start"
+check "the old layout has no child users and the token in worker.env" lxc "! id squirrel-media && ! id squirrel-claude && grep -q test-claude-token /etc/squirrel/worker.env && [ ! -e /etc/squirrel/claude.env ]"
+
 echo "== Update to $V2 (data must survive)"
 # A poisoned job: the worker leaves it alone, so it must still be there after the update.
 lxc "su -s /bin/sh postgres -c \"psql -q squirrel -c \\\"INSERT INTO queue_jobs (item_id, reason, attempts, poisoned_at) VALUES ('survivor', 'captured', 9, now())\\\"\""
@@ -223,6 +228,22 @@ check "squirrel-update refuses a real attestation of another file (cosign)" lxc_
 lxc "rm $V4_FILE.sigstore.json"
 check "current release is still $V2 after the refusals" current_is "$V2"
 
+# The #342 checks, now on an updated guest.
+check "update: the child users, the doas rule and claude.env exist" lxc "id squirrel-media && id squirrel-claude && grep -q 'as squirrel-claude' /etc/doas.d/doas.conf && [ \"\$(stat -c '%U:%G %a' /etc/squirrel/claude.env)\" = 'root:squirrel-claude 640' ] && [ \"\$(stat -c '%U:%G %a' /var/lib/squirrel-exchange)\" = 'squirrel-worker:squirrel-media 2770' ]"
+check "update: only the claude env file has the Claude token" lxc "grep -qx \"CLAUDE_CODE_OAUTH_TOKEN='test-claude-token'\" /etc/squirrel/claude.env && ! grep -q test-claude-token /etc/squirrel/squirrel.env /etc/squirrel/worker.env /etc/squirrel/migrate.env"
+check "update: the worker env names the child users and is root:squirrel-worker 0640" lxc "grep -qx \"SQUIRREL_MEDIA_USER='squirrel-media'\" /etc/squirrel/worker.env && grep -qx \"SQUIRREL_CLAUDE_USER='squirrel-claude'\" /etc/squirrel/worker.env && [ \"\$(stat -c '%U:%G %a' /etc/squirrel/worker.env)\" = 'root:squirrel-worker 640' ]"
+check "update: the worker has no Claude token in its environment" lxc "! grep -qa CLAUDE_CODE_OAUTH_TOKEN /proc/$(worker_pid)/environ"
+for child in squirrel-media squirrel-claude; do
+    check "update: $child cannot read worker.env" lxc "! su -s /bin/sh $child -c 'cat /etc/squirrel/worker.env'"
+done
+check "update: squirrel-claude cannot read the worker environ" lxc "! su -s /bin/sh squirrel-claude -c 'cat /proc/$(worker_pid)/environ'"
+check "update: the worker runs a media child as squirrel-media through doas" lxc "[ \"\$(su -s /bin/sh squirrel-worker -c 'doas -u squirrel-media id -un')\" = squirrel-media ]"
+check "update: the claude launcher gives the token to the CLI only" lxc "su -s /bin/sh squirrel-worker -c 'doas -u squirrel-claude /usr/local/lib/squirrel/squirrel-claude-run.sh /usr/bin/env' | grep -q CLAUDE_CODE_OAUTH_TOKEN=test-claude-token"
+state() { lxc "cat /etc/squirrel/worker.env /etc/squirrel/claude.env /etc/doas.d/doas.conf; stat -c '%U:%G %a' /etc/squirrel/worker.env /etc/squirrel/claude.env"; }
+state_before="$(state)"
+lxc "bash /usr/local/lib/squirrel/squirrel.sh children >/dev/null 2>&1" || fail "a second squirrel.sh children exits 0"
+check "a second run of the update step changes nothing" [ "$(state)" = "$state_before" ]
+
 # CQ-12-04: the release that runs after a rollback must work on the new schema: one capture is written and read, and
 # its worker run adds a step row. The URL refuses the connection, so the fetch step ends as a (failed) result at once.
 rollback_writes() {
@@ -238,7 +259,12 @@ rollback_writes() {
 }
 
 echo "== Rollback"
+# A v0.12.1 release has no squirrel-claude-run.sh and its worker reads the token from worker.env: hide the file to stand in for it.
+lxc "mv /opt/squirrel/releases/$V1/deploy/proxmox/install/squirrel-claude-run.sh /root/claude-run.keep"
 lxc "squirrel-rollback" || fail "squirrel-rollback exits 0"
+check "rollback to a release without children puts the token back in worker.env" lxc "grep -qx \"CLAUDE_CODE_OAUTH_TOKEN='test-claude-token'\" /etc/squirrel/worker.env"
+check "the old worker has the Claude token in its environment after the rollback" lxc "grep -qa CLAUDE_CODE_OAUTH_TOKEN /proc/$(worker_pid)/environ"
+lxc "mv /root/claude-run.keep /opt/squirrel/releases/$V1/deploy/proxmox/install/squirrel-claude-run.sh"
 check "current release is $V1 after the rollback" current_is "$V1"
 check "/health is 200 after the rollback" healthy
 check "a capture is written and processed after the rollback" rollback_writes
