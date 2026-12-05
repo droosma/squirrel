@@ -55,13 +55,8 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             capture.PrimitiveCollection(c => c.Tags).HasDefaultValueSql("'{}'");
             capture.Property(c => c.ArchivedAt).HasConversion(v => ToTimestamp(v!), v => CaptureValidator.FormatTimestamp(v));
             capture.Property(c => c.UpdatedAt).IsRequired(false).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
-            // Legacy column (#23 step 3): never written. The default lets an insert omit it and keeps the previous release working.
-            capture.Property(c => c.Steps).HasColumnType("jsonb").HasDefaultValueSql("'[]'::jsonb").HasConversion(
-                v => JsonSerializer.Serialize(v, SquirrelJson.Options),
-                v => JsonSerializer.Deserialize<List<CaptureStep>>(v, SquirrelJson.Options)!,
-                new ValueComparer<IReadOnlyList<CaptureStep>>(
-                    (a, b) => JsonSerializer.Serialize(a, SquirrelJson.Options) == JsonSerializer.Serialize(b, SquirrelJson.Options),
-                    v => JsonSerializer.Serialize(v, SquirrelJson.Options).GetHashCode(StringComparison.Ordinal)));
+            // Legacy captures.steps column (#23 step 4a): not mapped. It stays in the database with its default until the drop (4b), so the previous release keeps working.
+            capture.Ignore(c => c.Steps);
             // v3 column (expand only): null for every row of the previous release.
             capture.Property(c => c.Links).HasColumnType("jsonb").HasConversion(
                 v => v == null ? null : JsonSerializer.Serialize(v, SquirrelJson.Options),

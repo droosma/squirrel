@@ -149,6 +149,14 @@ public sealed record CaptureItem(
     /// <summary>Contract v5 (D65): read when the item is returned, never stored. An init property, not a constructor parameter, so stores bind the record without it.</summary>
     public ProblemInfo? Problem { get; init; }
 
+    /// <summary>For the PostgreSQL EF model, which does not map <see cref="Steps"/> (#23 step 4a): the step store fills it. Never used in code.</summary>
+    private CaptureItem(string id, int schemaVersion, string url, string? title, string? text, string? note, string sourceType, string status,
+        string capturedAt, string receivedAt, string client, string? summary, IReadOnlyList<string> tags, string? archivedAt, string updatedAt,
+        IReadOnlyList<ItemLink>? links, string? displayTitle, RunProgress? progress)
+        : this(id, schemaVersion, url, title, text, note, sourceType, status, capturedAt, receivedAt, client, summary, [], tags, archivedAt, updatedAt, links, displayTitle, progress)
+    {
+    }
+
     /// <summary>An item stored before v2 has no tags and no updatedAt: tags become [] and updatedAt becomes receivedAt.</summary>
     public CaptureItem WithV2Defaults() =>
         Tags is null || UpdatedAt is null ? this with { Tags = Tags ?? [], UpdatedAt = UpdatedAt ?? ReceivedAt } : this;
