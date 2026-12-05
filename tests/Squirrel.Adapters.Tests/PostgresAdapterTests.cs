@@ -191,9 +191,10 @@ public class PostgresSchemaTests
         await using var db = await TestServers.Contexts(await TestServers.NewPostgresDatabaseAsync()).CreateDbContextAsync();
         await db.Database.MigrateAsync();
         // v0.12.1 inserts with and without the steps column.
+        const string legacySteps = "[{\"step\":\"fetch\",\"handler\":\"h\",\"version\":1,\"status\":\"done\"}]";
         await db.Database.ExecuteSqlAsync($"""
             INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, steps)
-            VALUES ('with', 2, 'https://example.com/with', 'web', 'captured', now(), now(), 'pwa/1', '[{{"step":"fetch","handler":"h","version":1,"status":"done"}}]'::jsonb)
+            VALUES ('with', 2, 'https://example.com/with', 'web', 'captured', now(), now(), 'pwa/1', {legacySteps}::jsonb)
             """);
         await db.Database.ExecuteSqlAsync($"""
             INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client)
