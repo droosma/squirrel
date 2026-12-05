@@ -46,8 +46,8 @@ if [ "$emulated" = 1 ]; then
     echo "note: emulated $PLATFORM: DOTNET_EnableWriteXorExecute=0 for every .NET process"
     lxc "echo 'rc_env_allow=\"DOTNET_EnableWriteXorExecute\"' >> /etc/rc.conf"
 fi
-# The same resolver change as in test-install.sh: nftables' "flush ruleset" removes Docker's resolver NAT rules.
-lxc "ns=\$(sed -n 's/^# ExtServers: \[host(\([0-9.]*\))\].*/\1/p' /etc/resolv.conf) && [ -n \"\$ns\" ] && printf 'nameserver %s\n' \"\$ns\" > /etc/resolv.conf"
+# The same resolver change as in test-install.sh (loopback stub fallback included): nftables' "flush ruleset" removes Docker's resolver NAT rules.
+lxc "ns=\$(sed -n 's/^# ExtServers: \[host(\([0-9.]*\))\].*/\1/p' /etc/resolv.conf) ; cat /etc/resolv.conf; case \"\$ns\" in ''|127.*) ns=1.1.1.1 ;; esac; printf 'nameserver %s\n' \"\$ns\" > /etc/resolv.conf"
 # ct/squirrel.sh of v0.1.0 pushes the installer and squirrel.sh of its own tag.
 git show "v$OLD:deploy/proxmox/install/squirrel-install.sh" > "dist/squirrel-install-$OLD.sh"
 if [ "$emulated" = 1 ]; then
