@@ -194,7 +194,7 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 
 ## YouTube handlers (D71 to D77)
 
-Only for `sourceType` `youtube`. They are registered before the generic handlers. The plan keeps the four steps; progress shows no new step.
+Only for `sourceType` `youtube`. They are registered before the generic handlers, and only when `YouTube:Enabled` is `true` (default `false`). While it is `false`, `youtube` items use the generic handlers (`GenericHttpFetch`, `ReadabilityExtract`), because `YouTubeMetadata` writes no `html` artifact and `ReadabilityExtract` needs one. #296 turns it on, when `YouTubeTranscript` exists. `YouTube:YtDlpPath` is the yt-dlp binary (default `yt-dlp`; the guest sets `/usr/local/lib/squirrel/ytdlp/yt-dlp`). The plan keeps the four steps; progress shows no new step.
 
 1. `YouTubeMetadata` (`fetch`). The id comes from the URL and must match `^[A-Za-z0-9_-]{11}$`. The handler builds `https://www.youtube.com/watch?v=<id>` itself and never passes the saved URL to yt-dlp. It runs `yt-dlp --dump-single-json` (no download) and stores `video.json` and `title`. It stops with `needs-extractor` when the video is live or upcoming, has no usable metadata, or lasts longer than `YouTube:MaxDurationMinutes` and has no captions (see below).
 2. `YouTubeTranscript` (`extract`). Order: manual captions, then auto-captions, then audio transcription (D72). `YouTube:Captions` = `manual-then-auto` (default), `manual` or `off`. The text goes into the artifact `text`. Audio transcription downloads the audio, converts it to 16 kHz mono WAV and calls `ITranscriber` (whisper.cpp, D73). The temp folder `/var/lib/squirrel-worker/tmp/<runId>/` is deleted when the step ends, also on failure and cancel.

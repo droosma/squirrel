@@ -154,6 +154,7 @@ public class WorkerHostTests
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Settings)
         {
+            ["YouTube:Enabled"] = "true",
             ["YouTube:YtDlpPath"] = "/opt/yt-dlp",
             ["YouTube:MaxDurationMinutes"] = "30",
         });
@@ -172,5 +173,21 @@ public class WorkerHostTests
         Assert.Contains("maxDurationMinutes=30", youtube!.Configuration);
         Assert.NotNull(provider.GetRequiredService<IYtDlpRunner>());
         Assert.NotEqual(0, provider.GetRequiredService<PublicAddressProxy>().Port);
+    }
+
+    [Fact]
+    public void Youtube_items_use_the_generic_fetch_when_youtube_is_not_enabled()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration.AddInMemoryCollection(Settings);
+        builder.Services.AddSquirrelStorage(builder.Configuration);
+        builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
+        using var host = builder.Build();
+        var registry = new HandlerRegistry(host.Services.GetServices<IHandler>());
+
+        var fetch = registry.Plan(Items.New("a", url: "https://youtu.be/dQw4w9WgXcQ")).Single(p => p.Step == PipelineSteps.Fetch).Handler;
+
+        Assert.IsType<GenericHttpFetch>(fetch);
+        Assert.DoesNotContain(host.Services.GetServices<IHandler>(), h => h is YouTubeMetadata);
     }
 }

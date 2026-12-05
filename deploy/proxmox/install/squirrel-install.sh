@@ -240,6 +240,7 @@ write_env() {
         line Queue__Provider Postgres
         line Postgres__ConnectionString "$connection"
         line Worker__Lanes default,media
+        line YouTube__YtDlpPath /usr/local/lib/squirrel/ytdlp/yt-dlp
         line Claude__Path /usr/bin/claude
         line DISABLE_UPDATES 1
         line DISABLE_AUTOUPDATER 1
