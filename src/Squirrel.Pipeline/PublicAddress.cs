@@ -46,9 +46,13 @@ public sealed class SafeConnect(Func<string, CancellationToken, Task<IPAddress[]
     public static SafeConnect For(FetchOptions options) =>
         new(Dns.GetHostAddressesAsync, options.AllowPrivateAddresses ? _ => true : PublicAddress.IsPublic);
 
-    public async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    public ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken) =>
+        ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, cancellationToken);
+
+    /// <summary>The same check for a caller without an HttpClient (the yt-dlp proxy).</summary>
+    public async ValueTask<Stream> ConnectAsync(string host, int port, CancellationToken cancellationToken)
     {
-        var host = context.DnsEndPoint.Host.Trim('[', ']');
+        host = host.Trim('[', ']');
         var addresses = IPAddress.TryParse(host, out var literal) ? [literal] : await resolve(host, cancellationToken);
         addresses = [.. addresses.Select(a => a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).Where(a => a.AddressFamily == AddressFamily.InterNetwork)];
         if (addresses.Length == 0)
@@ -67,7 +71,7 @@ public sealed class SafeConnect(Func<string, CancellationToken, Task<IPAddress[]
             var socket = new Socket(allowed[i].AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
             try
             {
-                await socket.ConnectAsync(new IPEndPoint(allowed[i], context.DnsEndPoint.Port), cancellationToken);
+                await socket.ConnectAsync(new IPEndPoint(allowed[i], port), cancellationToken);
                 return new NetworkStream(socket, ownsSocket: true);
             }
             catch (SocketException) when (i < allowed.Length - 1)

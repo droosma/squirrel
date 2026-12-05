@@ -1,0 +1,101 @@
+using System.Diagnostics;
+using Squirrel.Pipeline;
+
+namespace Squirrel.Tests;
+
+/// <summary>The runner with a shell script in place of yt-dlp (POSIX only; tests never call the real binary).</summary>
+public sealed class YtDlpRunnerTests : IDisposable
+{
+    private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("squirrel-ytdlp-test-");
+
+    public void Dispose() => folder.Delete(recursive: true);
+
+    private YtDlpRunner Script(string body)
+    {
+        var path = Path.Combine(folder.FullName, "yt-dlp");
+        File.WriteAllText(path, "#!/bin/sh\n" + body + "\n");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        return new YtDlpRunner(path);
+    }
+
+    [Fact]
+    public async Task The_runner_gives_output_exit_code_and_arguments_and_the_version_is_read_once()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var runner = Script("""
+            if [ "$1" = "--version" ]; then echo "2026.11.23 $$"; exit 0; fi
+            echo "out:$*"; echo "err" >&2; exit 2
+            """);
+
+        var result = await runner.RunAsync(["a", "b c"], TimeSpan.FromSeconds(30), CancellationToken.None);
+        var first = await runner.VersionAsync(CancellationToken.None);
+        var second = await runner.VersionAsync(CancellationToken.None);
+
+        Assert.Equal((2, "out:a b c\n", "err\n"), (result.ExitCode, result.Stdout, result.Stderr));
+        Assert.StartsWith("2026.11.23 ", first);
+        Assert.Equal(first, second);
+    }
+
+    [Fact]
+    public async Task The_child_gets_a_cleared_environment_and_a_temp_folder_that_is_deleted()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var name = "Postgres__ConnectionString_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(name, "secret");
+        try
+        {
+            var result = await Script("env; pwd").RunAsync([], TimeSpan.FromSeconds(30), CancellationToken.None);
+
+            Assert.DoesNotContain(name, result.Stdout);
+            Assert.Contains("PATH=", result.Stdout);
+            var cwd = result.Stdout.Trim().Split('\n')[^1];
+            Assert.Contains("squirrel-ytdlp-", cwd);
+            Assert.False(Directory.Exists(cwd));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, null);
+        }
+    }
+
+    [Fact]
+    public async Task A_timeout_kills_the_process_tree()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var marker = Path.Combine(folder.FullName, "grandchild");
+        var runner = Script($"sh -c 'sleep 1.5; touch {marker}' & wait");
+        var clock = Stopwatch.StartNew();
+
+        await Assert.ThrowsAsync<TimeoutException>(() => runner.RunAsync([], TimeSpan.FromMilliseconds(500), CancellationToken.None));
+
+        await Task.Delay(2500);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10));
+        Assert.False(File.Exists(marker), "the grandchild survived the kill");
+    }
+
+    [Fact]
+    public async Task A_failing_version_call_throws()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Script("echo bad >&2; exit 1").VersionAsync(CancellationToken.None));
+    }
+}
