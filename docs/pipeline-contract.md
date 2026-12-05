@@ -170,7 +170,7 @@ A `pipeline` result (a worker-level result) has no handler configuration: `confi
 | Shape | Written | Read |
 |---|---|---|
 | Step store: PostgreSQL table `capture_steps`, one row per result, never overwritten (history) | yes | the API (`GET /api/captures/{id}`: the latest result per step name) |
-| `captures.steps` (jsonb): one entry per `step` + `handler` + `version`, a new run replaces the entry with the same three values (D6, D18) | yes, in this release, so the previous release still works after a rollback | the worker (the last error for a poison message); the previous release |
+| `captures.steps` (jsonb): one entry per `step` + `handler` + `version`, a new run replaces the entry with the same three values (D6, D18) | yes, in this release, so the previous release still works after a rollback | the previous release only (the last error for a poison message). This release reads the step store instead |
 
 The migration that adds `capture_steps` copies the existing jsonb entries into it (`runId` and `configHash` null). A later release stops writing the jsonb column, and a release after that drops it.
 The Azure target has no step store (D47). Its items have no step results; the API returns `steps` `[]`.

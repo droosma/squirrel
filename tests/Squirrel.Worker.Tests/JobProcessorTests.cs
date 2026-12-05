@@ -36,7 +36,7 @@ public class JobProcessorTests
             return StepOutcome.Done([]);
         });
         runner = new PipelineRunner(new HandlerRegistry([fetchHandler, extract, summarise]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
-        processor = new JobProcessor(queue, store, runner, options, time, NullLogger<JobProcessor>.Instance);
+        processor = new JobProcessor(queue, store, store, runner, options, time, NullLogger<JobProcessor>.Instance);
     }
 
     private async Task<CaptureItem> Stored(string id) => (await store.GetAsync(id, CancellationToken.None))!;
@@ -92,6 +92,22 @@ public class JobProcessorTests
     }
 
     [Fact]
+    public async Task The_poison_reason_comes_from_the_step_store_not_the_legacy_steps_column()
+    {
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await Enqueue("a");
+        fetch = _ => throw new HttpRequestException("HTTP 503");
+
+        await processor.ProcessNextAsync(CancellationToken.None);
+        await store.UpdatePipelineAsync("a", i => i with { Steps = [] }, CancellationToken.None);
+        time.Now += TimeSpan.FromMinutes(1);
+        await processor.ProcessNextAsync(CancellationToken.None);
+
+        var history = await ((IStepStore)store).ListAsync("a", CancellationToken.None);
+        Assert.Contains(history, s => s.Step == "pipeline" && s.Error == "Stopped after 2 attempts. Last error: fetch: HTTP 503");
+    }
+
+    [Fact]
     public async Task A_transient_failure_at_the_last_attempt_poisons_the_job_and_fails_the_item_with_the_reason()
     {
         await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
@@ -109,7 +125,7 @@ public class JobProcessorTests
         Assert.Empty(queue.Messages);
     }
 
-    private JobProcessor ThrowingStoreProcessor() => new(queue, store,
+    private JobProcessor ThrowingStoreProcessor() => new(queue, store, store,
         new PipelineRunner(new HandlerRegistry([fetchHandler, new FakeHandler(PipelineSteps.Extract, "Extract", c => { c.Text = "t"; return StepOutcome.Done([]); })]),
             store, new ThrowingContent(), store, time, NullLogger<PipelineRunner>.Instance),
         options, time, NullLogger<JobProcessor>.Instance);
@@ -154,7 +170,7 @@ public class JobProcessorTests
     {
         var steps = new FailingWorkerStepStore(store) { Fail = true };
         var failingRunner = new PipelineRunner(new HandlerRegistry([fetchHandler]), store, store, steps, time, NullLogger<PipelineRunner>.Instance);
-        var failing = new JobProcessor(queue, store, failingRunner, options, time, NullLogger<JobProcessor>.Instance);
+        var failing = new JobProcessor(queue, store, store, failingRunner, options, time, NullLogger<JobProcessor>.Instance);
         await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
         await Enqueue("a");
         for (var crash = 0; crash < options.MaxAttempts; crash++)
@@ -213,7 +229,9 @@ public class JobProcessorTests
     public async Task A_poison_names_the_last_step_error()
     {
         var failed = new CaptureStep("fetch", "Fetch", "1", "failed", null, null, null, "HTTP 503");
-        await store.CreateIfAbsentAsync(Items.New("a") with { Steps = [failed, failed with { Status = "done", Error = null }] }, CancellationToken.None);
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await ((IStepStore)store).AddAsync("a", failed, CancellationToken.None);
+        await ((IStepStore)store).AddAsync("a", failed with { Status = "done", Error = null }, CancellationToken.None);
         await Enqueue("a");
         for (var crash = 0; crash < options.MaxAttempts; crash++)
         {
@@ -277,7 +295,7 @@ public class JobProcessorTests
 
         await Enqueue("a");
         await queue.EnqueueAsync(new ProcessingMessage("b", ProcessingReason.Captured, Lane: "fast"), CancellationToken.None);
-        var laned = new JobProcessor(queue, store, runner, new WorkerOptions { Lanes = "fast, default" }, time, NullLogger<JobProcessor>.Instance);
+        var laned = new JobProcessor(queue, store, store, runner, new WorkerOptions { Lanes = "fast, default" }, time, NullLogger<JobProcessor>.Instance);
 
         Assert.True(await laned.ProcessNextAsync(CancellationToken.None));
         Assert.Equal(("captured", "summarised"), ((await Stored("a")).Status, (await Stored("b")).Status));
@@ -332,7 +350,7 @@ public class JobProcessorTests
     public async Task A_poison_that_finds_the_lease_lost_still_fails_the_item_first()
     {
         var lossy = new LeaseLosingQueue(queue);
-        var processorWithLoss = new JobProcessor(lossy, store, runner, options, time, NullLogger<JobProcessor>.Instance);
+        var processorWithLoss = new JobProcessor(lossy, store, store, runner, options, time, NullLogger<JobProcessor>.Instance);
         await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
         await Enqueue("a");
         for (var crash = 0; crash < options.MaxAttempts; crash++)
@@ -351,7 +369,7 @@ public class JobProcessorTests
     public async Task A_lost_lease_on_complete_or_abandon_changes_nothing_else()
     {
         var lossy = new LeaseLosingQueue(queue);
-        var processorWithLoss = new JobProcessor(lossy, store, runner, options, time, NullLogger<JobProcessor>.Instance);
+        var processorWithLoss = new JobProcessor(lossy, store, store, runner, options, time, NullLogger<JobProcessor>.Instance);
         await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
         await Enqueue("a");
 
@@ -367,7 +385,7 @@ public class JobProcessorTests
         var quota = new FakeHandler(PipelineSteps.Summarise, "Summarise", _ => StepOutcome.Stop(StepStatus.BlockedQuota, "usage limit reached"));
         var quotaRunner = new PipelineRunner(
             new HandlerRegistry([fetchHandler, quota], [PipelineSteps.Fetch, PipelineSteps.Summarise]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
-        var quotaProcessor = new JobProcessor(queue, store, quotaRunner, new WorkerOptions { MaxAttempts = 2, Lease = TimeSpan.FromMinutes(10), QuotaDelay = TimeSpan.FromHours(1) }, time, NullLogger<JobProcessor>.Instance);
+        var quotaProcessor = new JobProcessor(queue, store, store, quotaRunner, new WorkerOptions { MaxAttempts = 2, Lease = TimeSpan.FromMinutes(10), QuotaDelay = TimeSpan.FromHours(1) }, time, NullLogger<JobProcessor>.Instance);
         await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
         await Enqueue("a");
 
@@ -391,7 +409,7 @@ public class JobProcessorTests
             return StepOutcome.Done([]);
         });
         var slowRunner = new PipelineRunner(new HandlerRegistry([slow], [PipelineSteps.Fetch]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
-        var slowProcessor = new JobProcessor(counting, store, slowRunner, new WorkerOptions { Lease = TimeSpan.FromMilliseconds(300) }, time, NullLogger<JobProcessor>.Instance);
+        var slowProcessor = new JobProcessor(counting, store, store, slowRunner, new WorkerOptions { Lease = TimeSpan.FromMilliseconds(300) }, time, NullLogger<JobProcessor>.Instance);
         await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
         await Enqueue("a");
 
@@ -408,7 +426,7 @@ public class JobProcessorTests
         var waiting = new WaitingHandler();
         var lossy = new LeaseLosingQueue(queue);
         var waitRunner = new PipelineRunner(new HandlerRegistry([waiting], [PipelineSteps.Fetch]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
-        var lossyProcessor = new JobProcessor(lossy, store, waitRunner, new WorkerOptions { Lease = TimeSpan.FromMilliseconds(300) }, time, NullLogger<JobProcessor>.Instance);
+        var lossyProcessor = new JobProcessor(lossy, store, store, waitRunner, new WorkerOptions { Lease = TimeSpan.FromMilliseconds(300) }, time, NullLogger<JobProcessor>.Instance);
         await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
         await Enqueue("a");
 

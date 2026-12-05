@@ -199,12 +199,24 @@ public sealed class PipelineRunner(
         await store.UpdatePipelineAsync(itemId, i => change(i) with { Progress = null }, cancellationToken) is null ? Gone : new PipelineResult(RunOutcome.Finished, status);
 
     /// <summary>
-    /// Writes the result to the step store (history) and to the legacy steps column (expand/contract, docs/pipeline-contract.md),
+    /// Writes the result to the step store (history) and rewrites the legacy steps column from that history (expand/contract, docs/pipeline-contract.md),
     /// and sets <paramref name="status"/> when it is not null. False when the item is gone.
     /// </summary>
-    private async Task<bool> SaveAsync(string itemId, CaptureStep record, string? status, CancellationToken cancellationToken) =>
-        await steps.AddAsync(itemId, record, cancellationToken)
-        && await store.UpdatePipelineAsync(itemId, i => status is null ? i.WithStep(record) : i.WithStep(record) with { Status = status, Progress = null }, cancellationToken) is not null;
+    private async Task<bool> SaveAsync(string itemId, CaptureStep record, string? status, CancellationToken cancellationToken)
+    {
+        if (!await steps.AddAsync(itemId, record, cancellationToken))
+        {
+            return false;
+        }
+
+        // The legacy column is rebuilt from the step store, never read back from the item (expand/contract, #23 step 2).
+        var history = await steps.ListAsync(itemId, cancellationToken);
+        return await store.UpdatePipelineAsync(itemId, i =>
+        {
+            var legacy = history.Aggregate(i with { Steps = [] }, (item, step) => item.WithStep(step));
+            return status is null ? legacy : legacy with { Status = status, Progress = null };
+        }, cancellationToken) is not null;
+    }
 
     private string Now() => CaptureValidator.FormatTimestamp(time.GetUtcNow());
 
