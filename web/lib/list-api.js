@@ -38,6 +38,22 @@ export function buildQuery(filters, continuationToken = null) {
   return query;
 }
 
+/** "1 link", "4 links". */
+export function linkCountLabel(total) {
+  return `${total} ${total === 1 ? 'link' : 'links'}`;
+}
+
+/** GET /api/captures/counts with the current filters. Returns { total, status, sourceType }, or null on any error. */
+export async function fetchCounts(filters, fetchFn = fetch) {
+  try {
+    const res = await fetchFn(`/api/captures/counts?${buildQuery(filters)}`, { credentials: 'same-origin', redirect: 'manual' });
+    const body = res.ok ? await res.json() : null;
+    return Number.isInteger(body?.total) ? body : null;
+  } catch {
+    return null;
+  }
+}
+
 /** True when any filter differs from the default view. */
 export function hasFilters(filters) {
   return buildQuery(filters).toString() !== '';

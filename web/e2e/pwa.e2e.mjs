@@ -79,6 +79,13 @@ async function listLoaded(search) {
   await p.waitFor(`document.getElementById('server-status').textContent !== 'Loading...'`, { what: 'list rendered' });
 }
 
+async function pressKey(key, code = key) {
+  const text = key === 'Enter' ? '\r' : undefined;
+  for (const type of ['rawKeyDown', 'keyUp']) {
+    await browser.send('Input.dispatchKeyEvent', { type: type === 'rawKeyDown' && text ? 'keyDown' : type, key, code, text: type === 'keyUp' ? undefined : text, windowsVirtualKeyCode: key === 'Enter' ? 13 : 27 }, p.sessionId);
+  }
+}
+
 const serverTitles = () => p.evaluate(`[...document.querySelectorAll('#server-list li h3')].map((h) => h.textContent)`);
 
 before(async () => {
@@ -231,7 +238,7 @@ test('list: search sends q and shows only matches; values render as text', async
   assert.equal(await p.evaluate(`window.pwned`), undefined);
 
   await p.type('input[name=q]', 'needle');
-  await clickButton('Search');
+  await pressKey('Enter');
   await listLoaded('?q=needle');
   assert.deepEqual(await serverTitles(), ['Rust repo']);
   assert.ok(requests('GET', '/api/captures').some((r) => r.query === '?q=needle'));
@@ -1117,4 +1124,66 @@ test('list: a tag chip in a row adds a tag filter and the count goes up (#229)',
   await clickChip('go', `document.getElementById('server-list')`);
   await p.waitFor(`location.search === '?q=Go+repo&tag=go'`, { what: 'tag from item' });
   await p.waitFor(`document.getElementById('filter-summary').textContent === 'Filters (1)'`, { what: 'count' });
+});
+
+test('list: the heading shows the server total, follows the filters and drops after a delete (#238)', async () => {
+  mock.seed([
+    { id: 'n1', url: 'https://example.com/n1', title: 'Count one', capturedAt: '2026-11-30T10:00:00.000Z', status: 'failed' },
+    { id: 'n2', url: 'https://example.com/n2', title: 'Count two', capturedAt: '2026-11-30T10:01:00.000Z', status: 'captured' },
+    { id: 'n3', url: 'https://example.com/n3', title: 'Count three', capturedAt: '2026-11-30T10:02:00.000Z', status: 'captured' },
+  ]);
+  try {
+    await p.goto(`${base}/index.html?q=Count`);
+    await p.waitFor(`document.getElementById('link-count').textContent === '3 links'`, { what: '3 links' });
+    assert.ok(requests('GET', '/api/captures/counts').some((r) => r.query === '?q=Count'));
+    await p.goto(`${base}/index.html?q=Count&status=failed`);
+    await p.waitFor(`document.getElementById('link-count').textContent === '1 link'`, { what: '1 link' });
+    assert.ok(requests('GET', '/api/captures/counts').some((r) => r.query === '?status=failed&q=Count'));
+    await p.goto(`${base}/index.html?q=Count`);
+    await p.waitFor(`document.getElementById('link-count').textContent === '3 links'`);
+    await clickButton('Delete');
+    await clickButton('Yes, delete');
+    await p.waitFor(`document.getElementById('link-count').textContent === '2 links'`, { what: '2 links after delete' });
+    await pageShots('list-top');
+  } finally {
+    for (const id of ['n1', 'n2', 'n3']) mock.state.items.delete(id);
+  }
+});
+
+test('list: the account menu opens with Enter and a click, shows name and Log out, Escape closes; signed out has none (#238)', async () => {
+  await p.goto(`${base}/index.html`);
+  await p.waitFor(`document.querySelector('.account-menu summary')`, { what: 'account menu' });
+  assert.equal(await p.evaluate(`document.querySelector('.account-menu summary').getAttribute('aria-label')`), 'Account');
+  assert.ok(await p.evaluate(`document.querySelector('.account-menu summary').getBoundingClientRect().height >= 44`));
+  await p.evaluate(`document.querySelector('.account-menu summary').focus()`);
+  await pressKey('Enter');
+  await p.waitFor(`document.querySelector('.account-menu').open`, { what: 'open by Enter' });
+  assert.equal(await p.evaluate(`document.querySelector('.account-name').textContent`), 'tester');
+  assert.equal(await p.evaluate(`document.querySelector('.account-panel form.logout button').textContent`), 'Log out');
+  await pageShots('account-menu');
+  await pressKey('Escape');
+  await p.waitFor(`!document.querySelector('.account-menu').open`, { what: 'closed by Escape' });
+  await p.evaluate(`document.querySelector('.account-menu summary').click()`);
+  await p.waitFor(`document.querySelector('.account-menu').open`, { what: 'open by click' });
+
+  mock.state.auth = false;
+  try {
+    await p.goto(`${base}/index.html`);
+    await p.waitFor(`!document.getElementById('welcome').hidden`, { what: 'welcome' });
+    assert.equal(await p.evaluate(`document.querySelectorAll('.account-menu').length`), 0);
+  } finally {
+    mock.state.auth = true;
+  }
+});
+
+test('list: search and Filters share one row at 390px (#238)', async () => {
+  await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: true }, p.sessionId);
+  try {
+    await p.goto(`${base}/index.html`);
+    await p.waitFor(`document.getElementById('filter-summary')`);
+    const [a, b] = await p.evaluate(`[document.querySelector('input[name=q]'), document.getElementById('filter-summary')].map((e) => e.getBoundingClientRect().top)`);
+    assert.ok(Math.abs(a - b) <= 4, `search ${a}px, filters ${b}px`);
+  } finally {
+    await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
+  }
 });
