@@ -69,6 +69,9 @@ public interface IStepStore
 
     /// <summary>The latest result of the named step per item, in one call. An item that has no result for the step has no entry.</summary>
     Task<IReadOnlyDictionary<string, CaptureStep>> LatestStepsAsync(IReadOnlyCollection<string> itemIds, string step, CancellationToken cancellationToken);
+
+    /// <summary>The latest result whose status is not <c>done</c>, per item, in one call. An item with no such result has no entry.</summary>
+    Task<IReadOnlyDictionary<string, CaptureStep>> LatestProblemStepsAsync(IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken);
 }
 
 /// <summary>The worker heartbeat (D37, BUG-8): the worker writes it every 30 seconds; /health calls a beat older than MaxAge stale.</summary>

@@ -1,10 +1,16 @@
-# Capture contract v4
+# Capture contract v5
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v5
+
+v5 adds one response field, `problem` (DESIGN.md D65). It is additive: an old client ignores it. Request bodies do not change.
+
+`problem` is in every `CaptureListItem` (`GET /api/captures`, PATCH) and in `GET /api/captures/{id}`: `{ "step": "<step>", "message": "<text, at most 200 characters>" }`. It is set for an item whose `status` is `failed`, `needs-extractor` or `blocked-*`. It comes from the latest step result whose status is not `done`: `step` is its step name, `message` is its `error` (the result status when it has no error), cut to 200 characters. It is `null` for every other item, and `null` on hosts with no step store (Azure, D47). The list reads the step store once per page, only for rows with a problem status.
 
 ## What is new in v4
 
@@ -494,6 +500,7 @@ Rename and merge of tags are not in v2.
 | `displayTitle` | string or null | **(v3)** The heading a client shows first (D60, D62). The worker sets it at the end of a run: the `title` of the first `confirmed` link, else the title that the summary step wrote (at most 80 characters), else the extracted title cut to 200 characters, else `null`. `null` before processing and on hosts with no pipeline (Azure). `title` keeps its meaning (as shared). Clients show `displayTitle`, else `title`, else `url`. The worker sets `displayTitle`; PATCH ignores it. |
 | `tags` | array of strings | **(v2)** Normalized tags, max 10. `[]` when there are none. Never `null`. |
 | `archivedAt` | string (ISO 8601) or null | **(v2)** When the user archived the item. `null` when not archived. Separate from `status`, which belongs to the pipeline. |
+| `problem` | object or null | **(v5)** Why a problem item stopped: `{ step, message }` (see "What is new in v5"). Read from the step store when the item is returned, never stored. `null` for other items and on hosts with no step store. Only in the responses; PATCH ignores it. |
 | `suggestedTags` | array or null | **(v3)** Tags the summary step suggests: `[{ "tag": "rust", "kind": "existing" \| "new" }]`, at most 8. `null` when there are none or the host has no step store (Azure). Only in `CaptureListItem` (the full item has the same data in `steps`). The server validated every tag; a client never applies one without a tap. |
 | `updatedAt` | string (ISO 8601) | **(v2)** The last change by the user: set to `receivedAt` at create, then to the server time by each PATCH that changes a value. Pipeline changes (`status`, `summary`, `links`, `steps`) do not change it. |
 

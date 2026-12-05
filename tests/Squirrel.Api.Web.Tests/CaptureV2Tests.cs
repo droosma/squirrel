@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Squirrel.Core;
 
 namespace Squirrel.Tests;
 
@@ -19,7 +21,13 @@ public class CaptureV2Tests : IClassFixture<CaptureV2Tests.Host>
 
     private readonly HttpClient client;
 
-    public CaptureV2Tests(Host host) => client = host.Factory.Client();
+    private readonly IServiceProvider services;
+
+    public CaptureV2Tests(Host host)
+    {
+        client = host.Factory.Client();
+        services = host.Factory.Services;
+    }
 
     private Task<HttpResponseMessage> Send(HttpMethod method, string path, string? user, string? json = null)
     {
@@ -47,6 +55,30 @@ public class CaptureV2Tests : IClassFixture<CaptureV2Tests.Host>
     private async Task<List<string>> Ids(string query) =>
         (await Json(await Send(HttpMethod.Get, "/api/captures?pageSize=100&" + query, Allowed))).GetProperty("items").EnumerateArray()
             .Select(i => i.GetProperty("id").GetString()!).ToList();
+
+    [Fact]
+    public async Task List_and_get_carry_problem_for_a_failed_item_and_null_for_a_summarised_one()
+    {
+        var failed = await Create();
+        var summarised = await Create();
+        var store = services.GetRequiredService<ICaptureStore>();
+        var steps = services.GetRequiredService<IStepStore>();
+        await store.UpdatePipelineAsync(failed, i => i with { Status = CaptureStatus.Failed }, CancellationToken.None);
+        await store.UpdatePipelineAsync(summarised, i => i with { Status = CaptureStatus.Summarised }, CancellationToken.None);
+        await steps.AddAsync(failed, new CaptureStep("fetch", "GenericHttpFetch", "1", "failed", null, null, null, "the page answered 403 " + new string('x', 300)), CancellationToken.None);
+
+        var list = await Json(await Send(HttpMethod.Get, "/api/captures?pageSize=100", Allowed));
+        Console.WriteLine("LIST JSON: " + list.GetRawText());
+        var items = list.GetProperty("items").EnumerateArray().ToDictionary(i => i.GetProperty("id").GetString()!);
+        var problem = items[failed].GetProperty("problem");
+        Assert.Equal("fetch", problem.GetProperty("step").GetString());
+        Assert.StartsWith("the page answered 403", problem.GetProperty("message").GetString());
+        Assert.Equal(200, problem.GetProperty("message").GetString()!.Length);
+        Assert.Equal(JsonValueKind.Null, items[summarised].GetProperty("problem").ValueKind);
+
+        var one = await Json(await Send(HttpMethod.Get, "/api/captures/" + failed, Allowed));
+        Assert.Equal("fetch", one.GetProperty("problem").GetProperty("step").GetString());
+    }
 
     [Fact]
     public async Task Counts_is_not_taken_as_an_id_and_answers_the_shape_and_the_errors()

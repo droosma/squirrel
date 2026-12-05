@@ -49,11 +49,27 @@ public sealed record CaptureListItem(
     IReadOnlyList<ItemLink>? Links = null,
     IReadOnlyList<SuggestedTag>? SuggestedTags = null,
     string? DisplayTitle = null,
-    RunProgress? Progress = null)
+    RunProgress? Progress = null,
+    ProblemInfo? Problem = null)
 {
     public static CaptureListItem From(CaptureItem item) =>
         new(item.Id, item.SchemaVersion, item.Url, item.Title, item.Note, item.SourceType, item.Status, item.CapturedAt, item.ReceivedAt, item.Client,
             item.Summary, item.Tags, item.ArchivedAt, item.UpdatedAt, item.Links, DisplayTitle: item.DisplayTitle, Progress: item.Progress);
+}
+
+/// <summary>Why a problem item stopped (D65): the step of its latest non-done result and that result's error, cut to <see cref="MaxMessage"/> characters.</summary>
+public sealed record ProblemInfo(string Step, string Message)
+{
+    public const int MaxMessage = 200;
+
+    public static bool IsProblemStatus(string status) =>
+        status is CaptureStatus.Failed or CaptureStatus.NeedsExtractor || status.StartsWith("blocked-", StringComparison.Ordinal);
+
+    public static ProblemInfo From(CaptureStep step)
+    {
+        var message = step.Error ?? step.Status;
+        return new(step.Step, message.Length > MaxMessage ? message[..MaxMessage] : message);
+    }
 }
 
 /// <summary>The step a run works on now (D61). Index is 1-based.</summary>
@@ -130,6 +146,9 @@ public sealed record CaptureItem(
     string? DisplayTitle = null,
     RunProgress? Progress = null)
 {
+    /// <summary>Contract v5 (D65): read when the item is returned, never stored. An init property, not a constructor parameter, so stores bind the record without it.</summary>
+    public ProblemInfo? Problem { get; init; }
+
     /// <summary>An item stored before v2 has no tags and no updatedAt: tags become [] and updatedAt becomes receivedAt.</summary>
     public CaptureItem WithV2Defaults() =>
         Tags is null || UpdatedAt is null ? this with { Tags = Tags ?? [], UpdatedAt = UpdatedAt ?? ReceivedAt } : this;

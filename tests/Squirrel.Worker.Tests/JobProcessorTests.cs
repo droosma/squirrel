@@ -184,6 +184,9 @@ public class JobProcessorTests
 
         public Task<IReadOnlyDictionary<string, CaptureStep>> LatestStepsAsync(IReadOnlyCollection<string> itemIds, string step, CancellationToken cancellationToken) =>
             inner.LatestStepsAsync(itemIds, step, cancellationToken);
+
+        public Task<IReadOnlyDictionary<string, CaptureStep>> LatestProblemStepsAsync(IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken) =>
+            inner.LatestProblemStepsAsync(itemIds, cancellationToken);
     }
 
     [Fact]
