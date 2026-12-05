@@ -1363,6 +1363,7 @@ test('list: a failed card shows the problem line in the warn colour, then Retry;
     assert.equal(await p.evaluate(`${col(1)}.querySelector('.problem-line')`), null);
     assert.match(await p.evaluate(`${col(1)}.querySelector('.status-help').textContent`), /No action needed/);
     assert.equal(await p.evaluate(`${col(1)}.querySelector('button')`), null, 'a blocked-quota card has no Retry (#268)');
+    await shotRows('quota-and-failed', 520);
   } finally {
     mock.state.items.delete('pl1');
     mock.state.items.delete('pl2');
