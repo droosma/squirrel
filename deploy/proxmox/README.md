@@ -11,7 +11,7 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 | `install/squirrel.sh` | the LXC | `squirrel-update` (gets and checks a release), `squirrel-rollback`, `squirrel-status`, `squirrel-backup`, `squirrel-os-upgrade` |
 | `install/squirrel-ytdlp-update.sh`, `install/yt-dlp-public.key` | the LXC | `squirrel-ytdlp-update` (D74): gets `yt-dlp_musllinux`, checks the GPG signature of `SHA2-256SUMS` against the committed key and the SHA-256, smoke-tests, swaps atomically into `/usr/local/lib/squirrel/ytdlp/` (root only; the old binary stays as `yt-dlp.previous`) |
 | `install/squirrel-media-selftest.sh` | the LXC | `squirrel-media-selftest`: yt-dlp with `--js-runtimes quickjs` on a video with and one without captions, then whisper `small` on 10 minutes of audio. Prints versions, seconds per audio hour and peak RAM. Run it once after the install: it downloads the 466 MiB model |
-| `build-whisper.sh` | CI | builds the static musl `whisper-cli` that the release ships in `whisper/` with the pinned model checksum (D73) |
+| `build-whisper.sh` | CI | builds the static musl `whisper-cli` that the release ships in `whisper/` with the pinned model checksum (D73). The x64 build uses AVX and F16C only (no AVX2, no FMA) because the guest host is an Intel i5-3210M (Ivy Bridge); the script fails when the binary holds AVX2 or FMA instructions. This CPU runs whisper slower than a modern or aarch64 CPU |
 | `install/squirrel-onlink6.sh` | the LXC | Run by the worker service at each start: rejects all IPv6 output of the worker (D66) |
 | `install/squirrel-web.initd` | the LXC | OpenRC service `squirrel-web` |
 | `install/squirrel-worker.initd` | the LXC | OpenRC service `squirrel-worker` (fetch, extract, Claude Code summary) |

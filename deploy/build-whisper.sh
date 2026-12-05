@@ -14,7 +14,8 @@ WHISPER_SRC_SHA256=7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b
 MODEL_SHA256=1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b
 
 case "$rid" in
-    linux-musl-x64) flags="-DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON" ;;
+    # The guest host is an Intel i5-3210M (Ivy Bridge): AVX and F16C, but no AVX2 and no FMA. Such code would crash with SIGILL.
+    linux-musl-x64) flags="-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_F16C=ON -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_AVX512=OFF" ;;
     linux-musl-arm64) flags="-DGGML_NATIVE=OFF" ;;
     *) echo "error: unknown rid $rid" >&2; exit 1 ;;
 esac
@@ -30,6 +31,13 @@ docker run --rm -v "$out:/out" -e TAG="$WHISPER_TAG" -e SRC_SHA256="$WHISPER_SRC
         -DCMAKE_EXE_LINKER_FLAGS=-static $FLAGS
     cmake --build build -j"$(nproc)" --target whisper-cli
     cp build/bin/whisper-cli /out/whisper-cli
+    # CI check: the x64 binary must hold no AVX2 or FMA instruction.
+    if [ "$(uname -m)" = x86_64 ]; then
+        apk add -q binutils
+        if objdump -d /out/whisper-cli | grep -E "[[:space:]](vfn?m(add|sub)[0-9a-z]*|vpermd|vperm2i128|vpbroadcast[bwdq]|vinserti128|vextracti128|vpgather[a-z]*|vpsllv[dq]|vpsrlv[dq]|vpsravd)[[:space:]]" | head -3 | grep .; then
+            echo "error: whisper-cli holds AVX2 or FMA instructions" >&2; exit 1
+        fi
+    fi
     /out/whisper-cli --help >/dev/null 2>&1 || test -x /out/whisper-cli
     chmod 0755 /out/whisper-cli
     chown "$OWNER" /out/whisper-cli'
