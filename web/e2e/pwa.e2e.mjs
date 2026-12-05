@@ -961,7 +961,7 @@ const shotRows = async (name, height = 360) => { // optional: SHOT=<prefix> save
 
 test('list: a failed row shows the Stuck squirrel and a loaded settled row shows no art (#214)', async () => {
   mock.seed([
-    { id: 'f1', url: 'https://example.com/f1', title: 'Stuck one', capturedAt: '2026-11-30T10:00:00.000Z', status: 'failed' },
+    { id: 'f1', url: 'https://example.com/f1', title: 'Stuck one', capturedAt: '2026-11-30T10:00:00.000Z', status: 'failed', problem: { step: 'fetch', message: 'boom' } },
     { id: 'f2', url: 'https://example.com/f2', title: 'Stuck one done', capturedAt: '2026-11-30T09:00:00.000Z', status: 'summarised' },
   ]);
   try {
@@ -969,7 +969,7 @@ test('list: a failed row shows the Stuck squirrel and a loaded settled row shows
     await p.waitFor(`document.querySelectorAll('#server-list li').length === 2`, { what: 'rows' });
     assert.equal(await p.evaluate(`document.querySelectorAll('#server-list svg.squirrel-stuck').length`), 0, 'a problem row has no squirrel');
     assert.equal(await p.evaluate(`document.querySelectorAll('#server-list svg.squirrel').length`), 0);
-    assert.equal(await p.evaluate(`(() => { const e = document.body.appendChild(Object.assign(document.createElement('p'), { className: 'error' })); const warn = getComputedStyle(e).color; e.remove(); return getComputedStyle(document.querySelector('#server-list .run-art .status-help')).color === warn; })()`), true, 'the help text uses the warn colour');
+    assert.equal(await p.evaluate(`(() => { const e = document.body.appendChild(Object.assign(document.createElement('p'), { className: 'error' })); const warn = getComputedStyle(e).color; e.remove(); return getComputedStyle(document.querySelector('#server-list .run-art .status-help')).color === warn; })()`), true, 'the problem line uses the warn colour');
     assert.equal(await p.evaluate(`document.querySelector('#server-list .run-art .run-col button').textContent`), 'Retry');
     assert.equal(await p.evaluate(`document.querySelector('#server-list a.url').textContent`), 'example.com/f1', 'the URL shows without the scheme');
     await shotRows('failed');
@@ -1323,5 +1323,25 @@ test('list: search and Filters share one row at 390px (#238)', async () => {
     assert.ok(Math.abs(a - b) <= 4, `search ${a}px, filters ${b}px`);
   } finally {
     await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
+  }
+});
+
+test('list: a failed card shows the problem line in the warn colour, then Retry; a null problem keeps the help text (#256)', async () => {
+  mock.seed([
+    { id: 'pl1', url: 'https://example.com/pl1', title: 'Problem line', capturedAt: '2026-11-30T10:00:00.000Z', status: 'failed', problem: { step: 'fetch', message: 'the page answered 403' } },
+    { id: 'pl2', url: 'https://example.com/pl2', title: 'Problem line quota', capturedAt: '2026-11-30T09:00:00.000Z', status: 'blocked-quota', problem: null },
+  ]);
+  try {
+    await p.goto(`${base}/index.html?q=Problem+line`);
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 2`, { what: 'rows' });
+    const col = (n) => `document.querySelectorAll('#server-list .run-art .run-col')[${n}]`;
+    assert.equal(await p.evaluate(`${col(0)}.querySelector('.problem-line').textContent`), 'fetch: the page answered 403');
+    assert.equal(await p.evaluate(`(() => { const e = document.body.appendChild(Object.assign(document.createElement('p'), { className: 'error' })); const warn = getComputedStyle(e).color; e.remove(); return getComputedStyle(${col(0)}.querySelector('.problem-line')).color === warn; })()`), true, 'warn colour');
+    assert.equal(await p.evaluate(`${col(0)}.lastElementChild.textContent`), 'Retry');
+    assert.equal(await p.evaluate(`${col(1)}.querySelector('.problem-line')`), null);
+    assert.match(await p.evaluate(`${col(1)}.querySelector('.status-help').textContent`), /No action needed/);
+  } finally {
+    mock.state.items.delete('pl1');
+    mock.state.items.delete('pl2');
   }
 });

@@ -62,3 +62,8 @@ export function rowHeading({ title, url }) {
   if (title) return { title, showUrlLine: Boolean(url) };
   return { title: url ? displayUrl(url) : '(no title)', showUrlLine: false };
 }
+
+/** The `step: message` line of a problem item (contract v5), or null when the item has no problem. */
+export function problemLine(item) {
+  return item?.problem ? `${item.problem.step}: ${item.problem.message}` : null;
+}
