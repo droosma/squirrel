@@ -69,7 +69,7 @@ public sealed partial class YouTubeMetadata(IYtDlpRunner runner, PublicAddressPr
 
     public IReadOnlyList<string> Outputs => [Artifacts.VideoJson, Artifacts.Title];
 
-    public bool CanHandle(CaptureItem item) => item.SourceType == SourceTypes.YouTube;
+    public bool CanHandle(CaptureItem item) => item.SourceType == SourceTypes.YouTube && VideoId(item.Url) is not null;
 
     /// <summary>The video id of a youtube.com or youtu.be URL (watch, shorts, embed, live, v, youtu.be), or null when there is none or it is not 11 allowed characters.</summary>
     public static string? VideoId(string url)

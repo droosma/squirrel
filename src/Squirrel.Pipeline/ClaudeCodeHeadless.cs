@@ -104,15 +104,13 @@ public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, Clau
 
         var suggested = SummaryPrompt.ClassifyTags(parsed.Tags, tags);
         context.Summary = summary;
-        if (SummaryPrompt.CleanTitle(parsed.Title!) is { Length: > 0 } title)
-        {
-            context.Set(Artifacts.SummaryTitle, title);
-        }
+        // An empty title is stored too, so the title of an earlier run does not stay (CQ-12-25).
+        context.Set(Artifacts.SummaryTitle, SummaryPrompt.CleanTitle(parsed.Title!));
 
         return StepOutcome.Done(new JsonObject
         {
             ["summary"] = summary,
-            ["title"] = context.Get(Artifacts.SummaryTitle),
+            ["title"] = NullIfEmpty(context.Get(Artifacts.SummaryTitle) ?? ""),
             ["suggestedTags"] = new JsonArray(suggested.Select(t => (JsonNode)new JsonObject { ["tag"] = t.Tag, ["kind"] = t.Kind }).ToArray()),
             ["model"] = parsed.Model ?? NullIfEmpty(options.Model),
         });

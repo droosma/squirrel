@@ -20,7 +20,7 @@ A personal access token (PAT) lets a non-interactive client read the collection 
 
 | Route | Meaning |
 |---|---|
-| `POST /api/tokens` | Body `{ "name": "<1 to 80 characters>" }`. Creates a token with scope `read` and a lifetime of 90 days. Response 201 with `id`, `name`, `createdAt`, `expiresAt` and `token` (`sqp_` + 32 random bytes in base64url). The secret is in this response only. |
+| `POST /api/tokens` | Body `{ "name": "<1 to 80 characters>" }`. Creates a token with scope `read` and a lifetime of 90 days. Response 400 `invalid-name` when the name is empty or longer than 80 characters. Response 201 with `id`, `name`, `createdAt`, `expiresAt` and `token` (`sqp_` + 32 random bytes in base64url). The secret is in this response only. |
 | `GET /api/tokens` | Response 200 `{ "tokens": [ ... ] }`. Each entry has `id`, `name`, `createdAt`, `expiresAt`, `lastUsedAt` (or null) and `revokedAt` (or null). It never has the secret. |
 | `DELETE /api/tokens/{id}` | Revokes the token (sets `revokedAt`). Response 204. An unknown id, or the id of another user's token, is 404 `not-found`. |
 
@@ -31,6 +31,7 @@ The server stores only the SHA-256 hash of the secret. Azure maps no token route
 - Transport: MCP Streamable HTTP, stateless, one endpoint `/mcp`.
 - Authentication: `Authorization: Bearer sqp_...` on `/mcp` only. `/api/*` keeps accepting only the cookie. The token goes in the header, never in the query string. The server never logs it.
 - 401 for a missing, malformed, unknown, expired or revoked token. Every reason has the same response body.
+- 429 (no body) when the same client address sent too many bad tokens recently.
 - 403 when the token owner `(provider, userId)` is not on the allow-list. The check runs on every request, so removing a user stops their tokens at once.
 - 403 when the `Origin` header is present and invalid (the rule of `/api` writes). A request with no `Origin` passes.
 - `x-ms-client-principal` is ignored: a request with only that header gets 401.
@@ -39,11 +40,11 @@ The server stores only the SHA-256 hash of the secret. Azure maps no token route
 
 ### Tools
 
-All three tools are read-only and call the same code as the matching `/api` route, so access rules, limits and errors are the same. A contract error (`invalid-filter`, `invalid-continuation-token`, not found) comes back as an MCP tool error that carries the contract `message`. Parameter names follow the query parameters of `GET /api/captures`.
+All three tools are read-only and call the same code as the matching `/api` route, so access rules, limits and errors are the same. A contract error (`invalid-filter`, `invalid-continuation-token`, not found) comes back as an MCP tool error that carries the contract `message`. Parameter names are the query parameter names of `GET /api/captures` (singular, as in the code). A client sends `tag`, `status` and `sourceType`; the server ignores an unknown name, so `tags` would give an unfiltered result.
 
 | Tool | Parameters | Result |
 |---|---|---|
-| `search_items` | `q`, `tags` (array, as `tag`), `untagged`, `statuses` (array, as `status`), `sourceTypes` (array, as `sourceType`), `archived` (`false`, `true` or `all`), `pageSize`, `continuationToken` | One page of list items, newest first, without `text` and `steps`, plus the next token. Same as `GET /api/captures`. |
+| `search_items` | `q`, `tag` (array of strings), `untagged` (string `true` or `false`), `status` (array), `sourceType` (array), `archived` (`false`, `true` or `all`), `pageSize` (string), `continuationToken` | One page of list items, newest first, without `text` and `steps`, plus the next token. Same as `GET /api/captures`. |
 | `get_item` | `id` | The item as `GET /api/captures/{id}`. |
 | `list_tags` | none | The tags as `GET /api/tags`. |
 
@@ -371,11 +372,12 @@ Request body (JSON object). Every field is optional. An absent field stays uncha
 | Field | Type | Meaning |
 |---|---|---|
 | `note` | string or null | Replaces the note. `null` clears it. Max 2000 characters. The server removes every NUL character (U+0000) first. |
-| `progress` | object or null | **(v3)** The step the runner works on now (D61): `{ "step": "summarise", "index": 3, "total": 4 }`. `index` starts at 1. `total` is the number of steps in the plan of this run (a `fromStep` run counts the whole plan, so `fromStep: summarise` starts at index 3 of 4). `null` when no run is active, and on hosts with no pipeline (Azure, D47). The worker sets `progress`; PATCH ignores it. |
 | `tags` | array of strings | Replaces the whole tag list. The server normalizes it (see "Tags"). `[]` removes all tags. `null` is not valid. |
 | `archived` | boolean | `true`: archive. Sets `archivedAt` to the server time, or keeps the existing `archivedAt` if the item is already archived. `false`: unarchive. Sets `archivedAt` to `null`. |
 
-The server ignores unknown fields. It also ignores fields that only the server or pipeline sets (`url`, `status`, `summary` and the rest).
+The server ignores unknown fields. It also ignores fields that only the server or pipeline sets (`url`, `status`, `summary`, `progress` and the rest).
+
+**(v3)** `progress` on an item is the step the runner works on now (D61): `{ "step": "summarise", "index": 3, "total": 4 }`. `index` starts at 1. `total` is the number of steps in the plan of this run (a `fromStep` run counts the whole plan, so `fromStep: summarise` starts at index 3 of 4). `null` when no run is active, and on hosts with no pipeline (Azure, D47). The worker sets `progress`; PATCH ignores it. A string with a lone surrogate escape (for example `"x\ud83d"`) is 400 `invalid-body`.
 
 Rules:
 

@@ -196,6 +196,16 @@ public class McpTests : IClassFixture<McpTests.Host>
     }
 
     [Fact]
+    public async Task Search_items_has_the_parameter_names_of_the_contract()
+    {
+        var (_, body) = await Rpc(client, await Token(), "tools/list");
+
+        var search = body.GetProperty("result").GetProperty("tools").EnumerateArray().Single(t => t.GetProperty("name").GetString() == "search_items");
+        var names = search.GetProperty("inputSchema").GetProperty("properties").EnumerateObject().Select(p => p.Name).Order().ToArray();
+        Assert.Equal(["archived", "continuationToken", "pageSize", "q", "sourceType", "status", "tag", "untagged"], names);
+    }
+
+    [Fact]
     public async Task Tools_return_what_api_returns_for_the_same_user_and_not_other_errors()
     {
         var token = await Token();

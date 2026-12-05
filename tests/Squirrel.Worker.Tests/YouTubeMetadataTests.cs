@@ -64,6 +64,8 @@ public sealed class YouTubeMetadataTests : IDisposable
 
         Assert.True(handler.CanHandle(Items.New("a", url: Url)));
         Assert.False(handler.CanHandle(Items.New("b", url: "https://example.com/watch?v=dQw4w9WgXcQ")));
+        Assert.False(handler.CanHandle(Items.New("c", url: "https://www.youtube.com/@channel")));
+        Assert.False(handler.CanHandle(Items.New("d", url: "https://www.youtube.com/playlist?list=PLx")));
     }
 
     [Fact]
