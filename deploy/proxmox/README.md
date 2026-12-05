@@ -1,0 +1,270 @@
+# Squirrel on Proxmox (self-hosted target)
+
+One command on the Proxmox VE host creates an unprivileged Alpine LXC and installs Squirrel in it (DESIGN.md D32–D34, D37).
+The style follows the community-scripts Proxmox helpers, but the code is our own and loads nothing from them.
+The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`, `pveam` and `pvesh`. It needs no GitHub CLI and no token.
+
+| File | Runs on | Does |
+|---|---|---|
+| `ct/squirrel.sh` | Proxmox host | Asks for the config, creates the LXC (`pveam`, `pct`), runs the installer in it, offers a backup job (`pvesh`). `--update` runs `squirrel-update` in the LXC |
+| `install/squirrel-install.sh` | the LXC | Gets and checks the release, then packages, PostgreSQL, config files, firewall, cron jobs, log rotation, first release. Idempotent |
+| `install/squirrel.sh` | the LXC | `squirrel-update` (gets and checks a release), `squirrel-rollback`, `squirrel-status`, `squirrel-backup`, `squirrel-os-upgrade` |
+| `install/squirrel-onlink6.sh` | the LXC | Run by the worker service at each start: rejects worker output to the on-link IPv6 prefixes |
+| `install/squirrel-web.initd` | the LXC | OpenRC service `squirrel-web` |
+| `install/squirrel-worker.initd` | the LXC | OpenRC service `squirrel-worker` (fetch, extract, Claude Code summary) |
+
+## Before you start
+
+1. Create the OAuth apps (README.md, "Register the Microsoft (Entra) app" and "Register the GitHub OAuth app").
+   Callback URLs: `https://<host>/signin-oidc` (Microsoft) and `https://<host>/signin-github` (GitHub).
+2. Know the nginx IP address. The firewall in the LXC lets only this address in, and the app trusts forwarded headers only from it.
+3. Pick a release tag from https://github.com/droosma/squirrel/releases, for example `v0.10.0`. A release has these files
+   (the `release` workflow builds them for a tag `v*`, DESIGN.md D55, D56):
+
+   | File | Is |
+   |---|---|
+   | `squirrel-<version>-linux-musl-x64.tar.gz` | the server for x86-64 hosts: web host, worker, migration bundle, these scripts |
+   | `squirrel-<version>-linux-musl-arm64.tar.gz` | the same for arm64 hosts (Proxmox VE for arm64, or Alpine on a Raspberry Pi) |
+   | `squirrel-extension-<version>.zip` | the browser extension (`extension/README.md`) |
+   | `<file>.sha256` | the SHA-256 checksum of the file |
+   | `<file>.sigstore.json` | the build provenance attestation of the file (a Sigstore bundle) |
+
+4. Create a Claude Code token on a machine where you are logged in to Claude: `claude setup-token`. It is valid for one year (D20).
+
+## Install
+
+The trust chain (INST-1, D55):
+
+- The host script comes from a **tag**, not from a branch. It takes the two install scripts from the **same tag**.
+- The LXC gets the release with that tag and checks it before it installs anything. `install/squirrel.sh` does the checks:
+  1. The `.sha256` file must be there and match.
+  2. `VERSION` in the tarball must be the tag's version. A release with an older tarball is refused.
+  3. `cosign verify-blob-attestation` (Alpine's `cosign` package) checks the `.sigstore.json` bundle: the tarball's SHA-256 is in the
+     signed SLSA provenance, the certificate chains to the Sigstore public-good root, the transparency log entry is valid, and the
+     certificate names `https://github.com/droosma/squirrel/.github/workflows/release.yml@refs/tags/v<version>` from the issuer
+     `https://token.actions.githubusercontent.com`. So only this repository's release workflow, run for this tag, could have built it.
+- A failed check stops the install before the package step. No app runs. The script tells you how to remove the LXC.
+
+**A. One command on the host.** Use the same tag twice:
+
+```bash
+TAG=v0.10.0
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/droosma/squirrel/$TAG/deploy/proxmox/ct/squirrel.sh)" _ --version "$TAG"
+```
+
+**B. A tarball that you downloaded.** Put the tarball, its `.sha256` and its `.sigstore.json` in one folder on the host, then:
+
+```bash
+TAG=v0.10.0
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/droosma/squirrel/$TAG/deploy/proxmox/ct/squirrel.sh)" _ \
+  --version "$TAG" --tarball /root/squirrel-0.10.0-linux-musl-x64.tar.gz
+```
+
+The LXC checks the tarball in the same way as in A. It still needs internet access for the Sigstore trust root.
+
+`--skip-provenance` skips only check 3. It is an escape hatch, for example for a tarball that you built yourself.
+Use it only when you checked the tarball in another way, for example with
+`gh attestation verify squirrel-0.10.0-linux-musl-x64.tar.gz --repo droosma/squirrel` on your PC.
+A workflow artifact of a manual `release` run is attested for `refs/heads/main`, not for a tag, so the LXC refuses it.
+
+Add `--dry-run` to see every `pveam`, `pct` and `pvesh` command without running it.
+
+### Defaults and overrides
+
+Set an environment variable before the command to change a default, for example `var_ram=6144 var_net=192.168.1.50/24 var_gateway=192.168.1.1 bash ...`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `var_cpu` | `2` | CPU cores |
+| `var_ram` | `4096` | Memory in MB. Claude Code needs at least 4 GB |
+| `var_swap` | `512` | Swap in MB |
+| `var_disk` | `8` | Root disk in GB |
+| `var_version` | `3.23` | Alpine version. If no template exists, the newest Alpine template is used |
+| `var_unprivileged` | `1` | Unprivileged container. Nesting is always off (D32) |
+| `var_hostname` | `squirrel` | Container host name |
+| `var_ctid` | next free id | Container id |
+| `var_storage` | `local-lvm` | Storage for the root disk |
+| `var_template_storage` | `local` | Storage for the template |
+| `var_bridge` | `vmbr0` | Network bridge |
+| `var_net` | `dhcp` | `dhcp` or a static address such as `192.168.1.50/24`. Use a static address or a DHCP reservation: nginx needs a fixed target |
+| `var_gateway` | empty | Gateway for a static address |
+| `var_backup` | `ask` | `yes`, `no` or `ask`: a daily vzdump job for the container |
+| `var_backup_storage` | `local` | Storage for the vzdump job |
+| `var_backup_schedule` | `03:00` | Schedule of the vzdump job |
+
+### Questions
+
+The script asks these questions on the host. An environment variable with the same name skips the question (unattended install).
+
+| Variable | Question |
+|---|---|
+| `SQUIRREL_HOSTNAME` | Public host name, for example `squirrel.example.com`. Required |
+| `SQUIRREL_NGINX_IP` | nginx IPv4 address. Required |
+| `SQUIRREL_PORT` | App port. Default `8080` |
+| `SQUIRREL_ALLOWED_USERS` | Allow-list, comma-separated immutable ids such as `github:12345678` (D35). Empty is allowed: log in once, read your id at `/.auth/me`, then set it (see "Change the config") |
+| `SQUIRREL_MS_CLIENT_ID`, `SQUIRREL_MS_CLIENT_SECRET` | Microsoft login. Empty: no Microsoft login |
+| `SQUIRREL_GH_CLIENT_ID`, `SQUIRREL_GH_CLIENT_SECRET` | GitHub login. Empty: no GitHub login |
+| `SQUIRREL_CLAUDE_TOKEN` | Claude Code token from `claude setup-token`. Empty: every summary waits as `blocked-auth` until you set it |
+| `SQUIRREL_CLAUDE_VERSION` | Optional. The `claude-code` apk version to pin. Default: the newest in the stable channel |
+| `SQUIRREL_EXTENSION_ORIGINS` | Optional. Browser extension origins that may save (`Auth:ExtensionOrigins`), comma-separated. Default: `chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl`, the release extension in Chrome and Edge. For Firefox, add `moz-extension://<uuid>` (`extension/README.md`) |
+
+The answers go into the container in a file with mode 0600. The installer reads the file and deletes it.
+
+## What the installer does
+
+- Packages: the .NET runtime `aspnetcore10-runtime` (through `squirrel.sh runtime`, the one place that names it), `postgresql18`, `postgresql18-client`, `nftables`, `ca-certificates`, `tzdata`, `curl`, `bash`, `logrotate`,
+  and `cosign` and `jq` for the release check (D55).
+  No compilers. An SSH server is removed if the template has one: use `pct enter <ctid>`.
+- Claude Code from Anthropic's signed apk repository (stable channel; the key checksum is checked). The installed version is pinned in
+  `/etc/apk/world`, and `DISABLE_UPDATES=1` is set in `/etc/claude-code/managed-settings.json`. The worker runs it with a minimal
+  environment: the system basics and the Claude Code variables, not the database connection string (INST-2).
+- PostgreSQL listens on localhost only. The superuser `postgres` uses peer login; every other login needs a password.
+  Two roles with random passwords (INST-2): `squirrel` owns the database and runs the migrations; `squirrel_app` is the role of
+  both services and has only `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the tables (the migration history is read-only).
+  `squirrel-update` grants these after every migration.
+- Two system users without a login shell (INST-2): `squirrel` runs `squirrel-web` (no home, `/var/empty`); `squirrel-worker` runs
+  `squirrel-worker` (home `/var/lib/squirrel-worker`, mode 0700, for the Claude Code state).
+- Config files in `/etc/squirrel/`. GSS is off in the connection strings, so `krb5-libs` is not necessary.
+
+  | File | Owner, mode | Holds |
+  |---|---|---|
+  | `squirrel.env` | `root:squirrel` 0640 | web host config, OAuth secrets, the `squirrel_app` password, `AllowedHosts` = the host name, `localhost` and `127.0.0.1`, `Auth__ExtensionOrigins` |
+  | `worker.env` | `root:squirrel-worker` 0640 | worker config, the Claude Code token, the `squirrel_app` password |
+  | `migrate.env` | `root:root` 0600 | the `squirrel` owner password for the migration bundle |
+
+- Releases in `/opt/squirrel/releases/<version>/` (`app/` and `worker/`), owned by root and read-only for the services.
+  `/opt/squirrel/current` is a symlink to the active release.
+- Firewall (nftables, `/etc/nftables.d/squirrel.nft`) on top of Alpine's default ruleset (inbound policy drop, established traffic, loopback, ICMP):
+  - Inbound: TCP from the nginx IP to the app port.
+  - Outbound (INST-3): loopback (PostgreSQL), replies, DNS (port 53, also to a resolver on the LAN), DHCP and IPv6 neighbour discovery.
+    Then every private, loopback, link-local, CGNAT and multicast address is rejected (`10/8`, `172.16/12`, `192.168/16`, `169.254/16`,
+    `100.64/10`, `fc00::/7`, `fe80::/10` and more). Public addresses stay open: apk, Claude Code and the worker's fetches need HTTPS,
+    and so does `squirrel-update` (`api.github.com`, `github.com`, `release-assets.githubusercontent.com`, `tuf-repo-cdn.sigstore.dev`).
+    The worker also refuses non-public fetch targets itself (SEC-1).
+  - On-link IPv6 (issue #110): on a LAN with global IPv6 (SLAAC) the host and router have global addresses that the fixed ranges do not cover.
+    The worker fetches over IPv6 too, so IPv6 stays open. `squirrel-onlink6.sh` runs at every `squirrel-worker` start, reads the container's
+    on-link prefixes (`ip -6 route`) and loads table `inet squirrel_onlink`: the user `squirrel-worker` cannot reach them.
+    Check: `su -s /bin/sh squirrel-worker -c 'curl -6 -m 5 http://[<host IPv6>]:8006'` fails.
+- Cron (`/etc/periodic/daily`, 02:00): `squirrel-backup`, then `squirrel-os-upgrade` (`apk update`, the .NET runtime, `apk upgrade`;
+  when a package changed: stop `squirrel-web` and `squirrel-worker`, restart `postgresql`, then start both services).
+- Logs in `/var/log/squirrel/` (folder `root:root` 0755): `web.log` (owner `squirrel`), `worker.log` (owner `squirrel-worker`),
+  `backup.log` and `os-upgrade.log` (root). `/etc/logrotate.d/squirrel` rotates them weekly and keeps 8 compressed files.
+
+## Update and rollback
+
+Inside the container (`pct enter <ctid>`), one command gets the newest release from GitHub and installs it:
+
+```bash
+squirrel-update                       # the latest GitHub Release (nothing to do when it is the current release)
+squirrel-update --version v0.10.0      # a given release
+squirrel-update --from /root/squirrel-0.10.0-linux-musl-x64.tar.gz   # a file, with .sha256 and .sigstore.json next to it
+```
+
+From the Proxmox host, the same command runs in the container:
+
+```bash
+bash squirrel.sh --update <ctid>                     # the latest release
+bash squirrel.sh --update <ctid> --version v0.10.0    # a given release
+bash squirrel.sh --update <ctid> --tarball /root/squirrel-0.10.0-linux-musl-x64.tar.gz   # a local file, pushed in
+```
+
+Get `squirrel.sh` for the host with
+`curl -fsSLO https://raw.githubusercontent.com/droosma/squirrel/<tag>/deploy/proxmox/ct/squirrel.sh`.
+Every update makes the same three checks as the install (checksum, version, provenance with `cosign`). `--skip-provenance` skips only
+the provenance check. Before the migrations, the update installs the .NET runtime that the new release names (`squirrel.sh runtime`
+of that release). The GitHub API needs no token: the repository is public. An unauthenticated client may make 60 API calls per hour,
+an update makes one.
+
+| Command | Does |
+|---|---|
+| `squirrel-update [--version <tag> \| --from <tarball>] [--skip-provenance]` | Gets, checks and installs a release. Without options: the latest release |
+| `squirrel-rollback` | Switches back to the previous release. Run it again to go forward |
+| `squirrel-status` | Release, services, `/health`, newest backup, the OAuth callback URLs |
+| `squirrel-backup` | A `pg_dump` now |
+
+From the host, `pct exec <ctid> --` has no `/usr/local/bin` in its PATH. Use the full path, for example `pct exec <ctid> -- /usr/local/bin/squirrel-status`.
+
+An update unpacks the release into a new folder, runs the migration bundle (as the owner role), grants `squirrel_app` its rights,
+switches `current`, restarts `squirrel-web` and `squirrel-worker`, and waits up to 90 seconds for `/health` = 200 with a worker
+heartbeat that is newer than the restart. If the new release does not become healthy, it switches back to the previous release and exits with an error.
+A rollback does not undo migrations. That is safe because every release works on the schema of the next release (CLAUDE.md, D31).
+The update keeps the current, the previous and the newest three release folders.
+
+## Change the config
+
+Run the installer again in the container with the changed values. Values you do not give stay as they are, and so does the database password.
+Without `--from`, the release does not change. The installer restarts `squirrel-web` and `squirrel-worker` and waits for `/health`.
+
+```bash
+pct exec <ctid> -- env SQUIRREL_ALLOWED_USERS=github:12345678 bash /usr/local/lib/squirrel/squirrel-install.sh
+```
+
+In `pct enter <ctid>`, the same command without `env` asks every question and shows the current value as the default.
+
+## Backups (D37)
+
+- Inside the LXC: a nightly `pg_dump` (custom format) in `/var/backups/squirrel`, owner `postgres`, folder 0700, files 0600, the newest 14 are kept
+  (`SQUIRREL_KEEP_BACKUPS`). Restore: `su -s /bin/sh postgres -c 'pg_restore --clean --if-exists -d squirrel <file>'`.
+- On the host: the vzdump job that `ct/squirrel.sh` offers (daily, keep 7 daily and 4 weekly). Or create one in Datacenter > Backup.
+- Dumps and vzdump archives hold the cookie keys and the OAuth secrets. Store them like secrets.
+- Do one restore test before real use.
+- Record the expiry dates: the Entra client secret (at most 24 months) and the Claude token (1 year, D20).
+  To replace the token: `pct exec <ctid> -- env SQUIRREL_CLAUDE_TOKEN=<token> bash /usr/local/lib/squirrel/squirrel-install.sh`.
+
+## nginx and Cloudflare (D27, D38)
+
+Both paths enter through nginx: pihole sends the host name to nginx on the LAN, and the Cloudflare tunnel sends it to nginx from outside.
+
+nginx (TLS with Let's Encrypt as today):
+
+```nginx
+# Outside the server block (http context): the Connection header for /api/live (WebSocket).
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 443 ssl;
+    server_name squirrel.example.com;
+    # ssl_certificate / ssl_certificate_key: your Let's Encrypt files
+
+    location / {
+        proxy_pass http://<lxc ip>:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade           $http_upgrade;
+        proxy_set_header Connection        $connection_upgrade;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $host;
+    }
+}
+```
+
+Cloudflare Zero Trust:
+
+1. Tunnel > Public hostname: `squirrel.example.com` → service `https://<nginx ip>:443`. Set **Origin Server Name** to the host name,
+   so that the certificate matches.
+2. Do **not** add an Access application or policy for this host name. A login in front of the PWA breaks the install and the background sync.
+   The app does the login itself.
+
+Then check from outside: `https://<host>/health` → 200, `https://<host>/.auth/me` → `{"clientPrincipal":null}`, and
+an anonymous `POST https://<host>/api/captures` → 401.
+
+## Limits of the local test
+
+`deploy/test/test-install.sh` runs the installer in a Docker container that stands in for the LXC. See the comments in that script.
+
+- `ct/squirrel.sh` runs only with `--dry-run` (no Proxmox). The test checks that the install passes `--version <tag>` into the container
+  and that `--update` without `--version` runs `squirrel-update` for the latest release. `shellcheck` checks the rest.
+- The test tarballs are built locally, so they have no attestation. The test installs them with `--skip-provenance`.
+  It checks with the real `cosign` and a real GitHub attestation bundle (`deploy/test/other-artifact.sigstore.json`, from a manual
+  `release` run) that the install and `squirrel-update` refuse a tarball without a bundle or with the bundle of another file,
+  and that a refused install leaves nothing installed.
+- `squirrel-update` without options runs against a fake GitHub API on loopback (`SQUIRREL_GITHUB_API`): latest release, "already
+  current", a release with an older tarball, a missing tag. The real GitHub API and a tag attestation are first used by release `v0.1.0`.
+- The test token is not a real Claude token, so no summary runs in the test.
+- `squirrel-os-upgrade` runs once with a changed package: the test installs an older `logrotate` from Alpine 3.21 first.
+- `deploy/test/test-update-from-v0.1.0.sh` installs the real `v0.1.0` GitHub Release (with its provenance check) and updates it to a
+  build of the tree. v0.1.0 has only an x64 tarball, so on an arm64 Docker host the container runs emulated.

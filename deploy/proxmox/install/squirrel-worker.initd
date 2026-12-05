@@ -1,0 +1,33 @@
+#!/sbin/openrc-run
+# shellcheck shell=sh disable=SC2034,SC1091 # openrc-run reads these variables
+# Squirrel pipeline worker (DESIGN.md D45, D52). Installed as /etc/init.d/squirrel-worker by squirrel-update.
+# Runs as the user squirrel-worker (no shell). Its home /var/lib/squirrel-worker holds the Claude Code state.
+# Config: /etc/squirrel/worker.env (root:squirrel-worker, 0640), the only file with the Claude Code token (INST-2).
+
+name="squirrel-worker"
+description="Squirrel pipeline worker (fetch, extract, Claude Code summary)"
+supervisor="supervise-daemon"
+command="/usr/bin/dotnet"
+command_args="/opt/squirrel/current/worker/Squirrel.Worker.dll"
+command_user="squirrel-worker:squirrel-worker"
+directory="/opt/squirrel/current/worker"
+output_log="/var/log/squirrel/worker.log"
+error_log="/var/log/squirrel/worker.log"
+respawn_delay=5
+
+depend() {
+	need postgresql
+	use net dns
+	need nftables
+}
+
+start_pre() {
+	# The on-link IPv6 prefixes can change between boots: read them now (issue #110).
+	/usr/local/lib/squirrel/squirrel-onlink6.sh || return 1
+	checkpath -d -m 0755 -o root:root /var/log/squirrel
+	checkpath -f -m 0640 -o squirrel-worker:squirrel-worker /var/log/squirrel/worker.log
+	checkpath -d -m 0700 -o squirrel-worker:squirrel-worker /var/lib/squirrel-worker
+	set -a
+	. /etc/squirrel/worker.env
+	set +a
+}

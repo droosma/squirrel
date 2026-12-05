@@ -1,0 +1,157 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  build-test:
+    name: build & test (.NET)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Build
+        run: dotnet build Squirrel.slnx -c Release
+      # Includes the shared adapter suite for InMemory and Postgres. Testcontainers starts Postgres in Docker.
+      - name: Test
+        run: dotnet test Squirrel.slnx -c Release --no-build --filter "Backend!=AzureEmulators" --logger "console;verbosity=normal"
+      # SEC-7: a publish must not ship the Development settings (fake login, in-memory store).
+      - name: Publish has no Development settings
+        run: |
+          dotnet publish src/Squirrel.Api.Web -c Release --no-build -o publish
+          test -f publish/appsettings.json
+          test ! -e publish/appsettings.Development.json
+
+  azure-emulators:
+    # The shared adapter suite against the Cosmos DB vNext emulator and Azurite (Testcontainers).
+    name: adapter suite (Azure emulators)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Test
+        run: dotnet test tests/Squirrel.Adapters.Tests -c Release --filter "Backend=AzureEmulators" --logger "console;verbosity=normal"
+
+  migration-bundle:
+    # D30: the EF Core migration bundle for the Alpine LXC. Framework-dependent: the LXC has the apk .NET runtime (D32).
+    name: migration bundle (linux-musl-x64)
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: squirrel
+          POSTGRES_PASSWORD: squirrel
+          POSTGRES_DB: squirrel
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U squirrel" --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restore
+        run: dotnet tool restore && dotnet restore src/Squirrel.Adapters
+      - name: Build the bundle
+        run: dotnet ef migrations bundle --project src/Squirrel.Adapters --configuration Release --target-runtime linux-musl-x64 --output bundle/efbundle
+      # Proof that the bundle runs where it will run: Alpine with the apk .NET runtime. A second run must find nothing to apply.
+      # The runtime comes from the same command as on the LXC (squirrel.sh runtime).
+      - name: Run the bundle on Alpine against Postgres
+        run: |
+          docker run --rm --network host -v "$PWD/bundle:/bundle:ro" -v "$PWD/deploy:/deploy:ro" alpine:3.23 sh -ec '
+            apk add -q bash
+            bash /deploy/proxmox/install/squirrel.sh runtime
+            cs="Host=127.0.0.1;Database=squirrel;Username=squirrel;Password=squirrel"
+            /bundle/efbundle --connection "$cs"
+            /bundle/efbundle --connection "$cs" | tee /tmp/second.log
+            grep -q "No migrations were applied" /tmp/second.log'
+      - name: Upload the bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: efbundle-linux-musl-x64
+          path: bundle/efbundle
+          retention-days: 1 # nothing downloads it
+
+  install-check:
+    # The PWA install check against the real web host, not the mock API (web/e2e/install.host.mjs).
+    # The runner image has Google Chrome at /usr/bin/google-chrome.
+    name: install check (web host + headless Chrome)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Build the web host
+        run: dotnet build src/Squirrel.Api.Web
+      - name: Check
+        working-directory: web
+        env:
+          BROWSER_PATH: /usr/bin/google-chrome
+        run: npm run check:install
+
+  shellcheck:
+    name: shellcheck (deploy)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: shellcheck
+        run: |
+          shellcheck --version
+          find deploy -name '*.sh' -print0 | xargs -0 shellcheck -x
+          shellcheck deploy/proxmox/install/*.initd
+      - name: health gate test
+        run: bash deploy/test/test-health-gate.sh
+      - name: on-link IPv6 rule test
+        run: |
+          sudo apt-get install -y --no-install-recommends nftables
+          sudo useradd -r squirrel-worker # nft resolves the user name
+          bash deploy/test/test-onlink6.sh
+      - name: no password in argv test
+        run: bash deploy/test/test-no-password-in-argv.sh
+
+  web-test:
+    name: test (web + extension)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Test
+        working-directory: web
+        run: npm test
+      # The PWA in headless Chrome against the mock API (web/e2e/pwa.e2e.mjs). The runner image has Google Chrome.
+      - name: E2E (mock API + headless Chrome)
+        working-directory: web
+        timeout-minutes: 5
+        env:
+          BROWSER_PATH: /usr/bin/google-chrome
+        run: npm run e2e
+      # Also checks that the files shared with the PWA (extension/lib/shared) are exact copies.
+      - name: Test the extension
+        working-directory: extension
+        run: npm test

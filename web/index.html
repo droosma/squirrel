@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#6b4423">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1c1610">
+  <title>Squirrel</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/squirrel.css">
+  <script type="module" src="/list.js"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/index.html"><img src="/icons/icon.svg" alt="" width="28" height="28">Squirrel</a>
+    <span id="auth-link"></span>
+  </header>
+  <main>
+    <p id="banner" class="banner" hidden></p>
+    <section id="welcome" class="welcome" hidden>
+      <div id="welcome-art"></div>
+      <h1>Squirrel</h1>
+      <p>Squirrel keeps the links you share, with your notes and tags, and summarises them for later.</p>
+      <p class="voice">Share a link. I'll bury it, and dig it up when you need it.</p>
+      <div class="oauth-slot"></div>
+      <p class="status">Your shares stay on this device until you sign in.</p>
+    </section>
+    <!-- A GET form puts the filters in the page URL. list.js passes them on to GET /api/captures. -->
+    <form id="filters" method="get" action="/index.html">
+      <div class="search-row">
+        <span class="search-box">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input type="search" name="q" maxlength="200" placeholder="Search note, title, link" aria-label="Search">
+        </span>
+        <button type="submit" class="visually-hidden">Search</button>
+        <details id="filter-panel">
+      <summary id="filter-summary"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h3M11 12h9M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span id="filter-label">Filters</span></summary>
+      <div class="pane-head">
+        <h2>Filters</h2>
+        <button type="button" id="filter-pane-toggle" class="icon-button" aria-label="Hide filters" aria-expanded="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+      </div>
+      <div class="filter-body">
+      <div class="filter-row">
+      <details class="fgroup" open>
+        <summary>Status</summary>
+        <fieldset>
+          <legend class="visually-hidden">Status</legend>
+          <label class="check"><input type="checkbox" name="status" value="captured"> <span>captured</span><span class="n" data-count="status:captured">0</span></label>
+          <label class="check"><input type="checkbox" name="status" value="processing"> <span>processing</span><span class="n" data-count="status:processing">0</span></label>
+          <label class="check"><input type="checkbox" name="status" value="summarised"> <span>summarised</span><span class="n" data-count="status:summarised">0</span></label>
+          <label class="check"><input type="checkbox" name="status" value="processed"> <span>processed</span><span class="n" data-count="status:processed">0</span></label>
+          <label class="check"><input type="checkbox" name="status" value="needs-extractor"> <span>needs-extractor</span><span class="n" data-count="status:needs-extractor">0</span></label>
+          <label class="check"><input type="checkbox" name="status" value="blocked"> <span>blocked</span><span class="n" data-count="status:blocked">0</span></label>
+          <label class="check"><input type="checkbox" name="status" value="failed"> <span>failed</span><span class="n" data-count="status:failed">0</span></label>
+        </fieldset>
+      </details>
+      <details class="fgroup" open>
+        <summary>Source</summary>
+        <fieldset>
+          <legend class="visually-hidden">Source</legend>
+          <label class="check"><input type="checkbox" name="sourceType" value="web"> <span>web</span><span class="n" data-count="sourceType:web">0</span></label>
+          <label class="check"><input type="checkbox" name="sourceType" value="github"> <span>github</span><span class="n" data-count="sourceType:github">0</span></label>
+          <label class="check"><input type="checkbox" name="sourceType" value="arxiv"> <span>arxiv</span><span class="n" data-count="sourceType:arxiv">0</span></label>
+          <label class="check"><input type="checkbox" name="sourceType" value="youtube"> <span>youtube</span><span class="n" data-count="sourceType:youtube">0</span></label>
+          <label class="check"><input type="checkbox" name="sourceType" value="reddit"> <span>reddit</span><span class="n" data-count="sourceType:reddit">0</span></label>
+          <label class="check"><input type="checkbox" name="sourceType" value="instagram"> <span>instagram</span><span class="n" data-count="sourceType:instagram">0</span></label>
+          <label class="check"><input type="checkbox" name="sourceType" value="podcast"> <span>podcast</span><span class="n" data-count="sourceType:podcast">0</span></label>
+        </fieldset>
+      </details>
+      <fieldset class="fgroup show">
+        <legend>Show</legend>
+        <label class="check"><input type="radio" name="archived" value="false" checked> Active</label>
+        <label class="check"><input type="radio" name="archived" value="true"> Archived</label>
+        <label class="check"><input type="radio" name="archived" value="all"> All</label>
+      </fieldset>
+      </div>
+      <label class="check"><input type="checkbox" name="untagged" value="true"> Untagged only</label>
+      <div id="tag-filter" class="tag-filter">
+        <div id="tag-filter-chosen" class="chips chosen" aria-label="Tag filter"></div>
+        <div id="tag-filter-options" class="chips suggestions" aria-label="Filter by tag"></div>
+      </div>
+      </div>
+      </details>
+      </div>
+    </form>
+    <section id="local" hidden>
+      <h2>On this device</h2>
+      <ul id="local-list" class="items"></ul>
+    </section>
+    <section id="saved-section">
+      <div class="saved-head">
+        <h2 id="saved-heading">Saved</h2>
+        <span id="link-count" class="link-count"></span>
+      </div>
+      <p id="server-status" class="status" role="status"></p>
+      <ul id="server-list" class="items"></ul>
+      <button type="button" id="more" class="secondary" hidden>Load more</button>
+    </section>
+  </main>
+</body>
+</html>

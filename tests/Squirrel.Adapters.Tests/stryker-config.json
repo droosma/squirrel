@@ -1,0 +1,9 @@
+{
+  "stryker-config": {
+    "project": "Squirrel.Adapters.csproj",
+    "mutate": ["**/*.cs", "!**/Migrations/**/*.cs", "!**/Postgres/SquirrelDbContext.cs", "!**/CosmosCaptureStore.cs"],
+    "test-case-filter": "Backend!=AzureEmulators",
+    "reporters": ["html", "progress", "cleartext"],
+    "thresholds": { "high": 85, "low": 70, "break": 58 }
+  }
+}

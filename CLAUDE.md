@@ -1,0 +1,27 @@
+# Squirrel: agent rules
+
+Read `HANDOFF.md` (if present), then `DESIGN.md`, `PROGRESS.md`, `docs/capture-contract.md` (client API) and `docs/pipeline-contract.md` (queue, steps, artifacts) before you change code.
+
+## Architecture rules
+
+- Business logic (Core, pipeline handlers, contract, PWA) must not depend on a deployment target. Target differences live only in hosts, adapters selected by configuration, and infrastructure code (DESIGN.md D24–D28).
+- Every store or queue adapter must pass the shared adapter test suite. Do not add behavior to one adapter that the suite does not define.
+- Implement `docs/capture-contract.md` and `docs/pipeline-contract.md` exactly. Change the contract first, then the code.
+- Azure is a capture-only target (DESIGN.md D47): no pipeline, content store or step store work for Cosmos or the Functions host.
+- Identity enters shared code only as `(provider, userId)` from the host. Only the Functions host may read `x-ms-client-principal`. Authorize on immutable ids, never on email or user name.
+
+## Database migrations (expand/contract)
+
+- Use EF Core migrations for the PostgreSQL adapter. CI builds the migration bundle; the update script runs it.
+- Never make a destructive schema change in one release. Dropping or renaming a column or table takes two releases:
+  1. Release N: add the new shape, write to both shapes (or stop using the old one), keep the old shape.
+  2. Release N+1 or later: remove the old shape.
+- Additive changes must also be safe for the previous release: a new column is nullable or has a default; a new table or index must not break old queries.
+- Every release must keep working on the schema of the next release, so an update can roll back by restarting the previous version.
+- A migration must not lose data. If a change needs a data copy, do it in the expand release.
+
+## Repo rules
+
+- No secrets in files. Config values come from environment variables or local, git-ignored settings files.
+- LF line endings.
+- .NET: mutation testing (Stryker) runs in the PR flow, not per commit.

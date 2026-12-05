@@ -1,0 +1,44 @@
+using Squirrel.Core;
+
+namespace Squirrel.Tests;
+
+/// <summary>Lane names (docs/pipeline-contract.md, "Queue message") and the Worker:Lanes setting.</summary>
+public class QueueLanesTests
+{
+    [Theory]
+    [InlineData("a", true)]
+    [InlineData("slow2", true)]
+    [InlineData("abcdefghij0123456789", true)]
+    [InlineData("abcdefghij01234567890", false)]
+    [InlineData("", false)]
+    [InlineData("Slow", false)]
+    [InlineData("a-b", false)]
+    [InlineData("a b", false)]
+    [InlineData("é", false)]
+    [InlineData("poison", false)]
+    [InlineData("default", false)]
+    [InlineData("`", false)]
+    [InlineData("{", false)]
+    [InlineData("/", false)]
+    [InlineData(":", false)]
+    [InlineData("z9", true)]
+    [InlineData("0", true)]
+    public void A_lane_name_is_1_to_20_lowercase_letters_or_digits_and_not_reserved(string lane, bool valid) =>
+        Assert.Equal(valid, QueueLanes.IsValid(lane));
+
+    [Fact]
+    public void The_setting_lists_lanes_in_priority_order_with_default_as_null()
+    {
+        Assert.Equal(["fast", null, "slow"], QueueLanes.Parse(" fast , default,slow,fast"));
+        Assert.Equal([(string?)null], QueueLanes.Parse("default"));
+        Assert.Equal([(string?)null], QueueLanes.Parse(" , "));
+    }
+
+    [Fact]
+    public void An_invalid_lane_in_the_setting_is_an_error_that_names_it()
+    {
+        var error = Assert.Throws<ArgumentException>(() => QueueLanes.Parse("default,Bad"));
+
+        Assert.Contains("'Bad'", error.Message);
+    }
+}

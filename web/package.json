@@ -1,0 +1,10 @@
+{
+  "name": "squirrel-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "e2e": "node --test --test-concurrency=1 --test-timeout=120000 e2e/*.e2e.mjs",
+    "check:install": "node --test --test-concurrency=1 --test-timeout=120000 e2e/*.host.mjs"
+  }
+}

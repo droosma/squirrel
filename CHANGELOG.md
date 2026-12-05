@@ -1,0 +1,266 @@
+# Changelog
+
+All notable changes to Squirrel are in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+A tag `v<version>` publishes the section `## [<version>]` as the GitHub Release notes (DESIGN.md D57).
+Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (board: https://github.com/users/droosma/projects/1).
+
+## [Unreleased]
+
+## [0.10.0] - 2026-12-05
+
+This release gives the list a desktop layout with a filter pane and a card grid, and adds checkbox filters with counts.
+
+### Added
+
+- On a wide screen the list shows a filter pane on the left and the links as a card grid. The pane folds away with one button (#240).
+- `GET /api/captures/counts` returns the total and a count per status and per source (capture contract v4, #236).
+
+### Changed
+
+- The list filter accepts several `status` and `sourceType` values (capture contract v4, D64, #234, #235).
+- List cards match the design: links show host and path, tag pills have no `#`, a queued item shows four empty segments and "Queued… got it, next in line.", and a problem item shows its help text and Retry (#237).
+- The header has an account menu, the Filters button is next to the search box, and the list shows "Saved · N links" with the server total (#238).
+- The filters are checkbox groups with a count for each value. Several statuses or sources can be on at once (#239).
+- A new version is used at once when the app opens and you have not touched it yet. After that, an "Update ready" bar asks first (D44, #241).
+
+## [0.9.0] - 2026-12-04
+
+This release makes the list rows compact and moves the list filters behind a Filters button.
+
+### Changed
+
+- List rows are compact. Each row shows the source and status chips with the date on top, then the title, a small link, the summary, and small tag pills. Running rows show the squirrel next to the step label, the segmented bar and the voice line (#228, #229).
+- The row actions (Edit, Details, Reprocess, Archive, Delete) are in one menu for each row. Failed and blocked rows show a Retry button (#228).
+- Status, Source, Show, "Untagged only" and the tag filter are behind a "Filters" button that shows how many filters are active. The search box stays visible (#229).
+
+## [0.8.0] - 2026-12-04
+
+This release adds a squirrel to the app and replaces the step progress bar with a segmented bar.
+
+### Added
+
+- A squirrel on running and problem rows, with a voice line: Holding while queued, Burying while processing, Stuck on failed or blocked items. A short Stashed moment shows when a run settles live (#214).
+- The squirrel on the welcome and share pages (#215).
+- Self-hosted Fraunces font for the wordmark and the voice lines (#212).
+
+### Changed
+
+- The step progress bar is a segmented bar, one segment for each pipeline step, and the current step pulses (#214).
+- Reduced motion stops every animation.
+
+## [0.7.0] - 2026-12-04
+
+This release gives every item a descriptive title, restyles the step progress bar, and adds colour tones and rounder shapes to the app.
+
+### Changed
+
+- The title of an item is now a descriptive title that Claude writes in the summary step (D62). A confirmed GitHub link title still wins (D60).
+- The step progress bar uses the app colours and the pill shape, in light and dark (#207).
+- Status badges use colour tones (info, ok, attention, danger), and buttons and cards have rounder corners (#211).
+- **Owner action:** items saved before this release keep their old title. To get the new title, reprocess each item from the "summarise" step.
+
+## [0.6.0] - 2026-12-04
+
+This release adds a step progress bar to the PWA list and fixes the findings of the code review and the security review.
+
+### Added
+
+- Items have a `progress` field: the step that runs now (D61).
+- `GET /api/live` (self-hosted host): a WebSocket that pushes the progress of running items (`progress` and `settled` messages, docs/capture-contract.md).
+- The PWA list shows a step progress bar on every running item.
+- **Owner action:** the reverse proxy must pass WebSocket upgrades for `/api/live`. In the nginx sample, add the `map $http_upgrade $connection_upgrade` block and, in `location /`, `proxy_http_version 1.1`, `proxy_set_header Upgrade $http_upgrade` and `proxy_set_header Connection $connection_upgrade` (README.md, deploy/proxmox/README.md). In Nginx Proxy Manager, turn on the "Websockets Support" switch of the proxy host. Without it, the list falls back to polling and the progress bar updates more slowly.
+
+### Changed
+
+- CI, mutation tests and test-only changes (#98, #159, #179, #181) do not change how Squirrel works.
+
+### Fixed
+
+- A note that you save while the PWA syncs the item is kept and sent after the sync (#172).
+- A summary or title no longer cuts a character in two at the end of a text (#173).
+- The PWA list refresh updates the heading and links, ignores older list answers, and keeps new items when it syncs (#174).
+- The pipeline handles three edge cases in the runner and the fetch step (#175).
+- The Claude CLI output read has a time limit after the process exits, so a stuck read no longer blocks the worker (#176).
+- The links step asks GitHub for at most 2 repositories from a caption (#177).
+- The extension treats 413 and 415 as a rejected capture and shows rejected captures that wait to be sent (#178).
+- `squirrel-update`, `squirrel-rollback` and `squirrel-os-upgrade`: a service that fails to restart no longer ends the script. The health gate decides, and a failed gate in `squirrel-update` switches back to the old release (#171).
+- `squirrel-update` installs the scripts and services of the new release with the new release's own file list (`squirrel.sh tools <release-dir>`) (#171).
+- The health gate needs a worker beat in a later second than the restart. A beat from the same second no longer passes (#171).
+- Updates from 0.4.1 or older run the old script, which cannot install the new file list. Before such an update to 0.5.0 or later, copy `squirrel-onlink6.sh` from the release to `/usr/local/lib/squirrel/` (mode 0755). The 0.4.1 script did not copy it, and the 0.5.0 worker service needs it.
+
+### Security
+
+- A shared page is saved only after a trusted input in the PWA. A web page can no longer plant a capture through the share target (S1, #170).
+- The Azure host applies the origin and content-type checks on data changes through `/api` (S3, #180).
+
+## [0.5.0] - 2026-12-03
+
+This release gives items a better title, fixes the review findings on the worker and the PWA, and hardens the installer.
+
+### Added
+
+- Items get a `displayTitle` from the worker, and the PWA shows it in the list (D60).
+- Tag chips are 44 px high, and an Undo toast shows after you tap a suggested tag.
+- The PWA offers Copy link and asks for confirmation before it removes a rejected share.
+- The PWA list says that no items match when a filter finds nothing (#125). The status filter includes `processed`.
+- The PWA shell pages have a dark `theme-color`.
+
+### Changed
+
+- The `/health` report is cached for 5 seconds (#123).
+- The list page reads the step history of all items in one query (#113).
+- CI tests on PostgreSQL 18, the version the installer uses (#119).
+
+### Fixed
+
+- A run from the links step keeps the summarised item (#102). The links step never fails the item, and the summary is stored before the links.
+- Links stay when GitHub fails on a reprocess (#115). GitHub retries only on 403 rate limit, 429 and 5xx (422 is empty, 401 is rejected).
+- A repository name in a caption loses trailing punctuation (#114).
+- The login-page rule applies only after a redirect (#117). The page title sits inside per-run nonce markers (#118).
+- The PWA rejects a share on 413 and 415 instead of a retry (#116).
+- The PWA Reprocess button is disabled while a job is pending, and it looks disabled.
+- A tapped suggestion keeps your other tag edits.
+- The live refresh in the PWA rotates its batch, so later items refresh too (#112).
+- The extension logs in through the host's provider list, uses one capture id per popup, and shows a clear message for a forbidden origin.
+- A store error during a run no longer leaks the job lease (#99).
+- The service worker shell includes `watch.js` and `suggestions.js`.
+- `squirrel-update` and the installer now pass the health gate only when the worker wrote a heartbeat after the restart. A new release whose worker fails at start no longer passes with the old worker's heartbeat (#103).
+
+### Security
+
+- The database password no longer appears in process arguments (#104).
+- The worker cannot reach on-link IPv6 prefixes (#110).
+
+## [0.4.1] - 2026-12-02
+
+This release fixes GitHub links on Instagram items: they now work with real captions.
+
+### Fixed
+
+- Instagram items now get a GitHub link when the caption names a repository in the way real captions do (D59).
+
+## [0.4.0] - 2026-12-02
+
+This release adds GitHub links and tag suggestions to Instagram items, and the list updates by itself.
+
+### Added
+
+- Instagram items get GitHub links: a repository named in the caption is confirmed by the GitHub API; a search match for a named project and author is shown as a guess (D59). Optional `GitHub:Token` setting.
+- Suggested tags show as chips on an item. Tap a chip to add the tag. The chips cover existing tags and new ones (D39).
+
+### Changed
+
+- A list item in the PWA updates by itself when its processing finishes. You do not need to reload the list.
+
+## [0.3.0] - 2026-12-02
+
+This release adds the Instagram caption as the item text, so an Instagram share gets a summary.
+
+### Added
+
+- Instagram shares now get a summary: the post caption is the extracted text (D58).
+- Research notes on how Android browsers install the PWA and offer the share target, in docs/research/.
+
+## [0.2.0] - 2026-12-02
+
+This release fixes the installer on a real Proxmox host (the backup step) and adds status details to the PWA list.
+
+### Added
+
+- A `linux-musl-arm64` server tarball next to the `linux-musl-x64` one, each with a `.sha256` and a `.sigstore.json`.
+  The installer, `squirrel-update` and `ct/squirrel.sh` pick the release and the Alpine template for the host architecture.
+- The extract step reads structured page metadata (JSON-LD and article meta tags) into its result.
+- The PWA list has a reprocess button and shows the details of each step.
+- The PWA list explains the statuses needs-extractor, blocked-auth and blocked-quota with badges and a filter.
+- A welcome page with one sign-in button per login provider of the host ("Sign in with GitHub", "Sign in with Microsoft") when nobody is signed in,
+  and `GET /.auth/providers` on the self-hosted web host, which lists those providers.
+- A test that installs the v0.1.0 release and updates it to a build of this tree.
+- Options notes for future features (capture clients, local development, extractors, harvesting, behaviours and others) in docs/research/.
+
+### Changed
+
+- `squirrel-update` installs the .NET runtime that the new release needs before it runs the migrations. `squirrel.sh runtime`
+  is now the one place that names the runtime package. The installer, `squirrel-os-upgrade` and the CI checks use it too.
+- Tags use the EF Core `PrimitiveCollection` mapping, so the tag filter stays on the server in a later EF Core version.
+- Microsoft.IdentityModel.Validators 8.25.0. Squirrel stays on .NET 10: every other package is on its newest 10.x version.
+
+### Fixed
+
+- The login link went to `/.auth/login/aad` on a host with only GitHub configured, and returned 404. The PWA now links to the providers of the host.
+- The installer failed at the backup step on a real Proxmox host: the squirrel helpers now run by full path under `pct exec`.
+- `squirrel-os-upgrade` failed after a night with a changed package: OpenRC restarted `squirrel-web` and `squirrel-worker`
+  together with PostgreSQL, and the second restart failed ("Call to flock failed", "stopped by something else").
+  It now stops both services before it restarts PostgreSQL, and starts them after it, and waits for a healthy worker at the end.
+- A page with JSON-LD that has duplicate keys no longer breaks the extract step. The extractor skips that JSON-LD.
+- Keyboard focus stays on the list action after you use it, and the details toggle has `aria-expanded`.
+
+## [0.1.0] - 2026-11-30
+
+The first public release. It holds the capture path, the processing pipeline and the self-hosted installer for Proxmox VE.
+
+### Added
+
+- Capture from Android: the Squirrel PWA is a share target. Share a link from any app, add a note and tags, and save.
+  The PWA stores every share on the phone first and sends it when the server answers, so a share is not lost offline.
+- The PWA list: search in note, title and URL. Filter by tags (AND) or show untagged items. Edit the note and tags, archive and delete.
+- Tags: flat tags with suggestions (recent, frequent, same site) as tap-to-add chips. Tags never block a save.
+- Browser extension for Chrome and Edge (Manifest V3), also for Firefox 140 or later. It saves the current page with its title,
+  description and image, tags and a note (Alt+Shift+S). It keeps a capture while you are logged out and sends it after the login.
+  The release zip has a stable Chrome/Edge id: `meggmfccnnkhiioojonkdoehhjmikmfl`.
+- Self-hosted web host (ASP.NET Core, .NET 10): Microsoft and GitHub login, an allow-list of immutable user ids, and the PWA.
+- PostgreSQL store and queue with EF Core migrations. The release has a migration bundle, and an update runs it.
+- Pipeline worker: fetch (one GET with an honest user agent), extract (Readability), and a summary with up to 5 tag suggestions
+  from Claude Code with your own Claude subscription token. Tag suggestions use only existing tags and are not applied.
+- Item status: `needs-extractor` (the page has too little text, for example Instagram or YouTube), `blocked-auth` (no or expired
+  Claude token), `blocked-quota` (Claude usage limit: the job waits and does not count as a failure), `failed` and `processed`.
+- Step history per item, `GET /api/captures/{id}` for the details, and `POST /api/captures/{id}/reprocess` to run steps again.
+- `/health` with the store, queue, migrations, worker heartbeat and disk. The public answer shows the status only.
+- Proxmox VE installer: one command on the host creates an unprivileged Alpine LXC, installs Squirrel and asks for the config.
+  In the LXC: `squirrel-update`, `squirrel-rollback`, `squirrel-status` and `squirrel-backup`. A nightly `pg_dump` and a nightly
+  OS update run in the LXC. The host script offers a daily vzdump job.
+- Release files: the server tarball and the extension zip, each with a `.sha256` checksum and a `.sigstore.json` build provenance attestation.
+
+### Security
+
+- The installer and `squirrel-update` check every release before it runs: the checksum, the version, and the build provenance with
+  `cosign` against this repository's release workflow at the release tag. The Proxmox host needs no GitHub CLI and no token.
+- The worker fetches only public addresses and checks every redirect. In the LXC, nftables also blocks outbound traffic to private addresses.
+- Data changes through `/api` need the app origin or a listed extension origin, and a JSON content type. Logout is a POST.
+- The server checks the caller before it reads a request body and limits the body to 1 MiB.
+- Security headers: a strict Content Security Policy, `frame-ancestors 'none'`, `nosniff` and `Referrer-Policy: same-origin`.
+- Separate service users for the web host and the worker. Only the worker can read the Claude token.
+  The services use a database role with data access only. A separate owner role runs the migrations.
+- No SSH server in the LXC. PostgreSQL listens on localhost only. Claude Code runs without tools, settings files or MCP servers.
+
+
+### Install and update
+
+Install on the Proxmox VE host, as root (`deploy/proxmox/README.md`):
+
+```bash
+TAG=v0.1.0
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/droosma/squirrel/$TAG/deploy/proxmox/ct/squirrel.sh)" _ --version "$TAG"
+```
+
+Before you start, create the Microsoft or GitHub OAuth app, know the nginx IP address, and create a Claude token with `claude setup-token`.
+
+Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest release. `squirrel-rollback` goes back one release.
+
+Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
+**Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
+
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/droosma/squirrel/compare/v0.9.0...v0.10.0
+[0.9.0]: https://github.com/droosma/squirrel/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/droosma/squirrel/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/droosma/squirrel/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/droosma/squirrel/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/droosma/squirrel/compare/v0.4.1...v0.5.0
+[0.4.1]: https://github.com/droosma/squirrel/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/droosma/squirrel/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/droosma/squirrel/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/droosma/squirrel/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/droosma/squirrel/releases/tag/v0.1.0
