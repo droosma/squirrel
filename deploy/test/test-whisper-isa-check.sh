@@ -8,7 +8,7 @@ fail=0
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 check() { # name, expected exit code, assembly line
     printf '.text\n.globl _start\n_start:\n  %s\n' "$3" >"$tmp/t.s"
-    as "$tmp/t.s" -o "$tmp/t.o" && ld "$tmp/t.o" -o "$tmp/t" || { echo "FAIL $1 (assemble)"; fail=1; return; }
+    if ! as "$tmp/t.s" -o "$tmp/t.o" || ! ld "$tmp/t.o" -o "$tmp/t"; then echo "FAIL $1 (assemble)"; fail=1; return; fi
     sh check-whisper-isa.sh "$tmp/t" >/dev/null 2>&1; rc=$?
     if [ "$rc" = "$2" ]; then echo "ok   $1"; else echo "FAIL $1 (exit $rc, wanted $2)"; fail=1; fi
 }
