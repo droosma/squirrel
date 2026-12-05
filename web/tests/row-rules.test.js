@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeFilterCount, archiveOutcome, isProblem, suggestionPatch, toneFor } from '../lib/row-rules.js';
+import { activeFilterCount, displayUrl, archiveOutcome, isProblem, suggestionPatch, toneFor } from '../lib/row-rules.js';
 import { suggestionsFor } from '../lib/suggestions.js';
 
 test('suggestionPatch adds the tapped tag after the item tags', () => {
@@ -55,4 +55,12 @@ test('activeFilterCount counts status, source, a non-default show, untagged and 
   assert.equal(activeFilterCount({ ...base, untagged: true }), 1);
   assert.equal(activeFilterCount({ ...base, tags: ['a', 'b'] }), 2);
   assert.equal(activeFilterCount({ status: 'failed', sourceType: 'web', archived: 'true', untagged: true, tags: ['a'] }), 5);
+});
+
+test('displayUrl drops the scheme and a leading www', () => {
+  assert.equal(displayUrl('https://www.instagram.com/reel/abc/'), 'instagram.com/reel/abc/');
+  assert.equal(displayUrl('http://example.com/a'), 'example.com/a');
+  assert.equal(displayUrl('https://example.com'), 'example.com');
+  assert.equal(displayUrl('https://youtube.com/watch?v=x'), 'youtube.com/watch?v=x');
+  assert.equal(displayUrl('not a url'), 'not a url');
 });

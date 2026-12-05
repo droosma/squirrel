@@ -14,6 +14,7 @@ import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
 import { connectLive } from './lib/live.js';
 import { barFor, segmentsFor } from './lib/progress.js';
+import { displayUrl } from './lib/row-rules.js';
 import { squirrelArt, squirrelFor, VOICE } from './lib/squirrel.js';
 import { suggestionsFor } from './lib/suggestions.js';
 import { delayFor, isExpired, isFinal, isSettled, nextBatch, shouldPoll, stepsSignature } from './lib/watch.js';
@@ -375,6 +376,7 @@ function tagsAfterSummary(li) {
   const tags = li.querySelector(':scope > .item-tags');
   if (tags) li.querySelector(':scope > p.summary')?.after(tags);
 }
+const QUEUED_VOICE = 'Queued… got it, next in line.';
 const tail = (li) => li.querySelector(':scope > .row-tail'); // the insert point: everything above it is the card body
 
 // The art box: the squirrel on the left, one column on its right. A problem row adds the help text and Retry to the column.
@@ -384,7 +386,7 @@ function artBox(state, width, item, li) {
   const col = line('run-col', '', 'div');
   col.append(line('voice', VOICE[state]));
   if (state === 'stuck') col.append(line('status-help', statusHelp(item.status)), retryButton(item, li, li.querySelector('p.status')));
-  box.append(squirrelArt(document, state, width), col);
+  box.append(...(state === 'stuck' ? [col] : [squirrelArt(document, state, width), col])); // a problem row has no squirrel
   return box;
 }
 
@@ -442,8 +444,9 @@ function showBar(li, item) {
     box.dataset.state = state;
     box.querySelector('svg')?.remove();
     box.prepend(squirrelArt(document, state, 78));
-    box.querySelector('.voice').textContent = VOICE[state];
   }
+  const queued = item.status === 'captured';
+  box.querySelector('.voice').textContent = queued ? QUEUED_VOICE : VOICE[state];
   const steps = box.querySelector('.step-bar');
   const { count, done, now } = segmentsFor(bar);
   steps.className = bar.value === null ? 'step-bar waiting' : 'step-bar';
@@ -455,7 +458,9 @@ function showBar(li, item) {
   if (bar.value !== null) steps.setAttribute('aria-valuenow', bar.value);
   else steps.removeAttribute('aria-valuenow');
   steps.replaceChildren(...Array.from({ length: count }, (_, i) => line(i < done ? 'seg done' : i === now ? 'seg now' : 'seg', '', 'span')));
-  box.querySelector('.step-label').textContent = bar.label;
+  const label = box.querySelector('.step-label');
+  label.textContent = bar.label;
+  label.hidden = queued; // the design shows the voice line only
 }
 
 // Updates status, help, summary, tags and open step details of one row in place. The edit form and focus stay.
@@ -796,13 +801,13 @@ function itemShell({ title, url, badges, note, tags, onTag, capturedAt }) {
     if (isHttpUrl(url)) {
       const a = document.createElement('a');
       a.href = url;
-      a.textContent = url;
+      a.textContent = displayUrl(url);
       a.rel = 'noopener noreferrer';
       a.target = '_blank';
       a.className = 'url';
       li.append(a);
     } else {
-      li.append(line('url', url));
+      li.append(line('url', displayUrl(url)));
     }
   }
 
@@ -811,8 +816,8 @@ function itemShell({ title, url, badges, note, tags, onTag, capturedAt }) {
     row.className = 'chips item-tags';
     // A tap on a tag of a server item filters the list by that tag.
     row.append(...tags.map((tag) => (onTag
-      ? chip(`# ${tag}`, `Filter by tag ${tag}`, 'chip tag', () => onTag(tag))
-      : line('chip tag', `# ${tag}`, 'span'))));
+      ? chip(tag, `Filter by tag ${tag}`, 'chip tag', () => onTag(tag))
+      : line('chip tag', tag, 'span'))));
     li.append(row);
   }
 

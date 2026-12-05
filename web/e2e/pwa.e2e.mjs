@@ -261,7 +261,7 @@ test('list: tag filter chips combine with AND; a chosen filter is removable', as
 
 test('list: a tap on a tag of an item filters by it', async () => {
   await p.goto(`${base}/index.html?q=Go+repo`);
-  await clickChip('# go', `document.getElementById('server-list')`);
+  await clickChip('go', `document.getElementById('server-list')`);
   await p.waitFor(`location.search === '?q=Go+repo&tag=go'`, { what: 'tag from item' });
 });
 
@@ -288,7 +288,7 @@ test('list: edit note and tags with the chip editor; PATCH sends only the change
   const patch = await until(() => requests('PATCH', '/api/captures/s1')[0], 'PATCH');
   assert.deepEqual(patch.body, { note: 'new note', tags: ['rust', 'go'] });
   await p.waitFor(`!document.querySelector('.edit-form') && document.querySelector('#server-list .note')?.textContent === 'new note'`, { what: 'updated item' });
-  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#server-list .item-tags button')].map((b) => b.textContent)`), ['# rust', '# go']);
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#server-list .item-tags button')].map((b) => b.textContent)`), ['rust', 'go']);
 });
 
 test('list: archive shows "Archived." then removes the item; the archived view restores it the same way', async () => {
@@ -960,8 +960,11 @@ test('list: a failed row shows the Stuck squirrel and a loaded settled row shows
   try {
     await p.goto(`${base}/index.html?q=Stuck`);
     await p.waitFor(`document.querySelectorAll('#server-list li').length === 2`, { what: 'rows' });
-    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list svg.squirrel-stuck').length`), 1);
-    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list svg.squirrel').length`), 1);
+    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list svg.squirrel-stuck').length`), 0, 'a problem row has no squirrel');
+    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list svg.squirrel').length`), 0);
+    assert.equal(await p.evaluate(`(() => { const e = document.body.appendChild(Object.assign(document.createElement('p'), { className: 'error' })); const warn = getComputedStyle(e).color; e.remove(); return getComputedStyle(document.querySelector('#server-list .run-art .status-help')).color === warn; })()`), true, 'the help text uses the warn colour');
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .run-art .run-col button').textContent`), 'Retry');
+    assert.equal(await p.evaluate(`document.querySelector('#server-list a.url').textContent`), 'example.com/f1', 'the URL shows without the scheme');
     await shotRows('failed');
   } finally {
     mock.state.items.delete('f1');
@@ -974,6 +977,9 @@ test('list: a queued row holds the nut with a waiting bar; reduced motion stops 
   try {
     await p.goto(`${base}/index.html?q=Queued`);
     await p.waitFor(`document.querySelector('#server-list svg.squirrel-holding') && document.querySelector('#server-list .step-bar.waiting') && document.querySelector('#server-list .sq-body')`, { what: 'queued row' });
+    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list .run-progress[data-state="holding"] .step-bar.waiting .seg:not(.done):not(.now)').length`), 4);
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .run-progress[data-state="holding"] .voice').textContent`), 'Queued… got it, next in line.');
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .run-progress[data-state="holding"] .step-label').hidden`), true);
     await shotRows('captured');
     const name = (sel) => p.evaluate(`getComputedStyle(document.querySelector('${sel}')).animationName`);
     assert.notEqual(await name('#server-list .step-bar'), 'none');
@@ -1108,7 +1114,7 @@ test('list: a summarised row shows the summary before small tag pills (#229)', a
 
 test('list: a tag chip in a row adds a tag filter and the count goes up (#229)', async () => {
   await p.goto(`${base}/index.html?q=Go+repo`);
-  await clickChip('# go', `document.getElementById('server-list')`);
+  await clickChip('go', `document.getElementById('server-list')`);
   await p.waitFor(`location.search === '?q=Go+repo&tag=go'`, { what: 'tag from item' });
   await p.waitFor(`document.getElementById('filter-summary').textContent === 'Filters (1)'`, { what: 'count' });
 });

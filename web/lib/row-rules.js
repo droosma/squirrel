@@ -33,3 +33,13 @@ export function isProblem(status) {
 export function activeFilterCount(filters) {
   return [filters.status, filters.sourceType, filters.archived !== 'false', filters.untagged].filter(Boolean).length + filters.tags.length;
 }
+
+/** The URL as the card shows it: host and path without the scheme and a leading 'www.'. An invalid URL stays as it is. */
+export function displayUrl(url) {
+  try {
+    const { host, pathname, search } = new URL(url);
+    return host.replace(/^www\./, '') + (pathname === '/' && !search ? '' : pathname) + search;
+  } catch {
+    return url;
+  }
+}
