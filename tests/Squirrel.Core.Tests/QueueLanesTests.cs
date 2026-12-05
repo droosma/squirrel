@@ -26,6 +26,19 @@ public class QueueLanesTests
     public void A_lane_name_is_1_to_20_lowercase_letters_or_digits_and_not_reserved(string lane, bool valid) =>
         Assert.Equal(valid, QueueLanes.IsValid(lane));
 
+    [Theory]
+    [InlineData("youtube", "media")]
+    [InlineData("web", null)]
+    [InlineData("github", null)]
+    public void Only_youtube_items_get_lane_media(string sourceType, string? lane) => Assert.Equal(lane, QueueLanes.For(sourceType));
+
+    [Fact]
+    public void The_worker_polls_default_then_media_unless_configured()
+    {
+        Assert.Equal("default,media", new Squirrel.Core.Pipeline.WorkerOptions().Lanes);
+        Assert.Equal([null, "media"], QueueLanes.Parse(new Squirrel.Core.Pipeline.WorkerOptions().Lanes));
+    }
+
     [Fact]
     public void The_setting_lists_lanes_in_priority_order_with_default_as_null()
     {
