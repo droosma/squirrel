@@ -1,0 +1,198 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Squirrel.Api.Web;
+using Squirrel.Core;
+
+namespace Squirrel.Tests;
+
+/// <summary>/mcp: bearer token, allow-list, origin and the three read-only tools (D68).</summary>
+public class McpTests : IClassFixture<McpTests.Host>
+{
+    public sealed class Host : IDisposable
+    {
+        public WebHostFactory Factory { get; } = new("Development", true, ("Auth:AllowedUsers", "github:42,github:43"));
+
+        public void Dispose() => Factory.Dispose();
+    }
+
+    private readonly HttpClient client;
+    private readonly IServiceProvider services;
+
+    public McpTests(Host host)
+    {
+        client = host.Factory.Client();
+        services = host.Factory.Services;
+    }
+
+    private async Task<string> Token(string user = "github:42")
+    {
+        var parts = user.Split(':');
+        return (await services.GetRequiredService<AccessTokenService>().CreateAsync(parts[0], parts[1], "t", CancellationToken.None)).Secret;
+    }
+
+    private static async Task<(HttpStatusCode Status, JsonElement Body)> Rpc(HttpClient http, string? bearer, string method, object? parameters = null, string? origin = null, string? forgedPrincipal = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1, method, @params = parameters ?? new { } }), Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        if (bearer is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        }
+
+        if (origin is not null)
+        {
+            request.Headers.Add("Origin", origin);
+        }
+
+        if (forgedPrincipal is not null)
+        {
+            request.Headers.Add("x-ms-client-principal", forgedPrincipal);
+        }
+
+        var response = await http.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        var json = text.Split('\n').Select(line => line.Trim()).FirstOrDefault(line => line.StartsWith('{') || line.StartsWith("data:"))?.Replace("data:", "").Trim() ?? "null";
+        return (response.StatusCode, JsonDocument.Parse(json).RootElement.Clone());
+    }
+
+    private async Task<string> Capture(string user, string url)
+    {
+        var id = Guid.NewGuid().ToString();
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/captures")
+        {
+            Content = new StringContent(
+                JsonSerializer.Serialize(new { schemaVersion = 1, id, url, title = "mcp item", text = "", note = "n", capturedAt = "2026-11-27T20:15:30.000Z", client = "pwa/1" }),
+                Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add(WebHostFactory.TestUserHeader, user);
+        Assert.True((await client.SendAsync(request)).IsSuccessStatusCode);
+        return id;
+    }
+
+    [Fact]
+    public async Task No_bad_expired_and_revoked_tokens_all_get_the_same_401()
+    {
+        var store = services.GetRequiredService<IAccessTokenStore>();
+        var expiredSecret = AccessTokenService.Prefix + "expired";
+        await store.CreateAsync(new AccessToken("e1", "github", "42", "e", AccessTokenService.Hash(expiredSecret), DateTimeOffset.UtcNow.AddDays(-9), DateTimeOffset.UtcNow.AddDays(-1)), default);
+        var revokedSecret = await Token();
+        var created = await store.ListAsync("github", "42", default);
+        await store.RevokeAsync("github", "42", created.First(t => t.Hash == AccessTokenService.Hash(revokedSecret)).Id, DateTimeOffset.UtcNow, default);
+
+        var bodies = new List<string>();
+        foreach (var bearer in new string?[] { null, "sqp_nope", expiredSecret, revokedSecret })
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "/mcp") { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+            if (bearer is not null)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+            }
+
+            var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            bodies.Add(await response.Content.ReadAsStringAsync());
+        }
+
+        Assert.Single(bodies.Distinct());
+    }
+
+    [Fact]
+    public async Task A_valid_token_of_a_user_off_the_allow_list_gets_403()
+    {
+        var (status, _) = await Rpc(client, await Token("github:99"), "tools/list");
+
+        Assert.Equal(HttpStatusCode.Forbidden, status);
+    }
+
+    [Fact]
+    public async Task A_forged_client_principal_gets_401()
+    {
+        var forged = Convert.ToBase64String(Encoding.UTF8.GetBytes("""{"identityProvider":"github","userId":"42","userRoles":["authenticated"]}"""));
+
+        var (status, _) = await Rpc(client, null, "tools/list", forgedPrincipal: forged);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, status);
+    }
+
+    [Fact]
+    public async Task A_bearer_token_does_not_work_on_api()
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, "/api/captures");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await Token());
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(request)).StatusCode);
+    }
+
+    [Fact]
+    public async Task An_invalid_origin_gets_403_and_no_origin_passes()
+    {
+        var token = await Token();
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await Rpc(client, token, "tools/list", origin: "https://evil.example")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await Rpc(client, token, "tools/list")).Status);
+    }
+
+    [Fact]
+    public async Task Tools_list_shows_exactly_the_three_read_only_tools()
+    {
+        var (status, body) = await Rpc(client, await Token(), "tools/list");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        var names = body.GetProperty("result").GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()!).Order().ToArray();
+        Assert.Equal(["get_item", "list_tags", "search_items"], names);
+    }
+
+    [Fact]
+    public async Task Tools_return_what_api_returns_for_the_same_user_and_not_other_errors()
+    {
+        var token = await Token();
+        var id = await Capture("github:42", "https://github.com/o/r");
+
+        var (_, search) = await Rpc(client, token, "tools/call", new { name = "search_items", arguments = new { q = "mcp" } });
+        var items = JsonDocument.Parse(search.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!).RootElement.GetProperty("items");
+        Assert.Contains(items.EnumerateArray(), item => item.GetProperty("id").GetString() == id);
+
+        var (_, get) = await Rpc(client, token, "tools/call", new { name = "get_item", arguments = new { id } });
+        Assert.Contains(id, get.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
+
+        var (_, tags) = await Rpc(client, token, "tools/call", new { name = "list_tags", arguments = new { } });
+        Assert.False(tags.GetProperty("result").TryGetProperty("isError", out var tagError) && tagError.GetBoolean());
+
+        var (_, missing) = await Rpc(client, token, "tools/call", new { name = "get_item", arguments = new { id = "nope" } });
+        Assert.True(missing.GetProperty("result").GetProperty("isError").GetBoolean());
+        Assert.Contains("nope", missing.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
+
+        var (_, bad) = await Rpc(client, token, "tools/call", new { name = "search_items", arguments = new { archived = "x" } });
+        Assert.Contains("invalid-filter", bad.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
+    }
+}
+
+public class McpRateLimitTests : IDisposable
+{
+    private readonly WebHostFactory factory = new("Development", false);
+
+    public void Dispose() => factory.Dispose();
+
+    [Fact]
+    public async Task Failed_tokens_get_429_after_the_limit()
+    {
+        var client = factory.Client();
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < McpSetup.FailureLimit + 1; i++)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "/mcp") { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "sqp_bad");
+            statuses.Add((await client.SendAsync(request)).StatusCode);
+        }
+
+        Assert.All(statuses.Take(McpSetup.FailureLimit), s => Assert.Equal(HttpStatusCode.Unauthorized, s));
+        Assert.Equal(HttpStatusCode.TooManyRequests, statuses[^1]);
+    }
+}

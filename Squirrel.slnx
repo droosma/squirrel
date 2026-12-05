@@ -4,6 +4,7 @@
     <Project Path="src/Squirrel.Api.Web/Squirrel.Api.Web.csproj" />
     <Project Path="src/Squirrel.Api/Squirrel.Api.csproj" />
     <Project Path="src/Squirrel.Core/Squirrel.Core.csproj" />
+    <Project Path="src/Squirrel.Mcp/Squirrel.Mcp.csproj" />
     <Project Path="src/Squirrel.Pipeline/Squirrel.Pipeline.csproj" />
     <Project Path="src/Squirrel.Worker/Squirrel.Worker.csproj" />
   </Folder>
