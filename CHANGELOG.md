@@ -27,6 +27,7 @@ This release adds access tokens and a read-only MCP endpoint, makes search match
 - Internal: YouTube items go to their own queue lane `media`. The YouTube adapter itself is not in this release (#295, D77).
 - Internal: the old jsonb steps column is no longer written. The column stays until a later release (#23 step 3 of 4).
 - Internal: CI skips docs-only PRs, and the PostgreSQL suite runs in local verify (#302, D78).
+- Internal: new knowledge tables (topics, entities, claims, links) for the coming knowledge graph. They are not used yet, and the update creates them by itself (#310, D80).
 
 ## [0.11.0] - 2026-12-05
 
