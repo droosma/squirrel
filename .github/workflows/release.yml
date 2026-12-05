@@ -102,9 +102,13 @@ jobs:
             dist/*.sha256
             dist/*.sigstore.json
 
+  # The install, update and rollback tests run before anything is published (CQ-12-03).
+  deploy-tests:
+    uses: ./.github/workflows/deploy-tests.yml
+
   release:
     name: release (extension + GitHub release)
-    needs: server
+    needs: [server, deploy-tests]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

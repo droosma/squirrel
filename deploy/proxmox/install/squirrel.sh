@@ -387,6 +387,8 @@ cmd_update() {
     if [ -n "$old" ]; then
         echo "error: release $new is not healthy, switching back to $old" >&2
         switch_to "$old"
+        # The new tools and init scripts stay installed: the old release installs its own again (CQ-12-23).
+        bash "$ROOT/releases/$old/deploy/proxmox/install/squirrel.sh" tools "$ROOT/releases/$old" || echo "warning: the tools of release $old were not restored" >&2
         restart_at="$(now_utc)"
         restart_services || echo "warning: a service did not restart" >&2
         wait_healthy "$restart_at" || echo "error: release $old is not healthy either" >&2
@@ -452,7 +454,11 @@ cmd_os_upgrade() {
     fi
     log "Packages changed: restarting postgresql, squirrel-web and squirrel-worker"
     restart_at="$(now_utc)"
-    restart_postgresql_alone
+    # A failed PostgreSQL restart must not leave web and worker stopped (CQ-12-22): start them again, then report.
+    if ! restart_postgresql_alone; then
+        restart_services || echo "warning: a service did not restart" >&2
+        die "postgresql did not restart after the OS update"
+    fi
     refresh_collations
     restart_services || echo "warning: a service did not restart" >&2
     wait_healthy "$restart_at" || die "Squirrel is not healthy after the OS update. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"

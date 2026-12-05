@@ -203,10 +203,25 @@ check "squirrel-update refuses a real attestation of another file (cosign)" lxc_
 lxc "rm $V4_FILE.sigstore.json"
 check "current release is still $V2 after the refusals" current_is "$V2"
 
+# CQ-12-04: the release that runs after a rollback must work on the new schema: one capture is written and read, and
+# its worker run adds a step row. The URL refuses the connection, so the fetch step ends as a (failed) result at once.
+rollback_writes() {
+    local id="rollback-$RANDOM" n
+    lxc "su -s /bin/sh postgres -c \"psql -q -v ON_ERROR_STOP=1 squirrel -c \\\"INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client) VALUES ('$id', 2, 'http://127.0.0.1:9/', 'web', 'captured', now(), now(), 'test'); INSERT INTO queue_jobs (item_id, reason) VALUES ('$id', 'captured')\\\"\"" || return 1
+    [ "$(lxc "su -s /bin/sh postgres -c \"psql -tA squirrel -c \\\"SELECT count(*) FROM captures WHERE id = '$id'\\\"\"")" = 1 ] || return 1
+    for _ in $(seq 60); do
+        n="$(lxc "su -s /bin/sh postgres -c \"psql -tA squirrel -c \\\"SELECT count(*) FROM capture_steps WHERE item_id = '$id'\\\"\"")"
+        [ "$n" -gt 0 ] && return 0
+        sleep 2
+    done
+    echo "no step row for $id after the rollback"; return 1
+}
+
 echo "== Rollback"
 lxc "squirrel-rollback" || fail "squirrel-rollback exits 0"
 check "current release is $V1 after the rollback" current_is "$V1"
 check "/health is 200 after the rollback" healthy
+check "a capture is written and processed after the rollback" rollback_writes
 
 echo "== Broken update $V3 (must switch back)"
 if lxc "squirrel-update --from /root/$(basename "$(tarball "$V3")") --skip-provenance"; then fail "broken update exits non-zero"; else pass "broken update exits non-zero"; fi
