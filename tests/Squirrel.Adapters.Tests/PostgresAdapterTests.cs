@@ -22,7 +22,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await Contexts.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -172,5 +172,15 @@ public class PostgresSchemaTests
         Assert.Equal("secret", Unprotect(Protect("secret")));
         await using var check = await TestServers.Contexts(connectionString).CreateDbContextAsync();
         Assert.Single(await check.DataProtectionKeys.ToListAsync());
+    }
+}
+
+[Trait("Backend", "Postgres")]
+public class PostgresAccessTokenStoreTests(PostgresDatabase database) : AccessTokenStoreContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<IAccessTokenStore> EmptyStoreAsync()
+    {
+        await database.TruncateAsync();
+        return new PostgresAccessTokenStore(database.Contexts);
     }
 }

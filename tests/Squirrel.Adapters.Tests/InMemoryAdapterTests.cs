@@ -75,3 +75,8 @@ internal sealed class FakeClock : TimeProvider
 
     public override DateTimeOffset GetUtcNow() => Now;
 }
+
+public class InMemoryAccessTokenStoreTests : AccessTokenStoreContract
+{
+    protected override Task<IAccessTokenStore> EmptyStoreAsync() => Task.FromResult<IAccessTokenStore>(new InMemoryAccessTokenStore());
+}

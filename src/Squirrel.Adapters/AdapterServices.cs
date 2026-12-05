@@ -13,7 +13,7 @@ public static class AdapterServices
 {
     /// <summary>
     /// Store:Provider = InMemory | Cosmos | Postgres; Queue:Provider = InMemory | StorageQueue | Postgres. Postgres uses Postgres:ConnectionString.
-    /// Registers ICaptureStore, IProcessingQueue and, for InMemory and Postgres, IContentStore, IStepStore and IHeartbeatStore.
+    /// Registers ICaptureStore, IProcessingQueue and, for InMemory and Postgres, IContentStore, IStepStore, IHeartbeatStore and IAccessTokenStore.
     /// Cosmos has neither: Azure is a capture-only target (D47).
     /// No host changes the schema: the migration bundle does (D30).
     /// </summary>
@@ -33,6 +33,7 @@ public static class AdapterServices
                 services.AddSingleton<IContentStore>(sp => sp.GetRequiredService<InMemoryCaptureStore>());
                 services.AddSingleton<IStepStore>(sp => sp.GetRequiredService<InMemoryCaptureStore>());
                 services.AddSingleton<IHeartbeatStore, InMemoryHeartbeatStore>();
+                services.AddSingleton<IAccessTokenStore, InMemoryAccessTokenStore>();
                 break;
             case "Cosmos":
                 services.AddSingleton(_ => AdapterConfiguration.CosmosContainer(config));
@@ -43,6 +44,7 @@ public static class AdapterServices
                 services.AddSingleton<IContentStore, PostgresContentStore>();
                 services.AddSingleton<IStepStore, PostgresStepStore>();
                 services.AddSingleton<IHeartbeatStore, PostgresHeartbeatStore>();
+                services.AddSingleton<IAccessTokenStore, PostgresAccessTokenStore>();
                 break;
             default:
                 throw new InvalidOperationException($"Store:Provider '{config["Store:Provider"]}' is not supported. Use InMemory, Cosmos or Postgres.");

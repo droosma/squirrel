@@ -141,6 +141,16 @@ async function pageShots(name, height = 700) {
   await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, p.sessionId);
 }
 
+// Proof shots of the token dialog at 390px and 1280px (SHOT=<prefix>), light scheme.
+async function tokenShots(name) {
+  if (!process.env.SHOT) return;
+  for (const [width, height, mobile] of [[390, 760, true], [1280, 800, false]]) {
+    await browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile }, p.sessionId);
+    const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+    await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-${name}-${width}.png`, Buffer.from(data.data, 'base64'));
+  }
+}
+
 test('share -> note page: tap two suggestions, add one new tag, save; the POST body matches contract v2', async () => {
   await share({ title: 'Cool repo', text: 'Look at https://github.com/a/b', url: '' });
   assert.equal(await p.evaluate(`document.getElementById('share-title').textContent`), 'Cool repo');
@@ -1315,6 +1325,37 @@ test('list: the account menu opens with Enter and a click, shows name and Log ou
   } finally {
     mock.state.auth = true;
   }
+});
+
+test('account menu: create a token (secret shown once, Copy), then revoke it (#274)', async () => {
+  mock.state.tokens = [];
+  await p.goto(`${base}/index.html`);
+  await p.waitFor(`document.querySelector('.account-menu summary')`, { what: 'account menu' });
+  await p.evaluate(`document.querySelector('.account-menu summary').click()`);
+  await p.evaluate(`[...document.querySelectorAll('.account-panel button')].find((b) => b.textContent === 'Access tokens').click()`);
+  await p.waitFor(`document.querySelector('dialog.token-dialog[open]')`, { what: 'token dialog' });
+  assert.equal(await p.evaluate(`!document.querySelector('.account-menu').open`), true);
+  await p.waitFor(`document.querySelector('.token-message').textContent === 'No tokens yet.'`, { what: 'empty list' });
+
+  await p.evaluate(`(() => { const f = document.querySelector('.token-form'); f.name.value = 'laptop'; f.requestSubmit(); })()`);
+  await p.waitFor(`!document.querySelector('.token-secret').hidden`, { what: 'secret box' });
+  assert.equal(await p.evaluate(`document.querySelector('.token-value').textContent`), 'sqp_mockt1');
+  assert.equal(await p.evaluate(`document.querySelector('.token-row strong').textContent`), 'laptop');
+  assert.equal(await p.evaluate(`document.querySelector('.token-list').textContent.includes('sqp_')`), false); // the list never shows the secret
+  assert.equal(await p.evaluate(`[...document.querySelectorAll('.token-secret button')].some((b) => b.textContent === 'Copy')`), true);
+  await tokenShots('tokens-secret');
+
+  await p.evaluate(`[...document.querySelectorAll('.token-secret button')].find((b) => b.textContent === 'I have copied it').click()`);
+  assert.equal(await p.evaluate(`document.querySelector('.token-secret').hidden && document.querySelector('.token-value') === null`), true);
+  await tokenShots('tokens-list');
+
+  await p.evaluate(`document.querySelector('.token-row button').click()`);
+  await p.waitFor(`document.querySelector('.token-row.token-revoked') && !document.querySelector('.token-row button')`, { what: 'revoked row, no Revoke button' });
+  assert.match(await p.evaluate(`document.querySelector('.token-meta').textContent`), /^revoked \d{4}-\d{2}-\d{2}/);
+  assert.equal(requests('DELETE', '/api/tokens/t1').length, 1);
+  await tokenShots('tokens-revoked');
+  await p.evaluate(`document.querySelector('.token-dialog > button.secondary').click()`);
+  await p.waitFor(`!document.querySelector('dialog')`, { what: 'dialog removed' });
 });
 
 test('list: search and Filters share one row at 390px (#238)', async () => {

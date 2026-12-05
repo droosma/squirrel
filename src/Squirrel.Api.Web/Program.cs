@@ -18,6 +18,14 @@ builder.Services.AddSquirrelDataProtection(config);
 builder.Services.AddSquirrelForwardedHeaders(config);
 builder.AddSquirrelAuth();
 
+// Tokens need a store that has IAccessTokenStore. Cosmos has none (D47), so the token routes do not exist there.
+var hasTokens = builder.Services.Any(d => d.ServiceType == typeof(IAccessTokenStore));
+if (hasTokens)
+{
+    builder.Services.AddSingleton<AccessTokenService>();
+    builder.Services.AddSingleton<TokenEndpoints>();
+}
+
 var app = builder.Build();
 
 app.UseForwardedHeaders();
@@ -60,6 +68,17 @@ api.MapPost("/captures/{id}/reprocess", (HttpContext context, string id, Capture
     WithBody(context, body => endpoints.ReprocessAsync(SquirrelAuth.Caller(context.User), id, body, context.RequestAborted)));
 api.MapGet("/tags", async (HttpContext context, CaptureEndpoints endpoints) =>
     ToResult(await endpoints.ListTagsAsync(SquirrelAuth.Caller(context.User), context.RequestAborted)));
+
+// Personal access tokens (D68): cookie only, the same guards as every /api route. Each call reads and changes only the caller's tokens.
+if (hasTokens)
+{
+    api.MapGet("/tokens", async (HttpContext context, TokenEndpoints endpoints) =>
+        ToResult(await endpoints.ListAsync(SquirrelAuth.Caller(context.User), context.RequestAborted)));
+    api.MapPost("/tokens", (HttpContext context, TokenEndpoints endpoints) =>
+        WithBody(context, body => endpoints.PostAsync(SquirrelAuth.Caller(context.User), body, context.RequestAborted)));
+    api.MapDelete("/tokens/{id}", async (HttpContext context, string id, TokenEndpoints endpoints) =>
+        ToResult(await endpoints.DeleteAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
+}
 
 // Without an active service worker, a share cannot be saved. Same rule as staticwebapp.config.json.
 app.MapMethods("/share-target", ["GET", "POST"], () => Results.Redirect("/index.html?share=lost"));
