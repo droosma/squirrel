@@ -69,6 +69,7 @@ switch_back_case() {
     local t; t="$(mktemp -d)"
     mkdir -p "$t/root/releases/1.0.0/deploy/proxmox/install" "$t/root/releases/2.0.0/deploy/proxmox/install" "$t/lib"
     for v in 1.0.0 2.0.0; do
+        # shellcheck disable=SC2016 # the $1 belongs to the generated script
         printf '#!/bin/sh\ncase "$1" in tools) echo %s > "%s/initd" ;; esac\n' "$v" "$t/lib" > "$t/root/releases/$v/deploy/proxmox/install/squirrel.sh"
     done
     echo 2.0.0 > "$t/root/releases/2.0.0/VERSION"; : > "$t/root/releases/2.0.0/efbundle"
