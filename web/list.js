@@ -9,7 +9,7 @@ import { createDraft, draftKeys } from './lib/draft.js';
 import { buildQuery, editBody, failureMessage, fetchCounts, FROM_STEPS, hasFilters, linkCountLabel, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
 import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
-import { activeFilterCount, archiveOutcome, groupCount, isProblem, rowHeading, STATUS_GROUPS, statusBox, suggestionPatch, toneFor } from './lib/row-rules.js';
+import { activeFilterCount, archiveOutcome, groupCount, isProblem, problemLine, rowHeading, STATUS_GROUPS, statusBox, suggestionPatch, toneFor } from './lib/row-rules.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
 import { connectLive } from './lib/live.js';
@@ -425,9 +425,15 @@ function artBox(state, width, item, li) {
   box.dataset.state = state;
   const col = line('run-col', '', 'div');
   col.append(line('voice', VOICE[state]));
-  if (state === 'stuck') col.append(line('status-help', statusHelp(item.status)), retryButton(item, li, li.querySelector('p.status')));
+  if (state === 'stuck') col.append(...reasonLines(item), retryButton(item, li, li.querySelector('p.status')));
   box.append(...(state === 'stuck' ? [col] : [squirrelArt(document, state, width), col])); // a problem row has no squirrel
   return box;
+}
+
+// Why a problem row stopped: the `step: message` line (contract v5), then the status help when it adds something.
+function reasonLines(item) {
+  const text = problemLine(item);
+  return [text && line('problem-line status-help', text), statusHelp(item.status) && line('status-help', statusHelp(item.status))].filter(Boolean);
 }
 
 function retryButton(item, li, message) {
@@ -453,8 +459,10 @@ async function startReprocess(item, li, message, from) {
 function setRowArt(li, state, width, item) {
   const old = li.querySelector(':scope > .run-art');
   if (old?.dataset.state === state) {
-    const help = old.querySelector('.status-help');
-    if (help && item) help.textContent = statusHelp(item.status);
+    if (item) {
+      old.querySelectorAll('.status-help').forEach((e) => e.remove());
+      old.querySelector('.run-col > .voice').after(...reasonLines(item));
+    }
     return;
   }
   old?.remove();

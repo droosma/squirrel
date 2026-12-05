@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { activeFilterCount, groupCount, displayUrl, archiveOutcome, isProblem, rowHeading, suggestionPatch, toneFor } from '../lib/row-rules.js';
+});
+
+import { activeFilterCount, groupCount, displayUrl, archiveOutcome, isProblem, problemLine, suggestionPatch, toneFor } from '../lib/row-rules.js';
 import { suggestionsFor } from '../lib/suggestions.js';
 
 test('suggestionPatch adds the tapped tag after the item tags', () => {
@@ -84,4 +87,11 @@ test('rowHeading shows the short link once for an untitled row', () => {
   assert.deepEqual(rowHeading({ title: 'T' }), { title: 'T', showUrlLine: false });
   assert.deepEqual(rowHeading({ url }), { title: 'example.com/members/article', showUrlLine: false });
   assert.deepEqual(rowHeading({}), { title: '(no title)', showUrlLine: false });
+});
+
+test('problemLine is step: message, or null without a problem', () => {
+  assert.equal(problemLine({ status: 'failed', problem: { step: 'fetch', message: 'the page answered 403' } }), 'fetch: the page answered 403');
+  assert.equal(problemLine({ status: 'failed', problem: null }), null);
+  assert.equal(problemLine({ status: 'failed' }), null);
+  assert.equal(problemLine({ status: 'blocked-quota', problem: { step: 'summarise', message: 'limit' } }), 'summarise: limit');
 });
