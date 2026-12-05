@@ -65,6 +65,75 @@ public class GitHubLinksTests
             new GitHubLinks(new ThrowingGitHub(new TaskCanceledException()), new GitHubOptions()).RunAsync(Context("see github.com/a/b"), cts.Token));
     }
 
+    private const string ReelPage = """
+        <html><head><meta name="keywords" content="openai,mcpfs,agent building,folder structure,cli,token usage,model collection"></head>
+        <body><ul class="comments"><li>@stranger try https://github.com/hyperlibs/hyperstackhtmx</li></ul></body></html>
+        """;
+
+    private static async Task<(StepOutcome Outcome, PipelineContext Context)> RunPage(IGitHubClient github, string html, string caption = "comment MCP for the link")
+    {
+        var context = Context(caption);
+        context.Page = new FetchedPage(new Uri("https://www.instagram.com/reel/Dgkmm3yIXNy/"), "text/html", html);
+        return (await new GitHubLinks(github, new GitHubOptions()).RunAsync(context, CancellationToken.None), context);
+    }
+
+    [Fact]
+    public async Task Page_keywords_find_the_repository_and_a_comment_never_counts()
+    {
+        var github = new StubGitHub(repo: (o, n) => $"{o}/{n}" == "openai/mcpfs" ? Repo("openai/mcpfs") : null);
+
+        var (_, context) = await RunPage(github, ReelPage);
+
+        Assert.Equal([new ItemLink("https://github.com/openai/mcpfs", "confirmed", "openai/mcpfs")], context.Links);
+        Assert.Equal(["repo openai/mcpfs"], github.Calls);
+    }
+
+    [Fact]
+    public async Task A_caption_repository_wins_and_no_keyword_lookup_runs()
+    {
+        var github = new StubGitHub(repo: (o, n) => Repo($"{o}/{n}"));
+
+        var (_, context) = await RunPage(github, ReelPage, "see github.com/a/b");
+
+        Assert.Equal(["repo a/b"], github.Calls);
+        Assert.Equal("a/b", Assert.Single(context.Links!).Title);
+    }
+
+    [Fact]
+    public async Task Keyword_lookups_are_capped_at_6_pairs_and_1_search()
+    {
+        var github = new StubGitHub();
+        var keywords = string.Join(",", Enumerable.Range(1, 8).Select(i => $"k{i}"));
+
+        var (_, context) = await RunPage(github, $"<meta name=\"keywords\" content=\"{keywords}\">");
+
+        Assert.Equal(6, github.Calls.Count(c => c.StartsWith("repo ")));
+        Assert.Equal(["search k1 in:name"], github.Calls.Where(c => c.StartsWith("search")));
+        Assert.Empty(context.Links!);
+    }
+
+    [Theory]
+    [InlineData(50, "confirmed")]
+    [InlineData(49, "guess")]
+    public async Task A_name_search_match_needs_enough_stars_to_be_confirmed(int stars, string status)
+    {
+        var github = new StubGitHub(matches: [Repo("x/other") with { Stars = 999 }, Repo("x/mcpfs") with { Stars = stars }]);
+
+        var (_, context) = await RunPage(github, "<meta name=\"keywords\" content=\"mcpfs\">");
+
+        Assert.Equal(["search mcpfs in:name"], github.Calls);
+        Assert.Equal([new ItemLink("https://github.com/x/mcpfs", status, "x/mcpfs")], context.Links);
+    }
+
+    [Fact]
+    public async Task A_github_error_during_the_keyword_lookup_keeps_the_stored_links()
+    {
+        var (outcome, context) = await RunPage(new StubGitHub(down: true), ReelPage);
+
+        Assert.Equal("rate limited", outcome.Result!["error"]!.GetValue<string>());
+        Assert.Null(context.Links);
+    }
+
     [Fact]
     public async Task A_github_url_in_the_caption_is_confirmed_by_the_api()
     {
