@@ -78,13 +78,13 @@ public sealed class YtDlpRunnerTests : IDisposable
         }
 
         var marker = Path.Combine(folder.FullName, "grandchild");
-        var runner = Script($"sh -c 'sleep 3; touch {marker}' & wait");
+        var runner = Script($"sh -c 'sleep 6; touch {marker}' & wait");
         var clock = Stopwatch.StartNew();
 
-        await Assert.ThrowsAsync<TimeoutException>(() => runner.RunAsync([], TimeSpan.FromMilliseconds(1500), CancellationToken.None));
+        await Assert.ThrowsAsync<TimeoutException>(() => runner.RunAsync([], TimeSpan.FromSeconds(4), CancellationToken.None));
 
-        await Task.Delay(3500);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10));
+        await Task.Delay(3500); // the grandchild would touch the marker at 6 s, 2 s after the kill
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(12));
         Assert.False(File.Exists(marker), "the grandchild survived the kill");
     }
 
