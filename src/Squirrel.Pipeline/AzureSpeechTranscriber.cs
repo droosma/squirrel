@@ -30,11 +30,8 @@ public sealed class AzureSpeechTranscriber(HttpClient http, AzureSpeechOptions o
     public const string ApiVersion = "2024-11-15";
     public const int Attempts = 3;
 
-    /// <summary>Documented limit: less than 500 MB (Microsoft Learn, fast transcription).</summary>
+    /// <summary>Documented limits: less than 500 MB and less than 5 hours (Microsoft Learn, fast transcription). 16 kHz mono WAV of 500 MB is 4.5 hours, so the size limit alone covers both.</summary>
     public const long MaxBytes = 500L * 1024 * 1024;
-
-    /// <summary>Documented limit: less than 5 hours.</summary>
-    public static readonly TimeSpan MaxDuration = TimeSpan.FromHours(5);
 
     private const double MinCoverage = 0.85;
     private const int WavHeaderBytes = 44;
@@ -56,11 +53,12 @@ public sealed class AzureSpeechTranscriber(HttpClient http, AzureSpeechOptions o
     public async Task<string> TranscribeAsync(string wavPath, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var size = new FileInfo(wavPath).Length;
-        var seconds = Math.Max(0, size - WavHeaderBytes) / (double)WavBytesPerSecond;
-        if (size >= MaxBytes || seconds >= MaxDuration.TotalSeconds)
+        if (size >= MaxBytes)
         {
-            throw new TranscriptionLimitException($"azure-speech limit: {size / 1048576} MB and {seconds / 60:0} min, limit 500 MB and 5 h.");
+            throw new TranscriptionLimitException($"azure-speech limit: {size / 1048576} MB, limit 500 MB.");
         }
+
+        var seconds = Math.Max(0, size - WavHeaderBytes) / (double)WavBytesPerSecond;
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);

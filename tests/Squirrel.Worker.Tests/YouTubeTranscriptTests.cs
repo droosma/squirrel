@@ -235,6 +235,23 @@ public sealed class YouTubeTranscriptTests : IDisposable
     }
 
     [Fact]
+    public async Task The_source_names_the_engine_and_the_content_is_referenced()
+    {
+        var whisper = Result(await Run(Ytdlp(auto: null, manual: null), Context(languages: [])));
+        Assert.Equal("whisper", whisper.GetProperty("source").GetString());
+        Assert.Equal(Artifacts.Text, whisper.GetProperty("contentRef").GetString());
+        Assert.Equal("spoken words".Length, whisper.GetProperty("contentLength").GetInt32());
+
+        var stub = new StubHttp(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"combinedPhrases":[{"text":"azure words"}],"phrases":[]}""") });
+        var azure = new AzureSpeechTranscriber(new HttpClient(stub), new AzureSpeechOptions { Endpoint = "https://x", Key = "k" });
+        var handler = new YouTubeTranscript(Ytdlp(auto: null, manual: null), proxy, converter, azure, new MediaOptions { TempRoot = root }, new YouTubeOptions());
+        var outcome = await handler.RunAsync(Context(languages: []), CancellationToken.None);
+        Assert.Equal("azure-speech", Result(outcome).GetProperty("source").GetString());
+        Assert.DoesNotContain("\"k\"", outcome.Result!.ToJsonString());
+        Assert.Equal(("YouTubeTranscript", "1"), (handler.Name, handler.Version));
+    }
+
+    [Fact]
     public async Task A_transcription_timeout_is_a_final_failed_result_and_the_folder_is_gone()
     {
         var transcriber = new FakeTranscriber(_ => throw new TimeoutException("whisper-cli did not finish"));

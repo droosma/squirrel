@@ -76,6 +76,103 @@ public sealed class AzureSpeechTranscriberTests : IDisposable
         Assert.Contains("incomplete", error.Message);
     }
 
+    private static Task<string> Run(AzureSpeechTranscriber t, string path, TimeSpan? timeout = null) => t.TranscribeAsync(path, timeout ?? TimeSpan.FromMinutes(1), CancellationToken.None);
+
+    [Fact]
+    public async Task A_last_phrase_at_exactly_85_percent_passes()
+    {
+        var stub = new StubHttp(_ => Reply(HttpStatusCode.OK, Json(85)));
+
+        Assert.Equal("hello there world", await Run(Make(stub), wav));
+    }
+
+    [Fact]
+    public async Task The_request_carries_the_audio_and_the_locales_definition()
+    {
+        string? body = null;
+        var capture = new StubHttp(r =>
+        {
+            body = r.Content!.ReadAsStringAsync().Result;
+            return Reply(HttpStatusCode.OK, Json(99));
+        });
+
+        await Run(Make(capture), wav);
+
+        Assert.Contains("name=audio", body);
+        Assert.Contains("name=definition", body);
+        Assert.Contains("\"locales\":[\"en-US\",\"nl-NL\"]", body);
+    }
+
+    [Theory]
+    [InlineData(500, 3)]
+    [InlineData(400, 1)]
+    public async Task Only_429_and_5xx_are_retried(int status, int calls)
+    {
+        var stub = new StubHttp(_ => Reply((HttpStatusCode)status));
+
+        var error = await Assert.ThrowsAsync<TranscriptionException>(() => Run(Make(stub), wav));
+        Assert.StartsWith("azure-speech failed: HTTP " + status, error.Message);
+        Assert.Equal(calls, stub.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_401_says_the_key_was_refused()
+    {
+        var error = await Assert.ThrowsAsync<TranscriptionException>(() => Run(Make(new StubHttp(_ => Reply(HttpStatusCode.Forbidden))), wav));
+        Assert.Contains("refused the key: HTTP 403", error.Message);
+    }
+
+    [Fact]
+    public async Task The_backoff_waits_and_uses_the_next_step_for_the_second_retry()
+    {
+        var transcriber = new AzureSpeechTranscriber(new HttpClient(new StubHttp(_ => Reply(HttpStatusCode.TooManyRequests))), new AzureSpeechOptions { Endpoint = "https://x", Key = Key })
+        {
+            Backoff = [TimeSpan.Zero, TimeSpan.FromMilliseconds(300)],
+        };
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        await Assert.ThrowsAsync<TranscriptionException>(() => Run(transcriber, wav));
+
+        Assert.InRange(watch.ElapsedMilliseconds, 280, 550);
+    }
+
+    private sealed class Hang : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return new HttpResponseMessage();
+        }
+    }
+
+    [Fact]
+    public async Task A_slow_service_gives_a_timeout()
+    {
+        var transcriber = new AzureSpeechTranscriber(new HttpClient(new Hang()), new AzureSpeechOptions { Endpoint = "https://x", Key = Key });
+
+        var error = await Assert.ThrowsAsync<TimeoutException>(() => Run(transcriber, wav, TimeSpan.FromMilliseconds(50)));
+        Assert.Contains("azure-speech took longer", error.Message);
+    }
+
+    [Fact]
+    public async Task A_caller_cancel_is_not_a_timeout()
+    {
+        var transcriber = new AzureSpeechTranscriber(new HttpClient(new Hang()), new AzureSpeechOptions { Endpoint = "https://x", Key = Key });
+        using var cts = new CancellationTokenSource(50);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => transcriber.TranscribeAsync(wav, TimeSpan.FromMinutes(1), cts.Token));
+    }
+
+    [Fact]
+    public void The_options_have_defaults_and_the_description_names_the_locales()
+    {
+        var options = new AzureSpeechOptions();
+        Assert.Equal("", options.Endpoint);
+        Assert.Equal("", options.Key);
+        Assert.Equal("en-US,nl-NL", options.Locales);
+        Assert.Equal("azure-speech api=2024-11-15 locales=en-US,nl-NL", new AzureSpeechTranscriber(new HttpClient(), options).Description);
+    }
+
     [Fact]
     public async Task Audio_over_the_size_limit_ends_with_the_limit_reason_and_sends_nothing()
     {
@@ -88,7 +185,8 @@ public sealed class AzureSpeechTranscriberTests : IDisposable
             }
 
             var stub = new StubHttp(_ => Reply(HttpStatusCode.OK, Json(99)));
-            await Assert.ThrowsAsync<TranscriptionLimitException>(() => Make(stub).TranscribeAsync(big, TimeSpan.FromMinutes(1), CancellationToken.None));
+            var error = await Assert.ThrowsAsync<TranscriptionLimitException>(() => Make(stub).TranscribeAsync(big, TimeSpan.FromMinutes(1), CancellationToken.None));
+            Assert.Equal("azure-speech limit: 500 MB, limit 500 MB.", error.Message);
             Assert.Empty(stub.Requests);
         }
         finally
@@ -120,6 +218,7 @@ public sealed class AzureSpeechTranscriberTests : IDisposable
         var error = Assert.Throws<InvalidOperationException>(() =>
             WorkerSetup.CreateTranscriber(Options(("Transcriber", "azure-speech"), ("AzureSpeech:Endpoint", endpoint), ("AzureSpeech:Key", key))));
         Assert.DoesNotContain(Key, error.Message);
+        Assert.Contains("Media:AzureSpeech:Endpoint", error.Message);
     }
 
     [Fact]
