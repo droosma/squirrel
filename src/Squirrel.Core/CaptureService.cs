@@ -47,7 +47,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
     public async Task<CaptureListResponse> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
     {
         var page = await store.ListAsync(query, cancellationToken);
-        var items = await WithSuggestionsAsync(page.Items, cancellationToken);
+        var items = await WithProblemsAsync(await WithSuggestionsAsync(page.Items, cancellationToken), cancellationToken);
 
         return new CaptureListResponse(items, page.ContinuationToken);
     }
@@ -71,10 +71,23 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
             .ToList();
     }
 
+    /// <summary>Adds <c>problem</c> (contract v5) to rows with a problem status, with one step-store call for the page. Null elsewhere and on hosts with no step store.</summary>
+    private async Task<IReadOnlyList<CaptureListItem>> WithProblemsAsync(IReadOnlyList<CaptureListItem> items, CancellationToken cancellationToken)
+    {
+        var ids = items.Where(i => ProblemInfo.IsProblemStatus(i.Status)).Select(i => i.Id).ToList();
+        if (steps is null || ids.Count == 0)
+        {
+            return items;
+        }
+
+        var latest = await steps.LatestProblemStepsAsync(ids, cancellationToken);
+        return items.Select(i => latest.TryGetValue(i.Id, out var s) ? i with { Problem = ProblemInfo.From(s) } : i).ToList();
+    }
+
     /// <summary>Applies the patch. Does not enqueue and does not change the pipeline fields. Null when no item has this id.</summary>
     public async Task<CaptureListItem?> UpdateAsync(string id, CapturePatch patch, CancellationToken cancellationToken) =>
         await store.UpdateAsync(id, item => patch.Apply(item, time.GetUtcNow()), cancellationToken) is { } item
-            ? (await WithSuggestionsAsync([CaptureListItem.From(item)], cancellationToken))[0]
+            ? (await WithProblemsAsync(await WithSuggestionsAsync([CaptureListItem.From(item)], cancellationToken), cancellationToken))[0]
             : null;
 
     /// <summary>The full item with the latest step result per step name (contract v3). Null when no item has this id.</summary>
@@ -86,7 +99,9 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         }
 
         var history = steps is null ? item.Steps : await steps.ListAsync(id, cancellationToken);
-        return item with { Steps = CaptureStep.LatestPerStep(history) };
+        var problem = steps is not null && ProblemInfo.IsProblemStatus(item.Status)
+            && (await steps.LatestProblemStepsAsync([id], cancellationToken)).TryGetValue(id, out var s) ? ProblemInfo.From(s) : null;
+        return item with { Steps = CaptureStep.LatestPerStep(history), Problem = problem };
     }
 
     /// <summary>Hard delete. Queued jobs stay: the worker completes a job whose item does not exist.</summary>

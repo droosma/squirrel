@@ -70,6 +70,42 @@ public class CaptureServiceTests
         Assert.Null(list.Items.Single(i => i.Id == "c").SuggestedTags);
     }
 
+    private CaptureService ServiceWithProblems()
+    {
+        foreach (var (id, status) in new[] { ("f", "failed"), ("s", "summarised"), ("n", "needs-extractor"), ("q", "blocked-quota") })
+        {
+            store.Items[id] = new CaptureItem(id, 2, "https://example.com/" + id, null, null, null, "web", status, "2026-11-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z");
+        }
+
+        store.History.Add(("f", new CaptureStep("fetch", "H", "1", "failed", null, null, null, "the page answered 403")));
+        store.History.Add(("n", new CaptureStep("extract", "H", "1", "needs-extractor", null, null, null, new string('x', 250))));
+        store.History.Add(("s", new CaptureStep("fetch", "H", "1", "failed", null, null, null, "old failure")));
+        return new CaptureService(store, queue, new FixedTimeProvider(DateTimeOffset.UnixEpoch), logger, store);
+    }
+
+    [Fact]
+    public async Task List_problem_items_carry_the_latest_failed_step_with_a_message_cut_to_200_characters_in_one_step_store_call()
+    {
+        var list = await ServiceWithProblems().ListAsync(new CaptureQuery([], [], null, 10), CancellationToken.None);
+
+        Assert.Equal(new ProblemInfo("fetch", "the page answered 403"), list.Items.Single(i => i.Id == "f").Problem);
+        var cut = list.Items.Single(i => i.Id == "n").Problem!;
+        Assert.Equal("extract", cut.Step);
+        Assert.Equal(200, cut.Message.Length);
+        Assert.Null(list.Items.Single(i => i.Id == "s").Problem);
+        Assert.Null(list.Items.Single(i => i.Id == "q").Problem);
+        Assert.Equal(1, store.LatestProblemStepsCalls);
+    }
+
+    [Fact]
+    public async Task Get_carries_the_problem_of_a_problem_item_and_null_for_others()
+    {
+        var withSteps = ServiceWithProblems();
+
+        Assert.Equal(new ProblemInfo("fetch", "the page answered 403"), (await withSteps.GetAsync("f", CancellationToken.None))!.Problem);
+        Assert.Null((await withSteps.GetAsync("s", CancellationToken.None))!.Problem);
+    }
+
     [Fact]
     public async Task List_items_without_a_summary_or_step_store_have_null_suggested_tags()
     {

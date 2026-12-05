@@ -78,6 +78,26 @@ public abstract class StepStoreContract
     }
 
     [Fact]
+    public async Task LatestProblemSteps_returns_the_latest_non_done_result_per_item_and_skips_items_without_one()
+    {
+        var (items, steps) = await EmptyStoresAsync();
+        foreach (var id in new[] { "a", "b", "c" })
+        {
+            await items.CreateIfAbsentAsync(Item(id), CancellationToken.None);
+        }
+
+        await steps.AddAsync("a", Step("fetch", "failed", "run-1"), CancellationToken.None);
+        await steps.AddAsync("a", Step("extract", "needs-extractor", "run-1"), CancellationToken.None);
+        await steps.AddAsync("a", Step("summarise", "done", "run-1"), CancellationToken.None);
+        await steps.AddAsync("b", Step("fetch", "done"), CancellationToken.None);
+
+        var latest = await steps.LatestProblemStepsAsync(["a", "b", "c", "missing"], CancellationToken.None);
+
+        Assert.Equal(["a"], latest.Keys);
+        Assert.Equal("extract", latest["a"].Step);
+    }
+
+    [Fact]
     public async Task Add_for_an_unknown_item_stores_nothing_and_returns_false()
     {
         var (_, steps) = await EmptyStoresAsync();
