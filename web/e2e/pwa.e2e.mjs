@@ -947,22 +947,24 @@ test('list: the Fraunces wordmark font loads from the host (font-src self)', asy
   assert.equal(await p.evaluate(`document.fonts.check('600 16px Fraunces')`), true);
 });
 
-const shotRows = async (name, height = 360) => { // optional: SHOT=<prefix> saves phone-width light and dark screenshots as PR proof
+const shotRows = async (name, height = 360) => { // optional: SHOT=<prefix> saves light and dark screenshots at 390px and 1280px as PR proof
   if (!process.env.SHOT) return;
-  await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 2, mobile: true }, p.sessionId);
-  await p.evaluate(`document.querySelector('#server-list').scrollIntoView()`);
-  await new Promise((r) => setTimeout(r, 700));
-  for (const scheme of ['light', 'dark']) {
-    await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
-    const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
-    await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-${name}-${scheme}.png`, Buffer.from(data.data, 'base64'));
+  for (const width of [390, 1280]) {
+    await browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: width < 600 }, p.sessionId);
+    await p.evaluate(`document.querySelector('#server-list').scrollIntoView()`);
+    await new Promise((r) => setTimeout(r, 700));
+    for (const scheme of ['light', 'dark']) {
+      await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+      const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+      await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-${name}-${width}-${scheme}.png`, Buffer.from(data.data, 'base64'));
+    }
   }
   await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, p.sessionId);
 };
 
 test('list: a failed row shows the Stuck squirrel and a loaded settled row shows no art (#214)', async () => {
   mock.seed([
-    { id: 'f1', url: 'https://example.com/f1', title: 'Stuck one', capturedAt: '2026-11-30T10:00:00.000Z', status: 'failed', problem: { step: 'fetch', message: 'boom' } },
+    { id: 'f1', url: 'https://example.com/f1', title: 'Stuck one', capturedAt: '2026-11-30T10:00:00.000Z', status: 'failed', problem: { step: 'fetch', message: 'the page answered 403' } },
     { id: 'f2', url: 'https://example.com/f2', title: 'Stuck one done', capturedAt: '2026-11-30T09:00:00.000Z', status: 'summarised' },
   ]);
   try {
