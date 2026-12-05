@@ -289,7 +289,7 @@ public abstract class ProcessingQueueContract
         Assert.True(await queue.IsEmptyAsync([null], CancellationToken.None));
         Assert.False(await queue.IsEmptyAsync(["slow"], CancellationToken.None));
         Assert.False(await queue.IsEmptyAsync([null, "slow"], CancellationToken.None));
-        Assert.True(await queue.IsEmptyAsync(["never-used"], CancellationToken.None));
+        Assert.True(await queue.IsEmptyAsync(["unused"], CancellationToken.None));
     }
 
     [Fact]
