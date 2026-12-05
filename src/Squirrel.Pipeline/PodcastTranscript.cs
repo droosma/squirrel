@@ -6,9 +6,9 @@ using Squirrel.Core;
 namespace Squirrel.Pipeline;
 
 /// <summary>
-/// Extract step for a podcast item (D85). Reads episode.json and writes the transcript as <c>text</c>. Order:
+/// Extract step for a podcast item (D86). Reads episode.json and writes the transcript as <c>text</c>. Order:
 /// a published transcript (VTT, SRT, JSON or text; every download through the fence), else the enclosure audio through <see cref="ITranscriber"/>,
-/// else the show notes. The step result records <c>source</c> (<c>published-transcript</c>, <c>whisper</c> or <c>show-notes</c>), the duration and the transcription time.
+/// else the show notes. The step result records <c>source</c> (<c>published-transcript</c>, <c>whisper</c>, <c>azure-speech</c> or <c>show-notes</c>), the duration and the transcription time.
 /// The audio lives in a per-run temp folder that is deleted when the step ends. A transcription timeout is a final failed result.
 /// </summary>
 public sealed class PodcastTranscript(PodcastHttp http, IAudioConverter converter, ITranscriber transcriber, MediaOptions media) : IHandler
@@ -56,7 +56,7 @@ public sealed class PodcastTranscript(PodcastHttp http, IAudioConverter converte
                     return stop with { Result = result };
                 }
 
-                (text, source) = (audio.Text, "whisper");
+                (text, source) = (audio.Text, transcriber is AzureSpeechTranscriber ? "azure-speech" : "whisper");
                 result["transcriptionSeconds"] = (int)watch.Elapsed.TotalSeconds;
             }
         }
@@ -165,6 +165,14 @@ public sealed class PodcastTranscript(PodcastHttp http, IAudioConverter converte
             catch (TimeoutException ex)
             {
                 return (null, StepOutcome.Stop(StepStatus.Failed, $"transcription-timeout: {ex.Message}"));
+            }
+            catch (TranscriptionLimitException ex)
+            {
+                return (null, StepOutcome.Stop(StepStatus.NeedsExtractor, $"transcription-limit: {ex.Message}"));
+            }
+            catch (TranscriptionException ex)
+            {
+                return (null, StepOutcome.Stop(StepStatus.Failed, $"transcription-failed: {ex.Message}"));
             }
         }
         finally
