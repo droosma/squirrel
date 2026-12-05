@@ -2,7 +2,7 @@
 # shellcheck shell=sh disable=SC2034,SC1091 # openrc-run reads these variables
 # Squirrel pipeline worker (DESIGN.md D45, D52). Installed as /etc/init.d/squirrel-worker by squirrel-update.
 # Runs as the user squirrel-worker (no shell). Its home /var/lib/squirrel-worker holds the Claude Code state.
-# Config: /etc/squirrel/worker.env (root:squirrel-worker, 0640), the only file with the Claude Code token (INST-2).
+# Config: /etc/squirrel/worker.env (root:squirrel-worker, 0640). The Claude Code token is in claude.env, for the child user only (D82).
 
 name="squirrel-worker"
 description="Squirrel pipeline worker (fetch, extract, Claude Code summary)"

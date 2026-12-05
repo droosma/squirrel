@@ -16,7 +16,7 @@
 #   SQUIRREL_ALLOWED_USERS   comma-separated immutable ids, for example github:12345678 (D35); empty denies everyone
 #   SQUIRREL_MS_CLIENT_ID, SQUIRREL_MS_CLIENT_SECRET   Microsoft login (optional)
 #   SQUIRREL_GH_CLIENT_ID, SQUIRREL_GH_CLIENT_SECRET   GitHub login (optional)
-#   SQUIRREL_CLAUDE_TOKEN    Claude Code token from `claude setup-token` (D12). Only the worker can read it.
+#   SQUIRREL_CLAUDE_TOKEN    Claude Code token from `claude setup-token` (D12). Only the Claude Code child can read it (SEC-12-05).
 #                            Empty: the worker sets every summary to blocked-auth (D20)
 #   SQUIRREL_CLAUDE_VERSION  claude-code apk version to pin (default: the newest in the stable channel)
 #   SQUIRREL_EXTENSION_ORIGINS  comma-separated browser extension origins that may save (Auth:ExtensionOrigins, SEC-3).
@@ -25,12 +25,16 @@
 #
 # Users and files (INST-2):
 #   squirrel         runs squirrel-web.    /etc/squirrel/squirrel.env  root:squirrel 0640 (OAuth secrets, app DB role)
-#   squirrel-worker  runs squirrel-worker. /etc/squirrel/worker.env    root:squirrel-worker 0640 (Claude token, app DB role)
+#   squirrel-worker  runs squirrel-worker. /etc/squirrel/worker.env    root:squirrel-worker 0640 (app DB role)
+#   squirrel-media   runs yt-dlp, ffmpeg and whisper for the worker through doas. No file with secrets (SEC-12-05, D82)
+#   squirrel-claude  runs Claude Code for the worker through doas. /etc/squirrel/claude.env root:squirrel-claude 0640 (Claude token)
 #   root             runs the migrations.  /etc/squirrel/migrate.env   root:root 0600 (the DB owner role)
 set -euo pipefail
 
 WEB_ENV=/etc/squirrel/squirrel.env
 WORKER_ENV=/etc/squirrel/worker.env
+CLAUDE_ENV=/etc/squirrel/claude.env
+EXCHANGE=/var/lib/squirrel-exchange
 MIGRATE_ENV=/etc/squirrel/migrate.env
 WORKER_HOME=/var/lib/squirrel-worker
 PG_DATA=/var/lib/postgresql/18/data
@@ -46,7 +50,7 @@ log() { echo "==> $*"; }
 # The value of KEY in the current env files, or nothing.
 existing() {
     local file value
-    for file in "$WEB_ENV" "$WORKER_ENV" "$MIGRATE_ENV"; do
+    for file in "$WEB_ENV" "$WORKER_ENV" "$CLAUDE_ENV" "$MIGRATE_ENV"; do
         if [ -r "$file" ]; then
             value="$(sed -n "s/^$1='\(.*\)'$/\1/p" "$file")"
             if [ -n "$value" ]; then echo "${value%%$'\n'*}"; return; fi
@@ -101,7 +105,7 @@ install_packages() {
     # No compilers, no SSH server (D33).
     # cosign and jq: squirrel-update checks the build provenance of every release (D55).
     # ffmpeg and quickjs: yt-dlp (D74) needs them. gnupg: squirrel-ytdlp-update checks the yt-dlp signature.
-    apk add -q postgresql18 postgresql18-client nftables ca-certificates tzdata curl bash logrotate cosign jq ffmpeg quickjs gnupg
+    apk add -q postgresql18 postgresql18-client nftables ca-certificates tzdata curl bash logrotate cosign jq ffmpeg quickjs gnupg doas
     # The .NET runtime comes from apk, so apk upgrade patches it (D32). squirrel.sh names the package.
     bash "$1" runtime
     local ssh
@@ -140,6 +144,22 @@ create_users() {
     mkdir -p "$WORKER_HOME"
     chown squirrel-worker:squirrel-worker "$WORKER_HOME"
     chmod 0700 "$WORKER_HOME"
+    # SEC-12-05, D82: the children run as other users, so they cannot read worker.env or /proc/<worker>/environ.
+    local child
+    for child in squirrel-media squirrel-claude; do
+        getent group "$child" >/dev/null || addgroup -S "$child"
+        id "$child" >/dev/null 2>&1 || adduser -S -D -H -h "/var/lib/$child" -s /sbin/nologin -G "$child" -g "$child" "$child"
+        mkdir -p "/var/lib/$child"
+        chown "$child:$child" "/var/lib/$child"
+        chmod 0700 "/var/lib/$child"
+    done
+    # Work folders of the media tools: the worker owns them, the group squirrel-media writes (setgid: new folders keep the group).
+    mkdir -p "$EXCHANGE"
+    chown squirrel-worker:squirrel-media "$EXCHANGE"
+    chmod 2770 "$EXCHANGE"
+    mkdir -p /etc/doas.d
+    printf 'permit nopass squirrel-worker as squirrel-media\npermit nopass squirrel-worker as squirrel-claude\n' > /etc/doas.d/doas.conf
+    chmod 0644 /etc/doas.d/doas.conf
 }
 
 new_password() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
@@ -236,17 +256,23 @@ write_env() {
         line DOTNET_ENVIRONMENT Production
         line DOTNET_CLI_TELEMETRY_OPTOUT 1
         line HOME "$WORKER_HOME"
+        line TMPDIR "$EXCHANGE"
+        line SQUIRREL_MEDIA_USER squirrel-media
+        line SQUIRREL_CLAUDE_USER squirrel-claude
         line Store__Provider Postgres
         line Queue__Provider Postgres
         line Postgres__ConnectionString "$connection"
         line Worker__Lanes default,media
         line YouTube__YtDlpPath /usr/local/lib/squirrel/ytdlp/yt-dlp
         line Claude__Path /usr/bin/claude
+    } | write_file "$WORKER_ENV" root:squirrel-worker 0640
+    {
+        echo "# Claude Code child config, written by squirrel-install.sh. Read by squirrel-claude-run as squirrel-claude only."
+        line HOME /var/lib/squirrel-claude
         line DISABLE_UPDATES 1
         line DISABLE_AUTOUPDATER 1
-        line SQUIRREL_CLAUDE_TOKEN "$SQUIRREL_CLAUDE_TOKEN"
         line CLAUDE_CODE_OAUTH_TOKEN "$SQUIRREL_CLAUDE_TOKEN"
-    } | write_file "$WORKER_ENV" root:squirrel-worker 0640
+    } | write_file "$CLAUDE_ENV" root:squirrel-claude 0640
     {
         echo "# Migration bundle config, written by squirrel-install.sh. The database owner role: root only."
         line Postgres__ConnectionString_Owner "Host=127.0.0.1;Database=squirrel;Username=squirrel;Password=$OWNER_PASSWORD;Gss Encryption Mode=Disable"

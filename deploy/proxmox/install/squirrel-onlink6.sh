@@ -6,7 +6,12 @@
 #        squirrel-onlink6.sh --print    print it
 set -eu
 
+# The worker and its child users (SEC-12-05). A user that does not exist yet (an install before D82) is left out: nft stops on an unknown name.
 ruleset() {
+    users='"squirrel-worker"'
+    for u in squirrel-media squirrel-claude; do
+        if id "$u" >/dev/null 2>&1; then users="$users, \"$u\""; fi
+    done
     echo "table inet squirrel_onlink"
     echo "delete table inet squirrel_onlink"
     echo "table inet squirrel_worker6"
@@ -14,7 +19,7 @@ ruleset() {
     echo "table inet squirrel_worker6 {"
     echo "	chain out {"
     echo "		type filter hook output priority 0; policy accept;"
-    echo "		meta skuid \"squirrel-worker\" oifname != \"lo\" meta nfproto ipv6 reject comment \"worker: IPv4 only (issue #264)\""
+    echo "		meta skuid { $users } oifname != \"lo\" meta nfproto ipv6 reject comment \"worker: IPv4 only (issue #264)\""
     echo "	}"
     echo "}"
 }

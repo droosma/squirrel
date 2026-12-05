@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Fixed
 
+- Security (SEC-12-05, D82): yt-dlp, ffmpeg and whisper run as the new user `squirrel-media`, and Claude Code as `squirrel-claude`, through `doas`. They can no longer read `worker.env` or the worker's environment (the database connection string). The Claude token moves to `/etc/squirrel/claude.env`. Owner action: run `pct exec <ctid> -- bash /usr/local/lib/squirrel/squirrel-install.sh` once after the update to create the users and move the token.
 - Security (SEC-12-03/04/06): a valid `/mcp` token is never rate limited, `squirrel-ytdlp-update` and `squirrel-media-selftest` run downloaded binaries as `squirrel-worker`, and only Save or an edit of the note field marks a share as seen.
 
 ## [0.12.1] - 2026-12-05

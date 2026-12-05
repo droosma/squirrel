@@ -142,14 +142,31 @@ check "the LAN host's web server answers nginx (control)" from_nginx "curl -s --
 check "egress: the worker cannot reach a LAN host" fails worker_curl "http://$OTHER_IP:8081/"
 check "egress: the worker cannot reach the metadata address" fails worker_curl http://169.254.169.254/
 check "egress: the worker reaches a public HTTPS site" worker_curl https://dl-cdn.alpinelinux.org/alpine/
-check "nftables rejects IPv6 output of the worker" lxc "nft list ruleset | grep 'meta skuid \"squirrel-worker\" oifname != \"lo\" meta nfproto ipv6 reject'"
+check "nftables rejects IPv6 output of the worker" lxc "nft list ruleset | grep 'meta skuid { \"squirrel-worker\", \"squirrel-media\", \"squirrel-claude\" } oifname != \"lo\" meta nfproto ipv6 reject'"
 check "no squirrel_onlink table" fails lxc "nft list ruleset | grep -q squirrel_onlink"
 check "egress: DNS works" lxc "nslookup dl-cdn.alpinelinux.org"
 check "web env file is root:squirrel 0640" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/squirrel.env)\" = 'root:squirrel 640' ]"
 check "worker env file is root:squirrel-worker 0640" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/worker.env)\" = 'root:squirrel-worker 640' ]"
 check "migration env file is root:root 0600" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/migrate.env)\" = 'root:root 600' ]"
 check "env file selects Postgres for store and queue" lxc "grep -q \"^Store__Provider='Postgres'\" /etc/squirrel/squirrel.env && grep -q \"^Queue__Provider='Postgres'\" /etc/squirrel/squirrel.env"
-check "only the worker env file has the Claude token" lxc "grep -q test-claude-token /etc/squirrel/worker.env && ! grep -q test-claude-token /etc/squirrel/squirrel.env /etc/squirrel/migrate.env"
+check "only the claude env file has the Claude token" lxc "grep -q test-claude-token /etc/squirrel/claude.env && ! grep -q test-claude-token /etc/squirrel/squirrel.env /etc/squirrel/worker.env /etc/squirrel/migrate.env"
+check "claude env file is root:squirrel-claude 0640" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/claude.env)\" = 'root:squirrel-claude 640' ]"
+# SEC-12-05: the children run as other users. A positive control comes first, so a missing pid cannot make the "cannot read" checks pass.
+worker_pid() { lxc "pgrep -u squirrel-worker -f Squirrel.Worker.dll | head -n 1"; }
+check "the worker reads its own environ (control)" lxc "su -s /bin/sh squirrel-worker -c 'grep -qa Postgres__ConnectionString /proc/$(worker_pid)/environ'"
+for child in squirrel-media squirrel-claude; do
+    check "$child cannot read worker.env" lxc "! su -s /bin/sh $child -c 'cat /etc/squirrel/worker.env'"
+    check "$child cannot read the worker environ (the DB connection string)" lxc "! su -s /bin/sh $child -c 'cat /proc/$(worker_pid)/environ'"
+    check "$child cannot read the migration env file" lxc "! su -s /bin/sh $child -c 'cat /etc/squirrel/migrate.env'"
+done
+check "squirrel-media cannot read the Claude token" lxc "! su -s /bin/sh squirrel-media -c 'cat /etc/squirrel/claude.env'"
+check "the worker has no Claude token in its environment" lxc "! grep -qa CLAUDE_CODE_OAUTH_TOKEN /proc/$(worker_pid)/environ"
+check "the worker env names the child users" lxc "grep -qx \"SQUIRREL_MEDIA_USER='squirrel-media'\" /etc/squirrel/worker.env && grep -qx \"SQUIRREL_CLAUDE_USER='squirrel-claude'\" /etc/squirrel/worker.env"
+check "the worker runs a media child as squirrel-media through doas" lxc "[ \"\$(su -s /bin/sh squirrel-worker -c 'doas -u squirrel-media id -un')\" = squirrel-media ]"
+check "the worker cannot run a child as root or another user" lxc "! su -s /bin/sh squirrel-worker -c 'doas -u root id' && ! su -s /bin/sh squirrel-worker -c 'doas -u squirrel id'"
+check "a media child sees no secret in its environment" lxc "! su -s /bin/sh squirrel-worker -c 'doas -u squirrel-media /usr/bin/env' | grep -Eq 'ConnectionString|CLAUDE_CODE'"
+check "the claude launcher gives the token to the CLI only" lxc "su -s /bin/sh squirrel-worker -c 'doas -u squirrel-claude /usr/local/lib/squirrel/squirrel-claude-run.sh /usr/bin/env' | grep -q CLAUDE_CODE_OAUTH_TOKEN=test-claude-token && ! su -s /bin/sh squirrel-worker -c 'doas -u squirrel-claude /usr/local/lib/squirrel/squirrel-claude-run.sh /usr/bin/env' | grep -q ConnectionString"
+check "the exchange folder is squirrel-worker:squirrel-media 2770" lxc "[ \"\$(stat -c '%U:%G %a' /var/lib/squirrel-exchange)\" = 'squirrel-worker:squirrel-media 2770' ]"
 check "squirrel cannot read the worker env file" lxc "! su -s /bin/sh squirrel -c 'cat /etc/squirrel/worker.env'"
 check "squirrel-worker cannot read the web env file" lxc "! su -s /bin/sh squirrel-worker -c 'cat /etc/squirrel/squirrel.env'"
 check "the services cannot read the migration env file" lxc "! su -s /bin/sh squirrel -c 'cat /etc/squirrel/migrate.env' && ! su -s /bin/sh squirrel-worker -c 'cat /etc/squirrel/migrate.env'"
@@ -168,7 +185,7 @@ check "worker folder is read-only for squirrel-worker" lxc "! su -s /bin/sh squi
 check "squirrel cannot read the dumps" lxc "! su -s /bin/sh squirrel -c 'ls /var/backups/squirrel'"
 check "postgres needs a password over TCP" lxc "! su -s /bin/sh squirrel -c 'psql -h 127.0.0.1 -U squirrel -c \"select 1\" squirrel </dev/null'"
 check "claude-code installed" lxc "claude --version"
-check "claude-code runs as squirrel-worker" lxc "su -s /bin/sh squirrel-worker -c 'HOME=/var/lib/squirrel-worker claude --version'"
+check "claude-code runs as squirrel-claude" lxc "su -s /bin/sh squirrel-claude -c 'HOME=/var/lib/squirrel-claude claude --version'"
 check "claude-code pinned in /etc/apk/world" lxc "grep -qE '^claude-code=[0-9]' /etc/apk/world"
 check "claude-code updates disabled" lxc "grep -q DISABLE_UPDATES /etc/claude-code/managed-settings.json"
 check "nightly backup and OS update scheduled" lxc "[ -x /etc/periodic/daily/squirrel-backup ] && [ -x /etc/periodic/daily/squirrel-os-upgrade ] && rc-service crond status"
@@ -236,7 +253,7 @@ check "second run keeps the DB password" sh -c "[ \"\$(timeout 30 docker exec $L
 check "second run applies the new allow-list" lxc "grep -qx \"Auth__AllowedUsers='github:42,github:43'\" /etc/squirrel/squirrel.env"
 check "second run keeps the other values" lxc "grep -qx \"SQUIRREL_GH_CLIENT_ID='test-client-id'\" /etc/squirrel/squirrel.env"
 check "the worker env has the yt-dlp path and no YouTube__Enabled" lxc "grep -qx \"YouTube__YtDlpPath='/usr/local/lib/squirrel/ytdlp/yt-dlp'\" /etc/squirrel/worker.env && ! grep -q YouTube__Enabled /etc/squirrel/worker.env"
-check "second run keeps the Claude token" lxc "grep -qx \"CLAUDE_CODE_OAUTH_TOKEN='test-claude-token'\" /etc/squirrel/worker.env"
+check "second run keeps the Claude token" lxc "grep -qx \"CLAUDE_CODE_OAUTH_TOKEN='test-claude-token'\" /etc/squirrel/claude.env"
 check "env file is still root:squirrel 0640" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/squirrel.env)\" = 'root:squirrel 640' ]"
 check "/health is 200 after the second run" healthy
 check "the queue row is still there" health_has '"queue":{"depth":0,"poisoned":1}'

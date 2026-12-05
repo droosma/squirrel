@@ -222,7 +222,7 @@ release_options() {
 install_tools() {
     local release="$1" cmd script service
     mkdir -p "$LIB_DIR"
-    for script in squirrel.sh squirrel-install.sh squirrel-onlink6.sh squirrel-ytdlp-update.sh squirrel-media-selftest.sh yt-dlp-public.key; do
+    for script in squirrel.sh squirrel-install.sh squirrel-onlink6.sh squirrel-ytdlp-update.sh squirrel-media-selftest.sh squirrel-claude-run.sh yt-dlp-public.key; do
         cp "$release/deploy/proxmox/install/$script" "$LIB_DIR/.$script.new"
         chmod 0755 "$LIB_DIR/.$script.new"
         mv -f "$LIB_DIR/.$script.new" "$LIB_DIR/$script"

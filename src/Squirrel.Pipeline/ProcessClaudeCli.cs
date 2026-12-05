@@ -8,7 +8,9 @@ namespace Squirrel.Pipeline;
 /// Runs the Claude Code CLI as a process in a new, empty temporary working directory (D21), so no CLAUDE.md, hooks or MCP config
 /// from a project folder load. The directory is deleted afterwards. The process gets a minimal environment (INST-2): the operating
 /// system basics, the Claude Code variables (CLAUDE_CODE_*, ANTHROPIC_*, DISABLE_UPDATES, DISABLE_AUTOUPDATER) and nothing else,
-/// so the database connection string and other worker secrets never reach the CLI or the page text it reads.
+/// so the database connection string and other worker secrets never reach the CLI or the page text it reads. With <c>SQUIRREL_CLAUDE_USER</c>
+/// set, the CLI runs as that user through doas (SEC-12-05, D82): the cleared environment alone is no boundary against a same-user read of
+/// /proc or worker.env. The launcher <see cref="ChildUser.ClaudeRunner"/> gives it the token and an empty working folder.
 /// One timeout covers the whole call, the input write and the output reads included (BUG-2, CQ-7). A CLI that exits before it read its input (broken pipe)
 /// still gives its output, so its error message is not lost.
 /// </summary>
@@ -34,7 +36,9 @@ public sealed class ProcessClaudeCli(string path) : IClaudeCli
         var workingDirectory = Directory.CreateTempSubdirectory("squirrel-claude-");
         try
         {
-            var start = new ProcessStartInfo(path)
+            var user = ChildUser.Claude;
+            var (file, args) = user is null ? (path, arguments) : ChildUser.Wrap(user, ChildUser.ClaudeRunner, [path, .. arguments]);
+            var start = new ProcessStartInfo(file)
             {
                 WorkingDirectory = workingDirectory.FullName,
                 RedirectStandardInput = true,
@@ -46,7 +50,7 @@ public sealed class ProcessClaudeCli(string path) : IClaudeCli
                 UseShellExecute = false,
                 CreateNoWindow = true,
             };
-            foreach (var argument in arguments)
+            foreach (var argument in args)
             {
                 start.ArgumentList.Add(argument);
             }
@@ -74,13 +78,14 @@ public sealed class ProcessClaudeCli(string path) : IClaudeCli
             }
             catch (OperationCanceledException)
             {
+                ChildUser.KillAll(user);
                 try
                 {
                     process.Kill(entireProcessTree: true);
                 }
-                catch (InvalidOperationException)
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
                 {
-                    // The process already exited; only a background child holds the pipe. The tree walk has nothing to find.
+                    // The process already exited (only a background child holds the pipe), or it runs as another user and KillAll ended it.
                 }
 
                 await process.WaitForExitAsync(CancellationToken.None);
