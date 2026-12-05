@@ -142,6 +142,8 @@ check "the LAN host's web server answers nginx (control)" from_nginx "curl -s --
 check "egress: the worker cannot reach a LAN host" fails worker_curl "http://$OTHER_IP:8081/"
 check "egress: the worker cannot reach the metadata address" fails worker_curl http://169.254.169.254/
 check "egress: the worker reaches a public HTTPS site" worker_curl https://dl-cdn.alpinelinux.org/alpine/
+check "nftables rejects IPv6 output of the worker" lxc "nft list ruleset | grep 'meta skuid \"squirrel-worker\" oifname != \"lo\" meta nfproto ipv6 reject'"
+check "no squirrel_onlink table" fails lxc "nft list ruleset | grep -q squirrel_onlink"
 check "egress: DNS works" lxc "nslookup dl-cdn.alpinelinux.org"
 check "web env file is root:squirrel 0640" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/squirrel.env)\" = 'root:squirrel 640' ]"
 check "worker env file is root:squirrel-worker 0640" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/worker.env)\" = 'root:squirrel-worker 640' ]"
@@ -181,6 +183,7 @@ lxc "su -s /bin/sh postgres -c \"psql -q squirrel -c \\\"INSERT INTO queue_jobs 
 lxc "squirrel-update --from /root/$(basename "$(tarball "$V2")") --skip-provenance" || fail "squirrel-update exits 0"
 check "current release is $V2" current_is "$V2"
 check "/health is 200 after the update" healthy
+check "after the update: IPv6 reject rule and no squirrel_onlink table" lxc "nft list ruleset | grep -q 'meta nfproto ipv6 reject' && ! nft list ruleset | grep -q squirrel_onlink"
 check "the queue row survived the update" health_has '"queue":{"depth":0,"poisoned":1}'
 # Both use the current release ($V2), which squirrel-update would accept as "already current" without the checks.
 # --skip-provenance: only the checksum can stop these two.

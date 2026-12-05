@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Security
+
+- The worker fetches over IPv4 only. A host with only IPv6 addresses fails the step with `no-ipv4-address`. On the Proxmox guest the worker's IPv6 output is rejected, and the old `squirrel_onlink` table is removed (DESIGN.md D66).
+
 ## [0.10.1] - 2026-12-05
 
 This release shows why an item stopped and polishes the list at phone width.
