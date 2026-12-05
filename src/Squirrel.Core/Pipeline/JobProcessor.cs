@@ -37,7 +37,7 @@ public sealed class WorkerOptions
 /// The lease is renewed while the pipeline runs. A job whose item is gone is completed without work
 /// (docs/pipeline-contract.md, "Worker rules").
 /// </summary>
-public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, PipelineRunner runner, WorkerOptions options, TimeProvider time, ILogger<JobProcessor> logger)
+public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IStepStore steps, PipelineRunner runner, WorkerOptions options, TimeProvider time, ILogger<JobProcessor> logger)
 {
     private static readonly HashSet<string> FinalStatuses =
         [CaptureStatus.Summarised, CaptureStatus.Processed, CaptureStatus.NeedsExtractor, CaptureStatus.Failed, CaptureStatus.BlockedAuth];
@@ -90,7 +90,7 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, Pi
 
         if (job.Attempts > options.MaxAttempts)
         {
-            await PoisonAsync(job, LastError(item), cancellationToken);
+            await PoisonAsync(job, await LastErrorAsync(item.Id, cancellationToken), cancellationToken);
             return;
         }
 
@@ -192,7 +192,8 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, Pi
         }
     }
 
-    private static string? LastError(CaptureItem item) => item.Steps.LastOrDefault(s => s.Error is not null)?.Error;
+    private async Task<string?> LastErrorAsync(string itemId, CancellationToken cancellationToken) =>
+        (await steps.ListAsync(itemId, cancellationToken)).LastOrDefault(s => s.Error is not null)?.Error;
 }
 
 /// <summary>
