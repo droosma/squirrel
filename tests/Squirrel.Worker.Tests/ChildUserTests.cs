@@ -22,4 +22,48 @@ public class ChildUserTests
         Assert.Equal("/usr/bin/ffmpeg", file);
         Assert.Equal(["-i", "a.mp3"], arguments);
     }
+
+    [Fact]
+    public void An_environment_variable_gives_the_user_and_an_empty_one_gives_none()
+    {
+        Environment.SetEnvironmentVariable("SQUIRREL_TEST_CHILD_USER", "squirrel-media");
+        Assert.Equal("squirrel-media", ChildUser.FromEnvironment("SQUIRREL_TEST_CHILD_USER"));
+        Environment.SetEnvironmentVariable("SQUIRREL_TEST_CHILD_USER", "");
+        Assert.Null(ChildUser.FromEnvironment("SQUIRREL_TEST_CHILD_USER"));
+        Environment.SetEnvironmentVariable("SQUIRREL_TEST_CHILD_USER", null);
+        Assert.Null(ChildUser.FromEnvironment("SQUIRREL_TEST_CHILD_USER"));
+    }
+
+    [Fact]
+    public void Share_opens_the_folder_to_the_group_only_for_a_media_user()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var folder = Directory.CreateTempSubdirectory("squirrel-childuser-");
+        try
+        {
+            File.SetUnixFileMode(folder.FullName, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+            ChildUser.Share(folder.FullName, null);
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(folder.FullName));
+
+            ChildUser.Share(folder.FullName, "squirrel-media");
+            Assert.Equal(
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute,
+                File.GetUnixFileMode(folder.FullName));
+        }
+        finally
+        {
+            folder.Delete();
+        }
+    }
+
+    [Fact]
+    public void KillAll_without_a_user_does_nothing()
+    {
+        ChildUser.KillAll(null);
+    }
 }

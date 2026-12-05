@@ -46,7 +46,7 @@ public sealed class YtDlpRunner(string path) : IYtDlpRunner
         var workingDirectory = Directory.CreateTempSubdirectory("squirrel-ytdlp-");
         try
         {
-            ChildUser.Share(workingDirectory.FullName);
+            ChildUser.Share(workingDirectory.FullName, ChildUser.Media);
             return await ChildProcess.RunAsync(path, arguments, workingDirectory.FullName, timeout, cancellationToken);
         }
         finally
