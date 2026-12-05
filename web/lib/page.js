@@ -132,10 +132,32 @@ export async function showAuthProblem(banner, welcome) {
   return false;
 }
 
-/** Fills the header logout link. A signed-out user has the welcome page or the banner instead. */
+const PERSON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>';
+const CHEVRON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+
+/** Fills the header account menu (avatar button, name, log-out form). A signed-out user has the welcome page or the banner instead. */
 export async function renderAuthLink(el) {
   const principal = await getPrincipal();
-  el.replaceChildren(...(principal ? [logoutForm(`Log out (${principal.userDetails ?? 'user'})`)] : []));
+  if (!principal) return el.replaceChildren();
+  const menu = document.createElement('details');
+  menu.className = 'account-menu';
+  const summary = document.createElement('summary');
+  summary.setAttribute('aria-label', 'Account');
+  summary.insertAdjacentHTML('afterbegin', `<span class="avatar">${PERSON}</span>${CHEVRON}`);
+  const panel = document.createElement('div');
+  panel.className = 'account-panel';
+  const name = document.createElement('p');
+  name.className = 'account-name';
+  name.textContent = principal.userDetails ?? 'user';
+  panel.append(name, logoutForm('Log out'));
+  menu.append(summary, panel);
+  menu.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && menu.open) {
+      menu.open = false;
+      summary.focus();
+    }
+  });
+  el.replaceChildren(menu);
 }
 
 export function text(value) {

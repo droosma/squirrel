@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildQuery, editBody, failureMessage, hasFilters, parseFilters, patchCapture, statusHelp } from '../lib/list-api.js';
+import { buildQuery, editBody, failureMessage, hasFilters, linkCountLabel, parseFilters, patchCapture, statusHelp } from '../lib/list-api.js';
 
 const DEFAULT = { status: '', sourceType: '', q: '', tags: [], untagged: false, archived: 'false' };
 
@@ -104,4 +104,8 @@ test('statusHelp: explains the three blocked statuses and nothing else', () => {
   assert.match(statusHelp('blocked-auth'), /Reprocess/);
   assert.equal(statusHelp('summarised'), '');
   assert.equal(statusHelp('something-new'), '');
+});
+
+test('linkCountLabel: singular only for 1', () => {
+  assert.deepEqual([0, 1, 2].map(linkCountLabel), ['0 links', '1 link', '2 links']);
 });

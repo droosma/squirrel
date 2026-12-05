@@ -9,7 +9,7 @@ import { NOTE_MAX, normalizeNote, resolveUrl, SCHEMA_VERSION, STATE } from './li
 import { getRecord, putRecord } from './lib/db.js';
 import { createDraft } from './lib/draft.js';
 import { failureMessage, patchCapture } from './lib/list-api.js';
-import { link, onSyncResult, requestSyncAfterClose, showAuthProblem, startServiceWorker, text } from './lib/page.js';
+import { link, onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem, startServiceWorker, text } from './lib/page.js';
 import { noteDraftKey } from './lib/sync.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
@@ -23,6 +23,7 @@ let editor = null;
 const draft = createDraft(noteDraftKey(id));
 
 startServiceWorker();
+renderAuthLink(document.getElementById('auth-link'));
 onSyncResult(async (result) => {
   if (!saved) return;
   if (result.auth) {

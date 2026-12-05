@@ -74,6 +74,10 @@ export function createMockApi() {
     if (!state.auth || (state.requireCookie && !hasLoginCookie(req))) return send(res, 401);
     const id = decodeURIComponent(url.pathname.split('/')[3] ?? '');
     if (req.method === 'GET' && url.pathname === '/api/tags') return send(res, 200, { tags: tagList() });
+    if (req.method === 'GET' && url.pathname === '/api/captures/counts') {
+      const items = listItems(url.searchParams);
+      return items ? send(res, 200, { total: items.length, status: {}, sourceType: {} }) : send(res, 400, { error: 'invalid-filter', message: 'untagged with tag' });
+    }
     if (req.method === 'GET' && url.pathname === '/api/captures') {
       const items = listItems(url.searchParams);
       return items ? send(res, 200, { items, continuationToken: null }) : send(res, 400, { error: 'invalid-filter', message: 'untagged with tag' });

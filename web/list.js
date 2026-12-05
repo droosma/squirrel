@@ -6,7 +6,7 @@
 import { isHttpUrl, normalizeNote, resolveUrl, STATE, linksOf, summaryOf } from './lib/capture.js';
 import { deleteRecord, listAll, putRecord } from './lib/db.js';
 import { createDraft, draftKeys } from './lib/draft.js';
-import { buildQuery, editBody, failureMessage, FROM_STEPS, hasFilters, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
+import { buildQuery, editBody, failureMessage, fetchCounts, FROM_STEPS, hasFilters, linkCountLabel, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
 import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
 import { activeFilterCount, archiveOutcome, isProblem, suggestionPatch, toneFor } from './lib/row-rules.js';
@@ -53,6 +53,7 @@ if (params.get('share') === 'lost') {
 }
 renderLocal();
 loadServer();
+refreshCount();
 loadTags();
 
 onSyncResult(async (result) => {
@@ -60,6 +61,7 @@ onSyncResult(async (result) => {
   if (result.auth) await showAuthProblem($('banner'));
   if (result.synced > 0) {
     loadServer(null, true);
+    refreshCount();
     loadTags();
   }
 });
@@ -79,7 +81,7 @@ function setUpFilters() {
   for (const name of ['q', 'status', 'sourceType', 'archived']) form.elements[name].value = filters[name];
   form.elements.untagged.checked = filters.untagged;
   const count = activeFilterCount(filters);
-  $('filter-summary').textContent = count ? `Filters (${count})` : 'Filters';
+  $('filter-label').textContent = count ? `Filters (${count})` : 'Filters';
   $('filter-panel').open = filters.tags.length > 0; // chosen tag chips show only in the panel; the other filters show in the count
   form.addEventListener('change', (event) => {
     if (event.target.name !== 'q') form.requestSubmit(); // the search box submits on Enter or the button
@@ -242,6 +244,12 @@ async function loadServer(token = null, merge = false) {
     }
   }
   await restoreEditDrafts();
+}
+
+// The server total for the current filters. On an error the number stays hidden.
+async function refreshCount() {
+  const counts = await fetchCounts(filters);
+  $('link-count').textContent = counts ? linkCountLabel(counts.total) : '';
 }
 
 async function restoreEditDrafts() {
@@ -735,6 +743,7 @@ async function callApi(method, id, body, message, { notFoundIsDone = false, busy
   const json = await res.json().catch(() => null);
   if (res.ok || (notFoundIsDone && status === 404)) {
     message.textContent = '';
+    refreshCount();
     return { body: json };
   }
   message.textContent = failureMessage({ status, error: json }, failed);
