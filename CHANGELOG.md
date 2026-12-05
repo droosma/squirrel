@@ -9,9 +9,15 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
-### Security
+## [0.11.0] - 2026-12-05
 
-- The worker fetches over IPv4 only. A host with only IPv6 addresses fails the step with `no-ipv4-address`. On the Proxmox guest the worker's IPv6 output is rejected, and the old `squirrel_onlink` table is removed (DESIGN.md D66).
+This release closes two gaps in the IPv6 fence and stops showing Retry on a quota-blocked card.
+
+### Changed
+
+- The worker fetches over IPv4 only, and a firewall rule rejects all IPv6 output of the worker user. This closes two gaps in the IPv6 fence. A site that has only an IPv6 address fails the step with `no-ipv4-address` (security review S2, DESIGN.md D66, #264).
+- A quota-blocked card no longer shows Retry. The worker retries by itself (#268).
+- Internal: the worker reads step history from the step store, not from the old jsonb column. No schema change (#23 step 2 of 3, #265).
 
 ## [0.10.1] - 2026-12-05
 
@@ -273,7 +279,8 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.10.1...HEAD
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/droosma/squirrel/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/droosma/squirrel/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/droosma/squirrel/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/droosma/squirrel/compare/v0.8.0...v0.9.0
