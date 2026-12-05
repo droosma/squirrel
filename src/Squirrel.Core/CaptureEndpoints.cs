@@ -14,7 +14,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
 {
     public async Task<EndpointResult> PostAsync(CallerIdentity? caller, string body, CancellationToken cancellationToken)
     {
-        if (Deny(caller) is { } denied)
+        if (allowList.Deny(caller, logger) is { } denied)
         {
             return denied;
         }
@@ -41,7 +41,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
     /// <summary>Lists captures. <paramref name="queryValues"/> returns all query string values of a parameter by name (none when absent).</summary>
     public async Task<EndpointResult> ListAsync(CallerIdentity? caller, Func<string, IReadOnlyList<string>> queryValues, CancellationToken cancellationToken)
     {
-        if (Deny(caller) is { } denied)
+        if (allowList.Deny(caller, logger) is { } denied)
         {
             return denied;
         }
@@ -65,7 +65,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
     /// <summary>GET /api/captures/counts: the total and the facet counts. Same filters and rules as the list; paging parameters are ignored.</summary>
     public async Task<EndpointResult> CountsAsync(CallerIdentity? caller, Func<string, IReadOnlyList<string>> queryValues, CancellationToken cancellationToken)
     {
-        if (Deny(caller) is { } denied)
+        if (allowList.Deny(caller, logger) is { } denied)
         {
             return denied;
         }
@@ -77,7 +77,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
     /// <summary>GET /api/captures/{id}: 200 with the full item and its latest steps, or 404.</summary>
     public async Task<EndpointResult> GetAsync(CallerIdentity? caller, string id, CancellationToken cancellationToken)
     {
-        if (Deny(caller) is { } denied)
+        if (allowList.Deny(caller, logger) is { } denied)
         {
             return denied;
         }
@@ -88,7 +88,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
     /// <summary>PATCH /api/captures/{id}: 200 with the list item after the change. The body is validated before the item is looked up.</summary>
     public async Task<EndpointResult> PatchAsync(CallerIdentity? caller, string id, string body, CancellationToken cancellationToken)
     {
-        if (Deny(caller) is { } denied)
+        if (allowList.Deny(caller, logger) is { } denied)
         {
             return denied;
         }
@@ -104,7 +104,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
     /// <summary>DELETE /api/captures/{id}: 204, or 404 when no item has this id (also a second DELETE).</summary>
     public async Task<EndpointResult> DeleteAsync(CallerIdentity? caller, string id, CancellationToken cancellationToken)
     {
-        if (Deny(caller) is { } denied)
+        if (allowList.Deny(caller, logger) is { } denied)
         {
             return denied;
         }
@@ -115,7 +115,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
     /// <summary>POST /api/captures/{id}/reprocess: 202 with the current status. The body (optional fromStep) is validated before the item is looked up.</summary>
     public async Task<EndpointResult> ReprocessAsync(CallerIdentity? caller, string id, string body, CancellationToken cancellationToken)
     {
-        if (Deny(caller) is { } denied)
+        if (allowList.Deny(caller, logger) is { } denied)
         {
             return denied;
         }
@@ -131,7 +131,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
     /// <summary>GET /api/tags: every tag in use with counts. Query parameters are ignored.</summary>
     public async Task<EndpointResult> ListTagsAsync(CallerIdentity? caller, CancellationToken cancellationToken)
     {
-        if (Deny(caller) is { } denied)
+        if (allowList.Deny(caller, logger) is { } denied)
         {
             return denied;
         }
@@ -188,20 +188,4 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
     }
 
     private static EndpointResult NotFound(string id) => new(404, new ErrorResponse("not-found", $"No item with id '{id}'."));
-
-    /// <summary>Returns 401 or 403 without a body, or null when the caller is on the allow-list.</summary>
-    private EndpointResult? Deny(CallerIdentity? caller)
-    {
-        if (allowList.IsEmpty)
-        {
-            logger.LogWarning("Auth:AllowedUsers is empty, so every request is denied.");
-        }
-
-        return allowList.Check(caller) switch
-        {
-            Access.Allowed => null,
-            Access.Forbidden => new EndpointResult(403, null),
-            _ => new EndpointResult(401, null),
-        };
-    }
 }

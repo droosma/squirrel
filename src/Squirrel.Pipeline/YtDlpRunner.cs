@@ -64,31 +64,44 @@ public sealed class YtDlpRunner(string path) : IYtDlpRunner
 }
 
 /// <summary>
-/// Runs a child process with a cleared environment (only <see cref="PassedNames"/>), one timeout for the whole call and a kill of the
-/// whole process tree on timeout or cancel. Used for yt-dlp, ffmpeg and whisper.cpp.
+/// Runs a child process with a cleared environment (<paramref name="isPassed"/> picks the variables it gets; default: the operating system basics),
+/// one timeout for the whole call (the input write and the output reads included) and a kill of the whole process tree on timeout or cancel.
+/// Used for yt-dlp, ffmpeg, whisper.cpp and the Claude Code CLI. A child that exits before it read its input (broken pipe) still gives its output.
 /// </summary>
 public static class ChildProcess
 {
+    private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
     private static readonly HashSet<string> PassedNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR",
     };
 
     /// <summary>Throws <see cref="TimeoutException"/> when the process runs longer than <paramref name="timeout"/>.</summary>
-    public static async Task<YtDlpResult> RunAsync(string path, IEnumerable<string> arguments, string workingDirectory, TimeSpan timeout, CancellationToken cancellationToken)
+    public static async Task<YtDlpResult> RunAsync(string path, IEnumerable<string> arguments, string workingDirectory, TimeSpan timeout, CancellationToken cancellationToken,
+        string? stdin = null, Func<string, bool>? isPassed = null, bool claude = false)
     {
-        var user = ChildUser.Media;
-        var (file, args) = ChildUser.Wrap(user, path, arguments);
+        isPassed ??= PassedNames.Contains;
+        var user = claude ? ChildUser.Claude : ChildUser.Media;
+        var (file, args) = claude
+            ? user is null ? (path, arguments) : ChildUser.Wrap(user, ChildUser.ClaudeRunner, [path, .. arguments])
+            : ChildUser.Wrap(user, path, arguments);
         var start = new ProcessStartInfo(file)
         {
             WorkingDirectory = workingDirectory,
+            RedirectStandardInput = stdin is not null,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
+            StandardOutputEncoding = Utf8,
+            StandardErrorEncoding = Utf8,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
+        if (stdin is not null)
+        {
+            start.StandardInputEncoding = Utf8;
+        }
+
         foreach (var argument in args)
         {
             start.ArgumentList.Add(argument);
@@ -97,7 +110,7 @@ public static class ChildProcess
         start.Environment.Clear();
         foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
         {
-            if (variable.Key is string name && PassedNames.Contains(name))
+            if (variable.Key is string name && isPassed(name))
             {
                 start.Environment[name] = variable.Value as string;
             }
@@ -110,7 +123,13 @@ public static class ChildProcess
         var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
         try
         {
+            if (stdin is not null)
+            {
+                await WriteInputAsync(process, stdin, limit.Token);
+            }
+
             await process.WaitForExitAsync(limit.Token);
+            // A child that keeps the pipe open would block these reads for ever (CQ-7), so the same limit applies.
             await Task.WhenAll(stdout, stderr).WaitAsync(limit.Token);
         }
         catch (OperationCanceledException)
@@ -131,5 +150,20 @@ public static class ChildProcess
         }
 
         return new YtDlpResult(process.ExitCode, stdout.Result, stderr.Result);
+    }
+
+    /// <summary>Writes the input and closes the stream. A broken pipe (the child exited early) ends the write; the output says why.</summary>
+    private static async Task WriteInputAsync(Process process, string stdin, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await process.StandardInput.WriteAsync(stdin.AsMemory(), cancellationToken);
+            await process.StandardInput.FlushAsync(cancellationToken);
+            process.StandardInput.Close();
+        }
+        catch (IOException)
+        {
+            // Broken pipe: the process does not read any more input.
+        }
     }
 }

@@ -28,7 +28,7 @@ public static class ChildUser
     /// <summary>Lets the media user write in a folder the worker made (the folder inherits the group of its parent, see the installer).</summary>
     public static void Share(string folder, string? mediaUser)
     {
-        if (mediaUser is not null)
+        if (mediaUser is not null && !OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute);
         }

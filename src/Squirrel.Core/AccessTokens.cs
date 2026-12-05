@@ -107,7 +107,7 @@ public sealed class TokenEndpoints(AccessTokenService tokens, IAccessTokenStore 
 
     public async Task<EndpointResult> ListAsync(CallerIdentity? caller, CancellationToken cancellationToken)
     {
-        if (Deny(caller) is { } denied)
+        if (allowList.Deny(caller, logger) is { } denied)
         {
             return denied;
         }
@@ -118,7 +118,7 @@ public sealed class TokenEndpoints(AccessTokenService tokens, IAccessTokenStore 
 
     public async Task<EndpointResult> PostAsync(CallerIdentity? caller, string body, CancellationToken cancellationToken)
     {
-        if (Deny(caller) is { } denied)
+        if (allowList.Deny(caller, logger) is { } denied)
         {
             return denied;
         }
@@ -145,7 +145,7 @@ public sealed class TokenEndpoints(AccessTokenService tokens, IAccessTokenStore 
 
     public async Task<EndpointResult> DeleteAsync(CallerIdentity? caller, string id, CancellationToken cancellationToken)
     {
-        if (Deny(caller) is { } denied)
+        if (allowList.Deny(caller, logger) is { } denied)
         {
             return denied;
         }
@@ -153,20 +153,5 @@ public sealed class TokenEndpoints(AccessTokenService tokens, IAccessTokenStore 
         return await store.RevokeAsync(caller!.Provider, caller.UserId, id, time.GetUtcNow(), cancellationToken)
             ? new EndpointResult(204, null)
             : new EndpointResult(404, new ErrorResponse("not-found", $"No token with id '{id}'."));
-    }
-
-    private EndpointResult? Deny(CallerIdentity? caller)
-    {
-        if (allowList.IsEmpty)
-        {
-            logger.LogWarning("Auth:AllowedUsers is empty, so every request is denied.");
-        }
-
-        return allowList.Check(caller) switch
-        {
-            Access.Allowed => null,
-            Access.Forbidden => new EndpointResult(403, null),
-            _ => new EndpointResult(401, null),
-        };
     }
 }

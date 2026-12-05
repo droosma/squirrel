@@ -34,8 +34,8 @@ public class InstagramCaptionExtractTests
         Assert.Equal($"Instagram reel by shadcn\n\n{Caption}", context.Text);
         Assert.Equal("shadcn: Stop prompting, start improving.", context.Title);
         var result = JsonSerializer.SerializeToElement(outcome.Result);
-        Assert.Equal(["shadcn", "reel", "text"], [result.GetProperty("author").GetString(), result.GetProperty("type").GetString(), result.GetProperty("contentRef").GetString()]);
-        Assert.Equal(context.Text.Length, result.GetProperty("contentLength").GetInt32());
+        Assert.Equal(["shadcn", "reel", "text"], [result.GetProperty("author").GetString()!, result.GetProperty("type").GetString()!, result.GetProperty("contentRef").GetString()!]);
+        Assert.Equal(context.Text!.Length, result.GetProperty("contentLength").GetInt32());
     }
 
     [Fact]

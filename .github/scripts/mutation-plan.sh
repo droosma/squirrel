@@ -10,6 +10,7 @@ JOBS='core|tests/Squirrel.Core.Tests|stryker-config.json|src/Squirrel.Core/ !src
 api|tests/Squirrel.Api.Tests|stryker-config.json|src/Squirrel.Api/ tests/Squirrel.Api.Tests/
 adapters|tests/Squirrel.Adapters.Tests|stryker-config.json|src/Squirrel.Adapters/ tests/Squirrel.Adapters.Tests/
 api-web|tests/Squirrel.Api.Web.Tests|stryker-config.json|src/Squirrel.Api.Web/ tests/Squirrel.Api.Web.Tests/
+mcp|tests/Squirrel.Api.Web.Tests|stryker-mcp.json|src/Squirrel.Mcp/ tests/Squirrel.Api.Web.Tests/
 pipeline|tests/Squirrel.Worker.Tests|stryker-pipeline.json|src/Squirrel.Pipeline/ tests/Squirrel.Worker.Tests/
 worker|tests/Squirrel.Worker.Tests|stryker-worker.json|src/Squirrel.Worker/ tests/Squirrel.Worker.Tests/
 core-jobs|tests/Squirrel.Worker.Tests|stryker-core.json|src/Squirrel.Core/Pipeline/JobProcessor.cs tests/Squirrel.Worker.Tests/'

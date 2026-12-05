@@ -183,7 +183,7 @@ public sealed class GitHubClient(HttpClient http, GitHubOptions options, TimePro
 /// A repository named in the caption and found by the GitHub API is confirmed, also when found by "Owner's repo-name". A repository of a named author whose name is a word of the caption is confirmed.
 /// The caption is untrusted: no Claude call, and only safe characters reach a search query. A GitHub error gives a done step without links.
 /// </summary>
-public sealed partial class GitHubLinks(IGitHubClient github, GitHubOptions options) : IHandler
+public sealed partial class GitHubLinks(IGitHubClient github) : IHandler
 {
     private const int MaxCaptionRepos = 2;
     private const int MaxPossessiveLookups = 2;

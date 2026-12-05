@@ -1,0 +1,8 @@
+{
+  "stryker-config": {
+    "project": "Squirrel.Mcp.csproj",
+    "coverage-analysis": "all",
+    "reporters": ["html", "progress", "cleartext"],
+    "thresholds": { "high": 80, "low": 65, "break": 60 }
+  }
+}
