@@ -41,7 +41,7 @@ repack() {
     echo "$version" > "$tmp/VERSION"
     rm -rf "$tmp/deploy" && mkdir "$tmp/deploy" && cp -R deploy/proxmox "$tmp/deploy/"
     if [ "$version" = "$V3" ]; then rm "$tmp/app/Squirrel.Api.Web.dll"; fi
-    tar -C "$tmp" -czf "$(tarball "$version")" VERSION app worker efbundle deploy
+    tar -C "$tmp" -czf "$(tarball "$version")" VERSION app worker efbundle whisper deploy
     printf '%s  %s\n' "$(sha256sum < "$(tarball "$version")" | cut -d ' ' -f 1)" "$(basename "$(tarball "$version")")" > "$(tarball "$version").sha256"
     rm -rf "$tmp"
 }
@@ -172,6 +172,11 @@ check "claude-code runs as squirrel-worker" lxc "su -s /bin/sh squirrel-worker -
 check "claude-code pinned in /etc/apk/world" lxc "grep -qE '^claude-code=[0-9]' /etc/apk/world"
 check "claude-code updates disabled" lxc "grep -q DISABLE_UPDATES /etc/claude-code/managed-settings.json"
 check "nightly backup and OS update scheduled" lxc "[ -x /etc/periodic/daily/squirrel-backup ] && [ -x /etc/periodic/daily/squirrel-os-upgrade ] && rc-service crond status"
+check "ffmpeg and quickjs installed" lxc "ffmpeg -version >/dev/null && qjs --help >/dev/null 2>&1; apk info -e ffmpeg quickjs | wc -l | grep -qx 2"
+check "yt-dlp installed, signed and run by the nightly cron" lxc "/usr/local/lib/squirrel/ytdlp/yt-dlp --version && [ -x /etc/periodic/daily/squirrel-ytdlp-update ]"
+check "yt-dlp folder is root-owned and read-only for the worker" lxc "[ \"\$(stat -c %U /usr/local/lib/squirrel/ytdlp)\" = root ] && ! su -s /bin/sh squirrel-worker -c 'touch /usr/local/lib/squirrel/ytdlp/x'"
+check "a second squirrel-ytdlp-update finds yt-dlp current" lxc "squirrel-ytdlp-update | grep -q 'is current'"
+check "the release has whisper.cpp and the model checksum" lxc "/opt/squirrel/current/whisper/whisper-cli --help >/dev/null 2>&1; [ -x /opt/squirrel/current/whisper/whisper-cli ] && grep -q ggml-small.bin /opt/squirrel/current/whisper/ggml-small.bin.sha256 && command -v squirrel-media-selftest"
 check "log folder is root:root 0755" lxc "[ \"\$(stat -c '%U:%G %a' /var/log/squirrel)\" = 'root:root 755' ]"
 check "service logs belong to their services" lxc "[ \"\$(stat -c %U /var/log/squirrel/web.log)\" = squirrel ] && [ \"\$(stat -c %U /var/log/squirrel/worker.log)\" = squirrel-worker ]"
 check "logrotate config is valid and covers the logs" lxc "logrotate -d /etc/logrotate.d/squirrel 2>&1 | grep -q '/var/log/squirrel/web.log'"

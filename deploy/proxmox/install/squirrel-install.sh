@@ -100,7 +100,8 @@ install_packages() {
     apk update -q
     # No compilers, no SSH server (D33).
     # cosign and jq: squirrel-update checks the build provenance of every release (D55).
-    apk add -q postgresql18 postgresql18-client nftables ca-certificates tzdata curl bash logrotate cosign jq
+    # ffmpeg and quickjs: yt-dlp (D74) needs them. gnupg: squirrel-ytdlp-update checks the yt-dlp signature.
+    apk add -q postgresql18 postgresql18-client nftables ca-certificates tzdata curl bash logrotate cosign jq ffmpeg quickjs gnupg
     # The .NET runtime comes from apk, so apk upgrade patches it (D32). squirrel.sh names the package.
     bash "$1" runtime
     local ssh
@@ -302,7 +303,8 @@ setup_cron() {
     # run-parts runs these at 02:00 in name order: the backup first, then the upgrade.
     printf '#!/bin/sh\nexec /usr/local/bin/squirrel-backup >> /var/log/squirrel/backup.log 2>&1\n' > /etc/periodic/daily/squirrel-backup
     printf '#!/bin/sh\nexec /usr/local/bin/squirrel-os-upgrade >> /var/log/squirrel/os-upgrade.log 2>&1\n' > /etc/periodic/daily/squirrel-os-upgrade
-    chmod 0755 /etc/periodic/daily/squirrel-backup /etc/periodic/daily/squirrel-os-upgrade
+    printf '#!/bin/sh\nexec /usr/local/bin/squirrel-ytdlp-update >> /var/log/squirrel/ytdlp-update.log 2>&1\n' > /etc/periodic/daily/squirrel-ytdlp-update
+    chmod 0755 /etc/periodic/daily/squirrel-backup /etc/periodic/daily/squirrel-os-upgrade /etc/periodic/daily/squirrel-ytdlp-update
     rc-update add crond default >/dev/null
     rc-service crond start >/dev/null 2>&1 || true
 }
@@ -387,10 +389,12 @@ main() {
 
     # pct exec runs with a minimal PATH that lacks /usr/local/bin: call the helpers by full path.
     /usr/local/bin/squirrel-backup >/dev/null
+    # A failed yt-dlp download must not fail the install: the nightly job tries again (D74).
+    /usr/local/bin/squirrel-ytdlp-update || echo "warning: yt-dlp is not installed yet, the nightly job retries" >&2
 
     log "Done. Squirrel $(basename "$(readlink /opt/squirrel/current)") listens on port $SQUIRREL_PORT for $SQUIRREL_NGINX_IP only."
     echo "    OAuth callback URLs: https://$SQUIRREL_HOSTNAME/signin-oidc (Microsoft), https://$SQUIRREL_HOSTNAME/signin-github (GitHub)"
-    echo "    Commands: squirrel-status, squirrel-update, squirrel-rollback, squirrel-backup"
+    echo "    Commands: squirrel-status, squirrel-update, squirrel-rollback, squirrel-backup, squirrel-ytdlp-update, squirrel-media-selftest"
 }
 
 main "$@"

@@ -3,7 +3,7 @@
 # Usage: deploy/build-release.sh <version> [rid]   (rid default linux-musl-x64)
 # Output: dist/squirrel-<version>-<rid>.tar.gz and dist/squirrel-<version>-<rid>.tar.gz.sha256
 # Tarball layout: VERSION, app/ (web host, framework-dependent, PWA in app/wwwroot), worker/ (pipeline worker, framework-dependent),
-# efbundle (migration bundle), deploy/proxmox/.
+# efbundle (migration bundle), whisper/ (static whisper.cpp CLI and the pinned model checksum, D73), deploy/proxmox/.
 set -euo pipefail
 
 version="${1:?usage: build-release.sh <version> [rid]}"
@@ -20,11 +20,12 @@ dotnet publish src/Squirrel.Api.Web -c Release -r "$rid" --self-contained false 
 dotnet publish src/Squirrel.Worker -c Release -r "$rid" --self-contained false -o "$stage/worker" -p:DebugType=none
 dotnet tool restore
 dotnet ef migrations bundle --project src/Squirrel.Adapters --configuration Release --target-runtime "$rid" --output "$stage/efbundle" --force
+bash deploy/build-whisper.sh "$stage/whisper" "$rid"
 mkdir -p "$stage/deploy"
 cp -R deploy/proxmox "$stage/deploy/"
 printf '%s\n' "$version" > "$stage/VERSION"
 
-tar -C "$stage" --owner=0 --group=0 --mode='u+rwX,go+rX,go-w' -czf "dist/$name.tar.gz" VERSION app worker efbundle deploy
+tar -C "$stage" --owner=0 --group=0 --mode='u+rwX,go+rX,go-w' -czf "dist/$name.tar.gz" VERSION app worker efbundle whisper deploy
 # Text-mode line ("<hash>  <name>"), so BusyBox sha256sum -c accepts it.
 printf '%s  %s\n' "$(sha256sum < "dist/$name.tar.gz" | cut -d ' ' -f 1)" "$name.tar.gz" > "dist/$name.tar.gz.sha256"
 rm -rf "$stage"
