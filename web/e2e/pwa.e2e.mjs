@@ -1105,6 +1105,77 @@ test('list: the filters sit behind a Filters button; the list starts under the s
   }
 });
 
+test('list: at 1280 px the filters are a left pane and the cards form a grid; the collapse choice survives a reload (#240)', async () => {
+  const at = '2026-11-30T10:00:00.000Z';
+  const ids = ['d1', 'd2', 'd3', 'd4'];
+  mock.seed(ids.map((id) => ({ id, url: `https://example.com/${id}`, title: `Desktop ${id}`, capturedAt: at, status: 'summarised' })));
+  try {
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }, p.sessionId);
+    await p.goto(`${base}/index.html?q=Desktop`);
+    await p.evaluate(`localStorage.removeItem('squirrel.filterPane')`);
+    await p.goto(`${base}/index.html?q=Desktop`);
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 4`, { what: 'rows' });
+    await p.evaluate(`document.getElementById('local').hidden = true`);
+    const box = (sel) => p.evaluate(`(() => { const r = document.querySelector(${js(sel)}).getBoundingClientRect(); return { left: r.left, width: r.width, top: r.top, height: r.height }; })()`);
+    assert.equal(await p.evaluate(`getComputedStyle(document.getElementById('filter-summary')).display`), 'none');
+    const pane = await box('#filter-panel');
+    assert.ok(pane.width >= 260 && pane.width <= 280 && pane.left === 0 && pane.height > 600, `pane ${JSON.stringify(pane)}`);
+    const tops = await p.evaluate(`[...document.querySelectorAll('#server-list li')].map((li) => Math.round(li.getBoundingClientRect().top))`);
+    assert.equal(tops.filter((t) => t === tops[0]).length, 3, `3 cards in the first row: ${tops}`);
+
+    const toggle = `document.getElementById('filter-pane-toggle')`;
+    await p.evaluate(`${toggle}.focus()`); // Tab reaches it; Enter toggles
+    await p.press('Enter');
+    await p.waitFor(`${toggle}.getAttribute('aria-expanded') === 'false'`, { what: 'collapsed' });
+    assert.equal(await p.evaluate(`${toggle}.getAttribute('aria-label')`), 'Show filters');
+    assert.ok((await box('#filter-panel')).width < 100, 'rail');
+    assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('.filter-body')).display`), 'none');
+    await p.goto(`${base}/index.html?q=Desktop`);
+    await p.waitFor(`document.body.classList.contains('filters-collapsed')`, { what: 'collapsed after reload' });
+    assert.equal(await p.evaluate(`${toggle}.getAttribute('aria-expanded')`), 'false');
+    await p.evaluate(`${toggle}.click()`);
+    assert.equal(await p.evaluate(`${toggle}.getAttribute('aria-expanded')`), 'true');
+    assert.equal(await p.evaluate(`localStorage.getItem('squirrel.filterPane')`), 'open');
+
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+    await p.goto(`${base}/index.html?q=Desktop`);
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 4`, { what: 'rows' });
+    assert.ok((await box('#filter-summary')).height >= 44, 'Filters button shows');
+    assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('.pane-head')).display`), 'none');
+    assert.equal(await p.evaluate(`document.getElementById('filter-panel').open`), false);
+  } finally {
+    for (const id of ids) mock.state.items.delete(id);
+    await p.evaluate(`localStorage.removeItem('squirrel.filterPane')`);
+  }
+});
+
+test('list: desktop proof shots with the pane open and collapsed (#240, SHOT only)', async (t) => {
+  if (!process.env.SHOT) return t.skip('SHOT not set');
+  const fs = await import('node:fs/promises');
+  const at = '2026-11-30T10:00:00.000Z';
+  const ids = ['e1', 'e2', 'e3', 'e4', 'e5', 'e6'];
+  mock.seed(ids.map((id, i) => ({ id, url: `https://example.com/${id}`, title: `Saved link ${i + 1}`, capturedAt: at, status: 'summarised', summary: 'A short summary of the page.', tags: ['ml'] })));
+  try {
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }, p.sessionId);
+    for (const state of ['open', 'collapsed']) {
+      await p.goto(`${base}/index.html?q=Saved%20link`);
+      await p.evaluate(`localStorage.setItem('squirrel.filterPane', ${js(state)})`);
+      await p.goto(`${base}/index.html?q=Saved%20link`);
+      await p.waitFor(`document.querySelectorAll('#server-list li').length === 6`, { what: 'rows' });
+      await p.evaluate(`document.getElementById('local').hidden = true`);
+      for (const scheme of ['light', 'dark']) {
+        await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+        const { data } = await browser.send('Page.captureScreenshot', { format: 'png' }, p.sessionId);
+        await fs.writeFile(`${process.env.SHOT}-desktop-${state}-${scheme}.png`, Buffer.from(data, 'base64'));
+      }
+      await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, p.sessionId);
+    }
+  } finally {
+    for (const id of ids) mock.state.items.delete(id);
+    await p.evaluate(`localStorage.removeItem('squirrel.filterPane')`);
+  }
+});
+
 test('list: a summarised row shows the summary before small tag pills (#229)', async (t) => {
   mock.seed([{ id: 's1', url: 'https://arxiv.org/abs/1706.03762', title: 'Attention Is All You Need', sourceType: 'arxiv', capturedAt: '2026-11-30T09:00:00.000Z', status: 'summarised', summary: 'Introduces the Transformer, a network built only on attention.', tags: ['ml', 'papers'] }]);
   try {
