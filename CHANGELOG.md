@@ -9,14 +9,30 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-05
+
+This release adds the knowledge step, live new items in the list, and a safer guest. Owner action: the update runs as usual. For the SEC-12-05 hardening, run the one command in the Fixed line below.
+
 ### Added
 
+- New items pop into the open list over the live socket. An item that does not match the filters shows "New item not matching filters" (#345).
+- Instagram links find the repository from the page keywords when the caption names none (#348).
+- A project named in the note becomes a proposed project topic (#353).
 - Step `distil` and lane `knowledge` (D83, #19): per item, topics, entities, claims and questions go into the knowledge store, with entity resolution. New topics are `proposed`; a doubtful merge is a `same-as` link. `Worker:Lanes` now defaults to `default,media,knowledge`; the installer and `squirrel-update` set it and `Knowledge__Owner` in the worker env.
 
 ### Fixed
 
 - Security (SEC-12-05, D82): yt-dlp, ffmpeg and whisper run as the new user `squirrel-media`, and Claude Code as `squirrel-claude`, through `doas`. They can no longer read `worker.env` or the worker's environment (the database connection string). The Claude token moves to `/etc/squirrel/claude.env`. Owner action: run `pct exec <ctid> -- bash /usr/local/lib/squirrel/squirrel-install.sh` once after the update to create the users and move the token.
 - Security (SEC-12-03/04/06): a valid `/mcp` token is never rate limited, `squirrel-ytdlp-update` and `squirrel-media-selftest` run downloaded binaries as `squirrel-worker`, and only Save or an edit of the note field marks a share as seen.
+- Child users and the other security lows from the code review (SEC-12-02, #326, #327).
+- The x64 whisper build runs on CPUs without BMI2 or LZCNT, such as the Ivy Bridge guest host. Media stays off by default (#337).
+- Pipeline and API fixes from the code review (#321).
+- PWA mock and UI fixes (#322).
+- The deploy tests run in CI and on release (#323, #347).
+
+### Changed
+
+- Internal: the PostgreSQL model no longer maps the old jsonb steps column. The column stays until a later release (#23 step 4a).
 
 ## [0.12.1] - 2026-12-05
 
@@ -328,7 +344,8 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.12.1...HEAD
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/droosma/squirrel/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/droosma/squirrel/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/droosma/squirrel/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/droosma/squirrel/compare/v0.10.1...v0.11.0
