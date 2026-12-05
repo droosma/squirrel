@@ -185,6 +185,17 @@ public abstract class ProcessingQueueContract
     }
 
     [Fact]
+    public async Task Lane_media_keeps_web_and_youtube_jobs_apart()
+    {
+        var queue = await EmptyQueueAsync();
+        await queue.EnqueueAsync(new ProcessingMessage("yt", ProcessingReason.Captured, Lane: QueueLanes.Media), CancellationToken.None);
+        await queue.EnqueueAsync(Message("web"), CancellationToken.None);
+
+        Assert.Equal("web", (await queue.ClaimAsync(Lease, null, CancellationToken.None))?.Message.ItemId);
+        Assert.Equal(new ProcessingMessage("yt", "captured", Lane: "media"), (await queue.ClaimAsync(Lease, "media", CancellationToken.None))?.Message);
+    }
+
+    [Fact]
     public async Task A_job_in_a_lane_supports_every_lease_operation()
     {
         var queue = await EmptyQueueAsync();

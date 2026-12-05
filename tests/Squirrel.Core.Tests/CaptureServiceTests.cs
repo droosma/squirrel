@@ -30,6 +30,18 @@ public class CaptureServiceTests
         Assert.Empty(logger.Entries);
     }
 
+    [Theory]
+    [InlineData("https://www.youtube.com/watch?v=abc", "media")]
+    [InlineData("https://example.com/a", null)]
+    public async Task Capture_and_reprocess_queue_youtube_items_in_lane_media_and_others_in_the_default_lane(string url, string? lane)
+    {
+        await service.CaptureAsync(CaptureValidatorTests.Valid() with { Text = url }, CancellationToken.None);
+        await service.ReprocessAsync(CaptureValidatorTests.Id, null, CancellationToken.None);
+
+        Assert.All(queue.Messages, m => Assert.Equal(lane, m.Lane));
+        Assert.Equal(2, queue.Messages.Count);
+    }
+
     [Fact]
     public async Task List_items_carry_the_suggested_tags_of_the_summarise_result_checked_again()
     {

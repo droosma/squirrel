@@ -235,6 +235,10 @@ public sealed record ProcessingMessage(
 /// <summary>Queue lanes. The port uses null for the default lane; configuration names it "default".</summary>
 public static class QueueLanes
 {
+    /// <summary>The lane of an item: youtube items go to <c>media</c>, every other item to the default lane (null). D77.</summary>
+    public static string? For(string sourceType) => sourceType == SourceTypes.YouTube ? Media : null;
+
+    public const string Media = "media";
     public const string Default = "default";
 
     /// <summary>A lane name: 1 to 20 characters a-z and 0-9, not "poison" and not "default" (docs/pipeline-contract.md).</summary>

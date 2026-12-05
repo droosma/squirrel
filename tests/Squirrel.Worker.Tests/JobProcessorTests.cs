@@ -552,6 +552,17 @@ public class SweeperTests
     }
 
     [Fact]
+    public async Task Queues_a_youtube_item_in_lane_media()
+    {
+        await store.CreateIfAbsentAsync(Items.New("yt", receivedAt: "2026-11-29T11:00:00.000Z") with { SourceType = SourceTypes.YouTube }, CancellationToken.None);
+        await store.CreateIfAbsentAsync(Items.New("web", receivedAt: "2026-11-29T11:00:00.000Z"), CancellationToken.None);
+
+        await Sweeper().SweepAsync(CancellationToken.None);
+
+        Assert.Equal([("web", null), ("yt", "media")], queue.Messages.Select(m => (m.ItemId, m.Lane)).Order());
+    }
+
+    [Fact]
     public async Task Does_nothing_while_the_queue_has_a_job_so_no_item_gets_a_second_job()
     {
         await store.CreateIfAbsentAsync(Items.New("old", receivedAt: "2026-11-28T00:00:00.000Z"), CancellationToken.None);
