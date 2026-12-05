@@ -308,6 +308,22 @@ public class JobProcessorTests
     }
 
     [Fact]
+    public async Task A_worker_with_the_default_options_claims_web_jobs_before_media_jobs()
+    {
+        await store.CreateIfAbsentAsync(Items.New("yt"), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Items.New("web"), CancellationToken.None);
+        await queue.EnqueueAsync(new ProcessingMessage("yt", ProcessingReason.Captured, Lane: "media"), CancellationToken.None);
+        await Enqueue("web");
+        var defaults = new JobProcessor(queue, store, store, runner, new WorkerOptions(), time, NullLogger<JobProcessor>.Instance);
+
+        Assert.Equal("default,media", new WorkerOptions().Lanes);
+        Assert.True(await defaults.ProcessNextAsync(CancellationToken.None));
+        Assert.Equal(("summarised", "captured"), ((await Stored("web")).Status, (await Stored("yt")).Status));
+        Assert.True(await defaults.ProcessNextAsync(CancellationToken.None));
+        Assert.Equal("summarised", (await Stored("yt")).Status);
+    }
+
+    [Fact]
     public async Task A_worker_without_a_lane_in_its_list_leaves_that_lane_alone()
     {
         await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
