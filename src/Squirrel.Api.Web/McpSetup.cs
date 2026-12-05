@@ -44,17 +44,19 @@ public static class McpSetup
                 return;
             }
 
+            // SEC-12-03: the token is checked first. A valid token is never limited, and only failures count.
+            // RemoteIpAddress is the forwarded client address only where UseForwardedHeaders trusts the proxy (ReverseProxy:KnownProxies).
             var limiter = context.RequestServices.GetRequiredService<FailureLimiter>();
             var ip = limiter.Key(context.Connection.RemoteIpAddress);
-            if (limiter.IsLimited(ip))
-            {
-                context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-                return;
-            }
-
             var result = await context.AuthenticateAsync(Scheme);
             if (!result.Succeeded)
             {
+                if (limiter.IsLimited(ip))
+                {
+                    context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                    return;
+                }
+
                 limiter.Fail(ip);
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 await context.Response.WriteAsJsonAsync(new ErrorResponse("unauthorized", "A valid access token is required."), SquirrelJson.Options);

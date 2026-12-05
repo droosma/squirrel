@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Measures the media tools on this guest (DESIGN.md D73, D74). Run as root: squirrel-media-selftest
+# Measures the media tools on this guest (DESIGN.md D73, D74). Run as root: squirrel-media-selftest. The tools run as squirrel-worker (SEC-12-04).
 #   1. yt-dlp with --js-runtimes quickjs reads one public video with captions and one without.
 #   2. whisper.cpp `small` transcribes the first 10 minutes of the captioned video's audio.
 # Prints the tool versions, the seconds of transcription per audio hour and the peak RAM of whisper.
@@ -17,15 +17,27 @@ NOCAPTION_ID="${SELFTEST_NOCAPTION_ID:-aqz-KE-bpKQ}"
 SECONDS_OF_AUDIO=600
 
 die() { echo "error: $*" >&2; exit 1; }
-yt() { "$YTDLP" --js-runtimes quickjs --ignore-config --use-extractors youtube -4 --no-playlist --socket-timeout 30 "$@"; }
+
+# SEC-12-04: downloaded binaries never run as root. As root, `as_worker` drops to squirrel-worker (the user that runs them in production).
+# Without root (test hooks) it runs the command as the current user.
+as_worker() {
+    if [ "$(id -u)" = 0 ]; then
+        id squirrel-worker >/dev/null 2>&1 || die "user squirrel-worker is missing"
+        su -s /bin/sh squirrel-worker -c 'exec "$@"' sh "$@"
+    else
+        "$@"
+    fi
+}
+yt() { as_worker "$YTDLP" --js-runtimes quickjs --ignore-config --use-extractors youtube -4 --no-playlist --socket-timeout 30 "$@"; }
 
 [ -x "$YTDLP" ] || die "$YTDLP is missing: run squirrel-ytdlp-update"
 [ -x "$WHISPER_DIR/whisper-cli" ] || die "$WHISPER_DIR/whisper-cli is missing: the current release has no whisper.cpp"
 work="$(mktemp -d)"
+if [ "$(id -u)" = 0 ]; then chown squirrel-worker "$work"; fi # SEC-12-04: yt-dlp, ffmpeg and whisper write here as squirrel-worker
 trap 'rm -rf "$work"' EXIT
 
-echo "yt-dlp:      $("$YTDLP" --version)"
-echo "ffmpeg:      $(ffmpeg -version | head -n 1 | cut -d ' ' -f 3)"
+echo "yt-dlp:      $(as_worker "$YTDLP" --version)"
+echo "ffmpeg:      $(as_worker ffmpeg -version | head -n 1 | cut -d ' ' -f 3)"
 echo "quickjs:     $(apk list -I quickjs | cut -d " " -f 1)"
 echo "whisper.cpp: $(cat "$WHISPER_DIR/WHISPER_VERSION")"
 
@@ -44,19 +56,22 @@ if ! { [ -f "$model" ] && [ "$(sha256sum "$model" | cut -d ' ' -f 1)" = "$want" 
     echo "model:       downloading ggml-small.bin"
     curl -fsSL --retry 3 -o "$model.part" "$MODEL_URL" || die "model download failed"
     [ "$(sha256sum "$model.part" | cut -d ' ' -f 1)" = "$want" ] || die "ggml-small.bin does not match the pinned SHA-256"
+    chmod 0644 "$model.part"
     mv "$model.part" "$model"
 fi
 
 yt -f bestaudio -o "$work/audio.%(ext)s" "https://www.youtube.com/watch?v=$CAPTION_ID" > /dev/null || die "audio download failed"
-ffmpeg -v error -i "$work"/audio.* -t "$SECONDS_OF_AUDIO" -ar 16000 -ac 1 "$work/audio.wav"
-audio="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/audio.wav")"
+as_worker ffmpeg -v error -i "$work"/audio.* -t "$SECONDS_OF_AUDIO" -ar 16000 -ac 1 "$work/audio.wav"
+audio="$(as_worker ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/audio.wav")"
 
 start="$(date +%s)"
-"$WHISPER_DIR/whisper-cli" -m "$model" -f "$work/audio.wav" -t "$(nproc)" -nt -np > "$work/out.txt" 2>"$work/err.txt" &
+as_worker "$WHISPER_DIR/whisper-cli" -m "$model" -f "$work/audio.wav" -t "$(nproc)" -nt -np > "$work/out.txt" 2>"$work/err.txt" &
 pid=$!
 peak_kb=0
 while kill -0 "$pid" 2>/dev/null; do
-    kb="$(awk '/^VmHWM:/ { print $2 }' "/proc/$pid/status" 2>/dev/null || true)"
+    # $pid is the su wrapper's subshell, so read the memory of the whisper-cli process itself.
+    wpid="$(pgrep -o -f "$WHISPER_DIR/whisper-cli" || true)"
+    kb="$(awk '/^VmHWM:/ { print $2 }' "/proc/${wpid:-$pid}/status" 2>/dev/null || true)"
     if [ -n "$kb" ]; then peak_kb="$kb"; fi
     sleep 1
 done

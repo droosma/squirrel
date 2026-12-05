@@ -15,6 +15,17 @@ FINGERPRINT=AC0CBBE6848D6A873464AF4E57CF65933B5A7581
 
 die() { echo "error: $*" >&2; exit 1; }
 
+# SEC-12-04: downloaded binaries never run as root. As root, `as_worker` drops to squirrel-worker (the user that runs them in production).
+# Without root (test hooks) it runs the command as the current user.
+as_worker() {
+    if [ "$(id -u)" = 0 ]; then
+        id squirrel-worker >/dev/null 2>&1 || die "user squirrel-worker is missing"
+        su -s /bin/sh squirrel-worker -c 'exec "$@"' sh "$@"
+    else
+        "$@"
+    fi
+}
+
 case "$(uname -m)" in
     x86_64) asset=yt-dlp_musllinux ;;
     aarch64) asset=yt-dlp_musllinux_aarch64 ;;
@@ -25,7 +36,7 @@ esac
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-chmod 0700 "$work"
+chmod 0711 "$work" # the unprivileged smoke test must reach the binary; gpg files inside stay 0600
 for f in SHA2-256SUMS SHA2-256SUMS.sig "$asset"; do
     curl -fsSL --retry 3 --max-time 300 -o "$work/$f" "$BASE/$f" || die "download of $f failed"
 done
@@ -40,9 +51,9 @@ have="$(sha256sum "$work/$asset" | cut -d ' ' -f 1)"
 [ "$have" = "$want" ] || die "SHA-256 of $asset is $have, expected $want"
 
 chmod 0755 "$work/$asset"
-new="$("$work/$asset" --version)" || die "smoke test failed: $asset --version"
+new="$(as_worker "$work/$asset" --version)" || die "smoke test failed: $asset --version"
 old=""
-if [ -x "$DIR/yt-dlp" ]; then old="$("$DIR/yt-dlp" --version 2>/dev/null || true)"; fi
+if [ -x "$DIR/yt-dlp" ]; then old="$(as_worker "$DIR/yt-dlp" --version 2>/dev/null || true)"; fi
 if [ "$new" = "$old" ]; then echo "yt-dlp $old is current"; exit 0; fi
 
 mkdir -p "$DIR"

@@ -164,6 +164,8 @@ jobs:
           bash deploy/test/test-onlink6.sh
       - name: no password in argv test
         run: bash deploy/test/test-no-password-in-argv.sh
+      - name: unprivileged runs test
+        run: bash deploy/test/test-unprivileged-runs.sh
 
   web-test:
     needs: changes

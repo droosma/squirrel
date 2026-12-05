@@ -894,6 +894,45 @@ test('S1: a cross-site form POST to /share-target stays on the device and is nev
   assert.equal(requests('POST', '/api/captures').length, before);
 });
 
+// SEC-12-06: a tap or a key anywhere but the note field proves nothing about the planted share.
+test('S1: trusted taps and keys outside the note field do not mark a planted share as seen', async () => {
+  await p.goto(`${base}/index.html`);
+  await p.waitFor(`navigator.serviceWorker.ready.then(() => true)`, { what: 'service worker' });
+  const before = requests('POST', '/api/captures').length;
+  await p.goto(base.replace('127.0.0.1', 'localhost') + '/__mock/blank');
+  await p.evaluate(`(() => {
+    const f = document.createElement('form');
+    f.method = 'POST'; f.action = ${js(base + '/share-target')}; f.enctype = 'multipart/form-data';
+    for (const [name, value] of Object.entries({ title: 'Planted tap', text: 'https://planted-tap.example/a', url: '' })) {
+      const input = document.createElement('input'); input.name = name; input.value = value; f.append(input);
+    }
+    document.body.append(f);
+    f.submit();
+  })()`);
+  await p.waitFor(`location.origin === ${js(base)} && location.pathname === '/note.html'`, { what: 'note page after the planted POST' });
+  const id = await p.evaluate(`new URLSearchParams(location.search).get('id')`);
+  await p.waitFor(`document.getElementById('share').hidden === false`, { what: 'note page shown' });
+  await p.evaluate(`document.activeElement?.blur()`);
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await browser.send('Input.dispatchMouseEvent', { type, x: 5, y: 5, button: 'left', clickCount: 1 }, p.sessionId);
+  }
+  await p.press('a');
+  await sleep(500);
+  if (process.env.SHOT_NOTE) { // optional: phone-width screenshots, light and dark, as PR proof
+    for (const scheme of ['light', 'dark']) {
+      await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 820, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+      const shot = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+      await (await import('node:fs/promises')).writeFile(`${process.env.SHOT_NOTE}-${scheme}.png`, Buffer.from(shot.data, 'base64'));
+    }
+  }
+  assert.notEqual((await p.evaluate(idbValue('captures', id))).seen, true, 'seen stays false');
+  await backdateAndSync(id);
+  await sleep(1000);
+  assert.equal(requests('POST', '/api/captures').length, before, 'no POST /api/captures');
+  assert.equal((await p.evaluate(idbValue('captures', id))).state, 'pending-note');
+});
+
 test('S1: Save on an unseen share posts it', async () => {
   await share({ title: 'Saved unseen', text: 'https://saved-unseen.example/a', url: '' });
   const id = await p.evaluate(`new URLSearchParams(location.search).get('id')`);

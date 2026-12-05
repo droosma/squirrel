@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Fixed
+
+- Security (SEC-12-03/04/06): a valid `/mcp` token is never rate limited, `squirrel-ytdlp-update` and `squirrel-media-selftest` run downloaded binaries as `squirrel-worker`, and only Save or an edit of the note field marks a share as seen.
+
 ## [0.12.1] - 2026-12-05
 
 Do not install v0.12.0. Its update from v0.11.0 can leave the guest without database connections. Update from v0.11.0 straight to v0.12.1. Owner action: none. If a guest is already stuck after v0.12.0, run `rc-service postgresql restart`, then `squirrel-update`.
