@@ -37,7 +37,7 @@ Plain JSON, UTF-8, no base64 wrapping. Message TTL is `-1` (never expires).
 | `reason` | string | `captured`, `reprocess` or `sweep`. |
 | `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract`, `summarise` or `links`. Absent means `fetch`. See "Runs and resume". |
 | `kind` | string, optional | What the job does. Absent (null) means `pipeline`: run the item's plan. No other kind exists yet. A worker that does not know the kind poisons the job. |
-| `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. |
+| `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. Items with `sourceType` `youtube` get lane `media` (D77); every other item gets null. |
 
 Absent optional fields are not written, so a message of the previous release is a valid message.
 
@@ -89,7 +89,7 @@ The runner sets `progress` to `null` in the same update that sets a final status
 - The worker skips a `captured` or `sweep` job when the item already has a final status (`summarised`, `processed`, `needs-extractor`, `failed`, `blocked-auth`). It always runs a `reprocess` job.
 - A claim with more attempts than `Worker:MaxAttempts` poisons the job and sets the item to `failed` with a `pipeline` step that says why (D18). So does a transient failure on the last allowed attempt.
 - A transient failure (a handler throws, or a store call of the run throws) abandons the job with back-off: `RetryBaseDelay * 2^(attempt - 1)`, at most `RetryMaxDelay`.
-- One worker loop. It claims from the lanes in `Worker:Lanes` (comma-separated, priority order, `default` is the default lane; default `default`): the first lane with a visible job wins. No parallel jobs.
+- One worker loop. It claims from the lanes in `Worker:Lanes` (comma-separated, priority order, `default` is the default lane; default `default,media`): the first lane with a visible job wins. No parallel jobs. A job in lane `media` can run for an hour and is not preempted, so a web item that arrives during it waits (D77).
 - While a job runs, the worker renews its lease every third of `Worker:Lease`. When a renewal finds the lease lost, the worker stops the run and leaves the job and the item to the new claimer.
 - Shutdown during a run: the worker stops the run, sets the item status back to the status it had before the run (when it is still `processing`), and releases the job (the attempt does not count).
 - A run that ends `blocked-quota` releases the job with `Worker:QuotaDelay`; any other finished run completes it.
@@ -105,7 +105,9 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 
 | Step | Handler | Inputs | Outputs |
 |---|---|---|---|
+| `fetch` | `YouTubeMetadata` (only `sourceType` `youtube`, D71) | none | `video.json`, `title` |
 | `fetch` | `GenericHttpFetch` | none | `page.html`, `page.json` |
+| `extract` | `YouTubeTranscript` (only `sourceType` `youtube`, D71) | `video.json` | `text` |
 | `extract` | `InstagramCaption` (only `sourceType` `instagram`, D58) | `page.html`, `page.json` | `text`, `title` |
 | `extract` | `Readability` | `page.html`, `page.json` | `text`, `title` |
 | `summarise` | `ClaudeCodeHeadless` | `text`, `title` | `summary-title` (written only when not empty; the summary goes into the item) |
@@ -127,10 +129,10 @@ It does not change the item status. It never stops the run: a GitHub error gives
 | `processing` | The worker starts a run. |
 | `summarised` | Every step of the plan is done, the plan has a `summarise` step, and it gave a summary. `summary` holds the text. |
 | `processed` | Every step of the plan is done and the plan has no `summarise` step. No plan does this yet. |
-| `needs-extractor` | A step has no handler, the fetch is blocked (401, 403, 429 after one retry, a login page), the content type is not HTML, the page is too large, or the extracted text is shorter than the minimum length (D22). For an `instagram` item the `InstagramCaption` handler stops here when the page has no caption, the account is unknown (a login page), or the caption is shorter than its own minimum (`Extract:InstagramMinCaptionLength`, default 40). No summary. |
+| `needs-extractor` | A step has no handler, the fetch is blocked (401, 403, 429 after one retry, a login page), the content type is not HTML, the page is too large, or the extracted text is shorter than the minimum length (D22). For an `instagram` item the `InstagramCaption` handler stops here when the page has no caption, the account is unknown (a login page), or the caption is shorter than its own minimum (`Extract:InstagramMinCaptionLength`, default 40). No summary. For a `youtube` item see "YouTube handlers": `YouTubeMetadata` and `YouTubeTranscript` stop here with `youtube-too-long` or `youtube-extractor-failed`. |
 | `blocked-auth` | The summary step cannot log in to Claude Code (D20). Reprocess after the token is renewed. |
 | `blocked-quota` | The summary step hit the Claude Code usage or rate limit (BUG-3). The worker releases the job (the attempt does not count) with the delay `Worker:QuotaDelay` (default 1 hour). The next run starts at the first step, or at `fromStep`. |
-| `failed` | A step failed for good (for example 404), the plan has a `summarise` step that gave no summary, or the worker stopped after its maximum number of attempts (D18). Also when the URL, or a redirect target, is not a public address: the fetch step error starts with `blocked-address:` (SEC-1). |
+| `failed` | A step failed for good (for example 404), the plan has a `summarise` step that gave no summary, or the worker stopped after its maximum number of attempts (D18). Also when the URL, or a redirect target, is not a public address: the fetch step error starts with `blocked-address:` (SEC-1). The same prefix is used by `YouTubeMetadata` and `YouTubeTranscript` when the loopback proxy refuses a host (D75). |
 
 The worker never changes `summary` except when the summary step is done.
 
@@ -144,9 +146,10 @@ Large or intermediate data is not in the item. It is in the content store, one t
 | `page.json` | `{ "finalUrl": "...", "contentType": "..." }` of the fetch. |
 | `text` | The extracted main text. |
 | `title` | The page title from the extract step, else the shared title, else empty. |
+| `video.json` | `{ "id", "title", "uploader", "duration" (seconds), "captionLanguages" (array), "isLive" }` from `yt-dlp --dump-single-json` (D71). Written by `YouTubeMetadata`; read by `YouTubeTranscript`. |
 | `summary-title` | The title from the summary step (D62): plain text, at most 80 characters. Not stored when empty after cleaning. A run from `links` reads it when stored. |
 
-Later handlers add artifacts (for example audio or a transcript) with new names.
+Later handlers add artifacts with new names. Audio is not an artifact: the content store holds text only, and the audio lives in a per-run temp folder that the step deletes.
 Before D51, the extracted text was stored under the name `extract/Readability/1`. Such items have no `text` artifact, so a reprocess from `summarise` runs every step.
 
 ## Step results and history (D51)
@@ -160,6 +163,8 @@ Each step result has the fields in the client contract ("Step results"), includi
 | `GenericHttpFetch` | user agent, maximum bytes, maximum redirects |
 | `Readability` | minimum text length, metadata extraction version (`metadata=3`) |
 | `InstagramCaption` | minimum caption length, metadata extraction version (`metadata=3`) |
+| `YouTubeMetadata` | yt-dlp flags version, `YouTube:MaxDurationMinutes` |
+| `YouTubeTranscript` | `YouTube:Captions`, transcription model and language, `YouTube:MaxDurationMinutes` |
 | `GitHubLinks` | `links=2` |
 | `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt, maximum new tags (`maxNewTags=3`) |
 
@@ -182,8 +187,29 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 | `GenericHttpFetch` | `statusCode`, `finalUrl`, `contentType`, `length` (bytes) |
 | `Readability` | `title`, `description`, `image`, `canonicalUrl`, `siteName`, `type` (`og:type`, else the schema.org `@type`), `author`, `publishedTime` (`article:*` meta, else JSON-LD `author` and `datePublished`), `video` (`og:video`), `language` (`lang` of the html element), `keywords` (array, at most 20: `article:tag`, meta keywords and JSON-LD keywords, no duplicates), `textLength`, and when text is stored: `contentRef` (the artifact name `text`) and `contentLength` |
 | `InstagramCaption` | `title` (account and first sentence of the caption), `author` (the account), `type` (`reel` or `post`, from the URL path), `textLength`, and when text is stored: `contentRef` and `contentLength`. `text` is `Instagram <reel or post> by <account>`, an empty line, then the caption with hashtags. The caption comes from `og:title` (`<Account> on Instagram: "<caption>"`), else `og:description` (`<n> likes, <n> comments - <account> on <date>: "<caption>"`), else the JSON-LD `caption` or `description`. The handler strips the prefix and the surrounding quotes. It makes no request: it reads only the stored fetch artifacts. |
+| `YouTubeMetadata` | `videoId`, `durationSeconds`, `isLive`, `ytDlpVersion` |
+| `YouTubeTranscript` | `source` (`captions-manual`, `captions-auto` or `whisper`), `durationSeconds`, `ytDlpVersion`, `textLength`, and when text is stored: `contentRef` and `contentLength` |
 | `GitHubLinks` | `skipped` (true for a source type that is not `instagram`), `confirmed` (count), `links` (the same entries as the item field), and `error` when GitHub could not be asked (rate limit, network) |
 | `ClaudeCodeHeadless` | `summary`, `title` (D62), `suggestedTags`, `model`. `suggestedTags` is an array of `{ "tag", "kind" }` (D39, amended 2026-12-02): `kind` is `existing` (at most 5) or `new` (at most 3). Claude may return any tag. The worker normalizes each one with the tag rules and drops the empty ones and the duplicates. A tag that equals an existing tag after a variant rule (the same without `-`, or with or without a final `s`) becomes that existing tag. The worker applies none of them: the user adds one by a tap (PATCH of `tags`). Older results hold plain strings; a reader treats a string as `existing`. |
+
+## YouTube handlers (D71 to D77)
+
+Only for `sourceType` `youtube`. They are registered before the generic handlers. The plan keeps the four steps; progress shows no new step.
+
+1. `YouTubeMetadata` (`fetch`). The id comes from the URL and must match `^[A-Za-z0-9_-]{11}$`. The handler builds `https://www.youtube.com/watch?v=<id>` itself and never passes the saved URL to yt-dlp. It runs `yt-dlp --dump-single-json` (no download) and stores `video.json` and `title`. It stops with `needs-extractor` when the video is live or upcoming, has no usable metadata, or lasts longer than `YouTube:MaxDurationMinutes` and has no captions (see below).
+2. `YouTubeTranscript` (`extract`). Order: manual captions, then auto-captions, then audio transcription (D72). `YouTube:Captions` = `manual-then-auto` (default), `manual` or `off`. The text goes into the artifact `text`. Audio transcription downloads the audio, converts it to 16 kHz mono WAV and calls `ITranscriber` (whisper.cpp, D73). The temp folder `/var/lib/squirrel-worker/tmp/<runId>/` is deleted when the step ends, also on failure and cancel.
+3. Every yt-dlp request goes through the loopback proxy of D75. No cookies, no login.
+4. The step result records `source`, `durationSeconds` and `ytDlpVersion`, so the history shows which version and which source made a transcript.
+
+| Case | Status | `error` of the step |
+|---|---|---|
+| Duration over `YouTube:MaxDurationMinutes` and no usable captions | `needs-extractor` | `youtube-too-long: <minutes> min, limit <n>` |
+| yt-dlp fails for a reason in YouTube's answer (not network, not timeout), or YouTube blocks the request | `needs-extractor` | `youtube-extractor-failed: <first line of the error>`. A reprocess after a yt-dlp update can fix it. |
+| The proxy refuses a host that is not public IPv4 | `failed` | `blocked-address: <host>` |
+| Transcription timeout (2 × audio duration) | `failed` | final result, no retry |
+| Timeout of yt-dlp (metadata 60 s, download 15 min), network error | none | the handler throws: transient failure with back-off |
+
+Limits: max duration `YouTube:MaxDurationMinutes` (default 90); audio download at most 200 MB; no live stream. The children get a cleared environment (no connection string, no Claude token).
 
 ## GitHub links (GitHubLinks, D59)
 
