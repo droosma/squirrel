@@ -8,6 +8,7 @@ cd "$(dirname "$0")/../proxmox/install" || exit 1
 fail=0
 body='{"status":"healthy","checks":{"worker":"healthy"},"worker":{"lastBeatAt":"@BEAT@","ageSeconds":5}}'
 
+# shellcheck disable=SC2043 # one script today; the loop keeps the body unchanged
 for script in squirrel.sh; do
     # Load only the function; stub curl, sleep and seq so a failing gate returns at once.
     eval "$(sed -n '/^wait_healthy() {/,/^}/p' "$script")"
