@@ -129,6 +129,35 @@ public class KnowledgeDistilTests
     }
 
     [Fact]
+    public async Task A_project_entity_named_in_the_note_becomes_a_proposed_project_topic_linked_to_the_entity_and_reused_by_the_next_item()
+    {
+        var output = () => Structured(Extract(entities: [Ent("FreeRange", "project")]));
+        await RunAsync(output(), note: "for FreeRange - we may need this for the order flow");
+
+        var topic = Assert.Single(await knowledge.ListTopicsAsync(Me, null, Ct));
+        Assert.Equal(("freerange", "project", "proposed"), (topic.Topic.Name, topic.Topic.Kind, topic.Topic.State));
+        var entity = Assert.Single(await knowledge.NeighboursAsync(Me, "item", "a", 1, Ct), n => n.Type == "entity");
+        Assert.Contains(await knowledge.NeighboursAsync(Me, "entity", entity.Id, 1, Ct), n => n.Type == "topic" && n.Id == topic.Topic.Id);
+
+        var second = Items.New("b") with { Note = "more on free-range", Summary = "S." };
+        await items.CreateIfAbsentAsync(second, Ct);
+        answers.Enqueue(output());
+        answers.Enqueue(Structured(new { resolutions = Array.Empty<object>() })); // the known entity is a candidate
+        await new KnowledgeDistil(cli, knowledge, Me, new ClaudeOptions { Model = "sonnet" }).RunAsync(new PipelineContext(second) { Text = "t" }, Ct);
+
+        var after = Assert.Single(await knowledge.ListTopicsAsync(Me, null, Ct));
+        Assert.Equal(2, after.ItemCount);
+    }
+
+    [Fact]
+    public async Task A_project_entity_that_the_note_does_not_name_creates_no_topic()
+    {
+        await RunAsync(Structured(Extract(entities: [Ent("FreeRange", "project")])), note: "read later");
+
+        Assert.Empty(await knowledge.ListTopicsAsync(Me, null, Ct));
+    }
+
+    [Fact]
     public async Task A_topic_named_in_the_note_matches_an_existing_topic_by_case_hyphen_and_plural()
     {
         var existing = (await knowledge.CreateTopicAsync(Me, "Free-Range", "project", "active", null, null, Ct))!;
