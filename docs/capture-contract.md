@@ -446,7 +446,7 @@ Request body: empty, or a JSON object. Every field is optional. The server ignor
 
 | Field | Type | Meaning |
 |---|---|---|
-| `fromStep` | string | `fetch` (default): run every step. **(v3)** `extract`: keep the stored fetched page and run from the extract step. `summarise`: keep the stored extracted text and run only the summary and the links. `links` (D59): keep the stored extracted text and run only the GitHub link lookup. When the stored data for that step is missing, the worker runs every step. |
+| `fromStep` | string | `fetch` (default): run every step. **(v3)** `extract`: keep the stored fetched page and run from the extract step. `summarise`: keep the stored extracted text and run only the summary and the links. `links` (D59): keep the stored extracted text and run only the GitHub link lookup. `distil` (D83): keep the stored summary and text and run only the knowledge step, in the worker lane `knowledge`. When the stored data for that step is missing, the worker runs every step. |
 
 Rules:
 
@@ -464,7 +464,7 @@ Responses:
 | 403 | Logged in, but not on the allow-list | none |
 | 404 | No item with this id | `{ "error": "not-found", "message": "<text>" }` |
 
-Error codes for 400: `invalid-body` (not empty and not a JSON object, or `fromStep` not a string), `invalid-from-step` (`fromStep` not `fetch`, `extract`, `summarise` or `links`).
+Error codes for 400: `invalid-body` (not empty and not a JSON object, or `fromStep` not a string), `invalid-from-step` (`fromStep` not `fetch`, `extract`, `summarise`, `links` or `distil`).
 The server validates the body before it looks up the item.
 
 ### GET /api/tags (v2)
@@ -591,7 +591,7 @@ Each entry in `steps`:
 
 | Field | Type | Notes |
 |---|---|---|
-| `step` | string | `fetch`, `extract`, `summarise`, **(v3)** `links`, or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
+| `step` | string | `fetch`, `extract`, `summarise`, **(v3)** `links`, `distil` (D83), or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
 | `handler`, `version` | string | The handler name and version, for example `GenericHttpFetch` and `1`. |
 | `status` | string | `done`, `needs-extractor`, `blocked-auth`, **(v3)** `blocked-quota`, or `failed`. |
 | `startedAt`, `finishedAt` | string | Fixed-width UTC, like `capturedAt`. |

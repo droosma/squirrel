@@ -262,7 +262,8 @@ write_env() {
         line Store__Provider Postgres
         line Queue__Provider Postgres
         line Postgres__ConnectionString "$connection"
-        line Worker__Lanes default,media
+        line Worker__Lanes default,media,knowledge
+        line Knowledge__Owner "${SQUIRREL_ALLOWED_USERS%%,*}"
         line YouTube__YtDlpPath /usr/local/lib/squirrel/ytdlp/yt-dlp
         line Claude__Path /usr/bin/claude
     } | write_file "$WORKER_ENV" root:squirrel-worker 0640

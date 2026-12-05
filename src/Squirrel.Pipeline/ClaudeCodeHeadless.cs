@@ -178,14 +178,17 @@ public static class SummaryPrompt
         """;
 
     /// <summary>The CLI arguments. No --bare (D12). No tools, settings files, MCP servers or slash commands; no prompts; no session file.</summary>
-    public static IReadOnlyList<string> Arguments(string model, IReadOnlyList<string> existingTags)
+    public static IReadOnlyList<string> Arguments(string model, IReadOnlyList<string> existingTags) => Arguments(model, Request(existingTags), Schema, SystemPrompt);
+
+    /// <summary>The same locked-down call for any structured prompt (the distil step uses it too).</summary>
+    public static IReadOnlyList<string> Arguments(string model, string request, string schema, string systemPrompt)
     {
         var arguments = new List<string>
         {
-            "-p", Request(existingTags),
+            "-p", request,
             "--output-format", "json",
-            "--json-schema", Schema,
-            "--system-prompt", SystemPrompt,
+            "--json-schema", schema,
+            "--system-prompt", systemPrompt,
             "--tools", "",
             "--permission-mode", "dontAsk",
             "--permission-prompts", "none",
@@ -259,11 +262,17 @@ public static class SummaryPrompt
     }
 
     /// <summary>shortcut: plural is only a final "s" (no "ies"), upgrade when real near-duplicates show up.</summary>
-    private static string VariantKey(string tag)
+    internal static string VariantKey(string tag)
     {
         var key = tag.Replace("-", "");
         return key.Length > 3 && key.EndsWith('s') ? key[..^1] : key;
     }
+}
+
+/// <summary>The parsed outer JSON of one Claude Code call. <c>Structured</c> is set on Success, <c>Error</c> otherwise.</summary>
+public sealed record ClaudeEnvelope(ClaudeOutputKind Kind, JsonElement Structured, string? Model, string? Error)
+{
+    public static ClaudeEnvelope Failure(ClaudeOutputKind kind, string error) => new(kind, default, null, error);
 }
 
 public enum ClaudeOutputKind
@@ -288,6 +297,27 @@ public sealed record ClaudeOutput(ClaudeOutputKind Kind, string? Summary, string
 
     public static ClaudeOutput Parse(ClaudeCliResult output)
     {
+        var envelope = ParseEnvelope(output);
+        if (envelope.Kind != ClaudeOutputKind.Success)
+        {
+            return Failure(envelope.Kind, envelope.Error!);
+        }
+
+        var structured = envelope.Structured;
+        if (StringValue(structured, "summary") is not { } summary || StringValue(structured, "title") is not { } title)
+        {
+            return Failure(ClaudeOutputKind.Error, "Claude Code returned no structured output.");
+        }
+
+        var tags = structured.TryGetProperty("tags", out var tagArray) && tagArray.ValueKind == JsonValueKind.Array
+            ? tagArray.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!).ToList()
+            : [];
+        return new ClaudeOutput(ClaudeOutputKind.Success, summary, title, tags, envelope.Model, null);
+    }
+
+    /// <summary>The outer JSON of `claude -p --output-format json`: failure kind and message, or the <c>structured_output</c> object and the model. Shared by every structured call.</summary>
+    public static ClaudeEnvelope ParseEnvelope(ClaudeCliResult output)
+    {
         JsonElement root;
         try
         {
@@ -297,12 +327,12 @@ public sealed record ClaudeOutput(ClaudeOutputKind Kind, string? Summary, string
         catch (JsonException)
         {
             var message = $"Claude Code exited with {output.ExitCode}: {Clip(output.Stderr.Trim().Length > 0 ? output.Stderr : output.Stdout)}";
-            return Failure(Classify(output.Stdout + "\n" + output.Stderr, null, null), message);
+            return ClaudeEnvelope.Failure(Classify(output.Stdout + "\n" + output.Stderr, null, null), message);
         }
 
         if (root.ValueKind != JsonValueKind.Object)
         {
-            return Failure(ClaudeOutputKind.Error, "Claude Code output is not a JSON object.");
+            return ClaudeEnvelope.Failure(ClaudeOutputKind.Error, "Claude Code output is not a JSON object.");
         }
 
         var resultText = StringValue(root, "result") ?? "";
@@ -310,22 +340,18 @@ public sealed record ClaudeOutput(ClaudeOutputKind Kind, string? Summary, string
         {
             var status = root.TryGetProperty("api_error_status", out var code) && code.ValueKind == JsonValueKind.Number ? code.GetInt32() : 0;
             var message = Clip(resultText.Length > 0 ? resultText : "Claude Code reported an error.");
-            return Failure(Classify(resultText + "\n" + output.Stderr, status, StringValue(root, "api_error_type")), message);
+            return ClaudeEnvelope.Failure(Classify(resultText + "\n" + output.Stderr, status, StringValue(root, "api_error_type")), message);
         }
 
-        if (!root.TryGetProperty("structured_output", out var structured) || structured.ValueKind != JsonValueKind.Object
-            || StringValue(structured, "summary") is not { } summary || StringValue(structured, "title") is not { } title)
+        if (!root.TryGetProperty("structured_output", out var structured) || structured.ValueKind != JsonValueKind.Object)
         {
-            return Failure(ClaudeOutputKind.Error, "Claude Code returned no structured output.");
+            return ClaudeEnvelope.Failure(ClaudeOutputKind.Error, "Claude Code returned no structured output.");
         }
 
-        var tags = structured.TryGetProperty("tags", out var tagArray) && tagArray.ValueKind == JsonValueKind.Array
-            ? tagArray.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!).ToList()
-            : [];
         var model = root.TryGetProperty("modelUsage", out var usage) && usage.ValueKind == JsonValueKind.Object
             ? usage.EnumerateObject().Select(p => p.Name).FirstOrDefault()
             : null;
-        return new ClaudeOutput(ClaudeOutputKind.Success, summary, title, tags, model, null);
+        return new ClaudeEnvelope(ClaudeOutputKind.Success, structured, model, null);
     }
 
     private static ClaudeOutput Failure(ClaudeOutputKind kind, string error) => new(kind, null, null, [], null, error);
