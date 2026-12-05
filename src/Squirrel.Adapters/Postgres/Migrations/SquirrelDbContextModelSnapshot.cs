@@ -273,8 +273,10 @@ namespace Squirrel.Adapters.Postgres.Migrations
 
                     b.Property<string>("Steps")
                         .IsRequired()
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("jsonb")
-                        .HasColumnName("steps");
+                        .HasColumnName("steps")
+                        .HasDefaultValueSql("'[]'::jsonb");
 
                     b.Property<string>("Summary")
                         .HasColumnType("text")

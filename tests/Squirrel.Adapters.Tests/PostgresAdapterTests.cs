@@ -37,6 +37,19 @@ public class PostgresCaptureStoreTests(PostgresDatabase database) : CaptureStore
         return new PostgresCaptureStore(database.Contexts);
     }
 
+    /// <summary>#23 step 3: CreateIfAbsent omits the legacy steps column, so the database default fills it and the item reads back with no steps.</summary>
+    [Fact]
+    public async Task A_capture_is_stored_without_the_legacy_steps_column()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(new CaptureItem("a", 2, "https://example.com/a", null, null, null, "web", "captured", "2026-11-01T00:00:00.000Z",
+            "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z"), CancellationToken.None);
+
+        await using var db = await database.Contexts.CreateDbContextAsync();
+        Assert.Equal("[]", await db.Database.SqlQuery<string>($"SELECT steps::text AS \"Value\" FROM captures WHERE id = 'a'").SingleAsync());
+        Assert.Empty((await store.GetAsync("a", CancellationToken.None))!.Steps);
+    }
+
     // The INSERT of the release before v2: the new columns get their defaults (tags '{}', archived_at and updated_at null).
     protected override async Task StoreV1ItemAsync(ICaptureStore store, string id, string capturedAt)
     {

@@ -362,30 +362,6 @@ public class PipelineRunnerTests
     private CaptureItem Stored => store.Items[Id];
 
     [Fact]
-    public async Task The_legacy_steps_column_is_rebuilt_from_the_step_store_and_never_read_from_the_item()
-    {
-        var stale = new CaptureStep("stale", "Old", "9", "done", null, null, null, null);
-        store.Items[Id] = Stored with { Steps = [stale] };
-
-        await Runner(Fetch(), Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
-
-        Assert.Equal(["fetch", "extract", "summarise"], Stored.Steps.Select(s => s.Step));
-        Assert.Equal(CaptureStatus.Summarised, Stored.Status);
-        Assert.Null(Stored.Progress);
-    }
-
-    [Fact]
-    public async Task A_rerun_replaces_the_legacy_entry_of_the_same_step_handler_and_version_but_the_history_keeps_both()
-    {
-        var runner = Runner(Fetch(), Extract(), Summarise());
-        await runner.RunAsync(Stored, null, CancellationToken.None);
-        await runner.RunAsync(Stored, null, CancellationToken.None);
-
-        Assert.Equal(["fetch", "extract", "summarise"], Stored.Steps.Select(s => s.Step));
-        Assert.Equal(6, History.Count);
-    }
-
-    [Fact]
     public async Task A_full_run_records_every_step_and_ends_summarised_with_the_summary()
     {
         var result = await Runner(Fetch(), Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
@@ -396,8 +372,8 @@ public class PipelineRunnerTests
         Assert.Equal("Summary of the main text / Page title from <p>page</p>", Stored.Summary);
         Assert.Equal(
             [("fetch", "GenericHttpFetch", "1", "done"), ("extract", "Readability", "1", "done"), ("summarise", "ClaudeCodeHeadless", "1", "done")],
-            Stored.Steps.Select(s => (s.Step, s.Handler, s.Version, s.Status)));
-        Assert.All(Stored.Steps, s => Assert.Equal(("2026-11-29T12:00:00.000Z", "2026-11-29T12:00:00.000Z", (string?)null), (s.StartedAt!, s.FinishedAt!, s.Error)));
+            History.Select(s => (s.Step, s.Handler, s.Version, s.Status)));
+        Assert.All(History, s => Assert.Equal(("2026-11-29T12:00:00.000Z", "2026-11-29T12:00:00.000Z", (string?)null), (s.StartedAt!, s.FinishedAt!, s.Error)));
         Assert.Equal(["x"], Stored.Tags);
         Assert.Equal("note", Stored.Note);
     }
@@ -415,7 +391,7 @@ public class PipelineRunnerTests
 
         Assert.Equal(new PipelineResult(RunOutcome.Finished, CaptureStatus.Summarised), result);
         Assert.Equal([new ItemLink("https://github.com/a/b", LinkStatus.Confirmed, "a/b")], Stored.Links);
-        Assert.Equal("links", Stored.Steps[^1].Step);
+        Assert.Equal("links", History[^1].Step);
     }
 
     private static FakeHandler ConfirmedLink() => new(PipelineSteps.Links, "GitHubLinks", c =>
@@ -570,7 +546,7 @@ public class PipelineRunnerTests
         await Runner(Fetch(), Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
 
         Assert.Null(Stored.Links);
-        Assert.DoesNotContain(Stored.Steps, s => s.Step == "links");
+        Assert.DoesNotContain(History, s => s.Step == "links");
     }
 
     [Fact]
@@ -609,8 +585,6 @@ public class PipelineRunnerTests
         Assert.Equal(2, History.Select(s => s.RunId).Distinct().Count());
         Assert.All(History.Take(3), s => Assert.Equal(History[0].RunId, s.RunId));
         Assert.Equal(StepConfig.Hash(fetch), History[0].ConfigHash);
-        Assert.Equal(3, Stored.Steps.Count); // the legacy column keeps one entry per step, handler and version
-        Assert.Equal(History[3..], Stored.Steps);
     }
 
     [Fact]
@@ -645,7 +619,7 @@ public class PipelineRunnerTests
         Assert.Equal(itemStatus, Stored.Status);
         Assert.Null(Stored.Summary);
         Assert.Equal(0, summarise.Runs);
-        var extract = Stored.Steps[^1];
+        var extract = History[^1];
         Assert.Equal((stepStatus, "Thin content: 12 characters.", """{"textLength":12}"""), (extract.Status, extract.Error, JsonSerializer.Serialize(extract.Result)));
     }
 
@@ -680,24 +654,24 @@ public class PipelineRunnerTests
 
         Assert.Equal(new PipelineResult(RunOutcome.Transient, Error: "fetch: HTTP 503"), result);
         Assert.Equal(CaptureStatus.Processing, Stored.Status);
-        Assert.Equal(("fetch", "failed", "HTTP 503"), (Stored.Steps.Single().Step, Stored.Steps.Single().Status, Stored.Steps.Single().Error));
+        Assert.Equal(("fetch", "failed", "HTTP 503"), (History.Single().Step, History.Single().Status, History.Single().Error));
         Assert.Equal(0, extract.Runs);
     }
 
     [Fact]
-    public async Task A_rerun_replaces_the_result_of_the_same_handler_version_and_keeps_other_versions()
+    public async Task A_rerun_adds_to_the_history_and_keeps_other_versions()
     {
         await Runner(Fetch(), Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
         await Runner(Fetch(), Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
         await Runner(Fetch(), Extract(version: "2"), Summarise()).RunAsync(Stored, null, CancellationToken.None);
 
         Assert.Equal(
-            ["fetch/1", "extract/1", "summarise/1", "extract/2"],
-            Stored.Steps.Select(s => s.Step + "/" + s.Version));
+            ["fetch/1", "extract/1", "summarise/1", "fetch/1", "extract/1", "summarise/1", "fetch/1", "extract/2", "summarise/1"],
+            History.Select(s => s.Step + "/" + s.Version));
     }
 
     [Fact]
-    public async Task A_transient_failure_then_success_leaves_one_done_entry()
+    public async Task A_transient_failure_then_success_keeps_both_results_in_the_history()
     {
         var fail = true;
         var fetch = Fetch(c => fail ? throw new TimeoutException("slow") : Fetch().RunAsync(c, CancellationToken.None).Result);
@@ -706,7 +680,7 @@ public class PipelineRunnerTests
         fail = false;
         await Runner(fetch, Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
 
-        Assert.Equal(["done", "done", "done"], Stored.Steps.Select(s => s.Status));
+        Assert.Equal(["failed", "done", "done", "done"], History.Select(s => s.Status));
         Assert.Equal(CaptureStatus.Summarised, Stored.Status);
     }
 
@@ -716,8 +690,8 @@ public class PipelineRunnerTests
         var result = await Runner(Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
 
         Assert.Equal(CaptureStatus.NeedsExtractor, result.Status);
-        Assert.Equal(("fetch", "none", "needs-extractor"), (Stored.Steps.Single().Step, Stored.Steps.Single().Handler, Stored.Steps.Single().Status));
-        Assert.Contains("web", Stored.Steps.Single().Error);
+        Assert.Equal(("fetch", "none", "needs-extractor"), (History.Single().Step, History.Single().Handler, History.Single().Status));
+        Assert.Contains("web", History.Single().Error);
     }
 
     [Fact]
@@ -726,7 +700,7 @@ public class PipelineRunnerTests
         var result = await Runner(Fetch(), Extract(), Summarise(_ => StepOutcome.Done([]))).RunAsync(Stored, null, CancellationToken.None);
 
         Assert.Equal(CaptureStatus.Failed, result.Status);
-        Assert.Equal(("pipeline", "failed"), (Stored.Steps[^1].Step, Stored.Steps[^1].Status));
+        Assert.Equal(("pipeline", "failed"), (History[^1].Step, History[^1].Status));
     }
 
     [Fact]
@@ -941,9 +915,8 @@ public class PipelineRunnerTests
         Assert.False(await Runner().MarkFailedAsync("missing", "x", CancellationToken.None));
 
         Assert.Equal(CaptureStatus.Failed, Stored.Status);
-        Assert.Equal(("pipeline", "Worker", "failed", "Stopped after 6 attempts."), (Stored.Steps[0].Step, Stored.Steps[0].Handler, Stored.Steps[0].Status, Stored.Steps[0].Error));
-        Assert.Equal(Stored.Steps, History);
-    }
+        Assert.Equal(("pipeline", "Worker", "failed", "Stopped after 6 attempts."), (History[0].Step, History[0].Handler, History[0].Status, History[0].Error));
+            }
 }
 
 public class CaptureItemStepTests
@@ -989,6 +962,6 @@ public class CaptureItemStepTests
 
         var result = item.WithPipelineFields(source);
 
-        Assert.Equal(item with { Status = "summarised", Summary = "s", Steps = source.Steps }, result);
+        Assert.Equal(item with { Status = "summarised", Summary = "s" }, result);
     }
 }
