@@ -147,4 +147,30 @@ public class WorkerHostTests
         Assert.Equal(42, host.Services.GetRequiredService<ExtractOptions>().MinTextLength);
         Assert.Equal(("opus", TimeSpan.FromMinutes(1)), (host.Services.GetRequiredService<ClaudeOptions>().Model, host.Services.GetRequiredService<ClaudeOptions>().Timeout));
     }
+
+    [Fact]
+    public void The_youtube_fetch_handler_comes_before_the_generic_one_and_its_settings_bind()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Settings)
+        {
+            ["YouTube:YtDlpPath"] = "/opt/yt-dlp",
+            ["YouTube:MaxDurationMinutes"] = "30",
+        });
+        builder.Services.AddSquirrelStorage(builder.Configuration);
+        builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
+        using var host = builder.Build();
+        var provider = host.Services;
+        var registry = new HandlerRegistry(provider.GetServices<IHandler>());
+
+        var youtube = registry.Plan(Items.New("a", url: "https://youtu.be/dQw4w9WgXcQ")).Single(p => p.Step == PipelineSteps.Fetch).Handler;
+        var generic = registry.Plan(Items.New("b", url: "https://example.com/a")).Single(p => p.Step == PipelineSteps.Fetch).Handler;
+
+        Assert.IsType<YouTubeMetadata>(youtube);
+        Assert.IsType<GenericHttpFetch>(generic);
+        Assert.Equal(("/opt/yt-dlp", 30), (provider.GetRequiredService<YouTubeOptions>().YtDlpPath, provider.GetRequiredService<YouTubeOptions>().MaxDurationMinutes));
+        Assert.Contains("maxDurationMinutes=30", youtube!.Configuration);
+        Assert.NotNull(provider.GetRequiredService<IYtDlpRunner>());
+        Assert.NotEqual(0, provider.GetRequiredService<PublicAddressProxy>().Port);
+    }
 }
