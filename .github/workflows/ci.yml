@@ -18,7 +18,31 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
 
 jobs:
+  changes:
+    # Docs-only PRs: this one job reports success and every other job is skipped (a skipped job counts as passed).
+    # A workflow-level paths-ignore would leave a docs PR with no checks at all.
+    name: changes (code or docs only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ] && ! git diff --name-only "$BASE...HEAD" | grep -qv -E '\.md$|^docs/|^\.factory/'; then code=false; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "code=$code"
+
   build-test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: build & test (.NET)
     runs-on: ubuntu-24.04
     steps:
@@ -39,6 +63,8 @@ jobs:
           test ! -e publish/appsettings.Development.json
 
   azure-emulators:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     # The shared adapter suite against the Cosmos DB vNext emulator and Azurite (Testcontainers).
     name: adapter suite (Azure emulators)
     runs-on: ubuntu-24.04
@@ -52,6 +78,8 @@ jobs:
         run: dotnet test tests/Squirrel.Adapters.Tests -c Release --filter "Backend=AzureEmulators" --logger "console;verbosity=normal"
 
   migration-bundle:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     # D30: the EF Core migration bundle for the Alpine LXC. Framework-dependent: the LXC has the apk .NET runtime (D32).
     name: migration bundle (linux-musl-x64)
     runs-on: ubuntu-24.04
@@ -92,6 +120,8 @@ jobs:
           retention-days: 1 # nothing downloads it
 
   install-check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     # The PWA install check against the real web host, not the mock API (web/e2e/install.host.mjs).
     # The runner image has Google Chrome at /usr/bin/google-chrome.
     name: install check (web host + headless Chrome)
@@ -114,6 +144,8 @@ jobs:
         run: npm run check:install
 
   shellcheck:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: shellcheck (deploy)
     runs-on: ubuntu-24.04
     steps:
@@ -134,6 +166,8 @@ jobs:
         run: bash deploy/test/test-no-password-in-argv.sh
 
   web-test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: test (web + extension)
     runs-on: ubuntu-24.04
     steps:

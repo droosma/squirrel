@@ -66,11 +66,11 @@ max_concurrent = 2
 #   { name = "clippy", run = ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"] },
 #   { name = "test",   run = ["cargo", "test", "--all"] },
 # ]
-# Fast subset of CI: skips the Postgres and Azure emulator suites (Testcontainers). CI still runs them.
+# Subset of CI: runs the Postgres suite (Testcontainers, needs Docker) but skips the Azure emulator suite. CI runs both (DESIGN.md D78).
 steps = [
   { name = "browser",        run = ["node", "web/e2e/check-browser.mjs"] },
   { name = "build",          run = ["dotnet", "build", "Squirrel.slnx"] },
-  { name = "test-dotnet",    run = ["dotnet", "test", "Squirrel.slnx", "--no-build", "--filter", "Backend!=Postgres&Backend!=AzureEmulators"] },
+  { name = "test-dotnet",    run = ["dotnet", "test", "Squirrel.slnx", "--no-build", "--filter", "Backend!=AzureEmulators"] },
   { name = "test-web",       run = ["npm", "test", "--prefix", "web"] },
   { name = "test-extension", run = ["npm", "test", "--prefix", "extension"] },
 ]
