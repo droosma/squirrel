@@ -11,7 +11,7 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 | `install/squirrel.sh` | the LXC | `squirrel-update` (gets and checks a release), `squirrel-rollback`, `squirrel-status`, `squirrel-backup`, `squirrel-os-upgrade` |
 | `install/squirrel-ytdlp-update.sh`, `install/yt-dlp-public.key` | the LXC | `squirrel-ytdlp-update` (D74): gets `yt-dlp_musllinux`, checks the GPG signature of `SHA2-256SUMS` against the committed key and the SHA-256, smoke-tests, swaps atomically into `/usr/local/lib/squirrel/ytdlp/` (root only; the old binary stays as `yt-dlp.previous`) |
 | `install/squirrel-media-selftest.sh` | the LXC | `squirrel-media-selftest`: yt-dlp with `--js-runtimes quickjs` on a video with and one without captions, then whisper `small` on 10 minutes of audio. Prints versions, seconds per audio hour and peak RAM. Run it once after the install: it downloads the 466 MiB model |
-| `build-whisper.sh` | CI | builds the static musl `whisper-cli` that the release ships in `whisper/` with the pinned model checksum (D73). The x64 build uses AVX and F16C only (no AVX2, no FMA) because the guest host is an Intel i5-3210M (Ivy Bridge); the script fails when the binary holds AVX2 or FMA instructions. This CPU runs whisper slower than a modern or aarch64 CPU |
+| `build-whisper.sh` | CI | builds the static musl `whisper-cli` that the release ships in `whisper/` with the pinned model checksum (D73). The x64 build uses SSE4.2, AVX and F16C only (no AVX2, FMA, BMI1, BMI2, LZCNT or MOVBE) because the guest host is an Intel i5-3210M (Ivy Bridge). `check-whisper-isa.sh` fails the build when the binary holds any instruction outside that set, and the build runs `whisper-cli` on a sample under `qemu-x86_64 -cpu IvyBridge`. This CPU runs whisper slower than a modern or aarch64 CPU |
 | `install/squirrel-onlink6.sh` | the LXC | Run by the worker service at each start: rejects all IPv6 output of the worker (D66) |
 | `install/squirrel-web.initd` | the LXC | OpenRC service `squirrel-web` |
 | `install/squirrel-worker.initd` | the LXC | OpenRC service `squirrel-worker` (fetch, extract, Claude Code summary) |
@@ -191,6 +191,13 @@ switches `current`, restarts `squirrel-web` and `squirrel-worker`, and waits up 
 heartbeat that is newer than the restart. If the new release does not become healthy, it switches back to the previous release and exits with an error.
 A rollback does not undo migrations. That is safe because every release works on the schema of the next release (CLAUDE.md, D31).
 The update keeps the current, the previous and the newest three release folders.
+
+### Release canary
+
+The canary guest is the owner's x64 host (an Intel i5-3210M, Ivy Bridge). Update it first, before any other guest.
+Before a release that changes whisper (the tag in `deploy/build-whisper.sh`, its flags or the model), also run `squirrel-media-selftest` on this x64 guest
+after the update and check that whisper prints a transcript. A whisper binary with an instruction that this CPU lacks stops with SIGILL there.
+The `build-whisper.sh` check finds such an instruction in CI. The selftest finds one that the check misses.
 
 ## Change the config
 
