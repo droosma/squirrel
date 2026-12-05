@@ -11,6 +11,7 @@ import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as
 import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
 import { activeFilterCount, archiveOutcome, groupCount, isProblem, problemLine, rowHeading, showsRetry, STATUS_GROUPS, statusBox, suggestionPatch, toneFor } from './lib/row-rules.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
+import { openAddDialog } from './lib/add-dialog.js';
 import { createTagEditor } from './lib/tag-editor.js';
 import { connectLive } from './lib/live.js';
 import { barFor, segmentsFor } from './lib/progress.js';
@@ -52,6 +53,7 @@ if (params.get('share') === 'lost') {
   $('banner').textContent = 'A share did not reach Squirrel. Share it again.';
   $('banner').hidden = false;
 }
+$('add-link').addEventListener('click', () => openAddDialog({ opener: $('add-link'), tagList, onSaved: renderLocal }));
 renderLocal();
 loadServer();
 refreshCount();

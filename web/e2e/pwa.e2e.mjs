@@ -245,6 +245,59 @@ test('note page opened from the list: the save goes back to the list, no close',
   await until(() => requests('POST', '/api/captures').find((r) => r.body.id === id), 'POST');
 });
 
+test('add dialog: keyboard open, invalid URL saves nothing, valid link with note and tags syncs, Escape returns focus', async () => {
+  await p.goto(`${base}/index.html`);
+  await p.waitFor(`document.querySelectorAll('#server-list li').length > 0`);
+  const posts = () => requests('POST', '/api/captures').length;
+  const before = posts();
+  await p.evaluate(`document.getElementById('add-link').focus()`);
+  await pressKey('Enter');
+  await p.waitFor(`document.querySelector('dialog.add-dialog')?.open && document.activeElement.name === 'url'`, { what: 'dialog open, focus in' });
+  await pressKey('Escape');
+  await p.waitFor(`!document.querySelector('dialog.add-dialog') && document.activeElement.id === 'add-link'`, { what: 'Escape closes, focus returns' });
+  await p.evaluate(`document.getElementById('add-link').click()`);
+  await p.waitFor(`document.querySelector('dialog.add-dialog')?.open`);
+  await addShots('empty');
+  await p.type('dialog input[name=url]', 'ftp://nope.example/x');
+  await p.evaluate(`[...document.querySelectorAll('dialog button')].find((b) => b.textContent === 'Save').click()`);
+  await p.waitFor(`!document.querySelector('#add-url-error').hidden`, { what: 'URL error' });
+  await sleep(300);
+  assert.equal(posts(), before);
+  await addShots('error');
+  await p.evaluate(`document.querySelector('dialog input[name=url]').value = '  https://added.example/post  '`);
+  await p.type('dialog textarea', 'from the add dialog');
+  await p.type('.tag-input', 'Added Tag');
+  await pressKey('Enter');
+  await p.evaluate(`[...document.querySelectorAll('dialog button')].find((b) => b.textContent === 'Save').click()`);
+  await p.waitFor(`!document.querySelector('dialog.add-dialog')`, { what: 'dialog closes' });
+  const post = await until(() => requests('POST', '/api/captures').find((r) => r.body.url === 'https://added.example/post'), 'POST');
+  assert.equal(post.body.note, 'from the add dialog');
+  assert.deepEqual(post.body.tags, ['added-tag']);
+  assert.equal(post.body.client, 'pwa/1');
+  await p.waitFor(`document.querySelector('#server-list li')?.textContent.includes('added.example')`, { what: 'row at the top' });
+  await addShots('saved');
+});
+
+test('add dialog: offline save stays on the device and syncs when online', async () => {
+  await p.goto(`${base}/index.html`);
+  await p.waitFor(`document.querySelectorAll('#server-list li').length > 0`);
+  mock.state.offline = true;
+  await p.evaluate(`document.getElementById('add-link').click()`);
+  await p.waitFor(`document.querySelector('dialog.add-dialog')?.open`);
+  await p.type('dialog input[name=url]', 'https://offline-add.example/p');
+  await p.evaluate(`[...document.querySelectorAll('dialog button')].find((b) => b.textContent === 'Save').click()`);
+  await p.waitFor(`document.getElementById('local-list').textContent.includes('waiting to sync')`, { what: 'pending row' });
+  mock.state.offline = false;
+  await p.goto(`${base}/index.html`);
+  await until(() => requests('POST', '/api/captures').find((r) => r.body.url === 'https://offline-add.example/p'), 'POST after reconnect');
+});
+
+// Proof shots of the list header and the Add dialog at 390px and 1280px, light and dark (SHOT=<prefix>).
+const addShots = async (name) => {
+  await tokenShots(`add-${name}`);
+  await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId); // later tests expect the default viewport
+};
+
 test('list: search sends q and shows only matches; values render as text', async () => {
   await p.goto(`${base}/index.html`);
   await p.waitFor(`document.querySelectorAll('#server-list li').length > 0`);

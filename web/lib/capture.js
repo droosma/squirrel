@@ -24,6 +24,14 @@ export function isHttpUrl(value) {
   }
 }
 
+/** Add dialog: returns { url, error }. The URL is trimmed and normalized; only http and https pass. */
+export function validateAddUrl(value) {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (trimmed === '') return { url: null, error: 'Enter a link.' };
+  if (!isHttpUrl(trimmed)) return { url: null, error: 'Enter a link that starts with http:// or https://.' };
+  return { url: new URL(trimmed).href, error: null };
+}
+
 const URL_CANDIDATE = /https?:\/\/\S+/gi;
 const TRAILING_PUNCTUATION = /[.,;:!?'"]+$/;
 

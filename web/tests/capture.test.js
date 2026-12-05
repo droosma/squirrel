@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildCapture, findFirstHttpUrl, isHttpUrl, linksOf, normalizeNote, NOTE_MAX, resolveUrl, summaryOf, toRequestBody,
+  buildCapture, findFirstHttpUrl, isHttpUrl, linksOf, normalizeNote, NOTE_MAX, resolveUrl, summaryOf, toRequestBody, validateAddUrl,
 } from '../lib/capture.js';
 
 test('resolveUrl step 1: uses url when it is an absolute http(s) URL', () => {
@@ -142,4 +142,14 @@ test('linksOf keeps https links with a known status and keeps a guess marked as 
   assert.deepEqual(linksOf(item).map((l) => [l.url, l.status]), [['https://github.com/a/b', 'confirmed'], ['https://github.com/c/d', 'guess']]);
   assert.deepEqual(linksOf({ links: null }), []);
   assert.deepEqual(linksOf({}), []);
+});
+
+test('validateAddUrl: trims, requires http or https, gives an error otherwise', () => {
+  assert.deepEqual(validateAddUrl('  https://example.com/a  '), { url: 'https://example.com/a', error: null });
+  assert.equal(validateAddUrl('http://example.com').error, null);
+  for (const bad of ['', '   ', 'example.com', 'ftp://example.com', 'javascript:alert(1)', 'https://', null]) {
+    const out = validateAddUrl(bad);
+    assert.equal(out.url, null, String(bad));
+    assert.ok(out.error, String(bad));
+  }
 });
