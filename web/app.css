@@ -108,6 +108,7 @@ button.link { padding: 0; border: 0; background: none; color: var(--accent); tex
   display: flex;
   flex-direction: column;
   gap: 4px;
+  position: relative;
 }
 
 .item p { margin: 0; }
@@ -133,7 +134,9 @@ a.url:hover, a.url:focus-visible { text-decoration: underline; }
 .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
 
 /* The overflow menu: a native details. The 44 px button sits at the end of the chip row without making the row taller. */
-.row-menu { position: relative; margin: -10px -8px -10px auto; }
+/* The menu sits top right of the card, out of the flow: the chips and the date wrap beside it, the menu never wraps. */
+.row-menu { position: absolute; top: 0; right: 4px; }
+.meta { padding-right: 44px; min-height: 22px; }
 .row-menu summary {
   list-style: none;
   display: grid;
