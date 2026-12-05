@@ -47,6 +47,7 @@ async function showAuthProblem(banner) {
 startServiceWorker();
 renderAuthLink($('auth-link'));
 setUpFilters();
+filterPaneToggle();
 if (params.get('share') === 'lost') {
   $('banner').textContent = 'A share did not reach Squirrel. Share it again.';
   $('banner').hidden = false;
@@ -103,6 +104,26 @@ function setUpFilters() {
     });
   });
   $('more').addEventListener('click', () => loadServer(continuationToken));
+}
+
+// From 1024 px the filter panel is a left pane (app.css). The panel stays open there; the button collapses it to a rail.
+function filterPaneToggle() {
+  const button = $('filter-pane-toggle');
+  const wide = matchMedia('(min-width: 1024px)');
+  const show = (collapsed) => {
+    document.body.classList.toggle('filters-collapsed', collapsed);
+    button.setAttribute('aria-expanded', String(!collapsed));
+    button.setAttribute('aria-label', collapsed ? 'Show filters' : 'Hide filters');
+  };
+  const keepOpen = () => { if (wide.matches) $('filter-panel').open = true; };
+  show(localStorage.getItem('squirrel.filterPane') === 'collapsed');
+  keepOpen();
+  wide.addEventListener('change', keepOpen);
+  button.addEventListener('click', () => {
+    const collapsed = !document.body.classList.contains('filters-collapsed');
+    show(collapsed);
+    localStorage.setItem('squirrel.filterPane', collapsed ? 'collapsed' : 'open');
+  });
 }
 
 const checked = (boxes) => [...boxes].filter((b) => b.checked).map((b) => b.value);
