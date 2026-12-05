@@ -9,13 +9,21 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
-### Changed
+## [0.12.0] - 2026-12-05
 
-- Guests, CI and test images move to Alpine 3.25 (still .NET 10). `squirrel-update` upgrades an older guest in place, one release at a time, and keeps `postgresql18` (DESIGN.md D70, #289).
+This release adds access tokens and a read-only MCP endpoint, makes search match summaries and tags, and moves the guest to Alpine 3.25. The update takes longer than usual because it upgrades the guest OS. Owner action: none. The update runs the new database migration (`access_tokens` table) and the Alpine upgrade by itself.
 
 ### Added
 
-- Access tokens (DESIGN.md D68): `GET/POST/DELETE /api/tokens` (cookie only), the `access_tokens` table (new table, expand only) and an "Access tokens" dialog in the account menu. A token is shown once and stored only as a SHA-256 hash. Nothing accepts a token yet; `/mcp` follows.
+- Personal access tokens in the account menu: create one, copy it once, revoke it later. A token is read-only and valid for 90 days (#274, D68).
+- A read-only MCP endpoint `/mcp` for Claude Code and other MCP clients, signed in with an access token. Add it to Claude Code with `claude mcp add --transport http squirrel https://<your-host>/mcp --header "Authorization: Bearer <token>"` (#275, D67, D69).
+
+### Changed
+
+- Search also matches the summary and the tags (#278).
+- Guests move to Alpine 3.25 during the update. Alpine 3.23 and 3.24 community packages no longer get security updates. The update upgrades the guest OS in place, one release at a time, and keeps PostgreSQL 18 (#289, D70).
+- Internal: YouTube items go to their own queue lane `media`. The YouTube adapter itself is not in this release (#295, D77).
+- Internal: the old jsonb steps column is no longer written. The column stays until a later release (#23 step 3 of 4).
 
 ## [0.11.0] - 2026-12-05
 
@@ -287,7 +295,8 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.11.0...HEAD
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/droosma/squirrel/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/droosma/squirrel/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/droosma/squirrel/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/droosma/squirrel/compare/v0.9.0...v0.10.0
