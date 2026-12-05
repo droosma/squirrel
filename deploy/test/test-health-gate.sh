@@ -63,4 +63,51 @@ EOF
 }
 update_case "restart fails, gate fails: switches back, no previous" 1 1.0.0
 update_case "restart fails, gate passes: stays on the new release, previous written" 0 2.0.0
+
+# A failed update switches back and runs the tools hook of the old release: its init scripts replace the new ones.
+switch_back_case() {
+    local t; t="$(mktemp -d)"
+    mkdir -p "$t/root/releases/1.0.0/deploy/proxmox/install" "$t/root/releases/2.0.0/deploy/proxmox/install" "$t/lib"
+    for v in 1.0.0 2.0.0; do
+        printf '#!/bin/sh\ncase "$1" in tools) echo %s > "%s/initd" ;; esac\n' "$v" "$t/lib" > "$t/root/releases/$v/deploy/proxmox/install/squirrel.sh"
+    done
+    echo 2.0.0 > "$t/root/releases/2.0.0/VERSION"; : > "$t/root/releases/2.0.0/efbundle"
+    tar -czf "$t/rel.tgz" -C "$t/root/releases/2.0.0" .
+    rm -rf "$t/root/releases/2.0.0"
+    ln -s releases/1.0.0 "$t/root/current"
+    (
+        eval "$(sed '$d' squirrel.sh)"
+        set +u
+        ROOT="$t/root" LIB_DIR="$t/lib" OPT_FROM="$t/rel.tgz" OPT_TAG="" OPT_TO="" OPT_SKIP=1
+        load_env() { :; }; get_release() { TARBALL="$t/rel.tgz" RELEASE_VERSION=2.0.0; }
+        chown() { :; }; migrate() { :; }; grant_app_role() { :; }; rc-service() { return 0; }; sleep() { :; }
+        # Both release scripts write the init script of their own version through the tools hook.
+        install_tools() { cp "$1/deploy/proxmox/install/squirrel.sh" "$LIB_DIR/squirrel.sh"; bash "$LIB_DIR/squirrel.sh" tools "$1"; }
+        wait_healthy() { [ "$(cat "$t/lib/initd")" = 1.0.0 ]; }
+        cmd_update --from "$t/rel.tgz" --skip-provenance
+    ) >"$t/out" 2>&1
+    [ "$(cat "$t/lib/initd")" = 1.0.0 ] && [ "$(basename "$(readlink "$t/root/current")")" = 1.0.0 ] \
+        || { echo "FAIL switch back: old tools not restored"; sed 's/^/     /' "$t/out"; fail=1; return; }
+    echo "ok   switch back: tools of the old release restored"
+    rm -rf "$t"
+}
+switch_back_case
+
+# os-upgrade: a failing postgresql restart starts web and worker again, then fails.
+os_upgrade_case() {
+    local t out; t="$(mktemp -d)"
+    out="$(
+        eval "$(sed '$d' squirrel.sh)"
+        set +u
+        apk() { if [ "$1" = info ]; then date +%N; else :; fi; }
+        ensure_runtime() { :; }; sleep() { :; }; wait_healthy() { :; }; refresh_collations() { :; }
+        rc-service() { echo "rc-service $*" >> "$t/calls"; [ "$2" != postgresql ] && [ "$1" != postgresql ]; }
+        cmd_os_upgrade 2>&1
+    )"; local got=$?
+    if [ "$got" != 0 ] && grep -q 'rc-service squirrel-web restart' "$t/calls" && grep -q 'rc-service squirrel-worker restart' "$t/calls"; then
+        echo "ok   os-upgrade: services restarted after a failed postgresql restart"
+    else echo "FAIL os-upgrade: exit $got"; printf '%s\n' "$out" | sed 's/^/     /'; cat "$t/calls"; fail=1; fi
+    rm -rf "$t"
+}
+os_upgrade_case
 exit $fail

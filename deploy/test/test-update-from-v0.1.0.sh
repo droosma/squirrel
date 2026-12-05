@@ -84,10 +84,25 @@ check "/health is healthy on $NEW" healthy
 check "the update installed the new squirrel.sh (with the runtime command)" lxc "grep -q '^ensure_runtime() {' /usr/local/lib/squirrel/squirrel.sh"
 check "the .NET 10 runtime is installed" lxc "apk info -e aspnetcore10-runtime"
 
+# CQ-12-04: the release that runs after a rollback must work on the new schema: one capture is written and read, and
+# its worker run adds a step row. The URL refuses the connection, so the fetch step ends as a (failed) result at once.
+rollback_writes() {
+    local id="rollback-$RANDOM" n
+    lxc "su -s /bin/sh postgres -c \"psql -q -v ON_ERROR_STOP=1 squirrel -c \\\"INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client) VALUES ('$id', 2, 'http://127.0.0.1:9/', 'web', 'captured', now(), now(), 'test'); INSERT INTO queue_jobs (item_id, reason) VALUES ('$id', 'captured')\\\"\"" || return 1
+    [ "$(lxc "su -s /bin/sh postgres -c \"psql -tA squirrel -c \\\"SELECT count(*) FROM captures WHERE id = '$id'\\\"\"")" = 1 ] || return 1
+    for _ in $(seq 60); do
+        n="$(lxc "su -s /bin/sh postgres -c \"psql -tA squirrel -c \\\"SELECT count(*) FROM capture_steps WHERE item_id = '$id'\\\"\"")"
+        [ "$n" -gt 0 ] && return 0
+        sleep 2
+    done
+    echo "no step row for $id after the rollback"; return 1
+}
+
 echo "== Rollback to $OLD and forward again"
 lxc "squirrel-rollback" || fail "squirrel-rollback exits 0"
 check "current release is $OLD after the rollback" current_is "$OLD"
 check "/health is healthy on $OLD after the rollback" healthy
+check "a capture is written and processed on $OLD after the rollback" rollback_writes
 lxc "squirrel-rollback" || fail "the second squirrel-rollback exits 0"
 check "current release is $NEW again" current_is "$NEW"
 check "/health is healthy on $NEW again" healthy
