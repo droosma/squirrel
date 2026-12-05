@@ -184,6 +184,28 @@ public class PostgresSchemaTests
         Assert.Empty(await store.ListClaimsAsync(new KnowledgeOwner("github", "1"), "a", CancellationToken.None));
     }
 
+    /// <summary>#23 step 4a: the model no longer maps captures.steps, but the column stays with its default, so the previous release (v0.12.1) still works on the new schema.</summary>
+    [Fact]
+    public async Task The_steps_column_stays_and_items_of_the_previous_release_read_through_the_store()
+    {
+        await using var db = await TestServers.Contexts(await TestServers.NewPostgresDatabaseAsync()).CreateDbContextAsync();
+        await db.Database.MigrateAsync();
+        // v0.12.1 inserts with and without the steps column.
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, steps)
+            VALUES ('with', 2, 'https://example.com/with', 'web', 'captured', now(), now(), 'pwa/1', '[{{"step":"fetch","handler":"h","version":1,"status":"done"}}]'::jsonb)
+            """);
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client)
+            VALUES ('without', 2, 'https://example.com/without', 'web', 'captured', now(), now(), 'pwa/1')
+            """);
+
+        var store = new PostgresCaptureStore(TestServers.Contexts(db.Database.GetConnectionString()!));
+        Assert.Empty((await store.GetAsync("with", CancellationToken.None))!.Steps);
+        Assert.Empty((await store.GetAsync("without", CancellationToken.None))!.Steps);
+        Assert.Equal("'[]'::jsonb", await db.Database.SqlQuery<string>($"SELECT column_default AS \"Value\" FROM information_schema.columns WHERE table_name = 'captures' AND column_name = 'steps'").SingleAsync());
+    }
+
     [Fact]
     public async Task Data_protection_keys_persist_in_the_database()
     {
