@@ -21,9 +21,12 @@ public static partial class UntrustedContent
         ["note"] = "user-note",
         ["summary"] = "model-generated",
         ["text"] = "fetched-web-page",
+        ["error"] = "pipeline-error",
     };
 
-    /// <summary>The preface line, then the JSON of <paramref name="body"/> with the five untrusted string fields wrapped. The boundary is new on every call.</summary>
+    private const string ModelGenerated = "model-generated";
+
+    /// <summary>The preface line, then the JSON of <paramref name="body"/> with the untrusted string fields wrapped. The boundary is new on every call.</summary>
     public static string Render(object? body, JsonSerializerOptions options)
     {
         var boundary = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
@@ -32,29 +35,49 @@ public static partial class UntrustedContent
         return Preface + "\n" + (node?.ToJsonString(new JsonSerializerOptions(options) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) ?? "null");
     }
 
-    private static void Wrap(JsonNode? node, string? item, string boundary)
+    /// <summary>
+    /// <paramref name="forced"/> is the source for every string below a step <c>result</c>. A suggested tag's <c>tag</c> and a problem's <c>message</c> are wrapped by parent name.
+    /// </summary>
+    private static void Wrap(JsonNode? node, string? item, string boundary, string? parent = null, string? forced = null)
     {
         switch (node)
         {
             case JsonObject obj:
-                item = obj["id"] is JsonValue { } id && id.TryGetValue<string>(out var s) ? s : item;
+                if (forced is null && obj["id"] is JsonValue { } id && id.TryGetValue<string>(out var s))
+                {
+                    item = s;
+                }
+
                 foreach (var (name, value) in obj.ToList())
                 {
-                    if (Sources.TryGetValue(name, out var source) && value is JsonValue v && v.TryGetValue<string>(out var text))
+                    var source = parent switch
+                    {
+                        "suggestedTags" when name == "tag" => ModelGenerated,
+                        "problem" when name == "message" => "pipeline-error",
+                        _ => Sources.GetValueOrDefault(name) ?? forced,
+                    };
+                    if (source is not null && value is JsonValue v && v.TryGetValue<string>(out var text))
                     {
                         obj[name] = Envelope(item ?? "", name, source, text, boundary);
                     }
                     else
                     {
-                        Wrap(value, item, boundary);
+                        Wrap(value, item, boundary, name, forced ?? (name == "result" ? ModelGenerated : null));
                     }
                 }
 
                 break;
             case JsonArray array:
-                foreach (var element in array)
+                for (var i = 0; i < array.Count; i++)
                 {
-                    Wrap(element, item, boundary);
+                    if (forced is not null && array[i] is JsonValue v && v.TryGetValue<string>(out var text))
+                    {
+                        array[i] = Envelope(item ?? "", parent ?? "", forced, text, boundary);
+                    }
+                    else
+                    {
+                        Wrap(array[i], item, boundary, parent, forced);
+                    }
                 }
 
                 break;
