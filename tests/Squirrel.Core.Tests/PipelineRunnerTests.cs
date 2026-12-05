@@ -346,6 +346,30 @@ public class PipelineRunnerTests
     private CaptureItem Stored => store.Items[Id];
 
     [Fact]
+    public async Task The_legacy_steps_column_is_rebuilt_from_the_step_store_and_never_read_from_the_item()
+    {
+        var stale = new CaptureStep("stale", "Old", "9", "done", null, null, null, null);
+        store.Items[Id] = Stored with { Steps = [stale] };
+
+        await Runner(Fetch(), Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
+
+        Assert.Equal(["fetch", "extract", "summarise"], Stored.Steps.Select(s => s.Step));
+        Assert.Equal(CaptureStatus.Summarised, Stored.Status);
+        Assert.Null(Stored.Progress);
+    }
+
+    [Fact]
+    public async Task A_rerun_replaces_the_legacy_entry_of_the_same_step_handler_and_version_but_the_history_keeps_both()
+    {
+        var runner = Runner(Fetch(), Extract(), Summarise());
+        await runner.RunAsync(Stored, null, CancellationToken.None);
+        await runner.RunAsync(Stored, null, CancellationToken.None);
+
+        Assert.Equal(["fetch", "extract", "summarise"], Stored.Steps.Select(s => s.Step));
+        Assert.Equal(6, History.Count);
+    }
+
+    [Fact]
     public async Task A_full_run_records_every_step_and_ends_summarised_with_the_summary()
     {
         var result = await Runner(Fetch(), Extract(), Summarise()).RunAsync(Stored, null, CancellationToken.None);
