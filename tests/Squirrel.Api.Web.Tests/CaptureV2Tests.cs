@@ -259,6 +259,18 @@ public class CaptureV2Tests : IClassFixture<CaptureV2Tests.Host>
     }
 
     [Fact]
+    public async Task List_q_matches_a_term_that_is_only_in_the_summary()
+    {
+        var id = await Create();
+        await services.GetRequiredService<ICaptureStore>().UpdatePipelineAsync(id, i => i with { Status = CaptureStatus.Summarised, Summary = "A note on zymurgy and brewing" }, CancellationToken.None);
+
+        var list = await Json(await Send(HttpMethod.Get, "/api/captures?q=ZYMURGY", Allowed));
+        Console.WriteLine("SUMMARY MATCH LIST JSON: " + list.GetRawText());
+        Assert.Equal(id, Assert.Single(list.GetProperty("items").EnumerateArray()).GetProperty("id").GetString());
+        Assert.Equal(1, (await Json(await Send(HttpMethod.Get, "/api/captures/counts?q=zymurgy", Allowed))).GetProperty("total").GetInt32());
+    }
+
+    [Fact]
     public async Task List_filters_by_q_tag_untagged_and_archived()
     {
         var both = await Create("""["filter-x","filter-y"]""", "https://www.example.org/needle_1");

@@ -88,7 +88,8 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
         {
             var pattern = "%" + LikeEscape().Replace(term, @"\$0") + "%";
             captures = captures.Where(c =>
-                EF.Functions.ILike(c.Note!, pattern, @"\") || EF.Functions.ILike(c.Title!, pattern, @"\") || EF.Functions.ILike(c.DisplayTitle!, pattern, @"\") || EF.Functions.ILike(c.Url, pattern, @"\"));
+                EF.Functions.ILike(c.Note!, pattern, @"\") || EF.Functions.ILike(c.Title!, pattern, @"\") || EF.Functions.ILike(c.DisplayTitle!, pattern, @"\") || EF.Functions.ILike(c.Url, pattern, @"\")
+                || EF.Functions.ILike(c.Summary!, pattern, @"\") || EF.Functions.ILike(string.Join(" ", c.Tags), pattern, @"\")); // terms hold no whitespace, so the join cannot create a false match
         }
 
         if (query.Tags.Count > 0)
