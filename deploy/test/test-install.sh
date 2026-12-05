@@ -290,7 +290,7 @@ check "the old guest ends on Alpine 3.25" old "grep -q '^3\.25\.' /etc/alpine-re
 check "the old guest has postgresql18 and the runtime" old "[ \"\$(apk info -e postgresql18 aspnetcore10-runtime | wc -l)\" = 2 ] && ! apk info -e postgresql17 postgresql19 | grep -q ."
 check "the Alpine repository lines are v3.25 only" old "grep -q 'alpine/v3.25/main' /etc/apk/repositories && ! grep -qE 'alpine/v3\\.2[34]/' /etc/apk/repositories"
 check "the Claude Code repository line is unchanged" old "grep -qx '$CLAUDE_LINE' /etc/apk/repositories"
-second_run_is_idle() { local out; out="$(old "bash /root/squirrel.sh runtime 2>&1")" && [[ "$out" != *"Upgrading Alpine"* ]] || { echo "$out"; return 1; }; }
+second_run_is_idle() { local out; if out="$(old "bash /root/squirrel.sh runtime 2>&1")" && [[ "$out" != *"Upgrading Alpine"* ]]; then return 0; fi; echo "$out"; return 1; }
 check "a second run changes nothing" second_run_is_idle
 docker rm -f "$OLD" >/dev/null 2>&1 || true
 
