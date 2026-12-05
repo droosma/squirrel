@@ -253,6 +253,7 @@ check "second run keeps the DB password" sh -c "[ \"\$(timeout 30 docker exec $L
 check "second run applies the new allow-list" lxc "grep -qx \"Auth__AllowedUsers='github:42,github:43'\" /etc/squirrel/squirrel.env"
 check "second run keeps the other values" lxc "grep -qx \"SQUIRREL_GH_CLIENT_ID='test-client-id'\" /etc/squirrel/squirrel.env"
 check "the worker env has the yt-dlp path and no YouTube__Enabled" lxc "grep -qx \"YouTube__YtDlpPath='/usr/local/lib/squirrel/ytdlp/yt-dlp'\" /etc/squirrel/worker.env && ! grep -q YouTube__Enabled /etc/squirrel/worker.env"
+check "the worker env polls lane knowledge and names the owner (D83)" lxc "grep -qx \"Worker__Lanes='default,media,knowledge'\" /etc/squirrel/worker.env && grep -qx \"Knowledge__Owner='github:42'\" /etc/squirrel/worker.env"
 check "second run keeps the Claude token" lxc "grep -qx \"CLAUDE_CODE_OAUTH_TOKEN='test-claude-token'\" /etc/squirrel/claude.env"
 check "env file is still root:squirrel 0640" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/squirrel.env)\" = 'root:squirrel 640' ]"
 check "/health is 200 after the second run" healthy

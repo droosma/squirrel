@@ -247,6 +247,9 @@ public static class QueueLanes
     public static string? For(string sourceType) => sourceType == SourceTypes.YouTube ? Media : null;
 
     public const string Media = "media";
+
+    /// <summary>The lane of the follow-up job that runs the <see cref="PipelineSteps.Distil"/> step (D83).</summary>
+    public const string Knowledge = "knowledge";
     public const string Default = "default";
 
     /// <summary>A lane name: 1 to 20 characters a-z and 0-9, not "poison" and not "default" (docs/pipeline-contract.md).</summary>
@@ -300,9 +303,10 @@ public static class PipelineSteps
     public const string Extract = "extract";
     public const string Summarise = "summarise";
     public const string Links = "links";
+    public const string Distil = "distil";
     public const string Pipeline = "pipeline";
 
-    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links];
+    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links, Distil];
 }
 
 /// <summary>Artifact names in the content store (docs/pipeline-contract.md, "Artifacts").</summary>

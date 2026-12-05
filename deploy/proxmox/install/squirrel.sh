@@ -250,6 +250,19 @@ ensure_media() {
     if [ -f /etc/squirrel/worker.env ] && ! grep -q '^YouTube__YtDlpPath=' /etc/squirrel/worker.env; then
         echo "YouTube__YtDlpPath='/usr/local/lib/squirrel/ytdlp/yt-dlp'" >> /etc/squirrel/worker.env
     fi
+    ensure_knowledge_env /etc/squirrel/worker.env "$ENV_FILE"
+}
+
+# D83: older guests poll only default,media and know no knowledge owner. Called from ensure_media, which the update of every older release
+# runs through `runtime` or `media` (an old update script never calls a newer function by name). Only the exact old lane value is changed.
+ensure_knowledge_env() {
+    local env="$1" web="$2" owner
+    [ -f "$env" ] || return 0
+    sed -i "s/^Worker__Lanes='default,media'\$/Worker__Lanes='default,media,knowledge'/" "$env"
+    if ! grep -q '^Knowledge__Owner=' "$env" && [ -f "$web" ]; then
+        owner="$(sed -n "s/^Auth__AllowedUsers='\([^,']*\).*/\1/p" "$web" | head -n 1)"
+        if [ -n "$owner" ]; then echo "Knowledge__Owner='$owner'" >> "$env"; fi
+    fi
 }
 
 switch_to() { ln -sfn "releases/$1" "$ROOT/current"; }

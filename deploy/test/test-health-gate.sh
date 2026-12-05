@@ -112,4 +112,19 @@ os_upgrade_case() {
     rm -rf "$t"
 }
 os_upgrade_case
+
+# D83: an older guest gets lane knowledge and the owner; a custom lane value and an existing owner stay.
+knowledge_env_case() { # name, lanes line, owner line (or empty), expected lanes line, expected owner line
+    local t; t="$(mktemp -d)"
+    printf "Auth__AllowedUsers='github:42,github:43'\n" > "$t/web"
+    printf '%s\n' "$2" > "$t/worker"
+    [ -z "$3" ] || printf '%s\n' "$3" >> "$t/worker"
+    (eval "$(sed '$d' squirrel.sh)"; set +u; ensure_knowledge_env "$t/worker" "$t/web"; ensure_knowledge_env "$t/worker" "$t/web")
+    if [ "$(grep ^Worker__Lanes "$t/worker")" = "$4" ] && [ "$(grep -c ^Knowledge__Owner "$t/worker")" = 1 ] && [ "$(grep ^Knowledge__Owner "$t/worker")" = "$5" ]; then
+        echo "ok   knowledge env: $1"
+    else echo "FAIL knowledge env: $1"; sed 's/^/     /' "$t/worker"; fail=1; fi
+    rm -rf "$t"
+}
+knowledge_env_case "old lanes and no owner" "Worker__Lanes='default,media'" "" "Worker__Lanes='default,media,knowledge'" "Knowledge__Owner='github:42'"
+knowledge_env_case "custom lanes and an owner stay" "Worker__Lanes='default'" "Knowledge__Owner='github:7'" "Worker__Lanes='default'" "Knowledge__Owner='github:7'"
 exit $fail

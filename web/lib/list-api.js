@@ -110,7 +110,7 @@ export function statusHelp(status) {
   return STATUS_HELP[status] ?? '';
 }
 
-export const FROM_STEPS = ['fetch', 'extract', 'summarise'];
+export const FROM_STEPS = ['fetch', 'extract', 'summarise', 'distil'];
 
 /** Body for POST /api/captures/{id}/reprocess. An unknown step falls back to the default, `fetch`. */
 export function reprocessBody(fromStep) {

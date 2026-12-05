@@ -17,7 +17,8 @@ public enum RunOutcome
     Transient,
 }
 
-public sealed record PipelineResult(RunOutcome Outcome, string? Status = null, string? Error = null);
+/// <summary><c>FollowUpStep</c> is set when the run stopped before a step that runs in its own lane (D83): the worker then queues a reprocess job for it.</summary>
+public sealed record PipelineResult(RunOutcome Outcome, string? Status = null, string? Error = null, string? FollowUpStep = null);
 
 /// <summary>
 /// The in-process pipeline runner (D5, D51): runs the item's plan in order, passes artifacts through the context and the content store,
@@ -30,8 +31,11 @@ public sealed class PipelineRunner(
 {
     private static readonly PipelineResult Gone = new(RunOutcome.ItemGone);
 
-    /// <summary>Runs the plan for the item. <paramref name="fromStep"/> starts at that step when the content store holds what it needs.</summary>
-    public async Task<PipelineResult> RunAsync(CaptureItem item, string? fromStep, CancellationToken cancellationToken)
+    /// <summary>
+    /// Runs the plan for the item. <paramref name="fromStep"/> starts at that step when the content store holds what it needs.
+    /// The step <see cref="PipelineSteps.Distil"/> runs only in a job of lane <see cref="QueueLanes.Knowledge"/>: any other run stops before it and returns it as the follow-up step (D83).
+    /// </summary>
+    public async Task<PipelineResult> RunAsync(CaptureItem item, string? fromStep, CancellationToken cancellationToken, string? lane = null)
     {
         if (await store.UpdatePipelineAsync(item.Id, i => i with { Status = CaptureStatus.Processing }, cancellationToken) is null)
         {
@@ -43,9 +47,16 @@ public sealed class PipelineRunner(
         var context = new PipelineContext(item);
         var start = await ResumeIndexAsync(item, plan, fromStep, context, cancellationToken);
 
+        string? followUp = null;
         for (var index = start; index < plan.Count; index++)
         {
             var (step, handler) = plan[index];
+            if (step == PipelineSteps.Distil && lane != QueueLanes.Knowledge)
+            {
+                followUp = step;
+                break;
+            }
+
             if (handler is null)
             {
                 var none = Record(runId, step, null, StepStatus.NeedsExtractor, Now(), null, $"No {step} handler for source type '{item.SourceType}'.");
@@ -111,6 +122,12 @@ public sealed class PipelineRunner(
             return await SetStatusAsync(item.Id, i => i with { Status = CaptureStatus.Processed }, CaptureStatus.Processed, cancellationToken);
         }
 
+        var result = await FinalStatusAsync(item, plan, start, context, runId, cancellationToken);
+        return followUp is null || result.Status != CaptureStatus.Summarised ? result : result with { FollowUpStep = followUp };
+    }
+
+    private async Task<PipelineResult> FinalStatusAsync(CaptureItem item, IReadOnlyList<PlannedStep> plan, int start, PipelineContext context, string runId, CancellationToken cancellationToken)
+    {
         // A run that starts after the summarise step (fromStep links) keeps the stored summary.
         var summariseRan = plan.Skip(start).Any(p => p.Step == PipelineSteps.Summarise);
         if (summariseRan && context.Summary is null)

@@ -54,6 +54,11 @@ public static class WorkerSetup
         services.AddSingleton<IHandler, ClaudeCodeHeadless>();
         services.AddSingleton<IGitHubClient>(sp => new GitHubClient(CreateGitHubHttp(), github, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IHandler, GitHubLinks>();
+        if (KnowledgeOwner.Parse(config["Knowledge:Owner"]) is { } owner)
+        {
+            // Without an owner (Knowledge:Owner, provider:userId) there is no distil step (D83).
+            services.AddSingleton<IHandler>(sp => new KnowledgeDistil(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<IKnowledgeStore>(), owner, sp.GetRequiredService<ClaudeOptions>()));
+        }
 
         services.AddSingleton<HandlerRegistry>();
         services.AddSingleton<PipelineRunner>();

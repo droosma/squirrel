@@ -35,8 +35,8 @@ public class QueueLanesTests
     [Fact]
     public void The_worker_polls_default_then_media_unless_configured()
     {
-        Assert.Equal("default,media", new WorkerOptions().Lanes);
-        Assert.Equal([null, "media"], QueueLanes.Parse(new WorkerOptions().Lanes));
+        Assert.Equal("default,media,knowledge", new WorkerOptions().Lanes);
+        Assert.Equal([null, "media", "knowledge"], QueueLanes.Parse(new WorkerOptions().Lanes));
     }
 
     [Fact]

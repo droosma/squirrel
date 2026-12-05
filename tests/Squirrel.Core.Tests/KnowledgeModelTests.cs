@@ -13,7 +13,7 @@ public class KnowledgeModelTests
         Assert.Equal(["owner", "model", "tag"], KnowledgeModel.Origins);
         Assert.Equal(2, KnowledgeModel.MaxDepth);
         Assert.Equal(
-            [("item-topic", "item", "topic"), ("item-entity", "item", "entity"), ("entity-topic", "entity", "topic"), ("related", "topic", "topic"), ("part-of", "topic", "topic")],
+            [("item-topic", "item", "topic"), ("item-entity", "item", "entity"), ("entity-topic", "entity", "topic"), ("related", "topic", "topic"), ("part-of", "topic", "topic"), ("same-as", "entity", "entity")],
             KnowledgeModel.LinkKinds.Select(k => (k.Key, k.Value.From, k.Value.To)));
         Assert.Equal(("item", "topic", "entity"), (KnowledgeModel.Item, KnowledgeModel.Topic, KnowledgeModel.Entity));
     }

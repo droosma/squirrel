@@ -1,7 +1,12 @@
 namespace Squirrel.Core;
 
 /// <summary>The owner of knowledge rows: the host's <c>(provider, userId)</c> (CLAUDE.md). Every <see cref="IKnowledgeStore"/> operation is scoped to one.</summary>
-public readonly record struct KnowledgeOwner(string Provider, string UserId);
+public readonly record struct KnowledgeOwner(string Provider, string UserId)
+{
+    /// <summary>Reads <c>provider:userId</c> (the user id is the text after the first colon). Null when either part is missing.</summary>
+    public static KnowledgeOwner? Parse(string? setting) =>
+        setting?.Split(':', 2, StringSplitOptions.TrimEntries) is [{ Length: > 0 } provider, { Length: > 0 } userId] ? new KnowledgeOwner(provider, userId) : null;
+}
 
 /// <summary>The fixed vocabularies of the knowledge model (D80, docs/pipeline-contract.md "Knowledge store").</summary>
 public static class KnowledgeModel
@@ -23,6 +28,7 @@ public static class KnowledgeModel
         ["entity-topic"] = (Entity, Topic),
         ["related"] = (Topic, Topic),
         ["part-of"] = (Topic, Topic),
+        ["same-as"] = (Entity, Entity),
     };
 
     /// <summary>The longest path <see cref="IKnowledgeStore.NeighboursAsync"/> follows.</summary>
