@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Fixed
+
+- The sweep no longer stops for every item when the queue holds a job in a lane the worker does not serve. A rollback below 0.12 leaves YouTube items queued until the next update (they are not lost) (#320).
+
 ### Added
 
 - `YouTubeTranscript` extract handler: manual then auto captions, else audio download, ffmpeg and whisper.cpp. A transcript longer than `Claude:MaxInputChars` is summarised in parts, so the summary covers the whole talk. Only active with `YouTube:Enabled` (#294).

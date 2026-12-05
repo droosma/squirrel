@@ -256,13 +256,15 @@ internal sealed class LeaseKeeper
 /// <summary>The sweep (D19): queues items that stay in captured too long, for example after a failed enqueue.</summary>
 public sealed class Sweeper(ICaptureStore store, IProcessingQueue queue, TimeProvider time, WorkerOptions options, ILogger<Sweeper> logger)
 {
+    private readonly IReadOnlyList<string?> lanes = QueueLanes.Parse(options.Lanes);
+
     /// <summary>
-    /// Only when the queue is empty (BUG-4: never a second job for an item that has one): enqueues a sweep job for every item
+    /// Only when the queue is empty in the lanes of this worker (BUG-4: never a second job for an item that has one): enqueues a sweep job for every item
     /// in captured with receivedAt before now - StuckAfter. Returns the number of jobs.
     /// </summary>
     public async Task<int> SweepAsync(CancellationToken cancellationToken)
     {
-        if (!await queue.IsEmptyAsync(cancellationToken))
+        if (!await queue.IsEmptyAsync(lanes, cancellationToken))
         {
             logger.LogDebug("Sweep skipped: the queue has jobs.");
             return 0;
@@ -274,7 +276,7 @@ public sealed class Sweeper(ICaptureStore store, IProcessingQueue queue, TimePro
         do
         {
             var page = await store.ListAsync(query, cancellationToken);
-            foreach (var item in page.Items.Where(i => CaptureValidator.ParseTimestamp(i.ReceivedAt) < cutoff))
+            foreach (var item in page.Items.Where(i => CaptureValidator.ParseTimestamp(i.ReceivedAt) < cutoff && lanes.Contains(QueueLanes.For(i.SourceType))))
             {
                 await queue.EnqueueAsync(new ProcessingMessage(item.Id, ProcessingReason.Sweep, Lane: QueueLanes.For(item.SourceType)), cancellationToken);
                 count++;

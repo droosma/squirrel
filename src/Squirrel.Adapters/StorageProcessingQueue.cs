@@ -74,20 +74,20 @@ public sealed class StorageProcessingQueue(QueueClient client, QueueClient poiso
     public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) =>
         MoveAsync(job, poison, null, JsonSerializer.Serialize(job.Message, SquirrelJson.Options), cancellationToken);
 
-    /// <summary>Sums the approximate counts (visible and invisible messages) of the default queue and every lane queue.</summary>
-    public async Task<bool> IsEmptyAsync(CancellationToken cancellationToken)
+    /// <summary>Checks the approximate counts (visible and invisible messages) of the queue of each lane. A lane queue that does not exist yet is empty.</summary>
+    public async Task<bool> IsEmptyAsync(IReadOnlyList<string?> lanes, CancellationToken cancellationToken)
     {
-        var service = client.GetParentQueueServiceClient();
-        await foreach (var queue in service.GetQueuesAsync(prefix: client.Name, cancellationToken: cancellationToken))
+        foreach (var lane in lanes)
         {
-            if (queue.Name != client.Name && (queue.Name == poison.Name || !queue.Name.StartsWith(client.Name + "-", StringComparison.Ordinal)))
+            try
             {
-                continue;
+                if ((await Queue(lane).GetPropertiesAsync(cancellationToken)).Value.ApproximateMessagesCount > 0)
+                {
+                    return false;
+                }
             }
-
-            if ((await service.GetQueueClient(queue.Name).GetPropertiesAsync(cancellationToken)).Value.ApproximateMessagesCount > 0)
+            catch (RequestFailedException e) when (e.Status == 404)
             {
-                return false;
             }
         }
 

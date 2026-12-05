@@ -54,7 +54,7 @@ If the worker does nothing (for example, it crashed), the job is visible again w
 | `Abandon(job, delay)` | The job is visible again after `delay`. The attempt counts. | false, nothing changes |
 | `Release(job, delay)` | Like abandon, but the attempt does not count: the next claim has the same attempts as this one. For a stop that is not the job's fault (shutdown, usage limit). | false, nothing changes |
 | `Poison(job)` | Moves the job to the poison store, where no claim returns it. | false, nothing changes |
-| `IsEmpty()` | True when the queue holds no job in any lane: none visible, leased or delayed. Poisoned jobs do not count. | — |
+| `IsEmpty(lanes)` | True when the queue holds no job in any of the given lanes (null = default lane): none visible, leased or delayed. Jobs in other lanes and poisoned jobs do not count. | — |
 
 The lease is lost when a later claim or an abandon, release or poison has the job, or when the job is gone.
 
@@ -94,7 +94,7 @@ The runner sets `progress` to `null` in the same update that sets a final status
 - Shutdown during a run: the worker stops the run, sets the item status back to the status it had before the run (when it is still `processing`), and releases the job (the attempt does not count).
 - A run that ends `blocked-quota` releases the job with `Worker:QuotaDelay`; any other finished run completes it.
 - Complete, abandon, release and poison respect a lost lease: when one returns false, the worker logs it and changes nothing else. A lost lease on poison does not set the item to `failed`.
-- The sweep (D19) runs only when the queue is empty (`IsEmpty`). Then it queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`. So it never queues a second job for an item that has one. Items stuck during a backlog wait until the backlog is done.
+- The sweep (D19) runs only when the queue is empty for the lanes in `Worker:Lanes` (`IsEmpty(lanes)`). A job in a lane the worker does not serve does not stop the sweep, and the sweep skips items of such a lane (no other worker is known to claim them). Then it queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`. So it never queues a second job for an item that has one. Items stuck during a backlog wait until the backlog is done.
 
 ## Plan (D51)
 

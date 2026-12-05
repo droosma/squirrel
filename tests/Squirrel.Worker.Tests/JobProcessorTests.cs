@@ -521,7 +521,7 @@ internal sealed class RenewCountingQueue(IProcessingQueue inner) : IProcessingQu
 
     public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) => inner.PoisonAsync(job, cancellationToken);
 
-    public Task<bool> IsEmptyAsync(CancellationToken cancellationToken) => inner.IsEmptyAsync(cancellationToken);
+    public Task<bool> IsEmptyAsync(IReadOnlyList<string?> lanes, CancellationToken cancellationToken) => inner.IsEmptyAsync(lanes, cancellationToken);
 }
 
 /// <summary>A queue whose complete, abandon, release and poison always find the lease lost.</summary>
@@ -541,7 +541,7 @@ internal sealed class LeaseLosingQueue(IProcessingQueue inner) : IProcessingQueu
 
     public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) => Task.FromResult(false);
 
-    public Task<bool> IsEmptyAsync(CancellationToken cancellationToken) => inner.IsEmptyAsync(cancellationToken);
+    public Task<bool> IsEmptyAsync(IReadOnlyList<string?> lanes, CancellationToken cancellationToken) => inner.IsEmptyAsync(lanes, cancellationToken);
 }
 
 public class SweeperTests
@@ -550,7 +550,7 @@ public class SweeperTests
     private readonly InMemoryCaptureStore store = new();
     private readonly InMemoryProcessingQueue queue = new();
 
-    private Sweeper Sweeper() => new(store, queue, time, new WorkerOptions { StuckAfter = TimeSpan.FromMinutes(10) }, NullLogger<Sweeper>.Instance);
+    private Sweeper Sweeper(string lanes = "default,media") => new(store, queue, time, new WorkerOptions { StuckAfter = TimeSpan.FromMinutes(10), Lanes = lanes }, NullLogger<Sweeper>.Instance);
 
     [Fact]
     public async Task Queues_only_items_in_captured_received_before_the_cutoff_archived_ones_too()
@@ -587,6 +587,17 @@ public class SweeperTests
 
         Assert.Equal(0, await Sweeper().SweepAsync(CancellationToken.None));
         Assert.Single(queue.Messages);
+    }
+
+    [Fact]
+    public async Task A_job_in_a_lane_the_worker_does_not_serve_does_not_stop_the_sweep_and_its_items_are_skipped()
+    {
+        await store.CreateIfAbsentAsync(Items.New("web", receivedAt: "2026-11-28T00:00:00.000Z"), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Items.New("yt", receivedAt: "2026-11-28T00:00:00.000Z") with { SourceType = SourceTypes.YouTube }, CancellationToken.None);
+        await queue.EnqueueAsync(new ProcessingMessage("other", ProcessingReason.Captured, Lane: QueueLanes.Media), CancellationToken.None);
+
+        Assert.Equal(1, await Sweeper("default").SweepAsync(CancellationToken.None));
+        Assert.Equal(0, await Sweeper("media").SweepAsync(CancellationToken.None));
     }
 
     [Fact]

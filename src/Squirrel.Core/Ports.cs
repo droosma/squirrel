@@ -134,8 +134,8 @@ public interface IProcessingQueue
     /// </summary>
     Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken);
 
-    /// <summary>True when no job is in the queue in any lane: none visible, leased or delayed. Poisoned jobs do not count.</summary>
-    Task<bool> IsEmptyAsync(CancellationToken cancellationToken);
+    /// <summary>True when no job is in any of <paramref name="lanes"/> (null = default lane): none visible, leased or delayed. Jobs in other lanes and poisoned jobs do not count.</summary>
+    Task<bool> IsEmptyAsync(IReadOnlyList<string?> lanes, CancellationToken cancellationToken);
 }
 
 /// <summary>A claimed job. Attempts counts the claims, this one included. LeaseToken identifies this claim.</summary>

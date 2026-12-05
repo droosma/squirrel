@@ -51,10 +51,10 @@ public sealed class PostgresProcessingQueue(IDbContextFactory<SquirrelDbContext>
         WithLease(job, cancellationToken, (db, id, token) => db.Database.ExecuteSqlAsync(
             $"UPDATE queue_jobs SET visible_at = now() + {delay}, lease_token = NULL, attempts = attempts - 1 WHERE id = {id} AND lease_token = {token}", cancellationToken));
 
-    public async Task<bool> IsEmptyAsync(CancellationToken cancellationToken)
+    public async Task<bool> IsEmptyAsync(IReadOnlyList<string?> lanes, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        return !await db.QueueJobs.AnyAsync(j => j.PoisonedAt == null, cancellationToken);
+        return !await db.QueueJobs.AnyAsync(j => j.PoisonedAt == null && lanes.Contains(j.Lane), cancellationToken);
     }
 
     public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) =>
