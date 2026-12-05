@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Squirrel.Adapters\Squirrel.Adapters.csproj" />
+    <ProjectReference Include="..\Squirrel.Mcp\Squirrel.Mcp.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -24,6 +24,7 @@ if (hasTokens)
 {
     builder.Services.AddSingleton<AccessTokenService>();
     builder.Services.AddSingleton<TokenEndpoints>();
+    builder.Services.AddSquirrelMcp();
 }
 
 var app = builder.Build();
@@ -45,6 +46,11 @@ app.UseStaticFiles(new StaticFileOptions
 app.MapSquirrelPwa(webRoot);
 
 app.UseAuthentication();
+if (hasTokens)
+{
+    app.UseSquirrelMcpGuards();
+}
+
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = LiveEndpoints.KeepAlive });
 
 app.MapSquirrelAuth();
@@ -82,6 +88,11 @@ if (hasTokens)
 
 // Without an active service worker, a share cannot be saved. Same rule as staticwebapp.config.json.
 app.MapMethods("/share-target", ["GET", "POST"], () => Results.Redirect("/index.html?share=lost"));
+
+if (hasTokens)
+{
+    app.MapSquirrelMcp();
+}
 
 app.MapSquirrelLive();
 app.MapSquirrelHealth();

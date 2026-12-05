@@ -1,0 +1,62 @@
+using System.ComponentModel;
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using ModelContextProtocol;
+using ModelContextProtocol.Server;
+using Squirrel.Core;
+
+namespace Squirrel.Mcp;
+
+/// <summary>Reads the caller from the principal the host authenticated. The host owns the claim names.</summary>
+public delegate CallerIdentity? CallerResolver(ClaimsPrincipal user);
+
+/// <summary>
+/// The read-only MCP tools. Each one calls <see cref="CaptureEndpoints"/> with the caller from the request, so it returns what the matching /api call returns.
+/// There is no write tool.
+/// </summary>
+[McpServerToolType]
+public sealed class SquirrelTools(CaptureEndpoints endpoints, IHttpContextAccessor http, CallerResolver resolve)
+{
+    private CallerIdentity? Caller => http.HttpContext is { } context ? resolve(context.User) : null;
+
+    [McpServerTool(Name = "search_items", ReadOnly = true), Description("Search and filter saved items. Same parameters as GET /api/captures. Page with continuationToken from the previous result.")]
+    public async Task<string> SearchItems(
+        [Description("Search words; every word must match.")] string? q = null,
+        [Description("Only these statuses.")] string[]? status = null,
+        [Description("Only these source types.")] string[]? sourceType = null,
+        [Description("Only items with all of these tags.")] string[]? tag = null,
+        [Description("Only items without tags (true or false).")] string? untagged = null,
+        [Description("false (default), true or all.")] string? archived = null,
+        [Description("Page size.")] string? pageSize = null,
+        [Description("Value from an earlier result.")] string? continuationToken = null,
+        CancellationToken cancellationToken = default)
+    {
+        var values = new Dictionary<string, string[]>
+        {
+            ["q"] = q is null ? [] : [q],
+            ["status"] = status ?? [],
+            ["sourceType"] = sourceType ?? [],
+            ["tag"] = tag ?? [],
+            ["untagged"] = untagged is null ? [] : [untagged],
+            ["archived"] = archived is null ? [] : [archived],
+            ["pageSize"] = pageSize is null ? [] : [pageSize],
+            ["continuationToken"] = continuationToken is null ? [] : [continuationToken],
+        };
+        return Output(await endpoints.ListAsync(Caller, name => values.GetValueOrDefault(name) ?? [], cancellationToken));
+    }
+
+    [McpServerTool(Name = "get_item", ReadOnly = true), Description("Get one saved item with its latest pipeline steps.")]
+    public async Task<string> GetItem([Description("The item id.")] string id, CancellationToken cancellationToken = default) =>
+        Output(await endpoints.GetAsync(Caller, id, cancellationToken));
+
+    [McpServerTool(Name = "list_tags", ReadOnly = true), Description("List every tag in use with counts.")]
+    public async Task<string> ListTags(CancellationToken cancellationToken = default) =>
+        Output(await endpoints.ListTagsAsync(Caller, cancellationToken));
+
+    /// <summary>The one place that turns an endpoint result into tool output. A non-200 result becomes a tool error with its message.</summary>
+    private static string Output(EndpointResult result) =>
+        result.StatusCode == 200
+            ? JsonSerializer.Serialize(result.Body, SquirrelJson.Options)
+            : throw new McpException(result.Body is ErrorResponse error ? $"{error.Error}: {error.Message}" : $"The request failed with status {result.StatusCode}.");
+}
