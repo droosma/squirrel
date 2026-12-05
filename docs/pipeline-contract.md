@@ -204,6 +204,7 @@ Only for `sourceType` `youtube`. They are registered before the generic handlers
 | Case | Status | `error` of the step |
 |---|---|---|
 | Duration over `YouTube:MaxDurationMinutes` and no usable captions | `needs-extractor` | `youtube-too-long: <minutes> min, limit <n>` |
+| The video is live or upcoming | `needs-extractor` | `youtube-live: the video is live or upcoming` |
 | yt-dlp fails for a reason in YouTube's answer (not network, not timeout), or YouTube blocks the request | `needs-extractor` | `youtube-extractor-failed: <first line of the error>`. A reprocess after a yt-dlp update can fix it. |
 | The proxy refuses a host that is not public IPv4 | `failed` | `blocked-address: <host>` |
 | Transcription timeout (2 × audio duration) | `failed` | final result, no retry |

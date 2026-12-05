@@ -34,6 +34,11 @@ public static class WorkerSetup
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IClaudeCli>(new ProcessClaudeCli(claude.Path));
 
+        var youtube = config.GetSection("YouTube").Get<YouTubeOptions>() ?? new YouTubeOptions();
+        services.AddSingleton(youtube);
+        services.AddSingleton<IYtDlpRunner>(new YtDlpRunner(youtube.YtDlpPath));
+        services.AddSingleton(new PublicAddressProxy(SafeConnect.For(fetch)));
+        services.AddSingleton<IHandler, YouTubeMetadata>();
         services.AddSingleton<IHandler>(sp =>
             new GenericHttpFetch(new HttpClient(GenericHttpFetch.CreateHttpHandler(fetch)) { Timeout = fetch.Timeout }, fetch, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IHandler, InstagramCaptionExtract>();
