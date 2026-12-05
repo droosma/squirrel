@@ -347,6 +347,8 @@ function onLiveState(open) {
   liveWasOpen ||= open;
 }
 
+const NOT_MATCHING = 'New item not matching filters';
+
 function popIn(li, item) {
   $('announce').textContent = `New item: ${item.displayTitle || item.title || item.url}`;
   li.classList.add('pop-in');
@@ -365,7 +367,13 @@ async function onCreated({ id }) {
   }
   const item = res.ok ? await res.json().catch(() => null) : null;
   // Check again: a reload may have added the row while the item was read.
-  if (!item || !matchesFilters(item, filters) || [...list.children].some((li) => li.dataset.id === id)) return;
+  if (!item || [...list.children].some((li) => li.dataset.id === id)) return;
+  if (!matchesFilters(item, filters)) { // owner decision (#345): tell, do not insert, do not touch the filters
+    const status = $('server-status');
+    status.textContent = NOT_MATCHING;
+    setTimeout(() => { if (status.textContent === NOT_MATCHING) status.textContent = ''; }, SHOW_MS);
+    return;
+  }
   const li = serverItem(item);
   const sort = li.dataset.sort;
   const before = [...list.children].find((row) => row.dataset.sort < sort);

@@ -400,7 +400,7 @@ test('list: Reprocess from a chosen step sends POST /reprocess and returns focus
   const reprocessDisabled = `[...document.querySelectorAll('#server-list button')].find((b) => b.textContent === 'Reprocess').disabled`;
   assert.equal(await p.evaluate(reprocessDisabled), true, 'disabled while the job is pending');
   mock.state.items.get('s4').steps = [{ step: 'extract', status: 'done', runId: 'r-again', finishedAt: '2026-12-01T10:00:00.000Z' }];
-  await p.waitFor(`!(${reprocessDisabled})`, { what: 'Reprocess enabled when final', timeout: 8000 });
+  await p.waitFor(`!(${reprocessDisabled})`, { what: 'Reprocess enabled when final' });
 });
 
 const rowText = `document.querySelector('#server-list li').textContent`;
@@ -413,7 +413,7 @@ test('list: a captured item updates by itself when the worker finishes it; only 
     const listGets = requests('GET', '/api/captures').length;
     const item = mock.state.items.get('w1');
     item.status = 'processing';
-    await p.waitFor(`${rowText}.includes('Processing…')`, { what: 'processing label', timeout: 8000 });
+    await p.waitFor(`${rowText}.includes('Processing…')`, { what: 'processing label' });
     assert.equal(await p.evaluate(`document.querySelector('#server-list .badge[data-status]').className`), 'badge tone-info');
     Object.assign(item, { status: 'summarised', summary: 'Done by the worker.', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }] });
     await p.waitFor(`${rowText}.includes('Done by the worker.') && !${rowText}.includes('Processing…')`, { what: 'summary', timeout: 10000 });
@@ -657,7 +657,7 @@ test('list: a 401 while polling shows the sign-in state', async () => {
     await p.goto(`${base}/index.html?q=Watch`);
     await p.waitFor(`${rowText}.includes('Queued…')`, { what: 'queued label' });
     mock.state.auth = false;
-    await p.waitFor(`!document.getElementById('welcome').hidden`, { what: 'welcome page', timeout: 8000 });
+    await p.waitFor(`!document.getElementById('welcome').hidden`, { what: 'welcome page' });
   } finally {
     mock.state.auth = true;
     mock.state.items.delete('w2');
@@ -1532,6 +1532,24 @@ test('list: a created message pops the new row in at the top, once, only when it
     mock.push({ type: 'created', id: 'n2' }); // does not match q=Popin
     await sleep(700);
     assert.equal(await ids(), 'n1,n0');
+    // Owner decision (#345): the filtered-out item shows a toast in the polite status region; filters stay.
+    assert.equal(await p.evaluate(`document.getElementById('server-status').textContent`), 'New item not matching filters');
+    assert.equal(await p.evaluate(`document.getElementById('server-status').getAttribute('role')`), 'status');
+    assert.ok(await p.evaluate(`location.search.includes('q=Popin')`), 'filters unchanged');
+    if (process.env.SHOT) {
+      for (const [width, mobile] of [[390, true], [1280, false]]) {
+        await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 2, mobile }, p.sessionId);
+        for (const scheme of ['light', 'dark']) {
+          await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+          await p.evaluate(`document.getElementById('server-status').scrollIntoView({ block: 'center' })`);
+          const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+          await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-toast-${width}-${scheme}.png`, Buffer.from(data.data, 'base64'));
+        }
+      }
+      await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, p.sessionId);
+      await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
+    }
+    await p.waitFor(`document.getElementById('server-status').textContent === ''`, { what: 'toast gone after SHOW_MS' });
 
     await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, p.sessionId);
     mock.seed([{ id: 'n3', url: 'https://example.com/n3', title: 'Popin calm', capturedAt: '2026-12-03T10:00:00.000Z', status: 'captured' }]);
