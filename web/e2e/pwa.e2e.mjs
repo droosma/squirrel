@@ -1068,6 +1068,20 @@ test('list: an untitled failed row shows its short link once, without a scheme',
     assert.equal(await p.evaluate(`document.querySelector('#server-list li').textContent.split('example.com/members/article').length - 1`), 1);
     assert.equal(await p.evaluate(`document.querySelector('#server-list li h3 a').href`), 'https://example.com/members/article');
     assert.ok(!(await p.evaluate(`document.querySelector('#server-list li').textContent`)).includes('https://'));
+    // 390px: the link breaks at / not inside a word
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: true }, p.sessionId);
+    assert.equal(await p.evaluate(`(() => { const a = document.querySelector('#server-list li h3 a'); return a.scrollWidth <= a.parentElement.clientWidth; })()`), true);
+    if (process.env.SHOT) for (const width of [390, 1280]) { // optional: SHOT=<prefix> saves light and dark screenshots as PR proof
+      await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 420, deviceScaleFactor: 2, mobile: width < 600 }, p.sessionId);
+      await p.evaluate(width < 600 ? `document.querySelector('#server-list').scrollIntoView()` : `scrollTo(0, 0)`);
+      await new Promise((r) => setTimeout(r, 700));
+      for (const scheme of ['light', 'dark']) {
+        await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+        const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+        await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-untitled-${width}-${scheme}.png`, Buffer.from(data.data, 'base64'));
+      }
+      await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, p.sessionId);
+    }
   } finally {
     mock.state.items.delete('u1');
   }
