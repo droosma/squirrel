@@ -190,7 +190,7 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         // CONTAINS with true ignores case. A missing note or title gives undefined, which does not match.
         for (var i = 0; i < query.Terms.Count; i++)
         {
-            filters.Add($"(CONTAINS(c.note, @q{i}, true) OR CONTAINS(c.title, @q{i}, true) OR CONTAINS(c.displayTitle, @q{i}, true) OR CONTAINS(c.url, @q{i}, true))");
+            filters.Add($"(CONTAINS(c.note, @q{i}, true) OR CONTAINS(c.title, @q{i}, true) OR CONTAINS(c.displayTitle, @q{i}, true) OR CONTAINS(c.url, @q{i}, true) OR CONTAINS(c.summary, @q{i}, true) OR EXISTS(SELECT VALUE t FROM t IN c.tags WHERE CONTAINS(t, @q{i}, true)))");
             parameters.Add(($"@q{i}", query.Terms[i]));
         }
 

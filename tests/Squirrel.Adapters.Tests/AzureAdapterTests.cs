@@ -109,8 +109,8 @@ public class CosmosCaptureStoreQueryTests
         var definition = CosmosCaptureStore.BuildQuery(new CaptureQuery([], [], null, 50) { Terms = ["a", "b"], Tags = ["x", "y"], Untagged = true });
         Assert.Equal(
             $"SELECT {CosmosCaptureStore.ListFields} FROM c WHERE "
-            + "(CONTAINS(c.note, @q0, true) OR CONTAINS(c.title, @q0, true) OR CONTAINS(c.displayTitle, @q0, true) OR CONTAINS(c.url, @q0, true)) AND "
-            + "(CONTAINS(c.note, @q1, true) OR CONTAINS(c.title, @q1, true) OR CONTAINS(c.displayTitle, @q1, true) OR CONTAINS(c.url, @q1, true)) AND "
+            + "(CONTAINS(c.note, @q0, true) OR CONTAINS(c.title, @q0, true) OR CONTAINS(c.displayTitle, @q0, true) OR CONTAINS(c.url, @q0, true) OR CONTAINS(c.summary, @q0, true) OR EXISTS(SELECT VALUE t FROM t IN c.tags WHERE CONTAINS(t, @q0, true))) AND "
+            + "(CONTAINS(c.note, @q1, true) OR CONTAINS(c.title, @q1, true) OR CONTAINS(c.displayTitle, @q1, true) OR CONTAINS(c.url, @q1, true) OR CONTAINS(c.summary, @q1, true) OR EXISTS(SELECT VALUE t FROM t IN c.tags WHERE CONTAINS(t, @q1, true))) AND "
             + "ARRAY_CONTAINS(c.tags, @tag0) AND ARRAY_CONTAINS(c.tags, @tag1) AND "
             + "(NOT IS_DEFINED(c.tags) OR ARRAY_LENGTH(c.tags) = 0) AND "
             + NotArchived

@@ -358,14 +358,19 @@ public abstract class CaptureStoreContract
     }
 
     [Fact]
-    public async Task Search_does_not_cover_text_summary_or_tags()
+    public async Task Search_matches_summary_and_tags_but_not_text()
     {
         var store = await EmptyStoreAsync();
-        await store.CreateIfAbsentAsync(Item("a", Day(1), tags: ["secret"]) with { Text = "hidden words", Summary = "summary words" }, CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("s", Day(3), note: "alpha") with { Summary = "About Quantum computing" }, CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("g", Day(2), tags: ["quantum-physics"]), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("x", Day(1)) with { Text = "hidden words" }, CancellationToken.None);
 
+        Assert.Equal(["s", "g"], await AllIds(store, Search("QUANTUM")));
+        Assert.Equal(["g"], await AllIds(store, Search("physics")));
+        Assert.Equal(["s"], await AllIds(store, Search("alpha computing")));
+        Assert.Empty(await AllIds(store, Search("computing physics")));
         Assert.Empty(await AllIds(store, Search("hidden")));
-        Assert.Empty(await AllIds(store, Search("summary")));
-        Assert.Empty(await AllIds(store, Search("secret")));
+        AssertCounts(2, ("captured", 2), null, ("web", 2), null, await store.CountAsync(Search("quantum"), CancellationToken.None));
     }
 
     [Fact]

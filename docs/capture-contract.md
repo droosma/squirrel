@@ -10,6 +10,10 @@ Targets: the self-hosted host implements every endpoint. Azure is a capture-only
 
 v6 adds token routes and the `/mcp` endpoint for MCP clients (DESIGN.md D67 to D69). It is additive: existing routes, request bodies and responses do not change. `schemaVersion` of capture bodies stays 2.
 
+### Search with `q` (gap G1)
+
+v6 widens `q` (gap G1 of `docs/design/mcp-query-port.md`). It also matches `summary` and `tags` (substring of any tag), on `GET /api/captures` and `GET /api/captures/counts`. It does not match `text`. No field, parameter or `schemaVersion` changes. Azure items have no summary, so there only `tags` add matches.
+
 ### Token routes (self-hosted host only)
 
 A personal access token (PAT) lets a non-interactive client read the collection on `/mcp`. These routes accept the cookie session only. A bearer token on them gives 401. They use the same checks as other writes (origin, JSON, 1 MiB cap). A user sees and changes only their own tokens.
@@ -43,7 +47,7 @@ All three tools are read-only and call the same code as the matching `/api` rout
 | `get_item` | `id` | The item as `GET /api/captures/{id}`. |
 | `list_tags` | none | The tags as `GET /api/tags`. |
 
-`q` covers `note`, `title`, `displayTitle` and `url` only. It does **not** cover `text` or `summary` (gap G1). The tool description says so.
+`q` covers `note`, `title`, `displayTitle`, `url`, `summary` and `tags`. It does **not** cover `text`. The tool description says so.
 
 ### Untrusted-content envelope
 
@@ -306,11 +310,11 @@ Query parameters, all optional: **(v4)** `status` and `sourceType` (each can rep
 Search with `q`:
 
 1. Split `q` on whitespace into terms.
-2. An item matches when every term is a substring of at least one of `note`, `title`, `displayTitle` or `url`. Different terms can match different fields.
+2. An item matches when every term is a substring of at least one of `note`, `title`, `displayTitle`, `url`, `summary` or one of its `tags`. Different terms can match different fields.
 3. The match is case-insensitive. It does not ignore accents: `e` does not match `é`.
 4. All characters are literal. `%`, `_` and `*` are not wildcards.
 
-The search does not cover `text`, `summary` or `tags`. Use `tag` for tags.
+The search does not cover `text`. Use `tag` to filter on exact tags.
 
 **(v4)** `status` and `sourceType` can repeat (`?status=failed&status=blocked-auth`). The values of one parameter combine with OR: the item has any of the given values. At most 10 values per parameter, else 400 `invalid-filter`. An empty value (`status=`) counts as absent.
 

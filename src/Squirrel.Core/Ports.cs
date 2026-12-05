@@ -173,7 +173,7 @@ public enum ArchivedFilter
 
 /// <summary>
 /// The filters of GET /api/captures. All filters combine with AND.
-/// Terms: every term is a case-insensitive, literal substring of note, title, displayTitle or url. Tags: the item has every tag (normalized).
+/// Terms: every term is a case-insensitive, literal substring of note, title, displayTitle, url, summary or any tag. Tags: the item has every tag (normalized).
 /// </summary>
 public sealed record CaptureQuery(IReadOnlyList<string> Statuses, IReadOnlyList<string> SourceTypes, string? ContinuationToken, int PageSize)
 {
@@ -289,7 +289,7 @@ public sealed record CaptureQuery(IReadOnlyList<string> Statuses, IReadOnlyList<
     public bool Matches(CaptureItem item) =>
         (Statuses.Count == 0 || Statuses.Contains(item.Status))
         && (SourceTypes.Count == 0 || SourceTypes.Contains(item.SourceType))
-        && Terms.All(term => Contains(item.Note, term) || Contains(item.Title, term) || Contains(item.DisplayTitle, term) || Contains(item.Url, term))
+        && Terms.All(term => Contains(item.Note, term) || Contains(item.Title, term) || Contains(item.DisplayTitle, term) || Contains(item.Url, term) || Contains(item.Summary, term) || item.Tags.Any(tag => Contains(tag, term)))
         && Tags.All(tag => item.Tags.Contains(tag, StringComparer.Ordinal))
         && (!Untagged || item.Tags.Count == 0)
         && Archived switch
