@@ -15,6 +15,12 @@ public sealed class ExtractOptions
 
     /// <summary>An Instagram caption shorter than this is no content: needs-extractor (D58). A caption is short by nature, so this is far below D22.</summary>
     public int InstagramMinCaptionLength { get; set; } = 40;
+
+    /// <summary>Hard time limit for the Readability parse (SEC-12-01). On timeout the step ends needs-extractor (extract-timeout).</summary>
+    public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>A page nested deeper than this is not parsed: needs-extractor (extract-too-deep). Parse time grows about quadratically with depth.</summary>
+    public int MaxDepth { get; set; } = 256;
 }
 
 /// <summary>Page metadata from the HTML head: OpenGraph first, then the plain tags.</summary>
@@ -133,7 +139,7 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
 
     public string Version => "1";
 
-    public string Configuration => $"minTextLength={options.MinTextLength};{PageMetadata.Version}";
+    public string Configuration => $"minTextLength={options.MinTextLength};maxDepth={options.MaxDepth};{PageMetadata.Version}";
 
     public IReadOnlyList<string> Inputs => [Artifacts.Html, Artifacts.Page];
 
@@ -141,12 +147,82 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
 
     public bool CanHandle(CaptureItem item) => true;
 
-    public Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
+    private static readonly HashSet<string> NoDepth = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
+        "p", "li", "dt", "dd", "tr", "td", "th", "option", // end tag is often left out; the browser closes them
+    };
+
+    /// <summary>Abandoned parse threads still running (a timed-out parse cannot be cancelled). Bounded by MaxDepth and Fetch:MaxBytes.</summary>
+    public static int AbandonedParses => Volatile.Read(ref abandoned);
+
+    private static int abandoned;
+
+    /// <summary>Deepest element nesting from a fast scan of the tags. Not exact (comments and script text are not skipped), enough as a cap.</summary>
+    public static int Depth(string html)
+    {
+        int depth = 0, max = 0;
+        for (var i = html.IndexOf('<'); i >= 0 && i + 1 < html.Length; i = html.IndexOf('<', i + 1))
+        {
+            if (html[i + 1] == '/')
+            {
+                depth = Math.Max(0, depth - 1);
+            }
+            else if (char.IsAsciiLetter(html[i + 1]))
+            {
+                var end = i + 1;
+                while (end < html.Length && char.IsAsciiLetterOrDigit(html[end]))
+                {
+                    end++;
+                }
+
+                if (!NoDepth.Contains(html[(i + 1)..end]))
+                {
+                    max = Math.Max(max, ++depth);
+                }
+            }
+        }
+
+        return max;
+    }
+
+    public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
         var page = context.Page ?? throw new InvalidOperationException("The extract step needs a fetched page.");
-        var document = new HtmlParser().ParseDocument(page.Html);
-        var metadata = PageMetadata.Read(document, page.FinalUrl);
-        var article = new Reader(page.FinalUrl.AbsoluteUri, document) { ContinueIfNotReadable = true }.GetArticle();
+        var depth = Depth(page.Html);
+        if (depth > options.MaxDepth)
+        {
+            return StepOutcome.Stop(StepStatus.NeedsExtractor, $"extract-too-deep: nesting {depth}, limit {options.MaxDepth}", new JsonObject());
+        }
+
+        // SmartReader and AngleSharp take no cancellation token: parse on a thread we can abandon on timeout.
+        var parse = new TaskCompletionSource<(PageMetadata, Article)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var document = new HtmlParser().ParseDocument(page.Html);
+                parse.TrySetResult((PageMetadata.Read(document, page.FinalUrl),
+                    new Reader(page.FinalUrl.AbsoluteUri, document) { ContinueIfNotReadable = true }.GetArticle()));
+            }
+            catch (Exception e)
+            {
+                parse.TrySetException(e);
+            }
+        }) { IsBackground = true };
+        thread.Start();
+        try
+        {
+            await parse.Task.WaitAsync(options.Timeout, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            Interlocked.Increment(ref abandoned);
+            _ = parse.Task.ContinueWith(_ => Interlocked.Decrement(ref abandoned), TaskScheduler.Default);
+            return StepOutcome.Stop(StepStatus.NeedsExtractor, $"extract-timeout: no result in {options.Timeout.TotalSeconds:0.#} s", new JsonObject());
+        }
+
+        var (metadata, article) = await parse.Task;
         var text = CleanText(article.TextContent);
         var title = metadata.Title ?? NullIfEmpty(article.Title);
 
@@ -169,14 +245,14 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
 
         if (text.Length < options.MinTextLength)
         {
-            return Task.FromResult(StepOutcome.Stop(
-                StepStatus.NeedsExtractor, $"Thin content: {text.Length} characters of text, the minimum is {options.MinTextLength}.", result));
+            return StepOutcome.Stop(
+                StepStatus.NeedsExtractor, $"Thin content: {text.Length} characters of text, the minimum is {options.MinTextLength}.", result);
         }
 
         context.Text = text;
         result["contentRef"] = Artifacts.Text;
         result["contentLength"] = text.Length;
-        return Task.FromResult(StepOutcome.Done(result));
+        return StepOutcome.Done(result);
     }
 
     /// <summary>Removes control characters (also NUL, which Postgres text refuses), trims each line and keeps at most one empty line in a row.</summary>
