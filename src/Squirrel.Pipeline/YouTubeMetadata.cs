@@ -8,6 +8,9 @@ namespace Squirrel.Pipeline;
 /// <summary>YouTube settings (configuration section YouTube).</summary>
 public sealed class YouTubeOptions
 {
+    /// <summary>Register YouTubeMetadata (D71 note). Off until YouTubeTranscript exists (#296): without it a youtube item has no html artifact for ReadabilityExtract.</summary>
+    public bool Enabled { get; set; }
+
     /// <summary>The yt-dlp binary (D74).</summary>
     public string YtDlpPath { get; set; } = "yt-dlp";
 
