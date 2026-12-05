@@ -51,8 +51,6 @@ public sealed class PodcastFeed(PodcastHttp http, MediaOptions media, FetchOptio
 
         public string? Enclosure { get; set; }
 
-        public string? EnclosureType { get; set; }
-
         public List<string> Trail { get; } = [];
     }
 
@@ -177,15 +175,12 @@ public sealed class PodcastFeed(PodcastHttp http, MediaOptions media, FetchOptio
 
         var episode = JsonLdEpisode(document);
         hints.Title ??= Meta("og:title") ?? episode?["name"]?.GetValue<string>() ?? document.Title?.Trim();
-        var enclosure = Resolve(Meta("og:audio") ?? Meta("og:audio:url") ?? episode?["associatedMedia"]?["contentUrl"]?.GetValue<string>()
-            ?? document.QuerySelector("audio[src], audio source[src]")?.GetAttribute("src")
-            ?? document.QuerySelectorAll("a[href]").Select(a => a.GetAttribute("href")).FirstOrDefault(IsAudioPath));
+        // Pocket Casts links the file as <a href="...mp3" download> (checked on the real page, 2026-12-05).
+        var enclosure = new[] { Meta("og:audio"), episode?["associatedMedia"]?["contentUrl"]?.GetValue<string>(), document.QuerySelector("audio[src], audio source[src]")?.GetAttribute("src") }
+            .Select(Resolve).FirstOrDefault(u => u is not null)
+            ?? document.QuerySelectorAll("a[href]").Select(a => Resolve(a.GetAttribute("href"))).FirstOrDefault(u => u?.AbsolutePath.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) == true || u?.AbsolutePath.EndsWith(".m4a", StringComparison.OrdinalIgnoreCase) == true);
         var feed = Resolve(document.QuerySelectorAll("link[rel~='alternate']").FirstOrDefault(l => IsFeedType(l.GetAttribute("type")))?.GetAttribute("href"));
-        if (enclosure is not null)
-        {
-            hints.Enclosure = enclosure.AbsoluteUri;
-            hints.EnclosureType = Meta("og:audio:type");
-        }
+        hints.Enclosure = enclosure?.AbsoluteUri;
 
         if (feed is not null && !hints.Pages.Contains(feed))
         {
@@ -196,7 +191,7 @@ public sealed class PodcastFeed(PodcastHttp http, MediaOptions media, FetchOptio
         if (enclosure is not null)
         {
             hints.Trail.Add($"page: audio enclosure on {url.Host}");
-            return (new PodcastEpisode(null, null, hints.Title ?? enclosure.Segments[^1], enclosure.AbsoluteUri, hints.EnclosureType, null, DurationOf(episode?["duration"]?.GetValue<string>()), [], hints.Trail, Meta("og:description")), null);
+            return (new PodcastEpisode(null, null, hints.Title ?? enclosure.Segments[^1], enclosure.AbsoluteUri, null, null, null, [], hints.Trail, Meta("og:description")), null);
         }
 
         // The show's own episode page: another host than this page and the known pages.
@@ -237,7 +232,7 @@ public sealed class PodcastFeed(PodcastHttp http, MediaOptions media, FetchOptio
         XDocument document;
         try
         {
-            using var reader = XmlReader.Create(new StringReader(xml), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            using var reader = XmlReader.Create(new StringReader(xml.TrimStart()), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
             document = XDocument.Load(reader);
         }
         catch (XmlException)
@@ -271,29 +266,17 @@ public sealed class PodcastFeed(PodcastHttp http, MediaOptions media, FetchOptio
     /// <summary>The show notes of a feed item as plain text, at most 20 000 characters.</summary>
     private static string? NotesOf(XElement item)
     {
-        var html = item.Element("{http://purl.org/rss/1.0/modules/content/}encoded")?.Value ?? item.Element("description")?.Value ?? item.Element(Itunes + "summary")?.Value;
-        var text = html is null ? "" : new HtmlParser().ParseDocument(html).Body?.TextContent.Trim() ?? "";
+        var html = new[] { "{http://purl.org/rss/1.0/modules/content/}encoded", "description", Itunes + "summary" }.Select(n => item.Element(n)?.Value).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+        var text = html is null ? "" : new HtmlParser().ParseDocument(html).Body!.TextContent.Trim();
         return text.Length == 0 ? null : text[..Math.Min(text.Length, 20_000)];
     }
 
     /// <summary>itunes:duration: seconds, MM:SS or HH:MM:SS.</summary>
-    internal static int? DurationOf(string? value)
+    public static int? DurationOf(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
             return null;
-        }
-
-        if (value.StartsWith("PT", StringComparison.Ordinal))
-        {
-            try
-            {
-                return (int)XmlConvert.ToTimeSpan(value).TotalSeconds;
-            }
-            catch (FormatException)
-            {
-                return null;
-            }
         }
 
         var parts = value.Trim().Split(':');
@@ -312,10 +295,6 @@ public sealed class PodcastFeed(PodcastHttp http, MediaOptions media, FetchOptio
     }
 
     private static bool IsFeedType(string? type) => type is "application/rss+xml" or "application/atom+xml";
-
-    private static bool IsAudioPath(string? href) =>
-        href is { Length: > 0 } && Uri.TryCreate(href, UriKind.RelativeOrAbsolute, out var u) && (u.IsAbsoluteUri ? u.AbsolutePath : href.Split('?')[0]) is var path
-        && (path.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".m4a", StringComparison.OrdinalIgnoreCase));
 
     private static string NoQuery(string url) => url.Split('?')[0];
 
