@@ -13,6 +13,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 - Guests, CI and test images move to Alpine 3.25 (still .NET 10). `squirrel-update` upgrades an older guest in place, one release at a time, and keeps `postgresql18` (DESIGN.md D70, #289).
 
+### Added
+
+- Access tokens (DESIGN.md D68): `GET/POST/DELETE /api/tokens` (cookie only), the `access_tokens` table (new table, expand only) and an "Access tokens" dialog in the account menu. A token is shown once and stored only as a SHA-256 hash. Nothing accepts a token yet; `/mcp` follows.
+
 ## [0.11.0] - 2026-12-05
 
 This release closes two gaps in the IPv6 fence and stops showing Retry on a quota-blocked card.

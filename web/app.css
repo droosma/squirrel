@@ -244,6 +244,20 @@ span.chip.tag { display: inline-flex; align-items: center; min-height: 0; paddin
 .avatar { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); }
 .account-panel { position: absolute; right: 0; top: 100%; z-index: 10; min-width: 12rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
 .account-name { margin: 0 0 0.5rem; overflow-wrap: anywhere; font-weight: 600; }
+.account-panel button.link, .account-panel form.logout { display: block; min-height: 44px; }
+.token-dialog { width: min(34rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 1rem; border: 1px solid var(--border); border-radius: 16px; background: var(--card); color: var(--fg); }
+.token-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+.token-dialog h2 { margin-top: 0; }
+.token-form { display: flex; gap: 0.5rem; }
+.token-form input { flex: 1; min-width: 0; min-height: 44px; }
+.token-secret { margin: 0.75rem 0; padding: 0.75rem; border: 1px solid var(--accent); border-radius: 10px; }
+.token-value { display: block; overflow-wrap: anywhere; user-select: all; }
+.token-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+.token-list { margin: 0.75rem 0; padding: 0; list-style: none; }
+.token-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.5rem 0; border-top: 1px solid var(--border); }
+.token-info { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.token-meta { color: var(--muted); font-size: 0.9rem; }
+.token-revoked strong, .token-expired strong { text-decoration: line-through; }
 .tag-hint, .tag-help { text-align: left; }
 button.tag-help-toggle { min-width: 2.25rem; font-style: italic; font-weight: 700; }
 button.small { padding: 0.35rem 0.75rem; }

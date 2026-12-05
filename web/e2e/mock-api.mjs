@@ -17,7 +17,7 @@ const TYPES = {
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12) };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [],  live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12) };
   const now = () => new Date(state.clock += 1000).toISOString();
 
   function seed(items) {
@@ -79,6 +79,19 @@ export function createMockApi() {
     if (state.forbidden) return send(res, 403);
     if (!state.auth || (state.requireCookie && !hasLoginCookie(req))) return send(res, 401);
     const id = decodeURIComponent(url.pathname.split('/')[3] ?? '');
+    if (url.pathname === '/api/tokens' && req.method === 'GET') return send(res, 200, { tokens: state.tokens.map(({ secret, ...t }) => t) });
+    if (url.pathname === '/api/tokens' && req.method === 'POST') {
+      const at = now();
+      const token = { id: `t${state.tokens.length + 1}`, name: body.name, createdAt: at, expiresAt: new Date(Date.parse(at) + 90 * 864e5).toISOString(), lastUsedAt: null, revokedAt: null };
+      state.tokens.push({ ...token, secret: `sqp_mock${token.id}` });
+      return send(res, 201, { ...token, lastUsedAt: undefined, revokedAt: undefined, token: `sqp_mock${token.id}` });
+    }
+    if (url.pathname.startsWith('/api/tokens/') && req.method === 'DELETE') {
+      const token = state.tokens.find((t) => t.id === id);
+      if (!token) return send(res, 404, { error: 'not-found', message: 'No token.' });
+      token.revokedAt ??= now();
+      return send(res, 204);
+    }
     if (req.method === 'GET' && url.pathname === '/api/tags') return send(res, 200, { tags: tagList() });
     if (req.method === 'GET' && url.pathname === '/api/captures/counts') {
       const items = listItems(url.searchParams);

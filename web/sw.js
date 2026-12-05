@@ -43,6 +43,8 @@ const SHELL_FILES = [
   '/lib/sync.js',
   '/lib/tag-cache.js',
   '/lib/tag-editor.js',
+  '/lib/token-dialog.js',
+  '/lib/tokens.js',
   '/lib/tags.js',
   '/lib/update.js',
   '/lib/watch.js',

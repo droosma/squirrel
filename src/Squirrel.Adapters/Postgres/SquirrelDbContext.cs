@@ -10,7 +10,7 @@ namespace Squirrel.Adapters.Postgres;
 /// <summary>
 /// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, steps jsonb: legacy, no longer written, read as the column default '[]' for new rows, dropped in a later release),
 /// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51),
-/// worker_heartbeats (D37) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
+/// worker_heartbeats (D37), access_tokens (D68) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
 /// </summary>
 public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> options) : DbContext(options), IDataProtectionKeyContext
 {
@@ -23,6 +23,8 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
     public DbSet<CaptureStepRow> CaptureSteps => Set<CaptureStepRow>();
 
     public DbSet<WorkerHeartbeatRow> WorkerHeartbeats => Set<WorkerHeartbeatRow>();
+
+    public DbSet<AccessToken> AccessTokens => Set<AccessToken>();
 
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -87,6 +89,15 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
 
         // One row per worker name (D37, BUG-8).
         modelBuilder.Entity<WorkerHeartbeatRow>(row => row.HasKey(h => h.Worker));
+
+        // Personal access tokens (D68): only the SHA-256 hash is stored. The list query filters on (provider, user_id).
+        modelBuilder.Entity<AccessToken>(row =>
+        {
+            row.ToTable("access_tokens");
+            row.HasKey(t => t.Id);
+            row.HasIndex(t => t.Hash).IsUnique();
+            row.HasIndex(t => new { t.Provider, t.UserId, t.CreatedAt });
+        });
 
         // The step history (D51): one row per result, never updated. Deleted with the item.
         modelBuilder.Entity<CaptureStepRow>(row =>

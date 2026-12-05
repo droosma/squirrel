@@ -2,6 +2,7 @@
 // All text from the API, the share or /.auth/me is set with textContent (D21).
 import { flushDrafts } from './draft.js';
 import { SYNC_TAG } from './sync.js';
+import { openTokenDialog } from './token-dialog.js';
 import { watchForUpdates } from './update.js';
 
 export const PROVIDERS_URL = '/.auth/providers';
@@ -149,7 +150,12 @@ export async function renderAuthLink(el) {
   const name = document.createElement('p');
   name.className = 'account-name';
   name.textContent = principal.userDetails ?? 'user';
-  panel.append(name, logoutForm('Log out'));
+  const tokens = document.createElement('button');
+  tokens.type = 'button';
+  tokens.className = 'link';
+  tokens.textContent = 'Access tokens';
+  tokens.addEventListener('click', () => { menu.open = false; openTokenDialog(); });
+  panel.append(name, tokens, logoutForm('Log out'));
   menu.append(summary, panel);
   menu.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && menu.open) {

@@ -198,6 +198,73 @@ public sealed class InMemoryHeartbeatStore : IHeartbeatStore
         Task.FromResult(beats.TryGetValue(worker, out var at) ? at : (DateTimeOffset?)null);
 }
 
+/// <summary>AccessTokenStore adapter in process memory, for development and tests.</summary>
+public sealed class InMemoryAccessTokenStore : IAccessTokenStore
+{
+    private readonly Lock gate = new();
+    private readonly List<AccessToken> tokens = [];
+
+    public Task CreateAsync(AccessToken token, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            if (tokens.Any(t => t.Id == token.Id || t.Hash == token.Hash))
+            {
+                throw new InvalidOperationException("A token with this id or hash exists.");
+            }
+
+            tokens.Add(token);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<AccessToken?> FindByHashAsync(string hash, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult(tokens.FirstOrDefault(t => t.Hash == hash));
+        }
+    }
+
+    public Task<IReadOnlyList<AccessToken>> ListAsync(string provider, string userId, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult<IReadOnlyList<AccessToken>>(tokens.Where(t => t.Provider == provider && t.UserId == userId).OrderByDescending(t => t.CreatedAt).ToList());
+        }
+    }
+
+    public Task<bool> RevokeAsync(string provider, string userId, string id, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            var index = tokens.FindIndex(t => t.Id == id && t.Provider == provider && t.UserId == userId);
+            if (index < 0)
+            {
+                return Task.FromResult(false);
+            }
+
+            tokens[index] = tokens[index] with { RevokedAt = tokens[index].RevokedAt ?? at };
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task TouchAsync(string id, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            var index = tokens.FindIndex(t => t.Id == id);
+            if (index >= 0)
+            {
+                tokens[index] = tokens[index] with { LastUsedAt = at };
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+}
+
 /// <summary>ProcessingQueue adapter in process memory, for development and tests. Thread-safe. Data is lost on restart.</summary>
 public sealed class InMemoryProcessingQueue(TimeProvider time) : IProcessingQueue
 {
