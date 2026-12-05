@@ -27,6 +27,7 @@ const SHELL_FILES = [
   '/squirrel.css',
   '/list.js',
   '/note.js',
+  '/lib/add-dialog.js',
   '/lib/after-save.js',
   '/lib/capture.js',
   '/lib/db.js',
