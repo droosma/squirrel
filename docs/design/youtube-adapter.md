@@ -4,6 +4,8 @@ Status: proposal, 2026-12-05. No product code. The Chief of Staff can turn secti
 Code citations are `file:line` on `main` at commit `9137f23`. Versions and prices come from primary sources (section 7), read on 2026-12-05.
 Labels: **[estimate]** = my arithmetic from cited numbers. **Assumption** = not verified; a task must prove it. A number without a label is quoted from the cited source.
 
+Later note: the shared audio path is now called "Media" and its settings are `Media:*` (DESIGN.md D84). This note keeps the original names as history.
+
 ## 1. Goal and constraints
 
 The owner saves YouTube talks. Today they get no summary of the spoken content. The worker fetches the watch page and summarises its thin description (DESIGN.md:235, :237).

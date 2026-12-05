@@ -37,7 +37,7 @@ public sealed class YouTubeMetadataTests : IDisposable
     };
 
     private Task<StepOutcome> Run(FakeYtDlp fake, PipelineContext context, int max = 90) =>
-        new YouTubeMetadata(fake, proxy, new YouTubeOptions { MaxDurationMinutes = max }).RunAsync(context, CancellationToken.None);
+        new YouTubeMetadata(fake, proxy, new MediaOptions { MaxDurationMinutes = max }).RunAsync(context, CancellationToken.None);
 
     [Theory]
     [InlineData("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5s", "dQw4w9WgXcQ")]
@@ -60,7 +60,7 @@ public sealed class YouTubeMetadataTests : IDisposable
     [Fact]
     public void It_handles_only_youtube_items()
     {
-        var handler = new YouTubeMetadata(new FakeYtDlp(_ => Json(Info())), proxy, new YouTubeOptions());
+        var handler = new YouTubeMetadata(new FakeYtDlp(_ => Json(Info())), proxy, new MediaOptions());
 
         Assert.True(handler.CanHandle(Items.New("a", url: Url)));
         Assert.False(handler.CanHandle(Items.New("b", url: "https://example.com/watch?v=dQw4w9WgXcQ")));
@@ -187,8 +187,8 @@ public sealed class YouTubeMetadataTests : IDisposable
     [Fact]
     public void The_config_hash_changes_with_the_limit()
     {
-        var a = new YouTubeMetadata(new FakeYtDlp(_ => Json(Info())), proxy, new YouTubeOptions { MaxDurationMinutes = 90 });
-        var b = new YouTubeMetadata(new FakeYtDlp(_ => Json(Info())), proxy, new YouTubeOptions { MaxDurationMinutes = 60 });
+        var a = new YouTubeMetadata(new FakeYtDlp(_ => Json(Info())), proxy, new MediaOptions { MaxDurationMinutes = 90 });
+        var b = new YouTubeMetadata(new FakeYtDlp(_ => Json(Info())), proxy, new MediaOptions { MaxDurationMinutes = 60 });
 
         Assert.NotEqual(StepConfig.Hash(a), StepConfig.Hash(b));
     }

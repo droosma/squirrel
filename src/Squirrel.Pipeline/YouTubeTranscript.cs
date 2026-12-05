@@ -11,7 +11,7 @@ namespace Squirrel.Pipeline;
 /// Over the duration limit without usable captions: needs-extractor (youtube-too-long). A transcription timeout is a final failed result.
 /// A download timeout or a network error throws, so the worker retries later. The proxy refusing a host gives failed (blocked-address).
 /// </summary>
-public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy proxy, IAudioConverter converter, ITranscriber transcriber, YouTubeOptions options) : IHandler
+public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy proxy, IAudioConverter converter, ITranscriber transcriber, MediaOptions media, YouTubeOptions options) : IHandler
 {
     private const string FolderPrefix = "squirrel-yt-";
 
@@ -25,7 +25,7 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
     public string Version => "1";
 
     public string Configuration =>
-        $"flags={FlagsVersion}\ncaptions={options.Captions}\ncaptionLanguage={options.CaptionLanguage}\nmaxDurationMinutes={options.MaxDurationMinutes}\nmaxAudioMegabytes={options.MaxAudioMegabytes}\ntranscriber={transcriber.Description}";
+        $"flags={FlagsVersion}\ncaptions={options.Captions}\ncaptionLanguage={options.CaptionLanguage}\nmaxDurationMinutes={media.MaxDurationMinutes}\nmaxAudioMegabytes={media.MaxAudioMegabytes}\ntranscriber={transcriber.Description}";
 
     public IReadOnlyList<string> Inputs => [Artifacts.VideoJson];
 
@@ -91,9 +91,9 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
             if (text is not { Length: > 0 })
             {
                 var minutes = (int)Math.Ceiling(duration / 60.0);
-                if (minutes > options.MaxDurationMinutes)
+                if (minutes > media.MaxDurationMinutes)
                 {
-                    return StepOutcome.Stop(StepStatus.NeedsExtractor, $"youtube-too-long: {minutes} min, limit {options.MaxDurationMinutes}", Result(duration));
+                    return StepOutcome.Stop(StepStatus.NeedsExtractor, $"youtube-too-long: {minutes} min, limit {media.MaxDurationMinutes}", Result(duration));
                 }
 
                 var outcome = await TranscribeAudioAsync(id, folder, duration, cancellationToken);
@@ -134,7 +134,7 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
 
     private string CreateRunFolder()
     {
-        var root = options.TempRoot.Length > 0 ? options.TempRoot : Path.GetTempPath();
+        var root = media.TempRoot.Length > 0 ? media.TempRoot : Path.GetTempPath();
         var folder = Path.Combine(root, FolderPrefix + Guid.NewGuid().ToString("N"));
         if (OperatingSystem.IsWindows())
         {
@@ -186,7 +186,7 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
     private async Task<string?> ReadCaptionsAsync(string id, string folder, string flag, CancellationToken cancellationToken)
     {
         await RunYtDlpAsync(
-            folder, ["--skip-download", flag, "--sub-langs", $"{options.CaptionLanguage}.*", "--sub-format", "vtt"], id, options.MetadataTimeout, cancellationToken);
+            folder, ["--skip-download", flag, "--sub-langs", $"{options.CaptionLanguage}.*", "--sub-format", "vtt"], id, media.MetadataTimeout, cancellationToken);
         var files = Directory.GetFiles(folder, "*.vtt").Order().ToList();
         try
         {
@@ -201,20 +201,20 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
     private async Task<(string? Text, StepOutcome? Stop)> TranscribeAudioAsync(string id, string folder, int duration, CancellationToken cancellationToken)
     {
         var download = await RunYtDlpAsync(
-            folder, ["--format", "bestaudio", "--max-filesize", $"{options.MaxAudioMegabytes}M"], id, options.DownloadTimeout, cancellationToken);
+            folder, ["--format", "bestaudio", "--max-filesize", $"{media.MaxAudioMegabytes}M"], id, media.DownloadTimeout, cancellationToken);
         var audio = Directory.GetFiles(folder, "media.*").FirstOrDefault();
         if (download.ExitCode != 0 || audio is null)
         {
-            var reason = download.ExitCode != 0 ? FirstLine(download) : $"no audio file (the audio may be over {options.MaxAudioMegabytes} MB)";
+            var reason = download.ExitCode != 0 ? FirstLine(download) : $"no audio file (the audio may be over {media.MaxAudioMegabytes} MB)";
             return (null, StepOutcome.Stop(StepStatus.NeedsExtractor, $"youtube-extractor-failed: {reason}", Result(duration)));
         }
 
         var wav = Path.Combine(folder, "audio.wav");
-        await converter.ToWavAsync(audio, wav, options.ConvertTimeout, cancellationToken);
+        await converter.ToWavAsync(audio, wav, media.ConvertTimeout, cancellationToken);
         File.Delete(audio);
         try
         {
-            return (await transcriber.TranscribeAsync(wav, TimeSpan.FromSeconds(Math.Max(60, duration * options.TranscriptionTimeoutFactor)), cancellationToken), null);
+            return (await transcriber.TranscribeAsync(wav, TimeSpan.FromSeconds(Math.Max(60, duration * media.TranscriptionTimeoutFactor)), cancellationToken), null);
         }
         catch (TimeoutException ex)
         {

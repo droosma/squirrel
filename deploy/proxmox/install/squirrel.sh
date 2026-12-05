@@ -247,8 +247,12 @@ ensure_media() {
     chmod 0755 /etc/periodic/daily/squirrel-ytdlp-update
     /usr/local/bin/squirrel-ytdlp-update || echo "warning: yt-dlp is not installed yet, the nightly job retries" >&2
     # Older guests have no yt-dlp path in the worker env (the binary is not on PATH). Only when the worker env exists and lacks it.
-    if [ -f /etc/squirrel/worker.env ] && ! grep -q '^YouTube__YtDlpPath=' /etc/squirrel/worker.env; then
-        echo "YouTube__YtDlpPath='/usr/local/lib/squirrel/ytdlp/yt-dlp'" >> /etc/squirrel/worker.env
+    # D84: the setting is Media__YtDlpPath now. Rename an old line (once), else add the line.
+    if [ -f /etc/squirrel/worker.env ]; then
+        sed -i 's/^YouTube__YtDlpPath=/Media__YtDlpPath=/' /etc/squirrel/worker.env
+        if ! grep -q '^Media__YtDlpPath=' /etc/squirrel/worker.env; then
+            echo "Media__YtDlpPath='/usr/local/lib/squirrel/ytdlp/yt-dlp'" >> /etc/squirrel/worker.env
+        fi
     fi
     ensure_knowledge_env /etc/squirrel/worker.env "$ENV_FILE"
 }

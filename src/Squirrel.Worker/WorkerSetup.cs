@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Squirrel.Core;
 using Squirrel.Pipeline;
 
@@ -34,16 +35,26 @@ public static class WorkerSetup
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IClaudeCli>(new ProcessClaudeCli(claude.Path));
 
-        var youtube = config.GetSection("YouTube").Get<YouTubeOptions>() ?? new YouTubeOptions();
-        services.AddSingleton(youtube);
-        services.AddSingleton<IYtDlpRunner>(new YtDlpRunner(youtube.YtDlpPath));
+        // D84: the old YouTube:* media keys are read first, then Media:* overrides them (one release of compatibility).
+        var media = new MediaOptions();
+        config.GetSection("YouTube").Bind(media);
+        config.GetSection("Media").Bind(media);
+        var legacyKeys = LegacyMediaKeys(config);
+        if (legacyKeys.Count > 0)
+        {
+            services.AddHostedService(sp => new LegacyMediaKeysNotice(legacyKeys, sp.GetRequiredService<ILogger<LegacyMediaKeysNotice>>()));
+        }
+
+        services.AddSingleton(media);
+        services.AddSingleton(config.GetSection("YouTube").Get<YouTubeOptions>() ?? new YouTubeOptions());
+        services.AddSingleton<IYtDlpRunner>(new YtDlpRunner(media.YtDlpPath));
         services.AddSingleton(new PublicAddressProxy(SafeConnect.For(fetch)));
-        if (youtube.Enabled)
+        if (media.Enabled)
         {
             services.AddSingleton<IHandler, YouTubeMetadata>();
-            services.AddSingleton<IAudioConverter>(new FfmpegConverter(youtube.FfmpegPath));
-            services.AddSingleton<ITranscriber>(new WhisperCppTranscriber(youtube.WhisperPath, youtube.WhisperModelPath, youtube.WhisperLanguage));
-            YouTubeTranscript.CleanStale(youtube.TempRoot);
+            services.AddSingleton<IAudioConverter>(new FfmpegConverter(media.FfmpegPath));
+            services.AddSingleton<ITranscriber>(new WhisperCppTranscriber(media.WhisperPath, media.WhisperModelPath, media.WhisperLanguage));
+            YouTubeTranscript.CleanStale(media.TempRoot);
             services.AddSingleton<IHandler, YouTubeTranscript>();
         }
 
@@ -66,6 +77,13 @@ public static class WorkerSetup
         services.AddSingleton<Sweeper>();
         services.AddHostedService<PipelineWorker>();
         services.AddHostedService<HeartbeatWriter>();
+    }
+
+    /// <summary>The <c>YouTube:*</c> keys that are now <c>Media:*</c> keys and are set in the configuration.</summary>
+    private static List<string> LegacyMediaKeys(IConfiguration config)
+    {
+        var section = config.GetSection("YouTube");
+        return typeof(MediaOptions).GetProperties().Select(p => p.Name).Where(n => section[n] is not null).Select(n => "YouTube:" + n).ToList();
     }
 
     private static HttpClient CreateGitHubHttp()
@@ -158,4 +176,16 @@ public sealed class PipelineWorker(JobProcessor processor, Sweeper sweeper, Work
             }
         }
     }
+}
+
+/// <summary>Logs one line at start when a deprecated <c>YouTube:*</c> media key is set (D84).</summary>
+public sealed class LegacyMediaKeysNotice(IReadOnlyList<string> keys, ILogger<LegacyMediaKeysNotice> logger) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        logger.LogWarning("Deprecated settings {Keys}: rename them to Media:*. The YouTube:* names stop working in a later release (D84).", string.Join(", ", keys));
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

@@ -100,8 +100,8 @@ public sealed class YouTubeTranscriptTests : IDisposable
         Title = "A talk",
     }.With(Artifacts.VideoJson, JsonSerializer.Serialize(new { id = Id, title = "A talk", uploader = "Ann", duration, captionLanguages = languages ?? ["en"], isLive = false }));
 
-    private Task<StepOutcome> Run(FakeYtDlp fake, PipelineContext context, FakeTranscriber? transcriber = null, YouTubeOptions? options = null, CancellationToken token = default) =>
-        new YouTubeTranscript(fake, proxy, converter, transcriber ?? new FakeTranscriber(_ => "spoken words"), options ?? new YouTubeOptions { TempRoot = root })
+    private Task<StepOutcome> Run(FakeYtDlp fake, PipelineContext context, FakeTranscriber? transcriber = null, YouTubeOptions? options = null, MediaOptions? media = null, CancellationToken token = default) =>
+        new YouTubeTranscript(fake, proxy, converter, transcriber ?? new FakeTranscriber(_ => "spoken words"), media ?? new MediaOptions { TempRoot = root }, options ?? new YouTubeOptions())
             .RunAsync(context, token);
 
     private static JsonElement Result(StepOutcome outcome) => JsonSerializer.SerializeToElement(outcome.Result);
@@ -150,12 +150,12 @@ public sealed class YouTubeTranscriptTests : IDisposable
     public async Task Captions_manual_does_not_try_auto_captions_and_off_tries_neither()
     {
         var manualOnly = Ytdlp(manual: null);
-        await Run(manualOnly, Context(), options: new YouTubeOptions { TempRoot = root, Captions = "manual" });
+        await Run(manualOnly, Context(), options: new YouTubeOptions { Captions = "manual" }, media: new MediaOptions { TempRoot = root });
         Assert.DoesNotContain(manualOnly.Calls, c => c.Contains("--write-auto-subs"));
 
         var off = Ytdlp();
         var context = Context();
-        var outcome = await Run(off, context, options: new YouTubeOptions { TempRoot = root, Captions = "off" });
+        var outcome = await Run(off, context, options: new YouTubeOptions { Captions = "off" }, media: new MediaOptions { TempRoot = root });
         Assert.DoesNotContain(off.Calls, c => c.Contains("--write-subs") || c.Contains("--write-auto-subs"));
         Assert.Equal("whisper", Result(outcome).GetProperty("source").GetString());
     }
@@ -194,7 +194,7 @@ public sealed class YouTubeTranscriptTests : IDisposable
     {
         var fake = Ytdlp(manual: null, auto: null);
 
-        var outcome = await Run(fake, Context(duration: 91 * 60, languages: []), options: new YouTubeOptions { TempRoot = root, MaxDurationMinutes = 90 });
+        var outcome = await Run(fake, Context(duration: 91 * 60, languages: []), media: new MediaOptions { TempRoot = root, MaxDurationMinutes = 90 });
 
         Assert.Equal((StepStatus.NeedsExtractor, "youtube-too-long: 91 min, limit 90"), (outcome.Status, outcome.Error));
         Assert.Empty(fake.Calls);
@@ -292,7 +292,7 @@ public sealed class YouTubeTranscriptTests : IDisposable
     [Fact]
     public void It_handles_only_youtube_items_declares_video_json_and_text_and_puts_the_settings_in_the_config()
     {
-        var handler = new YouTubeTranscript(Ytdlp(), proxy, converter, new FakeTranscriber(_ => ""), new YouTubeOptions { Captions = "manual" });
+        var handler = new YouTubeTranscript(Ytdlp(), proxy, converter, new FakeTranscriber(_ => ""), new MediaOptions(), new YouTubeOptions { Captions = "manual" });
 
         Assert.True(handler.CanHandle(Items.New("a", url: "https://youtu.be/" + Id)));
         Assert.False(handler.CanHandle(Items.New("b")));
