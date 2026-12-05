@@ -250,9 +250,12 @@ docker exec -d "$LXC" busybox-extras httpd -f -p 127.0.0.1:8099 -h /srv/fakegh
 gh_api="SQUIRREL_GITHUB_API=$API"
 check "squirrel-update (latest) refuses a release without .sigstore.json" lxc_refused "sigstore.json is missing" "$gh_api squirrel-update"
 check "current release is still $V1" current_is "$V1"
+# A guest from before D74: no media packages, no cron file, no yt-dlp. squirrel-update must bring them in.
+lxc "apk del -q ffmpeg quickjs; rm -rf /etc/periodic/daily/squirrel-ytdlp-update /usr/local/lib/squirrel/ytdlp /usr/local/bin/squirrel-ytdlp-update /usr/local/bin/squirrel-media-selftest"
 lxc "$gh_api squirrel-update --skip-provenance" || fail "squirrel-update (latest) exits 0"
 check "squirrel-update without --version installs the latest release $V4" current_is "$V4"
 check "/health is 200 after the update to the latest release" healthy
+check "squirrel-update installs ffmpeg, quickjs, gnupg, the cron file, the links and yt-dlp on an old guest" lxc "apk info -e ffmpeg quickjs gnupg | wc -l | grep -qx 3 && [ -x /etc/periodic/daily/squirrel-ytdlp-update ] && [ -L /usr/local/bin/squirrel-media-selftest ] && /usr/local/lib/squirrel/ytdlp/yt-dlp --version"
 latest_again() { local out; if out="$(lxc "$gh_api squirrel-update 2>&1")" && [[ "$out" == *"already the current release"* && "$out" != *Downloading* ]]; then return 0; fi; echo "$out"; return 1; }
 check "squirrel-update on the latest release does nothing (no download)" latest_again
 check "squirrel-update --version refuses a release that holds another version" \
