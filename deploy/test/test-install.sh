@@ -64,7 +64,9 @@ timeout 120 docker exec squirrel-other apk add -q curl busybox-extras
 docker exec -d squirrel-other sh -c 'mkdir -p /www && echo lan > /www/index.html && exec httpd -f -p 8081 -h /www'
 # Docker only: the container's resolver 127.0.0.11 works through NAT rules in the container, and nftables'
 # "flush ruleset" removes them. A Proxmox LXC has a real resolver, so use Docker's upstream resolver directly.
-lxc "ns=\$(sed -n 's/^# ExtServers: \[host(\([0-9.]*\))\].*/\1/p' /etc/resolv.conf) && [ -n \"\$ns\" ] && printf 'nameserver %s\n' \"\$ns\" > /etc/resolv.conf"
+# On a GitHub runner that resolver is the host's loopback stub (127.0.0.53), which the container cannot reach: use 1.1.1.1
+# (the product firewall allows DNS to any address, INST-3). The cat prints the resolv.conf Docker gave, as evidence.
+lxc "ns=\$(sed -n 's/^# ExtServers: \[host(\([0-9.]*\))\].*/\1/p' /etc/resolv.conf) ; cat /etc/resolv.conf; case \"\$ns\" in ''|127.*) ns=1.1.1.1 ;; esac; printf 'nameserver %s\n' \"\$ns\" > /etc/resolv.conf"
 for version in "$V1" "$V2" "$V3" "$V4"; do docker cp "$(tarball "$version")" "$LXC:/root/"; docker cp "$(tarball "$version").sha256" "$LXC:/root/"; done
 docker cp deploy/proxmox/install/squirrel-install.sh "$LXC:/root/"
 # squirrel-install.sh checks the release with the squirrel.sh next to it, as ct/squirrel.sh pushes both (D55).
@@ -348,7 +350,7 @@ docker rm -f "$CANARY" >/dev/null 2>&1 || true
 docker build -q -t squirrel-lxc-emu-323 --build-arg ALPINE=3.23 -f deploy/test/lxc-emulation.Dockerfile deploy/test >/dev/null
 docker run -d --name "$CANARY" --hostname squirrel --network "$NET" --ip 172.31.250.40 --cap-add NET_ADMIN --memory 4g squirrel-lxc-emu-323 >/dev/null
 canary() { timeout 900 docker exec "$CANARY" sh -c "$*"; }
-canary "ns=\$(sed -n 's/^# ExtServers: \[host(\([0-9.]*\))\].*/\1/p' /etc/resolv.conf) && [ -n \"\$ns\" ] && printf 'nameserver %s\n' \"\$ns\" > /etc/resolv.conf"
+canary "ns=\$(sed -n 's/^# ExtServers: \[host(\([0-9.]*\))\].*/\1/p' /etc/resolv.conf) ; cat /etc/resolv.conf; case \"\$ns\" in ''|127.*) ns=1.1.1.1 ;; esac; printf 'nameserver %s\n' \"\$ns\" > /etc/resolv.conf"
 tmp011="$(mktemp -d)"
 for f in "$V011_FILE" "$V011_FILE.sha256"; do curl -fsSL --retry 5 --retry-delay 5 -o "$tmp011/$f" "https://github.com/droosma/squirrel/releases/download/v$V011/$f"; docker cp "$tmp011/$f" "$CANARY:/root/"; done
 rm -rf "$tmp011"
