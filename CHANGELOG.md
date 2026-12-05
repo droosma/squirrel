@@ -11,19 +11,22 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [0.12.0] - 2026-12-05
 
-This release adds access tokens and a read-only MCP endpoint, makes search match summaries and tags, and moves the guest to Alpine 3.25. The update takes longer than usual because it upgrades the guest OS. Owner action: none. The update runs the new database migration (`access_tokens` table) and the Alpine upgrade by itself.
+This release adds access tokens and a read-only MCP endpoint, makes search match summaries and tags, and moves the guest to Alpine 3.25. The update also installs the media tools. It takes longer than usual because it upgrades the guest OS. Owner action: none. The update runs the new database migration (`access_tokens` table) and the Alpine upgrade by itself.
 
 ### Added
 
 - Personal access tokens in the account menu: create one, copy it once, revoke it later. A token is read-only and valid for 90 days (#274, D68).
-- A read-only MCP endpoint `/mcp` for Claude Code and other MCP clients, signed in with an access token. Add it to Claude Code with `claude mcp add --transport http squirrel https://<your-host>/mcp --header "Authorization: Bearer <token>"` (#275, D67, D69).
+- A read-only MCP endpoint `/mcp` for Claude Code and other MCP clients, signed in with an access token. Add it to Claude Code with `claude mcp add --transport http squirrel https://<your-host>/mcp --header "Authorization: Bearer <token>"` (#275, D67, D69). Results mark the saved-page fields (title, display title, note, summary, text) as untrusted data, so a connected Claude session treats them as data (#276, D69).
 
 ### Changed
 
 - Search also matches the summary and the tags (#278).
+- Your share note now shapes the summary and the tag suggestions (#308, D79).
+- The guest gets yt-dlp, ffmpeg, quickjs and a whisper.cpp binary for the coming YouTube support, with a nightly signed yt-dlp update. New commands: `squirrel-ytdlp-update` and `squirrel-media-selftest`. The update installs them (#292, D73, D74).
 - Guests move to Alpine 3.25 during the update. Alpine 3.23 and 3.24 community packages no longer get security updates. The update upgrades the guest OS in place, one release at a time, and keeps PostgreSQL 18 (#289, D70).
 - Internal: YouTube items go to their own queue lane `media`. The YouTube adapter itself is not in this release (#295, D77).
 - Internal: the old jsonb steps column is no longer written. The column stays until a later release (#23 step 3 of 4).
+- Internal: CI skips docs-only PRs, and the PostgreSQL suite runs in local verify (#302, D78).
 
 ## [0.11.0] - 2026-12-05
 
