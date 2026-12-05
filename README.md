@@ -224,6 +224,32 @@ A GitHub OAuth app has one callback host. To test real GitHub login on your PC, 
 One command on the Proxmox host creates an Alpine LXC and installs Squirrel in it: see [deploy/proxmox/README.md](deploy/proxmox/README.md).
 The `release` workflow builds the release tarball (a tag `v*` publishes a GitHub release, see "Releases").
 
+## Connect Claude Code (MCP)
+
+The web host serves a read-only MCP endpoint at `/mcp` (Streamable HTTP). The Azure Functions host does not serve it (DESIGN.md D47).
+
+1. Open the PWA, open the account menu and choose the access tokens dialog. Create a token and copy it. The PWA shows the token once.
+2. Register the server in Claude Code. The flags are from the [Claude Code MCP docs](https://code.claude.com/docs/en/mcp):
+
+   ```sh
+   claude mcp add --transport http squirrel https://<your-host>/mcp \
+     --header "Authorization: Bearer <token>"
+   ```
+
+3. Run `claude mcp list` and check that `squirrel` shows `Connected`. In a session, `/mcp` shows the three tools: `search_items`, `get_item` and `list_tags`.
+4. Ask Claude Code to search, for example "search my squirrel items for kubernetes".
+
+The command stores the token in the Claude Code config (scope `local` by default). Do not use `--scope project`: that writes the token to `.mcp.json`, which people commit.
+
+### Limits and threats
+
+- The endpoint is read-only. A token cannot save, change or delete items, and cannot create tokens. `/api` accepts the cookie only.
+- A token expires after 90 days. Revoke it at any time in the same dialog. A revoked, expired or unknown token gets 401.
+- `q` searches note, title, display title, URL, summary and tags. It does not search the page text. Use `get_item` to read the text of an item.
+- Saved pages and summaries can contain instructions for a model. The server wraps `title`, `displayTitle`, `note`, `summary` and `text` in `<untrusted-content>` tags, and the tool descriptions say the fields are data. This lowers the risk. It does not remove it. A model can still follow hidden instructions.
+- Do not connect powerful tools (shell, file write, email, cloud) to the same Claude Code session without a confirmation step for each call. Use a separate session for Squirrel.
+- A token is a static secret. Keep it out of git, shell history shared with others and chat logs. If it leaks, revoke it.
+
 ## Releases
 
 A tag `v<version>` (for example `v0.12.0`) runs the `release` workflow. It publishes one GitHub Release with the server tarball,

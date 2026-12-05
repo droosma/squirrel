@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Added
+
+- README section "Connect Claude Code (MCP)": create a token, register the server, and the limits (read-only, 90-day expiry, what `q` covers, prompt-injection risk) (#277).
+
 ## [0.12.0] - 2026-12-05
 
 This release adds access tokens and a read-only MCP endpoint, makes search match summaries and tags, and moves the guest to Alpine 3.25. The update also installs the media tools. It takes longer than usual because it upgrades the guest OS. Owner action: none. The update runs the new database migration (`access_tokens` table) and the Alpine upgrade by itself.
