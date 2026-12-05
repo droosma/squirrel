@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildQuery, editBody, failureMessage, hasFilters, linkCountLabel, parseFilters, patchCapture, statusHelp } from '../lib/list-api.js';
 
-const DEFAULT = { status: '', sourceType: '', q: '', tags: [], untagged: false, archived: 'false' };
+const DEFAULT = { status: [], sourceType: [], q: '', tags: [], untagged: false, archived: 'false' };
 
 test('buildQuery: the default view sends no parameters', () => {
   assert.equal(buildQuery(DEFAULT).toString(), '');
@@ -10,7 +10,7 @@ test('buildQuery: the default view sends no parameters', () => {
 });
 
 test('buildQuery: q is trimmed, tags repeat (AND), archived only when not the default', () => {
-  const query = buildQuery({ ...DEFAULT, q: '  rust async ', tags: ['Rust', 'go'], archived: 'all', status: 'captured' });
+  const query = buildQuery({ ...DEFAULT, q: '  rust async ', tags: ['Rust', 'go'], archived: 'all', status: ['captured'] });
   assert.equal(query.toString(), 'status=captured&q=rust+async&tag=rust&tag=go&archived=all');
 });
 
@@ -32,7 +32,7 @@ test('buildQuery: adds the continuation token with the same filters', () => {
 
 test('parseFilters reads the page URL and drops invalid values', () => {
   const f = parseFilters(new URLSearchParams('q=hi&tag=Rust&tag=rust&untagged=true&archived=maybe'));
-  assert.deepEqual(f, { status: '', sourceType: '', q: 'hi', tags: ['rust'], untagged: false, archived: 'false' });
+  assert.deepEqual(f, { status: [], sourceType: [], q: 'hi', tags: ['rust'], untagged: false, archived: 'false' });
   assert.equal(parseFilters(new URLSearchParams('untagged=true&archived=true')).untagged, true);
   assert.equal(parseFilters(new URLSearchParams('archived=true')).archived, 'true');
 });
@@ -108,4 +108,13 @@ test('statusHelp: explains the three blocked statuses and nothing else', () => {
 
 test('linkCountLabel: singular only for 1', () => {
   assert.deepEqual([0, 1, 2].map(linkCountLabel), ['0 links', '1 link', '2 links']);
+});
+
+test('parseFilters and buildQuery round trip lists of status and sourceType', () => {
+  const search = 'status=failed&status=blocked-auth&status=blocked-quota&sourceType=web&sourceType=github';
+  const f = parseFilters(new URLSearchParams(search));
+  assert.deepEqual(f.status, ['failed', 'blocked-auth', 'blocked-quota']);
+  assert.deepEqual(f.sourceType, ['web', 'github']);
+  assert.equal(buildQuery(f).toString(), search);
+  assert.deepEqual(parseFilters(new URLSearchParams('')).status, []);
 });

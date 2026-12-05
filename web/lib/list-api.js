@@ -10,8 +10,8 @@ export function parseFilters(params) {
   const tags = normalizeTags(params.getAll('tag'));
   const archived = params.get('archived');
   return {
-    status: params.get('status') ?? '',
-    sourceType: params.get('sourceType') ?? '',
+    status: params.getAll('status'),
+    sourceType: params.getAll('sourceType'),
     q: (params.get('q') ?? '').slice(0, Q_MAX),
     tags,
     untagged: tags.length === 0 && params.get('untagged') === 'true',
@@ -26,8 +26,8 @@ export function parseFilters(params) {
  */
 export function buildQuery(filters, continuationToken = null) {
   const query = new URLSearchParams();
-  if (filters.status) query.set('status', filters.status);
-  if (filters.sourceType) query.set('sourceType', filters.sourceType);
+  for (const status of filters.status) query.append('status', status);
+  for (const sourceType of filters.sourceType) query.append('sourceType', sourceType);
   const q = (filters.q ?? '').trim().slice(0, Q_MAX);
   if (q) query.set('q', q);
   const tags = normalizeTags(filters.tags); // also keeps at most 10

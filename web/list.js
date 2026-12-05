@@ -9,7 +9,7 @@ import { createDraft, draftKeys } from './lib/draft.js';
 import { buildQuery, editBody, failureMessage, fetchCounts, FROM_STEPS, hasFilters, linkCountLabel, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
 import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
-import { activeFilterCount, archiveOutcome, isProblem, suggestionPatch, toneFor } from './lib/row-rules.js';
+import { activeFilterCount, archiveOutcome, groupCount, isProblem, STATUS_GROUPS, statusBox, suggestionPatch, toneFor } from './lib/row-rules.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
 import { connectLive } from './lib/live.js';
@@ -78,7 +78,11 @@ async function loadTags() {
 
 function setUpFilters() {
   const form = $('filters');
-  for (const name of ['q', 'status', 'sourceType', 'archived']) form.elements[name].value = filters[name];
+  form.elements.q.value = filters.q;
+  form.elements.archived.value = filters.archived;
+  const boxes = new Set(filters.status.map(statusBox));
+  for (const box of form.elements.status) box.checked = boxes.has(box.value);
+  for (const box of form.elements.sourceType) box.checked = filters.sourceType.includes(box.value);
   form.elements.untagged.checked = filters.untagged;
   const count = activeFilterCount(filters);
   $('filter-label').textContent = count ? `Filters (${count})` : 'Filters';
@@ -90,8 +94,8 @@ function setUpFilters() {
     event.preventDefault();
     const untagged = form.elements.untagged.checked;
     navigate({
-      status: form.elements.status.value,
-      sourceType: form.elements.sourceType.value,
+      status: checked(form.elements.status).flatMap((v) => STATUS_GROUPS[v] ?? [v]),
+      sourceType: checked(form.elements.sourceType),
       q: form.elements.q.value,
       archived: form.elements.archived.value,
       untagged,
@@ -100,6 +104,8 @@ function setUpFilters() {
   });
   $('more').addEventListener('click', () => loadServer(continuationToken));
 }
+
+const checked = (boxes) => [...boxes].filter((b) => b.checked).map((b) => b.value);
 
 /** The page URL holds the filters. Empty and default filters stay out of it. */
 function navigate(next) {
@@ -250,6 +256,11 @@ async function loadServer(token = null, merge = false) {
 async function refreshCount() {
   const counts = await fetchCounts(filters);
   $('link-count').textContent = counts ? linkCountLabel(counts.total) : '';
+  if (!counts) return;
+  for (const el of document.querySelectorAll('[data-count]')) {
+    const [facet, value] = el.dataset.count.split(':');
+    el.textContent = groupCount(counts[facet], value);
+  }
 }
 
 async function restoreEditDrafts() {
