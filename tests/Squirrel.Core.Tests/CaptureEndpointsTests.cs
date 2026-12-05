@@ -209,6 +209,27 @@ public class CaptureEndpointsTests
     }
 
     [Fact]
+    public async Task Counts_with_an_invalid_query_is_400()
+    {
+        var result = await endpoints.CountsAsync(Allowed, name => name == "pageSize" ? ["0"] : [], CancellationToken.None);
+
+        Assert.Equal(400, result.StatusCode);
+        Assert.Equal("invalid-page-size", Json(result).GetProperty("error").GetString());
+    }
+
+    [Theory]
+    [InlineData("""{"fromStep":1}""", "invalid-body", "The body must be empty or a JSON object with an optional string fromStep.")]
+    [InlineData("""{"fromStep":"\ud800"}""", "invalid-body", "fromStep must be valid text.")]
+    [InlineData("""{"fromStep":"pipeline"}""", "invalid-from-step", "fromStep must be fetch, extract, summarise or links.")]
+    public async Task Reprocess_with_an_invalid_body_says_why(string body, string error, string message)
+    {
+        var result = await Reprocess("unknown", body);
+
+        Assert.Equal(400, result.StatusCode);
+        Assert.Equal(new ErrorResponse(error, message), result.Body);
+    }
+
+    [Fact]
     public async Task Get_with_a_token_the_store_cannot_read_is_400()
     {
         var result = await Get(new() { ["continuationToken"] = "not-a-token" });
