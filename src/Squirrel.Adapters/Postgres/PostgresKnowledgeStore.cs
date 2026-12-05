@@ -1,0 +1,323 @@
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Squirrel.Core;
+
+namespace Squirrel.Adapters.Postgres;
+
+/// <summary>KnowledgeStore adapter: the topics, entities, entity_aliases, claims and links tables (D80). Plain tables, no extension (D81).</summary>
+public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> contexts) : IKnowledgeStore
+{
+    private static string NewId() => Guid.NewGuid().ToString("N");
+
+    private static string Format(DateTimeOffset value) => CaptureValidator.FormatTimestamp(value);
+
+    private static KnowledgeTopic ToTopic(TopicRow t) => new(t.Id, t.Name, t.Kind, t.State, t.Description, t.Digest, t.Tag, Format(t.CreatedAt), Format(t.UpdatedAt));
+
+    private static IQueryable<TopicRow> Mine(SquirrelDbContext db, KnowledgeOwner o) => db.Topics.Where(t => t.Provider == o.Provider && t.UserId == o.UserId);
+
+    public async Task<KnowledgeTopic?> CreateTopicAsync(KnowledgeOwner owner, string name, string kind, string state, string? description, string? tag, CancellationToken cancellationToken)
+    {
+        name = KnowledgeModel.RequireName(name);
+        KnowledgeModel.Require(KnowledgeModel.TopicKinds, kind, nameof(kind));
+        KnowledgeModel.Require(KnowledgeModel.TopicStates, state, nameof(state));
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        var row = new TopicRow
+        {
+            Id = NewId(), Provider = owner.Provider, UserId = owner.UserId, Name = name, NameKey = KnowledgeModel.Key(name), Kind = kind, State = state,
+            Description = description, Tag = tag, CreatedAt = now, UpdatedAt = now,
+        };
+        db.Topics.Add(row);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            return null;
+        }
+
+        return ToTopic(row);
+    }
+
+    public async Task<bool> SetTopicStateAsync(KnowledgeOwner owner, string topicId, string state, CancellationToken cancellationToken)
+    {
+        KnowledgeModel.Require(KnowledgeModel.TopicStates, state, nameof(state));
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        return await Mine(db, owner).Where(t => t.Id == topicId).ExecuteUpdateAsync(s => s.SetProperty(t => t.State, state).SetProperty(t => t.UpdatedAt, now), cancellationToken) == 1;
+    }
+
+    public async Task<bool> SetDigestAsync(KnowledgeOwner owner, string topicId, string digest, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        return await Mine(db, owner).Where(t => t.Id == topicId).ExecuteUpdateAsync(s => s.SetProperty(t => t.Digest, digest).SetProperty(t => t.UpdatedAt, now), cancellationToken) == 1;
+    }
+
+    public async Task<IReadOnlyList<KnowledgeTopicSummary>> ListTopicsAsync(KnowledgeOwner owner, string? state, CancellationToken cancellationToken)
+    {
+        if (state is not null)
+        {
+            KnowledgeModel.Require(KnowledgeModel.TopicStates, state, nameof(state));
+        }
+
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var rows = await Mine(db, owner).Where(t => state == null || t.State == state)
+            .OrderBy(t => t.NameKey).ThenBy(t => t.Id)
+            .Select(t => new
+            {
+                Topic = t,
+                Count = db.Links.Count(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.Kind == "item-topic" && l.ToId == t.Id),
+            })
+            .AsNoTracking().ToListAsync(cancellationToken);
+        return rows.Select(r => new KnowledgeTopicSummary(ToTopic(r.Topic), r.Count)).ToList();
+    }
+
+    public async Task<KnowledgeTopic?> GetTopicAsync(KnowledgeOwner owner, string topicId, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var row = await Mine(db, owner).AsNoTracking().SingleOrDefaultAsync(t => t.Id == topicId, cancellationToken);
+        return row is null ? null : ToTopic(row);
+    }
+
+    public async Task<KnowledgeEntity> UpsertEntityAsync(KnowledgeOwner owner, string type, string name, IReadOnlyCollection<string> aliases, CancellationToken cancellationToken)
+    {
+        KnowledgeModel.Require(KnowledgeModel.EntityTypes, type, nameof(type));
+        name = KnowledgeModel.RequireName(name);
+        var key = KnowledgeModel.Key(name);
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        // Single owner, one worker: a concurrent insert of the same name loses to the unique index and throws; the caller's job retries.
+        var found = await Entities(db, owner).Where(e => e.Type == type && (e.NameKey == key || db.EntityAliases.Any(a => a.EntityId == e.Id && a.AliasKey == key)))
+            .OrderBy(e => e.MergedInto != null).FirstOrDefaultAsync(cancellationToken);
+        var entity = found is null ? null : await ResolveAsync(db, found, cancellationToken);
+        if (entity is null)
+        {
+            entity = new EntityRow { Id = NewId(), Provider = owner.Provider, UserId = owner.UserId, Type = type, Name = name, NameKey = key, CreatedAt = DateTimeOffset.UtcNow };
+            db.Entities.Add(entity);
+        }
+
+        var known = (await db.EntityAliases.Where(a => a.EntityId == entity.Id).Select(a => a.AliasKey).ToListAsync(cancellationToken)).Append(entity.NameKey).ToHashSet();
+        foreach (var alias in aliases.Select(a => a.Trim()).Where(a => a.Length > 0))
+        {
+            if (known.Add(KnowledgeModel.Key(alias)))
+            {
+                db.EntityAliases.Add(new EntityAliasRow { EntityId = entity.Id, Alias = alias, AliasKey = KnowledgeModel.Key(alias) });
+            }
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        return await ToEntityAsync(db, entity, cancellationToken);
+    }
+
+    public async Task<KnowledgeEntity?> GetEntityAsync(KnowledgeOwner owner, string entityId, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var row = await Entities(db, owner).SingleOrDefaultAsync(e => e.Id == entityId, cancellationToken);
+        return row is null ? null : await ToEntityAsync(db, await ResolveAsync(db, row, cancellationToken), cancellationToken);
+    }
+
+    public async Task<bool> MergeEntityAsync(KnowledgeOwner owner, string fromId, string intoId, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var fromRow = await Entities(db, owner).SingleOrDefaultAsync(e => e.Id == fromId, cancellationToken);
+        var intoRow = await Entities(db, owner).SingleOrDefaultAsync(e => e.Id == intoId, cancellationToken);
+        if (fromRow is null || intoRow is null)
+        {
+            return false;
+        }
+
+        var from = await ResolveAsync(db, fromRow, cancellationToken);
+        var into = await ResolveAsync(db, intoRow, cancellationToken);
+        if (from.Id == into.Id || from.Type != into.Type)
+        {
+            return false;
+        }
+
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        // Names become aliases of the target (the ones it lacks), the aliases of the source move over.
+        var taken = await db.EntityAliases.Where(a => a.EntityId == into.Id).Select(a => a.AliasKey).ToListAsync(cancellationToken);
+        var moving = await db.EntityAliases.Where(a => a.EntityId == from.Id).ToListAsync(cancellationToken);
+        var add = moving.Select(a => (Alias: a.Alias, AliasKey: a.AliasKey)).Append((Alias: from.Name, AliasKey: from.NameKey)).Where(a => a.AliasKey != into.NameKey && !taken.Contains(a.AliasKey)).DistinctBy(a => a.AliasKey).ToList();
+        db.EntityAliases.RemoveRange(moving);
+        await db.SaveChangesAsync(cancellationToken);
+        db.EntityAliases.AddRange(add.Select(a => new EntityAliasRow { EntityId = into.Id, Alias = a.Alias, AliasKey = a.AliasKey }));
+        await db.SaveChangesAsync(cancellationToken);
+
+        // Links move to the target. A link that would equal an existing one is deleted instead.
+        await db.Database.ExecuteSqlAsync($"""
+            DELETE FROM links l WHERE l.provider = {owner.Provider} AND l.user_id = {owner.UserId}
+              AND ((l.from_type = 'entity' AND l.from_id = {from.Id}) OR (l.to_type = 'entity' AND l.to_id = {from.Id}))
+              AND EXISTS (SELECT 1 FROM links o WHERE o.provider = l.provider AND o.user_id = l.user_id AND o.kind = l.kind AND o.id <> l.id
+                AND o.from_id = CASE WHEN l.from_type = 'entity' AND l.from_id = {from.Id} THEN {into.Id} ELSE l.from_id END
+                AND o.to_id = CASE WHEN l.to_type = 'entity' AND l.to_id = {from.Id} THEN {into.Id} ELSE l.to_id END)
+            """, cancellationToken);
+        await db.Database.ExecuteSqlAsync($"""
+            UPDATE links SET from_id = CASE WHEN from_type = 'entity' AND from_id = {from.Id} THEN {into.Id} ELSE from_id END,
+                             to_id = CASE WHEN to_type = 'entity' AND to_id = {from.Id} THEN {into.Id} ELSE to_id END
+            WHERE provider = {owner.Provider} AND user_id = {owner.UserId}
+              AND ((from_type = 'entity' AND from_id = {from.Id}) OR (to_type = 'entity' AND to_id = {from.Id}))
+            """, cancellationToken);
+        await db.Database.ExecuteSqlAsync($"UPDATE claims SET subject_entity_id = {into.Id} WHERE subject_entity_id = {from.Id}", cancellationToken);
+        await db.Database.ExecuteSqlAsync($"UPDATE entities SET merged_into = {into.Id} WHERE id = {from.Id}", cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+        return true;
+    }
+
+    public async Task<IReadOnlyList<KnowledgeEntity>> FindEntityCandidatesAsync(KnowledgeOwner owner, string text, int limit, CancellationToken cancellationToken)
+    {
+        var prefix = KnowledgeModel.Key(text);
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var rows = await Entities(db, owner).Where(e => e.MergedInto == null && (e.NameKey.StartsWith(prefix) || db.EntityAliases.Any(a => a.EntityId == e.Id && a.AliasKey.StartsWith(prefix))))
+            .OrderBy(e => e.NameKey).ThenBy(e => e.Id).Take(limit).ToListAsync(cancellationToken);
+        var result = new List<KnowledgeEntity>();
+        foreach (var row in rows)
+        {
+            result.Add(await ToEntityAsync(db, row, cancellationToken));
+        }
+
+        return result;
+    }
+
+    public async Task<bool> AddLinkAsync(KnowledgeOwner owner, KnowledgeLink link, CancellationToken cancellationToken)
+    {
+        if (!KnowledgeModel.LinkKinds.TryGetValue(link.Kind, out var types))
+        {
+            throw new ArgumentException($"Link kind '{link.Kind}' is not one of: {string.Join(", ", KnowledgeModel.LinkKinds.Keys)}.", nameof(link));
+        }
+
+        KnowledgeModel.Require(KnowledgeModel.Origins, link.Origin, "origin");
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var from = await NodeIdAsync(db, owner, types.From, link.FromId, cancellationToken);
+        var to = await NodeIdAsync(db, owner, types.To, link.ToId, cancellationToken);
+        if (from is null || to is null || link.SourceItemId is not null && !await db.Captures.AnyAsync(c => c.Id == link.SourceItemId, cancellationToken))
+        {
+            return false;
+        }
+
+        return await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO links (provider, user_id, kind, from_type, from_id, to_type, to_id, origin, source_item_id, confidence, created_at)
+            VALUES ({owner.Provider}, {owner.UserId}, {link.Kind}, {types.From}, {from}, {types.To}, {to}, {link.Origin}, {link.SourceItemId}, {link.Confidence}, now())
+            ON CONFLICT (provider, user_id, kind, from_id, to_id) DO NOTHING
+            """, cancellationToken) == 1;
+    }
+
+    public async Task<IReadOnlyList<KnowledgeNeighbour>> NeighboursAsync(KnowledgeOwner owner, string nodeType, string nodeId, int depth, CancellationToken cancellationToken)
+    {
+        KnowledgeModel.Require([KnowledgeModel.Item, KnowledgeModel.Topic, KnowledgeModel.Entity], nodeType, nameof(nodeType));
+        ArgumentOutOfRangeException.ThrowIfLessThan(depth, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(depth, KnowledgeModel.MaxDepth);
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        if (nodeType == KnowledgeModel.Entity)
+        {
+            nodeId = await NodeIdAsync(db, owner, nodeType, nodeId, cancellationToken) ?? nodeId;
+        }
+
+        var seen = new HashSet<(string, string)> { (nodeType, nodeId) };
+        var frontier = new List<(string Type, string Id)> { (nodeType, nodeId) };
+        var result = new List<KnowledgeNeighbour>();
+        for (var d = 1; d <= depth && frontier.Count > 0; d++)
+        {
+            var types = frontier.Select(f => f.Type).ToArray();
+            var ids = frontier.Select(f => f.Id).ToArray();
+            // One query per level; the unnest join uses the (provider, user_id, type, id) indexes on both ends.
+            var rows = await db.Links.FromSql($"""
+                SELECT l.* FROM links l
+                WHERE l.provider = {owner.Provider} AND l.user_id = {owner.UserId}
+                  AND (EXISTS (SELECT 1 FROM unnest({types}, {ids}) AS f(t, i) WHERE f.t = l.from_type AND f.i = l.from_id)
+                    OR EXISTS (SELECT 1 FROM unnest({types}, {ids}) AS f(t, i) WHERE f.t = l.to_type AND f.i = l.to_id))
+                """).AsNoTracking().ToListAsync(cancellationToken);
+            var next = new List<(string, string)>();
+            foreach (var l in rows)
+            {
+                var a = (l.FromType, l.FromId);
+                var b = (l.ToType, l.ToId);
+                foreach (var (near, far) in new[] { (a, b), (b, a) })
+                {
+                    if (frontier.Contains(near) && seen.Add(far))
+                    {
+                        next.Add(far);
+                        result.Add(new KnowledgeNeighbour(far.Item1, far.Item2, d));
+                    }
+                }
+            }
+
+            frontier = next;
+        }
+
+        return result.OrderBy(n => n.Depth).ThenBy(n => n.Type, StringComparer.Ordinal).ThenBy(n => n.Id, StringComparer.Ordinal).ToList();
+    }
+
+    public async Task<KnowledgeClaim?> AddClaimAsync(KnowledgeOwner owner, string itemId, string text, string? quote, string? subjectEntityId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            throw new ArgumentException("A claim needs text.", nameof(text));
+        }
+
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        string? subject = null;
+        if (subjectEntityId is not null)
+        {
+            subject = await NodeIdAsync(db, owner, KnowledgeModel.Entity, subjectEntityId, cancellationToken);
+            if (subject is null)
+            {
+                return null;
+            }
+        }
+
+        var row = new ClaimRow { Id = NewId(), Provider = owner.Provider, UserId = owner.UserId, ItemId = itemId, Text = text, Quote = quote, SubjectEntityId = subject, CreatedAt = DateTimeOffset.UtcNow };
+        db.Claims.Add(row);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation })
+        {
+            return null;
+        }
+
+        return new KnowledgeClaim(row.Id, itemId, text, quote, subject);
+    }
+
+    public async Task<IReadOnlyList<KnowledgeClaim>> ListClaimsAsync(KnowledgeOwner owner, string itemId, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        return await db.Claims.Where(c => c.Provider == owner.Provider && c.UserId == owner.UserId && c.ItemId == itemId)
+            .OrderBy(c => c.CreatedAt).ThenBy(c => c.Id).AsNoTracking()
+            .Select(c => new KnowledgeClaim(c.Id, c.ItemId, c.Text, c.Quote, c.SubjectEntityId)).ToListAsync(cancellationToken);
+    }
+
+    private static IQueryable<EntityRow> Entities(SquirrelDbContext db, KnowledgeOwner o) => db.Entities.Where(e => e.Provider == o.Provider && e.UserId == o.UserId);
+
+    private static async Task<EntityRow> ResolveAsync(SquirrelDbContext db, EntityRow row, CancellationToken cancellationToken)
+    {
+        while (row.MergedInto is { } next)
+        {
+            row = await db.Entities.SingleAsync(e => e.Id == next, cancellationToken);
+        }
+
+        return row;
+    }
+
+    private static async Task<KnowledgeEntity> ToEntityAsync(SquirrelDbContext db, EntityRow row, CancellationToken cancellationToken)
+    {
+        var aliases = await db.EntityAliases.Where(a => a.EntityId == row.Id).Select(a => a.Alias).ToListAsync(cancellationToken);
+        return new KnowledgeEntity(row.Id, row.Type, row.Name, aliases.Order(StringComparer.Ordinal).ToList());
+    }
+
+    /// <summary>The id to store for a node: an entity resolves to its merge target. Null when a topic, entity or item is not there (or not the owner's).</summary>
+    private static async Task<string?> NodeIdAsync(SquirrelDbContext db, KnowledgeOwner owner, string type, string id, CancellationToken cancellationToken)
+    {
+        switch (type)
+        {
+            case KnowledgeModel.Topic:
+                return await Mine(db, owner).AnyAsync(t => t.Id == id, cancellationToken) ? id : null;
+            case KnowledgeModel.Entity:
+                var row = await Entities(db, owner).SingleOrDefaultAsync(e => e.Id == id, cancellationToken);
+                return row is null ? null : (await ResolveAsync(db, row, cancellationToken)).Id;
+            default:
+                return await db.Captures.AnyAsync(c => c.Id == id, cancellationToken) ? id : null;
+        }
+    }
+}

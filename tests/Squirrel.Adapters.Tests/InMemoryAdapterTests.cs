@@ -33,6 +33,15 @@ public class InMemoryStepStoreTests : StepStoreContract
     }
 }
 
+public class InMemoryKnowledgeStoreTests : KnowledgeStoreContract
+{
+    protected override Task<(ICaptureStore Items, IKnowledgeStore Knowledge)> EmptyStoresAsync()
+    {
+        var items = new InMemoryCaptureStore();
+        return Task.FromResult<(ICaptureStore, IKnowledgeStore)>((items, new InMemoryKnowledgeStore(items)));
+    }
+}
+
 public class InMemoryHeartbeatStoreTests : HeartbeatStoreContract
 {
     protected override Task<IHeartbeatStore> EmptyStoreAsync() => Task.FromResult<IHeartbeatStore>(new InMemoryHeartbeatStore());
