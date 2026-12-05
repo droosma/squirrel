@@ -41,6 +41,8 @@ public class JobProcessorTests
 
     private async Task<CaptureItem> Stored(string id) => (await store.GetAsync(id, CancellationToken.None))!;
 
+    private async Task<IReadOnlyList<CaptureStep>> Steps(string id) => await ((IStepStore)store).ListAsync(id, CancellationToken.None);
+
     private Task Enqueue(string id, string reason = ProcessingReason.Captured, string? fromStep = null) =>
         queue.EnqueueAsync(new ProcessingMessage(id, reason, fromStep), CancellationToken.None);
 
@@ -120,7 +122,8 @@ public class JobProcessorTests
 
         var item = await Stored("a");
         Assert.Equal("failed", item.Status);
-        Assert.Equal(("pipeline", "Stopped after 2 attempts. Last error: fetch: HTTP 503"), (item.Steps[^1].Step, item.Steps[^1].Error));
+        var last = (await Steps("a"))[^1];
+        Assert.Equal(("pipeline", "Stopped after 2 attempts. Last error: fetch: HTTP 503"), (last.Step, last.Error));
         Assert.Equal([new ProcessingMessage("a", "captured")], queue.PoisonMessages);
         Assert.Empty(queue.Messages);
     }
@@ -221,7 +224,7 @@ public class JobProcessorTests
 
         Assert.Equal(0, fetchHandler.Runs);
         Assert.Equal("failed", (await Stored("a")).Status);
-        Assert.Equal("Stopped after 3 attempts. Last error: unknown", (await Stored("a")).Steps[^1].Error);
+        Assert.Equal("Stopped after 3 attempts. Last error: unknown", (await Steps("a"))[^1].Error);
         Assert.Single(queue.PoisonMessages);
     }
 
@@ -241,7 +244,7 @@ public class JobProcessorTests
 
         await processor.ProcessNextAsync(CancellationToken.None);
 
-        Assert.Equal("Stopped after 3 attempts. Last error: HTTP 503", (await Stored("a")).Steps[^1].Error);
+        Assert.Equal("Stopped after 3 attempts. Last error: HTTP 503", (await Steps("a"))[^1].Error);
     }
 
     [Theory]

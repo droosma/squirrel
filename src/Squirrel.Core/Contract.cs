@@ -157,9 +157,9 @@ public sealed record CaptureItem(
     public CaptureItem WithUserFields(CaptureItem source) =>
         this with { Note = source.Note, Tags = source.Tags, ArchivedAt = source.ArchivedAt, UpdatedAt = source.UpdatedAt };
 
-    /// <summary>This item with the pipeline fields (status, summary, links, displayTitle, progress, steps) of <paramref name="source"/>. Stores write only these on a pipeline update.</summary>
+    /// <summary>This item with the pipeline fields (status, summary, links, displayTitle, progress) of <paramref name="source"/>. Stores write only these on a pipeline update.</summary>
     public CaptureItem WithPipelineFields(CaptureItem source) =>
-        this with { Status = source.Status, Summary = source.Summary, Links = source.Links, DisplayTitle = source.DisplayTitle, Progress = source.Progress, Steps = source.Steps };
+        this with { Status = source.Status, Summary = source.Summary, Links = source.Links, DisplayTitle = source.DisplayTitle, Progress = source.Progress };
 
     /// <summary>
     /// This item with <paramref name="step"/> in its steps: it replaces the entry with the same step, handler and version (D18),

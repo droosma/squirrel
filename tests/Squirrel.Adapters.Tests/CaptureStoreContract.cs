@@ -57,11 +57,9 @@ public abstract class CaptureStoreContract
     public async Task Create_stores_a_new_item_with_every_field_and_returns_its_status()
     {
         var store = await EmptyStoreAsync();
-        var result = JsonDocument.Parse("""{"books":["Dune"],"count":1}""").RootElement;
         var item = new CaptureItem("a", 2, "https://example.com/a", "title", "text", "note", "web", "summarised", "2026-11-01T10:20:30.456Z",
             "2026-11-01T10:20:31.000Z", "pwa/1", "summary",
-            [new CaptureStep("summarise", "ClaudeCodeHeadless", "1", "done", "2026-11-01T10:21:00.000Z", null, result, null)],
-            ["rust", "c#", "日本語"], "2026-11-02T03:04:05.678Z", "2026-11-02T03:04:05.678Z");
+            [], ["rust", "c#", "日本語"], "2026-11-02T03:04:05.678Z", "2026-11-02T03:04:05.678Z");
 
         Assert.Equal(new CreateResult(true, "summarised"), await store.CreateIfAbsentAsync(item, CancellationToken.None));
 
@@ -481,19 +479,16 @@ public abstract class CaptureStoreContract
     }
 
     [Fact]
-    public async Task Pipeline_update_stores_only_status_summary_and_steps_and_returns_the_stored_item()
+    public async Task Pipeline_update_stores_only_status_summary_and_progress_and_returns_the_stored_item()
     {
         var store = await EmptyStoreAsync();
         await store.CreateIfAbsentAsync(Item("a", Day(1), tags: ["x"], note: "n"), CancellationToken.None);
-        var step = new CaptureStep("extract", "Readability", "1", "done", Day(2), Day(3),
-            JsonDocument.Parse("""{"title":"T","contentRef":"extract/Readability/1","contentLength":12}""").RootElement, null);
-
         var updated = await store.UpdatePipelineAsync(
             "a",
-            i => i with { Status = "summarised", Summary = "short", Steps = [step], Note = "changed", Tags = ["y"], UpdatedAt = Day(9), Url = "https://evil.example/" },
+            i => i with { Status = "summarised", Summary = "short", Note = "changed", Tags = ["y"], UpdatedAt = Day(9), Url = "https://evil.example/" },
             CancellationToken.None);
 
-        var expected = Item("a", Day(1), status: "summarised", tags: ["x"], note: "n") with { Summary = "short", Steps = [step] };
+        var expected = Item("a", Day(1), status: "summarised", tags: ["x"], note: "n") with { Summary = "short" };
         Assert.Equal(JsonSerializer.Serialize(expected, SquirrelJson.Options), JsonSerializer.Serialize(updated, SquirrelJson.Options));
         Assert.Equal(JsonSerializer.Serialize(expected, SquirrelJson.Options), JsonSerializer.Serialize(await store.GetAsync("a", CancellationToken.None), SquirrelJson.Options));
     }
@@ -582,12 +577,12 @@ public abstract class CaptureStoreContract
 
         await Task.WhenAll(Enumerable.Range(0, 3).SelectMany(n => new[]
         {
-            Task.Run(() => store.UpdatePipelineAsync("a", i => i.WithStep(new CaptureStep("s" + n, "h", "1", "done", null, null, null, null)), CancellationToken.None)),
+            Task.Run(() => store.UpdatePipelineAsync("a", i => i with { Summary = "s" + n }, CancellationToken.None)),
             Task.Run(() => store.UpdateAsync("a", i => i with { Tags = [.. i.Tags, "t" + n] }, CancellationToken.None)),
         }));
 
         var item = (await store.GetAsync("a", CancellationToken.None))!;
-        Assert.Equal(["s0", "s1", "s2"], item.Steps.Select(s => s.Step).Order(StringComparer.Ordinal));
+        Assert.StartsWith("s", item.Summary);
         Assert.Equal(["t0", "t1", "t2"], item.Tags.Order(StringComparer.Ordinal));
     }
 }

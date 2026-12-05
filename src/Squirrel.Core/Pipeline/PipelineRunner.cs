@@ -21,7 +21,7 @@ public sealed record PipelineResult(RunOutcome Outcome, string? Status = null, s
 
 /// <summary>
 /// The in-process pipeline runner (D5, D51): runs the item's plan in order, passes artifacts through the context and the content store,
-/// and writes each step result with run id, handler name, version and config hash (D6) to the step store and the legacy steps column.
+/// and writes each step result with run id, handler name, version and config hash (D6) to the step store.
 /// Sets the item status: processing, then summarised, processed, needs-extractor, blocked-auth or failed.
 /// Every write checks that the item still exists, so a deleted item is never created again.
 /// </summary>
@@ -199,8 +199,7 @@ public sealed class PipelineRunner(
         await store.UpdatePipelineAsync(itemId, i => change(i) with { Progress = null }, cancellationToken) is null ? Gone : new PipelineResult(RunOutcome.Finished, status);
 
     /// <summary>
-    /// Writes the result to the step store (history) and rewrites the legacy steps column from that history (expand/contract, docs/pipeline-contract.md),
-    /// and sets <paramref name="status"/> when it is not null. False when the item is gone.
+    /// Writes the result to the step store (history) and sets <paramref name="status"/> when it is not null. False when the item is gone.
     /// </summary>
     private async Task<bool> SaveAsync(string itemId, CaptureStep record, string? status, CancellationToken cancellationToken)
     {
@@ -209,13 +208,7 @@ public sealed class PipelineRunner(
             return false;
         }
 
-        // The legacy column is rebuilt from the step store, never read back from the item (expand/contract, #23 step 2).
-        var history = await steps.ListAsync(itemId, cancellationToken);
-        return await store.UpdatePipelineAsync(itemId, i =>
-        {
-            var legacy = history.Aggregate(i with { Steps = [] }, (item, step) => item.WithStep(step));
-            return status is null ? legacy : legacy with { Status = status, Progress = null };
-        }, cancellationToken) is not null;
+        return status is null || await store.UpdatePipelineAsync(itemId, i => i with { Status = status, Progress = null }, cancellationToken) is not null;
     }
 
     private string Now() => CaptureValidator.FormatTimestamp(time.GetUtcNow());

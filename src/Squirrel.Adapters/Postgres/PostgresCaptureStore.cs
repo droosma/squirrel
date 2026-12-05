@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Query;
@@ -13,13 +12,12 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
         // One atomic statement. A concurrent insert of the same id waits, then inserts nothing and returns no row.
-        var steps = JsonSerializer.Serialize(item.Steps, SquirrelJson.Options);
         DateTimeOffset? archivedAt = item.ArchivedAt is null ? null : SquirrelDbContext.ToTimestamp(item.ArchivedAt);
         var inserted = await db.Database.SqlQuery<string>($"""
-            INSERT INTO captures (id, schema_version, url, title, text, note, source_type, status, captured_at, received_at, client, summary, steps,
+            INSERT INTO captures (id, schema_version, url, title, text, note, source_type, status, captured_at, received_at, client, summary,
                                   tags, archived_at, updated_at)
             VALUES ({item.Id}, {item.SchemaVersion}, {item.Url}, {item.Title}, {item.Text}, {item.Note}, {item.SourceType}, {item.Status},
-                    {SquirrelDbContext.ToTimestamp(item.CapturedAt)}, {SquirrelDbContext.ToTimestamp(item.ReceivedAt)}, {item.Client}, {item.Summary}, {steps}::jsonb,
+                    {SquirrelDbContext.ToTimestamp(item.CapturedAt)}, {SquirrelDbContext.ToTimestamp(item.ReceivedAt)}, {item.Client}, {item.Summary},
                     {item.Tags.ToArray()}, {archivedAt}, {SquirrelDbContext.ToTimestamp(item.UpdatedAt)})
             ON CONFLICT (id) DO NOTHING
             RETURNING status AS "Value"
@@ -125,8 +123,7 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
             .SetProperty(c => c.Summary, stored.Summary)
             .SetProperty(c => c.Links, stored.Links)
             .SetProperty(c => c.DisplayTitle, stored.DisplayTitle)
-            .SetProperty(c => c.Progress, stored.Progress)
-            .SetProperty(c => c.Steps, stored.Steps), cancellationToken);
+            .SetProperty(c => c.Progress, stored.Progress), cancellationToken);
 
     public async Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken)
     {
