@@ -18,6 +18,15 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 - `YouTubeTranscript` extract handler: manual then auto captions, else audio download, ffmpeg and whisper.cpp. A transcript longer than `Claude:MaxInputChars` is summarised in parts, so the summary covers the whole talk. Only active with `YouTube:Enabled` (#294).
 - README section "Connect Claude Code (MCP)": create a token, register the server, and the limits (read-only, 90-day expiry, what `q` covers, prompt-injection risk) (#277).
 
+## [0.12.1] - 2026-12-05
+
+Do not install v0.12.0. Its update from v0.11.0 can leave the guest without database connections. Update from v0.11.0 straight to v0.12.1. Owner action: none. If a guest is already stuck after v0.12.0, run `rc-service postgresql restart`, then `squirrel-update`.
+
+### Fixed
+
+- The update from v0.11.0 upgraded Alpine (and `icu-libs`, `postgresql18`) but kept the old PostgreSQL process running. It lost its ICU data and refused every new connection, so the migration failed. The update and the nightly `squirrel-os-upgrade` now restart PostgreSQL after such a package change, then reindex and refresh the collation version of every database that differs from the OS (#318, D70).
+- The update from v0.11.0 did not install the media tools (ffmpeg, quickjs, gnupg, yt-dlp and its nightly cron file), because the old update never calls `media`. `squirrel.sh runtime` now installs them too (#318).
+
 ## [0.12.0] - 2026-12-05
 
 This release adds access tokens and a read-only MCP endpoint, makes search match summaries and tags, and moves the guest to Alpine 3.25. The update also installs the media tools. It takes longer than usual because it upgrades the guest OS. Owner action: none. The update runs the new database migration (`access_tokens` table) and the Alpine upgrade by itself.
@@ -309,6 +318,7 @@ Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
 [unreleased]: https://github.com/droosma/squirrel/compare/v0.12.0...HEAD
+[0.12.1]: https://github.com/droosma/squirrel/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/droosma/squirrel/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/droosma/squirrel/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/droosma/squirrel/compare/v0.10.0...v0.10.1

@@ -7,7 +7,8 @@
 #   squirrel.sh fetch (--version <tag> | --from <tarball>) --to <folder> [--skip-provenance]   (squirrel-install.sh uses it)
 #   squirrel.sh tools <release-dir>   installs the scripts and services of a release folder (squirrel-update uses it)
 #   squirrel.sh media     installs ffmpeg, quickjs, gnupg, the nightly yt-dlp cron file and runs squirrel-ytdlp-update once (squirrel-update uses it)
-#   squirrel.sh runtime   moves Alpine to ALPINE_TARGET, then installs the .NET runtime of this release (squirrel-install.sh, squirrel-update and CI use it)
+#   squirrel.sh runtime   moves Alpine to ALPINE_TARGET (restarting PostgreSQL and refreshing collations when icu-libs or postgresql18 changed),
+#                         installs the .NET runtime of this release, then the media tools (squirrel-install.sh, squirrel-update and CI use it)
 #
 # Without --version and --from, squirrel-update installs the latest GitHub Release of $SQUIRREL_REPO (DESIGN.md D55).
 # It does nothing when that release is the current one. Every release is checked before anything in it runs (INST-1, D55):
@@ -70,12 +71,49 @@ need_tools() {
     fi
 }
 
+# A changed icu-libs or postgresql18 (D70). The running postmaster keeps the old binary and maps the old, now deleted ICU data.
+pg_stamp() { apk info -v icu-libs postgresql18 2>/dev/null | sort | tr '\n' ' '; }
+pg_running() { rc-service postgresql status >/dev/null 2>&1; }
+
+wait_postgresql() {
+    local _
+    for _ in $(seq 1 60); do
+        if pg_isready -q; then return 0; fi
+        sleep 1
+    done
+    die "postgresql does not accept connections"
+}
+
+# REINDEX and REFRESH COLLATION VERSION for every database whose collation version differs from the one the OS provides
+# (template1 and postgres included). Idempotent: it does nothing without a mismatch. Under set -e a failure stops the update.
+refresh_collations() {
+    local db
+    wait_postgresql
+    for db in $(su -s /bin/sh postgres -c "psql -Atq -d postgres -c 'SELECT datname FROM pg_database WHERE datallowconn AND datcollversion IS DISTINCT FROM pg_database_collation_actual_version(oid)'"); do
+        log "Collation version of database $db differs from the OS: reindexing"
+        su -s /bin/sh postgres -c "psql -q -v ON_ERROR_STOP=1 -d '$db' -c 'REINDEX DATABASE \"$db\"' -c 'ALTER DATABASE \"$db\" REFRESH COLLATION VERSION'"
+        log "Database $db: collation version refreshed"
+    done
+}
+
+# The D70 rule after an OS package change: restart a running PostgreSQL when icu-libs or postgresql18 changed since <stamp>
+# (pg_stamp), then refresh the collations. Does nothing before PostgreSQL is installed and running (first install).
+settle_postgresql() {
+    pg_running || return 0
+    if [ "$(pg_stamp)" != "$1" ]; then
+        log "icu-libs or postgresql18 changed: restarting postgresql"
+        restart_postgresql_alone
+    fi
+    refresh_collations
+}
+
 # Moves the guest to ALPINE_TARGET in place (D70), one release at a time (Alpine upgrade procedure). Only the Alpine
 # lines of /etc/apk/repositories change (other repositories, such as Claude Code's, stay). Idempotent: it does nothing on
 # the target release. Under set -e a failed apk stops the update before the new release switches.
 ensure_alpine() {
-    local current next
+    local current next stamp
     [ -r /etc/alpine-release ] || return 0
+    stamp="$(pg_stamp)"
     current="$(cut -d. -f1,2 /etc/alpine-release)"
     while [ "$current" != "$ALPINE_TARGET" ] && [ "$(printf '%s\n%s\n' "$current" "$ALPINE_TARGET" | sort -V | head -n 1)" = "$current" ]; do
         next="${current%.*}.$((${current#*.} + 1))"
@@ -86,6 +124,7 @@ ensure_alpine() {
         apk upgrade --available
         current="$next"
     done
+    settle_postgresql "$stamp"
     log "Alpine $(cat /etc/alpine-release) (target $ALPINE_TARGET)"
 }
 
@@ -328,8 +367,8 @@ cmd_update() {
     # The tool list of the new release, from the new release's own script (the old script may not know every file).
     bash "$LIB_DIR/squirrel.sh" tools "$ROOT/releases/$new"
     # The runtime that the new release needs, from the new release's own script (the migration bundle needs it too).
+    # It also installs the media tools: the update of v0.11.0 and older calls only `tools` and `runtime` of this script.
     bash "$LIB_DIR/squirrel.sh" runtime
-    bash "$LIB_DIR/squirrel.sh" media
 
     # Expand/contract (D31): the previous release keeps working on the new schema, so a failed start can switch back.
     log "Applying database migrations"
@@ -414,6 +453,7 @@ cmd_os_upgrade() {
     log "Packages changed: restarting postgresql, squirrel-web and squirrel-worker"
     restart_at="$(now_utc)"
     restart_postgresql_alone
+    refresh_collations
     restart_services || echo "warning: a service did not restart" >&2
     wait_healthy "$restart_at" || die "Squirrel is not healthy after the OS update. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
 }
@@ -428,7 +468,7 @@ main() {
     case "$cmd" in
         update) cmd_update "$@" ;;
         fetch) cmd_fetch "$@" ;;
-        runtime) ensure_alpine; ensure_runtime ;;
+        runtime) ensure_alpine; ensure_runtime; ensure_media ;;
         media) ensure_media ;;
         tools) install_tools "${1:?usage: squirrel.sh tools <release-dir>}" ;;
         rollback) cmd_rollback ;;
