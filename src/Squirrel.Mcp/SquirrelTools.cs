@@ -20,7 +20,7 @@ public sealed class SquirrelTools(CaptureEndpoints endpoints, IHttpContextAccess
 {
     private CallerIdentity? Caller => http.HttpContext is { } context ? resolve(context.User) : null;
 
-    [McpServerTool(Name = "search_items", ReadOnly = true), Description("Search and filter saved items. Same parameters as GET /api/captures. Page with continuationToken from the previous result.")]
+    [McpServerTool(Name = "search_items", ReadOnly = true), Description("Search and filter saved items. Same parameters as GET /api/captures. Page with continuationToken from the previous result. " + UntrustedContent.Rule)]
     public async Task<string> SearchItems(
         [Description("Search words; every word must match.")] string? q = null,
         [Description("Only these statuses.")] string[]? status = null,
@@ -46,17 +46,17 @@ public sealed class SquirrelTools(CaptureEndpoints endpoints, IHttpContextAccess
         return Output(await endpoints.ListAsync(Caller, name => values.GetValueOrDefault(name) ?? [], cancellationToken));
     }
 
-    [McpServerTool(Name = "get_item", ReadOnly = true), Description("Get one saved item with its latest pipeline steps.")]
+    [McpServerTool(Name = "get_item", ReadOnly = true), Description("Get one saved item with its latest pipeline steps. " + UntrustedContent.Rule)]
     public async Task<string> GetItem([Description("The item id.")] string id, CancellationToken cancellationToken = default) =>
         Output(await endpoints.GetAsync(Caller, id, cancellationToken));
 
-    [McpServerTool(Name = "list_tags", ReadOnly = true), Description("List every tag in use with counts.")]
+    [McpServerTool(Name = "list_tags", ReadOnly = true), Description("List every tag in use with counts. " + UntrustedContent.Rule)]
     public async Task<string> ListTags(CancellationToken cancellationToken = default) =>
         Output(await endpoints.ListTagsAsync(Caller, cancellationToken));
 
     /// <summary>The one place that turns an endpoint result into tool output. A non-200 result becomes a tool error with its message.</summary>
     private static string Output(EndpointResult result) =>
         result.StatusCode == 200
-            ? JsonSerializer.Serialize(result.Body, SquirrelJson.Options)
+            ? UntrustedContent.Render(result.Body, SquirrelJson.Options)
             : throw new McpException(result.Body is ErrorResponse error ? $"{error.Error}: {error.Message}" : $"The request failed with status {result.StatusCode}.");
 }
