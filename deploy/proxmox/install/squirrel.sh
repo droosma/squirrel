@@ -182,7 +182,7 @@ release_options() {
 install_tools() {
     local release="$1" cmd script service
     mkdir -p "$LIB_DIR"
-    for script in squirrel.sh squirrel-install.sh squirrel-onlink6.sh; do
+    for script in squirrel.sh squirrel-install.sh squirrel-onlink6.sh squirrel-ytdlp-update.sh squirrel-media-selftest.sh yt-dlp-public.key; do
         cp "$release/deploy/proxmox/install/$script" "$LIB_DIR/.$script.new"
         chmod 0755 "$LIB_DIR/.$script.new"
         mv -f "$LIB_DIR/.$script.new" "$LIB_DIR/$script"
@@ -193,6 +193,8 @@ install_tools() {
         mv -f "/etc/init.d/.$service.new" "/etc/init.d/$service"
     done
     for cmd in $COMMANDS; do ln -sfn "$LIB_DIR/squirrel.sh" "/usr/local/bin/squirrel-$cmd"; done
+    ln -sfn "$LIB_DIR/squirrel-ytdlp-update.sh" /usr/local/bin/squirrel-ytdlp-update
+    ln -sfn "$LIB_DIR/squirrel-media-selftest.sh" /usr/local/bin/squirrel-media-selftest
 }
 
 switch_to() { ln -sfn "releases/$1" "$ROOT/current"; }

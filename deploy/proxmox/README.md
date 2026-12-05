@@ -9,6 +9,9 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 | `ct/squirrel.sh` | Proxmox host | Asks for the config, creates the LXC (`pveam`, `pct`), runs the installer in it, offers a backup job (`pvesh`). `--update` runs `squirrel-update` in the LXC |
 | `install/squirrel-install.sh` | the LXC | Gets and checks the release, then packages, PostgreSQL, config files, firewall, cron jobs, log rotation, first release. Idempotent |
 | `install/squirrel.sh` | the LXC | `squirrel-update` (gets and checks a release), `squirrel-rollback`, `squirrel-status`, `squirrel-backup`, `squirrel-os-upgrade` |
+| `install/squirrel-ytdlp-update.sh`, `install/yt-dlp-public.key` | the LXC | `squirrel-ytdlp-update` (D74): gets `yt-dlp_musllinux`, checks the GPG signature of `SHA2-256SUMS` against the committed key and the SHA-256, smoke-tests, swaps atomically into `/usr/local/lib/squirrel/ytdlp/` (root only; the old binary stays as `yt-dlp.previous`) |
+| `install/squirrel-media-selftest.sh` | the LXC | `squirrel-media-selftest`: yt-dlp with `--js-runtimes quickjs` on a video with and one without captions, then whisper `small` on 10 minutes of audio. Prints versions, seconds per audio hour and peak RAM. Run it once after the install: it downloads the 466 MiB model |
+| `build-whisper.sh` | CI | builds the static musl `whisper-cli` that the release ships in `whisper/` with the pinned model checksum (D73) |
 | `install/squirrel-onlink6.sh` | the LXC | Run by the worker service at each start: rejects all IPv6 output of the worker (D66) |
 | `install/squirrel-web.initd` | the LXC | OpenRC service `squirrel-web` |
 | `install/squirrel-worker.initd` | the LXC | OpenRC service `squirrel-worker` (fetch, extract, Claude Code summary) |
@@ -144,7 +147,7 @@ The answers go into the container in a file with mode 0600. The installer reads 
   - IPv6 (issue #264, D66): the worker fetches over IPv4 only. `squirrel-onlink6.sh` runs at every `squirrel-worker` start, removes the old
     table `inet squirrel_onlink` and loads table `inet squirrel_worker6`: it rejects all IPv6 output of the user `squirrel-worker` except loopback.
     Check: `su -s /bin/sh squirrel-worker -c 'curl -6 -m 5 http://[<host IPv6>]:8006'` fails.
-- Cron (`/etc/periodic/daily`, 02:00): `squirrel-backup`, then `squirrel-os-upgrade` (`apk update`, the .NET runtime, `apk upgrade`;
+- Cron (`/etc/periodic/daily`, 02:00): `squirrel-backup`, `squirrel-os-upgrade` and `squirrel-ytdlp-update` (`apk update`, the .NET runtime, `apk upgrade`;
   when a package changed: stop `squirrel-web` and `squirrel-worker`, restart `postgresql`, then start both services).
 - Logs in `/var/log/squirrel/` (folder `root:root` 0755): `web.log` (owner `squirrel`), `worker.log` (owner `squirrel-worker`),
   `backup.log` and `os-upgrade.log` (root). `/etc/logrotate.d/squirrel` rotates them weekly and keeps 8 compressed files.
