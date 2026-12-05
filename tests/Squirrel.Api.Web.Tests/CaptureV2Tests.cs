@@ -63,9 +63,9 @@ public class CaptureV2Tests : IClassFixture<CaptureV2Tests.Host>
         var summarised = await Create();
         var store = services.GetRequiredService<ICaptureStore>();
         var steps = services.GetRequiredService<IStepStore>();
-        await store.UpdatePipelineAsync(failed, i => i with { Status = CaptureStatus.Failed }, CancellationToken.None);
+        await store.UpdatePipelineAsync(failed, i => i with { Status = CaptureStatus.BlockedAuth }, CancellationToken.None);
         await store.UpdatePipelineAsync(summarised, i => i with { Status = CaptureStatus.Summarised }, CancellationToken.None);
-        await steps.AddAsync(failed, new CaptureStep("fetch", "GenericHttpFetch", "1", "failed", null, null, null, "the page answered 403 " + new string('x', 300)), CancellationToken.None);
+        await steps.AddAsync(failed, new CaptureStep("fetch", "GenericHttpFetch", "1", "blocked-auth", null, null, null, "the page answered 403 " + new string('x', 300)), CancellationToken.None);
 
         var list = await Json(await Send(HttpMethod.Get, "/api/captures?pageSize=100", Allowed));
         Console.WriteLine("LIST JSON: " + list.GetRawText());
