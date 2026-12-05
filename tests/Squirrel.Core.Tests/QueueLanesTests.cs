@@ -28,9 +28,10 @@ public class QueueLanesTests
 
     [Theory]
     [InlineData("youtube", "media")]
+    [InlineData("podcast", "media")]
     [InlineData("web", null)]
     [InlineData("github", null)]
-    public void Only_youtube_items_get_lane_media(string sourceType, string? lane) => Assert.Equal(lane, QueueLanes.For(sourceType));
+    public void Only_youtube_and_podcast_items_get_lane_media(string sourceType, string? lane) => Assert.Equal(lane, QueueLanes.For(sourceType));
 
     [Fact]
     public void The_worker_polls_default_then_media_unless_configured()

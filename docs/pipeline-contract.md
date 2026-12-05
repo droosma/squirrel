@@ -37,7 +37,7 @@ Plain JSON, UTF-8, no base64 wrapping. Message TTL is `-1` (never expires).
 | `reason` | string | `captured`, `reprocess` or `sweep`. |
 | `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract`, `summarise`, `links` or `distil`. Absent means `fetch`. See "Runs and resume". |
 | `kind` | string, optional | What the job does. Absent (null) means `pipeline`: run the item's plan. No other kind exists yet. A worker that does not know the kind poisons the job. |
-| `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. Items with `sourceType` `youtube` get lane `media` (D77); every other item gets null. Lane `knowledge` (D83) holds only follow-up jobs with `reason` `reprocess` and `fromStep` `distil`. |
+| `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. Items with `sourceType` `youtube` or `podcast` get lane `media` (D77, D85); every other item gets null. Lane `knowledge` (D83) holds only follow-up jobs with `reason` `reprocess` and `fromStep` `distil`. |
 
 Absent optional fields are not written, so a message of the previous release is a valid message.
 
@@ -107,8 +107,10 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | Step | Handler | Inputs | Outputs |
 |---|---|---|---|
 | `fetch` | `YouTubeMetadata` (only `sourceType` `youtube`, D71) | none | `video.json`, `title` |
+| `fetch` | `PodcastFeed` (only `sourceType` `podcast`, D85) | none | `episode.json`, `title` |
 | `fetch` | `GenericHttpFetch` | none | `page.html`, `page.json` |
 | `extract` | `YouTubeTranscript` (only `sourceType` `youtube`, D71) | `video.json` | `text` |
+| `extract` | `PodcastTranscript` (only `sourceType` `podcast`, D85) | `episode.json` | `text` |
 | `extract` | `InstagramCaption` (only `sourceType` `instagram`, D58) | `page.html`, `page.json` | `text`, `title` |
 | `extract` | `Readability` | `page.html`, `page.json` | `text`, `title` |
 | `summarise` | `ClaudeCodeHeadless` | `text`, `title`, and the item `note` (D79) | `summary-title` (always written; empty when the title is empty after cleaning, so an earlier title does not stay; the summary goes into the item). A `text` longer than `Claude:MaxInputChars` is split at spaces into parts of at most that size (at most 8 parts; the rest is cut). Each part gets its own call, and the last call reads the part summaries, so the summary covers the whole text. |
@@ -191,6 +193,7 @@ Large or intermediate data is not in the item. It is in the content store, one t
 | `text` | The extracted main text. |
 | `title` | The page title from the extract step, else the shared title, else empty. |
 | `video.json` | `{ "id", "title", "uploader", "duration" (seconds), "captionLanguages" (array), "isLive" }` from `yt-dlp --dump-single-json` (D71). Written by `YouTubeMetadata`; read by `YouTubeTranscript`. |
+| `episode.json` | `{ "feedUrl" (or null), "guid" (or null), "title", "enclosureUrl", "enclosureType", "enclosureLength" (bytes, or null), "duration" (seconds, or null), "transcripts" (array of `{ "url", "type" }`, from `podcast:transcript`), "resolvedBy" (array of the resolution steps, in order), "notes" (show notes as text, at most 20 000 characters, or null) }`. Written by `PodcastFeed` (D85); read by `PodcastTranscript`. |
 | `summary-title` | The title from the summary step (D62): plain text, at most 80 characters. Stored as an empty text when the title is empty after cleaning. A run from `links` reads it when stored. |
 
 Later handlers add artifacts with new names. Audio is not an artifact: the content store holds text only, and the audio lives in a per-run temp folder that the step deletes.
@@ -209,6 +212,8 @@ Each step result has the fields in the client contract ("Step results"), includi
 | `InstagramCaption` | minimum caption length, metadata extraction version (`metadata=3`) |
 | `YouTubeMetadata` | yt-dlp flags version, `Media:MaxDurationMinutes` |
 | `YouTubeTranscript` | `YouTube:Captions`, transcription model and language, `Media:MaxDurationMinutes` |
+| `PodcastFeed` | user agent, browser-agent host list, hop cap, `Media:MaxDurationMinutes`, `Media:MaxAudioMegabytes` |
+| `PodcastTranscript` | transcription model and language, `Media:MaxDurationMinutes`, `Media:MaxAudioMegabytes` |
 | `GitHubLinks` | `links=2` |
 | `KnowledgeDistil` | model, text cut (`maxTextChars=8000`), candidate limit (5), merge threshold (0.8), both system prompts, both JSON schemas |
 | `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt, maximum new tags (`maxNewTags=3`). Handler version 4 (D79) adds the note block to the input, so items get a new config hash. The note goes into the input in its own `<<<NOTE-nonce START>>>`/`END` block after the page block, with the same nonce. It is user data and never changes the task. An item without a note (or a blank one) gets the input without the block. A note edited by PATCH is read on the next run; nothing re-runs by itself |
@@ -234,6 +239,8 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 | `InstagramCaption` | `title` (account and first sentence of the caption), `author` (the account), `type` (`reel` or `post`, from the URL path), `textLength`, and when text is stored: `contentRef` and `contentLength`. `text` is `Instagram <reel or post> by <account>`, an empty line, then the caption with hashtags. The caption comes from `og:title` (`<Account> on Instagram: "<caption>"`), else `og:description` (`<n> likes, <n> comments - <account> on <date>: "<caption>"`), else the JSON-LD `caption` or `description`. The handler strips the prefix and the surrounding quotes. It makes no request: it reads only the stored fetch artifacts. |
 | `YouTubeMetadata` | `videoId`, `durationSeconds`, `isLive`, `ytDlpVersion` |
 | `YouTubeTranscript` | `source` (`captions-manual`, `captions-auto` or `whisper`), `durationSeconds`, `ytDlpVersion`, `textLength`, and when text is stored: `contentRef` and `contentLength` |
+| `PodcastFeed` | `hops`, `lastUrl`, `resolvedBy`, `enclosureUrl`, `transcripts` (count), `durationSeconds` |
+| `PodcastTranscript` | `source` (`published-transcript`, `whisper` or `show-notes`), `transcriptType` (`vtt`, `srt`, `json` or `text`, for a published transcript), `durationSeconds`, `transcriptionSeconds` (for `whisper`), `textLength`, and when text is stored: `contentRef` and `contentLength` |
 | `GitHubLinks` | `skipped` (true for a source type that is not `instagram`), `confirmed` (count), `links` (the same entries as the item field), and `error` when GitHub could not be asked (rate limit, network) |
 | `KnowledgeDistil` | See "The distil step and lane `knowledge`" |
 | `ClaudeCodeHeadless` | `summary`, `title` (D62), `suggestedTags`, `model`. `suggestedTags` is an array of `{ "tag", "kind" }` (D39, amended 2026-12-02): `kind` is `existing` (at most 5) or `new` (at most 3). Claude may return any tag. The worker normalizes each one with the tag rules and drops the empty ones and the duplicates. A tag that equals an existing tag after a variant rule (the same without `-`, or with or without a final `s`) becomes that existing tag. The worker applies none of them: the user adds one by a tap (PATCH of `tags`). Older results hold plain strings; a reader treats a string as `existing`. |
@@ -258,6 +265,30 @@ Only for `sourceType` `youtube` with a video id in the URL (a watch, shorts, emb
 | Timeout of yt-dlp (metadata 60 s, download 15 min), network error | none | the handler throws: transient failure with back-off |
 
 Limits: max duration `Media:MaxDurationMinutes` (default 90); audio download at most 200 MB; no live stream. The children get a cleared environment (no connection string, no Claude token).
+
+## Podcast handlers (D85)
+
+Only for `sourceType` `podcast`: the hosts `pca.st`, `pocketcasts.com` and `podcasts.apple.com` (and their subdomains). A page on any other host that resolves to a feed episode is reached as a hop from one of these; a link saved directly from another host has `sourceType` `web`. The handlers are registered before the generic handlers, and only when `Media:Enabled` is `true` (as for YouTube). While it is `false`, podcast items use the generic handlers. Azure registers no handler (D47).
+
+1. `PodcastFeed` (`fetch`) resolves the share link to the episode. It reads at most 5 pages (hops). Every request goes through `SafeConnect` (public IPv4 only, D66) and the IP literal of every URL is checked; redirects inside one request are followed up to `Fetch:MaxRedirects` and checked at each hop. The pause between hops is `Fetch:MinInterval`. Order of resolution:
+   1. Follow redirects (pca.st to Pocket Casts).
+   2. Read the page. In this order: a feed link (`<link rel="alternate" type="application/rss+xml">` or atom), a direct audio enclosure (`og:audio`, JSON-LD `PodcastEpisode.associatedMedia.contentUrl`, `<audio src>`, a link to an `.mp3` or `.m4a` file), then a link to the show's own episode page (JSON-LD `url`, canonical link or `og:url`) on a host not yet read. Audio served directly (`audio/*`) is the enclosure.
+   3. With a feed: match the item by enclosure URL (query string ignored), then guid (found in a page URL), then link (page URLs), then title (case-insensitive). No match: no guess. The item gives the enclosure (`url`, `type`, `length`), `itunes:duration`, `podcast:transcript` links and the show notes.
+   4. Nothing found: `needs-extractor`.
+2. `PodcastTranscript` (`extract`) tries, in order: a published transcript (`podcast:transcript`, preferring VTT, then SRT, JSON, text; HTML is skipped; VTT and SRT go through the same parser as YouTube captions; JSON is the Podcasting 2.0 `segments[].body`), then the enclosure audio (download through the same fence, ffmpeg to 16 kHz mono WAV, `ITranscriber`, temp folder `<Media:TempRoot>/squirrel-yt-<id>/` deleted when the step ends), then the show notes. The text goes into the artifact `text`; `summarise`, `links` and `distil` read it as before.
+3. User agent: the fetch sends the honest `Squirrel/<version>` agent (D41). Only `pocketcasts.com` (and subdomains) that answers 403 gets one retry with a browser-like agent. No other host and no other status gets it. Evidence and decision: D85.
+
+| Case | Status | `error` of the step |
+|---|---|---|
+| No feed, audio or episode page found, a hop answers with a non-2xx status, the feed has no matching item, or the 5 hops are used | `needs-extractor` | `podcast-unresolved: <reason>` |
+| No published transcript and the duration is over `Media:MaxDurationMinutes` | `needs-extractor` | `podcast-too-long: <minutes> min, limit <n>` |
+| No published transcript and the enclosure (`length`, or the download) is over `Media:MaxAudioMegabytes` | `needs-extractor` | `podcast-too-large: <size>, limit <n>` |
+| No transcript, no audio text and no show notes | `needs-extractor` | `podcast-no-text: ...` |
+| A hop, transcript link or enclosure is not a public address | `failed` | `blocked-address: <host>` (or `no-ipv4-address: ...`) |
+| Transcription timeout (2 × audio duration) | `failed` | final result, no retry |
+| 5xx, timeout, network error | none | the handler throws: transient failure with back-off |
+
+The duration and size limits apply only when audio is needed: a published transcript is read whatever the length of the episode.
 
 ## GitHub links (GitHubLinks, D59)
 

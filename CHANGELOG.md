@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Added
+
+- Podcast shares (pca.st, pocketcasts.com, podcasts.apple.com) resolve to the episode and use the published transcript or the audio, behind `Media:Enabled` (#350).
+
 ## [0.13.0] - 2026-12-05
 
 This release adds the knowledge step, live new items in the list, and a safer guest. Owner action: the update runs as usual. For the SEC-12-05 hardening, run the one command in the Fixed line below.
