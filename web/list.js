@@ -9,7 +9,7 @@ import { createDraft, draftKeys } from './lib/draft.js';
 import { buildQuery, editBody, failureMessage, fetchCounts, FROM_STEPS, hasFilters, linkCountLabel, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
 import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
-import { activeFilterCount, archiveOutcome, groupCount, isProblem, problemLine, rowHeading, STATUS_GROUPS, statusBox, suggestionPatch, toneFor } from './lib/row-rules.js';
+import { activeFilterCount, archiveOutcome, groupCount, isProblem, problemLine, rowHeading, showsRetry, STATUS_GROUPS, statusBox, suggestionPatch, toneFor } from './lib/row-rules.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
 import { connectLive } from './lib/live.js';
@@ -425,7 +425,7 @@ function artBox(state, width, item, li) {
   box.dataset.state = state;
   const col = line('run-col', '', 'div');
   col.append(line('voice', VOICE[state]));
-  if (state === 'stuck') col.append(...reasonLines(item), retryButton(item, li, li.querySelector('p.status')));
+  if (state === 'stuck') col.append(...reasonLines(item), ...(showsRetry(item.status) ? [retryButton(item, li, li.querySelector('p.status'))] : []));
   box.append(...(state === 'stuck' ? [col] : [squirrelArt(document, state, width), col])); // a problem row has no squirrel
   return box;
 }
