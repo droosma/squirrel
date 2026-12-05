@@ -29,7 +29,7 @@ public sealed class WorkerOptions
     public TimeSpan QuotaDelay { get; set; } = TimeSpan.FromHours(1);
 
     /// <summary>The lanes to claim from, comma-separated, in priority order. "default" is the default lane.</summary>
-    public string Lanes { get; set; } = QueueLanes.Default;
+    public string Lanes { get; set; } = $"{QueueLanes.Default},{QueueLanes.Media}";
 }
 
 /// <summary>
@@ -276,7 +276,7 @@ public sealed class Sweeper(ICaptureStore store, IProcessingQueue queue, TimePro
             var page = await store.ListAsync(query, cancellationToken);
             foreach (var item in page.Items.Where(i => CaptureValidator.ParseTimestamp(i.ReceivedAt) < cutoff))
             {
-                await queue.EnqueueAsync(new ProcessingMessage(item.Id, ProcessingReason.Sweep), cancellationToken);
+                await queue.EnqueueAsync(new ProcessingMessage(item.Id, ProcessingReason.Sweep, Lane: QueueLanes.For(item.SourceType)), cancellationToken);
                 count++;
             }
 

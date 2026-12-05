@@ -33,7 +33,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
 
         try
         {
-            await queue.EnqueueAsync(new ProcessingMessage(item.Id, ProcessingReason.Captured), cancellationToken);
+            await queue.EnqueueAsync(new ProcessingMessage(item.Id, ProcessingReason.Captured, Lane: QueueLanes.For(item.SourceType)), cancellationToken);
         }
         catch (Exception ex)
         {
@@ -115,7 +115,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
             return null;
         }
 
-        await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Reprocess, fromStep), cancellationToken);
+        await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Reprocess, fromStep, Lane: QueueLanes.For(item.SourceType)), cancellationToken);
         return new CaptureResponse(id, item.Status);
     }
 

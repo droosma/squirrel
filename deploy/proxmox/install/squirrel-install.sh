@@ -238,6 +238,7 @@ write_env() {
         line Store__Provider Postgres
         line Queue__Provider Postgres
         line Postgres__ConnectionString "$connection"
+        line Worker__Lanes default,media
         line Claude__Path /usr/bin/claude
         line DISABLE_UPDATES 1
         line DISABLE_AUTOUPDATER 1
