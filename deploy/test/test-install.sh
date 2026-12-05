@@ -28,7 +28,7 @@ check() {
 fails() { ! "$@"; }
 lxc() { timeout 300 docker exec "$LXC" sh -c "$*"; }
 from_nginx() { timeout 60 docker exec squirrel-nginx sh -c "$*"; }
-cleanup() { docker rm -f "$LXC" squirrel-nginx squirrel-other squirrel-old-guest >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -f "$LXC" squirrel-nginx squirrel-other squirrel-old-guest squirrel-canary >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; }
 if [ "${KEEP:-0}" != 1 ]; then trap cleanup EXIT; fi
 
 # Release tarballs: one build like CI (reused when it exists), repacked with the current deploy/ scripts as V1 and V2.
@@ -303,6 +303,52 @@ check "the Claude Code repository line is unchanged" old "grep -qx '$CLAUDE_LINE
 second_run_is_idle() { local out; if out="$(old "bash /root/squirrel.sh runtime 2>&1")" && [[ "$out" != *"Upgrading Alpine"* ]]; then return 0; fi; echo "$out"; return 1; }
 check "a second run changes nothing" second_run_is_idle
 docker rm -f "$OLD" >/dev/null 2>&1 || true
+
+echo "== Update from the real v0.11.0 on Alpine 3.23 (#318: the canary guest)"
+# v0.11.0 on Alpine 3.23 with PostgreSQL RUNNING during the update. The v0.11.0 squirrel-update calls only `tools` and
+# `runtime` of the new script. The update must restart PostgreSQL after the Alpine upgrade (the old postmaster maps the
+# deleted ICU data and refuses every new connection), refresh the collations and install the media tools.
+CANARY=squirrel-canary V011=0.11.0
+V011_FILE="squirrel-$V011-$rid.tar.gz"
+docker rm -f "$LXC" squirrel-nginx squirrel-other >/dev/null 2>&1 || true
+docker rm -f "$CANARY" >/dev/null 2>&1 || true
+docker build -q -t squirrel-lxc-emu-323 --build-arg ALPINE=3.23 -f deploy/test/lxc-emulation.Dockerfile deploy/test >/dev/null
+docker run -d --name "$CANARY" --hostname squirrel --network "$NET" --ip 172.31.250.40 --cap-add NET_ADMIN --memory 4g squirrel-lxc-emu-323 >/dev/null
+canary() { timeout 900 docker exec "$CANARY" sh -c "$*"; }
+canary "ns=\$(sed -n 's/^# ExtServers: \[host(\([0-9.]*\))\].*/\1/p' /etc/resolv.conf) && [ -n \"\$ns\" ] && printf 'nameserver %s\n' \"\$ns\" > /etc/resolv.conf"
+tmp011="$(mktemp -d)"
+for f in "$V011_FILE" "$V011_FILE.sha256"; do curl -fsSL --retry 5 --retry-delay 5 -o "$tmp011/$f" "https://github.com/droosma/squirrel/releases/download/v$V011/$f"; docker cp "$tmp011/$f" "$CANARY:/root/"; done
+rm -rf "$tmp011"
+docker cp "$(tarball "$V2")" "$CANARY:/root/"; docker cp "$(tarball "$V2").sha256" "$CANARY:/root/"
+canary "cd /root && sha256sum -c $V011_FILE.sha256 && mkdir v011 && tar -xzf $V011_FILE -C v011 deploy VERSION && apk add -q bash && env $install_env bash v011/deploy/proxmox/install/squirrel-install.sh --from /root/$V011_FILE --skip-provenance </dev/null" || fail "v0.11.0 install on 3.23 exits 0"
+check "the canary starts on Alpine 3.23 with v$V011" canary "grep -q '^3\.23\.' /etc/alpine-release && [ \"\$(basename \$(readlink /opt/squirrel/current))\" = $V011 ]"
+# A guest from before D74 has no media tools (the v0.11.0 update never installed them).
+canary "apk del -q ffmpeg quickjs gnupg; rm -rf /etc/periodic/daily/squirrel-ytdlp-update /usr/local/lib/squirrel/ytdlp /usr/local/bin/squirrel-ytdlp-update"
+canary_pid() { canary "pgrep -o -f 'postgres -D'"; }
+before_pid="$(canary_pid)"
+canary "squirrel-update --from /root/$(basename "$(tarball "$V2")") --skip-provenance" || fail "squirrel-update from v$V011 exits 0"
+canary "echo 'alpine-release:' \$(cat /etc/alpine-release)"
+check "the canary is on Alpine 3.25" canary "grep -q '^3\.25\.' /etc/alpine-release"
+check "the canary runs $V2" canary "[ \"\$(basename \$(readlink /opt/squirrel/current))\" = $V2 ]"
+check "PostgreSQL was restarted (the postmaster has a new pid)" test "$before_pid" != "$(canary_pid)"
+canary_psql() { canary "su -s /bin/sh postgres -c \"psql -d squirrel -Atc '$1' 2>&1\""; }
+new_connection() { local out; out="$(canary_psql 'SELECT 1')"; echo "psql SELECT 1 -> $out"; [ "$out" = 1 ]; }
+check "a NEW psql connection works" new_connection
+collation_state() {
+    local out
+    out="$(canary_psql "SELECT datname, datcollversion, pg_database_collation_actual_version(oid) FROM pg_database WHERE datallowconn")"; echo "$out"
+    [ "$(canary_psql "SELECT count(*) FROM pg_database WHERE datallowconn AND datcollversion IS DISTINCT FROM pg_database_collation_actual_version(oid)")" = 0 ]
+}
+check "datcollversion equals the OS collation version for all databases" collation_state
+no_mismatch_warning() { local out; out="$(canary_psql 'SELECT 1')"; [[ "$out" != *"collation version mismatch"* ]]; }
+check "no collation version mismatch warning" no_mismatch_warning
+check "ffmpeg, quickjs and gnupg are installed" canary "[ \"\$(apk info -e ffmpeg quickjs gnupg | wc -l)\" = 3 ]"
+check "the yt-dlp cron file and yt-dlp are installed" canary "[ -x /etc/periodic/daily/squirrel-ytdlp-update ] && /usr/local/lib/squirrel/ytdlp/yt-dlp --version"
+canary_health() { local out; out="$(canary "curl -s http://127.0.0.1:8080/health")"; echo "$out"; [[ "$out" == *'"checks":{"store":"healthy","queue":"healthy","migrations":"healthy","worker":"healthy","disk":"healthy"}'* ]]; }
+check "/health is healthy after the update" canary_health
+second_runtime_is_idle() { local out; if out="$(canary "bash /usr/local/lib/squirrel/squirrel.sh runtime 2>&1")" && [[ "$out" != *"Upgrading Alpine"* && "$out" != *"restarting postgresql"* && "$out" != *"reindexing"* ]]; then return 0; fi; echo "$out"; return 1; }
+check "a second run does nothing for the OS and the collations" second_runtime_is_idle
+docker rm -f "$CANARY" >/dev/null 2>&1 || true
 
 echo "== ct/squirrel.sh on the Proxmox host (dry run: no Proxmox here)"
 ct_dry() { env SQUIRREL_HOSTNAME="$HOST" SQUIRREL_NGINX_IP="$NGINX_IP" var_backup=no bash deploy/proxmox/ct/squirrel.sh --dry-run "$@" </dev/null 2>&1; }
