@@ -22,7 +22,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await Contexts.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -69,6 +69,16 @@ public class PostgresStepStoreTests(PostgresDatabase database) : StepStoreContra
     {
         await database.TruncateAsync();
         return (new PostgresCaptureStore(database.Contexts), new PostgresStepStore(database.Contexts));
+    }
+}
+
+[Trait("Backend", "Postgres")]
+public class PostgresKnowledgeStoreTests(PostgresDatabase database) : KnowledgeStoreContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<(ICaptureStore Items, IKnowledgeStore Knowledge)> EmptyStoresAsync()
+    {
+        await database.TruncateAsync();
+        return (new PostgresCaptureStore(database.Contexts), new PostgresKnowledgeStore(database.Contexts));
     }
 }
 
@@ -147,6 +157,31 @@ public class PostgresSchemaTests
             history.Select(s => (s.Step, s.Handler, s.Status, s.StartedAt, s.Result is { } r ? System.Text.Json.JsonSerializer.Serialize(r) : null, s.Error)));
         Assert.All(history, s => Assert.Equal((null, null), (s.RunId, s.ConfigHash)));
         Assert.Empty(await db.CaptureSteps.Where(s => s.ItemId == "b").ToListAsync());
+    }
+
+    /// <summary>The knowledge migration adds tables only (D80): the previous release writes and deletes items on the new schema, and the claims of a deleted item go with it.</summary>
+    [Fact]
+    public async Task The_knowledge_migration_adds_tables_only_and_the_previous_release_still_works()
+    {
+        await using var db = await TestServers.Contexts(await TestServers.NewPostgresDatabaseAsync()).CreateDbContextAsync();
+        var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261205124158_AccessTokens");
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client)
+            VALUES ('a', 2, 'https://example.com/a', 'web', 'captured', now(), now(), 'pwa/1')
+            """);
+        var before = await db.Database.SqlQuery<string>($"SELECT table_name || '.' || column_name AS \"Value\" FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1").ToListAsync();
+
+        await db.Database.MigrateAsync();
+
+        var after = await db.Database.SqlQuery<string>($"SELECT table_name || '.' || column_name AS \"Value\" FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1").ToListAsync();
+        Assert.Empty(before.Except(after));
+        Assert.All(after.Except(before), c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links" }));
+        var store = new PostgresKnowledgeStore(TestServers.Contexts(db.Database.GetConnectionString()!));
+        await store.AddClaimAsync(new KnowledgeOwner("github", "1"), "a", "x", null, null, CancellationToken.None);
+        // The previous release deletes an item with a plain DELETE.
+        await db.Database.ExecuteSqlAsync($"DELETE FROM captures WHERE id = 'a'");
+        Assert.Empty(await store.ListClaimsAsync(new KnowledgeOwner("github", "1"), "a", CancellationToken.None));
     }
 
     [Fact]

@@ -137,6 +137,222 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.ToTable("capture_steps", (string)null);
                 });
 
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ClaimRow", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("ItemId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("item_id");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("provider");
+
+                    b.Property<string>("Quote")
+                        .HasColumnType("text")
+                        .HasColumnName("quote");
+
+                    b.Property<string>("SubjectEntityId")
+                        .HasColumnType("text")
+                        .HasColumnName("subject_entity_id");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("text");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_claims");
+
+                    b.HasIndex("ItemId")
+                        .HasDatabaseName("ix_claims_item_id");
+
+                    b.HasIndex("SubjectEntityId")
+                        .HasDatabaseName("ix_claims_subject_entity_id");
+
+                    b.HasIndex("Provider", "UserId", "ItemId")
+                        .HasDatabaseName("ix_claims_provider_user_id_item_id");
+
+                    b.ToTable("claims", (string)null);
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.EntityAliasRow", b =>
+                {
+                    b.Property<string>("EntityId")
+                        .HasColumnType("text")
+                        .HasColumnName("entity_id");
+
+                    b.Property<string>("AliasKey")
+                        .HasColumnType("text")
+                        .HasColumnName("alias_key");
+
+                    b.Property<string>("Alias")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("alias");
+
+                    b.HasKey("EntityId", "AliasKey")
+                        .HasName("pk_entity_aliases");
+
+                    b.HasIndex("AliasKey")
+                        .HasDatabaseName("ix_entity_aliases_alias_key");
+
+                    NpgsqlIndexBuilderExtensions.HasOperators(b.HasIndex("AliasKey"), new[] { "text_pattern_ops" });
+
+                    b.ToTable("entity_aliases", (string)null);
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.EntityRow", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("MergedInto")
+                        .HasColumnType("text")
+                        .HasColumnName("merged_into");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<string>("NameKey")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name_key");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("provider");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("type");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_entities");
+
+                    b.HasIndex("MergedInto")
+                        .HasDatabaseName("ix_entities_merged_into");
+
+                    b.HasIndex("Provider", "UserId", "NameKey")
+                        .HasDatabaseName("ix_entities_provider_user_id_name_key");
+
+                    NpgsqlIndexBuilderExtensions.HasOperators(b.HasIndex("Provider", "UserId", "NameKey"), new[] { "text_ops", "text_ops", "text_pattern_ops" });
+
+                    b.HasIndex("Provider", "UserId", "Type", "NameKey")
+                        .IsUnique()
+                        .HasDatabaseName("ix_entities_provider_user_id_type_name_key");
+
+                    b.ToTable("entities", (string)null);
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.LinkRow", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<double?>("Confidence")
+                        .HasColumnType("double precision")
+                        .HasColumnName("confidence");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("FromId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("from_id");
+
+                    b.Property<string>("FromType")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("from_type");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Origin")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("origin");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("provider");
+
+                    b.Property<string>("SourceItemId")
+                        .HasColumnType("text")
+                        .HasColumnName("source_item_id");
+
+                    b.Property<string>("ToId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("to_id");
+
+                    b.Property<string>("ToType")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("to_type");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_links");
+
+                    b.HasIndex("SourceItemId")
+                        .HasDatabaseName("ix_links_source_item_id");
+
+                    b.HasIndex("Provider", "UserId", "FromType", "FromId")
+                        .HasDatabaseName("ix_links_provider_user_id_from_type_from_id");
+
+                    b.HasIndex("Provider", "UserId", "ToType", "ToId")
+                        .HasDatabaseName("ix_links_provider_user_id_to_type_to_id");
+
+                    b.HasIndex("Provider", "UserId", "Kind", "FromId", "ToId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_links_provider_user_id_kind_from_id_to_id");
+
+                    b.ToTable("links", (string)null);
+                });
+
             modelBuilder.Entity("Squirrel.Adapters.Postgres.QueueJobRow", b =>
                 {
                     b.Property<long>("Id")
@@ -200,6 +416,75 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasFilter("poisoned_at IS NULL");
 
                     b.ToTable("queue_jobs", (string)null);
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.TopicRow", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("text")
+                        .HasColumnName("description");
+
+                    b.Property<string>("Digest")
+                        .HasColumnType("text")
+                        .HasColumnName("digest");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<string>("NameKey")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name_key");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("provider");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("state");
+
+                    b.Property<string>("Tag")
+                        .HasColumnType("text")
+                        .HasColumnName("tag");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_topics");
+
+                    b.HasIndex("Provider", "UserId", "NameKey")
+                        .IsUnique()
+                        .HasDatabaseName("ix_topics_provider_user_id_name_key");
+
+                    b.HasIndex("Provider", "UserId", "State")
+                        .HasDatabaseName("ix_topics_provider_user_id_state");
+
+                    b.ToTable("topics", (string)null);
                 });
 
             modelBuilder.Entity("Squirrel.Adapters.Postgres.WorkerHeartbeatRow", b =>
@@ -399,6 +684,48 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_capture_steps_captures_item_id");
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ClaimRow", b =>
+                {
+                    b.HasOne("Squirrel.Core.CaptureItem", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_claims_captures_item_id");
+
+                    b.HasOne("Squirrel.Adapters.Postgres.EntityRow", null)
+                        .WithMany()
+                        .HasForeignKey("SubjectEntityId")
+                        .HasConstraintName("fk_claims_entities_subject_entity_id");
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.EntityAliasRow", b =>
+                {
+                    b.HasOne("Squirrel.Adapters.Postgres.EntityRow", null)
+                        .WithMany()
+                        .HasForeignKey("EntityId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_entity_aliases_entities_entity_id");
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.EntityRow", b =>
+                {
+                    b.HasOne("Squirrel.Adapters.Postgres.EntityRow", null)
+                        .WithMany()
+                        .HasForeignKey("MergedInto")
+                        .HasConstraintName("fk_entities_entities_merged_into");
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.LinkRow", b =>
+                {
+                    b.HasOne("Squirrel.Core.CaptureItem", null)
+                        .WithMany()
+                        .HasForeignKey("SourceItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_links_captures_source_item_id");
                 });
 #pragma warning restore 612, 618
         }

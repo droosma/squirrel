@@ -1,0 +1,121 @@
+namespace Squirrel.Core;
+
+/// <summary>The owner of knowledge rows: the host's <c>(provider, userId)</c> (CLAUDE.md). Every <see cref="IKnowledgeStore"/> operation is scoped to one.</summary>
+public readonly record struct KnowledgeOwner(string Provider, string UserId);
+
+/// <summary>The fixed vocabularies of the knowledge model (D80, docs/pipeline-contract.md "Knowledge store").</summary>
+public static class KnowledgeModel
+{
+    public static readonly IReadOnlyList<string> TopicStates = ["proposed", "active", "archived"];
+    public static readonly IReadOnlyList<string> TopicKinds = ["topic", "project"];
+    public static readonly IReadOnlyList<string> EntityTypes = ["person", "organisation", "project", "concept"];
+    public static readonly IReadOnlyList<string> Origins = ["owner", "model", "tag"];
+
+    public const string Item = "item";
+    public const string Topic = "topic";
+    public const string Entity = "entity";
+
+    /// <summary>Link kind to its (from, to) node types.</summary>
+    public static readonly IReadOnlyDictionary<string, (string From, string To)> LinkKinds = new Dictionary<string, (string, string)>
+    {
+        ["item-topic"] = (Item, Topic),
+        ["item-entity"] = (Item, Entity),
+        ["entity-topic"] = (Entity, Topic),
+        ["related"] = (Topic, Topic),
+        ["part-of"] = (Topic, Topic),
+    };
+
+    /// <summary>The longest path <see cref="IKnowledgeStore.NeighboursAsync"/> follows.</summary>
+    public const int MaxDepth = 2;
+
+    /// <summary>The key of a name for matching: lower case, trimmed.</summary>
+    public static string Key(string name) => name.Trim().ToLowerInvariant();
+
+    public static void Require(IReadOnlyList<string> allowed, string value, string what)
+    {
+        if (!allowed.Contains(value))
+        {
+            throw new ArgumentException($"{what} '{value}' is not one of: {string.Join(", ", allowed)}.", what);
+        }
+    }
+
+    public static string RequireName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ArgumentException("A name is required.", nameof(name));
+        }
+
+        return name.Trim();
+    }
+}
+
+/// <summary>A topic. <c>Tag</c> is the tag it was migrated from, if any.</summary>
+public sealed record KnowledgeTopic(string Id, string Name, string Kind, string State, string? Description, string? Digest, string? Tag, string CreatedAt, string UpdatedAt);
+
+/// <summary>A topic and the number of items linked to it (<c>item-topic</c> links).</summary>
+public sealed record KnowledgeTopicSummary(KnowledgeTopic Topic, int ItemCount);
+
+/// <summary>An entity. Entities that were merged are never returned: the target is.</summary>
+public sealed record KnowledgeEntity(string Id, string Type, string Name, IReadOnlyList<string> Aliases);
+
+/// <summary>A typed edge between two nodes. <c>SourceItemId</c> is the item that is the evidence, null for an owner action.</summary>
+public sealed record KnowledgeLink(string Kind, string FromId, string ToId, string Origin, string? SourceItemId = null, double? Confidence = null);
+
+/// <summary>A node reached by <see cref="IKnowledgeStore.NeighboursAsync"/>, with the number of links from the start.</summary>
+public sealed record KnowledgeNeighbour(string Type, string Id, int Depth);
+
+/// <summary>One statement from one item, with an optional quote and subject entity.</summary>
+public sealed record KnowledgeClaim(string Id, string ItemId, string Text, string? Quote, string? SubjectEntityId);
+
+/// <summary>
+/// Outbound port: topics, entities, claims and links (D80, D81, docs/pipeline-contract.md "Knowledge store"). Every operation is scoped to the owner.
+/// Self-hosted targets only (D47): the Azure target has none. Invalid states, types and kinds throw <see cref="ArgumentException"/>.
+/// </summary>
+public interface IKnowledgeStore
+{
+    /// <summary>Creates a topic, state <c>proposed</c> unless given. Null when the owner has a topic with this name (case-insensitive).</summary>
+    Task<KnowledgeTopic?> CreateTopicAsync(KnowledgeOwner owner, string name, string kind, string state, string? description, string? tag, CancellationToken cancellationToken);
+
+    /// <summary>Changes the state of a topic. False when the owner has no such topic.</summary>
+    Task<bool> SetTopicStateAsync(KnowledgeOwner owner, string topicId, string state, CancellationToken cancellationToken);
+
+    /// <summary>The owner's topics by name, with item counts. Null state means all states.</summary>
+    Task<IReadOnlyList<KnowledgeTopicSummary>> ListTopicsAsync(KnowledgeOwner owner, string? state, CancellationToken cancellationToken);
+
+    Task<KnowledgeTopic?> GetTopicAsync(KnowledgeOwner owner, string topicId, CancellationToken cancellationToken);
+
+    /// <summary>Replaces the digest of a topic. False when the owner has no such topic.</summary>
+    Task<bool> SetDigestAsync(KnowledgeOwner owner, string topicId, string digest, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Finds the entity of this type by name or alias (case-insensitive) or creates it, and adds the aliases it lacks. A merged entity resolves to its target.
+    /// </summary>
+    Task<KnowledgeEntity> UpsertEntityAsync(KnowledgeOwner owner, string type, string name, IReadOnlyCollection<string> aliases, CancellationToken cancellationToken);
+
+    /// <summary>The entity, or its merge target. Null when the owner has no such entity.</summary>
+    Task<KnowledgeEntity?> GetEntityAsync(KnowledgeOwner owner, string entityId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Merges <paramref name="fromId"/> into <paramref name="intoId"/> (both resolved first): names become aliases, links move to the target. Nothing is deleted (the old id keeps resolving).
+    /// False when either entity is unknown, the types differ or both are the same entity.
+    /// </summary>
+    Task<bool> MergeEntityAsync(KnowledgeOwner owner, string fromId, string intoId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Entities whose name or an alias starts with the text (case-insensitive prefix match; no trigram: pg_trgm is not installed, D81), by name, at most <paramref name="limit"/>.
+    /// </summary>
+    Task<IReadOnlyList<KnowledgeEntity>> FindEntityCandidatesAsync(KnowledgeOwner owner, string text, int limit, CancellationToken cancellationToken);
+
+    /// <summary>Adds a link. False when the same link (kind, from, to) exists or a node or the source item is unknown. Entity ends resolve to merge targets.</summary>
+    Task<bool> AddLinkAsync(KnowledgeOwner owner, KnowledgeLink link, CancellationToken cancellationToken);
+
+    /// <summary>The nodes within <paramref name="depth"/> (1 or 2) links of the node, following links in both directions, nearest first. The node itself is not returned.</summary>
+    Task<IReadOnlyList<KnowledgeNeighbour>> NeighboursAsync(KnowledgeOwner owner, string nodeType, string nodeId, int depth, CancellationToken cancellationToken);
+
+    /// <summary>Adds a claim. Null when the item is unknown or the subject entity is not the owner's.</summary>
+    Task<KnowledgeClaim?> AddClaimAsync(KnowledgeOwner owner, string itemId, string text, string? quote, string? subjectEntityId, CancellationToken cancellationToken);
+
+    /// <summary>The claims of an item, oldest first.</summary>
+    Task<IReadOnlyList<KnowledgeClaim>> ListClaimsAsync(KnowledgeOwner owner, string itemId, CancellationToken cancellationToken);
+}

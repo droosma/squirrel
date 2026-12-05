@@ -10,7 +10,7 @@ namespace Squirrel.Adapters.Postgres;
 /// <summary>
 /// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, steps jsonb: legacy, no longer written, read as the column default '[]' for new rows, dropped in a later release),
 /// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51),
-/// worker_heartbeats (D37), access_tokens (D68) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
+/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
 /// </summary>
 public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> options) : DbContext(options), IDataProtectionKeyContext
 {
@@ -25,6 +25,16 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
     public DbSet<WorkerHeartbeatRow> WorkerHeartbeats => Set<WorkerHeartbeatRow>();
 
     public DbSet<AccessToken> AccessTokens => Set<AccessToken>();
+
+    public DbSet<TopicRow> Topics => Set<TopicRow>();
+
+    public DbSet<EntityRow> Entities => Set<EntityRow>();
+
+    public DbSet<EntityAliasRow> EntityAliases => Set<EntityAliasRow>();
+
+    public DbSet<ClaimRow> Claims => Set<ClaimRow>();
+
+    public DbSet<LinkRow> Links => Set<LinkRow>();
 
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -106,6 +116,48 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             row.Property(s => s.Result).HasColumnType("json"); // json keeps the handler output as written (jsonb reorders keys)
             row.HasIndex(s => new { s.ItemId, s.Id });
             row.HasOne<CaptureItem>().WithMany().HasForeignKey(s => s.ItemId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // The knowledge model (D80). New tables only. Names are matched on the lower-case key; prefix indexes use text_pattern_ops (no pg_trgm, D81).
+        modelBuilder.Entity<TopicRow>(row =>
+        {
+            row.HasKey(t => t.Id);
+            row.HasIndex(t => new { t.Provider, t.UserId, t.NameKey }).IsUnique();
+            row.HasIndex(t => new { t.Provider, t.UserId, t.State });
+        });
+
+        modelBuilder.Entity<EntityRow>(row =>
+        {
+            row.HasKey(e => e.Id);
+            row.HasIndex(e => new { e.Provider, e.UserId, e.Type, e.NameKey }).IsUnique();
+            row.HasIndex(e => new { e.Provider, e.UserId, e.NameKey }).HasOperators("text_ops", "text_ops", "text_pattern_ops");
+            row.HasOne<EntityRow>().WithMany().HasForeignKey(e => e.MergedInto);
+        });
+
+        modelBuilder.Entity<EntityAliasRow>(row =>
+        {
+            row.HasKey(a => new { a.EntityId, a.AliasKey });
+            row.HasIndex(a => a.AliasKey).HasOperators("text_pattern_ops");
+            row.HasOne<EntityRow>().WithMany().HasForeignKey(a => a.EntityId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ClaimRow>(row =>
+        {
+            row.HasKey(c => c.Id);
+            row.HasIndex(c => new { c.Provider, c.UserId, c.ItemId });
+            row.HasIndex(c => c.SubjectEntityId);
+            row.HasOne<CaptureItem>().WithMany().HasForeignKey(c => c.ItemId).OnDelete(DeleteBehavior.Cascade);
+            row.HasOne<EntityRow>().WithMany().HasForeignKey(c => c.SubjectEntityId);
+        });
+
+        modelBuilder.Entity<LinkRow>(row =>
+        {
+            row.Property(l => l.Id).UseIdentityAlwaysColumn();
+            row.HasIndex(l => new { l.Provider, l.UserId, l.Kind, l.FromId, l.ToId }).IsUnique();
+            row.HasIndex(l => new { l.Provider, l.UserId, l.FromType, l.FromId });
+            row.HasIndex(l => new { l.Provider, l.UserId, l.ToType, l.ToId });
+            row.HasIndex(l => l.SourceItemId);
+            row.HasOne<CaptureItem>().WithMany().HasForeignKey(l => l.SourceItemId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 

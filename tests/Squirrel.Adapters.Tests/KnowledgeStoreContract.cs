@@ -1,0 +1,255 @@
+using Squirrel.Core;
+
+namespace Squirrel.Tests;
+
+/// <summary>
+/// The shared KnowledgeStore suite (D80, D81). A knowledge store works next to a capture store: claims and links name items.
+/// Everything is scoped to the owner (provider, userId), entities are merged and never deleted, and neighbours reach two links far.
+/// </summary>
+public abstract class KnowledgeStoreContract
+{
+    /// <summary>A capture store and a knowledge store on it, both empty.</summary>
+    protected abstract Task<(ICaptureStore Items, IKnowledgeStore Knowledge)> EmptyStoresAsync();
+
+    private static readonly KnowledgeOwner Me = new("github", "1");
+    private static readonly KnowledgeOwner Other = new("github", "2");
+    private static readonly CancellationToken Ct = CancellationToken.None;
+
+    private ICaptureStore items = null!;
+
+    private async Task<IKnowledgeStore> StoreWithItemsAsync(params string[] ids)
+    {
+        var (store, knowledge) = await EmptyStoresAsync();
+        items = store;
+        foreach (var id in ids)
+        {
+            await items.CreateIfAbsentAsync(new CaptureItem(id, 2, "https://example.com/" + id, null, null, null, "web", "captured", "2026-11-01T00:00:00.000Z",
+                "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z"), Ct);
+        }
+
+        return knowledge;
+    }
+
+    private static async Task<KnowledgeTopic> TopicAsync(IKnowledgeStore k, string name, KnowledgeOwner? owner = null, string state = "active") =>
+        (await k.CreateTopicAsync(owner ?? Me, name, "topic", state, null, null, Ct))!;
+
+    [Fact]
+    public async Task A_topic_has_a_state_a_digest_and_a_unique_name_per_owner()
+    {
+        var k = await StoreWithItemsAsync();
+        var topic = (await k.CreateTopicAsync(Me, "Event sourcing", "topic", "proposed", "About events", "es", Ct))!;
+        Assert.Equal(("Event sourcing", "topic", "proposed", "About events", null, "es"), (topic.Name, topic.Kind, topic.State, topic.Description, topic.Digest, topic.Tag));
+
+        Assert.Null(await k.CreateTopicAsync(Me, " event SOURCING ", "topic", "active", null, null, Ct));
+        Assert.NotNull(await k.CreateTopicAsync(Other, "Event sourcing", "topic", "active", null, null, Ct));
+
+        Assert.True(await k.SetTopicStateAsync(Me, topic.Id, "active", Ct));
+        Assert.True(await k.SetDigestAsync(Me, topic.Id, "Short text", Ct));
+        var read = (await k.GetTopicAsync(Me, topic.Id, Ct))!;
+        Assert.Equal(("active", "Short text", "About events"), (read.State, read.Digest, read.Description));
+        Assert.False(await k.SetTopicStateAsync(Me, "nope", "archived", Ct));
+        Assert.False(await k.SetDigestAsync(Me, "nope", "x", Ct));
+    }
+
+    [Fact]
+    public async Task Topics_are_listed_by_name_with_item_counts_and_an_optional_state()
+    {
+        var k = await StoreWithItemsAsync("a", "b");
+        var beta = await TopicAsync(k, "beta");
+        var alpha = await TopicAsync(k, "Alpha");
+        await TopicAsync(k, "old", state: "archived");
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "a", beta.Id, "owner"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "b", beta.Id, "model"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "a", alpha.Id, "tag"), Ct);
+
+        var all = await k.ListTopicsAsync(Me, null, Ct);
+        Assert.Equal([("Alpha", 1), ("beta", 2), ("old", 0)], all.Select(t => (t.Topic.Name, t.ItemCount)));
+        Assert.Equal(["Alpha", "beta"], (await k.ListTopicsAsync(Me, "active", Ct)).Select(t => t.Topic.Name));
+        Assert.Empty(await k.ListTopicsAsync(Other, null, Ct));
+    }
+
+    [Fact]
+    public async Task Another_owner_cannot_read_or_change_a_topic()
+    {
+        var k = await StoreWithItemsAsync();
+        var topic = await TopicAsync(k, "mine");
+
+        Assert.Null(await k.GetTopicAsync(Other, topic.Id, Ct));
+        Assert.Null(await k.GetTopicAsync(new KnowledgeOwner("google", "1"), topic.Id, Ct));
+        Assert.False(await k.SetDigestAsync(Other, topic.Id, "x", Ct));
+        Assert.False(await k.SetTopicStateAsync(Other, topic.Id, "archived", Ct));
+        Assert.Equal(("active", null), ((await k.GetTopicAsync(Me, topic.Id, Ct))!.State, (await k.GetTopicAsync(Me, topic.Id, Ct))!.Digest));
+    }
+
+    [Fact]
+    public async Task Invalid_states_types_and_kinds_are_refused()
+    {
+        var k = await StoreWithItemsAsync("a");
+        var topic = await TopicAsync(k, "t");
+        await Assert.ThrowsAsync<ArgumentException>(() => k.CreateTopicAsync(Me, "x", "topic", "deleted", null, null, Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => k.CreateTopicAsync(Me, "x", "area", "active", null, null, Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => k.CreateTopicAsync(Me, " ", "topic", "active", null, null, Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => k.SetTopicStateAsync(Me, topic.Id, "deleted", Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => k.UpsertEntityAsync(Me, "animal", "x", [], Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => k.AddLinkAsync(Me, new KnowledgeLink("friend", "a", topic.Id, "owner"), Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "a", topic.Id, "robot"), Ct));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => k.NeighboursAsync(Me, "topic", topic.Id, 3, Ct));
+    }
+
+    [Fact]
+    public async Task Upserting_an_entity_matches_name_and_aliases_without_case_and_collects_aliases()
+    {
+        var k = await StoreWithItemsAsync();
+        var first = await k.UpsertEntityAsync(Me, "person", "Martin Fowler", ["Fowler"], Ct);
+        var again = await k.UpsertEntityAsync(Me, "person", "martin FOWLER", ["M. Fowler", "fowler"], Ct);
+        var byAlias = await k.UpsertEntityAsync(Me, "person", "FOWLER", [], Ct);
+
+        Assert.Equal(first.Id, again.Id);
+        Assert.Equal(first.Id, byAlias.Id);
+        Assert.Equal(["Fowler", "M. Fowler"], byAlias.Aliases);
+        Assert.Equal("Martin Fowler", byAlias.Name);
+    }
+
+    [Fact]
+    public async Task The_same_name_is_a_different_entity_for_another_type_or_owner()
+    {
+        var k = await StoreWithItemsAsync();
+        var person = await k.UpsertEntityAsync(Me, "person", "Mercury", [], Ct);
+        var concept = await k.UpsertEntityAsync(Me, "concept", "Mercury", [], Ct);
+        var theirs = await k.UpsertEntityAsync(Other, "person", "Mercury", [], Ct);
+
+        Assert.Equal(3, new[] { person.Id, concept.Id, theirs.Id }.Distinct().Count());
+        Assert.Null(await k.GetEntityAsync(Other, person.Id, Ct));
+    }
+
+    [Fact]
+    public async Task A_merged_entity_resolves_to_its_target_and_is_never_deleted()
+    {
+        var k = await StoreWithItemsAsync("a", "b");
+        var topic = await TopicAsync(k, "t");
+        var from = await k.UpsertEntityAsync(Me, "organisation", "Acme Corp", ["Acme"], Ct);
+        var into = await k.UpsertEntityAsync(Me, "organisation", "ACME Corporation", [], Ct);
+        var claim = (await k.AddClaimAsync(Me, "a", "Acme ships", null, from.Id, Ct))!;
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "a", from.Id, "model"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "a", into.Id, "owner"), Ct); // equal after the merge
+        await k.AddLinkAsync(Me, new KnowledgeLink("entity-topic", from.Id, topic.Id, "model"), Ct);
+
+        Assert.False(await k.MergeEntityAsync(Other, from.Id, into.Id, Ct));
+        Assert.False(await k.MergeEntityAsync(Me, from.Id, from.Id, Ct));
+        Assert.True(await k.MergeEntityAsync(Me, from.Id, into.Id, Ct));
+
+        var resolved = (await k.GetEntityAsync(Me, from.Id, Ct))!;
+        Assert.Equal(into.Id, resolved.Id);
+        Assert.Equal(["Acme", "Acme Corp"], resolved.Aliases);
+        Assert.Equal(into.Id, (await k.UpsertEntityAsync(Me, "organisation", "acme", [], Ct)).Id);
+        Assert.Equal(into.Id, (await k.UpsertEntityAsync(Me, "organisation", "Acme Corp", [], Ct)).Id);
+        Assert.Equal([into.Id], (await k.FindEntityCandidatesAsync(Me, "ac", 10, Ct)).Select(e => e.Id));
+        Assert.Equal(claim.Id, (await k.ListClaimsAsync(Me, "a", Ct)).Single().Id);
+        Assert.Equal(into.Id, (await k.ListClaimsAsync(Me, "a", Ct)).Single().SubjectEntityId);
+        // Links moved to the target; the two item links merged into one.
+        Assert.Equal([("entity", into.Id, 1)], (await k.NeighboursAsync(Me, "item", "a", 1, Ct)).Select(n => (n.Type, n.Id, n.Depth)));
+        Assert.Equal([("entity", into.Id, 1)], (await k.NeighboursAsync(Me, "topic", topic.Id, 1, Ct)).Select(n => (n.Type, n.Id, n.Depth)));
+        // A link to the old id resolves to the target and is a duplicate.
+        Assert.False(await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "a", from.Id, "owner"), Ct));
+    }
+
+    [Fact]
+    public async Task Merging_needs_two_known_entities_of_one_type()
+    {
+        var k = await StoreWithItemsAsync();
+        var person = await k.UpsertEntityAsync(Me, "person", "A", [], Ct);
+        var concept = await k.UpsertEntityAsync(Me, "concept", "B", [], Ct);
+
+        Assert.False(await k.MergeEntityAsync(Me, person.Id, concept.Id, Ct));
+        Assert.False(await k.MergeEntityAsync(Me, person.Id, "nope", Ct));
+        Assert.Equal(person.Id, (await k.GetEntityAsync(Me, person.Id, Ct))!.Id);
+    }
+
+    [Fact]
+    public async Task Candidates_match_a_name_or_alias_prefix_without_case_by_name_and_stay_with_the_owner()
+    {
+        var k = await StoreWithItemsAsync();
+        await k.UpsertEntityAsync(Me, "person", "Grace Hopper", ["Amazing Grace"], Ct);
+        await k.UpsertEntityAsync(Me, "concept", "graph theory", [], Ct);
+        await k.UpsertEntityAsync(Me, "concept", "Monad", [], Ct);
+        await k.UpsertEntityAsync(Other, "concept", "Grape", [], Ct);
+
+        Assert.Equal(["Grace Hopper", "graph theory"], (await k.FindEntityCandidatesAsync(Me, "GRA", 10, Ct)).Select(e => e.Name));
+        Assert.Equal(["Grace Hopper"], (await k.FindEntityCandidatesAsync(Me, "amaz", 10, Ct)).Select(e => e.Name));
+        Assert.Equal(["Grace Hopper"], (await k.FindEntityCandidatesAsync(Me, "gra", 1, Ct)).Select(e => e.Name));
+        Assert.Empty(await k.FindEntityCandidatesAsync(Me, "race", 10, Ct)); // a prefix, not a substring
+        Assert.Empty(await k.FindEntityCandidatesAsync(Me, "100%", 10, Ct));
+    }
+
+    [Fact]
+    public async Task A_claim_always_has_its_item_and_belongs_to_the_owner()
+    {
+        var k = await StoreWithItemsAsync("a");
+        var entity = await k.UpsertEntityAsync(Me, "project", "FreeRange", [], Ct);
+        var theirs = await k.UpsertEntityAsync(Other, "project", "FreeRange", [], Ct);
+
+        var claim = (await k.AddClaimAsync(Me, "a", "FreeRange uses event sourcing", "uses event sourcing", entity.Id, Ct))!;
+        Assert.Null(await k.AddClaimAsync(Me, "missing", "x", null, null, Ct));
+        Assert.Null(await k.AddClaimAsync(Me, "a", "x", null, theirs.Id, Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => k.AddClaimAsync(Me, "a", " ", null, null, Ct));
+        await k.AddClaimAsync(Me, "a", "second", null, null, Ct);
+
+        Assert.Equal(claim, (await k.ListClaimsAsync(Me, "a", Ct)).First());
+        Assert.Equal(["FreeRange uses event sourcing", "second"], (await k.ListClaimsAsync(Me, "a", Ct)).Select(c => c.Text));
+        Assert.Empty(await k.ListClaimsAsync(Other, "a", Ct));
+    }
+
+    [Fact]
+    public async Task Deleting_the_item_deletes_its_claims_and_the_links_it_is_evidence_for()
+    {
+        var k = await StoreWithItemsAsync("a", "b");
+        var topic = await TopicAsync(k, "t");
+        await k.AddClaimAsync(Me, "a", "x", null, null, Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "b", topic.Id, "model", SourceItemId: "a"), Ct);
+        Assert.Single(await k.NeighboursAsync(Me, "topic", topic.Id, 1, Ct));
+        Assert.True(await items.DeleteAsync("a", Ct));
+
+        Assert.Empty(await k.ListClaimsAsync(Me, "a", Ct));
+        Assert.Empty(await k.NeighboursAsync(Me, "topic", topic.Id, 1, Ct));
+    }
+
+    [Fact]
+    public async Task A_link_is_added_once_and_needs_known_nodes_of_the_owner()
+    {
+        var k = await StoreWithItemsAsync("a");
+        var topic = await TopicAsync(k, "t");
+        var theirs = await TopicAsync(k, "t", Other);
+
+        Assert.True(await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "a", topic.Id, "owner", Confidence: 0.9), Ct));
+        Assert.False(await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "a", topic.Id, "model"), Ct));
+        Assert.False(await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "missing", topic.Id, "owner"), Ct));
+        Assert.False(await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "a", "nope", "owner"), Ct));
+        Assert.False(await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "a", theirs.Id, "owner"), Ct));
+        Assert.False(await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "a", topic.Id + "x", "owner", SourceItemId: "missing"), Ct));
+        Assert.True(await k.AddLinkAsync(Other, new KnowledgeLink("item-topic", "a", theirs.Id, "owner"), Ct));
+    }
+
+    [Fact]
+    public async Task Neighbours_reach_two_links_in_both_directions_nearest_first()
+    {
+        // item a -- topic t1 -- topic t2 -- entity e ; item b -- t2 ; item c -- entity e ; item d is alone.
+        var k = await StoreWithItemsAsync("a", "b", "c", "d");
+        var t1 = await TopicAsync(k, "t1");
+        var t2 = await TopicAsync(k, "t2");
+        var e = await k.UpsertEntityAsync(Me, "concept", "E", [], Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "a", t1.Id, "owner"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("related", t1.Id, t2.Id, "model"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "b", t2.Id, "tag"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("entity-topic", e.Id, t2.Id, "model"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "c", e.Id, "model"), Ct);
+
+        Assert.Equal([("topic", t1.Id, 1), ("topic", t2.Id, 2)], (await k.NeighboursAsync(Me, "item", "a", 2, Ct)).Select(n => (n.Type, n.Id, n.Depth)));
+        Assert.Equal([("topic", t1.Id, 1)], (await k.NeighboursAsync(Me, "item", "a", 1, Ct)).Select(n => (n.Type, n.Id, n.Depth)));
+        var fromT2 = await k.NeighboursAsync(Me, "topic", t2.Id, 2, Ct);
+        Assert.Equal(
+            new[] { ("entity", e.Id, 1), ("item", "b", 1), ("topic", t1.Id, 1), ("item", "a", 2), ("item", "c", 2) }.OrderBy(n => n.Item3).ThenBy(n => n.Item1, StringComparer.Ordinal).ThenBy(n => n.Item2, StringComparer.Ordinal),
+            fromT2.Select(n => (n.Type, n.Id, n.Depth)));
+        Assert.Empty(await k.NeighboursAsync(Me, "item", "d", 2, Ct));
+        Assert.Empty(await k.NeighboursAsync(Other, "item", "a", 2, Ct));
+    }
+}
