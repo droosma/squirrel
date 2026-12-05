@@ -29,6 +29,11 @@ export function isProblem(status) {
   return PROBLEM.has(status);
 }
 
+/** Retry shows on a problem row except blocked-quota: the worker retries that one by itself (Reprocess stays in the menu). */
+export function showsRetry(status) {
+  return isProblem(status) && status !== 'blocked-quota';
+}
+
 /** One checkbox that stands for several statuses. */
 export const STATUS_GROUPS = { blocked: ['blocked-auth', 'blocked-quota'] };
 

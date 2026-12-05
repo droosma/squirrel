@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeFilterCount, groupCount, displayUrl, archiveOutcome, isProblem, problemLine, rowHeading, suggestionPatch, toneFor } from '../lib/row-rules.js';
+import { activeFilterCount, groupCount, displayUrl, archiveOutcome, isProblem, showsRetry, problemLine, rowHeading, suggestionPatch, toneFor } from '../lib/row-rules.js';
 import { suggestionsFor } from '../lib/suggestions.js';
 
 test('suggestionPatch adds the tapped tag after the item tags', () => {
@@ -45,6 +45,10 @@ test('toneFor maps each status to its tone', () => {
 test('isProblem is true for the four problem statuses only', () => {
   for (const status of ['failed', 'needs-extractor', 'blocked-auth', 'blocked-quota']) assert.equal(isProblem(status), true, status);
   for (const status of ['captured', 'processing', 'summarised', 'processed', undefined]) assert.equal(isProblem(status), false, String(status));
+});
+
+test('showsRetry: every problem status except blocked-quota', () => {
+  for (const [status, want] of [['failed', true], ['needs-extractor', true], ['blocked-auth', true], ['blocked-quota', false], ['processed', false], [undefined, false]]) assert.equal(showsRetry(status), want, String(status));
 });
 
 test('activeFilterCount counts status, source, a non-default show, untagged and each tag', () => {
