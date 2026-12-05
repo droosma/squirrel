@@ -1322,9 +1322,25 @@ test('list: search and Filters share one row at 390px (#238)', async () => {
     await p.waitFor(`document.getElementById('filter-summary')`);
     const [a, b] = await p.evaluate(`[document.querySelector('input[name=q]'), document.getElementById('filter-summary')].map((e) => e.getBoundingClientRect().top)`);
     assert.ok(Math.abs(a - b) <= 4, `search ${a}px, filters ${b}px`);
-    const [sw, cw, h] = await p.evaluate(`(() => { const i = document.querySelector('input[name=q]'); const c = document.createElement('canvas').getContext('2d'); const cs = getComputedStyle(i); c.font = cs.font; const need = c.measureText(i.placeholder).width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight); return [Math.ceil(need), i.clientWidth, document.getElementById('filter-summary').getBoundingClientRect().height]; })()`);
-    assert.ok(sw <= cw, `placeholder needs ${sw}px, input is ${cw}px`);
+    await new Promise((r) => setTimeout(r, 700)); // let the width transition finish
+    const [need, room, h] = await p.evaluate(`(() => {
+      const i = document.querySelector('input[name=q]');
+      const cs = getComputedStyle(i);
+      const c = document.createElement('canvas').getContext('2d');
+      c.font = cs.fontSize + ' ' + cs.fontFamily;
+      // an input's clientWidth is its text area, so the placeholder fits when its text is not wider
+      return [Math.ceil(c.measureText(i.placeholder).width), i.clientWidth, document.getElementById('filter-summary').getBoundingClientRect().height];
+    })()`);
+    assert.ok(need + 16 <= room, // 16px: Chromium clips the last letters a little before the text area ends
+       `placeholder needs ${need}px, the input has ${room}px`);
     assert.ok(h >= 44, `Filters tap target ${h}px`);
+    await p.waitFor(`document.querySelector('#server-list .run-progress svg')`, { what: 'a queued row' });
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .run-progress svg').getAttribute('width')`), '56', 'a queued row has the small squirrel');
+    await pageShots('phone-top', 900);
+    await p.evaluate(`document.getElementById('filter-summary').click()`);
+    await p.waitFor(`document.querySelector('#tag-filter-options button')`, { what: 'tag chips' });
+    await p.evaluate(`document.getElementById('tag-filter').scrollIntoView()`);
+    await pageShots('phone-tags', 900);
   } finally {
     await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
   }
