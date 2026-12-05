@@ -54,6 +54,20 @@ export async function fetchCounts(filters, fetchFn = fetch) {
   }
 }
 
+/** True when a stored item belongs in the list for these filters (same rules as GET /api/captures: AND, case-insensitive substring terms). */
+export function matchesFilters(item, filters) {
+  if (filters.status.length > 0 && !filters.status.includes(item.status)) return false;
+  if (filters.sourceType.length > 0 && !filters.sourceType.includes(item.sourceType)) return false;
+  const archived = Boolean(item.archivedAt);
+  if (filters.archived === 'false' && archived) return false;
+  if (filters.archived === 'true' && !archived) return false;
+  const tags = Array.isArray(item.tags) ? item.tags : [];
+  if (normalizeTags(filters.tags).some((t) => !tags.includes(t))) return false;
+  if (filters.untagged && tags.length > 0) return false;
+  const haystack = [item.note, item.title, item.displayTitle, item.url, item.summary, ...tags].filter(Boolean).join('\n').toLowerCase();
+  return (filters.q ?? '').toLowerCase().split(/\s+/).filter(Boolean).every((term) => haystack.includes(term));
+}
+
 /** True when any filter differs from the default view. */
 export function hasFilters(filters) {
   return buildQuery(filters).toString() !== '';

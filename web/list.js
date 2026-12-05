@@ -6,7 +6,7 @@
 import { isHttpUrl, normalizeNote, resolveUrl, STATE, linksOf, summaryOf } from './lib/capture.js';
 import { deleteRecord, listAll, putRecord } from './lib/db.js';
 import { createDraft, draftKeys } from './lib/draft.js';
-import { buildQuery, editBody, failureMessage, fetchCounts, FROM_STEPS, hasFilters, linkCountLabel, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
+import { buildQuery, editBody, failureMessage, fetchCounts, FROM_STEPS, hasFilters, linkCountLabel, matchesFilters, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
 import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
 import { activeFilterCount, archiveOutcome, groupCount, isProblem, problemLine, rowHeading, showsRetry, STATUS_GROUPS, statusBox, suggestionPatch, toneFor } from './lib/row-rules.js';
@@ -254,7 +254,7 @@ async function loadServer(token = null, merge = false) {
   const list = $('server-list');
   if (merge) {
     const known = new Set([...list.children].map((li) => li.dataset.id));
-    list.prepend(...items.filter((item) => !known.has(item.id)).map(serverItem));
+    list.prepend(...items.filter((item) => !known.has(item.id)).map((item) => popIn(serverItem(item), item)));
     showMore(); // an older load that this merge superseded may have hidden the button
   } else {
     const nodes = items.map(serverItem);
@@ -309,6 +309,7 @@ function serverItem(item) {
     capturedAt: item.capturedAt,
   });
   li.dataset.id = item.id;
+  li.dataset.sort = `${item.capturedAt}|${item.id}`;
   const summary = summaryOf(item);
   if (summary) li.append(line('summary', summary));
   tagsAfterSummary(li);
@@ -327,13 +328,54 @@ let watchTimer = null;
 let watchTick = 0;
 let watchStart = 0;
 let watchCursor = 0;
-let live = null; // the /api/live socket (lib/live.js), opened with the first watched item
+let live = null; // the /api/live socket (lib/live.js), open while the list is visible
 let liveOpen = false; // while it is open, the poll watch only checks at the slowest delay
 
 function onProgress({ id, status, progress }) {
   const w = watched.get(id);
   if (w?.li.isConnected) showBar(w.li, { status, progress });
 }
+
+// Contract: created. The socket is open while the page is visible (lib/live.js closes it when hidden).
+// A reconnect reads the first page again: messages may have been missed meanwhile. Rows already in the list are skipped.
+let liveWasOpen = false;
+function onLiveState(open) {
+  if (open === liveOpen) return;
+  liveOpen = open;
+  scheduleWatch();
+  if (open && liveWasOpen && listLoaded) { loadServer(null, true); refreshCount(); }
+  liveWasOpen ||= open;
+}
+
+function popIn(li, item) {
+  $('announce').textContent = `New item: ${item.displayTitle || item.title || item.url}`;
+  li.classList.add('pop-in');
+  li.addEventListener('animationend', () => li.classList.remove('pop-in'), { once: true });
+  return li;
+}
+
+async function onCreated({ id }) {
+  const list = $('server-list');
+  if (!listLoaded || [...list.children].some((li) => li.dataset.id === id)) return;
+  let res;
+  try {
+    res = await fetch(`/api/captures/${encodeURIComponent(id)}`, { credentials: 'same-origin', redirect: 'manual' });
+  } catch {
+    return;
+  }
+  const item = res.ok ? await res.json().catch(() => null) : null;
+  // Check again: a reload may have added the row while the item was read.
+  if (!item || !matchesFilters(item, filters) || [...list.children].some((li) => li.dataset.id === id)) return;
+  const li = serverItem(item);
+  const sort = li.dataset.sort;
+  const before = [...list.children].find((row) => row.dataset.sort < sort);
+  if (!before && continuationToken !== null) return; // older than the loaded rows: it belongs to a later page
+  list.insertBefore(popIn(li, item), before ?? null);
+  $('server-status').textContent = '';
+  refreshCount();
+}
+
+live = connectLive({ onProgress, onSettled, onCreated, onState: onLiveState });
 
 function onSettled({ id }) {
   const w = watched.get(id);
@@ -343,7 +385,6 @@ function onSettled({ id }) {
 function watchItem(li, item, baseline = { status: item.status, signature: stepsSignature(item) }) {
   watched.set(item.id, { li, baseline });
   showBar(li, item);
-  live ??= connectLive({ onProgress, onSettled, onState: (open) => { if (open !== liveOpen) { liveOpen = open; scheduleWatch(); } } });
   watchTick = 0;
   watchStart = Date.now();
   scheduleWatch();
