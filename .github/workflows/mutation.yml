@@ -4,7 +4,7 @@ name: mutation
 # the files the PR changes (--since). The plan job starts only the matrix jobs whose mutated project or test project
 # the PR changes (.github/scripts/mutation-plan.sh); a change to a shared build file starts all of them.
 # A full run of everything: Actions -> mutation -> Run workflow.
-# It does not run on direct pushes. The break threshold is in each test project's stryker-config.json (Worker.Tests: stryker-*.json, one per mutated project).
+# It does not run on direct pushes. The break threshold is in each test project's stryker-config.json (Worker.Tests: stryker-*.json, one per mutated project; Api.Web.Tests: stryker-config.json for Api.Web, stryker-mcp.json for Mcp).
 on:
   pull_request:
     branches: [main]

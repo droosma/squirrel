@@ -30,6 +30,7 @@ check "JobProcessor only" "core-jobs" src/Squirrel.Core/Pipeline/JobProcessor.cs
 check "Core file" "core" src/Squirrel.Core/Access.cs
 check "Core and JobProcessor" "core,core-jobs" src/Squirrel.Core/Access.cs src/Squirrel.Core/Pipeline/JobProcessor.cs
 check "Test csproj bump still runs its job" "api" tests/Squirrel.Api.Tests/Squirrel.Api.Tests.csproj
-check "Shared file" "core,api,adapters,api-web,pipeline,worker,core-jobs" Directory.Build.props
+check "Shared file" "core,api,adapters,api-web,mcp,pipeline,worker,core-jobs" Directory.Build.props
+check "Mcp file" "mcp" src/Squirrel.Mcp/SquirrelTools.cs
 check "Unrelated file" "" README.md
 exit "$fail"

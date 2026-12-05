@@ -129,7 +129,7 @@ public class ReadabilityExtractTests
 
         var result = Result(await new ReadabilityExtract(new ExtractOptions()).RunAsync(Context(html), CancellationToken.None));
 
-        string? Get(string name) => result.GetProperty(name).GetString();
+        string Get(string name) => result.GetProperty(name).GetString()!;
         Assert.Equal(["OG title", "OG desc", "https://example.com/og.png", "https://example.com/canon"],
             [Get("title"), Get("description"), Get("image"), Get("canonicalUrl")]);
         Assert.Equal(["article", "Meta Ann", "2026-03-04", "https://example.com/a.mp4"],
@@ -150,7 +150,7 @@ public class ReadabilityExtractTests
 
         var result = Result(await new ReadabilityExtract(new ExtractOptions()).RunAsync(Context(html), CancellationToken.None));
 
-        string? Get(string name) => result.GetProperty(name).GetString();
+        string Get(string name) => result.GetProperty(name).GetString()!;
         Assert.Equal(["TW title", "TW desc", "https://example.com/tw.png", "https://example.com/ogurl"],
             [Get("title"), Get("description"), Get("image"), Get("canonicalUrl")]);
         Assert.Equal(["Product", "Ld Bob", "2020-01-01", "https://example.com/b.mp4"],
@@ -171,7 +171,7 @@ public class ReadabilityExtractTests
 
         var result = Result(await new ReadabilityExtract(new ExtractOptions()).RunAsync(Context(html), CancellationToken.None));
 
-        Assert.Equal(["BlogPosting", "Good"], [result.GetProperty("type").GetString(), result.GetProperty("author").GetString()]);
+        Assert.Equal(["BlogPosting", "Good"], [result.GetProperty("type").GetString()!, result.GetProperty("author").GetString()!]);
     }
 
     [Fact]

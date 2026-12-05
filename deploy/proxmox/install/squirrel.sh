@@ -481,6 +481,7 @@ main() {
         status) cmd_status ;;
         backup) cmd_backup ;;
         os-upgrade) cmd_os_upgrade ;;
+        wait-healthy) wait_healthy "${1:?usage: squirrel.sh wait-healthy <utc-time-before-restart>}" ;;
         *) die "usage: squirrel.sh <${COMMANDS// /|}> [args]" ;;
     esac
 }
