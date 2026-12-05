@@ -75,7 +75,7 @@ public class GitHubLinksTests
     {
         var context = Context(caption);
         context.Page = new FetchedPage(new Uri("https://www.instagram.com/reel/Dgkmm3yIXNy/"), "text/html", html);
-        return (await new GitHubLinks(github, new GitHubOptions()).RunAsync(context, CancellationToken.None), context);
+        return (await new GitHubLinks(github).RunAsync(context, CancellationToken.None), context);
     }
 
     [Fact]
