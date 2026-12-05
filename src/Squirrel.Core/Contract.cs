@@ -245,8 +245,8 @@ public sealed record ProcessingMessage(
 /// <summary>Queue lanes. The port uses null for the default lane; configuration names it "default".</summary>
 public static class QueueLanes
 {
-    /// <summary>The lane of an item: youtube items go to <c>media</c>, every other item to the default lane (null). D77.</summary>
-    public static string? For(string sourceType) => sourceType == SourceTypes.YouTube ? Media : null;
+    /// <summary>The lane of an item: youtube and podcast items go to <c>media</c>, every other item to the default lane (null). D77.</summary>
+    public static string? For(string sourceType) => sourceType is SourceTypes.YouTube or SourceTypes.Podcast ? Media : null;
 
     public const string Media = "media";
 
@@ -319,6 +319,7 @@ public static class Artifacts
     public const string Text = "text";
     public const string Title = "title";
     public const string VideoJson = "video.json";
+    public const string EpisodeJson = "episode.json";
     public const string SummaryTitle = "summary-title";
 }
 

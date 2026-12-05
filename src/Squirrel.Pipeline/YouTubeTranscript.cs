@@ -59,7 +59,7 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
 
         var duration = video["duration"]?.GetValue<int>() ?? 0;
         var hasCaptions = video["captionLanguages"] is JsonArray { Count: > 0 };
-        var folder = CreateRunFolder();
+        var folder = CreateRunFolder(media);
         try
         {
             var mark = proxy.Mark;
@@ -140,7 +140,7 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
 
     private static JsonObject Result(int duration) => new() { ["durationSeconds"] = duration };
 
-    private string CreateRunFolder()
+    internal static string CreateRunFolder(MediaOptions media)
     {
         var root = media.TempRoot.Length > 0 ? media.TempRoot : Path.GetTempPath();
         var folder = Path.Combine(root, FolderPrefix + Guid.NewGuid().ToString("N"));
@@ -157,7 +157,7 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
         return folder;
     }
 
-    private static void TryDelete(string folder)
+    internal static void TryDelete(string folder)
     {
         try
         {

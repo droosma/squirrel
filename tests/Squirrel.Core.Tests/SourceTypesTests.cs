@@ -17,6 +17,7 @@ public class SourceTypesTests
     [InlineData("https://redd.it/abc", "reddit")]
     [InlineData("https://www.instagram.com/reel/abc/", "instagram")]
     [InlineData("https://pca.st/episode/abc", "podcast")]
+    [InlineData("https://podcasts.apple.com/nl/podcast/x/id1?i=2", "podcast")]
     [InlineData("https://pocketcasts.com/podcast/x", "podcast")]
     [InlineData("https://play.pocketcasts.com/podcasts/x", "podcast")]
     [InlineData("https://GitHub.COM/owner/repo", "github")]

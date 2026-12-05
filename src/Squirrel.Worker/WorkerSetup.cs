@@ -56,6 +56,9 @@ public static class WorkerSetup
             services.AddSingleton(CreateTranscriber(media));
             YouTubeTranscript.CleanStale(media.TempRoot);
             services.AddSingleton<IHandler, YouTubeTranscript>();
+            services.AddSingleton(sp => new PodcastHttp(new HttpClient(GenericHttpFetch.CreateHttpHandler(fetch)) { Timeout = Timeout.InfiniteTimeSpan }, fetch));
+            services.AddSingleton<IHandler>(sp => new PodcastFeed(sp.GetRequiredService<PodcastHttp>(), media, fetch, sp.GetRequiredService<TimeProvider>()));
+            services.AddSingleton<IHandler, PodcastTranscript>();
         }
 
         services.AddSingleton<IHandler>(sp =>

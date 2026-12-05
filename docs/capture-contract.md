@@ -558,7 +558,7 @@ Rename and merge of tags are not in v2.
 | `schemaVersion` | int | **(v2)** The version of the stored item shape. A v2 server writes `2` for every new item, also from a v1 body. Items stored before v2 keep `1`. Clients must not depend on this value. |
 | `url` | string | The resolved URL. |
 | `title`, `text`, `note` | string or null | As received. `note` can change by PATCH. |
-| `sourceType` | string | Derived from the URL host: `github`, `arxiv`, `youtube`, `reddit`, `instagram`, `podcast` (pca.st, pocketcasts.com), `web` (everything else). |
+| `sourceType` | string | Derived from the URL host: `github`, `arxiv`, `youtube`, `reddit`, `instagram`, `podcast` (pca.st, pocketcasts.com, podcasts.apple.com), `web` (everything else). |
 | `status` | string | v1 values: `captured`, `processing`, `summarised`, `needs-extractor`, `failed`, `blocked-auth`; **(v3)** `processed`, `blocked-quota`. The Capture port writes only `captured`. The worker writes the others (see "Item status"). Clients show an unknown value as text. |
 | `capturedAt` | string (ISO 8601) | From the client. |
 | `receivedAt` | string (ISO 8601) | Set by the server. |

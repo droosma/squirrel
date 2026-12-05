@@ -22,6 +22,7 @@ public static class SourceTypes
         ("instagram.com", Instagram),
         ("pca.st", Podcast),
         ("pocketcasts.com", Podcast),
+        ("podcasts.apple.com", Podcast),
     ];
 
     /// <summary>Matches the domain itself and its subdomains (www.youtube.com, m.youtube.com).</summary>
