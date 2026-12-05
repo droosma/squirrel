@@ -249,7 +249,7 @@ span.chip.tag { display: inline-flex; align-items: center; min-height: 0; paddin
 .token-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 .token-dialog h2 { margin-top: 0; }
 .token-form { display: flex; gap: 0.5rem; }
-.token-form input { flex: 1; min-width: 0; min-height: 44px; }
+.token-form input { flex: 1; min-width: 0; min-height: 44px; font: inherit; padding: 0 0.5rem; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--fg); }
 .token-secret { margin: 0.75rem 0; padding: 0.75rem; border: 1px solid var(--accent); border-radius: 10px; }
 .token-value { display: block; overflow-wrap: anywhere; user-select: all; }
 .token-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }

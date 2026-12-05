@@ -141,14 +141,18 @@ async function pageShots(name, height = 700) {
   await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, p.sessionId);
 }
 
-// Proof shots of the token dialog at 390px and 1280px (SHOT=<prefix>), light scheme.
+// Proof shots of the token dialog at 390px and 1280px, light and dark (SHOT=<prefix>).
 async function tokenShots(name) {
   if (!process.env.SHOT) return;
   for (const [width, height, mobile] of [[390, 760, true], [1280, 800, false]]) {
     await browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile }, p.sessionId);
-    const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
-    await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-${name}-${width}.png`, Buffer.from(data.data, 'base64'));
+    for (const scheme of ['light', 'dark']) {
+      await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+      const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+      await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-${name}-${width}-${scheme}.png`, Buffer.from(data.data, 'base64'));
+    }
   }
+  await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, p.sessionId);
 }
 
 test('share -> note page: tap two suggestions, add one new tag, save; the POST body matches contract v2', async () => {
