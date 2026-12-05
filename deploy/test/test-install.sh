@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Local emulation of the Proxmox install (S3). Needs Docker and the .NET SDK. Runs in Git Bash or on Linux.
-# An Alpine 3.23 container with OpenRC as PID 1 stands in for the LXC (deploy/test/lxc-emulation.Dockerfile).
+# An Alpine 3.25 container with OpenRC as PID 1 stands in for the LXC (deploy/test/lxc-emulation.Dockerfile).
 # Two more containers stand in for nginx (allowed by the firewall) and another LAN host (blocked both ways).
 # Usage: deploy/test/test-install.sh   (KEEP=1 keeps the containers for inspection)
 # The release is built once into dist/ and reused; delete dist/squirrel-0.0.0-testbase-* after a code change.
@@ -28,7 +28,7 @@ check() {
 fails() { ! "$@"; }
 lxc() { timeout 300 docker exec "$LXC" sh -c "$*"; }
 from_nginx() { timeout 60 docker exec squirrel-nginx sh -c "$*"; }
-cleanup() { docker rm -f "$LXC" squirrel-nginx squirrel-other >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -f "$LXC" squirrel-nginx squirrel-other squirrel-old-guest >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; }
 if [ "${KEEP:-0}" != 1 ]; then trap cleanup EXIT; fi
 
 # Release tarballs: one build like CI (reused when it exists), repacked with the current deploy/ scripts as V1 and V2.
@@ -56,9 +56,9 @@ cleanup
 docker build -q -t squirrel-lxc-emu -f deploy/test/lxc-emulation.Dockerfile deploy/test >/dev/null
 docker network create --subnet 172.31.250.0/24 "$NET" >/dev/null
 docker run -d --name "$LXC" --hostname squirrel --network "$NET" --ip "$LXC_IP" --cap-add NET_ADMIN --memory 4g squirrel-lxc-emu >/dev/null
-docker run -d --name squirrel-nginx --network "$NET" --ip "$NGINX_IP" alpine:3.23 sleep infinity >/dev/null
+docker run -d --name squirrel-nginx --network "$NET" --ip "$NGINX_IP" alpine:3.25 sleep infinity >/dev/null
 # Another LAN host with a web server: the LXC must not reach it (INST-3).
-docker run -d --name squirrel-other --network "$NET" --ip "$OTHER_IP" alpine:3.23 sleep infinity >/dev/null
+docker run -d --name squirrel-other --network "$NET" --ip "$OTHER_IP" alpine:3.25 sleep infinity >/dev/null
 timeout 120 docker exec squirrel-nginx apk add -q curl
 timeout 120 docker exec squirrel-other apk add -q curl busybox-extras
 docker exec -d squirrel-other sh -c 'mkdir -p /www && echo lan > /www/index.html && exec httpd -f -p 8081 -h /www'
@@ -256,11 +256,11 @@ check "squirrel-update --version refuses a tag without a release" lxc_refused "c
 check "current release is still $V4" current_is "$V4"
 
 echo "== Nightly OS update with a changed package (D33)"
-# An older logrotate from Alpine 3.21 (3.21.0 there, 3.22.0 in 3.23): squirrel-os-upgrade must upgrade it and then
+# An older logrotate from Alpine 3.21: squirrel-os-upgrade must upgrade it and then
 # restart postgresql, squirrel-web and squirrel-worker. "apk add logrotate" removes the version constraint from
 # /etc/apk/world and keeps the installed older version.
 lxc "apk add -q --repository https://dl-cdn.alpinelinux.org/alpine/v3.21/main 'logrotate<3.22' && apk add -q logrotate"
-check "logrotate is older than the 3.23 version before the OS update" lxc "apk version -l '<' logrotate | grep -q '^logrotate-'"
+check "logrotate is older than the 3.25 version before the OS update" lxc "apk version -l '<' logrotate | grep -q '^logrotate-'"
 lxc "squirrel-os-upgrade" || fail "squirrel-os-upgrade with a changed package exits 0"
 check "logrotate is upgraded" lxc "! apk version -l '<' logrotate | grep -q '^logrotate-'"
 check "/health is 200 after the OS update" healthy
@@ -272,6 +272,27 @@ os_upgrade_idle() {
     return 1
 }
 check "a second squirrel-os-upgrade changes no package" os_upgrade_idle
+
+echo "== In-place Alpine upgrade of an old guest (D70)"
+# A guest on Alpine 3.23 with postgresql18 and the Claude Code repository line: "squirrel.sh runtime" (run by every
+# squirrel-update and install) must move it to 3.25, keep the PostgreSQL major and leave the other repository alone.
+OLD=squirrel-old-guest
+CLAUDE_LINE="https://downloads.claude.ai/claude-code/apk/stable"
+docker rm -f "$OLD" >/dev/null 2>&1 || true
+docker run -d --name "$OLD" alpine:3.23 sleep infinity >/dev/null
+docker cp deploy/proxmox/install/squirrel.sh "$OLD:/root/"
+old() { timeout 600 docker exec "$OLD" sh -c "$*"; }
+old "apk add -q bash postgresql18 curl && curl -fsSL -o /etc/apk/keys/claude-code.rsa.pub https://downloads.claude.ai/keys/claude-code.rsa.pub && echo $CLAUDE_LINE >> /etc/apk/repositories"
+check "the old guest starts on Alpine 3.23" old "grep -q '^3\.23\.' /etc/alpine-release"
+old "bash /root/squirrel.sh runtime" || fail "squirrel.sh runtime on the old guest exits 0"
+echo "alpine-release: $(old 'cat /etc/alpine-release')"; old "apk info -e postgresql18 aspnetcore10-runtime; grep alpine /etc/apk/repositories; apk list -I postgresql18"
+check "the old guest ends on Alpine 3.25" old "grep -q '^3\.25\.' /etc/alpine-release"
+check "the old guest has postgresql18 and the runtime" old "[ \"\$(apk info -e postgresql18 aspnetcore10-runtime | wc -l)\" = 2 ] && ! apk info -e postgresql17 postgresql19 | grep -q ."
+check "the Alpine repository lines are v3.25 only" old "grep -q 'alpine/v3.25/main' /etc/apk/repositories && ! grep -qE 'alpine/v3\\.2[34]/' /etc/apk/repositories"
+check "the Claude Code repository line is unchanged" old "grep -qx '$CLAUDE_LINE' /etc/apk/repositories"
+second_run_is_idle() { local out; out="$(old "bash /root/squirrel.sh runtime 2>&1")" && [[ "$out" != *"Upgrading Alpine"* ]] || { echo "$out"; return 1; }; }
+check "a second run changes nothing" second_run_is_idle
+docker rm -f "$OLD" >/dev/null 2>&1 || true
 
 echo "== ct/squirrel.sh on the Proxmox host (dry run: no Proxmox here)"
 ct_dry() { env SQUIRREL_HOSTNAME="$HOST" SQUIRREL_NGINX_IP="$NGINX_IP" var_backup=no bash deploy/proxmox/ct/squirrel.sh --dry-run "$@" </dev/null 2>&1; }

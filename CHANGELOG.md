@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Changed
+
+- Guests, CI and test images move to Alpine 3.25 (still .NET 10). `squirrel-update` upgrades an older guest in place, one release at a time, and keeps `postgresql18` (DESIGN.md D70, #289).
+
 ## [0.11.0] - 2026-12-05
 
 This release closes two gaps in the IPv6 fence and stops showing Retry on a quota-blocked card.

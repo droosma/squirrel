@@ -70,7 +70,7 @@ jobs:
         env:
           RID: ${{ matrix.rid }}
         run: |
-          docker run --rm -e RID -v "$PWD/dist:/dist:ro" alpine:3.23 sh -ec '
+          docker run --rm -e RID -v "$PWD/dist:/dist:ro" alpine:3.25 sh -ec '
             mkdir /r && tar -xzf /dist/squirrel-*-$RID.tar.gz -C /r
             apk add -q bash
             bash /r/deploy/proxmox/install/squirrel.sh runtime
