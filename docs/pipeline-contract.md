@@ -110,7 +110,7 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `extract` | `YouTubeTranscript` (only `sourceType` `youtube`, D71) | `video.json` | `text` |
 | `extract` | `InstagramCaption` (only `sourceType` `instagram`, D58) | `page.html`, `page.json` | `text`, `title` |
 | `extract` | `Readability` | `page.html`, `page.json` | `text`, `title` |
-| `summarise` | `ClaudeCodeHeadless` | `text`, `title` | `summary-title` (written only when not empty; the summary goes into the item) |
+| `summarise` | `ClaudeCodeHeadless` | `text`, `title`, and the item `note` (D79) | `summary-title` (written only when not empty; the summary goes into the item) |
 | `links` | `GitHubLinks` (D59) | `text`, `title` | none (the links go into the item) |
 
 `links` is an **optional** step: a plan has it only when a handler is registered. `GitHubLinks` handles every item, but does work only for `instagram` items.
@@ -166,7 +166,7 @@ Each step result has the fields in the client contract ("Step results"), includi
 | `YouTubeMetadata` | yt-dlp flags version, `YouTube:MaxDurationMinutes` |
 | `YouTubeTranscript` | `YouTube:Captions`, transcription model and language, `YouTube:MaxDurationMinutes` |
 | `GitHubLinks` | `links=2` |
-| `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt, maximum new tags (`maxNewTags=3`) |
+| `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt, maximum new tags (`maxNewTags=3`). Handler version 4 (D79) adds the note block to the input, so items get a new config hash. The note goes into the input in its own `<<<NOTE-nonce START>>>`/`END` block after the page block, with the same nonce. It is user data and never changes the task. An item without a note (or a blank one) gets the input without the block. A note edited by PATCH is read on the next run; nothing re-runs by itself |
 
 A `pipeline` result (a worker-level result) has no handler configuration: `configHash` is null.
 
