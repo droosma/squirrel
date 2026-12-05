@@ -7,6 +7,7 @@
 #   squirrel.sh fetch (--version <tag> | --from <tarball>) --to <folder> [--skip-provenance]   (squirrel-install.sh uses it)
 #   squirrel.sh tools <release-dir>   installs the scripts and services of a release folder (squirrel-update uses it)
 #   squirrel.sh media     installs ffmpeg, quickjs, gnupg, the nightly yt-dlp cron file and runs squirrel-ytdlp-update once (squirrel-update uses it)
+#   squirrel.sh children  creates the media and Claude Code child users, the doas rule and claude.env (ensure_media runs it too; squirrel-install.sh uses it)
 #   squirrel.sh runtime   moves Alpine to ALPINE_TARGET (restarting PostgreSQL and refreshing collations when icu-libs or postgresql18 changed),
 #                         installs the .NET runtime of this release, then the media tools (squirrel-install.sh, squirrel-update and CI use it)
 #
@@ -251,6 +252,76 @@ ensure_media() {
         echo "YouTube__YtDlpPath='/usr/local/lib/squirrel/ytdlp/yt-dlp'" >> /etc/squirrel/worker.env
     fi
     ensure_knowledge_env /etc/squirrel/worker.env "$ENV_FILE"
+    ensure_children
+}
+
+WORKER_ENV=/etc/squirrel/worker.env
+CLAUDE_ENV=/etc/squirrel/claude.env
+EXCHANGE=/var/lib/squirrel-exchange
+
+# The value of KEY in an env file (one quoted line), or nothing. Never echo it to a log.
+env_value() { sed -n "s/^$2='\(.*\)'\$/\1/p" "$1" 2>/dev/null | head -n 1; }
+
+# SEC-12-05, D82: the media and Claude Code children run as their own users through doas. The one place that sets this up:
+# squirrel-install.sh calls it (`squirrel.sh children`) and every update reaches it through ensure_media, so an old guest gets it
+# before the new worker starts (the update of v0.12.1 calls only `tools` and `runtime` of the new script). Idempotent.
+# Does nothing on a fresh install before squirrel-worker exists: squirrel-install.sh calls it again after create_users.
+# Expand/contract: the token leaves worker.env here, so a rollback to a release without children puts it back (restore_claude_token).
+ensure_children() {
+    local child token
+    id squirrel-worker >/dev/null 2>&1 || return 0
+    apk add -q doas
+    for child in squirrel-media squirrel-claude; do
+        getent group "$child" >/dev/null || addgroup -S "$child"
+        id "$child" >/dev/null 2>&1 || adduser -S -D -H -h "/var/lib/$child" -s /sbin/nologin -G "$child" -g "$child" "$child"
+        mkdir -p "/var/lib/$child"
+        chown "$child:$child" "/var/lib/$child"
+        chmod 0700 "/var/lib/$child"
+    done
+    # Work folders of the media tools: the worker owns them, the group squirrel-media writes (setgid: new folders keep the group).
+    mkdir -p "$EXCHANGE"
+    chown squirrel-worker:squirrel-media "$EXCHANGE"
+    chmod 2770 "$EXCHANGE"
+    mkdir -p /etc/doas.d
+    printf 'permit nopass squirrel-worker as squirrel-media\npermit nopass squirrel-worker as squirrel-claude\n' > /etc/doas.d/doas.conf
+    chmod 0644 /etc/doas.d/doas.conf
+    [ -f "$WORKER_ENV" ] || return 0
+    token="$(env_value "$WORKER_ENV" CLAUDE_CODE_OAUTH_TOKEN)"
+    [ -n "$token" ] || token="$(env_value "$WORKER_ENV" SQUIRREL_CLAUDE_TOKEN)"
+    if [ ! -f "$CLAUDE_ENV" ]; then
+        {
+            echo "# Claude Code child config, written by squirrel-install.sh. Read by squirrel-claude-run as squirrel-claude only."
+            echo "HOME='/var/lib/squirrel-claude'"
+            echo "DISABLE_UPDATES='1'"
+            echo "DISABLE_AUTOUPDATER='1'"
+            if [ -n "$token" ]; then echo "CLAUDE_CODE_OAUTH_TOKEN='$token'"; fi
+        } > "$CLAUDE_ENV.new"
+        chown root:squirrel-claude "$CLAUDE_ENV.new"
+        chmod 0640 "$CLAUDE_ENV.new"
+        mv -f "$CLAUDE_ENV.new" "$CLAUDE_ENV"
+    fi
+    grep -q '^SQUIRREL_MEDIA_USER=' "$WORKER_ENV" || echo "SQUIRREL_MEDIA_USER='squirrel-media'" >> "$WORKER_ENV"
+    grep -q '^SQUIRREL_CLAUDE_USER=' "$WORKER_ENV" || echo "SQUIRREL_CLAUDE_USER='squirrel-claude'" >> "$WORKER_ENV"
+    # Only after claude.env holds the token (when there is one) does it leave worker.env.
+    if [ -z "$token" ] || [ "$(env_value "$CLAUDE_ENV" CLAUDE_CODE_OAUTH_TOKEN)" = "$token" ]; then
+        sed -i '/^SQUIRREL_CLAUDE_TOKEN=/d;/^CLAUDE_CODE_OAUTH_TOKEN=/d' "$WORKER_ENV"
+    fi
+    chown root:squirrel-worker "$WORKER_ENV"
+    chmod 0640 "$WORKER_ENV"
+}
+
+# Rollback to a release from before D82 (no squirrel-claude-run.sh): its worker reads the token from worker.env, so put it back.
+# A release with children gets ensure_children instead. Both run before the services restart.
+# shortcut: the token then sits in both files until the next update or a rollback forward; upgrade if a release must never see it in worker.env.
+match_claude_env() {
+    local release="$1" token
+    if [ -f "$release/deploy/proxmox/install/squirrel-claude-run.sh" ]; then ensure_children; return 0; fi
+    [ -f "$WORKER_ENV" ] || return 0
+    token="$(env_value "$CLAUDE_ENV" CLAUDE_CODE_OAUTH_TOKEN)"
+    if [ -n "$token" ] && ! grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' "$WORKER_ENV"; then
+        printf "SQUIRREL_CLAUDE_TOKEN='%s'\nCLAUDE_CODE_OAUTH_TOKEN='%s'\n" "$token" "$token" >> "$WORKER_ENV"
+    fi
+    return 0
 }
 
 # D83: older guests poll only default,media and know no knowledge owner. Called from ensure_media, which the update of every older release
@@ -400,6 +471,7 @@ cmd_update() {
     if [ -n "$old" ]; then
         echo "error: release $new is not healthy, switching back to $old" >&2
         switch_to "$old"
+        match_claude_env "$ROOT/releases/$old"
         # The new tools and init scripts stay installed: the old release installs its own again (CQ-12-23).
         bash "$ROOT/releases/$old/deploy/proxmox/install/squirrel.sh" tools "$ROOT/releases/$old" || echo "warning: the tools of release $old were not restored" >&2
         restart_at="$(now_utc)"
@@ -417,6 +489,7 @@ cmd_rollback() {
     if [ -z "$target" ] || [ ! -d "$ROOT/releases/$target" ]; then die "no previous release to roll back to"; fi
     log "Rolling back from $old to $target"
     switch_to "$target"
+    match_claude_env "$ROOT/releases/$target"
     echo "$old" > "$ROOT/previous"
     restart_at="$(now_utc)"
     restart_services || echo "warning: a service did not restart" >&2
@@ -489,6 +562,7 @@ main() {
         fetch) cmd_fetch "$@" ;;
         runtime) ensure_alpine; ensure_runtime; ensure_media ;;
         media) ensure_media ;;
+        children) ensure_children ;;
         tools) install_tools "${1:?usage: squirrel.sh tools <release-dir>}" ;;
         rollback) cmd_rollback ;;
         status) cmd_status ;;
