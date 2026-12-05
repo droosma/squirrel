@@ -264,7 +264,7 @@ CLAUDE_ENV=/etc/squirrel/claude.env
 EXCHANGE=/var/lib/squirrel-exchange
 
 # The value of KEY in an env file (one quoted line), or nothing. Never echo it to a log.
-env_value() { sed -n "s/^$2='\(.*\)'\$/\1/p" "$1" 2>/dev/null | head -n 1; }
+env_value() { { sed -n "s/^$2='\(.*\)'\$/\1/p" "$1" 2>/dev/null || true; } | head -n 1; }
 
 # SEC-12-05, D82: the media and Claude Code children run as their own users through doas. The one place that sets this up:
 # squirrel-install.sh calls it (`squirrel.sh children`) and every update reaches it through ensure_media, so an old guest gets it
