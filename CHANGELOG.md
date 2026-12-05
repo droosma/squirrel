@@ -9,6 +9,23 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-05
+
+This release gives the list a desktop layout with a filter pane and a card grid, and adds checkbox filters with counts.
+
+### Added
+
+- On a wide screen the list shows a filter pane on the left and the links as a card grid. The pane folds away with one button (#240).
+- `GET /api/captures/counts` returns the total and a count per status and per source (capture contract v4, #236).
+
+### Changed
+
+- The list filter accepts several `status` and `sourceType` values (capture contract v4, D64, #234, #235).
+- List cards match the design: links show host and path, tag pills have no `#`, a queued item shows four empty segments and "Queued… got it, next in line.", and a problem item shows its help text and Retry (#237).
+- The header has an account menu, the Filters button is next to the search box, and the list shows "Saved · N links" with the server total (#238).
+- The filters are checkbox groups with a count for each value. Several statuses or sources can be on at once (#239).
+- A new version is used at once when the app opens and you have not touched it yet. After that, an "Update ready" bar asks first (D44, #241).
+
 ## [0.9.0] - 2026-12-04
 
 This release makes the list rows compact and moves the list filters behind a Filters button.
@@ -235,7 +252,8 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.9.0...HEAD
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/droosma/squirrel/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/droosma/squirrel/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/droosma/squirrel/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/droosma/squirrel/compare/v0.6.0...v0.7.0
