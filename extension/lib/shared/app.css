@@ -353,6 +353,12 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
 
 /* The pane head and its button show only in the desktop pane. */
 .pane-head { display: none; }
+.header-button { min-width: 44px; min-height: 44px; margin-left: auto; }
+.add-dialog { width: min(34rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 1rem; border: 1px solid var(--border); border-radius: 16px; background: var(--card); color: var(--fg); }
+.add-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+.add-dialog h2 { margin-top: 0; }
+.add-dialog input[type="url"] { width: 100%; box-sizing: border-box; min-height: 44px; font: inherit; padding: 0.5rem; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--fg); }
+.add-dialog .error { color: var(--warn); margin: 0.25rem 0 0; }
 .icon-button { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--border); background: transparent; color: var(--fg); }
 
 /* Desktop (D: "List on desktop"): the filter panel is a left pane and the list is a card grid. Below 1024 px nothing changes. */
