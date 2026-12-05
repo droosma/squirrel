@@ -14,18 +14,21 @@ public static class ChildUser
     /// <summary>Root-owned launcher (installed by squirrel-install.sh). It reads the Claude token, makes an empty working folder and runs the CLI.</summary>
     public const string ClaudeRunner = "/usr/local/lib/squirrel/squirrel-claude-run.sh";
 
-    public static string? Media => Get("SQUIRREL_MEDIA_USER");
+    public static string? Media => FromEnvironment("SQUIRREL_MEDIA_USER");
 
-    public static string? Claude => Get("SQUIRREL_CLAUDE_USER");
+    public static string? Claude => FromEnvironment("SQUIRREL_CLAUDE_USER");
+
+    /// <summary>The value of an environment variable, or null when it is not set or empty.</summary>
+    public static string? FromEnvironment(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ? value : null;
 
     /// <summary>The command line that runs <paramref name="file"/> as <paramref name="user"/>, or the same command when the user is null.</summary>
     public static (string File, IEnumerable<string> Arguments) Wrap(string? user, string file, IEnumerable<string> arguments) =>
         user is null ? (file, arguments) : ("doas", ["-u", user, file, .. arguments]);
 
     /// <summary>Lets the media user write in a folder the worker made (the folder inherits the group of its parent, see the installer).</summary>
-    public static void Share(string folder)
+    public static void Share(string folder, string? mediaUser)
     {
-        if (Media is not null)
+        if (mediaUser is not null)
         {
             File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute);
         }
@@ -42,9 +45,10 @@ public static class ChildUser
             return;
         }
 
+        var (file, arguments) = Wrap(user, "/bin/kill", ["-KILL", "-1"]);
         try
         {
-            using var kill = Process.Start(new ProcessStartInfo("doas", ["-u", user, "/bin/kill", "-KILL", "-1"]) { UseShellExecute = false, CreateNoWindow = true });
+            using var kill = Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = false, CreateNoWindow = true });
             kill?.WaitForExit(5000);
         }
         catch (Win32Exception)
@@ -53,5 +57,4 @@ public static class ChildUser
         }
     }
 
-    private static string? Get(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ? value : null;
 }
