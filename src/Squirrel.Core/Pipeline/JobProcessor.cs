@@ -29,7 +29,7 @@ public sealed class WorkerOptions
     public TimeSpan QuotaDelay { get; set; } = TimeSpan.FromHours(1);
 
     /// <summary>The lanes to claim from, comma-separated, in priority order. "default" is the default lane.</summary>
-    public string Lanes { get; set; } = $"{QueueLanes.Default},{QueueLanes.Media}";
+    public string Lanes { get; set; } = $"{QueueLanes.Default},{QueueLanes.Media},{QueueLanes.Knowledge}";
 }
 
 /// <summary>
@@ -107,7 +107,7 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         PipelineResult result;
         try
         {
-            result = await runner.RunAsync(item, message.FromStep, run.Token);
+            result = await runner.RunAsync(item, message.FromStep, run.Token, message.Lane);
         }
         catch (OperationCanceledException) when (run.IsCancellationRequested)
         {
@@ -141,6 +141,7 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         else if (result.Outcome != RunOutcome.Transient)
         {
             logger.LogInformation("{ItemId}: {Outcome} {Status}", item.Id, result.Outcome, result.Status);
+            await EnqueueFollowUpAsync(item.Id, result.FollowUpStep, cancellationToken);
             await LeaseResultAsync(queue.CompleteAsync(job, cancellationToken), job, "complete");
         }
         else if (job.Attempts >= options.MaxAttempts)
@@ -152,6 +153,24 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
             var delay = Backoff(job.Attempts);
             logger.LogInformation("{ItemId}: retry in {Delay} ({Error})", item.Id, delay, result.Error);
             await LeaseResultAsync(queue.AbandonAsync(job, delay, cancellationToken), job, "abandon");
+        }
+    }
+
+    /// <summary>Queues the job for a step that runs in lane knowledge (D83). A failed enqueue is logged: the item is done, and a reprocess from the step runs it.</summary>
+    private async Task EnqueueFollowUpAsync(string itemId, string? step, CancellationToken cancellationToken)
+    {
+        if (step is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await queue.EnqueueAsync(new ProcessingMessage(itemId, ProcessingReason.Reprocess, step, Lane: QueueLanes.Knowledge), cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "{ItemId}: the {Step} job could not be queued; reprocess from {Step} runs it.", itemId, step, step);
         }
     }
 

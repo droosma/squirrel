@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Added
+
+- Step `distil` and lane `knowledge` (D83, #19): per item, topics, entities, claims and questions go into the knowledge store, with entity resolution. New topics are `proposed`; a doubtful merge is a `same-as` link. `Worker:Lanes` now defaults to `default,media,knowledge`; the installer and `squirrel-update` set it and `Knowledge__Owner` in the worker env.
+
 ### Fixed
 
 - Security (SEC-12-05, D82): yt-dlp, ffmpeg and whisper run as the new user `squirrel-media`, and Claude Code as `squirrel-claude`, through `doas`. They can no longer read `worker.env` or the worker's environment (the database connection string). The Claude token moves to `/etc/squirrel/claude.env`. Owner action: run `pct exec <ctid> -- bash /usr/local/lib/squirrel/squirrel-install.sh` once after the update to create the users and move the token.

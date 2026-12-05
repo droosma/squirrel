@@ -52,6 +52,20 @@ public abstract class KnowledgeStoreContract
     }
 
     [Fact]
+    public async Task A_same_as_link_joins_two_entities_and_survives_as_a_neighbour()
+    {
+        var k = await StoreWithItemsAsync("a");
+        var one = await k.UpsertEntityAsync(Me, "person", "John Smith", [], Ct);
+        var two = await k.UpsertEntityAsync(Me, "person", "J. Smith", [], Ct);
+
+        Assert.True(await k.AddLinkAsync(Me, new KnowledgeLink("same-as", two.Id, one.Id, "model", "a", 0.6), Ct));
+        Assert.False(await k.AddLinkAsync(Me, new KnowledgeLink("same-as", two.Id, one.Id, "model", "a", 0.6), Ct));
+        Assert.False(await k.AddLinkAsync(Me, new KnowledgeLink("same-as", two.Id, "nope", "model", "a", 0.6), Ct));
+
+        Assert.Equal([("entity", one.Id, 1)], (await k.NeighboursAsync(Me, "entity", two.Id, 1, Ct)).Select(n => (n.Type, n.Id, n.Depth)));
+    }
+
+    [Fact]
     public async Task Topics_are_listed_by_name_with_item_counts_and_an_optional_state()
     {
         var k = await StoreWithItemsAsync("a", "b");

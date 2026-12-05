@@ -43,6 +43,17 @@ public class CaptureServiceTests
     }
 
     [Fact]
+    public async Task A_reprocess_from_distil_is_queued_in_lane_knowledge_for_any_source_type()
+    {
+        await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
+        queue.Messages.Clear();
+
+        await service.ReprocessAsync(CaptureValidatorTests.Id, PipelineSteps.Distil, CancellationToken.None);
+
+        Assert.Equal([new ProcessingMessage(CaptureValidatorTests.Id, ProcessingReason.Reprocess, PipelineSteps.Distil, Lane: QueueLanes.Knowledge)], queue.Messages);
+    }
+
+    [Fact]
     public async Task List_items_carry_the_suggested_tags_of_the_summarise_result_checked_again()
     {
         var withSteps = new CaptureService(store, queue, new FixedTimeProvider(DateTimeOffset.UnixEpoch), logger, store);

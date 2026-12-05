@@ -316,7 +316,7 @@ public class JobProcessorTests
         await Enqueue("web");
         var defaults = new JobProcessor(queue, store, store, runner, new WorkerOptions(), time, NullLogger<JobProcessor>.Instance);
 
-        Assert.Equal("default,media", new WorkerOptions().Lanes);
+        Assert.Equal("default,media,knowledge", new WorkerOptions().Lanes);
         Assert.True(await defaults.ProcessNextAsync(CancellationToken.None));
         Assert.Equal(("summarised", "captured"), ((await Stored("web")).Status, (await Stored("yt")).Status));
         Assert.True(await defaults.ProcessNextAsync(CancellationToken.None));
@@ -433,6 +433,95 @@ public class JobProcessorTests
         Assert.Null(await queue.ClaimAsync(TimeSpan.FromMinutes(1), null, CancellationToken.None));
         time.Now += TimeSpan.FromMinutes(2);
         Assert.Equal(1, (await queue.ClaimAsync(TimeSpan.FromMinutes(1), null, CancellationToken.None))?.Attempts);
+    }
+
+    private (PipelineRunner Runner, JobProcessor Processor, FakeHandler Distil) WithDistil(Func<PipelineContext, StepOutcome> distil)
+    {
+        var handler = new FakeHandler(PipelineSteps.Distil, "Distil", distil);
+        var steps = new[] { PipelineSteps.Fetch, PipelineSteps.Extract, PipelineSteps.Summarise, PipelineSteps.Distil };
+        var handlers = new IHandler[]
+        {
+            fetchHandler,
+            new FakeHandler(PipelineSteps.Extract, "Extract", c => { c.Text = "text"; return StepOutcome.Done([]); }),
+            new FakeHandler(PipelineSteps.Summarise, "Summarise", c => { c.Summary = "summary"; return StepOutcome.Done([]); }),
+            handler,
+        };
+        var knowledgeRunner = new PipelineRunner(new HandlerRegistry(handlers, steps), store, store, store, time, NullLogger<PipelineRunner>.Instance);
+        var knowledgeOptions = new WorkerOptions { MaxAttempts = 2, Lease = TimeSpan.FromMinutes(10), QuotaDelay = TimeSpan.FromHours(1) };
+        return (knowledgeRunner, new JobProcessor(queue, store, store, knowledgeRunner, knowledgeOptions, time, NullLogger<JobProcessor>.Instance), handler);
+    }
+
+    [Fact]
+    public async Task A_capture_run_stops_before_distil_and_queues_a_knowledge_job_that_runs_it()
+    {
+        var (_, knowledge, distil) = WithDistil(_ => StepOutcome.Done([]));
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await Enqueue("a");
+
+        Assert.True(await knowledge.ProcessNextAsync(CancellationToken.None));
+
+        Assert.Equal(("summarised", 0), ((await Stored("a")).Status, distil.Runs));
+        var job = Assert.Single(queue.Messages);
+        Assert.Equal((ProcessingReason.Reprocess, PipelineSteps.Distil, QueueLanes.Knowledge), (job.Reason, job.FromStep, job.Lane));
+
+        Assert.True(await knowledge.ProcessNextAsync(CancellationToken.None));
+
+        Assert.Equal(("summarised", 1, "summary"), ((await Stored("a")).Status, distil.Runs, (await Stored("a")).Summary));
+        Assert.Empty(queue.Messages);
+        Assert.Equal(PipelineSteps.Distil, (await Steps("a")).Last().Step);
+    }
+
+    [Fact]
+    public async Task A_usage_limit_in_distil_releases_the_knowledge_job_without_counting_the_attempt()
+    {
+        var (_, knowledge, _) = WithDistil(_ => StepOutcome.Stop(StepStatus.BlockedQuota, "usage limit reached"));
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await Enqueue("a");
+        await knowledge.ProcessNextAsync(CancellationToken.None);
+
+        Assert.True(await knowledge.ProcessNextAsync(CancellationToken.None));
+
+        Assert.Equal("blocked-quota", (await Stored("a")).Status);
+        time.Now += TimeSpan.FromMinutes(59);
+        Assert.Null(await queue.ClaimAsync(TimeSpan.FromMinutes(1), QueueLanes.Knowledge, CancellationToken.None));
+        time.Now += TimeSpan.FromMinutes(2);
+        var job = await queue.ClaimAsync(TimeSpan.FromMinutes(1), QueueLanes.Knowledge, CancellationToken.None);
+        Assert.Equal(1, job?.Attempts);
+    }
+
+    [Fact]
+    public async Task A_plan_without_a_distil_handler_has_no_distil_step_and_queues_no_follow_up()
+    {
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await Enqueue("a");
+
+        await processor.ProcessNextAsync(CancellationToken.None);
+
+        Assert.Equal("summarised", (await Stored("a")).Status);
+        Assert.Empty(queue.Messages);
+        var registry = new HandlerRegistry([fetchHandler], [PipelineSteps.Fetch, PipelineSteps.Distil]);
+        Assert.Equal([PipelineSteps.Fetch], registry.Plan(await Stored("a")).Select(p => p.Step));
+    }
+
+    [Fact]
+    public async Task The_lanes_are_polled_with_knowledge_last()
+    {
+        var (_, knowledge, distil) = WithDistil(_ => StepOutcome.Done([]));
+        foreach (var id in new[] { "a", "b" })
+        {
+            await store.CreateIfAbsentAsync(Items.New(id), CancellationToken.None);
+        }
+
+        await Enqueue("a");
+        await knowledge.ProcessNextAsync(CancellationToken.None); // a is summarised, its knowledge job waits
+        await Enqueue("b");
+
+        await knowledge.ProcessNextAsync(CancellationToken.None);
+
+        Assert.Equal("summarised", (await Stored("b")).Status);
+        Assert.Equal(0, distil.Runs);
+        await knowledge.ProcessNextAsync(CancellationToken.None); // b's own knowledge job was queued after a's: a runs first
+        Assert.Equal(1, distil.Runs);
     }
 
     [Fact]
