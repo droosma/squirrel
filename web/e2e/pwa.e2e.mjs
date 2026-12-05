@@ -1120,6 +1120,13 @@ test('list: at 1280 px the filters are a left pane and the cards form a grid; th
     assert.equal(await p.evaluate(`getComputedStyle(document.getElementById('filter-summary')).display`), 'none');
     const pane = await box('#filter-panel');
     assert.ok(pane.width >= 260 && pane.width <= 280 && pane.left === 0 && pane.height > 600, `pane ${JSON.stringify(pane)}`);
+    await p.evaluate(`localStorage.setItem('squirrel.filterPane', 'collapsed')`);
+    await p.goto(`${base}/index.html?q=Desktop`); // 4 narrower cards: the menu stays on the chip row
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 4`, { what: 'rows' });
+    assert.equal(await p.evaluate(`[...document.querySelectorAll('#server-list .row-menu')].every((m) => m.getBoundingClientRect().top < m.closest('li').getBoundingClientRect().top + 40)`), true, 'menu on the chip row');
+    await p.evaluate(`localStorage.removeItem('squirrel.filterPane')`);
+    await p.goto(`${base}/index.html?q=Desktop`);
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === 4`, { what: 'rows' });
     const tops = await p.evaluate(`[...document.querySelectorAll('#server-list li')].map((li) => Math.round(li.getBoundingClientRect().top))`);
     assert.equal(tops.filter((t) => t === tops[0]).length, 3, `3 cards in the first row: ${tops}`);
 
