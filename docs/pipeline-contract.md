@@ -207,8 +207,8 @@ Each step result has the fields in the client contract ("Step results"), includi
 | `GenericHttpFetch` | user agent, maximum bytes, maximum redirects |
 | `Readability` | minimum text length, metadata extraction version (`metadata=3`) |
 | `InstagramCaption` | minimum caption length, metadata extraction version (`metadata=3`) |
-| `YouTubeMetadata` | yt-dlp flags version, `YouTube:MaxDurationMinutes` |
-| `YouTubeTranscript` | `YouTube:Captions`, transcription model and language, `YouTube:MaxDurationMinutes` |
+| `YouTubeMetadata` | yt-dlp flags version, `Media:MaxDurationMinutes` |
+| `YouTubeTranscript` | `YouTube:Captions`, transcription model and language, `Media:MaxDurationMinutes` |
 | `GitHubLinks` | `links=2` |
 | `KnowledgeDistil` | model, text cut (`maxTextChars=8000`), candidate limit (5), merge threshold (0.8), both system prompts, both JSON schemas |
 | `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt, maximum new tags (`maxNewTags=3`). Handler version 4 (D79) adds the note block to the input, so items get a new config hash. The note goes into the input in its own `<<<NOTE-nonce START>>>`/`END` block after the page block, with the same nonce. It is user data and never changes the task. An item without a note (or a blank one) gets the input without the block. A note edited by PATCH is read on the next run; nothing re-runs by itself |
@@ -240,16 +240,16 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 
 ## YouTube handlers (D71 to D77)
 
-Only for `sourceType` `youtube` with a video id in the URL (a watch, shorts, embed, live, `v` or youtu.be URL; a channel or playlist URL has none and keeps the generic handlers, CQ-12-14). They are registered before the generic handlers, and only when `YouTube:Enabled` is `true` (default `false`). While it is `false`, `youtube` items use the generic handlers (`GenericHttpFetch`, `ReadabilityExtract`), because `YouTubeMetadata` writes no `html` artifact and `ReadabilityExtract` needs one. #296 turns it on, when `YouTubeTranscript` exists. `YouTube:YtDlpPath` is the yt-dlp binary (default `yt-dlp`; the guest sets `/usr/local/lib/squirrel/ytdlp/yt-dlp`). The plan keeps the four steps; progress shows no new step.
+Only for `sourceType` `youtube` with a video id in the URL (a watch, shorts, embed, live, `v` or youtu.be URL; a channel or playlist URL has none and keeps the generic handlers, CQ-12-14). They are registered before the generic handlers, and only when `Media:Enabled` is `true` (default `false`). While it is `false`, `youtube` items use the generic handlers (`GenericHttpFetch`, `ReadabilityExtract`), because `YouTubeMetadata` writes no `html` artifact and `ReadabilityExtract` needs one. #296 turns it on, when `YouTubeTranscript` exists. The shared audio settings live in section `Media` (D84); the old `YouTube:*` names of them are read for one release when the `Media:*` key is not set, with a deprecation line in the log. `Media:YtDlpPath` is the yt-dlp binary (default `yt-dlp`; the guest sets `/usr/local/lib/squirrel/ytdlp/yt-dlp`). The plan keeps the four steps; progress shows no new step.
 
-1. `YouTubeMetadata` (`fetch`). The id comes from the URL and must match `^[A-Za-z0-9_-]{11}$`. The handler builds `https://www.youtube.com/watch?v=<id>` itself and never passes the saved URL to yt-dlp. It runs `yt-dlp --dump-single-json` (no download) and stores `video.json` and `title`. It stops with `needs-extractor` when the video is live or upcoming, has no usable metadata, or lasts longer than `YouTube:MaxDurationMinutes` and has no captions (see below).
-2. `YouTubeTranscript` (`extract`). Order: manual captions, then auto-captions, then audio transcription (D72). `YouTube:Captions` = `manual-then-auto` (default), `manual` or `off`. `YouTube:CaptionLanguage` (default `en`) picks the caption language; no caption in it means audio transcription. A VTT caption becomes plain text and the repeated lines of rolling auto-captions are dropped. The text goes into the artifact `text`. Audio transcription downloads the audio, converts it to 16 kHz mono WAV and calls `ITranscriber` (whisper.cpp, D73). The temp folder `<YouTube:TempRoot>/squirrel-yt-<runId>/` (the guest sets `/var/lib/squirrel-worker/tmp`; empty means the system temp folder) is deleted when the step ends, also on failure and cancel. Folders older than 1 hour are deleted at worker start. Settings of the audio path: `YouTube:FfmpegPath`, `YouTube:WhisperPath`, `YouTube:WhisperModelPath`, `YouTube:WhisperLanguage` (default `auto`), `YouTube:DownloadTimeout`, `YouTube:ConvertTimeout`, `YouTube:TranscriptionTimeoutFactor` (default 2), `YouTube:MaxAudioMegabytes` (default 200). whisper.cpp runs under `nice -n 10`.
+1. `YouTubeMetadata` (`fetch`). The id comes from the URL and must match `^[A-Za-z0-9_-]{11}$`. The handler builds `https://www.youtube.com/watch?v=<id>` itself and never passes the saved URL to yt-dlp. It runs `yt-dlp --dump-single-json` (no download) and stores `video.json` and `title`. It stops with `needs-extractor` when the video is live or upcoming, has no usable metadata, or lasts longer than `Media:MaxDurationMinutes` and has no captions (see below).
+2. `YouTubeTranscript` (`extract`). Order: manual captions, then auto-captions, then audio transcription (D72). `YouTube:Captions` = `manual-then-auto` (default), `manual` or `off`. `YouTube:CaptionLanguage` (default `en`) picks the caption language; no caption in it means audio transcription. A VTT caption becomes plain text and the repeated lines of rolling auto-captions are dropped. The text goes into the artifact `text`. Audio transcription downloads the audio, converts it to 16 kHz mono WAV and calls `ITranscriber` (whisper.cpp, D73). The temp folder `<Media:TempRoot>/squirrel-yt-<runId>/` (the guest sets `/var/lib/squirrel-worker/tmp`; empty means the system temp folder) is deleted when the step ends, also on failure and cancel. Folders older than 1 hour are deleted at worker start. Settings of the audio path: `Media:FfmpegPath`, `Media:WhisperPath`, `Media:WhisperModelPath`, `Media:WhisperLanguage` (default `auto`), `Media:DownloadTimeout`, `Media:ConvertTimeout`, `Media:TranscriptionTimeoutFactor` (default 2), `Media:MaxAudioMegabytes` (default 200). whisper.cpp runs under `nice -n 10`.
 3. Every yt-dlp request goes through the loopback proxy of D75. No cookies, no login.
 4. The step result records `source`, `durationSeconds` and `ytDlpVersion`, so the history shows which version and which source made a transcript.
 
 | Case | Status | `error` of the step |
 |---|---|---|
-| Duration over `YouTube:MaxDurationMinutes` and no usable captions | `needs-extractor` | `youtube-too-long: <minutes> min, limit <n>` |
+| Duration over `Media:MaxDurationMinutes` and no usable captions | `needs-extractor` | `youtube-too-long: <minutes> min, limit <n>` |
 | The video is live or upcoming | `needs-extractor` | `youtube-live: the video is live or upcoming` |
 | yt-dlp fails for a reason in YouTube's answer (not network, not timeout), or YouTube blocks the request | `needs-extractor` | `youtube-extractor-failed: <first line of the error>`. A reprocess after a yt-dlp update can fix it. |
 | The proxy refuses a host that is not public IPv4 | `failed` | `blocked-address: <host>` |
@@ -257,7 +257,7 @@ Only for `sourceType` `youtube` with a video id in the URL (a watch, shorts, emb
 | Transcription timeout (2 × audio duration) | `failed` | final result, no retry |
 | Timeout of yt-dlp (metadata 60 s, download 15 min), network error | none | the handler throws: transient failure with back-off |
 
-Limits: max duration `YouTube:MaxDurationMinutes` (default 90); audio download at most 200 MB; no live stream. The children get a cleared environment (no connection string, no Claude token).
+Limits: max duration `Media:MaxDurationMinutes` (default 90); audio download at most 200 MB; no live stream. The children get a cleared environment (no connection string, no Claude token).
 
 ## GitHub links (GitHubLinks, D59)
 

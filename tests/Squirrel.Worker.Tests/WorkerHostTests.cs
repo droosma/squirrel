@@ -148,15 +148,49 @@ public class WorkerHostTests
         Assert.Equal(("opus", TimeSpan.FromMinutes(1)), (host.Services.GetRequiredService<ClaudeOptions>().Model, host.Services.GetRequiredService<ClaudeOptions>().Timeout));
     }
 
+    private MediaOptions MediaWith(Dictionary<string, string?> extra)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Settings).Concat(extra).ToDictionary(p => p.Key, p => p.Value));
+        builder.Services.AddSquirrelStorage(builder.Configuration);
+        builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
+        using var host = builder.Build();
+        return host.Services.GetRequiredService<MediaOptions>();
+    }
+
+    [Fact]
+    public void Media_keys_win_over_the_old_youtube_keys()
+    {
+        var media = MediaWith(new() { ["Media:YtDlpPath"] = "/new", ["YouTube:YtDlpPath"] = "/old", ["YouTube:MaxDurationMinutes"] = "45" });
+
+        Assert.Equal(("/new", 45), (media.YtDlpPath, media.MaxDurationMinutes));
+    }
+
+    [Fact]
+    public void The_old_youtube_keys_still_work()
+    {
+        var media = MediaWith(new() { ["YouTube:YtDlpPath"] = "/old", ["YouTube:Enabled"] = "true" });
+
+        Assert.Equal(("/old", true), (media.YtDlpPath, media.Enabled));
+    }
+
+    [Fact]
+    public void Without_media_or_youtube_keys_the_defaults_apply()
+    {
+        var media = MediaWith([]);
+
+        Assert.Equal(("yt-dlp", 90, false), (media.YtDlpPath, media.MaxDurationMinutes, media.Enabled));
+    }
+
     [Fact]
     public void The_youtube_fetch_handler_comes_before_the_generic_one_and_its_settings_bind()
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Settings)
         {
-            ["YouTube:Enabled"] = "true",
-            ["YouTube:YtDlpPath"] = "/opt/yt-dlp",
-            ["YouTube:MaxDurationMinutes"] = "30",
+            ["Media:Enabled"] = "true",
+            ["Media:YtDlpPath"] = "/opt/yt-dlp",
+            ["Media:MaxDurationMinutes"] = "30",
         });
         builder.Services.AddSquirrelStorage(builder.Configuration);
         builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
@@ -171,7 +205,7 @@ public class WorkerHostTests
         Assert.IsType<YouTubeTranscript>(registry.Plan(Items.New("a", url: "https://youtu.be/dQw4w9WgXcQ")).Single(p => p.Step == PipelineSteps.Extract).Handler);
         Assert.IsType<ReadabilityExtract>(registry.Plan(Items.New("b", url: "https://example.com/a")).Single(p => p.Step == PipelineSteps.Extract).Handler);
         Assert.IsType<GenericHttpFetch>(generic);
-        Assert.Equal(("/opt/yt-dlp", 30), (provider.GetRequiredService<YouTubeOptions>().YtDlpPath, provider.GetRequiredService<YouTubeOptions>().MaxDurationMinutes));
+        Assert.Equal(("/opt/yt-dlp", 30), (provider.GetRequiredService<MediaOptions>().YtDlpPath, provider.GetRequiredService<MediaOptions>().MaxDurationMinutes));
         Assert.Contains("maxDurationMinutes=30", youtube!.Configuration);
         Assert.NotNull(provider.GetRequiredService<IYtDlpRunner>());
         Assert.NotEqual(0, provider.GetRequiredService<PublicAddressProxy>().Port);

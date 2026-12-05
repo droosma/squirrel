@@ -5,10 +5,10 @@ using Squirrel.Core;
 
 namespace Squirrel.Pipeline;
 
-/// <summary>YouTube settings (configuration section YouTube).</summary>
-public sealed class YouTubeOptions
+/// <summary>Media settings (configuration section Media, D84): download, transcription, limits and paths shared by every audio source.</summary>
+public sealed class MediaOptions
 {
-    /// <summary>Register YouTubeMetadata and YouTubeTranscript (D71 note). Off until #296 turns it on.</summary>
+    /// <summary>Register the media handlers (D71 note). Off until #296 turns it on.</summary>
     public bool Enabled { get; set; }
 
     /// <summary>The yt-dlp binary (D74).</summary>
@@ -18,12 +18,6 @@ public sealed class YouTubeOptions
     public int MaxDurationMinutes { get; set; } = 90;
 
     public TimeSpan MetadataTimeout { get; set; } = TimeSpan.FromSeconds(60);
-
-    /// <summary><c>manual-then-auto</c> (default), <c>manual</c> or <c>off</c> (D72).</summary>
-    public string Captions { get; set; } = "manual-then-auto";
-
-    /// <summary>The caption language (yt-dlp --sub-langs <c>&lt;value&gt;.*</c>). No caption in this language: audio transcription.</summary>
-    public string CaptionLanguage { get; set; } = "en";
 
     public TimeSpan DownloadTimeout { get; set; } = TimeSpan.FromMinutes(15);
 
@@ -47,6 +41,16 @@ public sealed class YouTubeOptions
     public string WhisperLanguage { get; set; } = "auto";
 }
 
+/// <summary>YouTube-only settings (configuration section YouTube).</summary>
+public sealed class YouTubeOptions
+{
+    /// <summary><c>manual-then-auto</c> (default), <c>manual</c> or <c>off</c> (D72).</summary>
+    public string Captions { get; set; } = "manual-then-auto";
+
+    /// <summary>The caption language (yt-dlp --sub-langs <c>&lt;value&gt;.*</c>). No caption in this language: audio transcription.</summary>
+    public string CaptionLanguage { get; set; } = "en";
+}
+
 /// <summary>
 /// Fetch step for a youtube item (D71, D75): yt-dlp --dump-single-json, no download, through the loopback proxy.
 /// The URL comes from the video id, never from the saved URL. Writes video.json and title.
@@ -54,7 +58,7 @@ public sealed class YouTubeOptions
 /// A YouTube answer yt-dlp cannot use: needs-extractor (youtube-extractor-failed). The proxy refused a host: failed (blocked-address).
 /// A timeout or a network error throws, so the worker retries later.
 /// </summary>
-public sealed partial class YouTubeMetadata(IYtDlpRunner runner, PublicAddressProxy proxy, YouTubeOptions options) : IHandler
+public sealed partial class YouTubeMetadata(IYtDlpRunner runner, PublicAddressProxy proxy, MediaOptions options) : IHandler
 {
     /// <summary>Raise when the fixed yt-dlp flags change, so the config hash changes.</summary>
     private const string FlagsVersion = "1";

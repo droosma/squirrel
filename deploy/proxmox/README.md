@@ -132,7 +132,7 @@ The answers go into the container in a file with mode 0600. The installer reads 
   | File | Owner, mode | Holds |
   |---|---|---|
   | `squirrel.env` | `root:squirrel` 0640 | web host config, OAuth secrets, the `squirrel_app` password, `AllowedHosts` = the host name, `localhost` and `127.0.0.1`, `Auth__ExtensionOrigins` |
-  | `worker.env` | `root:squirrel-worker` 0640 | worker config, the `squirrel_app` password |
+  | `worker.env` | `root:squirrel-worker` 0640 | worker config (`Media__YtDlpPath` for the media tools, D84), the `squirrel_app` password |
   | `claude.env` | `root:squirrel-claude` 0640 | the Claude Code token (D82). The CLI runs as `squirrel-claude` through `doas` |
   | `migrate.env` | `root:root` 0600 | the `squirrel` owner password for the migration bundle |
 

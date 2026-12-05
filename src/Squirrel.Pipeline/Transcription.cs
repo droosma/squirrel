@@ -40,7 +40,7 @@ public sealed class WhisperCppTranscriber(string path, string modelPath, string 
     {
         if (modelPath.Length == 0)
         {
-            throw new InvalidOperationException("YouTube:WhisperModelPath is not set.");
+            throw new InvalidOperationException("Media:WhisperModelPath is not set.");
         }
 
         var result = await ChildProcess.RunAsync(

@@ -255,7 +255,7 @@ timeout 600 docker exec "$LXC" sh -c "env SQUIRREL_ALLOWED_USERS=github:42,githu
 check "second run keeps the DB password" sh -c "[ \"\$(timeout 30 docker exec $LXC grep ^Postgres__ConnectionString= /etc/squirrel/squirrel.env)\" = \"\$1\" ]" _ "$before"
 check "second run applies the new allow-list" lxc "grep -qx \"Auth__AllowedUsers='github:42,github:43'\" /etc/squirrel/squirrel.env"
 check "second run keeps the other values" lxc "grep -qx \"SQUIRREL_GH_CLIENT_ID='test-client-id'\" /etc/squirrel/squirrel.env"
-check "the worker env has the yt-dlp path and no YouTube__Enabled" lxc "grep -qx \"YouTube__YtDlpPath='/usr/local/lib/squirrel/ytdlp/yt-dlp'\" /etc/squirrel/worker.env && ! grep -q YouTube__Enabled /etc/squirrel/worker.env"
+check "the worker env has the Media yt-dlp path, no YouTube__ line and no Media__Enabled (D84)" lxc "grep -qx \"Media__YtDlpPath='/usr/local/lib/squirrel/ytdlp/yt-dlp'\" /etc/squirrel/worker.env && ! grep -q YouTube__ /etc/squirrel/worker.env && ! grep -q Media__Enabled /etc/squirrel/worker.env"
 check "the worker env polls lane knowledge and names the owner (D83)" lxc "grep -qx \"Worker__Lanes='default,media,knowledge'\" /etc/squirrel/worker.env && grep -qx \"Knowledge__Owner='github:42'\" /etc/squirrel/worker.env"
 check "second run keeps the Claude token" lxc "grep -qx \"CLAUDE_CODE_OAUTH_TOKEN='test-claude-token'\" /etc/squirrel/claude.env"
 check "env file is still root:squirrel 0640" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/squirrel.env)\" = 'root:squirrel 640' ]"
@@ -288,12 +288,13 @@ gh_api="SQUIRREL_GITHUB_API=$API"
 check "squirrel-update (latest) refuses a release without .sigstore.json" lxc_refused "sigstore.json is missing" "$gh_api squirrel-update"
 check "current release is still $V1" current_is "$V1"
 # A guest from before D74: no media packages, no cron file, no yt-dlp. squirrel-update must bring them in.
+lxc "sed -i 's/^Media__YtDlpPath=/YouTube__YtDlpPath=/' /etc/squirrel/worker.env"
 lxc "apk del -q ffmpeg quickjs; rm -rf /etc/periodic/daily/squirrel-ytdlp-update /usr/local/lib/squirrel/ytdlp /usr/local/bin/squirrel-ytdlp-update /usr/local/bin/squirrel-media-selftest"
 lxc "$gh_api squirrel-update --skip-provenance" || fail "squirrel-update (latest) exits 0"
 check "squirrel-update without --version installs the latest release $V4" current_is "$V4"
 check "/health is 200 after the update to the latest release" healthy
 check "squirrel-update installs ffmpeg, quickjs, gnupg, the cron file, the links and yt-dlp on an old guest" lxc "apk info -e ffmpeg quickjs gnupg | wc -l | grep -qx 3 && [ -x /etc/periodic/daily/squirrel-ytdlp-update ] && [ -L /usr/local/bin/squirrel-media-selftest ] && /usr/local/lib/squirrel/ytdlp/yt-dlp --version"
-check "squirrel-update keeps one yt-dlp path line in the worker env" lxc "[ \"\$(grep -c ^YouTube__YtDlpPath= /etc/squirrel/worker.env)\" = 1 ]"
+check "squirrel-update rewrites the old YouTube__YtDlpPath line to one Media__YtDlpPath line (D84)" lxc "[ \"\$(grep -c ^Media__YtDlpPath= /etc/squirrel/worker.env)\" = 1 ] && ! grep -q ^YouTube__YtDlpPath= /etc/squirrel/worker.env"
 latest_again() { local out; if out="$(lxc "$gh_api squirrel-update 2>&1")" && [[ "$out" == *"already the current release"* && "$out" != *Downloading* ]]; then return 0; fi; echo "$out"; return 1; }
 check "squirrel-update on the latest release does nothing (no download)" latest_again
 check "squirrel-update --version refuses a release that holds another version" \
