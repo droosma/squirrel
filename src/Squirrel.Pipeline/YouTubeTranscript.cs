@@ -31,7 +31,7 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
 
     public IReadOnlyList<string> Outputs => [Artifacts.Text];
 
-    public bool CanHandle(CaptureItem item) => item.SourceType == SourceTypes.YouTube;
+    public bool CanHandle(CaptureItem item) => item.SourceType == SourceTypes.YouTube && YouTubeMetadata.VideoId(item.Url) is not null;
 
     /// <summary>Deletes run folders older than one hour: a killed worker leaves them (D76). Call once at worker start.</summary>
     public static void CleanStale(string tempRoot)

@@ -58,10 +58,30 @@ public static partial class TagRules
                 return null;
             }
 
-            raw.Add(element.GetString()!);
+            if (!TryGetString(element, out var text))
+            {
+                return null;
+            }
+
+            raw.Add(text!);
         }
 
         return NormalizeList(raw);
+    }
+
+    /// <summary>The string of a JSON string or null element. False for a lone surrogate escape, which <c>GetString</c> rejects (CQ-12-12).</summary>
+    public static bool TryGetString(JsonElement element, out string? text)
+    {
+        try
+        {
+            text = element.GetString();
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            text = null;
+            return false;
+        }
     }
 
     public static ErrorResponse InvalidTags() =>

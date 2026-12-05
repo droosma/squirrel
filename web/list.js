@@ -389,7 +389,11 @@ async function pollOne(id, { li, baseline }) {
     return 'retry'; // offline: try again on the next tick
   }
   if (res.status === 401 || res.status === 403 || res.type === 'opaqueredirect') return 'auth';
-  if (res.status === 404) watched.delete(id);
+  if (res.status === 404) {
+    watched.delete(id);
+    showBar(li, null); // the item is gone: no bar
+    return 'ok';
+  }
   const item = res.ok ? await res.json().catch(() => null) : null;
   if (!item || !li.isConnected) return 'retry';
   applyItem(li, item);

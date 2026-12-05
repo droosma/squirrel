@@ -361,8 +361,26 @@ public class JobProcessorTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => processor.ProcessNextAsync(shutdown.Token));
 
         Assert.Equal("summarised", (await Stored("a")).Status);
+        Assert.Null((await Stored("a")).Progress);
         var again = await queue.ClaimAsync(options.Lease, null, CancellationToken.None);
         Assert.Equal(1, again?.Attempts);
+    }
+
+    [Fact]
+    public async Task A_finished_item_is_completed_not_failed_when_the_job_is_over_the_attempt_limit()
+    {
+        await store.CreateIfAbsentAsync(Items.New("a", status: "summarised"), CancellationToken.None);
+        await Enqueue("a");
+        for (var crash = 0; crash < options.MaxAttempts; crash++)
+        {
+            await queue.ClaimAsync(options.Lease, null, CancellationToken.None);
+            time.Now += options.Lease + TimeSpan.FromSeconds(1);
+        }
+
+        await processor.ProcessNextAsync(CancellationToken.None);
+
+        Assert.Equal("summarised", (await Stored("a")).Status);
+        Assert.Empty(queue.PoisonMessages);
     }
 
     [Fact]

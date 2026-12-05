@@ -310,6 +310,14 @@ public class CaptureEndpointsTests
         Assert.Equal("n", store.Items[Id].Note);
     }
 
+    [Theory]
+    [InlineData("""{"note":"x\ud83d"}""")]
+    [InlineData("""{"tags":["x\ud83d"]}""")]
+    public async Task Patch_with_a_lone_surrogate_escape_is_400_not_500(string body)
+    {
+        Assert.Equal(400, (await Patch(Id, body)).Status);
+    }
+
     [Fact]
     public async Task Patch_is_200_with_the_list_item_and_does_not_enqueue()
     {

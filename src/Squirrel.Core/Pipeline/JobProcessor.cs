@@ -88,16 +88,16 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
             return;
         }
 
-        if (job.Attempts > options.MaxAttempts)
-        {
-            await PoisonAsync(job, await LastErrorAsync(item.Id, cancellationToken), cancellationToken);
-            return;
-        }
-
         if (message.Reason != ProcessingReason.Reprocess && FinalStatuses.Contains(item.Status))
         {
             logger.LogInformation("{ItemId}: status is {Status}; {Reason} job {JobId} skipped.", item.Id, item.Status, message.Reason, job.Id);
             await LeaseResultAsync(queue.CompleteAsync(job, cancellationToken), job, "complete");
+            return;
+        }
+
+        if (job.Attempts > options.MaxAttempts)
+        {
+            await PoisonAsync(job, await LastErrorAsync(item.Id, cancellationToken), cancellationToken);
             return;
         }
 
@@ -164,7 +164,7 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         using var limit = new CancellationTokenSource(StopTimeout);
         try
         {
-            await store.UpdatePipelineAsync(job.Message.ItemId, i => i.Status == CaptureStatus.Processing ? i with { Status = statusBefore } : i, limit.Token);
+            await store.UpdatePipelineAsync(job.Message.ItemId, i => i.Status == CaptureStatus.Processing ? i with { Status = statusBefore, Progress = null } : i, limit.Token);
             await LeaseResultAsync(queue.ReleaseAsync(job, TimeSpan.Zero, limit.Token), job, "release");
             logger.LogInformation("{ItemId}: stopped by shutdown; job {JobId} released.", job.Message.ItemId, job.Id);
         }

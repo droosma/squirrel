@@ -73,7 +73,7 @@ Smallest useful set. All three are read-only and carry the `readOnlyHint` annota
 
 | Tool | Input | Maps to | Output |
 |---|---|---|---|
-| `search_items` | `q`, `tags[]`, `untagged`, `statuses[]`, `sourceTypes[]`, `archived` (`false`/`true`/`all`), `pageSize`, `continuationToken` | `CaptureEndpoints.ListAsync` (`CaptureEndpoints.cs:42`), same parameters and limits as `GET /api/captures` (contract, "GET /api/captures") | A page of list items (no `text`, no `steps`), newest first, and the next token. Titles and notes are wrapped (Q4). |
+| `search_items` | `q`, `tag[]`, `untagged` (string), `status[]`, `sourceType[]`, `archived` (`false`/`true`/`all`), `pageSize` (string), `continuationToken` (names as the `GET /api/captures` query) | `CaptureEndpoints.ListAsync` (`CaptureEndpoints.cs:42`), same parameters and limits as `GET /api/captures` (contract, "GET /api/captures") | A page of list items (no `text`, no `steps`), newest first, and the next token. Titles and notes are wrapped (Q4). |
 | `get_item` | `id` | `CaptureEndpoints.GetAsync` (`:78`) | The full item: `summary`, `text`, `note`, `tags`, `links`, `problem`, latest `steps`. Wrapped (Q4). 404 becomes a tool error. |
 | `list_tags` | none | `CaptureEndpoints.ListTagsAsync` (`:132`, `ICaptureStore.ListTagsAsync`, `Ports.cs:42`) | Tags with count, last used and top hosts. Helps the model pick `tags` for search. |
 

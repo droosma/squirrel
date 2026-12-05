@@ -87,13 +87,14 @@ The runner sets `progress` to `null` in the same update that sets a final status
 
 - A message can point to a deleted item. The worker then completes the job and does no work. Later writes to a deleted item do nothing; the worker never creates an item again.
 - The worker skips a `captured` or `sweep` job when the item already has a final status (`summarised`, `processed`, `needs-extractor`, `failed`, `blocked-auth`). It always runs a `reprocess` job.
+- An item in a final status is skipped before the attempts check (except a `reprocess` job), so a lost `Complete` on the last attempt does not fail a finished item.
 - A claim with more attempts than `Worker:MaxAttempts` poisons the job and sets the item to `failed` with a `pipeline` step that says why (D18). So does a transient failure on the last allowed attempt.
 - A transient failure (a handler throws, or a store call of the run throws) abandons the job with back-off: `RetryBaseDelay * 2^(attempt - 1)`, at most `RetryMaxDelay`.
 - One worker loop. It claims from the lanes in `Worker:Lanes` (comma-separated, priority order, `default` is the default lane; default `default,media`): the first lane with a visible job wins. No parallel jobs. A job in lane `media` can run for an hour and is not preempted, so a web item that arrives during it waits (D77).
 - While a job runs, the worker renews its lease every third of `Worker:Lease`. When a renewal finds the lease lost, the worker stops the run and leaves the job and the item to the new claimer.
-- Shutdown during a run: the worker stops the run, sets the item status back to the status it had before the run (when it is still `processing`), and releases the job (the attempt does not count).
+- Shutdown during a run: the worker stops the run, sets the item status back to the status it had before the run and `progress` to null (when it is still `processing`), and releases the job (the attempt does not count).
 - A run that ends `blocked-quota` releases the job with `Worker:QuotaDelay`; any other finished run completes it.
-- Complete, abandon, release and poison respect a lost lease: when one returns false, the worker logs it and changes nothing else. A lost lease on poison does not set the item to `failed`.
+- Complete, abandon, release and poison respect a lost lease: when one returns false, the worker logs it and changes nothing else. On poison the worker sets the item to `failed` before it calls the queue, so a poison that finds the lease lost still leaves the item `failed`. The reason: a poison that throws leaves the job in the queue, and the next claim poisons it again (CQ-6).
 - The sweep (D19) runs only when the queue is empty for the lanes in `Worker:Lanes` (`IsEmpty(lanes)`). A job in a lane the worker does not serve does not stop the sweep, and the sweep skips items of such a lane (no other worker is known to claim them). Then it queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`. So it never queues a second job for an item that has one. Items stuck during a backlog wait until the backlog is done.
 
 ## Plan (D51)
@@ -110,7 +111,7 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `extract` | `YouTubeTranscript` (only `sourceType` `youtube`, D71) | `video.json` | `text` |
 | `extract` | `InstagramCaption` (only `sourceType` `instagram`, D58) | `page.html`, `page.json` | `text`, `title` |
 | `extract` | `Readability` | `page.html`, `page.json` | `text`, `title` |
-| `summarise` | `ClaudeCodeHeadless` | `text`, `title`, and the item `note` (D79) | `summary-title` (written only when not empty; the summary goes into the item). A `text` longer than `Claude:MaxInputChars` is split at spaces into parts of at most that size (at most 8 parts; the rest is cut). Each part gets its own call, and the last call reads the part summaries, so the summary covers the whole text. |
+| `summarise` | `ClaudeCodeHeadless` | `text`, `title`, and the item `note` (D79) | `summary-title` (always written; empty when the title is empty after cleaning, so an earlier title does not stay; the summary goes into the item). A `text` longer than `Claude:MaxInputChars` is split at spaces into parts of at most that size (at most 8 parts; the rest is cut). Each part gets its own call, and the last call reads the part summaries, so the summary covers the whole text. |
 | `links` | `GitHubLinks` (D59) | `text`, `title` | none (the links go into the item) |
 
 `links` is an **optional** step: a plan has it only when a handler is registered. `GitHubLinks` handles every item, but does work only for `instagram` items.
@@ -158,7 +159,7 @@ Large or intermediate data is not in the item. It is in the content store, one t
 | `text` | The extracted main text. |
 | `title` | The page title from the extract step, else the shared title, else empty. |
 | `video.json` | `{ "id", "title", "uploader", "duration" (seconds), "captionLanguages" (array), "isLive" }` from `yt-dlp --dump-single-json` (D71). Written by `YouTubeMetadata`; read by `YouTubeTranscript`. |
-| `summary-title` | The title from the summary step (D62): plain text, at most 80 characters. Not stored when empty after cleaning. A run from `links` reads it when stored. |
+| `summary-title` | The title from the summary step (D62): plain text, at most 80 characters. Stored as an empty text when the title is empty after cleaning. A run from `links` reads it when stored. |
 
 Later handlers add artifacts with new names. Audio is not an artifact: the content store holds text only, and the audio lives in a per-run temp folder that the step deletes.
 Before D51, the extracted text was stored under the name `extract/Readability/1`. Such items have no `text` artifact, so a reprocess from `summarise` runs every step.
@@ -205,7 +206,7 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 
 ## YouTube handlers (D71 to D77)
 
-Only for `sourceType` `youtube`. They are registered before the generic handlers, and only when `YouTube:Enabled` is `true` (default `false`). While it is `false`, `youtube` items use the generic handlers (`GenericHttpFetch`, `ReadabilityExtract`), because `YouTubeMetadata` writes no `html` artifact and `ReadabilityExtract` needs one. #296 turns it on, when `YouTubeTranscript` exists. `YouTube:YtDlpPath` is the yt-dlp binary (default `yt-dlp`; the guest sets `/usr/local/lib/squirrel/ytdlp/yt-dlp`). The plan keeps the four steps; progress shows no new step.
+Only for `sourceType` `youtube` with a video id in the URL (a watch, shorts, embed, live, `v` or youtu.be URL; a channel or playlist URL has none and keeps the generic handlers, CQ-12-14). They are registered before the generic handlers, and only when `YouTube:Enabled` is `true` (default `false`). While it is `false`, `youtube` items use the generic handlers (`GenericHttpFetch`, `ReadabilityExtract`), because `YouTubeMetadata` writes no `html` artifact and `ReadabilityExtract` needs one. #296 turns it on, when `YouTubeTranscript` exists. `YouTube:YtDlpPath` is the yt-dlp binary (default `yt-dlp`; the guest sets `/usr/local/lib/squirrel/ytdlp/yt-dlp`). The plan keeps the four steps; progress shows no new step.
 
 1. `YouTubeMetadata` (`fetch`). The id comes from the URL and must match `^[A-Za-z0-9_-]{11}$`. The handler builds `https://www.youtube.com/watch?v=<id>` itself and never passes the saved URL to yt-dlp. It runs `yt-dlp --dump-single-json` (no download) and stores `video.json` and `title`. It stops with `needs-extractor` when the video is live or upcoming, has no usable metadata, or lasts longer than `YouTube:MaxDurationMinutes` and has no captions (see below).
 2. `YouTubeTranscript` (`extract`). Order: manual captions, then auto-captions, then audio transcription (D72). `YouTube:Captions` = `manual-then-auto` (default), `manual` or `off`. `YouTube:CaptionLanguage` (default `en`) picks the caption language; no caption in it means audio transcription. A VTT caption becomes plain text and the repeated lines of rolling auto-captions are dropped. The text goes into the artifact `text`. Audio transcription downloads the audio, converts it to 16 kHz mono WAV and calls `ITranscriber` (whisper.cpp, D73). The temp folder `<YouTube:TempRoot>/squirrel-yt-<runId>/` (the guest sets `/var/lib/squirrel-worker/tmp`; empty means the system temp folder) is deleted when the step ends, also on failure and cancel. Folders older than 1 hour are deleted at worker start. Settings of the audio path: `YouTube:FfmpegPath`, `YouTube:WhisperPath`, `YouTube:WhisperModelPath`, `YouTube:WhisperLanguage` (default `auto`), `YouTube:DownloadTimeout`, `YouTube:ConvertTimeout`, `YouTube:TranscriptionTimeoutFactor` (default 2), `YouTube:MaxAudioMegabytes` (default 200). whisper.cpp runs under `nice -n 10`.
@@ -218,6 +219,7 @@ Only for `sourceType` `youtube`. They are registered before the generic handlers
 | The video is live or upcoming | `needs-extractor` | `youtube-live: the video is live or upcoming` |
 | yt-dlp fails for a reason in YouTube's answer (not network, not timeout), or YouTube blocks the request | `needs-extractor` | `youtube-extractor-failed: <first line of the error>`. A reprocess after a yt-dlp update can fix it. |
 | The proxy refuses a host that is not public IPv4 | `failed` | `blocked-address: <host>` |
+| The host has no IPv4 address | `failed` | `no-ipv4-address: <host> has no IPv4 address.` (the fetch step and the YouTube handlers) |
 | Transcription timeout (2 × audio duration) | `failed` | final result, no retry |
 | Timeout of yt-dlp (metadata 60 s, download 15 min), network error | none | the handler throws: transient failure with back-off |
 
@@ -247,8 +249,8 @@ The client sends no request to any host except `api.github.com`.
 
 | Outcome | When | Step status |
 |---|---|---|
-| auth failure | `api_error_status` 401 or 403, `api_error_type` `authentication_error`, or a text such as "Not logged in", "/login", "Failed to authenticate", "OAuth", "Invalid API key" | `blocked-auth` |
-| usage limit | `api_error_status` 429, `api_error_type` `rate_limit_error`, or a text such as "usage limit", "rate limit", "limit reached", "hit your limit" | `blocked-quota` |
+| auth failure | `api_error_status` 401 or 403, `api_error_type` `authentication_error`, an error text with the marker `authentication`, or a text such as "Not logged in", "/login", "Failed to authenticate", "OAuth", "Invalid API key" | `blocked-auth` |
+| usage limit | `api_error_status` 429, `api_error_type` `rate_limit_error`, an error text with the marker `rate_limit`, or a text such as "usage limit", "rate limit", "limit reached", "hit your limit" | `blocked-quota` |
 | other error | anything else (for example `overloaded`) | the handler throws: a transient failure with back-off |
 
 ## Knowledge store (D80, D81)

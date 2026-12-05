@@ -26,7 +26,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
         }
         catch (JsonException)
         {
-            return new EndpointResult(400, new ErrorResponse("invalid-body", "The body must be valid JSON that matches capture contract v3."));
+            return new EndpointResult(400, new ErrorResponse("invalid-body", "The body must be valid JSON that matches the capture contract."));
         }
 
         var result = await service.CaptureAsync(request, cancellationToken);
@@ -172,7 +172,12 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
             return true;
         }
 
-        fromStep = value.GetString();
+        if (!TagRules.TryGetString(value, out fromStep))
+        {
+            error = new ErrorResponse("invalid-body", "fromStep must be valid text.");
+            return false;
+        }
+
         if (PipelineSteps.InOrder.Contains(fromStep))
         {
             return true;

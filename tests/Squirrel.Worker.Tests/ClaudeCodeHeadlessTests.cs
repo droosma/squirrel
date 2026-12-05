@@ -349,12 +349,13 @@ public class ClaudeCodeHeadlessTests
     }
 
     [Fact]
-    public async Task An_emoji_only_title_gives_no_artifact()
+    public async Task An_emoji_only_title_overwrites_an_older_title_with_an_empty_artifact()
     {
         var (outcome, context, _) = await Run(() => FakeClaudeCli.WithTitle("S", "😀🔥"));
 
         Assert.Equal(StepStatus.Done, outcome.Status);
-        Assert.Null(context.Get(Artifacts.SummaryTitle));
+        Assert.Equal("", context.Get(Artifacts.SummaryTitle));
+        Assert.Contains("\"title\":null", JsonSerializer.Serialize(outcome.Result));
     }
 
     [Fact]
