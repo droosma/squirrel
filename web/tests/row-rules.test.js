@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeFilterCount, groupCount, displayUrl, archiveOutcome, isProblem, rowHeading, suggestionPatch, toneFor } from '../lib/row-rules.js';
+import { activeFilterCount, groupCount, displayUrl, archiveOutcome, isProblem, problemLine, rowHeading, suggestionPatch, toneFor } from '../lib/row-rules.js';
 });
 
 import { activeFilterCount, groupCount, displayUrl, archiveOutcome, isProblem, problemLine, suggestionPatch, toneFor } from '../lib/row-rules.js';
