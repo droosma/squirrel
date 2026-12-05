@@ -1504,7 +1504,11 @@ test('list: a created message pops the new row in at the top, once, only when it
     // The class lasts 200 ms, shorter than a poll: record it as it happens.
     await p.evaluate(`window.__pop = []; new MutationObserver(() => { const li = document.querySelector('#server-list > li.pop-in'); if (li) window.__pop.push(getComputedStyle(li).animationName); }).observe(document.getElementById('server-list'), { subtree: true, childList: true, attributes: true })`);
     mock.seed([{ id: 'n1', url: 'https://example.com/n1', title: 'Popin new', capturedAt: '2026-12-01T10:00:00.000Z', status: 'captured' }]);
-    mock.push({ type: 'created', id: 'n1' });
+    // A socket of an earlier page may still be counted, so send again until this page has its own socket (a repeat adds no row).
+    for (let i = 0; i < 30 && (await p.evaluate(`document.querySelector('#server-list > li')?.dataset.id`)) !== 'n1'; i++) {
+      mock.push({ type: 'created', id: 'n1' });
+      await sleep(300);
+    }
     await p.waitFor(`document.querySelector('#server-list > li')?.dataset.id === 'n1'`, { what: 'new row at the top' });
     assert.deepEqual(await p.evaluate(`[...new Set(window.__pop)]`), ['pop-in']);
     assert.equal(await p.evaluate(`document.getElementById('announce').textContent`), 'New item: Popin new');
