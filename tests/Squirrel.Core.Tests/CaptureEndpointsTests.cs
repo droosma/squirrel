@@ -315,7 +315,7 @@ public class CaptureEndpointsTests
     [InlineData("""{"tags":["x\ud83d"]}""")]
     public async Task Patch_with_a_lone_surrogate_escape_is_400_not_500(string body)
     {
-        Assert.Equal(400, (await Patch(Id, body)).Status);
+        Assert.Equal(400, (await Patch(Id, body)).StatusCode);
     }
 
     [Fact]
