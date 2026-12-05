@@ -60,10 +60,6 @@ public sealed class PodcastTranscript(PodcastHttp http, IAudioConverter converte
                 result["transcriptionSeconds"] = (int)watch.Elapsed.TotalSeconds;
             }
         }
-        catch (TimeoutException ex) when (ex.Message.StartsWith("transcription", StringComparison.Ordinal))
-        {
-            return StepOutcome.Stop(StepStatus.Failed, $"transcription-timeout: {ex.Message}", result);
-        }
         catch (BlockedAddressException blocked)
         {
             return StepOutcome.Stop(StepStatus.Failed, blocked.Message, result);
@@ -87,10 +83,12 @@ public sealed class PodcastTranscript(PodcastHttp http, IAudioConverter converte
         return StepOutcome.Done(result);
     }
 
+    private static readonly string[] Kinds = ["vtt", "srt", "json", "text"];
+
     /// <summary>The first published transcript that gives text, best format first. A link that fails is skipped.</summary>
     private async Task<(string? Text, string? Type)> PublishedAsync(PodcastEpisode episode, CancellationToken cancellationToken)
     {
-        foreach (var link in episode.Transcripts.OrderBy(t => Rank(t.Type)))
+        foreach (var (link, kind) in episode.Transcripts.Select(t => (Link: t, Kind: Kind(t.Type))).Where(t => t.Kind is not "html").OrderBy(t => Array.IndexOf(Kinds, t.Kind)))
         {
             var response = await http.GetAsync(new Uri(link.Url), cancellationToken);
             if (response.Body is not { Length: > 0 } body || response.Status is < 200 or > 299)
@@ -99,12 +97,10 @@ public sealed class PodcastTranscript(PodcastHttp http, IAudioConverter converte
             }
 
             var raw = System.Text.Encoding.UTF8.GetString(body);
-            var kind = Kind(link.Type, response.MediaType, raw);
             var text = kind switch
             {
                 "vtt" or "srt" => VttParser.ToText(raw),
                 "json" => FromJson(raw),
-                "html" => "",
                 _ => string.Join(' ', raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)),
             };
             if (text.Length > 0)
@@ -116,21 +112,15 @@ public sealed class PodcastTranscript(PodcastHttp http, IAudioConverter converte
         return (null, null);
     }
 
-    private static int Rank(string type) => Kind(type, "", "") switch { "vtt" => 0, "srt" => 1, "json" => 2, "text" => 3, _ => 4 };
-
-    private static string Kind(string type, string mediaType, string raw)
+    /// <summary>The format of a <c>podcast:transcript</c> type: vtt, srt (also x-subrip), json, html (not used) or text.</summary>
+    private static string Kind(string type) => type.ToLowerInvariant() switch
     {
-        var t = (type.Length > 0 ? type : mediaType).ToLowerInvariant();
-        return t switch
-        {
-            _ when t.Contains("vtt") => "vtt",
-            _ when t.Contains("subrip") || t.Contains("srt") => "srt",
-            _ when t.Contains("json") => "json",
-            _ when t.Contains("html") => "html",
-            _ when raw.StartsWith("WEBVTT", StringComparison.Ordinal) => "vtt",
-            _ => "text",
-        };
-    }
+        var t when t.Contains("vtt") => "vtt",
+        var t when t.Contains("subrip") || t.Contains("srt") => "srt",
+        var t when t.Contains("json") => "json",
+        var t when t.Contains("html") => "html",
+        _ => "text",
+    };
 
     /// <summary>Podcasting 2.0 JSON: <c>segments[].body</c>. Any other shape gives no text.</summary>
     private static string FromJson(string raw)
@@ -149,10 +139,10 @@ public sealed class PodcastTranscript(PodcastHttp http, IAudioConverter converte
 
     private async Task<(string? Text, StepOutcome? Stop)> TranscribeAsync(PodcastEpisode episode, CancellationToken cancellationToken)
     {
-        var folder = YouTubeTranscript.CreateRunFolder(media);
+        var folder = CreateRunFolder();
         try
         {
-            var path = Path.Combine(folder, "audio" + Extension(episode.EnclosureUrl));
+            var path = Path.Combine(folder, "audio");
             var (status, tooLarge) = await http.DownloadAsync(new Uri(episode.EnclosureUrl), path, media.MaxAudioMegabytes * 1024L * 1024L, media.DownloadTimeout, cancellationToken);
             if (tooLarge)
             {
@@ -174,18 +164,29 @@ public sealed class PodcastTranscript(PodcastHttp http, IAudioConverter converte
             }
             catch (TimeoutException ex)
             {
-                throw new TimeoutException("transcription: " + ex.Message, ex);
+                return (null, StepOutcome.Stop(StepStatus.Failed, $"transcription-timeout: {ex.Message}"));
             }
         }
         finally
         {
-            YouTubeTranscript.TryDelete(folder);
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // YouTubeTranscript.CleanStale removes the folder at the next worker start.
+            }
         }
     }
 
-    private static string Extension(string url)
+    /// <summary>A private folder under <c>Media:TempRoot</c>. The prefix is the one that <see cref="YouTubeTranscript.CleanStale"/> removes.</summary>
+    private string CreateRunFolder()
     {
-        var ext = Path.GetExtension(new Uri(url).AbsolutePath);
-        return ext.Length is > 1 and <= 5 ? ext : ".audio";
+        var root = media.TempRoot.Length > 0 ? media.TempRoot : Path.GetTempPath();
+        var folder = Path.Combine(root, "squirrel-yt-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ChildUser.Share(folder, ChildUser.Media);
+        return folder;
     }
 }

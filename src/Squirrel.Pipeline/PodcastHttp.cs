@@ -18,93 +18,54 @@ public sealed class PodcastHttp(HttpClient http, FetchOptions options)
 
     private static readonly int[] Redirects = [301, 302, 303, 307, 308];
 
-    public static bool UsesBrowserAgent(Uri url) => url.IdnHost.Equals("pocketcasts.com", StringComparison.OrdinalIgnoreCase) || url.IdnHost.EndsWith(".pocketcasts.com", StringComparison.OrdinalIgnoreCase);
+    private static bool UsesBrowserAgent(Uri url) => url.IdnHost == "pocketcasts.com" || url.IdnHost.EndsWith(".pocketcasts.com", StringComparison.Ordinal);
 
-    /// <summary>GET with redirects. Throws <see cref="BlockedAddressException"/>, <see cref="TimeoutException"/> or <see cref="HttpRequestException"/>.</summary>
-    public async Task<PodcastResponse> GetAsync(Uri url, CancellationToken cancellationToken)
-    {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(options.Timeout);
-        try
+    /// <summary>GET with redirects, the body read up to <c>Fetch:MaxBytes</c>. Throws <see cref="BlockedAddressException"/>, <see cref="TimeoutException"/> or <see cref="HttpRequestException"/>.</summary>
+    public Task<PodcastResponse> GetAsync(Uri url, CancellationToken cancellationToken) =>
+        WithDeadlineAsync(options.Timeout, cancellationToken, async token =>
         {
-            for (var redirects = 0; ; redirects++)
+            var (response, finalUrl) = await SendFollowingAsync(url, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.5", token);
+            using var _ = response;
+            var mediaType = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() ?? "";
+            var status = (int)response.StatusCode;
+            if (!response.IsSuccessStatusCode)
             {
-                using var response = await SendAsync(url, deadline.Token);
-                if (redirects < options.MaxRedirects && RedirectTarget(response, url) is { } next)
-                {
-                    url = next;
-                    continue;
-                }
-
-                var mediaType = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() ?? "";
-                if (!response.IsSuccessStatusCode)
-                {
-                    return new PodcastResponse(url, (int)response.StatusCode, mediaType, null, false);
-                }
-
-                // An audio answer is the enclosure itself: do not read it here.
-                var body = mediaType.StartsWith("audio/", StringComparison.Ordinal) ? [] : await ReadLimitedAsync(response.Content, deadline.Token);
-                return new PodcastResponse(url, (int)response.StatusCode, mediaType, body, body is null);
+                return new PodcastResponse(finalUrl, status, mediaType, null, false);
             }
-        }
-        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-        {
-            throw new TimeoutException($"The fetch of {url.Host} took longer than {options.Timeout}.");
-        }
-        catch (HttpRequestException ex) when (ex.InnerException is BlockedAddressException blocked)
-        {
-            throw blocked;
-        }
-    }
 
-    /// <summary>Streams a 2xx answer into <paramref name="path"/>. Returns the final status; a file larger than <paramref name="maxBytes"/> gives <c>tooLarge</c>.</summary>
-    public async Task<(int Status, bool TooLarge)> DownloadAsync(Uri url, string path, long maxBytes, TimeSpan timeout, CancellationToken cancellationToken)
+            // An audio answer is the enclosure itself: do not read it here.
+            var body = mediaType.StartsWith("audio/", StringComparison.Ordinal) ? [] : await ReadLimitedAsync(response.Content, options.MaxBytes, token);
+            return new PodcastResponse(finalUrl, status, mediaType, body, body is null);
+        });
+
+    /// <summary>Streams a 2xx answer into <paramref name="path"/>. A file larger than <paramref name="maxBytes"/> gives <c>tooLarge</c>; the file is then incomplete.</summary>
+    public Task<(int Status, bool TooLarge)> DownloadAsync(Uri url, string path, long maxBytes, TimeSpan timeout, CancellationToken cancellationToken) =>
+        WithDeadlineAsync(timeout, cancellationToken, async token =>
+        {
+            var (response, _) = await SendFollowingAsync(url, "audio/*,*/*;q=0.5", token);
+            using var __ = response;
+            var status = (int)response.StatusCode;
+            if (!response.IsSuccessStatusCode)
+            {
+                return (status, false);
+            }
+
+            await using var file = File.Create(path);
+            var tooLarge = await CopyLimitedAsync(response.Content, file, maxBytes, token);
+            return (status, tooLarge);
+        });
+
+    private static async Task<T> WithDeadlineAsync<T>(TimeSpan timeout, CancellationToken cancellationToken, Func<CancellationToken, Task<T>> work)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout);
         try
         {
-            for (var redirects = 0; ; redirects++)
-            {
-                using var response = await SendAsync(url, deadline.Token, "audio/*,*/*;q=0.5");
-                if (redirects < options.MaxRedirects && RedirectTarget(response, url) is { } next)
-                {
-                    url = next;
-                    continue;
-                }
-
-                if (!response.IsSuccessStatusCode)
-                {
-                    return ((int)response.StatusCode, false);
-                }
-
-                if (response.Content.Headers.ContentLength > maxBytes)
-                {
-                    return ((int)response.StatusCode, true);
-                }
-
-                await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
-                await using var file = File.Create(path);
-                var chunk = new byte[81920];
-                long total = 0;
-                int read;
-                while ((read = await stream.ReadAsync(chunk, deadline.Token)) > 0)
-                {
-                    total += read;
-                    if (total > maxBytes)
-                    {
-                        return ((int)response.StatusCode, true);
-                    }
-
-                    await file.WriteAsync(chunk.AsMemory(0, read), deadline.Token);
-                }
-
-                return ((int)response.StatusCode, false);
-            }
+            return await work(deadline.Token);
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            throw new TimeoutException($"The download from {url.Host} took longer than {timeout}.");
+            throw new TimeoutException($"The request took longer than {timeout}.");
         }
         catch (HttpRequestException ex) when (ex.InnerException is BlockedAddressException blocked)
         {
@@ -112,17 +73,28 @@ public sealed class PodcastHttp(HttpClient http, FetchOptions options)
         }
     }
 
-    private async Task<HttpResponseMessage> SendAsync(Uri url, CancellationToken cancellationToken, string accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.5")
+    /// <summary>The answer after at most <c>Fetch:MaxRedirects</c> redirects, and its URL. The caller disposes it.</summary>
+    private async Task<(HttpResponseMessage Response, Uri Url)> SendFollowingAsync(Uri url, string accept, CancellationToken cancellationToken)
     {
-        CheckAddressLiteral(url);
-        var response = await Send(url, GenericHttpFetch.UserAgent, accept, cancellationToken);
-        if (response.StatusCode == HttpStatusCode.Forbidden && UsesBrowserAgent(url))
+        for (var redirects = 0; ; redirects++)
         {
-            response.Dispose();
-            response = await Send(url, BrowserUserAgent, accept, cancellationToken);
-        }
+            CheckAddressLiteral(url);
+            var response = await Send(url, GenericHttpFetch.UserAgent, accept, cancellationToken);
+            if (response.StatusCode == HttpStatusCode.Forbidden && UsesBrowserAgent(url))
+            {
+                response.Dispose();
+                response = await Send(url, BrowserUserAgent, accept, cancellationToken);
+            }
 
-        return response;
+            if (redirects < options.MaxRedirects && RedirectTarget(response, url) is { } next)
+            {
+                response.Dispose();
+                url = next;
+                continue;
+            }
+
+            return (response, url);
+        }
     }
 
     private async Task<HttpResponseMessage> Send(Uri url, string userAgent, string accept, CancellationToken cancellationToken)
@@ -147,30 +119,40 @@ public sealed class PodcastHttp(HttpClient http, FetchOptions options)
         Redirects.Contains((int)response.StatusCode)
         && response.Headers.Location is { } location
         && Uri.TryCreate(current, location, out var next)
-        && (next.Scheme == Uri.UriSchemeHttp || next.Scheme == Uri.UriSchemeHttps)
+        && next.Scheme is "http" or "https"
             ? next
             : null;
 
-    private async Task<byte[]?> ReadLimitedAsync(HttpContent content, CancellationToken cancellationToken)
+    /// <summary>The body, or null when it is larger than <paramref name="maxBytes"/>.</summary>
+    private static async Task<byte[]?> ReadLimitedAsync(HttpContent content, long maxBytes, CancellationToken cancellationToken)
     {
-        if (content.Headers.ContentLength > options.MaxBytes)
+        using var buffer = new MemoryStream();
+        return await CopyLimitedAsync(content, buffer, maxBytes, cancellationToken) ? null : buffer.ToArray();
+    }
+
+    /// <summary>Copies the body; true when it is larger than <paramref name="maxBytes"/> (the copy stops there).</summary>
+    private static async Task<bool> CopyLimitedAsync(HttpContent content, Stream target, long maxBytes, CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength > maxBytes)
         {
-            return null;
+            return true;
         }
 
         await using var stream = await content.ReadAsStreamAsync(cancellationToken);
-        using var buffer = new MemoryStream();
         var chunk = new byte[81920];
+        long total = 0;
         int read;
         while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
         {
-            buffer.Write(chunk, 0, read);
-            if (buffer.Length > options.MaxBytes)
+            total += read;
+            if (total > maxBytes)
             {
-                return null;
+                return true;
             }
+
+            await target.WriteAsync(chunk.AsMemory(0, read), cancellationToken);
         }
 
-        return buffer.ToArray();
+        return false;
     }
 }
