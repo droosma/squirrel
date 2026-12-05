@@ -253,11 +253,12 @@ test('list: a search with no match says so and offers a clear link', async () =>
 
 test('list: tag filter chips combine with AND; a chosen filter is removable', async () => {
   await p.goto(`${base}/index.html`);
-  await clickChip('# rust', `document.getElementById('tag-filter')`);
+  assert.ok(!(await p.evaluate(`document.getElementById('tag-filter').textContent.includes('#')`)), 'filter chips have no #');
+  await clickChip('rust', `document.getElementById('tag-filter')`);
   await listLoaded('?tag=rust');
   const rust = await serverTitles();
   assert.ok(rust.includes('Rust repo') && rust.includes('Another rust thing'));
-  await clickChip('# tools', `document.getElementById('tag-filter')`);
+  await clickChip('tools', `document.getElementById('tag-filter')`);
   await listLoaded('?tag=rust&tag=tools');
   const both = await serverTitles();
   assert.ok(both.includes('Rust repo'));
@@ -1321,6 +1322,9 @@ test('list: search and Filters share one row at 390px (#238)', async () => {
     await p.waitFor(`document.getElementById('filter-summary')`);
     const [a, b] = await p.evaluate(`[document.querySelector('input[name=q]'), document.getElementById('filter-summary')].map((e) => e.getBoundingClientRect().top)`);
     assert.ok(Math.abs(a - b) <= 4, `search ${a}px, filters ${b}px`);
+    const [sw, cw, h] = await p.evaluate(`(() => { const i = document.querySelector('input[name=q]'); const c = document.createElement('canvas').getContext('2d'); const cs = getComputedStyle(i); c.font = cs.font; const need = c.measureText(i.placeholder).width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight); return [Math.ceil(need), i.clientWidth, document.getElementById('filter-summary').getBoundingClientRect().height]; })()`);
+    assert.ok(sw <= cw, `placeholder needs ${sw}px, input is ${cw}px`);
+    assert.ok(h >= 44, `Filters tap target ${h}px`);
   } finally {
     await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
   }

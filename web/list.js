@@ -143,7 +143,7 @@ function renderTagFilter() {
     chip(`${tag} ×`, `Remove tag filter ${tag}`, 'chip chosen', () => navigate({ ...filters, tags: filters.tags.filter((t) => t !== tag) }))));
   const options = filters.untagged ? [] : tagList.filter((t) => !filters.tags.includes(t.tag)).slice(0, TAG_FILTER_OPTIONS);
   $('tag-filter-options').replaceChildren(...options.map(({ tag }) =>
-    chip(`# ${tag}`, `Filter by tag ${tag}`, 'chip suggestion', () => filterByTag(tag))));
+    chip(tag, `Filter by tag ${tag}`, 'chip suggestion', () => filterByTag(tag))));
 }
 
 async function renderLocal() {
@@ -483,7 +483,7 @@ function showBar(li, item) {
   if (box.dataset.state !== state) {
     box.dataset.state = state;
     box.querySelector('svg')?.remove();
-    box.prepend(squirrelArt(document, state, 78));
+    box.prepend(squirrelArt(document, state, state === 'holding' ? 56 : 78)); // a queued row gets the small Holding squirrel
   }
   const queued = item.status === 'captured';
   box.querySelector('.voice').textContent = queued ? QUEUED_VOICE : VOICE[state];
