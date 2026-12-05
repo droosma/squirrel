@@ -78,6 +78,30 @@ public class McpTests : IClassFixture<McpTests.Host>
     }
 
     [Fact]
+    public void Every_string_under_a_step_result_is_wrapped()
+    {
+        var body = new
+        {
+            id = "c1",
+            steps = new[]
+            {
+                new
+                {
+                    id = "s1",
+                    result = new { description = "d1", author = "a1", siteName = "n1", keywords = new[] { "k1" }, nested = new { other = "o1" } },
+                },
+            },
+        };
+
+        var json = Squirrel.Mcp.UntrustedContent.Render(body, SquirrelJson.Options);
+
+        foreach (var value in new[] { "d1", "a1", "n1", "k1", "o1" })
+        {
+            Assert.Contains($"\\n{value}\\n</untrusted-content", json);
+        }
+    }
+
+    [Fact]
     public async Task Get_item_wraps_stored_page_text_that_tries_to_close_the_wrapper()
     {
         var id = Guid.NewGuid().ToString();
@@ -286,9 +310,31 @@ public class UntrustedContentTests
 
 public class McpRateLimitTests : IDisposable
 {
-    private readonly WebHostFactory factory = new("Development", false);
+    private readonly WebHostFactory factory = new("Development", false, ("Auth:AllowedUsers", "github:42"));
 
     public void Dispose() => factory.Dispose();
+
+    [Fact]
+    public async Task A_valid_token_still_works_after_the_failure_limit_of_the_same_address()
+    {
+        var client = factory.Client();
+        var secret = (await factory.Services.GetRequiredService<AccessTokenService>().CreateAsync("github", "42", "t", CancellationToken.None)).Secret;
+        HttpRequestMessage Call(string token)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "/mcp") { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            return request;
+        }
+
+        for (var i = 0; i < McpSetup.FailureLimit + 1; i++)
+        {
+            await client.SendAsync(Call("sqp_bad"));
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await client.SendAsync(Call("sqp_bad"))).StatusCode);
+        Assert.NotEqual(HttpStatusCode.TooManyRequests, (await client.SendAsync(Call(secret))).StatusCode);
+        Assert.NotEqual(HttpStatusCode.Unauthorized, (await client.SendAsync(Call(secret))).StatusCode);
+    }
 
     [Fact]
     public async Task Failed_tokens_get_429_after_the_limit()

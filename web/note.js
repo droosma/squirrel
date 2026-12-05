@@ -38,17 +38,14 @@ onSyncResult(async (result) => {
 
 show();
 
-// S1: the first trusted input marks the share as seen, so the 10 minute promotion (lib/sync.js) may send it.
-// 'input' covers soft keyboards that send no keydown.
-const EVENTS = ['pointerdown', 'keydown', 'input'];
-for (const type of EVENTS) {
-  addEventListener(type, async function markSeen(event) {
-    if (!event.isTrusted) return;
-    for (const t of EVENTS) removeEventListener(t, markSeen);
-    const record = id ? await getRecord(id) : undefined;
-    if (record?.state === STATE.pendingNote && !record.seen) await putRecord({ ...record, seen: true });
-  });
-}
+// S1: only a trusted edit of the note field (or Save, below) marks the share as seen, so the 10 minute promotion (lib/sync.js) may send it.
+// A tap or key elsewhere on the page proves nothing (SEC-12-06). 'input' covers soft keyboards that send no keydown.
+$('note').addEventListener('input', async function markSeen(event) {
+  if (!event.isTrusted) return;
+  $('note').removeEventListener('input', markSeen);
+  const record = id ? await getRecord(id) : undefined;
+  if (record?.state === STATE.pendingNote && !record.seen) await putRecord({ ...record, seen: true });
+});
 
 async function show() {
   const record = id ? await getRecord(id) : undefined;
@@ -105,7 +102,7 @@ async function save(noteValue, tags) {
   }
   // A v1 record from an older service worker becomes v2 here, because it now has tags.
   await putRecord({
-    ...record, schemaVersion: SCHEMA_VERSION, note, tags, state: STATE.pendingSync, error: undefined, updatedAt: new Date().toISOString(),
+    ...record, schemaVersion: SCHEMA_VERSION, note, tags, seen: true, state: STATE.pendingSync, error: undefined, updatedAt: new Date().toISOString(),
   });
   // putRecord resolved on the transaction's complete event: the record is committed, so closing the page cannot lose it.
   saved = true;
