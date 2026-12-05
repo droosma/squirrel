@@ -215,6 +215,9 @@ function localItem(record) {
   return li;
 }
 
+// A failed or superseded load leaves the old rows and token: show "More" again when more pages exist.
+const showMore = () => { $('more').hidden = continuationToken === null; };
+
 // merge: a sync added items. Put the new ones at the top; keep rows, "More" pages and open edit forms.
 async function loadServer(token = null, merge = false) {
   merge &&= listLoaded; // nothing to merge into before the first full load has finished
@@ -230,6 +233,7 @@ async function loadServer(token = null, merge = false) {
   } catch {
     if (seq !== loadSeq) return;
     $('server-status').textContent = 'Offline. Only items on this device are shown.';
+    showMore();
     return;
   }
   if (seq !== loadSeq) return; // a newer load is under way: ignore this older answer
@@ -240,6 +244,7 @@ async function loadServer(token = null, merge = false) {
   }
   if (!res.ok) {
     $('server-status').textContent = `Could not load the list (HTTP ${res.status}).`;
+    showMore();
     return;
   }
 
@@ -250,6 +255,7 @@ async function loadServer(token = null, merge = false) {
   if (merge) {
     const known = new Set([...list.children].map((li) => li.dataset.id));
     list.prepend(...items.filter((item) => !known.has(item.id)).map(serverItem));
+    showMore(); // an older load that this merge superseded may have hidden the button
   } else {
     const nodes = items.map(serverItem);
     if (token) list.append(...nodes);

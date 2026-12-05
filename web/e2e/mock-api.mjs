@@ -17,7 +17,7 @@ const TYPES = {
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [],  live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12) };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12) };
   const now = () => new Date(state.clock += 1000).toISOString();
 
   function seed(items) {
@@ -36,21 +36,29 @@ export function createMockApi() {
     return counts;
   }
 
+  // Returns the matching list items, or { invalid: '<message>' } like the contract's 400 invalid-filter.
   function listItems(params) {
-    const terms = (params.get('q') ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const q = params.get('q') ?? '';
+    const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const tags = params.getAll('tag').map(normalizeTag);
     const archived = params.get('archived') ?? 'false';
-    if (params.get('untagged') === 'true' && tags.length > 0) return null;
+    const untagged = params.get('untagged');
+    const bad = (message) => ({ invalid: message });
+    if (q.length > 200) return bad('q is longer than 200 characters.');
+    if (params.getAll('tag').length > 10 || tags.some((t) => !t)) return bad('tag is not valid.');
+    if (untagged !== null && !['true', 'false', ''].includes(untagged)) return bad('untagged must be true or false.');
+    if (!['false', 'true', 'all'].includes(archived)) return bad('archived must be false, true or all.');
+    if (untagged === 'true' && tags.length > 0) return bad('untagged cannot be combined with tag.');
     return [...state.items.values()]
-      .filter((i) => terms.every((t) => [i.note, i.title, i.url].some((f) => f?.toLowerCase().includes(t))))
+      .filter((i) => terms.every((t) => [i.note, i.title, i.displayTitle, i.url, i.summary, ...i.tags].some((f) => typeof f === 'string' && f.toLowerCase().includes(t))))
       .filter((i) => tags.every((t) => i.tags.includes(t)))
-      .filter((i) => params.get('untagged') !== 'true' || i.tags.length === 0)
+      .filter((i) => untagged !== 'true' || i.tags.length === 0)
       .filter((i) => archived === 'all' || (archived === 'true') === (i.archivedAt !== null))
-      .filter((i) => !params.has('status') || params.getAll('status').includes(i.status))
-      .filter((i) => !params.has('sourceType') || params.getAll('sourceType').includes(i.sourceType))
-      .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))
-      .map(listItem);
+      .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
   }
+
+  // Counts: total and sourceType ignore their own facet; a value with count 0 is absent (contract v4).
+  const byFacet = (items, params, key) => items.filter((i) => !params.has(key) || params.getAll(key).includes(i[key]));
 
   // Contract v3: list items and PATCH responses have no text and no steps (BUG-9).
   function listItem({ text, steps, ...rest }) {
@@ -79,6 +87,7 @@ export function createMockApi() {
     if (state.forbidden) return send(res, 403);
     if (!state.auth || (state.requireCookie && !hasLoginCookie(req))) return send(res, 401);
     const id = decodeURIComponent(url.pathname.split('/')[3] ?? '');
+    if (!state.tokensServed && url.pathname.startsWith('/api/tokens')) return send(res, 404, { error: 'not-found', message: 'No route.' }); // Cosmos/Functions host (D47)
     if (url.pathname === '/api/tokens' && req.method === 'GET') return send(res, 200, { tokens: state.tokens.map(({ secret, ...t }) => t) });
     if (url.pathname === '/api/tokens' && req.method === 'POST') {
       const at = now();
@@ -95,11 +104,27 @@ export function createMockApi() {
     if (req.method === 'GET' && url.pathname === '/api/tags') return send(res, 200, { tags: tagList() });
     if (req.method === 'GET' && url.pathname === '/api/captures/counts') {
       const items = listItems(url.searchParams);
-      return items ? send(res, 200, { total: items.length, status: tally(items, 'status'), sourceType: tally(items, 'sourceType') }) : send(res, 400, { error: 'invalid-filter', message: 'untagged with tag' });
+      if (items.invalid) return send(res, 400, { error: 'invalid-filter', message: items.invalid });
+      const p = url.searchParams;
+      return send(res, 200, {
+        total: byFacet(byFacet(items, p, 'status'), p, 'sourceType').length,
+        status: tally(byFacet(items, p, 'sourceType'), 'status'),
+        sourceType: tally(byFacet(items, p, 'status'), 'sourceType'),
+      });
     }
     if (req.method === 'GET' && url.pathname === '/api/captures') {
-      const items = listItems(url.searchParams);
-      return items ? send(res, 200, { items, continuationToken: null }) : send(res, 400, { error: 'invalid-filter', message: 'untagged with tag' });
+      if (state.listFailures > 0) { state.listFailures--; return send(res, 500, { error: 'server-error', message: 'Test failure.' }); }
+      const p = url.searchParams;
+      const size = p.has('pageSize') ? Number(p.get('pageSize')) : 50;
+      if (!Number.isInteger(size) || size < 1) return send(res, 400, { error: 'invalid-page-size', message: 'pageSize must be a number of at least 1.' });
+      const token = p.get('continuationToken');
+      const start = token === null ? 0 : /^offset:(\d+)$/.exec(token)?.[1];
+      if (start === undefined) return send(res, 400, { error: 'invalid-continuation-token', message: 'The continuation token is not valid.' });
+      const items = listItems(p);
+      if (items.invalid) return send(res, 400, { error: 'invalid-filter', message: items.invalid });
+      const rows = byFacet(byFacet(items, p, 'status'), p, 'sourceType');
+      const end = Number(start) + Math.min(size, 100);
+      return send(res, 200, { items: rows.slice(Number(start), end).map(listItem), continuationToken: end < rows.length ? `offset:${end}` : null });
     }
     if (req.method === 'POST' && url.pathname === '/api/captures') {
       if (state.items.has(body.id)) return send(res, 200, { id: body.id, status: 'captured' });
