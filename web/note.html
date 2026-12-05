@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#6b4423">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1c1610">
+  <title>Squirrel: add tags and a note</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/squirrel.css">
+  <script type="module" src="/note.js"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/index.html"><img src="/icons/icon.svg" alt="" width="28" height="28">Squirrel</a>
+  </header>
+  <main>
+    <p id="banner" class="banner" hidden></p>
+    <section id="share" hidden>
+      <div class="saved-row"><span id="share-art"></span><p class="voice">Got it. Saved on this device.</p></div>
+      <p class="saved-hint">Tags and a note are optional.</p>
+      <div class="preview">
+        <p id="share-host" class="meta"></p>
+        <h1 id="share-title"></h1>
+        <p id="share-text" class="preview-text" hidden></p>
+        <p id="share-url" class="url"></p>
+      </div>
+      <p id="no-url" class="warning" hidden>No link found in this share. The server will reject it.</p>
+      <form id="note-form">
+        <p class="label">Tags</p>
+        <div id="tags"></div>
+        <label for="note">Note</label>
+        <textarea id="note" name="note" rows="4" maxlength="2000" placeholder="Why do you keep this?"></textarea>
+        <p class="hint"><span id="count">0</span> / 2000</p>
+        <p id="note-error" class="warning" hidden></p>
+        <div class="actions sticky-actions">
+          <button type="submit" id="save">Save</button>
+          <button type="button" id="save-plain" class="secondary">Save without note or tags</button>
+        </div>
+      </form>
+    </section>
+    <p id="saved" class="confirm" hidden></p>
+    <p id="status" class="status" role="status"></p>
+    <p><a href="/index.html">Open the list</a></p>
+  </main>
+</body>
+</html>

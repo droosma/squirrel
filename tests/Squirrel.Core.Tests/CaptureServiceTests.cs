@@ -1,0 +1,141 @@
+using Microsoft.Extensions.Logging;
+using Squirrel.Core;
+
+namespace Squirrel.Tests;
+
+public class CaptureServiceTests
+{
+    private readonly InMemoryCaptureStore store = new();
+    private readonly FakeProcessingQueue queue = new();
+    private readonly ListLogger<CaptureService> logger = new();
+    private readonly CaptureService service;
+
+    public CaptureServiceTests()
+    {
+        service = new CaptureService(store, queue, new FixedTimeProvider(new DateTimeOffset(2026, 11, 27, 21, 0, 0, TimeSpan.Zero)), logger);
+    }
+
+    [Fact]
+    public async Task New_item_is_stored_then_queued_and_reported_created()
+    {
+        var result = await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
+
+        Assert.Equal(CaptureOutcome.Created, result.Outcome);
+        Assert.Equal(new CaptureResponse(CaptureValidatorTests.Id, "captured"), result.Response);
+        Assert.Null(result.Error);
+        var stored = Assert.Single(store.Items.Values);
+        Assert.Equal("captured", stored.Status);
+        Assert.Equal("2026-11-27T21:00:00.000Z", stored.ReceivedAt);
+        Assert.Equal(new ProcessingMessage(CaptureValidatorTests.Id, "captured"), Assert.Single(queue.Messages));
+        Assert.Empty(logger.Entries);
+    }
+
+    [Fact]
+    public async Task List_items_carry_the_suggested_tags_of_the_summarise_result_checked_again()
+    {
+        var withSteps = new CaptureService(store, queue, new FixedTimeProvider(DateTimeOffset.UnixEpoch), logger, store);
+        await withSteps.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
+        store.Items[CaptureValidatorTests.Id] = store.Items[CaptureValidatorTests.Id] with { Summary = "s", Status = "summarised" };
+        var result = System.Text.Json.JsonDocument.Parse(
+            """{"suggestedTags":[{"tag":"Rust!","kind":"new"},"old-style",{"tag":"rust","kind":"bogus"},{"tag":"","kind":"new"}]}""").RootElement.Clone();
+        store.History.Add((CaptureValidatorTests.Id, new CaptureStep("summarise", "ClaudeCodeHeadless", "1", "done", null, null, result, null)));
+
+        var list = await withSteps.ListAsync(new CaptureQuery([], [], null, 10), CancellationToken.None);
+
+        Assert.Equal(
+            [new SuggestedTag("rust", "new"), new SuggestedTag("old-style", "existing")],
+            Assert.Single(list.Items).SuggestedTags);
+    }
+
+    [Fact]
+    public async Task List_makes_one_step_store_call_for_a_page_of_three_items()
+    {
+        var withSteps = new CaptureService(store, queue, new FixedTimeProvider(DateTimeOffset.UnixEpoch), logger, store);
+        foreach (var id in new[] { "a", "b", "c" })
+        {
+            store.Items[id] = new CaptureItem(id, 2, "https://example.com/" + id, null, null, null, "web", "summarised", "2026-11-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z") with { Summary = id == "c" ? null : "s" };
+        }
+
+        var tags = System.Text.Json.JsonDocument.Parse("""{"suggestedTags":[{"tag":"rust","kind":"new"}]}""").RootElement.Clone();
+        store.History.Add(("a", new CaptureStep("summarise", "H", "1", "done", null, null, tags, null)));
+        store.History.Add(("b", new CaptureStep("summarise", "H", "1", "done", null, null, tags, null)));
+        store.History.Add(("b", new CaptureStep("summarise", "H", "1", "failed", null, null, null, "why")));
+        store.History.Add(("c", new CaptureStep("summarise", "H", "1", "done", null, null, tags, null)));
+
+        var list = await withSteps.ListAsync(new CaptureQuery([], [], null, 10), CancellationToken.None);
+
+        Assert.Equal(1, store.LatestStepsCalls);
+        Assert.Equal([new SuggestedTag("rust", "new")], list.Items.Single(i => i.Id == "a").SuggestedTags);
+        Assert.Null(list.Items.Single(i => i.Id == "b").SuggestedTags);
+        Assert.Null(list.Items.Single(i => i.Id == "c").SuggestedTags);
+    }
+
+    [Fact]
+    public async Task List_items_without_a_summary_or_step_store_have_null_suggested_tags()
+    {
+        await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
+
+        Assert.Null(Assert.Single((await service.ListAsync(new CaptureQuery([], [], null, 10), CancellationToken.None)).Items).SuggestedTags);
+    }
+
+    [Fact]
+    public async Task Duplicate_id_returns_existing_status_and_does_not_enqueue()
+    {
+        await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
+        store.Items[CaptureValidatorTests.Id] = store.Items[CaptureValidatorTests.Id] with { Status = "summarised" };
+        queue.Messages.Clear();
+
+        var result = await service.CaptureAsync(CaptureValidatorTests.Valid() with { Note = "changed" }, CancellationToken.None);
+
+        Assert.Equal(CaptureOutcome.Existing, result.Outcome);
+        Assert.Equal(new CaptureResponse(CaptureValidatorTests.Id, "summarised"), result.Response);
+        Assert.Empty(queue.Messages);
+        Assert.Equal("my note", store.Items[CaptureValidatorTests.Id].Note);
+    }
+
+    [Fact]
+    public async Task Enqueue_failure_still_reports_created_and_logs_an_error()
+    {
+        var failure = new InvalidOperationException("queue down");
+        queue.FailWith = failure;
+
+        var result = await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
+
+        Assert.Equal(CaptureOutcome.Created, result.Outcome);
+        Assert.Equal(new CaptureResponse(CaptureValidatorTests.Id, "captured"), result.Response);
+        Assert.Single(store.Items);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Error, entry.Level);
+        Assert.Same(failure, entry.Exception);
+        Assert.Contains(CaptureValidatorTests.Id, entry.Message);
+    }
+
+    [Fact]
+    public async Task Invalid_request_stores_and_queues_nothing()
+    {
+        var result = await service.CaptureAsync(CaptureValidatorTests.Valid() with { SchemaVersion = 3 }, CancellationToken.None);
+
+        Assert.Equal(CaptureOutcome.Invalid, result.Outcome);
+        Assert.Null(result.Response);
+        Assert.Equal("unsupported-schema-version", result.Error!.Error);
+        Assert.Empty(store.Items);
+        Assert.Empty(queue.Messages);
+    }
+
+    [Fact]
+    public async Task List_returns_the_store_page_and_token()
+    {
+        foreach (var (id, at) in new[] { ("00000000-0000-0000-0000-000000000001", "2026-11-01T00:00:00Z"), ("00000000-0000-0000-0000-000000000002", "2026-11-03T00:00:00Z"), ("00000000-0000-0000-0000-000000000003", "2026-11-02T00:00:00Z") })
+        {
+            await service.CaptureAsync(CaptureValidatorTests.Valid() with { Id = id, CapturedAt = at }, CancellationToken.None);
+        }
+
+        var first = await service.ListAsync(new CaptureQuery([], [], null, 2), CancellationToken.None);
+        Assert.Equal(["00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003"], first.Items.Select(i => i.Id));
+        Assert.NotNull(first.ContinuationToken);
+
+        var second = await service.ListAsync(new CaptureQuery([], [], first.ContinuationToken, 2), CancellationToken.None);
+        Assert.Equal(["00000000-0000-0000-0000-000000000001"], second.Items.Select(i => i.Id));
+        Assert.Null(second.ContinuationToken);
+    }
+}

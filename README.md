@@ -1,0 +1,253 @@
+# Squirrel
+
+Capture links from your phone into a personal store for later processing.
+Website: https://droosma.github.io/squirrel/
+See [DESIGN.md](DESIGN.md) and [docs/capture-contract.md](docs/capture-contract.md).
+
+## Run locally
+
+Two hosts serve the same API and PWA (DESIGN.md D24, D25):
+
+- `src/Squirrel.Api.Web`: ASP.NET Core, for the self-hosted target. It needs only the .NET SDK.
+- `src/Squirrel.Api`: Azure Functions behind the SWA CLI, for the Azure target (parked).
+
+Tests: `dotnet test Squirrel.slnx` and `cd web && npm test`. The adapter tests need Docker: Testcontainers starts Postgres, the Cosmos DB emulator and Azurite.
+Every store and queue adapter runs the shared suite (`CaptureStoreContract`, `ContentStoreContract`, `ProcessingQueueContract` in `tests/Squirrel.Adapters.Tests`).
+Without the Azure emulators: `dotnet test Squirrel.slnx --filter "Backend!=AzureEmulators"`.
+
+PWA install check: run it after every change to the web host or to `web/`.
+It starts the built web host with the in-memory store on a free port and checks in headless Edge or Chrome:
+no installability errors, the service worker activates, the whole precache list is cached, and the manifest has the share target.
+It also checks app updates (see "PWA updates").
+
+```powershell
+dotnet build src/Squirrel.Api.Web   # on Windows, a running host locks the build output: build before you start it
+cd web; npm run check:install
+```
+
+### PWA updates
+
+The web host computes a SHA-256 over every file in the PWA root at startup and serves `/sw.js` with that version in place of `__SQUIRREL_VERSION__` (DESIGN.md D44).
+Any change to a file in `web/` makes `sw.js` different, so the browser installs a new service worker. **Restart the host after you change `web/`.**
+`curl http://localhost:5080/version.json` shows the version. The cache is `squirrel-<version>`. Static files have `Cache-Control: no-cache`.
+
+- The page checks for an update when it opens, when it becomes visible again and every hour while visible.
+- A new version activates and reloads the page at once when it is ready within about 2 s of the page load and you did not touch the page yet.
+  Otherwise it activates when you switch away from the app (the page becomes hidden). There is no prompt.
+- The note page and the list's edit form save a draft to IndexedDB while you type, so a reload does not lose input. Save or Cancel clears the draft.
+- Shares that wait on the device (IndexedDB) survive every update.
+- A host that serves `sw.js` as a plain file (the SWA target, the E2E mock) leaves the placeholder: the version is `dev`,
+  the cache is `squirrel-dev`, and all files go to the network first, with the cache as the offline fallback.
+
+Check against the real host: `npm run check:install` also runs `e2e/update.host.mjs` (install, offline share, deploy, path A, path B, drafts).
+On Windows, a running host locks `bin/Debug`: build with `dotnet build src/Squirrel.Api.Web -c Release` and set
+`SQUIRREL_HOST_DLL` to `src/Squirrel.Api.Web/bin/Release/net10.0/Squirrel.Api.Web.dll`.
+
+### Web host (self-hosted target)
+
+```powershell
+dotnet run --project src/Squirrel.Api.Web   # http://localhost:5080, environment Development
+```
+
+Development settings (`src/Squirrel.Api.Web/appsettings.Development.json`):
+
+- The PWA comes from the repo folder `web/` (`Web:Root`). Open http://localhost:5080.
+- Store and queue are in memory (`Store:Provider` and `Queue:Provider` = `InMemory`). Data is lost when the host stops.
+- Fake login is on (`Auth:FakeLogin:Enabled`), like the SWA CLI emulator. `/.auth/login/aad` logs you in as `aad:dev-user` without OAuth.
+  Add `?userId=<id>&userDetails=<name>` to log in as another user, for example to see a 403.
+  The host does not start when fake login is on outside the Development environment, or in a Release build (the fake login is compiled out).
+  A publish does not contain `appsettings.Development.json`.
+- The allow-list is `aad:dev-user`.
+
+Check with curl:
+
+```bash
+curl -i -X POST http://localhost:5080/api/captures -d '{}'               # 401, no Location header
+curl -c jar.txt http://localhost:5080/.auth/login/aad                    # fake login, sets the cookie
+curl -b jar.txt http://localhost:5080/.auth/me                           # {"clientPrincipal":{...}}
+curl -b jar.txt -X POST http://localhost:5080/api/captures -H 'content-type: application/json' \
+  -d '{"schemaVersion":1,"id":"3f2b8c1e-7d4a-4e5b-9c6d-0a1b2c3d4e5f","text":"https://example.com","capturedAt":"2026-11-28T10:00:00Z","client":"curl/1"}'   # 201
+curl -b jar.txt http://localhost:5080/api/captures                       # the list
+curl http://localhost:5080/health                                        # store, queue, disk; Postgres: migrations, queue depth, worker (details only from localhost or for an allowed user)
+curl -b jar.txt -X POST http://localhost:5080/.auth/logout               # log out (GET shows a page with a logout button)
+```
+
+Contract v2 endpoints (`docs/capture-contract.md`). POST also takes `schemaVersion` 2 with `tags`, and still takes v1 bodies.
+
+```bash
+curl -b jar.txt -X PATCH http://localhost:5080/api/captures/<id> -H 'content-type: application/json' \
+  -d '{"note":"later","tags":["rust"],"archived":true}'                   # 200, the item after the change
+curl -b jar.txt -X DELETE http://localhost:5080/api/captures/<id>        # 204, then 404
+curl -b jar.txt 'http://localhost:5080/api/captures?q=rust&tag=a&tag=b&archived=all'   # also untagged=true
+curl -b jar.txt http://localhost:5080/api/tags                           # tags with counts per host
+```
+
+### Web host on PostgreSQL
+
+```powershell
+./scripts/setup-local.ps1                                            # also starts Postgres (127.0.0.1:5433) and applies the migrations
+dotnet run --project src/Squirrel.Api.Web --launch-profile postgres  # Store, queue and cookie keys in Postgres
+```
+
+The `postgres` launch profile sets `Store__Provider` and `Queue__Provider` to `Postgres` and `Postgres__ConnectionString` to the local container
+(database, user and password `squirrel`, local only). The data and the login survive a restart of the host.
+Look at the tables with `docker exec -it squirrel-postgres psql -U squirrel`.
+
+The host does not change the schema. Apply migrations with `dotnet ef database update --project src/Squirrel.Adapters --connection "<connection string>"`,
+or with the migration bundle that CI builds (artifact `efbundle-linux-musl-x64`): `./efbundle --connection "<connection string>"`.
+The bundle is framework-dependent: it needs the .NET 10 runtime (Alpine: `apk add dotnet10-runtime`).
+To add a migration: `dotnet ef migrations add <Name> --project src/Squirrel.Adapters --output-dir Postgres/Migrations`. Follow the expand/contract rule in `CLAUDE.md`.
+
+To use the Azure emulators instead of memory, set `Store:Provider` = `Cosmos` and `Queue:Provider` = `StorageQueue`, plus the `Cosmos:*` and `Storage:*` keys below.
+
+### Pipeline worker
+
+The worker (`src/Squirrel.Worker`, DESIGN.md D5, D45, D46) takes jobs from the queue, fetches the page, extracts the text and writes a summary with the Claude Code CLI.
+It uses the same `Store`, `Queue` and `Postgres` keys as the web host. Start it next to the web host:
+
+```powershell
+dotnet run --project src/Squirrel.Worker --launch-profile postgres   # needs the migrations of the same release
+```
+
+On this PC the worker runs the logged-in `claude` CLI of the user (check with `claude -p "hi"`). On the LXC it uses `CLAUDE_CODE_OAUTH_TOKEN` (D12).
+Each step result goes into the step history (`docs/pipeline-contract.md`); `GET /api/captures/{id}` shows the latest per step. Queue a run again with `POST /api/captures/{id}/reprocess`
+(body `{"fromStep":"extract"}` keeps the stored page, `{"fromStep":"summarise"}` the stored text). On Windows a running worker locks `bin/Debug`: build with `-c Release` while it runs.
+
+| Key | Meaning |
+|---|---|
+| `Worker:Lease`, `Worker:MaxAttempts` | Job lease (default 10 min) and runs per job (default 5). Then the job is poisoned and the item is `failed`. |
+| `Worker:RetryBaseDelay`, `Worker:RetryMaxDelay` | Back-off after a transient error: 30 s, doubled per attempt, at most 30 min. |
+| `Worker:PollInterval`, `Worker:SweepInterval`, `Worker:StuckAfter` | Empty-queue wait (5 s); the sweep (every 10 min) queues items that stay in `captured` longer than 10 min. |
+| `Fetch:Timeout`, `Fetch:MaxBytes`, `Fetch:MaxRedirects`, `Fetch:MinInterval` | 20 s for the whole fetch (redirects and body), 5 MB, 5 redirects, 2 s between requests. |
+| `Fetch:AllowPrivateAddresses` | Development only (default `false`). The fetch connects only to public addresses: a URL or redirect to loopback, a private range, link-local (169.254.169.254) or another non-public address fails with `blocked-address`. |
+| `Extract:MinTextLength` | Thin content limit (500 characters): less text gives `needs-extractor`. |
+| `Claude:Path`, `Claude:Model`, `Claude:Timeout`, `Claude:MaxInputChars` | CLI command (`claude`), model (`sonnet`; empty = CLI default), 3 min, 60000 characters of page text. |
+
+### Functions host + SWA CLI (Azure target)
+
+Needs Docker, the .NET SDK, Node.js, Azure Functions Core Tools and the Azure CLI (`az`, only to create the local queue).
+
+```powershell
+./scripts/setup-local.ps1   # Azurite + Cosmos DB emulator + Postgres in Docker, queues, database, migrations, local.settings.json
+./scripts/run-local.ps1     # Functions host (7071) + SWA CLI (4280) in the background
+./scripts/stop-local.ps1    # stop all of it; add -Remove to also delete the containers and their data
+```
+
+`scripts/package.json` pins `@azure/static-web-apps-cli` 2.1.0, the newest version (2026-11-29). `npm audit` reports advisories in its dependencies
+(`adm-zip`, `tmp`, `glob`, `minimatch`), and the only "fix" is a downgrade to 1.1.3. This is accepted (SEC-10): the CLI is local development tooling
+for the parked Azure flow (D47): it runs only on the developer PC and does not ship.
+
+Open http://localhost:4280. The API allows only the users in `Auth__AllowedUsers` (local: `aad:dev-user`): open `/.auth/login/aad` and enter the user ID `dev-user` in the SWA CLI login form. No role is needed.
+Logs are in `scripts/logs/`. Cosmos Data Explorer: http://localhost:1234.
+
+## Web host configuration
+
+Set secrets with environment variables (`__` between levels, for example `Auth__GitHub__ClientSecret`) or, in Development,
+with user secrets: `dotnet user-secrets set "Auth:GitHub:ClientSecret" "<value>" --project src/Squirrel.Api.Web`. Never put a secret in a file in the repo.
+
+| Key | Meaning |
+|---|---|
+| `Auth:AllowedUsers` | Comma-separated `provider:userId` entries (contract, "Allow-list"). Empty denies everyone. |
+| `Auth:Microsoft:ClientId`, `Auth:Microsoft:ClientSecret` | Enables Microsoft login (`/.auth/login/aad`). Without both, the route returns 404. |
+| `Auth:GitHub:ClientId`, `Auth:GitHub:ClientSecret` | Enables GitHub login (`/.auth/login/github`). Without both, the route returns 404. |
+| `Auth:FakeLogin:Enabled` | Development and Debug builds only. The host refuses to start with `true` in any other environment or in a Release build. |
+| `Auth:ExtensionOrigins` | Comma-separated origins of the browser extension that may save captures, for example `chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl,moz-extension://<uuid>`. The release extension always has the Chrome/Edge id `meggmfccnnkhiioojonkdoehhjmikmfl` (manifest `key`, `extension/README.md`); Firefox shows the internal UUID in `about:debugging`. Empty: the extension gets 403 `forbidden-origin`. |
+| `Store:Provider` | `InMemory`, `Cosmos` (then `Cosmos:ConnectionString`, `Cosmos:ConnectionMode`, `Cosmos:DatabaseName`, `Cosmos:ContainerName`) or `Postgres` (then `Postgres:ConnectionString`). Required. |
+| `Queue:Provider` | `InMemory`, `StorageQueue` (then `Storage:ConnectionString`, `Storage:QueueName`; poisoned messages go to `<QueueName>-poison`) or `Postgres` (then `Postgres:ConnectionString`). Required. |
+| `Postgres:ConnectionString` | Npgsql connection string, for example `Host=localhost;Database=squirrel;Username=squirrel;Password=<secret>`. A secret. |
+| `DataProtection:KeysPath` | Folder for the cookie encryption keys, when `Store:Provider` is not `Postgres` (with `Postgres` the keys are in the table `data_protection_keys`). Set one of the two, or every restart can end all logins. The keys are secrets. |
+| `ReverseProxy:KnownProxies` | Array of proxy IP addresses (the nginx address), for example `ReverseProxy__KnownProxies__0=192.168.1.10`. Only these addresses may set `X-Forwarded-For/Proto/Host`. Empty: the host ignores forwarded headers. |
+| `Web:Root` | The PWA folder, relative to the content root. Default `wwwroot` (a publish copies `web/` there). |
+| `Health:MinimumFreeDiskMegabytes` | `/health` reports the disk as unhealthy below this free space on the root file system. Default `512`. |
+
+The login cookie (`squirrel.auth`) is HttpOnly, Secure, SameSite=Lax, persistent, with a sliding expiry of 90 days.
+Behind nginx, send the forwarded headers, so that the host builds `https://<host>/signin-...` callback URLs:
+
+```nginx
+proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Forwarded-Host  $host;
+```
+
+`/api/live` is a WebSocket. The proxy must pass the upgrade, or the list falls back to polling. In nginx, add this in the http context and in `location /`
+(full sample: deploy/proxmox/README.md). In Nginx Proxy Manager, turn on the "Websockets Support" switch of the proxy host.
+
+```nginx
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+# in location /:
+proxy_http_version 1.1;
+proxy_set_header Upgrade    $http_upgrade;
+proxy_set_header Connection $connection_upgrade;
+```
+
+### Edge settings (nginx and Cloudflare)
+
+The host sets `Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy` itself. Set these at the edge:
+
+- HSTS in nginx, because nginx terminates TLS: `add_header Strict-Transport-Security "max-age=31536000" always;`
+- A Cloudflare rate limiting rule on the hostname, for example: path starts with `/api/` or `/.auth/`, more than 60 requests per 1 minute per IP, action Block for 10 minutes. The host has no rate limit of its own.
+- `/health` gives details (store and queue) only to a caller on loopback or a logged-in allowed user. Keep `ReverseProxy:KnownProxies` set to the nginx address, and do not run nginx on the same host without it, or every request looks like loopback.
+- The host compares the browser `Origin` with its own scheme and host, so nginx must send `X-Forwarded-Proto` and `X-Forwarded-Host` (above).
+
+### Find your user id
+
+1. Log in at `https://<host>/.auth/login/aad` or `/.auth/login/github`.
+2. Open `https://<host>/.auth/me` and copy `identityProvider` and `userId`.
+3. Set `Auth__AllowedUsers` to `<identityProvider>:<userId>` and restart the host.
+
+Microsoft ids look like `aad:<tenant id>:<object id>` (`tid` and `oid` from the ID token). GitHub ids look like `github:12345678` (the numeric user id).
+
+### Register the Microsoft (Entra) app
+
+1. Open https://entra.microsoft.com → **App registrations** → **New registration**.
+2. Name: `Squirrel`. Supported account types: **Accounts in any organizational directory and personal Microsoft accounts**.
+   The host signs in through the `/common` endpoint, so work, school and personal accounts can log in. The allow-list decides who gets access.
+3. Redirect URI: platform **Web**, `https://<host>/signin-oidc`.
+   To test real login on your PC, also add `http://localhost:5080/signin-oidc` and turn off fake login.
+4. **Certificates & secrets** → **New client secret**. Copy the value at once. Record its expiry date (at most 24 months, D37).
+5. Copy the **Application (client) ID** from **Overview**.
+6. Configure: `Auth__Microsoft__ClientId` = the client id, `Auth__Microsoft__ClientSecret` = the secret value.
+
+No API permissions or optional claims are necessary: the ID token has `tid` and `oid` with the default `openid profile` scopes.
+
+### Register the GitHub OAuth app
+
+1. Open https://github.com/settings/developers → **OAuth Apps** → **New OAuth App**.
+2. Homepage URL: `https://<host>/`. Authorization callback URL: `https://<host>/signin-github`.
+3. **Generate a new client secret** and copy it.
+4. Configure: `Auth__GitHub__ClientId` and `Auth__GitHub__ClientSecret`.
+
+A GitHub OAuth app has one callback host. To test real GitHub login on your PC, register a second app with `http://localhost:5080/signin-github`.
+
+## Deploy to Proxmox (self-hosted)
+
+One command on the Proxmox host creates an Alpine LXC and installs Squirrel in it: see [deploy/proxmox/README.md](deploy/proxmox/README.md).
+The `release` workflow builds the release tarball (a tag `v*` publishes a GitHub release, see "Releases").
+
+## Releases
+
+A tag `v<version>` (for example `v0.9.0`) runs the `release` workflow. It publishes one GitHub Release with the server tarball,
+the browser extension zip, a `.sha256` file and a `.sigstore.json` build provenance attestation for each (DESIGN.md D55, D56).
+The release notes are the section `## [<version>]` of [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog 1.1.0, D57).
+
+To publish a release:
+
+1. Move the changes from `## [Unreleased]` in `CHANGELOG.md` to a new section `## [<version>] - <yyyy-mm-dd>`, and add its compare link
+   at the end of the file. Commit and push to `main`.
+2. Check the notes: `bash deploy/release-notes.sh <version>`.
+3. Tag and push: `git tag v<version> && git push origin v<version>`.
+
+The release fails, and publishes nothing, when `CHANGELOG.md` has no section for the version. The build writes the version into the
+extension manifest, so you do not change `extension/manifest.json` for a release.
+
+## Deploy to Azure
+
+Infrastructure is in `infra/main.bicep` (resource group `rg-squirrel-prod`). The `deploy` workflow runs after `ci` passes on `main`, or by hand.
+
+1. One time: `./infra/bootstrap.ps1 -Subscription <subscription id> -AllowedUsers 'aad:<your SWA userId>'` creates the resource group, the GitHub OIDC identity and the `production` environment variables.
+   `SQUIRREL_ALLOWED_USERS` becomes the app setting `Auth__AllowedUsers` (comma-separated `provider:userId`, see the contract). An empty list denies everyone.
+2. After a deploy: log in once at `/.auth/login/aad`, read your `userId` at `/.auth/me`, and put it in the allow-list.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

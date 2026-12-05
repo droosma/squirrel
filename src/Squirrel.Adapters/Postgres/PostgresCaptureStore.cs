@@ -1,0 +1,183 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query;
+using Squirrel.Core;
+
+namespace Squirrel.Adapters.Postgres;
+
+/// <summary>CaptureStore adapter: PostgreSQL through EF Core. Same behavior as the Cosmos adapter; keyset paging on (captured_at, id).</summary>
+public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbContext> contexts) : ICaptureStore
+{
+    public async Task<CreateResult> CreateIfAbsentAsync(CaptureItem item, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        // One atomic statement. A concurrent insert of the same id waits, then inserts nothing and returns no row.
+        var steps = JsonSerializer.Serialize(item.Steps, SquirrelJson.Options);
+        DateTimeOffset? archivedAt = item.ArchivedAt is null ? null : SquirrelDbContext.ToTimestamp(item.ArchivedAt);
+        var inserted = await db.Database.SqlQuery<string>($"""
+            INSERT INTO captures (id, schema_version, url, title, text, note, source_type, status, captured_at, received_at, client, summary, steps,
+                                  tags, archived_at, updated_at)
+            VALUES ({item.Id}, {item.SchemaVersion}, {item.Url}, {item.Title}, {item.Text}, {item.Note}, {item.SourceType}, {item.Status},
+                    {SquirrelDbContext.ToTimestamp(item.CapturedAt)}, {SquirrelDbContext.ToTimestamp(item.ReceivedAt)}, {item.Client}, {item.Summary}, {steps}::jsonb,
+                    {item.Tags.ToArray()}, {archivedAt}, {SquirrelDbContext.ToTimestamp(item.UpdatedAt)})
+            ON CONFLICT (id) DO NOTHING
+            RETURNING status AS "Value"
+            """).ToListAsync(cancellationToken);
+        if (inserted.Count == 1)
+        {
+            return new CreateResult(true, inserted[0]);
+        }
+
+        // A new statement sees the committed row of the other insert.
+        var status = await db.Captures.Where(c => c.Id == item.Id).Select(c => c.Status).SingleAsync(cancellationToken);
+        return new CreateResult(false, status);
+    }
+
+    public async Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var after = query.ContinuationToken is null ? null : KeysetToken.Decode(query.ContinuationToken);
+        var captures = (after is null
+            ? db.Captures
+            : db.Captures.FromSql($"SELECT * FROM captures WHERE (captured_at, id) < ({after.CapturedAt.ToUniversalTime()}, {after.Id})")).AsNoTracking();
+
+        captures = Filter(captures, query);
+
+        // The list projection (contract v3, BUG-9): text and steps are not read.
+        var matches = await captures.OrderByDescending(c => c.CapturedAt).ThenByDescending(c => c.Id).Take(query.PageSize + 1)
+            .Select(c => new
+            {
+                c.Id, c.SchemaVersion, c.Url, c.Title, c.Note, c.SourceType, c.Status, c.CapturedAt, c.ReceivedAt, c.Client, c.Summary, c.Tags, c.ArchivedAt,
+                c.UpdatedAt, c.Links, c.DisplayTitle, c.Progress,
+            })
+            .ToListAsync(cancellationToken);
+        var page = matches.Take(query.PageSize)
+            .Select(c => new CaptureListItem(
+                c.Id, c.SchemaVersion, c.Url, c.Title, c.Note, c.SourceType, c.Status, c.CapturedAt, c.ReceivedAt, c.Client, c.Summary, c.Tags, c.ArchivedAt,
+                c.UpdatedAt ?? c.ReceivedAt, c.Links, DisplayTitle: c.DisplayTitle, Progress: c.Progress))
+            .ToList();
+        return new CapturePage(page, matches.Count > query.PageSize ? KeysetToken.Encode(page[^1].CapturedAt, page[^1].Id) : null);
+    }
+
+    public async Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var total = await Filter(db.Captures.AsNoTracking(), query).CountAsync(cancellationToken);
+        var status = await Filter(db.Captures.AsNoTracking(), query with { Statuses = [] })
+            .GroupBy(c => c.Status).Select(g => new { Key = g.Key, Count = g.Count() }).ToListAsync(cancellationToken);
+        var sourceType = await Filter(db.Captures.AsNoTracking(), query with { SourceTypes = [] })
+            .GroupBy(c => c.SourceType).Select(g => new { Key = g.Key, Count = g.Count() }).ToListAsync(cancellationToken);
+        return new CaptureCounts(total, status.ToDictionary(x => x.Key, x => x.Count), sourceType.ToDictionary(x => x.Key, x => x.Count));
+    }
+
+    private static IQueryable<CaptureItem> Filter(IQueryable<CaptureItem> captures, CaptureQuery query)
+    {
+        if (query.Statuses.Count > 0)
+        {
+            captures = captures.Where(c => query.Statuses.Contains(c.Status));
+        }
+
+        if (query.SourceTypes.Count > 0)
+        {
+            captures = captures.Where(c => query.SourceTypes.Contains(c.SourceType));
+        }
+
+        // Case-insensitive substring per term (ILIKE). \ escapes %, _ and \ itself, so every character is literal.
+        foreach (var term in query.Terms)
+        {
+            var pattern = "%" + LikeEscape().Replace(term, @"\$0") + "%";
+            captures = captures.Where(c =>
+                EF.Functions.ILike(c.Note!, pattern, @"\") || EF.Functions.ILike(c.Title!, pattern, @"\") || EF.Functions.ILike(c.DisplayTitle!, pattern, @"\") || EF.Functions.ILike(c.Url, pattern, @"\"));
+        }
+
+        if (query.Tags.Count > 0)
+        {
+            var tags = query.Tags.ToArray();
+            captures = captures.Where(c => tags.All(t => c.Tags.Contains(t)));
+        }
+
+        if (query.Untagged)
+        {
+            captures = captures.Where(c => c.Tags.Count == 0);
+        }
+
+        captures = query.Archived switch
+        {
+            ArchivedFilter.NotArchived => captures.Where(c => c.ArchivedAt == null),
+            ArchivedFilter.Archived => captures.Where(c => c.ArchivedAt != null),
+            _ => captures,
+        };
+
+        return captures;
+    }
+
+    public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
+        UpdateRowAsync(id, current => current.WithUserFields(change(current)), stored => set => set
+            .SetProperty(c => c.Note, stored.Note)
+            .SetProperty(c => c.Tags, stored.Tags)
+            .SetProperty(c => c.ArchivedAt, stored.ArchivedAt)
+            .SetProperty(c => c.UpdatedAt, stored.UpdatedAt), cancellationToken);
+
+    public Task<CaptureItem?> UpdatePipelineAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
+        UpdateRowAsync(id, current => current.WithPipelineFields(change(current)), stored => set => set
+            .SetProperty(c => c.Status, stored.Status)
+            .SetProperty(c => c.Summary, stored.Summary)
+            .SetProperty(c => c.Links, stored.Links)
+            .SetProperty(c => c.DisplayTitle, stored.DisplayTitle)
+            .SetProperty(c => c.Progress, stored.Progress)
+            .SetProperty(c => c.Steps, stored.Steps), cancellationToken);
+
+    public async Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var row = await db.Captures.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, cancellationToken);
+        return row?.WithV2Defaults();
+    }
+
+    public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        return await db.Captures.Where(c => c.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
+    }
+
+    /// <summary>
+    /// Reads tags, url and updatedAt of the tagged items and counts them in process, because the host rule (punycode, www.) is .NET code.
+    /// Fine for one user's items.
+    /// </summary>
+    public async Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var tagged = await db.Captures.Where(c => c.Tags.Count > 0)
+            .Select(c => new { c.Tags, c.Url, c.UpdatedAt, c.ReceivedAt })
+            .ToListAsync(cancellationToken);
+        return TagStatistics.Summarize(tagged.Select(c => (c.Tags, c.Url, c.UpdatedAt ?? c.ReceivedAt)));
+    }
+
+    /// <summary>
+    /// Reads the row with a row lock, changes it and writes the columns that <paramref name="setters"/> names, in one transaction:
+    /// a concurrent update waits for the commit. Null when no row has this id.
+    /// </summary>
+    private async Task<CaptureItem?> UpdateRowAsync(
+        string id,
+        Func<CaptureItem, CaptureItem> change,
+        Func<CaptureItem, Action<UpdateSettersBuilder<CaptureItem>>> setters,
+        CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var rows = await db.Captures.FromSql($"SELECT * FROM captures WHERE id = {id} FOR UPDATE").AsNoTracking().ToListAsync(cancellationToken);
+        if (rows is not [var row])
+        {
+            return null;
+        }
+
+        var stored = change(row.WithV2Defaults());
+        await db.Captures.Where(c => c.Id == id).ExecuteUpdateAsync(setters(stored), cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return stored;
+    }
+
+    [GeneratedRegex(@"[\\%_]", RegexOptions.CultureInvariant)]
+    private static partial Regex LikeEscape();
+}

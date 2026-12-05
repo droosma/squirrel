@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json.schemastore.org/launchsettings.json",
+  "profiles": {
+    "postgres": {
+      "commandName": "Project",
+      "environmentVariables": {
+        "DOTNET_ENVIRONMENT": "Development",
+        "Store__Provider": "Postgres",
+        "Queue__Provider": "Postgres",
+        "Postgres__ConnectionString": "Host=127.0.0.1;Port=5433;Database=squirrel;Username=squirrel;Password=squirrel"
+      }
+    }
+  }
+}

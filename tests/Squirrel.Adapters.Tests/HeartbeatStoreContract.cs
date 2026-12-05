@@ -1,0 +1,33 @@
+using Squirrel.Core;
+
+namespace Squirrel.Tests;
+
+/// <summary>The shared HeartbeatStore suite (D37, BUG-8): one latest beat per worker name.</summary>
+public abstract class HeartbeatStoreContract
+{
+    private static readonly DateTimeOffset First = new(2026, 11, 29, 10, 0, 0, 123, TimeSpan.Zero);
+
+    /// <summary>An empty heartbeat store.</summary>
+    protected abstract Task<IHeartbeatStore> EmptyStoreAsync();
+
+    [Fact]
+    public async Task A_worker_without_a_beat_has_none()
+    {
+        var store = await EmptyStoreAsync();
+
+        Assert.Null(await store.LastBeatAsync("pipeline", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task The_latest_beat_replaces_the_one_before_per_worker()
+    {
+        var store = await EmptyStoreAsync();
+
+        await store.BeatAsync("pipeline", First, CancellationToken.None);
+        await store.BeatAsync("other", First.AddHours(1), CancellationToken.None);
+        await store.BeatAsync("pipeline", First.AddMinutes(1).ToOffset(TimeSpan.FromHours(2)), CancellationToken.None);
+
+        Assert.Equal(First.AddMinutes(1), await store.LastBeatAsync("pipeline", CancellationToken.None));
+        Assert.Equal(First.AddHours(1), await store.LastBeatAsync("other", CancellationToken.None));
+    }
+}

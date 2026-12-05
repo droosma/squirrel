@@ -1,0 +1,302 @@
+using System.Globalization;
+
+namespace Squirrel.Core;
+
+/// <summary>Outbound port: the store of capture items.</summary>
+public interface ICaptureStore
+{
+    /// <summary>Creates the item if no item with its id exists. Otherwise returns the status of the existing item.</summary>
+    Task<CreateResult> CreateIfAbsentAsync(CaptureItem item, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Returns one page of items that match the filters, newest capturedAt first, as list items (no text, no steps).
+    /// Throws <see cref="InvalidContinuationTokenException"/> when the store cannot read the continuation token.
+    /// </summary>
+    Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Counts the items for GET /api/captures/counts: Total uses every filter; Status ignores query.Statuses; SourceType ignores query.SourceTypes.
+    /// Paging is ignored. A value with count 0 is absent.
+    /// </summary>
+    Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reads the item, passes it to <paramref name="change"/> and stores the user fields of the result (note, tags, archivedAt, updatedAt)
+    /// in one atomic step. Other fields stay as stored. Returns the stored item after the change, or null when no item has this id.
+    /// </summary>
+    Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken);
+
+    /// <summary>The item, or null when no item has this id.</summary>
+    Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Like <see cref="UpdateAsync"/>, but stores the pipeline fields of the result (status, summary, steps). Other fields stay as stored.
+    /// Returns null when no item has this id: a deleted item is never created again.
+    /// </summary>
+    Task<CaptureItem?> UpdatePipelineAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken);
+
+    /// <summary>Deletes the item and everything stored for it (also its content, see <see cref="IContentStore"/>). False when no item has this id.</summary>
+    Task<bool> DeleteAsync(string id, CancellationToken cancellationToken);
+
+    /// <summary>Every tag in use with its counts (GET /api/tags), archived items included. Stores build it with <see cref="TagStatistics.Summarize"/>.</summary>
+    Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Outbound port: large text of an item (for example the extracted page text), kept out of the item document.
+/// A name identifies one text of an item. Deleting the item deletes its texts.
+/// </summary>
+public interface IContentStore
+{
+    /// <summary>Stores or replaces the text. False when no item has this id, and then nothing is stored.</summary>
+    Task<bool> SaveAsync(string itemId, string name, string text, CancellationToken cancellationToken);
+
+    /// <summary>The text, or null when there is none.</summary>
+    Task<string?> ReadAsync(string itemId, string name, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Outbound port: the step history of an item (D51, docs/pipeline-contract.md). Results are added, never overwritten.
+/// Deleting the item deletes its history. The Azure target has none (D47).
+/// </summary>
+public interface IStepStore
+{
+    /// <summary>Adds a result to the item's history. False when no item has this id, and then nothing is stored.</summary>
+    Task<bool> AddAsync(string itemId, CaptureStep step, CancellationToken cancellationToken);
+
+    /// <summary>The item's results, oldest first. Empty when there are none or the item is gone.</summary>
+    Task<IReadOnlyList<CaptureStep>> ListAsync(string itemId, CancellationToken cancellationToken);
+
+    /// <summary>The latest result of the named step per item, in one call. An item that has no result for the step has no entry.</summary>
+    Task<IReadOnlyDictionary<string, CaptureStep>> LatestStepsAsync(IReadOnlyCollection<string> itemIds, string step, CancellationToken cancellationToken);
+}
+
+/// <summary>The worker heartbeat (D37, BUG-8): the worker writes it every 30 seconds; /health calls a beat older than MaxAge stale.</summary>
+public static class WorkerHeartbeat
+{
+    public const string Pipeline = "pipeline";
+
+    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
+
+    public static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(2);
+}
+
+/// <summary>Outbound port: worker heartbeats (D37, BUG-8). One timestamp per worker name; a new beat replaces the old one.</summary>
+public interface IHeartbeatStore
+{
+    Task BeatAsync(string worker, DateTimeOffset at, CancellationToken cancellationToken);
+
+    /// <summary>The latest beat of the worker, or null when it never wrote one.</summary>
+    Task<DateTimeOffset?> LastBeatAsync(string worker, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Outbound port: the queue of items to process, with leases (D29) and lanes (docs/pipeline-contract.md, "Queue message").
+/// A claim makes a job invisible for the lease. The worker then completes, abandons, releases or poisons it.
+/// If the worker does nothing (for example, it crashed), the job is visible again when the lease ends.
+/// The lease is lost when a later claim or an abandon, release or poison has the job, or when the job is gone.
+/// </summary>
+public interface IProcessingQueue
+{
+    /// <summary>Adds a job to the lane of the message (null = the default lane).</summary>
+    Task EnqueueAsync(ProcessingMessage message, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Leases one visible job of <paramref name="lane"/> (null = the default lane): it is invisible for <paramref name="lease"/>
+    /// and its attempt count goes up by one. Null when no job of the lane is visible.
+    /// </summary>
+    Task<QueueJob?> ClaimAsync(TimeSpan lease, string? lane, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Keeps the job invisible for <paramref name="lease"/> from now. Returns the job with the lease token to use from now on,
+    /// or null when the lease is lost (then nothing changes).
+    /// </summary>
+    Task<QueueJob?> RenewAsync(QueueJob job, TimeSpan lease, CancellationToken cancellationToken);
+
+    /// <summary>Deletes the job. False when the lease is lost, and then nothing changes.</summary>
+    Task<bool> CompleteAsync(QueueJob job, CancellationToken cancellationToken);
+
+    /// <summary>Ends the lease: the job is visible again after <paramref name="delay"/>. The attempt counts. False when the lease is lost, and then nothing changes.</summary>
+    Task<bool> AbandonAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Like <see cref="AbandonAsync"/>, but the attempt does not count: the next claim has the same Attempts as <paramref name="job"/>.
+    /// For a stop that is not the job's fault (shutdown, a usage limit). False when the lease is lost, and then nothing changes.
+    /// </summary>
+    Task<bool> ReleaseAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Moves the job to the poison store, where no claim returns it. The worker calls this when Attempts is above its maximum (D18).
+    /// False when the lease is lost, and then nothing changes.
+    /// </summary>
+    Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken);
+
+    /// <summary>True when no job is in the queue in any lane: none visible, leased or delayed. Poisoned jobs do not count.</summary>
+    Task<bool> IsEmptyAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>A claimed job. Attempts counts the claims, this one included. LeaseToken identifies this claim.</summary>
+public sealed record QueueJob(string Id, ProcessingMessage Message, int Attempts, string LeaseToken);
+
+/// <summary>The store cannot read the continuation token. GET /api/captures answers 400 invalid-continuation-token.</summary>
+public sealed class InvalidContinuationTokenException(Exception? inner = null)
+    : Exception("The continuation token is not valid.", inner);
+
+public sealed record CreateResult(bool Created, string Status);
+
+public sealed record CapturePage(IReadOnlyList<CaptureListItem> Items, string? ContinuationToken);
+
+/// <summary>The body of GET /api/captures/counts (contract v4).</summary>
+public sealed record CaptureCounts(int Total, IReadOnlyDictionary<string, int> Status, IReadOnlyDictionary<string, int> SourceType)
+{
+    /// <summary>Counts in process. The in-memory store uses this.</summary>
+    public static CaptureCounts From(IEnumerable<CaptureItem> items, CaptureQuery query)
+    {
+        var all = items.ToList();
+        return new CaptureCounts(
+            all.Count(query.Matches),
+            all.Where((query with { Statuses = [] }).Matches).GroupBy(i => i.Status).ToDictionary(g => g.Key, g => g.Count()),
+            all.Where((query with { SourceTypes = [] }).Matches).GroupBy(i => i.SourceType).ToDictionary(g => g.Key, g => g.Count()));
+    }
+}
+
+/// <summary>Which items GET /api/captures returns by archived state (parameter archived = false, true or all).</summary>
+public enum ArchivedFilter
+{
+    NotArchived,
+    Archived,
+    All,
+}
+
+/// <summary>
+/// The filters of GET /api/captures. All filters combine with AND.
+/// Terms: every term is a case-insensitive, literal substring of note, title, displayTitle or url. Tags: the item has every tag (normalized).
+/// </summary>
+public sealed record CaptureQuery(IReadOnlyList<string> Statuses, IReadOnlyList<string> SourceTypes, string? ContinuationToken, int PageSize)
+{
+    public const int DefaultPageSize = 50;
+    public const int MaxPageSize = 100;
+    public const int MaxSearchLength = 200;
+    public const int MaxFilterValues = 10;
+
+    public IReadOnlyList<string> Terms { get; init; } = [];
+
+    public IReadOnlyList<string> Tags { get; init; } = [];
+
+    public bool Untagged { get; init; }
+
+    public ArchivedFilter Archived { get; init; } = ArchivedFilter.NotArchived;
+
+    /// <summary>
+    /// Builds a query from the query string. <paramref name="values"/> returns all values of a parameter (none when absent); a single-value parameter uses the first.
+    /// Empty values count as absent, except tag. A page size above the maximum is capped.
+    /// </summary>
+    public static CaptureQuery? Parse(Func<string, IReadOnlyList<string>> values, out ErrorResponse? error)
+    {
+        error = null;
+        string? First(string name) => values(name) is [var value, ..] && value.Length > 0 ? value : null;
+
+        List<string> Multi(string name) => values(name).Where(v => v.Length > 0).ToList();
+
+        var size = DefaultPageSize;
+        if (First("pageSize") is { } pageSize)
+        {
+            if (!int.TryParse(pageSize, NumberStyles.None, CultureInfo.InvariantCulture, out size) || size < 1)
+            {
+                error = new ErrorResponse("invalid-page-size", $"pageSize must be a whole number from 1 to {MaxPageSize}.");
+                return null;
+            }
+
+            size = Math.Min(size, MaxPageSize);
+        }
+
+        var statuses = Multi("status");
+        var sourceTypes = Multi("sourceType");
+        foreach (var (name, list) in new[] { ("status", statuses), ("sourceType", sourceTypes) })
+        {
+            if (list.Count > MaxFilterValues)
+            {
+                error = InvalidFilter($"{name} can be given at most {MaxFilterValues} times.");
+                return null;
+            }
+        }
+
+        var q = First("q") ?? "";
+        if (q.Length > MaxSearchLength)
+        {
+            error = InvalidFilter($"q must be at most {MaxSearchLength} characters.");
+            return null;
+        }
+
+        var rawTags = values("tag");
+        if (rawTags.Count > TagRules.MaxTags)
+        {
+            error = InvalidFilter($"tag can be given at most {TagRules.MaxTags} times.");
+            return null;
+        }
+
+        var tags = rawTags.Select(TagRules.Normalize).ToList();
+        if (tags.Contains(""))
+        {
+            error = InvalidFilter("tag must contain a letter or digit.");
+            return null;
+        }
+
+        bool? untagged = First("untagged") switch
+        {
+            null or "false" => false,
+            "true" => true,
+            _ => null,
+        };
+        if (untagged is null)
+        {
+            error = InvalidFilter("untagged must be true or false.");
+            return null;
+        }
+
+        ArchivedFilter? archived = First("archived") switch
+        {
+            null or "false" => ArchivedFilter.NotArchived,
+            "true" => ArchivedFilter.Archived,
+            "all" => ArchivedFilter.All,
+            _ => null,
+        };
+        if (archived is null)
+        {
+            error = InvalidFilter("archived must be false, true or all.");
+            return null;
+        }
+
+        if (untagged.Value && tags.Count > 0)
+        {
+            error = InvalidFilter("untagged=true cannot be combined with tag.");
+            return null;
+        }
+
+        return new CaptureQuery(statuses, sourceTypes, First("continuationToken"), size)
+        {
+            Terms = q.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+            Tags = tags,
+            Untagged = untagged.Value,
+            Archived = archived.Value,
+        };
+    }
+
+    /// <summary>The contract's search and filter rules for one item. The in-memory store uses this; the other stores translate it to their query language.</summary>
+    public bool Matches(CaptureItem item) =>
+        (Statuses.Count == 0 || Statuses.Contains(item.Status))
+        && (SourceTypes.Count == 0 || SourceTypes.Contains(item.SourceType))
+        && Terms.All(term => Contains(item.Note, term) || Contains(item.Title, term) || Contains(item.DisplayTitle, term) || Contains(item.Url, term))
+        && Tags.All(tag => item.Tags.Contains(tag, StringComparer.Ordinal))
+        && (!Untagged || item.Tags.Count == 0)
+        && Archived switch
+        {
+            ArchivedFilter.NotArchived => item.ArchivedAt is null,
+            ArchivedFilter.Archived => item.ArchivedAt is not null,
+            _ => true,
+        };
+
+    private static bool Contains(string? field, string term) => field?.Contains(term, StringComparison.OrdinalIgnoreCase) == true;
+
+    private static ErrorResponse InvalidFilter(string message) => new("invalid-filter", message);
+}

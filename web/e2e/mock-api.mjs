@@ -1,0 +1,206 @@
+// Mock Squirrel host for E2E tests: serves web/ and a small in-memory version of the v2 API
+// (docs/capture-contract.md). It records every /api request so tests can check the bodies.
+// Tests change `state` directly. Helper pages live under /__mock/ (not part of the contract).
+import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { hostOf, normalizeTag, normalizeTags } from '../lib/tags.js';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const TYPES = {
+  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json',
+};
+
+export function createMockApi() {
+  // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
+  // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12) };
+  const now = () => new Date(state.clock += 1000).toISOString();
+
+  function seed(items) {
+    for (const item of items) {
+      const at = item.capturedAt ?? now();
+      state.items.set(item.id, {
+        schemaVersion: 2, title: null, text: null, note: null, sourceType: 'web', status: 'captured', client: 'pwa/1',
+        summary: null, steps: [], archivedAt: null, receivedAt: at, updatedAt: at, capturedAt: at, ...item, tags: normalizeTags(item.tags ?? []),
+      });
+    }
+  }
+
+  function listItems(params) {
+    const terms = (params.get('q') ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const tags = params.getAll('tag').map(normalizeTag);
+    const archived = params.get('archived') ?? 'false';
+    if (params.get('untagged') === 'true' && tags.length > 0) return null;
+    return [...state.items.values()]
+      .filter((i) => terms.every((t) => [i.note, i.title, i.url].some((f) => f?.toLowerCase().includes(t))))
+      .filter((i) => tags.every((t) => i.tags.includes(t)))
+      .filter((i) => params.get('untagged') !== 'true' || i.tags.length === 0)
+      .filter((i) => archived === 'all' || (archived === 'true') === (i.archivedAt !== null))
+      .filter((i) => !params.get('status') || i.status === params.get('status'))
+      .filter((i) => !params.get('sourceType') || i.sourceType === params.get('sourceType'))
+      .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))
+      .map(listItem);
+  }
+
+  // Contract v3: list items and PATCH responses have no text and no steps (BUG-9).
+  function listItem({ text, steps, ...rest }) {
+    const suggested = steps.find((s) => s.step === 'summarise')?.result?.suggestedTags;
+    return { ...rest, suggestedTags: suggested ?? null };
+  }
+
+  function tagList() {
+    const byTag = new Map();
+    for (const item of state.items.values()) {
+      for (const tag of item.tags) {
+        const t = byTag.get(tag) ?? { tag, count: 0, lastUsedAt: '', hosts: new Map() };
+        t.count++;
+        if (item.updatedAt > t.lastUsedAt) t.lastUsedAt = item.updatedAt;
+        const host = hostOf(item.url);
+        t.hosts.set(host, (t.hosts.get(host) ?? 0) + 1);
+        byTag.set(tag, t);
+      }
+    }
+    return [...byTag.values()]
+      .map((t) => ({ ...t, hosts: [...t.hosts].map(([host, count]) => ({ host, count })).sort((a, b) => b.count - a.count || (a.host < b.host ? -1 : 1)) }))
+      .sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : 1));
+  }
+
+  async function api(req, res, url, body) {
+    if (state.forbidden) return send(res, 403);
+    if (!state.auth || (state.requireCookie && !hasLoginCookie(req))) return send(res, 401);
+    const id = decodeURIComponent(url.pathname.split('/')[3] ?? '');
+    if (req.method === 'GET' && url.pathname === '/api/tags') return send(res, 200, { tags: tagList() });
+    if (req.method === 'GET' && url.pathname === '/api/captures') {
+      const items = listItems(url.searchParams);
+      return items ? send(res, 200, { items, continuationToken: null }) : send(res, 400, { error: 'invalid-filter', message: 'untagged with tag' });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/captures') {
+      if (state.items.has(body.id)) return send(res, 200, { id: body.id, status: 'captured' });
+      const at = now();
+      seed([{ ...body, url: body.url ?? /https?:\/\/\S+/.exec(`${body.text} ${body.title}`)?.[0], tags: body.schemaVersion === 2 ? body.tags ?? [] : [], receivedAt: at, updatedAt: at, capturedAt: body.capturedAt }]);
+      return send(res, 201, { id: body.id, status: 'captured' });
+    }
+    const item = state.items.get(id);
+    if (req.method === 'GET' && id && url.pathname.split('/').length === 4) {
+      return item ? send(res, 200, item) : send(res, 404, { error: 'not-found', message: 'No such item.' });
+    }
+    if (req.method === 'POST' && id && url.pathname.endsWith('/reprocess')) {
+      return item ? send(res, 202, { id, status: 'captured', fromStep: body.fromStep }) : send(res, 404, { error: 'not-found', message: 'No such item.' });
+    }
+    if (req.method === 'PATCH' && id) {
+      if (!item) return send(res, 404, { error: 'not-found', message: 'No such item.' });
+      if ('note' in body) item.note = body.note;
+      if ('tags' in body) item.tags = normalizeTags(body.tags);
+      if ('archived' in body) item.archivedAt = body.archived ? item.archivedAt ?? now() : null;
+      item.updatedAt = now();
+      return send(res, 200, listItem(item));
+    }
+    if (req.method === 'DELETE' && id) {
+      if (!item) return send(res, 404, { error: 'not-found', message: 'No such item.' });
+      state.items.delete(id);
+      return send(res, 204);
+    }
+    return send(res, 404, { error: 'not-found', message: 'No route.' });
+  }
+
+  function control(res, url) {
+    switch (url.pathname) {
+      case '/__mock/blank': return send(res, 200, '<!doctype html><title>blank</title>', 'text/html');
+      case '/__mock/login':
+        res.setHeader('set-cookie', 'squirrel.auth=ok; Path=/; HttpOnly; Secure; SameSite=Lax');
+        return send(res, 200, '<!doctype html><title>logged in</title>', 'text/html');
+      case '/__mock/article': return send(res, 200, ARTICLE, 'text/html');
+      default: return send(res, 404);
+    }
+  }
+
+  async function staticFile(res, url) {
+    const path = normalize(join(ROOT, url.pathname === '/' ? 'index.html' : url.pathname));
+    if (!path.startsWith(ROOT)) return send(res, 403);
+    try {
+      const data = await readFile(path);
+      res.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
+      return res.end(data);
+    } catch {
+      return send(res, 404);
+    }
+  }
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const raw = Buffer.concat(chunks).toString('utf8');
+    let body = null;
+    try { body = raw ? JSON.parse(raw) : null; } catch { body = raw; }
+
+    if (url.pathname.startsWith('/api/')) {
+      // "Offline": the connection drops, so fetch() in the page rejects like it does without a network.
+      if (state.offline) return req.socket.destroy();
+      state.requests.push({ method: req.method, path: url.pathname, query: url.search, body, cookie: hasLoginCookie(req), origin: req.headers.origin ?? null });
+      if (state.postDelay && req.method === 'POST' && url.pathname === '/api/captures') await new Promise((r) => setTimeout(r, state.postDelay)); // slow network
+      return api(req, res, url, body);
+    }
+    if (url.pathname === '/.auth/me') {
+      const signedIn = state.auth && (!state.requireCookie || hasLoginCookie(req));
+      return send(res, 200, { clientPrincipal: signedIn ? { identityProvider: 'github', userId: '1', userDetails: 'tester', userRoles: ['authenticated'] } : null });
+    }
+    if (url.pathname === '/.auth/providers') return send(res, 200, { providers: state.providers });
+    if (url.pathname.startsWith('/.auth/login/')) { // like the host: sign in, then go back to post_login_redirect_uri
+      res.setHeader('set-cookie', 'squirrel.auth=ok; Path=/; HttpOnly; Secure; SameSite=Lax');
+      return send(res, 302, '', 'text/plain', { location: url.searchParams.get('post_login_redirect_uri') ?? '/' });
+    }
+    if (url.pathname.startsWith('/__mock/')) return control(res, url);
+    return staticFile(res, url);
+  });
+
+  // /api/live (contract: Live updates): a bare WebSocket server. `state.live` is false by default, so the poll watch runs at its fast delays; a test sets it to true to accept the upgrade.
+  const sockets = new Set();
+  server.on('upgrade', (req, socket) => {
+    if (new URL(req.url, 'http://localhost').pathname !== '/api/live' || !state.live) return socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
+    const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => {});
+  });
+  function push(message) { // server to client text frame (payload under 64 KiB)
+    const payload = Buffer.from(JSON.stringify(message));
+    const head = payload.length < 126 ? Buffer.from([0x81, payload.length]) : Buffer.from([0x81, 126, payload.length >> 8, payload.length & 255]);
+    for (const socket of sockets) socket.write(Buffer.concat([head, payload]));
+  }
+
+  return {
+    state,
+    seed,
+    push,
+    liveClients: () => sockets.size,
+    async listen() {
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      return `http://127.0.0.1:${server.address().port}`;
+    },
+    close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }),
+  };
+}
+
+const ARTICLE = `<!doctype html><html><head><title>Article tab title</title>
+<meta property="og:title" content="An article about Rust">
+<meta property="og:description" content="Why ownership matters.">
+<meta property="og:image" content="/icons/icon-192.png">
+<link rel="canonical" href="/__mock/article">
+</head><body><p>Hello</p></body></html>`;
+
+const hasLoginCookie = (req) => /(^|;\s*)squirrel\.auth=ok(;|$)/.test(req.headers.cookie ?? '');
+
+function send(res, status, body, type = 'application/json', headers = {}) {
+  if (body === undefined) {
+    res.writeHead(status, headers);
+    return res.end();
+  }
+  res.writeHead(status, { 'content-type': type, ...headers });
+  return res.end(typeof body === 'string' ? body : JSON.stringify(body));
+}

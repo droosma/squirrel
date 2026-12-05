@@ -1,0 +1,48 @@
+using Microsoft.Extensions.Configuration;
+using Squirrel.Adapters;
+
+namespace Squirrel.Tests;
+
+public class AdapterConfigurationTests
+{
+    // A syntactically valid emulator-style connection string. Creating a client does not connect.
+    private const string CosmosConnection = "AccountEndpoint=https://localhost:8081/;AccountKey=C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw==";
+
+    private static IConfiguration Config(params (string Key, string? Value)[] values) =>
+        new ConfigurationBuilder().AddInMemoryCollection(values.Select(v => new KeyValuePair<string, string?>(v.Key, v.Value))).Build();
+
+    [Fact]
+    public void Cosmos_container_uses_default_names()
+    {
+        var container = AdapterConfiguration.CosmosContainer(Config(("Cosmos:ConnectionString", CosmosConnection), ("Cosmos:ConnectionMode", "Gateway")));
+        Assert.Equal("squirrel", container.Database.Id);
+        Assert.Equal("items", container.Id);
+        Assert.Equal(Microsoft.Azure.Cosmos.ConnectionMode.Gateway, container.Database.Client.ClientOptions.ConnectionMode);
+    }
+
+    [Fact]
+    public void Cosmos_container_uses_configured_names()
+    {
+        var container = AdapterConfiguration.CosmosContainer(Config(("Cosmos:ConnectionString", CosmosConnection), ("Cosmos:DatabaseName", "db"), ("Cosmos:ContainerName", "c")));
+        Assert.Equal("db", container.Database.Id);
+        Assert.Equal("c", container.Id);
+    }
+
+    [Fact]
+    public void Storage_queue_uses_default_or_configured_name()
+    {
+        Assert.Equal("captures", AdapterConfiguration.StorageQueue(Config(("Storage:ConnectionString", "UseDevelopmentStorage=true"))).Name);
+        Assert.Equal("q", AdapterConfiguration.StorageQueue(Config(("Storage:ConnectionString", "UseDevelopmentStorage=true"), ("Storage:QueueName", "q"))).Name);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void Missing_connection_string_fails_with_the_key_name(string? value)
+    {
+        var cosmos = Assert.Throws<InvalidOperationException>(() => AdapterConfiguration.CosmosContainer(Config(("Cosmos:ConnectionString", value))));
+        var storage = Assert.Throws<InvalidOperationException>(() => AdapterConfiguration.StorageQueue(Config(("Storage:ConnectionString", value))));
+        Assert.Contains("'Cosmos:ConnectionString'", cosmos.Message);
+        Assert.Contains("'Storage:ConnectionString'", storage.Message);
+    }
+}

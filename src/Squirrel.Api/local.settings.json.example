@@ -1,0 +1,14 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "dotnet-isolated",
+    "Cosmos__ConnectionString": "AccountEndpoint=https://localhost:8081/;AccountKey=<cosmos-emulator-or-account-key>",
+    "Cosmos__ConnectionMode": "Gateway",
+    "Cosmos__DatabaseName": "squirrel",
+    "Cosmos__ContainerName": "items",
+    "Storage__ConnectionString": "UseDevelopmentStorage=true",
+    "Storage__QueueName": "captures",
+    "Auth__AllowedUsers": "aad:dev-user"
+  }
+}

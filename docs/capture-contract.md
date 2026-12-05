@@ -1,0 +1,550 @@
+# Capture contract v4
+
+This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
+Both sides build against this file. Change it only with a new `schemaVersion`.
+It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
+
+Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v4
+
+v4 changes only the list filters and adds one endpoint (DESIGN.md D64). Request and response bodies of the other endpoints do not change. Rows marked **(v4)** are new or changed.
+
+| Change | Parameter | Values | Limit | Error |
+|---|---|---|---|---|
+| **(v4)** `GET /api/captures` accepts a repeated parameter | `status` | any status value; repeat (`?status=failed&status=blocked-auth`). Values combine with OR. | at most 10 values | 400 `invalid-filter` |
+| **(v4)** Same, for the source | `sourceType` | any source type; repeat. Values combine with OR. | at most 10 values | 400 `invalid-filter` |
+| **(v4)** New endpoint `GET /api/captures/counts` | `status`, `sourceType`, `q`, `tag`, `untagged`, `archived` (same values and limits as the list); no `pageSize`, no `continuationToken` | as the list | as the list | 400 `invalid-filter`, 401, 403 (as the list) |
+
+A single `status` or `sourceType` value works as in v3. An empty value counts as absent. Different parameters still combine with AND.
+
+## What is new in v3
+
+v3 changes only responses (DESIGN.md D51). Request bodies stay `schemaVersion` 2, and v1 bodies are still accepted. Rows marked **(v3)** are new or changed.
+
+- `GET /api/captures` returns list items: a `CaptureItem` without `text` and `steps` (BUG-9).
+- New endpoint `GET /api/captures/{id}`: the full item with the latest step result per step.
+- `PATCH /api/captures/{id}` returns the list item shape.
+- Step results get `runId` and `configHash`.
+- `POST /api/captures/{id}/reprocess` takes `fromStep` `extract` too.
+- New statuses `processed` and `blocked-quota`.
+
+## What is new in v2
+
+v2 implements DESIGN.md D39, D40 and D43. Sections and rows marked **(v2)** are new or changed. Everything else is v1 and still applies.
+
+- `POST /api/captures` accepts `schemaVersion` 2 with optional `tags`. It still accepts `schemaVersion` 1 bodies.
+- Tag normalization rules. The server is the authority.
+- `CaptureItem` gets `tags`, `archivedAt` and `updatedAt`.
+- New endpoints: `PATCH /api/captures/{id}`, `DELETE /api/captures/{id}`, `GET /api/tags`.
+- `GET /api/captures` gets `q`, `tag`, `untagged` and `archived`.
+- Client notes for the PWA and the browser extension.
+- **(v2, pipeline)** `POST /api/captures/{id}/reprocess` and the shape of `steps` that the pipeline worker writes (DESIGN.md D45).
+
+## Authentication and authorization
+
+Two hosts implement this section: the Azure Functions host behind Static Web Apps (SWA) and the self-hosted ASP.NET Core host.
+The PWA uses only the routes below, so it does not know which host it talks to.
+
+### Identity
+
+The host logs the user in and gives the endpoint code one identity value: `(provider, userId)`, plus a display name.
+
+| Provider | `provider` | `userId` (immutable) | Display name (`userDetails`) |
+|---|---|---|---|
+| Microsoft account (personal, work or school) | `aad` | Self-hosted: `<tid>:<oid>` from the ID token. On SWA: the SWA `userId`. | `preferred_username`, else `name` |
+| GitHub | `github` | Self-hosted: the numeric GitHub user id. On SWA: the SWA `userId`. | GitHub login |
+
+- The SWA host reads `identityProvider` and `userId` from the `x-ms-client-principal` header. Only the SWA host reads this header.
+- The self-hosted host reads the identity from its own login cookie. It ignores `x-ms-client-principal`.
+- The display name is for display only. Never authorize on it, or on an email address.
+
+### Allow-list
+
+Setting `Auth:AllowedUsers` (environment variable `Auth__AllowedUsers`): comma-separated entries `provider:userId`, for example `github:12345678` or `aad:<tid>:<oid>`.
+
+- The text before the first `:` is the provider. The rest is the user id, so a user id can contain `:`.
+- Spaces around entries and around both parts are ignored. Entries without a provider or a user id are ignored.
+- The provider and the user id match exactly, case-sensitive. Ids are opaque.
+- An empty list denies everyone (403).
+- To find your id: log in, open `/.auth/me`, and copy `identityProvider` and `userId`.
+
+### Status codes on `/api/*`
+
+| Status | When | Body |
+|---|---|---|
+| 401 | Not logged in | none. Never a redirect, and no `Location` header. |
+| 403 | Logged in, but not on the allow-list | none |
+
+**(v2)** These rules apply to every endpoint in this file, also the new ones.
+The server checks authentication and the allow-list first. It answers 401 or 403 before it reads the body, validates parameters or looks up an item. So a 404 never tells an unauthorized caller that an id exists.
+
+### Request checks (both hosts)
+
+Before it reads the body, each host checks every `/api` request that changes data (POST, PATCH, DELETE) (SEC-3, SEC-4):
+
+| Status | When | Body |
+|---|---|---|
+| 403 | The request comes from another site: the `Origin` header is not the app origin and not an origin in `Auth:ExtensionOrigins`. `Origin: null` passes only with `Sec-Fetch-Site: same-origin`. Without `Origin`, `Sec-Fetch-Site` must be `same-origin` or `none`. A request with neither header (not a browser) passes. | `{ "error": "forbidden-origin", "message": "<text>" }` |
+| 415 | The request has a body, and its `Content-Type` is not `application/json` (parameters such as `charset` are allowed). An empty body needs no `Content-Type`. | `{ "error": "unsupported-media-type", "message": "<text>" }` |
+| 413 | The body is larger than 1 MiB (1048576 bytes). | `{ "error": "body-too-large", "message": "<text>" }` |
+
+Clients send JSON bodies with `Content-Type: application/json`. The PWA and the extension already do.
+Both hosts apply the 403 and 415 checks with the same code (`WriteRules` in Core), on the capture endpoints that change data. The self-hosted host runs them after the caller check. The Azure host runs them before the caller check, so a cross-site request gets 403 even without a login. On Azure the app origin is the `X-Forwarded-Host` (https) or, without it, the request URL, and `Auth:ExtensionOrigins` is read from the Function app settings. The 413 check is for the self-hosted host only. The platform owns `/.auth` on Azure (D47).
+
+### Login routes
+
+| Route | Behavior |
+|---|---|
+| `GET /.auth/login/{provider}` | Starts the login with `aad` (Microsoft) or `github`. After login, redirects to `post_login_redirect_uri`, else to `/`. A provider that is not enabled returns 404. |
+| `POST /.auth/logout` | Self-hosted host. Ends the session, then redirects (302) to `post_logout_redirect_uri` (query string), else to `/`. The same origin check as "Request checks" applies (403 without a body). (SEC-3) |
+| `GET /.auth/logout` | Self-hosted host: does not end the session. Returns an HTML page with a logout button that sends the POST above, so a plain link still works. SWA: ends the session and redirects. |
+| `GET /.auth/me` | Returns the current user (below). Always 200. |
+| `GET /.auth/providers` | Self-hosted host. Returns `{ "providers": ["aad", "github"] }`: the ids that `/.auth/login/{provider}` accepts on this host (never 404 for a listed id). With the fake login (Development), both ids. Always 200, `Cache-Control: no-store`. SWA has no such route: the PWA then offers `["aad"]`. |
+
+`post_login_redirect_uri` and `post_logout_redirect_uri` must be same-origin: a path that starts with `/` (not `//` or `/\`), or an absolute URL with the app's own scheme, host and port.
+The self-hosted host answers 400 to any other value, so a login link cannot redirect to another site.
+
+`/.auth/me` when logged in:
+
+```json
+{ "clientPrincipal": { "identityProvider": "github", "userId": "12345678", "userDetails": "octocat", "userRoles": ["anonymous", "authenticated"] } }
+```
+
+When logged out: `{ "clientPrincipal": null }`.
+
+### Anonymous routes
+
+The app shell, `manifest.webmanifest`, `sw.js`, icons, JavaScript and CSS are anonymous. A login in front of them stops PWA install.
+`/share-target` without an active service worker (GET or POST) redirects (302) to `/index.html?share=lost`.
+
+## Endpoints
+
+All endpoints are under `/api` on the app origin. The same origin serves the PWA. Every endpoint applies "Authentication and authorization" above.
+
+Every 400 and 404 body has the shape `{ "error": "<code>", "message": "<text>" }`. Clients act on `error`. `message` is for people.
+
+### POST /api/captures
+
+Request body (JSON):
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `schemaVersion` | int | yes | **(v2)** `1` or `2`. |
+| `id` | string (UUID) | yes | Generated by the client. It is the item id, so a retry cannot create a duplicate. |
+| `url` | string or null | no | Android usually leaves this empty. |
+| `title` | string or null | no | As shared. The server resolves the URL first, then truncates it to 1000 characters. |
+| `text` | string or null | no | As shared. On Android the URL is usually here. The server resolves the URL first, then truncates it to 20000 characters. |
+| `note` | string or null | no | The user's note. Max 2000 characters. |
+| `capturedAt` | string (ISO 8601, UTC) | yes | When the user shared the item. |
+| `client` | string | yes | Client id and version, for example `pwa/1` or `extension/1`. |
+| `tags` | array of strings, or null | no | **(v2)** Only in `schemaVersion` 2. Absent or `null` means no tags. The server normalizes the list (see "Tags"). In a `schemaVersion` 1 body the server ignores `tags`. |
+
+The server removes every NUL character (U+0000) from `url`, `title`, `text`, `note` and `client` before it applies the rules below (SEC-8). PostgreSQL cannot store NUL in text, and a client must not retry a body forever.
+
+**(v2)** Shares that a phone queued offline before the upgrade are v1 bodies (D43). The server must accept them for as long as such shares can exist. A v1 body stores an item with `tags` `[]`.
+
+URL resolution (server and client use the same rule):
+1. Use `url` if it is an absolute `http` or `https` URL.
+2. Else use the first `http`/`https` URL found in `text`.
+3. Else use the first `http`/`https` URL found in `title`.
+4. Else reject with 400.
+
+A URL in free text starts at `http://` or `https://` and ends at the first whitespace.
+Then strip trailing characters `.,;:!?'"` and an unbalanced trailing `)` or `]`. Repeat until nothing changes.
+Match the scheme case-insensitively. Skip a candidate that does not parse as an absolute URL, and use the next one.
+The server stores its own normalized form (.NET `Uri.AbsoluteUri`). The server's URL is the stored value. The client resolves the URL only for display.
+
+Responses:
+
+| Status | When | Body |
+|---|---|---|
+| 201 | New item stored and queued | `{ "id": "...", "status": "captured" }` |
+| 200 | An item with this `id` already exists | `{ "id": "...", "status": "<current status>" }` |
+| 400 | Invalid body, or no URL can be resolved | `{ "error": "<code>", "message": "<text>" }` |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list | none |
+
+Error codes for 400: `invalid-body`, `unsupported-schema-version`, `invalid-id`, `invalid-captured-at`, `invalid-client`, `note-too-long`, `no-url`, **(v2)** `invalid-tags`.
+The server stores `capturedAt` as fixed-width UTC (`yyyy-MM-ddTHH:mm:ss.fffZ`), so string order is time order. It accepts any ISO 8601 offset.
+
+**(v2)** On 200 (the item exists) the server changes nothing. It ignores the `tags` and `note` of the retry. Use PATCH to change an existing item.
+
+The SWA route rule can answer 401 before the Function runs, also for a logged-in user without the role.
+Clients treat 401 and 403 the same: keep the item pending and ask the user to log in with the right account.
+
+### Tags (v2)
+
+A tag is a short normalized string. Tags are flat: there are no categories and no tag table. The set of tags is the union of the `tags` of all items.
+
+The server is the authority. It normalizes every tag it receives (POST, PATCH and the `tag` query parameter) and stores only normalized tags.
+Clients apply the same rules to show a chip before sync. After sync, the server value wins.
+
+#### Normalize one tag
+
+Apply these steps in order:
+
+1. Lowercase. Server: .NET `ToLowerInvariant()` (simple case mapping). JavaScript: `toLowerCase()`.
+2. Convert to Unicode NFC.
+3. Replace every character that is not allowed with a space. Allowed characters: Unicode letters (categories `L*`), combining marks (`Mn`, `Mc`), decimal digits (`Nd`), and the four characters `-` `.` `+` `#`. So whitespace, `_`, `/`, `,`, `'`, emoji and all other punctuation become a space.
+4. Trim spaces at both ends. Remove all `#` characters at the start. Trim spaces at both ends again.
+5. Replace each run of spaces and `-` characters with one `-`. Remove `-` at the start and at the end.
+6. If the result has more than 40 Unicode code points, keep the first 40 code points, then remove `-` at the end. Count code points, not UTF-16 units (.NET `EnumerateRunes()`, JavaScript `Array.from()`).
+7. If the result is empty, drop the tag.
+
+Examples:
+
+| Input | Result |
+|---|---|
+| `  #Machine Learning ` | `machine-learning` |
+| `AI/ML` | `ai-ml` |
+| `rock_n_roll` | `rock-n-roll` |
+| `C++`, `.NET`, `c#` | `c++`, `.net`, `c#` |
+| `Café`, `日本語` | `café`, `日本語` |
+| `###`, `🔥`, `   ` | dropped |
+
+There is no stemming: `news` and `new` stay different tags.
+Lowercasing can differ between .NET and JavaScript for a few characters (for example `İ`). That is acceptable, because the server value wins.
+
+#### Normalize a tag list
+
+1. Normalize each element in order. Drop empty results.
+2. Remove duplicates (exact ordinal match). Keep the first one.
+3. Keep the first 10 tags. Drop the rest.
+
+The stored order is the order after these steps.
+
+#### Rejected or dropped
+
+The server never rejects a capture because of the content of a tag. A tag that normalizes to empty is dropped. Tags after the tenth are dropped. A long tag is cut. This keeps "never lose a capture" (D11).
+Clients stop the user at 10 tags and show the normalized form, so dropping is rare.
+
+The server answers 400 `invalid-tags` only for a malformed `tags` value:
+
+- `tags` is not an array (and not `null`, in POST).
+- An element is not a string.
+- The array has more than 50 elements.
+
+### GET /api/captures
+
+Query parameters, all optional: **(v4)** `status` and `sourceType` (each can repeat, see below), `continuationToken`, `pageSize` (default 50, max 100), **(v2)** `q`, `tag`, `untagged`, `archived`.
+
+**(v2)** New filter parameters:
+
+| Parameter | Values | Meaning |
+|---|---|---|
+| `q` | text, max 200 characters | Text search. See below. Empty or only whitespace means no search. |
+
+**(v2)** An empty value (`q=`, `untagged=`, `archived=`, `status=`) counts as absent. An empty `tag=` is `invalid-filter`, because a tag value must normalize to a non-empty tag.
+| `tag` | a tag; repeat for more (`?tag=a&tag=b`), max 10 | The item has **all** given tags (AND). The server normalizes each value first. |
+| `untagged` | `true` or `false` | `true`: only items with no tags. `false` or absent: no filter. |
+| `archived` | `false`, `true` or `all` | `false` (default): only items with `archivedAt` null. `true`: only archived items. `all`: both. |
+
+Search with `q`:
+
+1. Split `q` on whitespace into terms.
+2. An item matches when every term is a substring of at least one of `note`, `title`, `displayTitle` or `url`. Different terms can match different fields.
+3. The match is case-insensitive. It does not ignore accents: `e` does not match `é`.
+4. All characters are literal. `%`, `_` and `*` are not wildcards.
+
+The search does not cover `text`, `summary` or `tags`. Use `tag` for tags.
+
+**(v4)** `status` and `sourceType` can repeat (`?status=failed&status=blocked-auth`). The values of one parameter combine with OR: the item has any of the given values. At most 10 values per parameter, else 400 `invalid-filter`. An empty value (`status=`) counts as absent.
+
+All parameters combine with AND: `status`, `sourceType`, `q`, `tag`, `untagged` and `archived`. So `?status=failed&status=blocked-auth&sourceType=web` means (failed OR blocked-auth) AND web.
+
+Response 200:
+
+```json
+{ "items": [ CaptureListItem, ... ], "continuationToken": "..." | null }
+```
+
+**(v3)** Each item is a `CaptureListItem`: the `CaptureItem` fields without `text` and `steps`. Use `GET /api/captures/{id}` for those.
+
+Items are sorted by `capturedAt`, newest first. `pageSize` above 100 is capped at 100.
+`continuationToken` is opaque. Send back only a value from an earlier response with the same filter parameters (`status`, `sourceType`, **(v2)** `q`, `tag`, `untagged`, `archived`).
+A page can hold fewer than `pageSize` items, also when `continuationToken` is not null. A null `continuationToken` means there are no more items.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | Always, unless a row below applies | the list above |
+| 400 | `pageSize` is not a number or is below 1 | `{ "error": "invalid-page-size", "message": "<text>" }` |
+| 400 | The store cannot read `continuationToken` | `{ "error": "invalid-continuation-token", "message": "<text>" }` |
+| 400 | **(v2)** A filter value is not valid (list below) | `{ "error": "invalid-filter", "message": "<text that names the parameter>" }` |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list | none |
+
+**(v2)** `invalid-filter` cases: `q` longer than 200 characters; more than 10 `tag` values; a `tag` value that normalizes to empty; `untagged` not `true` or `false`; `archived` not `false`, `true` or `all`; `untagged=true` together with `tag`.
+
+Error codes for 400: `invalid-page-size`, `invalid-continuation-token`, **(v2)** `invalid-filter`.
+
+### GET /api/captures/counts (v4)
+
+**(v4)** Counts for the filter pane of a client (D64). It takes the same filter parameters as `GET /api/captures` (`status`, `sourceType`, `q`, `tag`, `untagged`, `archived`) with the same values, limits and rules. It takes no `pageSize` and no `continuationToken`. It has the same errors (400 `invalid-filter`, 401, 403) and the same access rule as the list.
+
+Response 200:
+
+```json
+{ "total": 12, "status": { "captured": 3, "failed": 1 }, "sourceType": { "web": 9, "github": 3 } }
+```
+
+- `total`: the number of items that match every filter. It equals the number of items the list returns over all pages.
+- `status`: per status value, the number of items that match every filter **except** `status` (facet counts).
+- `sourceType`: per source type, the number of items that match every filter **except** `sourceType`.
+- A value with count 0 is absent. A client shows 0 for the values it knows.
+
+### PATCH /api/captures/{id} (v2)
+
+Changes the user's fields of one item: `note`, `tags` and the archived state.
+
+`{id}` is the item id. It matches the stored id exactly (ordinal, case-sensitive).
+
+Request body (JSON object). Every field is optional. An absent field stays unchanged.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `note` | string or null | Replaces the note. `null` clears it. Max 2000 characters. The server removes every NUL character (U+0000) first. |
+| `progress` | object or null | **(v3)** The step the runner works on now (D61): `{ "step": "summarise", "index": 3, "total": 4 }`. `index` starts at 1. `total` is the number of steps in the plan of this run (a `fromStep` run counts the whole plan, so `fromStep: summarise` starts at index 3 of 4). `null` when no run is active, and on hosts with no pipeline (Azure, D47). The worker sets `progress`; PATCH ignores it. |
+| `tags` | array of strings | Replaces the whole tag list. The server normalizes it (see "Tags"). `[]` removes all tags. `null` is not valid. |
+| `archived` | boolean | `true`: archive. Sets `archivedAt` to the server time, or keeps the existing `archivedAt` if the item is already archived. `false`: unarchive. Sets `archivedAt` to `null`. |
+
+The server ignores unknown fields. It also ignores fields that only the server or pipeline sets (`url`, `status`, `summary` and the rest).
+
+Rules:
+
+- **Concurrency: last write wins, in arrival order.** The server applies each PATCH when it arrives. It does not compare versions, and it ignores `If-Match` and `If-Unmodified-Since`. For one user this is enough. Because PATCH changes only the fields it sends, an old offline edit overwrites only those fields.
+- If at least one stored value changes, the server sets `updatedAt` to the server time. If nothing changes, `updatedAt` stays the same. So a repeated PATCH is idempotent.
+- PATCH works in every `status`. It does not enqueue the item and does not change `status`, `summary` or `steps`.
+
+Responses:
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The item exists. The change is applied (or nothing changed). | **(v3)** The `CaptureListItem` after the change (no `text`, no `steps`) |
+| 400 | The body is not valid (codes below) | `{ "error": "<code>", "message": "<text>" }` |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list | none |
+| 404 | No item with this id | `{ "error": "not-found", "message": "<text>" }` |
+
+Error codes for 400: `invalid-body` (not a JSON object, `note` not a string or `null`, `archived` not a boolean), `note-too-long`, `invalid-tags`.
+The server validates the body before it looks up the item. So an invalid body gives 400, also for an unknown id.
+
+### GET /api/captures/{id} (v3)
+
+Returns one item with its pipeline details.
+
+`{id}` is the item id. It matches the stored id exactly (ordinal, case-sensitive).
+
+Response 200: the full `CaptureItem` (with `text`). `steps` holds the **latest** result per `step` name, in the order of the latest results (oldest first).
+The server keeps the full history of step results; this endpoint shows only the latest one per step.
+On the Azure host (capture-only, D47) `steps` is always `[]`.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The item exists | the `CaptureItem` |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list | none |
+| 404 | No item with this id | `{ "error": "not-found", "message": "<text>" }` |
+
+### DELETE /api/captures/{id} (v2)
+
+Deletes one item for good (hard delete). There is no undo and no trash. The client asks the user to confirm.
+
+The server deletes the item and all data stored for it: step results, and large text in Blob Storage on Azure.
+
+Queued jobs for the item stay in the queue. The worker drops them without work, and never creates the item again (`docs/pipeline-contract.md`, "Worker rules").
+
+The server keeps no record of deleted ids. A later POST with the same `id` creates the item again (201).
+
+Responses:
+
+| Status | When | Body |
+|---|---|---|
+| 204 | The item existed and is deleted | none |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list | none |
+| 404 | No item with this id (also a second DELETE) | `{ "error": "not-found", "message": "<text>" }` |
+
+A client that queued a DELETE treats 404 as done.
+
+### POST /api/captures/{id}/reprocess (v2, pipeline)
+
+Queues the item for the pipeline again (DESIGN.md D2, D19). The worker runs the steps again, also for an item with a final status.
+
+`{id}` is the item id. It matches the stored id exactly (ordinal, case-sensitive).
+
+Request body: empty, or a JSON object. Every field is optional. The server ignores unknown fields.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `fromStep` | string | `fetch` (default): run every step. **(v3)** `extract`: keep the stored fetched page and run from the extract step. `summarise`: keep the stored extracted text and run only the summary and the links. `links` (D59): keep the stored extracted text and run only the GitHub link lookup. When the stored data for that step is missing, the worker runs every step. |
+
+Rules:
+
+- The server does not change the item. It queues a reprocess job with the `fromStep` of the body (`docs/pipeline-contract.md`, "Queue message").
+- The worker sets `status` when it starts. Until then, `status` stays as it is.
+- A second call queues a second job. The worker runs both.
+
+Responses:
+
+| Status | When | Body |
+|---|---|---|
+| 202 | The item exists and the job is queued | `{ "id": "...", "status": "<current status>" }` |
+| 400 | The body is not valid (codes below) | `{ "error": "<code>", "message": "<text>" }` |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list | none |
+| 404 | No item with this id | `{ "error": "not-found", "message": "<text>" }` |
+
+Error codes for 400: `invalid-body` (not empty and not a JSON object, or `fromStep` not a string), `invalid-from-step` (`fromStep` not `fetch`, `extract`, `summarise` or `links`).
+The server validates the body before it looks up the item.
+
+### GET /api/tags (v2)
+
+Returns every tag in use, with counts. It takes no query parameters. The server ignores unknown parameters.
+
+Response 200:
+
+```json
+{
+  "tags": [
+    {
+      "tag": "rust",
+      "count": 12,
+      "lastUsedAt": "2026-11-28T19:02:11.000Z",
+      "hosts": [ { "host": "github.com", "count": 7 }, { "host": "youtube.com", "count": 2 } ]
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `tag` | A normalized tag. |
+| `count` | The number of items that have the tag. Archived items count too. |
+| `lastUsedAt` | The latest `updatedAt` of the items that have the tag. Same fixed-width UTC format as `capturedAt`. |
+| `hosts` | Per-host counts for this tag: the number of items with the tag, per host of the item URL. Sorted by `count` descending, then `host` ascending (ordinal). |
+
+- The list holds only tags with `count` at least 1. There is no paging.
+- Sort order: `count` descending, then `tag` ascending (ordinal).
+- Archived items count, because the goal is to reuse the existing vocabulary. Archiving means "done", not "wrong tag".
+- `lastUsedAt` is approximate: any change to an item's note, tags or archived state moves its `updatedAt`.
+
+Host of an item: the host of its stored `url`, in ASCII form (punycode, .NET `Uri.IdnHost`, JavaScript `new URL(u).hostname`), lowercase, without the port, with one leading `www.` removed. `https://www.GitHub.com:443/x` has host `github.com`.
+
+The server sends the per-host data in this one response, so that same-site suggestions work offline. There is no `GET /api/tags?host=…`.
+
+How clients compute suggestions from the cached response:
+
+| Group | Rule |
+|---|---|
+| Same site | Compute the host of the capture URL with the rule above. Take the tags whose `hosts` contains that host. Sort by that host's `count` descending, then `lastUsedAt` descending. |
+| Recent | Sort all tags by `lastUsedAt` descending. |
+| Frequent | Sort all tags by `count` descending (the response order). |
+
+Show the groups in the order same site, recent, frequent. Skip a tag that an earlier group shows, and a tag that is already on the item. The number of chips per group is a client choice (about 5).
+
+Responses:
+
+| Status | When | Body |
+|---|---|---|
+| 200 | Always, unless a row below applies | the list above |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list | none |
+
+Rename and merge of tags are not in v2.
+
+## Live updates (self-hosted host only)
+
+`GET /api/live` upgrades to a WebSocket that pushes the progress of running items. The Azure host has no `/api/live` (DESIGN.md D47).
+
+- **Handshake.** The same caller check as `/api`: 401 (not logged in) or 403 (not on the allow-list). The `Origin` header must be this site, else 403
+  (cross-site WebSocket hijacking). A request without `Origin` is not from a browser and passes. The server refuses before the upgrade.
+- **Messages** (server to client, JSON text frames). The server ignores every client message.
+
+```json
+{ "type": "progress", "id": "…", "status": "processing", "progress": { "step": "summarise", "index": 3, "total": 4 } }
+{ "type": "settled", "id": "…" }
+```
+
+- `progress` is sent when an item is in status `processing` and its `progress` is new or changed. `progress` is `null` when the item has none yet.
+  The first message after a connect also reports the items that already run. A client that connects later learns only of later changes,
+  so it reads `GET /api/captures?status=processing` first.
+- `settled` is sent when an id is no longer in status `processing`. The client then reads the item with `GET /api/captures/{id}`.
+- The host checks the allow-list for each open socket once per second. A user who leaves the allow-list gets close code 1008.
+- The server sends a WebSocket ping every 30 seconds (the Cloudflare idle limit is 100 seconds).
+
+## CaptureItem (stored, returned by GET /api/captures/{id})
+
+**(v3)** `CaptureListItem` (returned by `GET /api/captures` and `PATCH`) has the same fields without `text` and `steps`. It has `links`, `displayTitle` and `progress`.
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | Client-generated UUID. Also the Cosmos partition key (`/id`). |
+| `schemaVersion` | int | **(v2)** The version of the stored item shape. A v2 server writes `2` for every new item, also from a v1 body. Items stored before v2 keep `1`. Clients must not depend on this value. |
+| `url` | string | The resolved URL. |
+| `title`, `text`, `note` | string or null | As received. `note` can change by PATCH. |
+| `sourceType` | string | Derived from the URL host: `github`, `arxiv`, `youtube`, `reddit`, `instagram`, `podcast` (pca.st, pocketcasts.com), `web` (everything else). |
+| `status` | string | v1 values: `captured`, `processing`, `summarised`, `needs-extractor`, `failed`, `blocked-auth`; **(v3)** `processed`, `blocked-quota`. The Capture port writes only `captured`. The worker writes the others (see "Item status"). Clients show an unknown value as text. |
+| `capturedAt` | string (ISO 8601) | From the client. |
+| `receivedAt` | string (ISO 8601) | Set by the server. |
+| `client` | string | From the client. |
+| `summary` | string or null | The latest summary text. `null` at capture. The Summarise step sets it. |
+| `steps` | array | Empty at capture. Later each entry is `{ step, handler, version, status, startedAt, finishedAt, result, error, runId, configHash }`. See "Step results". Not in `CaptureListItem`. |
+| `links` | array or null | **(v3)** Links the worker found for the item (the GitHub lookup, D59). `null` when the lookup did not run. Each entry is `{ url, status, title }`. `status` is `confirmed` (the caption names the repository and the GitHub API found it) or `guess` (legacy: the worker has not produced it since v0.4.1, but an old item can hold it, and clients still accept it). `title` is the repository name (`owner/repo`). `url` is a `https://github.com/...` URL. Clients show a legacy `guess` as a guess, never as confirmed. The worker sets `links`; PATCH ignores it. |
+| `displayTitle` | string or null | **(v3)** The heading a client shows first (D60, D62). The worker sets it at the end of a run: the `title` of the first `confirmed` link, else the title that the summary step wrote (at most 80 characters), else the extracted title cut to 200 characters, else `null`. `null` before processing and on hosts with no pipeline (Azure). `title` keeps its meaning (as shared). Clients show `displayTitle`, else `title`, else `url`. The worker sets `displayTitle`; PATCH ignores it. |
+| `tags` | array of strings | **(v2)** Normalized tags, max 10. `[]` when there are none. Never `null`. |
+| `archivedAt` | string (ISO 8601) or null | **(v2)** When the user archived the item. `null` when not archived. Separate from `status`, which belongs to the pipeline. |
+| `suggestedTags` | array or null | **(v3)** Tags the summary step suggests: `[{ "tag": "rust", "kind": "existing" \| "new" }]`, at most 8. `null` when there are none or the host has no step store (Azure). Only in `CaptureListItem` (the full item has the same data in `steps`). The server validated every tag; a client never applies one without a tap. |
+| `updatedAt` | string (ISO 8601) | **(v2)** The last change by the user: set to `receivedAt` at create, then to the server time by each PATCH that changes a value. Pipeline changes (`status`, `summary`, `links`, `steps`) do not change it. |
+
+**(v2)** All timestamps use the fixed-width UTC format of `capturedAt`.
+For items stored before v2, every response has all v2 fields: the store returns `tags` `[]`, `archivedAt` `null` and `updatedAt` equal to `receivedAt`. The schema change is additive (CLAUDE.md, expand/contract).
+
+## Item status (v2, pipeline)
+
+| Status | Meaning for the user |
+|---|---|
+| `captured` | Stored and waiting for the pipeline. |
+| `processing` | The worker runs the steps now. |
+| `summarised` | Done. `summary` holds the text. |
+| `needs-extractor` | The page cannot be read with the generic fetch (blocked, not HTML, too large, or too little text, D22). No summary. A later extractor can reprocess it. |
+| `blocked-auth` | The worker cannot log in to Claude Code (D20). Reprocess after the token is renewed. |
+| `failed` | A step failed for good, or the worker stopped after its maximum number of attempts (D18). A fetch of a non-public address fails with an error that starts with `blocked-address:` (SEC-1). |
+| `processed` | **(v3)** Done, and the item's plan has no summary step, so there is no summary. No plan does this yet. |
+| `blocked-quota` | **(v3)** The Claude Code usage limit is reached (BUG-3). The worker tries again by itself after a delay; the wait does not count as a failed attempt. No action needed. |
+
+The worker never changes `summary` except when the summary step is done. When the pipeline sets each status: `docs/pipeline-contract.md`.
+
+## Step results (v2, pipeline)
+
+Each entry in `steps`:
+
+| Field | Type | Notes |
+|---|---|---|
+| `step` | string | `fetch`, `extract`, `summarise`, **(v3)** `links`, or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
+| `handler`, `version` | string | The handler name and version, for example `GenericHttpFetch` and `1`. |
+| `status` | string | `done`, `needs-extractor`, `blocked-auth`, **(v3)** `blocked-quota`, or `failed`. |
+| `startedAt`, `finishedAt` | string | Fixed-width UTC, like `capturedAt`. |
+| `result` | object or null | Handler output. The fields per handler are in `docs/pipeline-contract.md`; clients must not depend on them. Untrusted text from the web: render it as text, never as HTML. |
+| `error` | string or null | Why the step did not finish with `done`. |
+| `runId` | string or null | **(v3)** The pipeline run that wrote the result. Results of one run share it. `null` for results written before v3. |
+| `configHash` | string or null | **(v3)** A hash of what decides the handler's output (handler version, prompt text, model, relevant options). A new hash means a rerun can give a different result. `null` for results written before v3 and for `pipeline` results. |
+
+## Client notes (v2)
+
+### PWA
+
+- New captures post `schemaVersion` 2 with the tags from the note page. A share that an older service worker saved can still post as `schemaVersion` 1.
+- Cache the `GET /api/tags` response in IndexedDB. Refresh it when the app opens online and after each successful sync. Tag suggestions use the cache, so they work offline.
+- Edits and deletes need the network (decided 2026-11-29). Offline, the client says so and keeps the user's input on screen; it does not queue them. Queuing edits offline may come later (then: on 404 drop a pending PATCH or DELETE, on 400 keep it and show the error, on 401 or 403 keep it and ask the user to log in).
+- After a PATCH, replace the local copy with the item in the 200 response. **(v3)** It is a list item, like the items of `GET /api/captures`.
+
+### Browser extension
+
+- The extension calls the same endpoints on the app origin as the PWA. It sends the user's cookie session from the web host (`credentials: "include"`). There is no separate token.
+- The extension needs host permission for the app origin. The server sends no CORS headers.
+- The self-hosted host accepts a POST, PATCH or DELETE from the extension only when its origin (`chrome-extension://<id>` or `moz-extension://<uuid>`) is in `Auth:ExtensionOrigins`. Else the answer is 403 `forbidden-origin`.
+- Cookie use from an extension context: tested on Edge (headless, 2026-11-29). The `SameSite=Lax; HttpOnly; Secure` cookie is sent with `fetch` from the popup when the extension has host access, and no CORS headers are needed. Chrome and Firefox are not tested yet.
+- `client` is `extension/<version>`, for example `extension/1`. Bodies are `schemaVersion` 2.
+- On 401 or 403 the extension opens `/.auth/login/{provider}` in a tab. It keeps the capture until a POST returns 200 or 201. On 400 it shows the error.
+- The extension can fetch `GET /api/tags` for the same suggestions as the PWA.

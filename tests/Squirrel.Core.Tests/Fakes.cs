@@ -1,0 +1,169 @@
+using Microsoft.Extensions.Logging;
+using Squirrel.Core;
+
+namespace Squirrel.Tests;
+
+/// <summary>In-memory CaptureStore, ContentStore and StepStore. The continuation token is the index of the next item.</summary>
+public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepStore
+{
+    public Dictionary<string, CaptureItem> Items { get; } = [];
+
+    public List<(string ItemId, CaptureStep Step)> History { get; } = [];
+
+    public Task<bool> AddAsync(string itemId, CaptureStep step, CancellationToken cancellationToken)
+    {
+        if (!Items.ContainsKey(itemId))
+        {
+            return Task.FromResult(false);
+        }
+
+        History.Add((itemId, step));
+        return Task.FromResult(true);
+    }
+
+    Task<IReadOnlyList<CaptureStep>> IStepStore.ListAsync(string itemId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<CaptureStep>>(History.Where(h => h.ItemId == itemId).Select(h => h.Step).ToList());
+
+    /// <summary>How many times LatestStepsAsync ran.</summary>
+    public int LatestStepsCalls { get; private set; }
+
+    Task<IReadOnlyDictionary<string, CaptureStep>> IStepStore.LatestStepsAsync(IReadOnlyCollection<string> itemIds, string step, CancellationToken cancellationToken)
+    {
+        LatestStepsCalls++;
+        return Task.FromResult<IReadOnlyDictionary<string, CaptureStep>>(itemIds.Distinct()
+            .Select(id => (id, last: History.LastOrDefault(h => h.ItemId == id && h.Step.Step == step).Step))
+            .Where(x => x.last is not null).ToDictionary(x => x.id, x => x.last));
+    }
+
+    public List<(string ItemId, string Name, string Text)> Contents { get; } = [];
+
+    public Task<bool> SaveAsync(string itemId, string name, string text, CancellationToken cancellationToken)
+    {
+        if (!Items.ContainsKey(itemId))
+        {
+            return Task.FromResult(false);
+        }
+
+        Contents.RemoveAll(c => c.ItemId == itemId && c.Name == name);
+        Contents.Add((itemId, name, text));
+        return Task.FromResult(true);
+    }
+
+    public Task<string?> ReadAsync(string itemId, string name, CancellationToken cancellationToken) =>
+        Task.FromResult(Contents.Where(c => c.ItemId == itemId && c.Name == name).Select(c => c.Text).FirstOrDefault());
+
+    public Task<CreateResult> CreateIfAbsentAsync(CaptureItem item, CancellationToken cancellationToken)
+    {
+        if (Items.TryGetValue(item.Id, out var existing))
+        {
+            return Task.FromResult(new CreateResult(false, existing.Status));
+        }
+
+        Items[item.Id] = item;
+        return Task.FromResult(new CreateResult(true, item.Status));
+    }
+
+    public Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken) =>
+        Task.FromResult(CaptureCounts.From(Items.Values, query));
+
+    public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
+    {
+        var start = 0;
+        if (query.ContinuationToken is not null && !int.TryParse(query.ContinuationToken, out start))
+        {
+            throw new InvalidContinuationTokenException();
+        }
+
+        var matches = Items.Values
+            .Where(query.Matches)
+            .OrderByDescending(i => i.CapturedAt, StringComparer.Ordinal)
+            .ToList();
+        var page = matches.Skip(start).Take(query.PageSize).Select(CaptureListItem.From).ToList();
+        var next = start + page.Count < matches.Count ? (start + page.Count).ToString() : null;
+        return Task.FromResult(new CapturePage(page, next));
+    }
+
+    public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken)
+    {
+        if (!Items.TryGetValue(id, out var current))
+        {
+            return Task.FromResult<CaptureItem?>(null);
+        }
+
+        Items[id] = current.WithUserFields(change(current));
+        return Task.FromResult<CaptureItem?>(Items[id]);
+    }
+
+    public Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken) => Task.FromResult(Items.GetValueOrDefault(id));
+
+    public Task<CaptureItem?> UpdatePipelineAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken)
+    {
+        if (!Items.TryGetValue(id, out var current))
+        {
+            return Task.FromResult<CaptureItem?>(null);
+        }
+
+        Items[id] = current.WithPipelineFields(change(current));
+        return Task.FromResult<CaptureItem?>(Items[id]);
+    }
+
+    public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken)
+    {
+        Contents.RemoveAll(c => c.ItemId == id);
+        History.RemoveAll(h => h.ItemId == id);
+        return Task.FromResult(Items.Remove(id));
+    }
+
+    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(TagStatistics.Summarize(Items.Values.Select(i => (i.Tags, i.Url, i.UpdatedAt))));
+}
+
+public sealed class FakeProcessingQueue : IProcessingQueue
+{
+    public List<ProcessingMessage> Messages { get; } = [];
+
+    public Exception? FailWith { get; set; }
+
+    public Task EnqueueAsync(ProcessingMessage message, CancellationToken cancellationToken)
+    {
+        if (FailWith is not null)
+        {
+            throw FailWith;
+        }
+
+        Messages.Add(message);
+        return Task.CompletedTask;
+    }
+
+    // Core only enqueues. The shared adapter suite covers the lease operations.
+    public Task<QueueJob?> ClaimAsync(TimeSpan lease, string? lane, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<QueueJob?> RenewAsync(QueueJob job, TimeSpan lease, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> CompleteAsync(QueueJob job, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> AbandonAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> ReleaseAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> IsEmptyAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+}
+
+public sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+{
+    public override DateTimeOffset GetUtcNow() => now;
+}
+
+public sealed class ListLogger<T> : ILogger<T>
+{
+    public List<(LogLevel Level, Exception? Exception, string Message)> Entries { get; } = [];
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+        Entries.Add((logLevel, exception, formatter(state, exception)));
+}

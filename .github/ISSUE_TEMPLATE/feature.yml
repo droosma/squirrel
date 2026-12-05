@@ -1,0 +1,47 @@
+name: Feature
+description: A user-visible capability made of tasks. Not claimable; workers pick up its tasks.
+labels: ["type:feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A feature is a user-visible capability made of tasks. Provide enough context that workers
+        implementing any child task understand the full user flow, architecture, and boundaries
+        without guessing—do not write a one-line summary.
+        After you create the issue, add it to its epic with the **Relationships** panel ("Add parent").
+  - type: textarea
+    id: capability
+    attributes:
+      label: Capability and user flow
+      description: Describe what a user can do once this ships, who uses it, and the end-to-end behavior (entry points, interactions, and observable outcomes).
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context and background
+      description: Explain why this feature exists, how it fits into the parent epic and current codebase, what exists today, and which modules, commands, or workflows it touches.
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: Design and constraints
+      description: Record architectural decisions already made, shared contracts or data shapes across child tasks, UX/security/performance constraints, and links to relevant code or docs.
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: State what this feature intentionally leaves out or defers to other features so child tasks stay bounded.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Feature acceptance criteria
+      description: Observable end-to-end checks proving the feature works as a whole (beyond individual tasks), including the final feature audit.
+      value: "- [ ] "
+    validations:
+      required: true

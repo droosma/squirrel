@@ -1,0 +1,24 @@
+# SEC-9: weekly update pull requests. Actions are pinned to commit SHAs; Dependabot updates the SHA and the version comment.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      nuget:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directories: ["/scripts", "/web", "/extension"]
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ["*"]

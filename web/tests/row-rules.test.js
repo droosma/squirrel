@@ -1,0 +1,66 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { activeFilterCount, displayUrl, archiveOutcome, isProblem, suggestionPatch, toneFor } from '../lib/row-rules.js';
+import { suggestionsFor } from '../lib/suggestions.js';
+
+test('suggestionPatch adds the tapped tag after the item tags', () => {
+  assert.deepEqual(suggestionPatch({ tags: ['a'] }, 'b'), { tags: ['a', 'b'] });
+  assert.deepEqual(suggestionPatch({}, 'b'), { tags: ['b'] });
+});
+
+test('suggestionPatch does not duplicate a tag and does not change the item', () => {
+  const item = { tags: ['a'] };
+  assert.deepEqual(suggestionPatch(item, 'a'), { tags: ['a'] });
+  suggestionPatch(item, 'b');
+  assert.deepEqual(item.tags, ['a']);
+});
+
+test('a tapped suggestion leaves the suggestion list of the replaced row (suggestion state)', () => {
+  const item = { tags: [], suggestedTags: [{ tag: 'x', kind: 'new' }, { tag: 'y', kind: 'existing' }] };
+  const next = { ...item, ...suggestionPatch(item, 'x') };
+  assert.deepEqual(suggestionsFor(item).map((s) => s.tag), ['x', 'y']);
+  assert.deepEqual(suggestionsFor(next).map((s) => s.tag), ['y']);
+});
+
+test('archiveOutcome: the row stays when it still matches the Show filter, else it leaves', () => {
+  assert.equal(archiveOutcome('all', true), 'replace');
+  assert.equal(archiveOutcome('all', false), 'replace');
+  assert.equal(archiveOutcome('false', true), 'remove'); // Active list, item now archived
+  assert.equal(archiveOutcome('false', false), 'replace');
+  assert.equal(archiveOutcome('true', false), 'remove'); // Archived list, item now restored
+  assert.equal(archiveOutcome('true', true), 'replace');
+});
+
+test('toneFor maps each status to its tone', () => {
+  const table = {
+    captured: 'info', processing: 'info', summarised: 'ok', processed: 'ok',
+    'needs-extractor': 'attn', 'blocked-quota': 'attn', failed: 'danger', 'blocked-auth': 'danger',
+  };
+  for (const [status, tone] of Object.entries(table)) assert.equal(toneFor(status), tone, status);
+  assert.equal(toneFor(undefined), null);
+  assert.equal(toneFor('weird'), null);
+  assert.equal(toneFor('toString'), null);
+});
+
+test('isProblem is true for the four problem statuses only', () => {
+  for (const status of ['failed', 'needs-extractor', 'blocked-auth', 'blocked-quota']) assert.equal(isProblem(status), true, status);
+  for (const status of ['captured', 'processing', 'summarised', 'processed', undefined]) assert.equal(isProblem(status), false, String(status));
+});
+
+test('activeFilterCount counts status, source, a non-default show, untagged and each tag', () => {
+  const base = { status: '', sourceType: '', archived: 'false', untagged: false, tags: [] };
+  assert.equal(activeFilterCount(base), 0);
+  assert.equal(activeFilterCount({ ...base, status: 'failed' }), 1);
+  assert.equal(activeFilterCount({ ...base, archived: 'all' }), 1);
+  assert.equal(activeFilterCount({ ...base, untagged: true }), 1);
+  assert.equal(activeFilterCount({ ...base, tags: ['a', 'b'] }), 2);
+  assert.equal(activeFilterCount({ status: 'failed', sourceType: 'web', archived: 'true', untagged: true, tags: ['a'] }), 5);
+});
+
+test('displayUrl drops the scheme and a leading www', () => {
+  assert.equal(displayUrl('https://www.instagram.com/reel/abc/'), 'instagram.com/reel/abc/');
+  assert.equal(displayUrl('http://example.com/a'), 'example.com/a');
+  assert.equal(displayUrl('https://example.com'), 'example.com');
+  assert.equal(displayUrl('https://youtube.com/watch?v=x'), 'youtube.com/watch?v=x');
+  assert.equal(displayUrl('not a url'), 'not a url');
+});
