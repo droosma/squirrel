@@ -21,6 +21,12 @@ public sealed class CaptureFunctions(CaptureEndpoints endpoints, ExtensionOrigin
         CancellationToken cancellationToken) =>
         await Write(req, await endpoints.ListAsync(Caller(req), name => req.Query.GetValues(name) ?? [], cancellationToken));
 
+    [Function("CountCaptures")]
+    public async Task<HttpResponseData> CountCaptures(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "captures/counts")] HttpRequestData req,
+        CancellationToken cancellationToken) =>
+        await Write(req, await endpoints.CountsAsync(Caller(req), name => req.Query.GetValues(name) ?? [], cancellationToken));
+
     [Function("GetCapture")]
     public async Task<HttpResponseData> GetCapture(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "captures/{id}")] HttpRequestData req,

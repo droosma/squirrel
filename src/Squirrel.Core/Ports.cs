@@ -15,6 +15,12 @@ public interface ICaptureStore
     Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Counts the items for GET /api/captures/counts: Total uses every filter; Status ignores query.Statuses; SourceType ignores query.SourceTypes.
+    /// Paging is ignored. A value with count 0 is absent.
+    /// </summary>
+    Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Reads the item, passes it to <paramref name="change"/> and stores the user fields of the result (note, tags, archivedAt, updatedAt)
     /// in one atomic step. Other fields stay as stored. Returns the stored item after the change, or null when no item has this id.
     /// </summary>
@@ -139,6 +145,20 @@ public sealed class InvalidContinuationTokenException(Exception? inner = null)
 public sealed record CreateResult(bool Created, string Status);
 
 public sealed record CapturePage(IReadOnlyList<CaptureListItem> Items, string? ContinuationToken);
+
+/// <summary>The body of GET /api/captures/counts (contract v4).</summary>
+public sealed record CaptureCounts(int Total, IReadOnlyDictionary<string, int> Status, IReadOnlyDictionary<string, int> SourceType)
+{
+    /// <summary>Counts in process. The in-memory store uses this.</summary>
+    public static CaptureCounts From(IEnumerable<CaptureItem> items, CaptureQuery query)
+    {
+        var all = items.ToList();
+        return new CaptureCounts(
+            all.Count(query.Matches),
+            all.Where((query with { Statuses = [] }).Matches).GroupBy(i => i.Status).ToDictionary(g => g.Key, g => g.Count()),
+            all.Where((query with { SourceTypes = [] }).Matches).GroupBy(i => i.SourceType).ToDictionary(g => g.Key, g => g.Count()));
+    }
+}
 
 /// <summary>Which items GET /api/captures returns by archived state (parameter archived = false, true or all).</summary>
 public enum ArchivedFilter

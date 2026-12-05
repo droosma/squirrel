@@ -64,6 +64,27 @@ public class CaptureFunctionsTests
     }
 
     [Fact]
+    public async Task Counts_has_its_own_route_that_the_id_route_does_not_take_and_applies_the_same_rules()
+    {
+        await Post(Allowed);
+        async Task<FakeHttpResponseData> Counts(string query, string? principal) =>
+            (FakeHttpResponseData)await functions.CountCaptures(new FakeHttpRequestData("GET", Url + "/counts" + query, null, principal), CancellationToken.None);
+
+        var ok = await Counts("?status=captured", Allowed);
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        Assert.Equal("""{"total":1,"status":{"captured":1},"sourceType":{"github":1}}""", ok.ReadBody());
+        Assert.Equal(HttpStatusCode.BadRequest, (await Counts("?" + string.Join("&", Enumerable.Repeat("status=x", 11)), Allowed)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Counts("", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Counts("", NotAllowed)).StatusCode);
+
+        var routes = typeof(CaptureFunctions).GetMethods()
+            .Select(m => m.GetParameters().Select(p => p.GetCustomAttributes(typeof(Microsoft.Azure.Functions.Worker.HttpTriggerAttribute), false)).SelectMany(a => a).Cast<Microsoft.Azure.Functions.Worker.HttpTriggerAttribute>().SingleOrDefault())
+            .Where(t => t is not null && t.Methods.Contains("get")).Select(t => t!.Route).ToList();
+        Assert.Contains("captures/counts", routes);
+        Assert.Contains("captures/{id}", routes);
+    }
+
+    [Fact]
     public async Task Get_passes_the_query_string_to_the_endpoint()
     {
         await Post(Allowed);

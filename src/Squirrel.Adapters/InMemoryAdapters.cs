@@ -47,6 +47,14 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         return Task.FromResult(new CapturePage(page, next));
     }
 
+    public Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult(CaptureCounts.From(items.Values, query));
+        }
+    }
+
     public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
         Task.FromResult(Update(id, current => current.WithUserFields(change(current))));
 

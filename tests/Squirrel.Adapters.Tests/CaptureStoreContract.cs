@@ -278,6 +278,33 @@ public abstract class CaptureStoreContract
     }
 
     [Fact]
+    public async Task Count_gives_the_total_and_facet_counts_where_each_facet_ignores_its_own_filter()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("b", Day(2), status: "failed", tags: ["x"], note: "Needle"), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("c", Day(3), status: "failed", sourceType: "github"), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("d", Day(4), sourceType: "github", archivedAt: Day(5)), CancellationToken.None);
+        var query = new CaptureQuery([], [], null, 50);
+
+        AssertCounts(3, ("captured", 1), ("failed", 2), ("web", 2), ("github", 1), await store.CountAsync(query, CancellationToken.None));
+        AssertCounts(2, ("captured", 1), ("failed", 2), ("web", 1), ("github", 1), await store.CountAsync(query with { Statuses = ["failed"] }, CancellationToken.None));
+        AssertCounts(1, ("captured", 1), ("failed", 1), ("web", 1), ("github", 1), await store.CountAsync(query with { SourceTypes = ["web"], Statuses = ["failed"], PageSize = 1 }, CancellationToken.None));
+        AssertCounts(4, ("captured", 2), ("failed", 2), ("web", 2), ("github", 2), await store.CountAsync(query with { Archived = ArchivedFilter.All }, CancellationToken.None));
+        AssertCounts(1, null, ("failed", 1), ("web", 1), null, await store.CountAsync(query with { Terms = ["needle"] }, CancellationToken.None));
+        AssertCounts(1, null, ("failed", 1), ("web", 1), null, await store.CountAsync(query with { Tags = ["x"] }, CancellationToken.None));
+        AssertCounts(2, ("captured", 1), ("failed", 1), ("web", 1), ("github", 1), await store.CountAsync(query with { Untagged = true }, CancellationToken.None));
+        AssertCounts(0, null, null, null, null, await store.CountAsync(query with { Tags = ["nope"] }, CancellationToken.None));
+    }
+
+    private static void AssertCounts(int total, (string, int)? s1, (string, int)? s2, (string, int)? t1, (string, int)? t2, CaptureCounts actual)
+    {
+        Assert.Equal(total, actual.Total);
+        Assert.Equal(new[] { s1, s2 }.OfType<(string, int)>().OrderBy(x => x.Item1), actual.Status.Select(x => (x.Key, x.Value)).OrderBy(x => x.Key));
+        Assert.Equal(new[] { t1, t2 }.OfType<(string, int)>().OrderBy(x => x.Item1), actual.SourceType.Select(x => (x.Key, x.Value)).OrderBy(x => x.Key));
+    }
+
+    [Fact]
     public async Task Archived_items_are_hidden_by_default_and_listed_with_archived_true_or_all()
     {
         var store = await EmptyStoreAsync();

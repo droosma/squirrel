@@ -62,6 +62,18 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
         }
     }
 
+    /// <summary>GET /api/captures/counts: the total and the facet counts. Same filters and rules as the list; paging parameters are ignored.</summary>
+    public async Task<EndpointResult> CountsAsync(CallerIdentity? caller, Func<string, IReadOnlyList<string>> queryValues, CancellationToken cancellationToken)
+    {
+        if (Deny(caller) is { } denied)
+        {
+            return denied;
+        }
+
+        var query = CaptureQuery.Parse(queryValues, out var error);
+        return query is null ? new EndpointResult(400, error) : new EndpointResult(200, await service.CountsAsync(query, cancellationToken));
+    }
+
     /// <summary>GET /api/captures/{id}: 200 with the full item and its latest steps, or 404.</summary>
     public async Task<EndpointResult> GetAsync(CallerIdentity? caller, string id, CancellationToken cancellationToken)
     {

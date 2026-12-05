@@ -49,6 +49,24 @@ public class CaptureV2Tests : IClassFixture<CaptureV2Tests.Host>
             .Select(i => i.GetProperty("id").GetString()!).ToList();
 
     [Fact]
+    public async Task Counts_is_not_taken_as_an_id_and_answers_the_shape_and_the_errors()
+    {
+        await Create();
+
+        var response = await Send(HttpMethod.Get, "/api/captures/counts?status=failed", Allowed);
+        var body = await Json(response);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(0, body.GetProperty("total").GetInt32());
+        Assert.True(body.GetProperty("status").GetProperty("captured").GetInt32() >= 1);
+        Assert.Equal(JsonValueKind.Object, body.GetProperty("sourceType").ValueKind);
+        var invalid = await Send(HttpMethod.Get, "/api/captures/counts?" + string.Join("&", Enumerable.Repeat("status=x", 11)), Allowed);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Equal("invalid-filter", (await Json(invalid)).GetProperty("error").GetString());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Send(HttpMethod.Get, "/api/captures/counts", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, "/api/captures/counts", Other)).StatusCode);
+    }
+
+    [Fact]
     public async Task Status_and_source_type_accept_several_values()
     {
         var id = await Create();

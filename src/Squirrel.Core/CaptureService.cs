@@ -52,6 +52,8 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         return new CaptureListResponse(items, page.ContinuationToken);
     }
 
+    public Task<CaptureCounts> CountsAsync(CaptureQuery query, CancellationToken cancellationToken) => store.CountAsync(query, cancellationToken);
+
     /// <summary>Adds the summary step's suggested tags (contract v3), with one step-store call for all items. Only an item with a summary can have them; the Azure host has no step store.</summary>
     private async Task<IReadOnlyList<CaptureListItem>> WithSuggestionsAsync(IReadOnlyList<CaptureListItem> items, CancellationToken cancellationToken)
     {

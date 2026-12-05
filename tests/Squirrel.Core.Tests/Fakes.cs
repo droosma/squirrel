@@ -63,6 +63,9 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         return Task.FromResult(new CreateResult(true, item.Status));
     }
 
+    public Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken) =>
+        Task.FromResult(CaptureCounts.From(Items.Values, query));
+
     public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
     {
         var start = 0;

@@ -42,6 +42,37 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
             ? db.Captures
             : db.Captures.FromSql($"SELECT * FROM captures WHERE (captured_at, id) < ({after.CapturedAt.ToUniversalTime()}, {after.Id})")).AsNoTracking();
 
+        captures = Filter(captures, query);
+
+        // The list projection (contract v3, BUG-9): text and steps are not read.
+        var matches = await captures.OrderByDescending(c => c.CapturedAt).ThenByDescending(c => c.Id).Take(query.PageSize + 1)
+            .Select(c => new
+            {
+                c.Id, c.SchemaVersion, c.Url, c.Title, c.Note, c.SourceType, c.Status, c.CapturedAt, c.ReceivedAt, c.Client, c.Summary, c.Tags, c.ArchivedAt,
+                c.UpdatedAt, c.Links, c.DisplayTitle, c.Progress,
+            })
+            .ToListAsync(cancellationToken);
+        var page = matches.Take(query.PageSize)
+            .Select(c => new CaptureListItem(
+                c.Id, c.SchemaVersion, c.Url, c.Title, c.Note, c.SourceType, c.Status, c.CapturedAt, c.ReceivedAt, c.Client, c.Summary, c.Tags, c.ArchivedAt,
+                c.UpdatedAt ?? c.ReceivedAt, c.Links, DisplayTitle: c.DisplayTitle, Progress: c.Progress))
+            .ToList();
+        return new CapturePage(page, matches.Count > query.PageSize ? KeysetToken.Encode(page[^1].CapturedAt, page[^1].Id) : null);
+    }
+
+    public async Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var total = await Filter(db.Captures.AsNoTracking(), query).CountAsync(cancellationToken);
+        var status = await Filter(db.Captures.AsNoTracking(), query with { Statuses = [] })
+            .GroupBy(c => c.Status).Select(g => new { Key = g.Key, Count = g.Count() }).ToListAsync(cancellationToken);
+        var sourceType = await Filter(db.Captures.AsNoTracking(), query with { SourceTypes = [] })
+            .GroupBy(c => c.SourceType).Select(g => new { Key = g.Key, Count = g.Count() }).ToListAsync(cancellationToken);
+        return new CaptureCounts(total, status.ToDictionary(x => x.Key, x => x.Count), sourceType.ToDictionary(x => x.Key, x => x.Count));
+    }
+
+    private static IQueryable<CaptureItem> Filter(IQueryable<CaptureItem> captures, CaptureQuery query)
+    {
         if (query.Statuses.Count > 0)
         {
             captures = captures.Where(c => query.Statuses.Contains(c.Status));
@@ -78,20 +109,7 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
             _ => captures,
         };
 
-        // The list projection (contract v3, BUG-9): text and steps are not read.
-        var matches = await captures.OrderByDescending(c => c.CapturedAt).ThenByDescending(c => c.Id).Take(query.PageSize + 1)
-            .Select(c => new
-            {
-                c.Id, c.SchemaVersion, c.Url, c.Title, c.Note, c.SourceType, c.Status, c.CapturedAt, c.ReceivedAt, c.Client, c.Summary, c.Tags, c.ArchivedAt,
-                c.UpdatedAt, c.Links, c.DisplayTitle, c.Progress,
-            })
-            .ToListAsync(cancellationToken);
-        var page = matches.Take(query.PageSize)
-            .Select(c => new CaptureListItem(
-                c.Id, c.SchemaVersion, c.Url, c.Title, c.Note, c.SourceType, c.Status, c.CapturedAt, c.ReceivedAt, c.Client, c.Summary, c.Tags, c.ArchivedAt,
-                c.UpdatedAt ?? c.ReceivedAt, c.Links, DisplayTitle: c.DisplayTitle, Progress: c.Progress))
-            .ToList();
-        return new CapturePage(page, matches.Count > query.PageSize ? KeysetToken.Encode(page[^1].CapturedAt, page[^1].Id) : null);
+        return captures;
     }
 
     public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
