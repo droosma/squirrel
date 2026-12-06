@@ -78,13 +78,13 @@ public sealed class YtDlpRunnerTests : IDisposable
         }
 
         var marker = Path.Combine(folder.FullName, "grandchild");
-        // The grandchild touches the marker every 0.2 s for at most 10 s, so a survivor still ends. A late timer under load cannot hide a survivor.
-        var runner = Script($"sh -c 'for i in $(seq 50); do touch {marker}; sleep 0.2; done' & wait");
+        var runner = Script($"sh -c 'sleep 6; touch {marker}' & wait");
+        var clock = Stopwatch.StartNew();
 
-        await Assert.ThrowsAsync<TimeoutException>(() => runner.RunAsync([], TimeSpan.FromSeconds(3), CancellationToken.None));
+        await Assert.ThrowsAsync<TimeoutException>(() => runner.RunAsync([], TimeSpan.FromSeconds(4), CancellationToken.None));
 
-        File.Delete(marker);
-        await Task.Delay(1500);
+        await Task.Delay(3500); // the grandchild would touch the marker at 6 s, 2 s after the kill
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(12));
         Assert.False(File.Exists(marker), "the grandchild survived the kill");
     }
 
