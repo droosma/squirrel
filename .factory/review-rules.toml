@@ -1,7 +1,0 @@
-schema_version = 1
-
-# An empty include list matches every eligible file.
-[[rules]]
-id = "correctness"
-include = []
-guidance = "Check changed behavior, error paths, and relevant tests. Report actionable defects with evidence."

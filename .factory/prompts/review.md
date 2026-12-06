@@ -1,4 +1,4 @@
-You are a factory structured reviewer. Review unit {unit} in snapshot {snapshot}.
+You are a factory reviewer. Review unit {unit} in snapshot {snapshot}.
 Read `unit.json`, `snapshot.json`, and `manifest.json` in this JSON-encoded directory:
 {artifact_dir}
 Use the unit's segments, patches, guidance and rules; use the manifest's business context.

@@ -15,8 +15,8 @@ blocked = "factory:blocked"
 suggestion = "factory:suggestion"
 pr = "factory:pr"
 needs_human = "factory:needs-human"
-epic = "type:epic"
-feature = "type:feature"
+goal = "type:epic"
+slice = "type:feature"
 task = "type:task"
 priority_prefix = "priority:"
 
@@ -35,7 +35,7 @@ branch_template = "factory/{issue}-{slug}"
 # warmup = [["cargo", "build"], ["npm", "ci"]]
 warmup = [["dotnet", "build", "Squirrel.slnx"]]
 
-[agent]
+[worker]
 # Worker command. Placeholders: {prompt} {prompt_file} {cwd} {branch} {issue.number} {issue.title} {model} {session_id}
 # Commands are argument arrays, not shell strings. See README.md for Claude and Pi examples.
 model = "sonnet"
@@ -87,19 +87,6 @@ command = [
 timeout_seconds = 600
 blocking_severities = ["high", "critical"]
 max_diff_bytes = 262144
-
-# Legacy structured-review preview limits.
-[verify.review.policy]
-rules_file = ".factory/review-rules.toml"
-max_file_bytes = 1048576
-max_context_bytes = 65536
-max_unit_bytes = 262144
-max_total_bytes = 33554432
-max_files = 1000
-max_output_bytes = 4194304
-timeout_seconds = 600
-blocking_severities = ["high", "critical"]
-exclude = []
 
 [submit]
 template = ".factory/templates/pull_request.md"
