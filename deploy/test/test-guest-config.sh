@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Docker test: the in-guest installer's config on Ubuntu 24.04 (issue #375). Needs Docker, no Proxmox and no release build.
 # Usage: deploy/test/test-guest-config.sh
+# shellcheck disable=SC2329,SC2317,SC2034,SC2016
 set -euo pipefail
 if [ "${1:-}" != "--inside" ]; then
     root="$(cd "$(dirname "$0")/../.." && pwd)"
     exec docker run --rm --cap-add NET_ADMIN -v "$root:/src:ro" ubuntu:24.04 bash /src/deploy/test/test-guest-config.sh --inside
 fi
-# shellcheck disable=SC2329,SC2317,SC2034,SC2016
 INSTALL=/src/deploy/proxmox/install
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
