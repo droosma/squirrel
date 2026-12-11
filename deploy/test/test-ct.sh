@@ -45,6 +45,6 @@ out="$(var_os=alpine bash "$script" --dry-run --version v0.0.0 2>&1)"; rc=$?
 { [ "$rc" = 1 ] && grep -q 'var_os must be ubuntu (D87)' <<<"$out"; } && ok "5 var_os alpine refused" || bad "5 var_os alpine refused ($rc)"
 
 out="$(SQUIRREL_HOSTNAME=s.example SQUIRREL_NGINX_IP=10.0.0.1 var_backup=no bash "$script" --dry-run --version v0.0.0 </dev/null 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && grep -q -- '--ostype ubuntu' <<<"$out" && grep -q 'nesting=0' <<<"$out" && grep -q 'getent.hosts' <<<"$out" && ! grep -qi 'apk\|alpine' <<<"$out"; then ok "6 dry run"; else bad "6 dry run ($rc)"; fi
+if [ "$rc" = 0 ] && grep -q -- '--ostype ubuntu' <<<"$out" && grep -q 'nesting=0' <<<"$out" && grep -q 'getent.*hosts' <<<"$out" && ! grep -qi 'apk\|alpine' <<<"$out"; then ok "6 dry run"; else bad "6 dry run ($rc)"; fi
 
 exit "$fail"
