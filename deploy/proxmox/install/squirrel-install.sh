@@ -114,7 +114,8 @@ install_packages() {
     # The .NET runtime and the media tools come through squirrel.sh (D32).
     bash "$1" runtime
     local ssh
-    ssh="$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' openssh-server dropbear 2>/dev/null | sed -n 's/^ii  //p' | tr '\n' ' ')"
+    # dpkg-query exits 1 for a package it does not know (dropbear): that must not stop the install (pipefail).
+    ssh="$( { dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' openssh-server dropbear 2>/dev/null || true; } | sed -n 's/^ii  //p' | tr '\n' ' ')"
     if [ -n "$ssh" ]; then
         systemctl disable --now ssh.socket ssh.service >/dev/null 2>&1 || true
         # shellcheck disable=SC2086 # one package name per word
