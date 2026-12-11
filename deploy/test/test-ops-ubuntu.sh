@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Docker test: the update CLI on Ubuntu 24.04 (runtime, QuickJS, cosign, children, yt-dlp). Needs Docker and network, no systemd.
 # Usage: deploy/test/test-ops-ubuntu.sh
-# shellcheck disable=SC2016 # the checks are eval'd strings
+# shellcheck disable=SC2016,SC2034 # the checks are eval'd strings
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 
@@ -74,7 +74,7 @@ for f in SHA2-256SUMS SHA2-256SUMS.sig "$asset"; do
     curl -fsSL --retry 3 -o "/tmp/ytrel/$f" "https://github.com/yt-dlp/yt-dlp/releases/latest/download/$f" || { echo "FAIL download $f"; fail=1; }
 done
 orig=$(od -An -tu1 -j100 -N1 "/tmp/ytrel/$asset")
-printf "\\x$(printf %02x $(((orig + 1) % 256)))" | dd of="/tmp/ytrel/$asset" bs=1 seek=100 conv=notrunc 2>/dev/null
+printf '%b' "\\x$(printf %02x $(((orig + 1) % 256)))" | dd of="/tmp/ytrel/$asset" bs=1 seek=100 conv=notrunc 2>/dev/null
 before="$(sha256sum /usr/local/lib/squirrel/ytdlp/yt-dlp)"
 out="$(YTDLP_RELEASE_URL=file:///tmp/ytrel bash "$REPO/squirrel-ytdlp-update.sh" 2>&1)"; rc=$?
 check "yt-dlp tamper: refused" '[ $rc = 1 ] && grep -q "SHA-256 of $asset" <<< "$out"'
