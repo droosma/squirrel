@@ -371,11 +371,13 @@ switch_to() { ln -sfn "releases/$1" "$ROOT/current"; }
 
 # A failed restart must not end the script (set -e): the health gate decides, and cmd_update switches back.
 restart_services() {
+    # shellcheck disable=SC2086 # one service name per word
     systemctl restart $SERVICES >/dev/null
 }
 
 # Stop web and worker first, then restart postgresql. The caller starts them after it.
 restart_postgresql_alone() {
+    # shellcheck disable=SC2086 # one service name per word
     systemctl stop $SERVICES >/dev/null
     systemctl restart postgresql
 }
