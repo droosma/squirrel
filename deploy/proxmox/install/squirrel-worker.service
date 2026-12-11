@@ -1,0 +1,27 @@
+# Squirrel pipeline worker (DESIGN.md D45, D52). squirrel-update installs it as /etc/systemd/system/squirrel-worker.service.
+# Runs as the user squirrel-worker (no shell). Its home /var/lib/squirrel-worker holds the Claude Code state.
+# Config: /etc/squirrel/worker.env (root:squirrel-worker, 0640). The Claude Code token is in claude.env, for the child user only (D82).
+# No sandboxing options (ProtectSystem, PrivateTmp): in an unprivileged LXC without nesting they can fail with 226/NAMESPACE.
+[Unit]
+Description=Squirrel pipeline worker (fetch, extract, Claude Code summary)
+Requires=postgresql.service nftables.service
+After=network-online.target postgresql.service nftables.service
+
+[Service]
+User=squirrel-worker
+Group=squirrel-worker
+WorkingDirectory=/opt/squirrel/current/worker
+EnvironmentFile=/etc/squirrel/worker.env
+StandardOutput=append:/var/log/squirrel/worker.log
+StandardError=inherit
+# '+' runs as root. The IPv6 reject rule of the worker and its children (issue #264). Requires=nftables.service restarts
+# the worker when nftables restarts ("flush ruleset"), so this runs again.
+ExecStartPre=+/usr/local/lib/squirrel/squirrel-onlink6.sh
+# The log file belongs to the service user, 0640 (INST-4).
+ExecStartPre=+/bin/sh -c 'chown squirrel-worker:squirrel-worker /var/log/squirrel/worker.log && chmod 0640 /var/log/squirrel/worker.log'
+ExecStart=/usr/bin/dotnet /opt/squirrel/current/worker/Squirrel.Worker.dll
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
