@@ -310,9 +310,10 @@ public static class PipelineSteps
     public const string Summarise = "summarise";
     public const string Links = "links";
     public const string Distil = "distil";
+    public const string Confirm = "confirm";
     public const string Pipeline = "pipeline";
 
-    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links, Distil];
+    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links, Distil, Confirm];
 }
 
 /// <summary>Artifact names in the content store (docs/pipeline-contract.md, "Artifacts").</summary>

@@ -28,6 +28,9 @@ public sealed class EntityRow
     public required string NameKey { get; set; }
     public string? MergedInto { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+    public string? Url { get; set; }
+    public string? Status { get; set; }
+    public DateTimeOffset? CheckedAt { get; set; }
 }
 
 public sealed class EntityAliasRow
