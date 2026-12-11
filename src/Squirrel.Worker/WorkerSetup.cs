@@ -66,6 +66,13 @@ public static class WorkerSetup
 
         services.AddSingleton<IHandler>(sp =>
             new GenericHttpFetch(new HttpClient(GenericHttpFetch.CreateHttpHandler(fetch)) { Timeout = fetch.Timeout }, fetch, sp.GetRequiredService<TimeProvider>()));
+        var browser = config.GetSection("Browser").Get<BrowserOptions>() ?? new BrowserOptions();
+        if (browser.Enabled)
+        {
+            AgentBrowserDriver.KillStale();
+            services.AddSingleton<IHandler>(new BrowserFetch(new AgentBrowserDriver(browser), browser));
+        }
+
         services.AddSingleton<InstagramCaptionExtract>();
         services.AddSingleton<IHandler>(sp => sp.GetRequiredService<InstagramCaptionExtract>());
         services.AddSingleton<IHandler, ReadabilityExtract>();

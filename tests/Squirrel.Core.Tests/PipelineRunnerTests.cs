@@ -965,3 +965,33 @@ public class CaptureItemStepTests
         Assert.Equal(item with { Status = "summarised", Summary = "s" }, result);
     }
 }
+
+public class PipelineRunnerFallbackTests
+{
+    private sealed class Fallback(Func<PipelineContext, StepOutcome> run) : IHandler
+    {
+        public string Step => PipelineSteps.Fetch;
+        public string Name => "Browser";
+        public string Version => "1";
+        public bool IsFallback => true;
+        public bool CanHandle(CaptureItem item) => true;
+        public Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken) => Task.FromResult(run(context));
+    }
+
+    [Fact]
+    public async Task A_needs_extractor_fetch_is_retried_with_the_fallback_and_its_result_is_recorded()
+    {
+        var item = new CaptureItem("a", 2, "https://example.com/a", "Shared", null, null, "web", "captured", "t", "t", "c", null, [], [], null, "t");
+        var store = new InMemoryCaptureStore();
+        store.Items[item.Id] = item;
+        var http = new FakeHandler(PipelineSteps.Fetch, "Http", _ => StepOutcome.Stop(StepStatus.NeedsExtractor, "blocked"));
+        var browser = new Fallback(_ => StepOutcome.Done([]));
+        var runner = new PipelineRunner(new HandlerRegistry([http, browser], [PipelineSteps.Fetch]), store, store, store,
+            TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineRunner>.Instance);
+
+        await runner.RunAsync(item, null, CancellationToken.None);
+
+        Assert.Equal(1, http.Runs);
+        Assert.Equal(("Browser", StepStatus.Done), (store.History.Single().Step.Handler, store.History.Single().Step.Status));
+    }
+}

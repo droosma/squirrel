@@ -16,6 +16,9 @@ public static class ChildUser
 
     public static string? Media => FromEnvironment("SQUIRREL_MEDIA_USER");
 
+    /// <summary><c>SQUIRREL_BROWSER_USER</c>: the user of agent-browser and its Chrome. It has no secrets and, by firewall rule, only public network access.</summary>
+    public static string? Browser => FromEnvironment("SQUIRREL_BROWSER_USER");
+
     public static string? Claude => FromEnvironment("SQUIRREL_CLAUDE_USER");
 
     /// <summary>The value of an environment variable, or null when it is not set or empty.</summary>

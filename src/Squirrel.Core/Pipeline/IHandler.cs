@@ -31,6 +31,9 @@ public interface IHandler
     /// <summary>True when this handler can do its step for the item (by sourceType or URL).</summary>
     bool CanHandle(CaptureItem item);
 
+    /// <summary>True for a fallback: the plan never picks it. The runner runs it when the primary handler of the same step ends needs-extractor.</summary>
+    bool IsFallback => false;
+
     Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken);
 }
 
@@ -125,9 +128,12 @@ public sealed class HandlerRegistry(IEnumerable<IHandler> handlers, IReadOnlyLis
     private readonly IReadOnlyList<IHandler> handlers = handlers.ToList();
     private readonly IReadOnlyList<string> steps = steps ?? PipelineSteps.InOrder;
 
+    /// <summary>The fallback handler of the step for the item, or null.</summary>
+    public IHandler? FallbackFor(string step, CaptureItem item) => handlers.FirstOrDefault(h => h.Step == step && h.IsFallback && h.CanHandle(item));
+
     /// <summary>The optional steps <see cref="PipelineSteps.Links"/> and <see cref="PipelineSteps.Distil"/> are left out of the plan when no handler can do them.</summary>
     public IReadOnlyList<PlannedStep> Plan(CaptureItem item) =>
-        steps.Select(step => new PlannedStep(step, handlers.FirstOrDefault(h => h.Step == step && h.CanHandle(item))))
+        steps.Select(step => new PlannedStep(step, handlers.FirstOrDefault(h => h.Step == step && !h.IsFallback && h.CanHandle(item))))
             .Where(p => p.Handler is not null || p.Step is not (PipelineSteps.Links or PipelineSteps.Distil)).ToList();
 }
 
