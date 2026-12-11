@@ -35,8 +35,8 @@ Plain JSON, UTF-8, no base64 wrapping. Message TTL is `-1` (never expires).
 |---|---|---|
 | `itemId` | string | The item id. |
 | `reason` | string | `captured`, `reprocess` or `sweep`. |
-| `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract`, `summarise`, `links` or `distil`. Absent means `fetch`. See "Runs and resume". |
-| `kind` | string, optional | What the job does. Absent (null) means `pipeline`: run the item's plan. No other kind exists yet. A worker that does not know the kind poisons the job. |
+| `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract`, `summarise`, `links`, `follow`, `distil` or `confirm`. Absent means `fetch`. See "Runs and resume". |
+| `kind` | string, optional | What the job does. Absent (null) means `pipeline`: run the item's plan. Other kinds (D93, D94): `topic-digest` (`itemId` is the digest run id) and `distil-backfill` (`itemId` is the literal `distil-backfill`), both in lane `knowledge`. See "Digest runs and backfill". A worker that does not know the kind poisons the job. |
 | `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. Items with `sourceType` `youtube` or `podcast` get lane `media` (D77, D86); every other item gets null. Lane `knowledge` (D83) holds only follow-up jobs with `reason` `reprocess` and `fromStep` `distil`. |
 
 Absent optional fields are not written, so a message of the previous release is a valid message.
@@ -99,7 +99,7 @@ The runner sets `progress` to `null` in the same update that sets a final status
 
 ## Plan (D51)
 
-The handler registry gives each item an ordered **plan**: for each step in the step order (`fetch`, `extract`, `summarise`, `links`, `distil`), the first registered handler that can handle the item (by `sourceType` and URL).
+The handler registry gives each item an ordered **plan**: for each step in the step order (`fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `confirm`), the first registered handler that can handle the item (by `sourceType` and URL).
 A step with no handler is still in the plan, without a handler: the run stops there with `needs-extractor`. There is no DAG engine: the plan is a list, and the runner runs it in order.
 
 Each handler declares the artifacts it reads (inputs) and writes (outputs):
@@ -115,16 +115,52 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `extract` | `Readability` | `page.html`, `page.json` | `text`, `title` |
 | `summarise` | `ClaudeCodeHeadless` | `text`, `title`, and the item `note` (D79) | `summary-title` (always written; empty when the title is empty after cleaning, so an earlier title does not stay; the summary goes into the item). A `text` longer than `Claude:MaxInputChars` is split at spaces into parts of at most that size (at most 8 parts; the rest is cut). Each part gets its own call, and the last call reads the part summaries, so the summary covers the whole text. |
 | `links` | `GitHubLinks` (D59) | `text`, `title`, `page.html` (only its `meta[name=keywords]`, #348) | none (the links go into the item) |
-| `distil` | `KnowledgeDistil` (D83) | `text`, `title`, and the item `note` and summary | none (topics, entities, links and claims go into the knowledge store; the questions go into the step result) |
+| `follow` | `LinkFollow` (D90) | `text` | `followed` |
+| `distil` | `KnowledgeDistil` (D83) | `text`, `title`, `followed` (when stored), and the item `note` and summary | none (topics, entities, links and claims go into the knowledge store; the questions go into the step result) |
 
 `links` is an **optional** step: a plan has it only when a handler is registered. `GitHubLinks` handles every item, but does work only for `instagram` items.
 It does not change the item status. It never stops the run: a GitHub error gives a `done` step with `error` in the result. When the error comes with no links found, the step sets no links and the item keeps its stored links (a reprocess does not lose them). A successful search that finds nothing sets an empty list.
 
 `distil` is an **optional** step, like `links`: a plan has it only when a handler is registered. The worker registers `KnowledgeDistil` only on the self-hosted target and only when it knows the owner (`Knowledge:Owner`, `provider:userId`; the installer writes it from the first allowed user). Azure registers none (D47).
 
+### Reel analysis steps (D89 to D94)
+
+Claude never gets tools (D21). The worker does all fetching through `SafeConnect` (D66); Claude only reads the result.
+
+**`follow`** (handler `LinkFollow`, D90) is an optional step after `links` and before `distil`. It runs in lane `knowledge` with `distil` (the follow-up job of D83 runs `follow`, `distil`, `confirm` in order). It is in the optional-step rule of the registry: a plan has it only when a handler is registered, on the self-hosted target only (D47).
+- It finds http(s) URLs in `text`. It drops the item's own URL, `instagram.com` hosts and duplicates. It fetches at most `Follow:MaxLinks` (default 3 [estimate]) with the `GenericHttpFetch` path.
+- One hop: it never follows the links of a followed page.
+- It writes the artifact `followed`. The excerpt is cut to `Follow:MaxChars` (default 4000 [estimate]).
+- It makes no Claude call. A blocked address or a failed fetch sets `error` for that link. The step never fails the item.
+
+**`distil`** (D91) reads `followed` after the item text, inside the same untrusted block. Its schema gains the entity types `book` and `skill`. Repos stay entity type `project` (D80). Item `links` (D59) stay the source of confirmed GitHub repos: distil links a `project` entity to such a link by URL. The handler version rises, so an existing item gets the new output on reprocess or backfill.
+
+**`confirm`** (handler `EntityConfirm`, D92) is an optional step after `distil`, in lane `knowledge`.
+- `book`: Open Library and Google Books (key from the environment variable `GoogleBooks__ApiKey`; Open Library gets a descriptive User-Agent; verified 2026-12-11: unidentified 1 request/s, identified 3/s).
+- `project` with a GitHub URL: the GitHub API, as `GitHubLinks` does.
+- `skill`: status `unverified`.
+- It sets the entity `url`, `status` (`confirmed`, `unconfirmed`, `unverified`) and `checked_at`. It retries with backoff on 429 and 5xx, with at least 1 s between requests. A failed lookup leaves `status` as it was and never fails the item.
+
+### Digest runs and backfill (D93, D94)
+
+The queue port cannot return or look up a job (D50). The knowledge store keeps the digest run instead.
+
+| Table | Columns | Notes |
+|---|---|---|
+| `digest_runs` | `id`, owner, `requested_at`, `started_at`, `finished_at`, `status` (`requested`, `running`, `done`, `failed`), `topics_updated`, `items_folded`, `skipped` | Only a new table (expand release). `started_at`, `finished_at` are nullable |
+
+Port operations on `IKnowledgeStore`, each with shared-suite cases:
+- `RequestDigestRun`: returns the owner's run in status `requested` or `running` when there is one, else creates a `requested` run. The result says which.
+- `GetDigestRun` (by id, owner-filtered), `StartDigestRun`, `FinishDigestRun` (status, counts).
+- `ListItemsAfter` (topic id, item id or null): the items of a topic after item X, in capture order, for the digest to fold in.
+
+`POST /api/topics/digest` calls `RequestDigestRun`. A new run also queues a job of kind `topic-digest` with the run id in `itemId`, lane `knowledge`. The job digests every `active` and `proposed` topic (curation stays in #19). The run records the topics updated, the items folded and the topics skipped.
+
+Job kind `distil-backfill` selects the owner's items that have a summary and no `distil` result for the current distil handler version. It queues for each one `{ itemId, reason: "reprocess", fromStep: "follow", lane: "knowledge" }`, so saved reels get `follow`, the new `distil` and `confirm`.
+
 ### The distil step and lane `knowledge` (D83)
 
-`distil` runs in its own job in lane `knowledge`, so a capture-time summary never waits for it:
+`distil` (with `follow` before it and `confirm` after it, D90, D92) runs in its own job in lane `knowledge`, so a capture-time summary never waits for it:
 
 1. A run in any other lane runs the plan up to `distil`, sets the status `summarised`, and ends with the follow-up `distil`. Before it completes its job, the worker enqueues `{ itemId, reason: "reprocess", fromStep: "distil", lane: "knowledge" }`. This holds also for a `fromStep` run that reaches `distil`.
 2. The follow-up job runs only `distil`. While it runs, the item has status `processing` and `progress` `{ step: "distil", index, total }`; at the end the status is `summarised` again, with the summary and links of the item unchanged.
@@ -194,6 +230,7 @@ Large or intermediate data is not in the item. It is in the content store, one t
 | `title` | The page title from the extract step, else the shared title, else empty. |
 | `video.json` | `{ "id", "title", "uploader", "duration" (seconds), "captionLanguages" (array), "isLive" }` from `yt-dlp --dump-single-json` (D71). Written by `YouTubeMetadata`; read by `YouTubeTranscript`. |
 | `episode.json` | `{ "feedUrl" (or null), "guid" (or null), "title", "enclosureUrl", "enclosureType", "enclosureLength" (bytes, or null), "duration" (seconds, or null), "transcripts" (array of `{ "url", "type" }`, from `podcast:transcript`), "resolvedBy" (array of the resolution steps, in order), "notes" (show notes as text, at most 20 000 characters, or null) }`. Written by `PodcastFeed` (D86); read by `PodcastTranscript`. |
+| `followed` | `[{ "url", "finalUrl", "title", "excerpt", "error" }]` from the `follow` step (D90): one entry per fetched link, at most `Follow:MaxLinks`. `excerpt` is cut to `Follow:MaxChars`. `error` is null on success. Read by `distil`. |
 | `summary-title` | The title from the summary step (D62): plain text, at most 80 characters. Stored as an empty text when the title is empty after cleaning. A run from `links` reads it when stored. |
 
 Later handlers add artifacts with new names. Audio is not an artifact: the content store holds text only, and the audio lives in a per-run temp folder that the step deletes.
@@ -329,7 +366,7 @@ Port `IKnowledgeStore`. Self-hosted targets only (D47). Every row carries the ow
 | Table | Columns | Notes |
 |---|---|---|
 | `topics` | `id`, owner, `name`, `name_key`, `kind` (`topic`, `project`), `state` (`proposed`, `active`, `archived`), `description`, `digest`, `tag`, `created_at`, `updated_at` | Unique on (owner, `name_key`). `description`, `digest`, `tag` are nullable |
-| `entities` | `id`, owner, `type` (`person`, `organisation`, `project`, `concept`), `name`, `name_key`, `merged_into`, `created_at` | Unique on (owner, `type`, `name_key`). Never deleted. `merged_into` is the merge target |
+| `entities` | `id`, owner, `type` (`person`, `organisation`, `project`, `concept`, `book`, `skill`), `name`, `name_key`, `merged_into`, `created_at`, `url`, `status` (`confirmed`, `unconfirmed`, `unverified`), `checked_at` | Unique on (owner, `type`, `name_key`). Never deleted. `merged_into` is the merge target. `url`, `status`, `checked_at` are nullable (D92, expand only) |
 | `entity_aliases` | `entity_id`, `alias_key`, `alias` | Key (`entity_id`, `alias_key`) |
 | `claims` | `id`, owner, `item_id` (required), `text`, `quote`, `subject_entity_id`, `created_at` | Foreign key to `captures` (delete cascades) |
 | `links` | `id`, owner, `kind`, `from_type`, `from_id`, `to_type`, `to_id`, `origin` (`owner`, `model`, `tag`), `source_item_id`, `confidence`, `created_at` | Unique on (owner, `kind`, `from_id`, `to_id`). Kinds and ends: `item-topic` (item, topic), `item-entity` (item, entity), `entity-topic` (entity, topic), `related` and `part-of` (topic, topic), `same-as` (entity, entity: a proposed merge, D83) |
