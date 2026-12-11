@@ -1,6 +1,6 @@
 # Squirrel on Proxmox (self-hosted target)
 
-One command on the Proxmox VE host creates an unprivileged Alpine LXC and installs Squirrel in it (DESIGN.md D32–D34, D37).
+One command on the Proxmox VE host creates an unprivileged Ubuntu 24.04 LTS LXC and installs Squirrel in it (DESIGN.md D32–D34, D37).
 The style follows the community-scripts Proxmox helpers, but the code is our own and loads nothing from them.
 The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`, `pveam` and `pvesh`. It needs no GitHub CLI and no token.
 
@@ -9,12 +9,12 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 | `ct/squirrel.sh` | Proxmox host | Asks for the config, creates the LXC (`pveam`, `pct`), runs the installer in it, offers a backup job (`pvesh`). `--update` runs `squirrel-update` in the LXC |
 | `install/squirrel-install.sh` | the LXC | Gets and checks the release, then packages, PostgreSQL, config files, firewall, cron jobs, log rotation, first release. Idempotent |
 | `install/squirrel.sh` | the LXC | `squirrel-update` (gets and checks a release), `squirrel-rollback`, `squirrel-status`, `squirrel-backup`, `squirrel-os-upgrade` |
-| `install/squirrel-ytdlp-update.sh`, `install/yt-dlp-public.key` | the LXC | `squirrel-ytdlp-update` (D74): gets `yt-dlp_musllinux`, checks the GPG signature of `SHA2-256SUMS` against the committed key and the SHA-256, smoke-tests, swaps atomically into `/usr/local/lib/squirrel/ytdlp/` (root only; the old binary stays as `yt-dlp.previous`) |
+| `install/squirrel-ytdlp-update.sh`, `install/yt-dlp-public.key` | the LXC | `squirrel-ytdlp-update` (D74): gets the yt-dlp binary, checks the GPG signature of `SHA2-256SUMS` against the committed key and the SHA-256, smoke-tests, swaps atomically into `/usr/local/lib/squirrel/ytdlp/` (root only; the old binary stays as `yt-dlp.previous`) |
 | `install/squirrel-media-selftest.sh` | the LXC | `squirrel-media-selftest`: yt-dlp with `--js-runtimes quickjs` on a video with and one without captions, then whisper `small` on 10 minutes of audio. Prints versions, seconds per audio hour and peak RAM. Run it once after the install: it downloads the 466 MiB model |
-| `build-whisper.sh` | CI | builds the static musl `whisper-cli` that the release ships in `whisper/` with the pinned model checksum (D73). The x64 build uses SSE4.2, AVX and F16C only (no AVX2, FMA, BMI1, BMI2, LZCNT or MOVBE) because the guest host is an Intel i5-3210M (Ivy Bridge). `check-whisper-isa.sh` fails the build when the binary holds any instruction outside that set, and the build runs `whisper-cli` on a sample under `qemu-x86_64 -cpu IvyBridge`. This CPU runs whisper slower than a modern or aarch64 CPU |
+| `build-whisper.sh` | CI | builds the static `whisper-cli` that the release ships in `whisper/` with the pinned model checksum (D73). The x64 build uses SSE4.2, AVX and F16C only (no AVX2, FMA, BMI1, BMI2, LZCNT or MOVBE) because the guest host is an Intel i5-3210M (Ivy Bridge). `check-whisper-isa.sh` fails the build when the binary holds any instruction outside that set, and the build runs `whisper-cli` on a sample under `qemu-x86_64 -cpu IvyBridge`. This CPU runs whisper slower than a modern or aarch64 CPU |
 | `install/squirrel-onlink6.sh` | the LXC | Run by the worker service at each start: rejects all IPv6 output of the worker (D66) |
-| `install/squirrel-web.initd` | the LXC | OpenRC service `squirrel-web` |
-| `install/squirrel-worker.initd` | the LXC | OpenRC service `squirrel-worker` (fetch, extract, Claude Code summary) |
+| `install/squirrel-web.service` | the LXC | systemd service `squirrel-web` |
+| `install/squirrel-worker.service` | the LXC | systemd service `squirrel-worker` (fetch, extract, Claude Code summary) |
 
 ## Before you start
 
@@ -26,8 +26,8 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 
    | File | Is |
    |---|---|
-   | `squirrel-<version>-linux-musl-x64.tar.gz` | the server for x86-64 hosts: web host, worker, migration bundle, these scripts |
-   | `squirrel-<version>-linux-musl-arm64.tar.gz` | the same for arm64 hosts (Proxmox VE for arm64, or Alpine on a Raspberry Pi) |
+   | `squirrel-<version>-linux-x64.tar.gz` | the server for x86-64 hosts: web host, worker, migration bundle, these scripts |
+   | `squirrel-<version>-linux-arm64.tar.gz` | the same for arm64 hosts (Proxmox VE for arm64) |
    | `squirrel-extension-<version>.zip` | the browser extension (`extension/README.md`) |
    | `<file>.sha256` | the SHA-256 checksum of the file |
    | `<file>.sigstore.json` | the build provenance attestation of the file (a Sigstore bundle) |
@@ -42,7 +42,7 @@ The trust chain (INST-1, D55):
 - The LXC gets the release with that tag and checks it before it installs anything. `install/squirrel.sh` does the checks:
   1. The `.sha256` file must be there and match.
   2. `VERSION` in the tarball must be the tag's version. A release with an older tarball is refused.
-  3. `cosign verify-blob-attestation` (Alpine's `cosign` package) checks the `.sigstore.json` bundle: the tarball's SHA-256 is in the
+  3. `cosign verify-blob-attestation` (the pinned `cosign` binary that the installer downloads and checks) checks the `.sigstore.json` bundle: the tarball's SHA-256 is in the
      signed SLSA provenance, the certificate chains to the Sigstore public-good root, the transparency log entry is valid, and the
      certificate names `https://github.com/droosma/squirrel/.github/workflows/release.yml@refs/tags/v<version>` from the issuer
      `https://token.actions.githubusercontent.com`. So only this repository's release workflow, run for this tag, could have built it.
@@ -60,14 +60,14 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/droosma/squirrel/$TAG/de
 ```bash
 TAG=v0.13.0
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/droosma/squirrel/$TAG/deploy/proxmox/ct/squirrel.sh)" _ \
-  --version "$TAG" --tarball /root/squirrel-0.13.0-linux-musl-x64.tar.gz
+  --version "$TAG" --tarball /root/squirrel-0.13.0-linux-x64.tar.gz
 ```
 
 The LXC checks the tarball in the same way as in A. It still needs internet access for the Sigstore trust root.
 
 `--skip-provenance` skips only check 3. It is an escape hatch, for example for a tarball that you built yourself.
 Use it only when you checked the tarball in another way, for example with
-`gh attestation verify squirrel-0.13.0-linux-musl-x64.tar.gz --repo droosma/squirrel` on your PC.
+`gh attestation verify squirrel-0.13.0-linux-x64.tar.gz --repo droosma/squirrel` on your PC.
 A workflow artifact of a manual `release` run is attested for `refs/heads/main`, not for a tag, so the LXC refuses it.
 
 Add `--dry-run` to see every `pveam`, `pct` and `pvesh` command without running it.
@@ -82,7 +82,7 @@ Set an environment variable before the command to change a default, for example 
 | `var_ram` | `4096` | Memory in MB. Claude Code needs at least 4 GB |
 | `var_swap` | `512` | Swap in MB |
 | `var_disk` | `8` | Root disk in GB |
-| `var_version` | `3.25` | Alpine version. If no template exists, the newest Alpine template is used. Proxmox has no 3.25 template yet (3.23 and 3.24): the install then upgrades the new guest to 3.25 in place (`ALPINE_TARGET`, DESIGN.md D70) |
+| `var_version` | `24.04` | Ubuntu version. The script uses the newest `ubuntu-24.04-standard` template for the host architecture (amd64 or arm64). If the storage has none, it downloads one with `pveam` |
 | `var_unprivileged` | `1` | Unprivileged container. Nesting is always off (D32) |
 | `var_hostname` | `squirrel` | Container host name |
 | `var_ctid` | next free id | Container id |
@@ -109,18 +109,18 @@ The script asks these questions on the host. An environment variable with the sa
 | `SQUIRREL_GH_CLIENT_ID`, `SQUIRREL_GH_CLIENT_SECRET` | GitHub login. Empty: no GitHub login |
 | `SQUIRREL_AZURE_SPEECH_ENDPOINT`, `SQUIRREL_AZURE_SPEECH_KEY` | Optional, both or neither (D85). Transcribe audio with your own Azure AI Speech resource instead of local whisper.cpp. The audio file leaves the guest. The key goes to `worker.env` only |
 | `SQUIRREL_CLAUDE_TOKEN` | Claude Code token from `claude setup-token`. Empty: every summary waits as `blocked-auth` until you set it |
-| `SQUIRREL_CLAUDE_VERSION` | Optional. The `claude-code` apk version to pin. Default: the newest in the stable channel |
+| `SQUIRREL_CLAUDE_VERSION` | Optional. The Claude Code version to pin. Default: the stable channel |
 | `SQUIRREL_EXTENSION_ORIGINS` | Optional. Browser extension origins that may save (`Auth:ExtensionOrigins`), comma-separated. Default: `chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl`, the release extension in Chrome and Edge. For Firefox, add `moz-extension://<uuid>` (`extension/README.md`) |
 
 The answers go into the container in a file with mode 0600. The installer reads the file and deletes it.
 
 ## What the installer does
 
-- Packages: the .NET runtime `aspnetcore10-runtime` (through `squirrel.sh runtime`, the one place that names it), `postgresql18`, `postgresql18-client`, `nftables`, `ca-certificates`, `tzdata`, `curl`, `bash`, `logrotate`,
-  and `cosign` and `jq` for the release check (D55).
+- Packages (`apt`, from the Ubuntu archive only; no PPA): the .NET runtime `aspnetcore-runtime-10.0` (through `squirrel.sh runtime`, the one place that names it), `postgresql`, `postgresql-client`, `nftables`, `ca-certificates`, `tzdata`, `curl`, `cron`, `logrotate`, `jq`, `ffmpeg`, `gnupg` and `doas`.
+  `cosign` is a pinned binary with a checked SHA-256 (the Ubuntu archive has no `cosign` package) for the release check (D55).
   No compilers. An SSH server is removed if the template has one: use `pct enter <ctid>`.
-- Claude Code from Anthropic's signed apk repository (stable channel; the key checksum is checked). The installed version is pinned in
-  `/etc/apk/world`, and `DISABLE_UPDATES=1` is set in `/etc/claude-code/managed-settings.json`. The worker runs it with a minimal
+- Claude Code from Anthropic's native installer (stable channel), as the binary `/usr/local/bin/claude`. `apt upgrade` does not touch it,
+  and `DISABLE_UPDATES=1` is set in `/etc/claude-code/managed-settings.json`. The worker runs it with a minimal
   environment: the system basics and the Claude Code variables, not the database connection string (INST-2).
 - PostgreSQL listens on localhost only. The superuser `postgres` uses peer login; every other login needs a password.
   Two roles with random passwords (INST-2): `squirrel` owns the database and runs the migrations; `squirrel_app` is the role of
@@ -139,18 +139,18 @@ The answers go into the container in a file with mode 0600. The installer reads 
 
 - Releases in `/opt/squirrel/releases/<version>/` (`app/` and `worker/`), owned by root and read-only for the services.
   `/opt/squirrel/current` is a symlink to the active release.
-- Firewall (nftables, `/etc/nftables.d/squirrel.nft`) on top of Alpine's default ruleset (inbound policy drop, established traffic, loopback, ICMP):
+- Firewall (nftables, `/etc/nftables.d/squirrel.nft`) with a base ruleset that the installer writes in `/etc/nftables.conf` (inbound policy drop, established traffic, loopback, ICMP):
   - Inbound: TCP from the nginx IP to the app port.
   - Outbound (INST-3): loopback (PostgreSQL), replies, DNS (port 53, also to a resolver on the LAN), DHCP and IPv6 neighbour discovery.
     Then every private, loopback, link-local, CGNAT and multicast address is rejected (`10/8`, `172.16/12`, `192.168/16`, `169.254/16`,
-    `100.64/10`, `fc00::/7`, `fe80::/10` and more). Public addresses stay open: apk, Claude Code and the worker's fetches need HTTPS,
+    `100.64/10`, `fc00::/7`, `fe80::/10` and more). Public addresses stay open: `apt`, Claude Code and the worker's fetches need HTTPS,
     and so does `squirrel-update` (`api.github.com`, `github.com`, `release-assets.githubusercontent.com`, `tuf-repo-cdn.sigstore.dev`).
     The worker also refuses non-public fetch targets itself (SEC-1).
   - IPv6 (issue #264, D66): the worker fetches over IPv4 only. `squirrel-onlink6.sh` runs at every `squirrel-worker` start, removes the old
     table `inet squirrel_onlink` and loads table `inet squirrel_worker6`: it rejects all IPv6 output of the user `squirrel-worker` except loopback.
     Check: `su -s /bin/sh squirrel-worker -c 'curl -6 -m 5 http://[<host IPv6>]:8006'` fails.
-- Cron (`/etc/periodic/daily`, 02:00): `squirrel-backup`, `squirrel-os-upgrade` and `squirrel-ytdlp-update` (`apk update`, the .NET runtime, `apk upgrade`;
-  when a package changed: stop `squirrel-web` and `squirrel-worker`, restart `postgresql`, then start both services).
+- Cron (`/etc/cron.daily`, run by the system `cron` service at 06:25): `squirrel-backup`, `squirrel-os-upgrade` and `squirrel-ytdlp-update` (`apt-get update`, the .NET runtime, `apt-get upgrade`;
+  when a package changed: restart `postgresql`, then restart `squirrel-web` and `squirrel-worker`). Manage the services with `systemctl`, for example `systemctl status squirrel-web`.
 - Logs in `/var/log/squirrel/` (folder `root:root` 0755): `web.log` (owner `squirrel`), `worker.log` (owner `squirrel-worker`),
   `backup.log` and `os-upgrade.log` (root). `/etc/logrotate.d/squirrel` rotates them weekly and keeps 8 compressed files.
 
@@ -161,7 +161,7 @@ Inside the container (`pct enter <ctid>`), one command gets the newest release f
 ```bash
 squirrel-update                       # the latest GitHub Release (nothing to do when it is the current release)
 squirrel-update --version v0.13.0      # a given release
-squirrel-update --from /root/squirrel-0.13.0-linux-musl-x64.tar.gz   # a file, with .sha256 and .sigstore.json next to it
+squirrel-update --from /root/squirrel-0.13.0-linux-x64.tar.gz   # a file, with .sha256 and .sigstore.json next to it
 ```
 
 From the Proxmox host, the same command runs in the container:
@@ -169,7 +169,7 @@ From the Proxmox host, the same command runs in the container:
 ```bash
 bash squirrel.sh --update <ctid>                     # the latest release
 bash squirrel.sh --update <ctid> --version v0.13.0    # a given release
-bash squirrel.sh --update <ctid> --tarball /root/squirrel-0.13.0-linux-musl-x64.tar.gz   # a local file, pushed in
+bash squirrel.sh --update <ctid> --tarball /root/squirrel-0.13.0-linux-x64.tar.gz   # a local file, pushed in
 ```
 
 Get `squirrel.sh` for the host with
@@ -265,7 +265,7 @@ an anonymous `POST https://<host>/api/captures` → 401.
 
 ## Limits of the local test
 
-`deploy/test/test-install.sh` runs the installer in a Docker container that stands in for the LXC. See the comments in that script.
+`deploy/test/test-install.sh` runs the installer in a Docker container (Ubuntu 24.04, systemd as PID 1) that stands in for the LXC. See the comments in that script.
 
 - `ct/squirrel.sh` runs only with `--dry-run` (no Proxmox). The test checks that the install passes `--version <tag>` into the container
   and that `--update` without `--version` runs `squirrel-update` for the latest release. `shellcheck` checks the rest.
@@ -276,4 +276,4 @@ an anonymous `POST https://<host>/api/captures` → 401.
 - `squirrel-update` without options runs against a fake GitHub API on loopback (`SQUIRREL_GITHUB_API`): latest release, "already
   current", a release with an older tarball, a missing tag. The real GitHub API and a tag attestation are first used by release `v0.1.0`.
 - The test token is not a real Claude token, so no summary runs in the test.
-- `squirrel-os-upgrade` runs once with a changed package: the test downgrades `libicu74` to the noble release version first (the D70 rule: PostgreSQL restarts and the collations refresh).
+- `squirrel-os-upgrade` runs once with a changed package: the test downgrades `libicu74` to the Ubuntu 24.04 release version first (the D70 rule: PostgreSQL restarts and the collations refresh).
