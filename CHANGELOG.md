@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Changed
+
+- Install base is Ubuntu 24.04 LTS (was Alpine). The installer uses `apt` and `systemctl`, and the install docs and the landing page say so.
+
 ### Added
 
 - Podcast shares (pca.st, pocketcasts.com, podcasts.apple.com) resolve to the episode and use the published transcript or the audio, behind `Media:Enabled` (#350).
