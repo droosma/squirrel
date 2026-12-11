@@ -343,13 +343,15 @@ check "a NEW psql connection works" lxc "[ \"\$(su -s /bin/sh postgres -c \"psql
 check "datcollversion equals the OS collation version for all databases" lxc "[ \"\$(su -s /bin/sh postgres -c \"psql -d squirrel -Atc 'SELECT count(*) FROM pg_database WHERE datallowconn AND datcollversion IS DISTINCT FROM pg_database_collation_actual_version(oid)'\")\" = 0 ]"
 check "/health is 200 after the OS update" healthy
 check "/health: store, queue, migrations, worker and disk healthy after the OS update" health_has '"checks":{"store":"healthy","queue":"healthy","migrations":"healthy","worker":"healthy","disk":"healthy"}'
-os_upgrade_idle() {
+no_mismatch_warning() { local out; out="$(lxc "su -s /bin/sh postgres -c \"psql -d squirrel -Atc 'SELECT 1' 2>&1\"")"; [[ "$out" != *"collation version mismatch"* ]]; }
+check "no collation version mismatch warning" no_mismatch_warning
+second_runtime_is_idle() {
     local out
-    if out="$(lxc "squirrel-os-upgrade 2>&1")" && [[ "$out" == *"No package changed"* ]]; then return 0; fi
+    if out="$(lxc "squirrel-os-upgrade 2>&1")" && [[ "$out" == *"No package changed"* && "$out" != *"restarting postgresql"* && "$out" != *"reindexing"* ]]; then return 0; fi
     echo "$out"
     return 1
 }
-check "a second squirrel-os-upgrade changes no package" os_upgrade_idle
+check "a second run does nothing for the OS and the collations" second_runtime_is_idle
 
 echo "== Failure control: the health check can fail"
 lxc "systemctl stop squirrel-web"
