@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Builds the self-hosted release tarball (DESIGN.md D30, D32, D34). CI (release.yml) and deploy/test use this script.
-# Usage: deploy/build-release.sh <version> [rid]   (rid default linux-musl-x64)
+# Usage: deploy/build-release.sh <version> [rid]   (rid default linux-x64)
 # Output: dist/squirrel-<version>-<rid>.tar.gz and dist/squirrel-<version>-<rid>.tar.gz.sha256
 # Tarball layout: VERSION, app/ (web host, framework-dependent, PWA in app/wwwroot), worker/ (pipeline worker, framework-dependent),
-# efbundle (migration bundle), whisper/ (static whisper.cpp CLI and the pinned model checksum, D73), deploy/proxmox/.
+# efbundle (migration bundle), whisper/ (whisper.cpp CLI and the pinned model checksum, D73), deploy/proxmox/.
 set -euo pipefail
 
 version="${1:?usage: build-release.sh <version> [rid]}"
-rid="${2:-linux-musl-x64}"
+rid="${2:-linux-x64}"
 case "$version" in *[!A-Za-z0-9._+-]*) echo "error: version '$version' has characters other than A-Z a-z 0-9 . _ + -" >&2; exit 1 ;; esac
 
 cd "$(dirname "$0")/.."
