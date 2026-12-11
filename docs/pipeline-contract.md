@@ -37,7 +37,7 @@ Plain JSON, UTF-8, no base64 wrapping. Message TTL is `-1` (never expires).
 | `reason` | string | `captured`, `reprocess` or `sweep`. |
 | `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract`, `summarise`, `links`, `follow`, `distil` or `confirm`. Absent means `fetch`. See "Runs and resume". |
 | `kind` | string, optional | What the job does. Absent (null) means `pipeline`: run the item's plan. Other kinds (D93, D94): `topic-digest` (`itemId` is the digest run id) and `distil-backfill` (`itemId` is the literal `distil-backfill`), both in lane `knowledge`. See "Digest runs and backfill". A worker that does not know the kind poisons the job. |
-| `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. Items with `sourceType` `youtube` or `podcast` get lane `media` (D77, D86); every other item gets null. Lane `knowledge` (D83) holds only follow-up jobs with `reason` `reprocess` and `fromStep` `distil`. |
+| `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. Items with `sourceType` `youtube` or `podcast`, and `instagram` items whose URL path has a `/reel/` or `/reels/` segment, get lane `media` (D77, D86, D95); every other item gets null. Lane `knowledge` (D83) holds only follow-up jobs with `reason` `reprocess` and `fromStep` `distil`. |
 
 Absent optional fields are not written, so a message of the previous release is a valid message.
 
@@ -111,7 +111,7 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `fetch` | `GenericHttpFetch` | none | `page.html`, `page.json` |
 | `extract` | `YouTubeTranscript` (only `sourceType` `youtube`, D71) | `video.json` | `text` |
 | `extract` | `PodcastTranscript` (only `sourceType` `podcast`, D86) | `episode.json` | `text` |
-| `extract` | `InstagramCaption` (only `sourceType` `instagram`, D58) | `page.html`, `page.json` | `text`, `title` |
+| `extract` | `InstagramReelTranscript` (only an `instagram` reel, only when `Media:Enabled`, D95), else `InstagramCaption` (only `sourceType` `instagram`, D58) | `page.html`, `page.json` | `text`, `title` |
 | `extract` | `Readability` | `page.html`, `page.json` | `text`, `title` |
 | `summarise` | `ClaudeCodeHeadless` | `text`, `title`, and the item `note` (D79) | `summary-title` (always written; empty when the title is empty after cleaning, so an earlier title does not stay; the summary goes into the item). A `text` longer than `Claude:MaxInputChars` is split at spaces into parts of at most that size (at most 8 parts; the rest is cut). Each part gets its own call, and the last call reads the part summaries, so the summary covers the whole text. |
 | `links` | `GitHubLinks` (D59) | `text`, `title`, `page.html` (only its `meta[name=keywords]`, #348) | none (the links go into the item) |
@@ -247,6 +247,7 @@ Each step result has the fields in the client contract ("Step results"), includi
 | `GenericHttpFetch` | user agent, maximum bytes, maximum redirects |
 | `Readability` | minimum text length, metadata extraction version (`metadata=3`) |
 | `InstagramCaption` | minimum caption length, metadata extraction version (`metadata=3`) |
+| `InstagramReelTranscript` | the `InstagramCaption` values, yt-dlp flags version, `Media:MaxAudioMegabytes`, transcriber description |
 | `YouTubeMetadata` | yt-dlp flags version, `Media:MaxDurationMinutes` |
 | `YouTubeTranscript` | `YouTube:Captions`, transcription model and language, `Media:MaxDurationMinutes` |
 | `PodcastFeed` | user agent, browser-agent host list, hop cap, `Media:MaxDurationMinutes`, `Media:MaxAudioMegabytes` |
@@ -273,6 +274,7 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 |---|---|
 | `GenericHttpFetch` | `statusCode`, `finalUrl`, `contentType`, `length` (bytes) |
 | `Readability` | `title`, `description`, `image`, `canonicalUrl`, `siteName`, `type` (`og:type`, else the schema.org `@type`), `author`, `publishedTime` (`article:*` meta, else JSON-LD `author` and `datePublished`), `video` (`og:video`), `language` (`lang` of the html element), `keywords` (array, at most 20: `article:tag`, meta keywords and JSON-LD keywords, no duplicates), `textLength`, and when text is stored: `contentRef` (the artifact name `text`) and `contentLength` |
+| `InstagramReelTranscript` | The `InstagramCaption` result. `text` is the caption text, an empty line, `Transcript:`, and the transcript. The step runs yt-dlp (`--use-extractors instagram`, D75 fence, audio at most `Media:MaxAudioMegabytes` and 180 s) and the transcriber. Added keys: `transcriber`, `transcriptLength`. When the audio cannot be read (login wall, rate limit, too long, no audio, empty or failed transcription, blocked address) the status stays `done`, `text` is the caption only and `audioError` is `instagram-extractor-failed: <reason>`, `transcription-timeout: ...`, `transcription-limit: ...`, `transcription-failed: ...` or `blocked-address: <host>`. A network error throws (retry). Without a caption the status is `needs-extractor` as for `InstagramCaption`. |
 | `InstagramCaption` | `title` (account and first sentence of the caption), `author` (the account), `type` (`reel` or `post`, from the URL path), `textLength`, and when text is stored: `contentRef` and `contentLength`. `text` is `Instagram <reel or post> by <account>`, an empty line, then the caption with hashtags. The caption comes from `og:title` (`<Account> on Instagram: "<caption>"`), else `og:description` (`<n> likes, <n> comments - <account> on <date>: "<caption>"`), else the JSON-LD `caption` or `description`. The handler strips the prefix and the surrounding quotes. It makes no request: it reads only the stored fetch artifacts. |
 | `YouTubeMetadata` | `videoId`, `durationSeconds`, `isLive`, `ytDlpVersion` |
 | `YouTubeTranscript` | `source` (`captions-manual`, `captions-auto` or `whisper`), `durationSeconds`, `ytDlpVersion`, `textLength`, and when text is stored: `contentRef` and `contentLength` |
@@ -331,7 +333,7 @@ The duration and size limits apply only when audio is needed: a published transc
 
 ## GitHub links (GitHubLinks, D59)
 
-Many reels say "comment X and I'll send you the link". The step finds the link without any request to Instagram. It reads only the stored `text`.
+Many reels say "comment X and I'll send you the link". The step finds the link without any request to Instagram. It reads only the stored `text`. For a reel with a transcript (D95) that text includes the transcript, searched by the same rules; comments are still never read.
 
 1. **Caption candidates.** The first 2 `github.com/<owner>/<repo>` in the text (with or without `https://`). Squirrel asks `GET /repos/<owner>/<repo>`. A 200 gives a link with status `confirmed` (the URL is the API `html_url`). A 404 drops the candidate.
 2. **Owner's repository.** Only when step 1 gives no candidate. A possessive in the caption (`<Owner>'s`, not a stop word such as `it's`) is the owner. Squirrel takes the next 2 caption tokens that are not stop words (letters, digits, `.`, `-`, `_`) and asks `GET /repos/<owner>/<token>` for each, in order. The first 200 gives a link with status `confirmed` (the caption names both the owner and the repository) and ends the step.
