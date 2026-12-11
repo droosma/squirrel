@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Squirrel: Proxmox VE host script (DESIGN.md D32-D34, D37). Creates an unprivileged Alpine LXC and installs Squirrel in it.
+# Squirrel: Proxmox VE host script (DESIGN.md D32-D34, D37). Creates an unprivileged Ubuntu 24.04 LXC and installs Squirrel in it.
 # Run on the Proxmox host as root. Same UX as the community-scripts ct/*.sh helpers (var_* defaults), but standalone code.
 #
 #   squirrel.sh --version <tag> [--tarball <file>] [--skip-provenance] [--dry-run]       create a container and install
@@ -11,7 +11,7 @@
 # the Sigstore bundle (<file>.sigstore.json) of this repository's release workflow at the release tag.
 # A failed check stops the install before any package is installed, so no app runs.
 # Install: the container downloads the GitHub Release with this tag, or gets --tarball (a local
-# squirrel-<version>-linux-musl-<x64|arm64>.tar.gz with its .sha256 and .sigstore.json next to it). The two install scripts come
+# squirrel-<version>-linux-<x64|arm64>.tar.gz with its .sha256 and .sigstore.json next to it). The two install scripts come
 # from the same tag on raw.githubusercontent.com, like this script, or from ../install next to this file.
 # Update: squirrel-update in the container. Without --version and --tarball, it installs the latest release.
 # --skip-provenance skips only the provenance check, for a tarball that you checked yourself (deploy/proxmox/README.md).
@@ -24,8 +24,8 @@ var_cpu="${var_cpu:-2}"
 var_ram="${var_ram:-4096}"
 var_swap="${var_swap:-512}"
 var_disk="${var_disk:-8}"
-var_os="${var_os:-alpine}"
-var_version="${var_version:-3.25}"
+var_os="${var_os:-ubuntu}"
+var_version="${var_version:-24.04}"
 var_unprivileged="${var_unprivileged:-1}"
 var_hostname="${var_hostname:-squirrel}"
 var_ctid="${var_ctid:-}"                          # empty: the next free id
@@ -80,7 +80,7 @@ parse_args() {
             *) echo "unknown option: $1" >&2; usage 1 ;;
         esac
     done
-    [ "$var_os" = alpine ] || die "var_os must be alpine (D32)"
+    [ "$var_os" = ubuntu ] || die "var_os must be ubuntu (D87)"
     if [ -n "$UPDATE_CTID" ] && [ -n "$TAG" ] && [ -n "$TARBALL" ]; then die "--update takes --version or --tarball, not both"; fi
     if [ -z "$UPDATE_CTID" ] && [ -z "$TAG" ]; then die "give --version <tag>, for example --version v0.1.0"; fi
     if [ -n "$TARBALL" ]; then check_tarball; fi
@@ -146,26 +146,22 @@ ask_config() {
     )
 }
 
-# The newest Alpine $var_version template for this host's architecture (dpkg: amd64 or arm64): already on the storage,
+# The newest Ubuntu $var_version template for this host's architecture (dpkg: amd64 or arm64): already on the storage,
 # else downloaded with pveam. A template of another architecture would not run the release of this host.
 select_template() {
     local arch; arch="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
     if [ "$DRY_RUN" = 1 ]; then
         pve pveam update
         pve pveam available --section system
-        TEMPLATE="alpine-$var_version-default_<date>_$arch.tar.xz"
+        TEMPLATE="ubuntu-$var_version-standard_<date>_$arch.tar.zst"
         pve pveam download "$var_template_storage" "$TEMPLATE"
         return
     fi
-    TEMPLATE="$(pveam list "$var_template_storage" | grep -oE "alpine-$var_version-default_[^ ]+_$arch\.tar\.[a-z]+" | sort -V | tail -n 1 || true)"
+    TEMPLATE="$(pveam list "$var_template_storage" | grep -oE "ubuntu-$var_version-standard_[^ ]+_$arch\.tar\.[a-z]+" | sort -V | tail -n 1 || true)"
     if [ -z "$TEMPLATE" ]; then
         pveam update >/dev/null
-        TEMPLATE="$(pveam available --section system | awk '{print $2}' | grep -E "^alpine-$var_version-.*_$arch\.tar" | sort -V | tail -n 1 || true)"
-        if [ -z "$TEMPLATE" ]; then
-            TEMPLATE="$(pveam available --section system | awk '{print $2}' | grep -E "^alpine-.*_$arch\.tar" | sort -V | tail -n 1 || true)"
-            [ -n "$TEMPLATE" ] || die "no Alpine template available"
-            echo "warning: no Alpine $var_version template, using $TEMPLATE" >&2
-        fi
+        TEMPLATE="$(pveam available --section system | awk '{print $2}' | grep -E "^ubuntu-$var_version-standard_.*_$arch\.tar" | sort -V | tail -n 1 || true)"
+        [ -n "$TEMPLATE" ] || die "no Ubuntu $var_version template for $arch"
         msg "Downloading template $TEMPLATE"
         pveam download "$var_template_storage" "$TEMPLATE"
     fi
@@ -182,11 +178,11 @@ build_container() {
     pve pct create "$CTID" "$var_template_storage:vztmpl/$TEMPLATE" \
         --hostname "$var_hostname" --cores "$var_cpu" --memory "$var_ram" --swap "$var_swap" \
         --rootfs "$var_storage:$var_disk" --net0 "$net" --unprivileged "$var_unprivileged" --features nesting=0 \
-        --ostype alpine --onboot 1 --timezone host --tags "$var_tags"
+        --ostype ubuntu --onboot 1 --timezone host --tags "$var_tags"
     pve pct start "$CTID"
     msg "Waiting for the network"
     for i in $(seq 1 30); do
-        if pve pct exec "$CTID" -- sh -c 'nslookup dl-cdn.alpinelinux.org >/dev/null 2>&1'; then break; fi
+        if pve pct exec "$CTID" -- sh -c 'getent hosts archive.ubuntu.com >/dev/null 2>&1'; then break; fi
         [ "$i" = 30 ] && die "LXC $CTID has no network"
         sleep 2
     done
@@ -213,7 +209,7 @@ install_in_container() {
     if [ -n "$TARBALL" ]; then push_tarball "$dir"; fi
     if [ "$SKIP_PROVENANCE" = 1 ]; then RELEASE_ARGS+=(--skip-provenance); fi
     # shellcheck disable=SC2016 # $1, $@ and $? expand in the container's sh
-    if ! pve pct exec "$CTID" -- sh -c 'dir="$1"; shift; apk add -q --no-cache bash && bash "$dir/squirrel-install.sh" --answers "$dir/answers" "$@"; rc=$?; rm -rf "$dir"; exit $rc' \
+    if ! pve pct exec "$CTID" -- sh -c 'dir="$1"; shift; bash "$dir/squirrel-install.sh" --answers "$dir/answers" "$@"; rc=$?; rm -rf "$dir"; exit $rc' \
         sh "$dir" "${RELEASE_ARGS[@]}"; then
         die "the install in LXC $CTID failed (see above). Look inside with 'pct enter $CTID', or remove it with 'pct stop $CTID && pct destroy $CTID'"
     fi
