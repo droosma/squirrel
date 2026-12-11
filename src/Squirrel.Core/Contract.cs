@@ -245,8 +245,12 @@ public sealed record ProcessingMessage(
 /// <summary>Queue lanes. The port uses null for the default lane; configuration names it "default".</summary>
 public static class QueueLanes
 {
-    /// <summary>The lane of an item: youtube and podcast items go to <c>media</c>, every other item to the default lane (null). D77.</summary>
-    public static string? For(string sourceType) => sourceType is SourceTypes.YouTube or SourceTypes.Podcast ? Media : null;
+    /// <summary>The lane of an item: youtube, podcast and instagram reel items go to <c>media</c>, every other item to the default lane (null). D77.</summary>
+    public static string? For(string sourceType, string url = "") => sourceType is SourceTypes.YouTube or SourceTypes.Podcast || IsReel(sourceType, url) ? Media : null;
+
+    /// <summary>An instagram item whose URL path has a <c>/reel/</c> or <c>/reels/</c> segment. It goes to <c>media</c> because it may be transcribed (D95).</summary>
+    public static bool IsReel(string sourceType, string url) =>
+        sourceType == SourceTypes.Instagram && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.AbsolutePath.Split('/').Any(p => p is "reel" or "reels");
 
     public const string Media = "media";
 

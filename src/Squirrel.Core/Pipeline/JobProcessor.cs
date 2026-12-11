@@ -295,9 +295,9 @@ public sealed class Sweeper(ICaptureStore store, IProcessingQueue queue, TimePro
         do
         {
             var page = await store.ListAsync(query, cancellationToken);
-            foreach (var item in page.Items.Where(i => CaptureValidator.ParseTimestamp(i.ReceivedAt) < cutoff && lanes.Contains(QueueLanes.For(i.SourceType))))
+            foreach (var item in page.Items.Where(i => CaptureValidator.ParseTimestamp(i.ReceivedAt) < cutoff && lanes.Contains(QueueLanes.For(i.SourceType, i.Url))))
             {
-                await queue.EnqueueAsync(new ProcessingMessage(item.Id, ProcessingReason.Sweep, Lane: QueueLanes.For(item.SourceType)), cancellationToken);
+                await queue.EnqueueAsync(new ProcessingMessage(item.Id, ProcessingReason.Sweep, Lane: QueueLanes.For(item.SourceType, item.Url)), cancellationToken);
                 count++;
             }
 

@@ -44,7 +44,7 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
 
         foreach (var folder in new DirectoryInfo(root).EnumerateDirectories(FolderPrefix + "*").Where(d => d.CreationTimeUtc < DateTime.UtcNow.AddHours(-1)))
         {
-            TryDelete(folder.FullName);
+            MediaAudio.TryDelete(folder.FullName);
         }
     }
 
@@ -59,7 +59,7 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
 
         var duration = video["duration"]?.GetValue<int>() ?? 0;
         var hasCaptions = video["captionLanguages"] is JsonArray { Count: > 0 };
-        var folder = CreateRunFolder();
+        var folder = MediaAudio.CreateRunFolder(media, FolderPrefix);
         try
         {
             var mark = proxy.Mark;
@@ -134,40 +134,11 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
         }
         finally
         {
-            TryDelete(folder);
+            MediaAudio.TryDelete(folder);
         }
     }
 
     private static JsonObject Result(int duration) => new() { ["durationSeconds"] = duration };
-
-    private string CreateRunFolder()
-    {
-        var root = media.TempRoot.Length > 0 ? media.TempRoot : Path.GetTempPath();
-        var folder = Path.Combine(root, FolderPrefix + Guid.NewGuid().ToString("N"));
-        if (OperatingSystem.IsWindows())
-        {
-            Directory.CreateDirectory(folder);
-        }
-        else
-        {
-            Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            ChildUser.Share(folder, ChildUser.Media);
-        }
-
-        return folder;
-    }
-
-    private static void TryDelete(string folder)
-    {
-        try
-        {
-            Directory.Delete(folder, recursive: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // A file can stay locked for a moment. CleanStale removes the folder at the next worker start.
-        }
-    }
 
     private IEnumerable<string> BaseArguments(string folder) =>
     [
@@ -217,25 +188,6 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
             return (null, StepOutcome.Stop(StepStatus.NeedsExtractor, $"youtube-extractor-failed: {reason}", Result(duration)), TimeSpan.Zero);
         }
 
-        var wav = Path.Combine(folder, "audio.wav");
-        await converter.ToWavAsync(audio, wav, media.ConvertTimeout, cancellationToken);
-        File.Delete(audio);
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        try
-        {
-            return (await transcriber.TranscribeAsync(wav, TimeSpan.FromSeconds(Math.Max(60, duration * media.TranscriptionTimeoutFactor)), cancellationToken), null, watch.Elapsed);
-        }
-        catch (TimeoutException ex)
-        {
-            return (null, StepOutcome.Stop(StepStatus.Failed, $"transcription-timeout: {ex.Message}", Result(duration)), watch.Elapsed);
-        }
-        catch (TranscriptionLimitException ex)
-        {
-            return (null, StepOutcome.Stop(StepStatus.NeedsExtractor, $"transcription-limit: {ex.Message}", Result(duration)), watch.Elapsed);
-        }
-        catch (TranscriptionException ex)
-        {
-            return (null, StepOutcome.Stop(StepStatus.Failed, $"transcription-failed: {ex.Message}", Result(duration)), watch.Elapsed);
-        }
+        return await MediaAudio.TranscribeAsync(converter, transcriber, media, audio, folder, duration, Result(duration), cancellationToken);
     }
 }
