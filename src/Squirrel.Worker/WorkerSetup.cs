@@ -76,6 +76,12 @@ public static class WorkerSetup
         {
             // Without an owner (Knowledge:Owner, provider:userId) there is no distil step (D83).
             services.AddSingleton<IHandler>(sp => new KnowledgeDistil(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<IKnowledgeStore>(), owner, sp.GetRequiredService<ClaudeOptions>()));
+            services.AddSingleton<IHandler>(sp =>
+            {
+                var confirm = new ConfirmOptions(owner) { GoogleBooksApiKey = config["GoogleBooks:ApiKey"] };
+                var http = new CatalogueHttp(new HttpClient { Timeout = TimeSpan.FromSeconds(30) }, confirm);
+                return new EntityConfirm(sp.GetRequiredService<IKnowledgeStore>(), [new OpenLibraryCatalogue(http), new GoogleBooksCatalogue(http, confirm)], sp.GetRequiredService<IGitHubClient>(), confirm);
+            });
         }
 
         services.AddSingleton<HandlerRegistry>();

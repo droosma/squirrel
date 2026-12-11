@@ -34,6 +34,31 @@ public abstract class KnowledgeStoreContract
         (await k.CreateTopicAsync(owner ?? Me, name, "topic", state, null, null, Ct))!;
 
     [Fact]
+    public async Task An_entity_check_sets_url_status_and_time_on_the_merge_target_and_is_owner_scoped()
+    {
+        var k = await StoreWithItemsAsync();
+        var book = await k.UpsertEntityAsync(Me, "book", "Clean Code", [], Ct);
+        Assert.Equal((null, null, null), (book.Url, book.Status, book.CheckedAt));
+
+        Assert.True(await k.SetEntityCheckAsync(Me, book.Id, "https://openlibrary.org/works/OL1W", "confirmed", Ct));
+        var read = (await k.GetEntityAsync(Me, book.Id, Ct))!;
+        Assert.Equal(("https://openlibrary.org/works/OL1W", "confirmed"), (read.Url, read.Status));
+        Assert.NotNull(read.CheckedAt);
+
+        Assert.True(await k.SetEntityCheckAsync(Me, book.Id, null, "unverified", Ct));
+        Assert.Equal((null, "unverified"), ((await k.GetEntityAsync(Me, book.Id, Ct))!.Url, (await k.GetEntityAsync(Me, book.Id, Ct))!.Status));
+
+        var into = await k.UpsertEntityAsync(Me, "book", "Clean Code (2008)", [], Ct);
+        await k.MergeEntityAsync(Me, book.Id, into.Id, Ct);
+        Assert.True(await k.SetEntityCheckAsync(Me, book.Id, "https://x.test/b", "confirmed", Ct));
+        Assert.Equal("https://x.test/b", (await k.GetEntityAsync(Me, into.Id, Ct))!.Url);
+
+        Assert.False(await k.SetEntityCheckAsync(Other, book.Id, null, "confirmed", Ct));
+        Assert.False(await k.SetEntityCheckAsync(Me, "nope", null, "confirmed", Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => k.SetEntityCheckAsync(Me, book.Id, null, "maybe", Ct));
+    }
+
+    [Fact]
     public async Task A_topic_has_a_state_a_digest_and_a_unique_name_per_owner()
     {
         var k = await StoreWithItemsAsync();

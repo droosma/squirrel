@@ -117,6 +117,22 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
         return row is null ? null : await ToEntityAsync(db, await ResolveAsync(db, row, cancellationToken), cancellationToken);
     }
 
+    public async Task<bool> SetEntityCheckAsync(KnowledgeOwner owner, string entityId, string? url, string status, CancellationToken cancellationToken)
+    {
+        KnowledgeModel.Require(EntityStatus.All, status, nameof(status));
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var row = await Entities(db, owner).SingleOrDefaultAsync(e => e.Id == entityId, cancellationToken);
+        if (row is null)
+        {
+            return false;
+        }
+
+        var target = await ResolveAsync(db, row, cancellationToken);
+        (target.Url, target.Status, target.CheckedAt) = (url, status, DateTimeOffset.UtcNow);
+        await db.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
     public async Task<bool> MergeEntityAsync(KnowledgeOwner owner, string fromId, string intoId, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
@@ -303,7 +319,7 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
     private static async Task<KnowledgeEntity> ToEntityAsync(SquirrelDbContext db, EntityRow row, CancellationToken cancellationToken)
     {
         var aliases = await db.EntityAliases.Where(a => a.EntityId == row.Id).Select(a => a.Alias).ToListAsync(cancellationToken);
-        return new KnowledgeEntity(row.Id, row.Type, row.Name, aliases.Order(StringComparer.Ordinal).ToList());
+        return new KnowledgeEntity(row.Id, row.Type, row.Name, aliases.Order(StringComparer.Ordinal).ToList(), row.Url, row.Status, row.CheckedAt is { } at ? Format(at) : null);
     }
 
     /// <summary>The id to store for a node: an entity resolves to its merge target. Null when a topic, entity or item is not there (or not the owner's).</summary>

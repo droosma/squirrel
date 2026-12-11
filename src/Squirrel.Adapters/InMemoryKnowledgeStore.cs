@@ -10,7 +10,7 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
     private sealed class EntityData
     {
         public required string Id; public required KnowledgeOwner Owner; public required string Type; public required string Name;
-        public List<string> Aliases = []; public string? MergedInto;
+        public List<string> Aliases = []; public string? MergedInto; public string? Url; public string? Status; public string? CheckedAt;
     }
 
     private sealed record LinkData(KnowledgeOwner Owner, KnowledgeLink Link);
@@ -150,6 +150,22 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         lock (gate)
         {
             return Task.FromResult(entities.TryGetValue(entityId, out var e) && e.Owner == owner ? ToEntity(Resolve(e)) : null);
+        }
+    }
+
+    public Task<bool> SetEntityCheckAsync(KnowledgeOwner owner, string entityId, string? url, string status, CancellationToken cancellationToken)
+    {
+        KnowledgeModel.Require(EntityStatus.All, status, nameof(status));
+        lock (gate)
+        {
+            if (!entities.TryGetValue(entityId, out var e) || e.Owner != owner)
+            {
+                return Task.FromResult(false);
+            }
+
+            var target = Resolve(e);
+            (target.Url, target.Status, target.CheckedAt) = (url, status, Now());
+            return Task.FromResult(true);
         }
     }
 
@@ -354,5 +370,5 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
 
     private static IEnumerable<string> Keys(EntityData e) => Names(e).Select(KnowledgeModel.Key);
 
-    private static KnowledgeEntity ToEntity(EntityData e) => new(e.Id, e.Type, e.Name, e.Aliases.OrderBy(a => a, StringComparer.Ordinal).ToList());
+    private static KnowledgeEntity ToEntity(EntityData e) => new(e.Id, e.Type, e.Name, e.Aliases.OrderBy(a => a, StringComparer.Ordinal).ToList(), e.Url, e.Status, e.CheckedAt);
 }

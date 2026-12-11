@@ -13,7 +13,7 @@ public static class KnowledgeModel
 {
     public static readonly IReadOnlyList<string> TopicStates = ["proposed", "active", "archived"];
     public static readonly IReadOnlyList<string> TopicKinds = ["topic", "project"];
-    public static readonly IReadOnlyList<string> EntityTypes = ["person", "organisation", "project", "concept"];
+    public static readonly IReadOnlyList<string> EntityTypes = ["person", "organisation", "project", "concept", "book", "skill"];
     public static readonly IReadOnlyList<string> Origins = ["owner", "model", "tag"];
 
     public const string Item = "item";
@@ -62,8 +62,18 @@ public sealed record KnowledgeTopic(string Id, string Name, string Kind, string 
 /// <summary>A topic and the number of items linked to it (<c>item-topic</c> links).</summary>
 public sealed record KnowledgeTopicSummary(KnowledgeTopic Topic, int ItemCount);
 
-/// <summary>An entity. Entities that were merged are never returned: the target is.</summary>
-public sealed record KnowledgeEntity(string Id, string Type, string Name, IReadOnlyList<string> Aliases);
+/// <summary>An entity. Entities that were merged are never returned: the target is. <c>Url</c>, <c>Status</c> (<see cref="EntityStatus"/>) and <c>CheckedAt</c> are set by the confirm step (D92).</summary>
+public sealed record KnowledgeEntity(string Id, string Type, string Name, IReadOnlyList<string> Aliases, string? Url = null, string? Status = null, string? CheckedAt = null);
+
+/// <summary>The status of an entity after the confirm step (D92).</summary>
+public static class EntityStatus
+{
+    public const string Confirmed = "confirmed";
+    public const string Unconfirmed = "unconfirmed";
+    public const string Unverified = "unverified";
+
+    public static readonly IReadOnlyList<string> All = [Confirmed, Unconfirmed, Unverified];
+}
 
 /// <summary>A typed edge between two nodes. <c>SourceItemId</c> is the item that is the evidence, null for an owner action.</summary>
 public sealed record KnowledgeLink(string Kind, string FromId, string ToId, string Origin, string? SourceItemId = null, double? Confidence = null);
@@ -98,6 +108,9 @@ public interface IKnowledgeStore
     /// Finds the entity of this type by name or alias (case-insensitive) or creates it, and adds the aliases it lacks. A merged entity resolves to its target.
     /// </summary>
     Task<KnowledgeEntity> UpsertEntityAsync(KnowledgeOwner owner, string type, string name, IReadOnlyCollection<string> aliases, CancellationToken cancellationToken);
+
+    /// <summary>Sets <c>url</c>, <c>status</c> and <c>checked_at</c> (now) of the entity or its merge target (D92). False when the owner has no such entity.</summary>
+    Task<bool> SetEntityCheckAsync(KnowledgeOwner owner, string entityId, string? url, string status, CancellationToken cancellationToken);
 
     /// <summary>The entity, or its merge target. Null when the owner has no such entity.</summary>
     Task<KnowledgeEntity?> GetEntityAsync(KnowledgeOwner owner, string entityId, CancellationToken cancellationToken);
