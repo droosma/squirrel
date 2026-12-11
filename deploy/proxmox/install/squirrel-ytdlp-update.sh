@@ -27,8 +27,8 @@ as_worker() {
 }
 
 case "$(uname -m)" in
-    x86_64) asset=yt-dlp_musllinux ;;
-    aarch64) asset=yt-dlp_musllinux_aarch64 ;;
+    x86_64) asset=yt-dlp_linux ;;
+    aarch64) asset=yt-dlp_linux_aarch64 ;;
     *) die "no yt-dlp binary for $(uname -m)" ;;
 esac
 [ "$(id -u)" = 0 ] || [ -n "${YTDLP_DIR:-}" ] || die "run as root"

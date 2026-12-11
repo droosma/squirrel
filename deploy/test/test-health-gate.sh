@@ -49,7 +49,7 @@ EOF
         ROOT="$t/root" LIB_DIR="$t/lib" OPT_FROM="$t/rel.tgz" OPT_TAG="" OPT_TO="" OPT_SKIP=1
         load_env() { :; }; get_release() { TARBALL="$t/rel.tgz" RELEASE_VERSION=2.0.0; }
         chown() { :; }; install_tools() { cp "$1/deploy/proxmox/install/squirrel.sh" "$LIB_DIR/squirrel.sh"; }; migrate() { :; }; grant_app_role() { :; }; prune_releases() { :; }
-        rc-service() { return 1; }
+        systemctl() { return 1; }
         sleep() { :; }
         wait_healthy() { return "$gate"; }
         cmd_update --from "$t/rel.tgz" --skip-provenance
@@ -82,7 +82,7 @@ switch_back_case() {
         set +u
         ROOT="$t/root" LIB_DIR="$t/lib" OPT_FROM="$t/rel.tgz" OPT_TAG="" OPT_TO="" OPT_SKIP=1
         load_env() { :; }; get_release() { TARBALL="$t/rel.tgz" RELEASE_VERSION=2.0.0; }
-        chown() { :; }; migrate() { :; }; grant_app_role() { :; }; rc-service() { return 0; }; sleep() { :; }
+        chown() { :; }; migrate() { :; }; grant_app_role() { :; }; systemctl() { return 0; }; sleep() { :; }
         # Both release scripts write the init script of their own version through the tools hook.
         install_tools() { cp "$1/deploy/proxmox/install/squirrel.sh" "$LIB_DIR/squirrel.sh"; bash "$LIB_DIR/squirrel.sh" tools "$1"; }
         wait_healthy() { [ "$(cat "$t/lib/initd")" = 1.0.0 ]; }
@@ -102,12 +102,12 @@ os_upgrade_case() {
     out="$(
         eval "$(sed '$d' squirrel.sh)"
         set +u
-        apk() { if [ "$1" = info ]; then date +%N; else :; fi; }
+        dpkg-query() { date +%N; }; apt_get() { :; }
         ensure_runtime() { :; }; sleep() { :; }; wait_healthy() { :; }; refresh_collations() { :; }
-        rc-service() { echo "rc-service $*" >> "$t/calls"; [ "$2" != postgresql ] && [ "$1" != postgresql ]; }
+        systemctl() { echo "systemctl $*" >> "$t/calls"; [ "$*" != "restart postgresql" ]; }
         cmd_os_upgrade 2>&1
     )"; local got=$?
-    if [ "$got" != 0 ] && grep -q 'rc-service squirrel-web restart' "$t/calls" && grep -q 'rc-service squirrel-worker restart' "$t/calls"; then
+    if [ "$got" != 0 ] && grep -q 'systemctl restart squirrel-web squirrel-worker' "$t/calls"; then
         echo "ok   os-upgrade: services restarted after a failed postgresql restart"
     else echo "FAIL os-upgrade: exit $got"; printf '%s\n' "$out" | sed 's/^/     /'; cat "$t/calls"; fail=1; fi
     rm -rf "$t"
