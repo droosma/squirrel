@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <!-- ChildUser.Share runs only when SQUIRREL_MEDIA_USER is set (Alpine guest); the worker has no Windows target for it. -->
+    <!-- ChildUser.Share runs only when SQUIRREL_MEDIA_USER is set (LXC guest); the worker has no Windows target for it. -->
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
 

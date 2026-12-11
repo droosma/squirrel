@@ -1,5 +1,7 @@
 # RSS feeds as a timed source with an interest filter: options
 
+> History note (D87): this document is a dated snapshot written when the base OS was Alpine. Alpine, `apk`, OpenRC and musl references below are history. The base OS is now Ubuntu 24.04 LTS (DESIGN.md D87).
+
 Date: 2026-12-02. Issue: #13. Scope: options note only. No code or contract change. This note does not pick an option.
 Labels: **[checked]** = run or read on 2026-12-02, result recorded. **[assumption]** = not verified. **[estimate]** = arithmetic from cited numbers.
 Source: DESIGN.md "Ingestion ideas" (line 226): "RSS = a timed background source with an interest filter ... The filter design is open."

@@ -11,7 +11,7 @@ namespace Squirrel.Pipeline;
 /// <summary>Claude Code settings (configuration section Claude).</summary>
 public sealed class ClaudeOptions
 {
-    /// <summary>The CLI command or full path. On this PC: the user's logged-in CLI. On the LXC: the apk CLI with CLAUDE_CODE_OAUTH_TOKEN (D12).</summary>
+    /// <summary>The CLI command or full path. On this PC: the user's logged-in CLI. On the LXC: the native-installer CLI with CLAUDE_CODE_OAUTH_TOKEN (D12).</summary>
     public string Path { get; set; } = "claude";
 
     /// <summary>The model alias or name (--model). Empty: the CLI default.</summary>

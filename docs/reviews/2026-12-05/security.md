@@ -1,5 +1,7 @@
 # Security review, 2026-12-05
 
+> History note (D87): this document is a dated snapshot written when the base OS was Alpine. Alpine, `apk`, OpenRC and musl references below are history. The base OS is now Ubuntu 24.04 LTS (DESIGN.md D87).
+
 Commit reviewed: `origin/main` at `c7225e6` (detached checkout). Read-only review. No contact with the live instance or the Proxmox host.
 
 Method: code reading of the web host, Core, pipeline, worker, MCP, PWA, extension, deploy scripts and workflows.

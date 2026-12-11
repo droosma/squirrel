@@ -1,5 +1,7 @@
 # Review backlog (2026-11-29)
 
+> History note (D87): this document is a dated snapshot written when the base OS was Alpine. Alpine, `apk`, OpenRC and musl references below are history. The base OS is now Ubuntu 24.04 LTS (DESIGN.md D87).
+
 Source: two adversarial reviews (Fable model) of `main` at `4ff3e52`: security + public-release audit (OWASP Top 10 2021, with 2025 notes), and code quality + architecture.
 Each item has an id, a batch and a status. Agents update the status when they fix an item.
 
