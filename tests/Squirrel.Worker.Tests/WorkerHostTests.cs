@@ -182,6 +182,26 @@ public class WorkerHostTests
         Assert.Equal(("yt-dlp", 90, false), (media.YtDlpPath, media.MaxDurationMinutes, media.Enabled));
     }
 
+    [Theory]
+    [InlineData("github:1", true)]
+    [InlineData(null, false)]
+    public void The_confirm_step_needs_a_knowledge_owner_and_asks_both_book_catalogues(string? owner, bool registered)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Settings) { ["Knowledge:Owner"] = owner, ["GoogleBooks:ApiKey"] = "k" });
+        builder.Services.AddSquirrelStorage(builder.Configuration);
+        builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
+        using var host = builder.Build();
+        var confirm = new HandlerRegistry(host.Services.GetServices<IHandler>()).Plan(Items.New("a")).SingleOrDefault(p => p.Step == PipelineSteps.Confirm);
+
+        Assert.Equal(registered, confirm is not null);
+        if (registered)
+        {
+            Assert.IsType<EntityConfirm>(confirm!.Handler);
+            Assert.Contains("OpenLibraryCatalogue,GoogleBooksCatalogue", confirm.Handler!.Configuration);
+        }
+    }
+
     [Fact]
     public void The_youtube_fetch_handler_comes_before_the_generic_one_and_its_settings_bind()
     {
