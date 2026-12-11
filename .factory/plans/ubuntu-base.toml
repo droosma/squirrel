@@ -1,0 +1,320 @@
+# 2026-12-11. Owner decisions: move the self-hosted LXC base from Alpine to Ubuntu 24.04 LTS;
+# Alpine path removed once the Ubuntu path passes; no live Alpine install holds data (fresh install only);
+# the owner creates the new LXC on pve-dev. The factory makes no host changes.
+# Reason: Alpine is limited for the Instagram analysis features. Chrome for Testing is glibc only (agent-browser
+# and Playwright downloads); .NET 11 was only on Alpine edge, but origin/main D70 keeps .NET 10 LTS, so .NET 11 is out of scope (#3); Claude Code CLI only via the apk repo.
+
+[[task]]
+key = "ubuntu.design"
+title = "Amend D32 and D58 for an Ubuntu 24.04 LTS base"
+type = "docs"
+scope = "design"
+priority = "p1"
+body = """
+### What to build
+Contract and design first (CLAUDE.md: change the contract before the code). Edit `DESIGN.md` only:
+1. D32: the self-hosted platform is an unprivileged Ubuntu 24.04 LTS LXC on Proxmox, glibc, with everything installed natively (no Docker, no nesting): PostgreSQL from the Ubuntu archive on localhost, .NET apps published framework-dependent on a .NET runtime from a source that Ubuntu 24.04 supports. Microsoft publishes no .NET packages for Ubuntu 24.04 (verified 2026-12-11, learn.microsoft.com linux-ubuntu-decision). The Canonical backports PPA (ppa:dotnet/backports) carries .NET 11 (verified 2026-12-11), not needed here. Use .NET 10 LTS only (D70 on origin/main; .NET 11 is out of scope, see #3). Choose and cite the .NET 10 source for Ubuntu 24.04 and name the trust decision for any PPA, before writing code, the Claude Code CLI from Anthropic's native installer, systemd services, nftables. At least 4 GB RAM. Keep the reasons for the LXC isolation and the framework-dependent rule (review 2, finding 5).
+2. D70 (the runtime rule on origin/main; the old D58 number is the Instagram caption rule): `squirrel.sh runtime` and `ensure_runtime` read the Ubuntu source chosen in item 1, not the Microsoft feed. Remove the Alpine 3.25 move and the edge path. Record that the Alpine part of D70 is superseded.
+3. Note that the Alpine path is removed, not kept, and that the change is a fresh install (no upgrade from an Alpine LXC).
+4. Record in D54 which hardening items change their mechanism (OpenRC to systemd, apk to apt, nftables kept).
+5. Add a row that links this decision to issue #3 (.NET stays on 10 LTS) and to the Instagram browser decision.
+
+Cite every version and package claim from a primary source (Ubuntu release page, Microsoft .NET install docs, Anthropic Claude Code install docs). No number without a citation.
+
+### Value
+One documented base that every later feature (Chromium, .NET 10, Claude Code) fits without workarounds.
+
+### Program design
+No code. This task changes `DESIGN.md` only. No interface changes.
+
+### Test plan
+- `grep -n "Alpine\\|apk\\|OpenRC" DESIGN.md` lists only historical notes, marked as superseded.
+- Every D-number that changes names the replacement mechanism.
+- Command: `grep -c "^| D" DESIGN.md` (row count does not drop).
+
+### PR proof
+Documentation only. Proof is not applicable; the diff is the proof.
+"""
+acceptance = [
+  "D32 names Ubuntu 24.04 LTS, glibc, apt, systemd and the .NET package source chosen in D32",
+  "No undated Alpine instruction remains in the design except as superseded history",
+  "Every version or package claim cites a primary source",
+]
+
+[[task]]
+key = "ubuntu.ct"
+title = "Create the Ubuntu LXC in ct/squirrel.sh"
+type = "feat"
+scope = "deploy"
+priority = "p1"
+blocked_by = ["ubuntu.design"]
+body = """
+### What to build
+`deploy/proxmox/ct/squirrel.sh` (host script, runs on pve-dev):
+1. Line 27: `var_os` default `ubuntu`. Line 83: accept only `ubuntu` (replaces the D32 Alpine check).
+2. `select_template` (line 151): pick the newest Ubuntu 24.04 standard template for the host architecture with `pveam`, else download it. Keep the architecture check (dpkg amd64 or arm64).
+3. `install_in_container` and `push_tarball`: unchanged in shape. The first command inside the LXC runs `apt-get update` (no `apk`).
+4. Header comment (line 2): "Creates an unprivileged Ubuntu 24.04 LXC".
+5. Keep the guest IDs 9100-9199 and the `squirrel` tag rules from CLAUDE.local.md. The script never changes host configuration (no packages, network, storage, firewall, users, reboots).
+
+Out of scope: the in-guest installer (task `ubuntu.install`).
+
+### Value
+The host script builds the new base. Without it, no Ubuntu install can start.
+
+### Program design
+```sh
+# Template: newest ubuntu-24.04 standard template for this host's architecture.
+select_template() {
+  # sets TEMPLATE; dies when pveam has none
+}
+```
+Call flow stays `parse_args -> ask_config -> select_template -> build_container -> push_tarball -> install_in_container`. No interface changes beyond the variables above.
+
+### Test plan
+- `shellcheck -s bash deploy/proxmox/ct/squirrel.sh` (CI pins shellcheck 0.9.0) exits 0.
+- `var_os=alpine ./squirrel.sh` exits non-zero with "var_os must be ubuntu".
+- Dry template check: with a fake `pveam` stub that lists `ubuntu-24.04-standard_*_amd64.tar.zst`, `select_template` returns that name; with no match it dies.
+- Isolation: the stub replaces `pvesh`, `pct` and `pveam`; no host call is made.
+- Command: `deploy/test/run-ct-tests.sh` (added by this task if none exists; the test is a shell test with stubs).
+
+### PR proof
+Captured output of `shellcheck` and the stubbed `select_template` run, pasted in the PR as a fenced block. No user-facing UI.
+"""
+acceptance = [
+  "shellcheck 0.9.0 passes on ct/squirrel.sh",
+  "The script refuses any var_os other than ubuntu",
+  "The template selection picks the Ubuntu 24.04 template for the host architecture, else fails clearly",
+]
+
+[[task]]
+key = "ubuntu.install"
+title = "Rewrite the in-guest installer for apt and systemd"
+type = "feat"
+scope = "deploy"
+priority = "p1"
+blocked_by = ["ubuntu.design"]
+body = """
+### What to build
+`deploy/proxmox/install/squirrel-install.sh` (395 lines today) and its unit files. Replace the Alpine parts only:
+1. `install_packages` (line 98): `apt-get install` for PostgreSQL, nftables, logrotate, cron, curl and tar. Remove `apk` calls.
+2. `install_claude_code` (line 118): Anthropic's native installer, pinned version. Remove the apk repository.
+3. `setup_postgres` (line 158): the Ubuntu cluster (`pg_ctlcluster` or the `postgresql` unit). Keep the role rules (DML-only app role, D54).
+4. `setup_firewall` (line 270): nftables rules unchanged in meaning (egress allow-list, D54). Load them with the systemd nftables unit.
+5. `setup_cron` (line 296) and `setup_logrotate` (line 311): use the Ubuntu cron and logrotate paths.
+6. Replace `squirrel-web.initd` and `squirrel-worker.initd` with systemd units `squirrel-web.service` and `squirrel-worker.service`, with the same users, environment files and restart rules.
+7. Keep the password handling: no secret in argv (`deploy/test/test-no-password-in-argv.sh` must still pass).
+
+Out of scope: the update CLI (task `ubuntu.update`), the browser (Instagram plan).
+
+### Value
+A fresh install on Ubuntu runs with the same hardening as the Alpine install.
+
+### Program design
+```sh
+install_packages() {
+  apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql nftables logrotate cron curl ca-certificates tar
+}
+```
+Units: `Type=simple`, `User=squirrel-web` or `squirrel-worker`, `EnvironmentFile=` the current env files, `Restart=on-failure`. No interface changes to the API or worker.
+
+### Test plan
+- `shellcheck -s bash deploy/proxmox/install/*.sh` passes.
+- Unit file check: `systemd-analyze verify squirrel-web.service squirrel-worker.service` exits 0 in the Ubuntu test container.
+- `test-no-password-in-argv.sh` exits 0 (no change to its assertions).
+- Command: `deploy/test/test-install.sh` (task `ubuntu.tests`), not this task alone.
+
+### PR proof
+Captured output of `systemd-analyze verify` and the shellcheck run, in the PR as fenced blocks.
+"""
+acceptance = [
+  "No apk call remains in the installer",
+  "Both services run as systemd units with the same users and environment files",
+  "The password-in-argv test still passes",
+]
+
+[[task]]
+key = "ubuntu.update"
+title = "Port the update CLI to apt, systemd and glibc"
+type = "feat"
+scope = "deploy"
+priority = "p1"
+blocked_by = ["ubuntu.install"]
+body = """
+### What to build
+`deploy/proxmox/install/squirrel.sh` (401 lines), the in-guest update command:
+1. `ensure_runtime` (line 72): install the .NET runtime from the source chosen in D32 (Ubuntu archive or ppa:dotnet/backports), pinned major version from the release.
+2. `install_tools` (line 161): install cosign for the provenance check (`verify_provenance`, line 82). cosign is NOT in the Ubuntu 24.04 archive (verified 2026-12-11: packages.ubuntu.com/noble/cosign says "Package not available in this suite"). Use the cosign-linux-amd64 release binary from github.com/sigstore/cosign/releases, pin its version, and check its published SHA-256 before use (fatal). Record the pin in DESIGN.md.
+3. `restart_services` (line 180) and `restart_postgresql_alone` (line 188): `systemctl`.
+4. `cmd_os_upgrade` (line 364): remove the Alpine upgrade path (no Alpine install exists).
+5. `download_release` (line 103): release tarballs are glibc (`linux-x64`); see task `ubuntu.ci`.
+6. Keep: checksum (fatal), provenance, the migration bundle run, the rollback and backup commands.
+
+### Value
+`squirrel-update` keeps working on the new base, with the same supply-chain checks.
+
+### Program design
+```sh
+ensure_runtime() {
+  # adds the chosen source once (per D32), installs the runtime for <major>, fails with a clear message
+}
+verify_provenance() {
+  # unchanged contract: cosign verify-blob-attestation, tag identity; fails closed
+}
+```
+No interface changes for the CLI arguments.
+
+### Test plan
+- `shellcheck -s bash deploy/proxmox/install/squirrel.sh` passes.
+- Checksum mismatch fixture: the install refuses (fatal), nothing is switched.
+- Provenance fixture: `other-artifact.sigstore.json` is refused (same as `test-install.sh` today).
+- Rollback: after a failed health gate the previous `current` link is restored.
+- Command: `deploy/test/test-install.sh` and `deploy/test/test-health-gate.sh`.
+
+### PR proof
+Captured output of the two test scripts, in the PR as fenced blocks.
+"""
+acceptance = [
+  "squirrel-update installs the runtime and cosign on Ubuntu with fatal checksum and provenance checks",
+  "The health gate still rolls back a failed update",
+  "No Alpine upgrade command remains",
+]
+
+[[task]]
+key = "ubuntu.ci"
+title = "Build and check the release on Ubuntu 24.04 (glibc)"
+type = "ci"
+scope = "build"
+priority = "p1"
+blocked_by = ["ubuntu.install", "ubuntu.update"]
+body = """
+### What to build
+1. `deploy/build-release.sh`: runtime id `linux-x64` (was `linux-musl-x64`). Keep the framework-dependent publish (D30 and D32 amended).
+2. `.github/workflows/release.yml` (lines 27, 67-73): the "Check the tarball" step runs in `ubuntu:24.04`, not `alpine:3.23`. Keep the same proof: layout, checksum, the bundle starts with the runtime.
+3. `.github/workflows/ci.yml` (lines 55-81): the migration bundle proof runs in `ubuntu:24.04` with the apt .NET runtime and a Postgres 18 service. Keep the second run that must find nothing to apply.
+4. `.github/workflows/mutation.yml`: change only the image or runtime references, not the mutation gates.
+5. Do not add `continue-on-error`, retries or skipped checks (user rule: fix the cause, not the test).
+
+### Value
+The release artifacts match the base they run on.
+
+### Program design
+No code interface change. Matrix: `runtime: linux-x64`, `image: ubuntu:24.04`. Release asset names change from `linux-musl-x64` to `linux-x64`; the checksum and attestation names follow the same pattern.
+
+### Test plan
+- Workflow lint: `actionlint` passes on the three workflow files.
+- Local dry run of the release tarball check in `ubuntu:24.04` via Docker: layout check exits 0; a deliberately removed file makes it exit 1.
+- The bundle run in `ubuntu:24.04` against Postgres: first run applies, second run applies nothing.
+- Command: `docker run --rm -v "$PWD/dist:/dist:ro" ubuntu:24.04 bash -ec '<the same check script>'`.
+
+### PR proof
+Link to the green `release` dry run or the local Docker output pasted in the PR as a fenced block. The PR body states the RID change.
+"""
+acceptance = [
+  "The release tarball targets linux-x64 and is checked on ubuntu:24.04",
+  "The migration bundle proof runs on ubuntu:24.04 and its second run applies nothing",
+  "No retry, continue-on-error or skip was added",
+]
+
+[[task]]
+key = "ubuntu.tests"
+title = "Port the install emulation to an Ubuntu 24.04 container"
+type = "test"
+scope = "deploy"
+priority = "p1"
+blocked_by = ["ubuntu.install", "ubuntu.update"]
+body = """
+### What to build
+1. `deploy/test/lxc-emulation.Dockerfile` (9 lines): base `ubuntu:24.04`, systemd as PID 1 (the container needs `--privileged` or a cgroup mount; document the choice in the file). Replace OpenRC checks ("rc-service", "rc-update") with `systemctl` checks in `deploy/test/test-install.sh` (lines 121-122 and the matching ones).
+2. `deploy/test/test-install.sh` (282 lines): keep every assertion; change only the stand-in comments and the service commands.
+3. `deploy/test/test-update-from-v0.1.0.sh` (96 lines): delete. It tests an Alpine v0.1.0 upgrade, and no Alpine install holds data (owner decision). Record the removal in the PR body.
+4. `deploy/test/test-health-gate.sh`, `test-onlink6.sh`: port the service commands only.
+5. Assertions and timeouts stay the same. Do not raise a timeout to pass.
+
+### Value
+The same install checks run on the base the owner will use.
+
+### Program design
+No code interface change. Container: `FROM ubuntu:24.04`, `systemd` as init, same users and network layout as the Alpine stand-in.
+
+### Test plan
+- `deploy/test/test-install.sh` passes 100% of its existing checks (count recorded in the PR; the Alpine count of 102 is the baseline for comparison, not a target).
+- `test-health-gate.sh` and `test-onlink6.sh` pass.
+- Failure case: the emulation fails when `squirrel-web` is stopped (the test sees the failure).
+- Isolation: the emulation uses its own Docker network; no host ports except the test's own.
+- Command: `deploy/test/test-install.sh`.
+
+### PR proof
+The final lines of `test-install.sh` (pass count) pasted in the PR as a fenced block.
+"""
+acceptance = [
+  "test-install.sh passes every assertion on the Ubuntu 24.04 container",
+  "No assertion was removed or weakened; the Alpine v0.1.0 update test is deleted with its reason recorded",
+]
+
+[[task]]
+key = "ubuntu.docs"
+title = "Update the install docs and the landing page for Ubuntu"
+type = "docs"
+scope = "docs"
+priority = "p2"
+blocked_by = ["ubuntu.tests"]
+body = """
+### What to build
+1. `deploy/proxmox/README.md`: the one-liner now uses the Ubuntu template; the nginx and DNS steps stay the same; replace every Alpine command (`apk`, `rc-service`) with apt and systemctl.
+2. `site/` landing page: state Ubuntu 24.04 where it names the base.
+3. `CHANGELOG.md`: an `[Unreleased]` entry: "Install base is Ubuntu 24.04 LTS (was Alpine)". Do not invent a version number (owner rule for releases).
+4. `HANDOFF.md` is untracked; do not edit it.
+
+### Value
+The install instructions match the install.
+
+### Program design
+No code. No interface change.
+
+### Test plan
+- `grep -rn "apk\\|rc-service\\|Alpine" deploy/proxmox/README.md site/` returns only the historical note in the changelog.
+- Markdown links resolve (`deploy/release-notes.sh` still builds the release section for the next tag).
+- Command: the grep above, plus `deploy/release-notes.sh --check` if the script has that option; otherwise skip and state so.
+
+### PR proof
+Documentation only. Proof is not applicable; the diff is the proof.
+"""
+acceptance = [
+  "The README install steps name Ubuntu 24.04 and no Alpine command remains",
+  "CHANGELOG has an Unreleased entry without a version number",
+]
+
+[[task]]
+key = "ubuntu.audit"
+title = "Audit the Ubuntu base change"
+type = "chore"
+scope = "deploy"
+priority = "p1"
+blocked_by = ["ubuntu.ct", "ubuntu.install", "ubuntu.update", "ubuntu.ci", "ubuntu.tests", "ubuntu.docs"]
+body = """
+### What to build
+Check the whole change for coherence:
+1. Search the repo for leftover Alpine references: `grep -rn -i "alpine\\|apk \\|openrc\\|rc-service\\|musl" deploy .github src docs site README.md`. Each hit is removed or marked as history.
+2. Check that the Instagram plan's browser task can use the Ubuntu base (Chromium from the Ubuntu archive or the Google Chrome .deb). Record the choice in DESIGN.md.
+3. Check that no duplicated shell logic is left between `squirrel.sh` and `squirrel-install.sh`.
+4. Fix small findings here. Create follow-up tasks for larger ones and keep this task open until they are resolved.
+
+### Value
+The base change is complete and consistent, not only green.
+
+### Program design
+No interface changes unless a small cleanup needs one.
+
+### Test plan
+- Run every test named in the earlier tasks once more on the final tree.
+- Command: `deploy/test/test-install.sh`, `shellcheck` on `deploy/`, and the three workflow files through `actionlint`.
+
+### PR proof
+Internal audit; if no user-facing output changes, state why proof is not applicable.
+"""
+acceptance = [
+  "No Alpine reference remains except marked history",
+  "All install checks pass on the final tree",
+]
