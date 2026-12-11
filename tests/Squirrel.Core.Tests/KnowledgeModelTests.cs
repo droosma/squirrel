@@ -5,11 +5,11 @@ namespace Squirrel.Tests;
 public class KnowledgeModelTests
 {
     [Fact]
-    public void The_vocabularies_are_the_ones_of_D80()
+    public void The_vocabularies_are_the_ones_of_D80_and_D91()
     {
         Assert.Equal(["proposed", "active", "archived"], KnowledgeModel.TopicStates);
         Assert.Equal(["topic", "project"], KnowledgeModel.TopicKinds);
-        Assert.Equal(["person", "organisation", "project", "concept"], KnowledgeModel.EntityTypes);
+        Assert.Equal(["person", "organisation", "project", "concept", "book", "skill"], KnowledgeModel.EntityTypes);
         Assert.Equal(["owner", "model", "tag"], KnowledgeModel.Origins);
         Assert.Equal(2, KnowledgeModel.MaxDepth);
         Assert.Equal(
