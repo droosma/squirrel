@@ -56,7 +56,7 @@ public sealed class InstagramReelTranscript(InstagramCaptionExtract caption, IYt
                 error = blocked;
             }
 
-            if (text is { Length: > 0 } && error is null)
+            if (!string.IsNullOrWhiteSpace(text) && error is null)
             {
                 var full = $"{context.Text}\n\nTranscript:\n{text}";
                 context.Text = full;
