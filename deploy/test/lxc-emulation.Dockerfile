@@ -1,10 +1,9 @@
-# Stands in for the Proxmox Alpine LXC template in deploy/test/test-install.sh: Alpine with OpenRC under BusyBox init (PID 1).
-# openssh-server is added on purpose, so the test proves that the installer removes it.
-ARG ALPINE=3.25
-FROM alpine:${ALPINE}
-RUN apk add --no-cache alpine-base openssh-server \
- && sed -i '/getty/d' /etc/inittab \
- && sed -i 's/^#rc_sys=.*/rc_sys="lxc"/; s/^#rc_cgroup_mode=.*/rc_cgroup_mode="none"/' /etc/rc.conf \
- && rc-update add sshd default \
- && rc-update add syslog boot
+# Stands in for the Proxmox Ubuntu 24.04 standard template in deploy/test/test-install.sh: systemd as PID 1, sshd enabled (the installer must remove it).
+# test-install.sh starts it without --privileged, so setuid doas and nft meet the limits of an unprivileged LXC. The flags are the
+# smallest set that boots systemd on a cgroup v2 host (without the cgroup flag, PID 1 exits at once; Docker 25 or later):
+# --cgroupns=private (own cgroup root), --security-opt writable-cgroups=true (systemd needs a writable cgroup mount),
+# --tmpfs /run and --tmpfs /run/lock (systemd writes there). The LXC template has no /usr/sbin/policy-rc.d, the Docker image has.
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv openssh-server cron procps iproute2 \
+ && rm -f /usr/sbin/policy-rc.d && systemctl enable ssh
 CMD ["/sbin/init"]

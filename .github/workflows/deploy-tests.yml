@@ -1,8 +1,8 @@
 name: deploy-tests
 
-# The Docker integration tests of the self-hosted deploy (DESIGN.md D30-D34): install, update, rollback and the update
-# from the real v0.1.0 release. The release workflow calls this before it publishes. It also runs every week
-# and on demand, because the tests depend on Alpine, apk and GitHub downloads that change without a commit.
+# The Docker integration tests of the self-hosted deploy (DESIGN.md D30-D34): install, update, rollback and OS update on
+# an Ubuntu 24.04 container with systemd (D87). The release workflow calls this before it publishes. It also runs every week
+# and on demand, because the tests depend on Ubuntu, apt and GitHub downloads that change without a commit.
 on:
   workflow_call:
   workflow_dispatch:
@@ -24,11 +24,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [test-install.sh, test-update-from-v0.1.0.sh]
+        test: [test-install.sh]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0 # test-update-from-v0.1.0.sh reads the v0.1.0 tag with git show
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json

@@ -276,6 +276,4 @@ an anonymous `POST https://<host>/api/captures` → 401.
 - `squirrel-update` without options runs against a fake GitHub API on loopback (`SQUIRREL_GITHUB_API`): latest release, "already
   current", a release with an older tarball, a missing tag. The real GitHub API and a tag attestation are first used by release `v0.1.0`.
 - The test token is not a real Claude token, so no summary runs in the test.
-- `squirrel-os-upgrade` runs once with a changed package: the test installs an older `logrotate` from Alpine 3.21 first.
-- `deploy/test/test-update-from-v0.1.0.sh` installs the real `v0.1.0` GitHub Release (with its provenance check) and updates it to a
-  build of the tree. v0.1.0 has only an x64 tarball, so on an arm64 Docker host the container runs emulated.
+- `squirrel-os-upgrade` runs once with a changed package: the test downgrades `libicu74` to the noble release version first (the D70 rule: PostgreSQL restarts and the collations refresh).

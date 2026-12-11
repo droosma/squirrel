@@ -389,8 +389,9 @@ now_utc() { date -u +%Y-%m-%dT%H:%M:%S; }
 # shortcut: compares whole seconds as text (fixed-width ISO times sort in time order); upgrade if the /health time format changes.
 wait_healthy() {
     local since="$1" beat
+    # "|| true": curl fails while the web host starts, and `squirrel.sh wait-healthy` runs under set -e (no || around it).
     for _ in $(seq 1 45); do
-        beat="$(curl -fs "http://127.0.0.1:${SQUIRREL_PORT:-8080}/health" 2>/dev/null | sed -n 's/.*"worker":{"lastBeatAt":"\([^"]*\)".*/\1/p')"
+        beat="$(curl -fs "http://127.0.0.1:${SQUIRREL_PORT:-8080}/health" 2>/dev/null | sed -n 's/.*"worker":{"lastBeatAt":"\([^"]*\)".*/\1/p' || true)"
         if [ -n "$beat" ] && [ "${beat%%.*}" \> "$since" ]; then return 0; fi
         sleep 2
     done
