@@ -1,5 +1,7 @@
 # Harvesting agent: options for collecting content from sources
 
+> History note (D87): this document is a dated snapshot written when the base OS was Alpine. Alpine, `apk`, OpenRC and musl references below are history. The base OS is now Ubuntu 24.04 LTS (DESIGN.md D87).
+
 Date: 2026-12-02. Issue: #22. Scope: options note only. No code or contract change. The owner decides; this note picks no option.
 Labels: **[assumption]** = not checked against code or a primary source. Code references are to this repo at `ccfcad2`.
 Related: [per-item-behaviours.md](per-item-behaviours.md) (hooks per item), [instagram-enrichment.md](instagram-enrichment.md) (yt-dlp, logged-out limits), DESIGN.md "Ingestion ideas" (RSS, importers).

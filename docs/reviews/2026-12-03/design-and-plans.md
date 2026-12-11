@@ -1,5 +1,7 @@
 # Design and plans review, 2026-12-03
 
+> History note (D87): this document is a dated snapshot written when the base OS was Alpine. Alpine, `apk`, OpenRC and musl references below are history. The base OS is now Ubuntu 24.04 LTS (DESIGN.md D87).
+
 Scope: `origin/main` at `22886ef` (the local checkout was at `1e7e641`, 44 commits behind). Docs: CLAUDE.md, DESIGN.md (D1–D60), PROGRESS.md, README.md, CHANGELOG.md, `docs/capture-contract.md`, `docs/pipeline-contract.md`, `docs/research/`. Local only: `.factory/plans/*.toml`, `HANDOFF.md` (git-ignored). GitHub: the open issues and the closed issues that DESIGN.md cites.
 Read-only review. No code, issue or doc was changed.
 

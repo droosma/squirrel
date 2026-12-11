@@ -1,5 +1,7 @@
 # Code quality review
 
+> History note (D87): this document is a dated snapshot written when the base OS was Alpine. Alpine, `apk`, OpenRC and musl references below are history. The base OS is now Ubuntu 24.04 LTS (DESIGN.md D87).
+
 - Date: 2026-12-05
 - Commit reviewed: `c7225e6` (origin/main, detached checkout)
 - Previous review: `docs/reviews/2026-12-03/code-quality.md` (CQ-1 to CQ-14)

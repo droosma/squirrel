@@ -56,6 +56,7 @@ cleanup
 docker build -q -t squirrel-lxc-emu -f deploy/test/lxc-emulation.Dockerfile deploy/test >/dev/null
 docker network create --subnet 172.31.250.0/24 "$NET" >/dev/null
 docker run -d --name "$LXC" --hostname squirrel --network "$NET" --ip "$LXC_IP" --cap-add NET_ADMIN --memory 4g --cgroupns=private --security-opt writable-cgroups=true --tmpfs /run --tmpfs /run/lock squirrel-lxc-emu >/dev/null
+# The two stand-ins below are Alpine only because the image is small and has busybox httpd. They are test helpers, not the product OS (D87).
 docker run -d --name squirrel-nginx --network "$NET" --ip "$NGINX_IP" alpine:3.25 sleep infinity >/dev/null
 # Another LAN host with a web server: the LXC must not reach it (INST-3).
 docker run -d --name squirrel-other --network "$NET" --ip "$OTHER_IP" alpine:3.25 sleep infinity >/dev/null

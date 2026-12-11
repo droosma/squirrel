@@ -94,8 +94,8 @@ The `postgres` launch profile sets `Store__Provider` and `Queue__Provider` to `P
 Look at the tables with `docker exec -it squirrel-postgres psql -U squirrel`.
 
 The host does not change the schema. Apply migrations with `dotnet ef database update --project src/Squirrel.Adapters --connection "<connection string>"`,
-or with the migration bundle that CI builds (artifact `efbundle-linux-musl-x64`): `./efbundle --connection "<connection string>"`.
-The bundle is framework-dependent: it needs the .NET 10 runtime (Alpine: `apk add dotnet10-runtime`).
+or with the migration bundle that CI builds (artifact `efbundle-linux-x64`): `./efbundle --connection "<connection string>"`.
+The bundle is framework-dependent: it needs the .NET 10 runtime (Ubuntu 24.04: `apt install aspnetcore-runtime-10.0`).
 To add a migration: `dotnet ef migrations add <Name> --project src/Squirrel.Adapters --output-dir Postgres/Migrations`. Follow the expand/contract rule in `CLAUDE.md`.
 
 To use the Azure emulators instead of memory, set `Store:Provider` = `Cosmos` and `Queue:Provider` = `StorageQueue`, plus the `Cosmos:*` and `Storage:*` keys below.
@@ -221,7 +221,7 @@ A GitHub OAuth app has one callback host. To test real GitHub login on your PC, 
 
 ## Deploy to Proxmox (self-hosted)
 
-One command on the Proxmox host creates an Alpine LXC and installs Squirrel in it: see [deploy/proxmox/README.md](deploy/proxmox/README.md).
+One command on the Proxmox host creates an Ubuntu 24.04 LXC and installs Squirrel in it: see [deploy/proxmox/README.md](deploy/proxmox/README.md).
 The `release` workflow builds the release tarball (a tag `v*` publishes a GitHub release, see "Releases").
 
 ## Connect Claude Code (MCP)

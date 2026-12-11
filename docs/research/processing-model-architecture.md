@@ -1,5 +1,7 @@
 # Processing model research: the item and its enrichment hooks
 
+> History note (D87): this document is a dated snapshot written when the base OS was Alpine. Alpine, `apk`, OpenRC and musl references below are history. The base OS is now Ubuntu 24.04 LTS (DESIGN.md D87).
+
 Date: 2026-12-01. Scope: research only. No code, contract or schema changes. Issue: #14 (https://github.com/droosma/squirrel/issues/14).
 Labels: **[unverified]** = not checked against a primary source. **[reading]** = my reading of source code or docs, not a documented guarantee.
 This file gives options and trade-offs. It does not choose one.

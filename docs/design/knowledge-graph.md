@@ -1,5 +1,7 @@
 # Design note: knowledge graph of interests, topic distillation and research runs (#19, #20)
 
+> History note (D87): this document is a dated snapshot written when the base OS was Alpine. Alpine, `apk`, OpenRC and musl references below are history. The base OS is now Ubuntu 24.04 LTS (DESIGN.md D87).
+
 Status: proposal, 2026-12-05. No product code. The Chief of Staff can turn section 11 into factory tasks.
 Code citations are `file:line` on `main` at commit `38b7c58`. DESIGN.md citations are decision numbers (D-numbers) and lines. Package and spec facts come from primary sources (section 12), read on 2026-12-05.
 Labels: **[estimate]** = my arithmetic or judgement from cited numbers. **Assumption** = not verified; a task must prove it. A number without a label is quoted from the cited source.

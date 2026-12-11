@@ -1,5 +1,7 @@
 # Email forward as a capture client: options
 
+> History note (D87): this document is a dated snapshot written when the base OS was Alpine. Alpine, `apk`, OpenRC and musl references below are history. The base OS is now Ubuntu 24.04 LTS (DESIGN.md D87).
+
 Date: 2026-12-02. Issue: #43. Scope: options note only. No code or contract change. The owner decides; this note picks no option.
 Labels: **[repo]** = checked in this repo (file:line, at `6e605b9`). **[source]** = read in a primary source (named). **[check]** = run on 2026-12-02. **[assumption]** = not verified.
 Related: [capture-ux.md](capture-ux.md), [harvesting-agent.md](harvesting-agent.md) (also needs a non-browser caller of the Capture API).
