@@ -1,10 +1,26 @@
-# Capture contract v6
+# Capture contract v7
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v7
+
+v7 adds the knowledge reading routes and the digest request (DESIGN.md D93, D94). It is additive. Self-hosted host only. `schemaVersion` of capture bodies stays 2.
+
+### GET /api/topics (v7)
+
+Lists the owner's topics: `{ "topics": [{ "id", "name", "kind", "state", "itemCount", "hasDigest" }] }`. Optional query `state` (`proposed`, `active`, `archived`). Errors: 400 `invalid-state`.
+
+### GET /api/topics/{id} (v7)
+
+Returns `{ "id", "name", "kind", "state", "description", "digest", "entities": { "<type>": [{ "id", "name", "url", "status" }] } }`. The `entities` object groups by type (`book`, `skill`, `project`, `person`, `organisation`, `concept`). `url` and `status` (`confirmed`, `unconfirmed`, `unverified`) are null when not set. 404 `not-found`.
+
+### POST /api/topics/digest (v7)
+
+Request body: empty. The server queues a digest of every `active` and `proposed` topic. Response 202: `{ "runId": "...", "status": "requested" }`. A second call while a run is `requested` or `running` returns 202 with that run. 401, 403 as for other routes.
 
 ## What is new in v6
 
@@ -446,7 +462,7 @@ Request body: empty, or a JSON object. Every field is optional. The server ignor
 
 | Field | Type | Meaning |
 |---|---|---|
-| `fromStep` | string | `fetch` (default): run every step. **(v3)** `extract`: keep the stored fetched page and run from the extract step. `summarise`: keep the stored extracted text and run only the summary and the links. `links` (D59): keep the stored extracted text and run only the GitHub link lookup. `distil` (D83): keep the stored summary and text and run only the knowledge step, in the worker lane `knowledge`. When the stored data for that step is missing, the worker runs every step. |
+| `fromStep` | string | `fetch` (default): run every step. **(v3)** `extract`: keep the stored fetched page and run from the extract step. `summarise`: keep the stored extracted text and run only the summary and the links. `links` (D59): keep the stored extracted text and run only the GitHub link lookup. `distil` (D83): keep the stored summary and text and run only the knowledge step, in the worker lane `knowledge`. **(v7)** `follow` (D90): run the link follow, `distil` and `confirm`. `confirm` (D92): run only the entity lookup. When the stored data for that step is missing, the worker runs every step. |
 
 Rules:
 
@@ -464,7 +480,7 @@ Responses:
 | 403 | Logged in, but not on the allow-list | none |
 | 404 | No item with this id | `{ "error": "not-found", "message": "<text>" }` |
 
-Error codes for 400: `invalid-body` (not empty and not a JSON object, or `fromStep` not a string), `invalid-from-step` (`fromStep` not `fetch`, `extract`, `summarise`, `links` or `distil`).
+Error codes for 400: `invalid-body` (not empty and not a JSON object, or `fromStep` not a string), `invalid-from-step` (`fromStep` not `fetch`, `extract`, `summarise`, `links`, `follow`, `distil` or `confirm`).
 The server validates the body before it looks up the item.
 
 ### GET /api/tags (v2)
