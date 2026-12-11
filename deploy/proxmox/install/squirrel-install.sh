@@ -369,7 +369,7 @@ main() {
         esac
     done
     [ "$(id -u)" = 0 ] || die "run as root"
-    grep -qx 'ID=ubuntu' /etc/os-release && grep -qx 'VERSION_ID="24.04"' /etc/os-release || die "this script is for Ubuntu 24.04"
+    if ! grep -qx 'ID=ubuntu' /etc/os-release || ! grep -qx 'VERSION_ID="24.04"' /etc/os-release; then die "this script is for Ubuntu 24.04"; fi
     if [ -n "$from" ] && [ -n "$tag" ]; then die "use --version or --from, not both"; fi
     if [ -n "$from" ]; then [ -f "$from" ] || die "$from does not exist"; fi
     [ -n "$from$tag" ] || [ -L /opt/squirrel/current ] || die "--version <tag> or --from <tarball> is required for the first install"
