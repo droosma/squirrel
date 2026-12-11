@@ -85,7 +85,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:16-alpine
         env:
           POSTGRES_USER: squirrel
           POSTGRES_PASSWORD: squirrel

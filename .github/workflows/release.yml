@@ -1,8 +1,8 @@
 name: release
 
 # The self-hosted release (DESIGN.md D30, D34, D55-D57). One GitHub Release per tag v* holds:
-#   squirrel-<version>-linux-musl-x64.tar.gz   web host (framework-dependent, PWA in app/wwwroot), worker, migration bundle,
-#   squirrel-<version>-linux-musl-arm64.tar.gz deploy scripts and VERSION, one tarball per runtime id (built on its own runner)
+#   squirrel-<version>-linux-x64.tar.gz        web host (framework-dependent, PWA in app/wwwroot), worker, migration bundle,
+#   squirrel-<version>-linux-arm64.tar.gz      deploy scripts and VERSION, one tarball per runtime id (built on its own runner)
 #   squirrel-extension-<version>.zip           the browser extension (manifest version = <version>)
 #   <file>.sha256                              the checksum of each file
 #   <file>.sigstore.json                       the build provenance attestation (Sigstore bundle) of each file
@@ -24,7 +24,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
 
 jobs:
-  # One tarball per runtime id, built, checked on Alpine of the same architecture and attested on a native runner.
+  # One tarball per runtime id, built, checked on Ubuntu 24.04 of the same architecture and attested on a native runner.
   server:
     name: server tarball (${{ matrix.rid }})
     runs-on: ${{ matrix.runner }}
@@ -32,8 +32,8 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { rid: linux-musl-x64, runner: ubuntu-24.04 }
-          - { rid: linux-musl-arm64, runner: ubuntu-24.04-arm }
+          - { rid: linux-x64, runner: ubuntu-24.04 }
+          - { rid: linux-arm64, runner: ubuntu-24.04-arm }
     permissions:
       contents: read
       id-token: write
@@ -64,15 +64,14 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           RID: ${{ matrix.rid }}
         run: bash deploy/build-release.sh "$VERSION" "$RID"
-      # Proof that the tarball has the expected layout and that the bundle starts on Alpine with the apk runtime.
-      # The runner has the architecture of the tarball, so docker runs the native alpine image.
-      - name: Check the tarball on Alpine
+      # Proof that the tarball has the expected layout and that the bundle starts on Ubuntu 24.04 with the apt runtime.
+      # The runner has the architecture of the tarball, so docker runs the native ubuntu image.
+      - name: Check the tarball on Ubuntu
         env:
           RID: ${{ matrix.rid }}
         run: |
-          docker run --rm -e RID -v "$PWD/dist:/dist:ro" alpine:3.25 sh -ec '
+          docker run --rm -e RID -v "$PWD/dist:/dist:ro" ubuntu:24.04 bash -ec '
             mkdir /r && tar -xzf /dist/squirrel-*-$RID.tar.gz -C /r
-            apk add -q bash
             bash /r/deploy/proxmox/install/squirrel.sh runtime
             cd /dist && sha256sum -c squirrel-*-$RID.tar.gz.sha256
             test -f /r/app/Squirrel.Api.Web.dll && test -f /r/app/wwwroot/index.html && test -f /r/worker/Squirrel.Worker.dll && test -f /r/deploy/proxmox/install/squirrel-install.sh
