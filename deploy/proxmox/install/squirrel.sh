@@ -6,10 +6,10 @@
 #   squirrel-update [--version <tag> | --from <tarball>] [--skip-provenance]
 #   squirrel.sh fetch (--version <tag> | --from <tarball>) --to <folder> [--skip-provenance]   (squirrel-install.sh uses it)
 #   squirrel.sh tools <release-dir>   installs the scripts and services of a release folder (squirrel-update uses it)
-#   squirrel.sh media     installs ffmpeg, quickjs, gnupg, the nightly yt-dlp cron file and runs squirrel-ytdlp-update once (squirrel-update uses it)
+#   squirrel.sh media     installs ffmpeg, quickjs (QuickJS-NG), gnupg, the nightly yt-dlp cron file and runs squirrel-ytdlp-update once (squirrel-update uses it)
 #   squirrel.sh children  creates the media and Claude Code child users, the doas rule and claude.env (ensure_media runs it too; squirrel-install.sh uses it)
-#   squirrel.sh runtime   moves Alpine to ALPINE_TARGET (restarting PostgreSQL and refreshing collations when icu-libs or postgresql18 changed),
-#                         installs the .NET runtime of this release, then the media tools (squirrel-install.sh, squirrel-update and CI use it)
+#   squirrel.sh runtime   installs the .NET runtime of this release (restarting PostgreSQL and refreshing collations when libicu74,
+#                         libc6 or postgresql-16 changed), then the media tools (squirrel-install.sh, squirrel-update and CI use it)
 #
 # Without --version and --from, squirrel-update installs the latest GitHub Release of $SQUIRREL_REPO (DESIGN.md D55).
 # It does nothing when that release is the current one. Every release is checked before anything in it runs (INST-1, D55):
@@ -35,13 +35,22 @@ SQUIRREL_REPO="${SQUIRREL_REPO:-droosma/squirrel}"
 # Only deploy/test/test-install.sh sets another API address. The provenance check does not trust the API.
 GITHUB_API="${SQUIRREL_GITHUB_API:-https://api.github.com}"
 OIDC_ISSUER=https://token.actions.githubusercontent.com
-# The ASP.NET Core runtime of this release, from the Alpine stable repositories (D32). The only place that names it.
-RUNTIME_PACKAGE=aspnetcore10-runtime
-# The Alpine release every guest runs (D70). The only place that names it.
-ALPINE_TARGET=3.25
+# The ASP.NET Core runtime of this release, from the Ubuntu archive (D32, D70). The only place that names it.
+RUNTIME_PACKAGE=aspnetcore-runtime-10.0
+# Pinned binaries (D87 d). cosign 2.6.6 (https://github.com/sigstore/cosign/releases/tag/v2.6.6, cosign_checksums.txt):
+# the same CLI as 2.6.3, and newer than 2.6.5, which fixed GHSA-fx35-mq7g-6g98.
+COSIGN_URL=https://github.com/sigstore/cosign/releases/download/v2.6.6
+COSIGN_SHA256_AMD64=5fa3aa8eb78b8bdb29f129ee080a7581b411fa2240e270174f8b0ce18ef78905
+COSIGN_SHA256_ARM64=542d347f063b024a68bdf6f84927f5093b9684c843021a04b0ecdf2fef9e39d7
+# QuickJS-NG v0.18.0 (https://github.com/quickjs-ng/quickjs/releases/tag/v0.18.0): noble's quickjs is older than the yt-dlp minimum.
+QJS_URL=https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0
+QJS_SHA256_X86_64=85ded23b9fabe8c1644fc40a8d2bbdd71157affcbd807359c618cc717ee24d7d
+QJS_SHA256_AARCH64=2c005c7171424a598d31c53c8dc4a0ae2e4958eb6fbb37908c885a307c78187c
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
+
+apt_get() { DEBIAN_FRONTEND=noninteractive apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"; }
 
 load_env() {
     [ -r "$ENV_FILE" ] || die "$ENV_FILE is missing. Run squirrel-install.sh first."
@@ -60,21 +69,53 @@ verify_checksum() {
     (cd "$(dirname "$tarball")" && sha256sum -c "$(basename "$tarball").sha256" >/dev/null) || die "checksum mismatch for $tarball"
 }
 
+# Downloads <url> and installs it as <dest> (root, 0755) only when its SHA-256 is <sha>. Fails closed. Does nothing when <dest> already matches.
+install_pinned() {
+    local url="$1" sha="$2" dest="$3" tmp have
+    if [ -x "$dest" ] && [ "$(sha256sum "$dest" | cut -d ' ' -f 1)" = "$sha" ]; then return 0; fi
+    tmp="$(mktemp)"
+    if ! curl -fsSL --retry 3 --max-time 300 -o "$tmp" "$url"; then rm -f "$tmp"; die "download of $url failed"; fi
+    have="$(sha256sum "$tmp" | cut -d ' ' -f 1)"
+    if [ "$have" != "$sha" ]; then rm -f "$tmp"; die "SHA-256 of $url is $have, expected $sha"; fi
+    install -o root -g root -m 0755 "$tmp" "$dest"
+    rm -f "$tmp"
+}
+
+# cosign and QuickJS-NG: the pin of this machine (uname -m) decides the asset.
+ensure_cosign() {
+    case "$(uname -m)" in
+        x86_64) install_pinned "$COSIGN_URL/cosign-linux-amd64" "$COSIGN_SHA256_AMD64" /usr/local/bin/cosign ;;
+        aarch64) install_pinned "$COSIGN_URL/cosign-linux-arm64" "$COSIGN_SHA256_ARM64" /usr/local/bin/cosign ;;
+        *) die "no cosign binary for $(uname -m)" ;;
+    esac
+}
+
+ensure_qjs() {
+    case "$(uname -m)" in
+        x86_64) install_pinned "$QJS_URL/qjs-linux-x86_64" "$QJS_SHA256_X86_64" /usr/local/bin/qjs ;;
+        aarch64) install_pinned "$QJS_URL/qjs-linux-aarch64" "$QJS_SHA256_AARCH64" /usr/local/bin/qjs ;;
+        *) die "no QuickJS binary for $(uname -m)" ;;
+    esac
+}
+
 # Installs the download and check tools when they are missing (the first install runs this before its package step).
 need_tools() {
     local tool missing=""
-    for tool in curl jq cosign; do command -v "$tool" >/dev/null || missing="$missing $tool"; done
+    for tool in curl jq; do command -v "$tool" >/dev/null || missing="$missing $tool"; done
+    [ -f /etc/ssl/certs/ca-certificates.crt ] || missing="$missing ca-certificates"
     if [ -n "$missing" ]; then
         log "Installing$missing"
-        apk update -q
+        apt_get update
         # shellcheck disable=SC2086 # one package name per word
-        apk add -q $missing
+        apt_get install $missing
     fi
+    ensure_cosign
 }
 
-# A changed icu-libs or postgresql18 (D70). The running postmaster keeps the old binary and maps the old, now deleted ICU data.
-pg_stamp() { apk info -v icu-libs postgresql18 2>/dev/null | sort | tr '\n' ' '; }
-pg_running() { rc-service postgresql status >/dev/null 2>&1; }
+# A changed libicu74, libc6 or postgresql-16 (D70). The running postmaster keeps the old binary and maps the old, now deleted ICU data.
+# PostgreSQL 16 uses the libc collation provider by default, so libc6 counts.
+pg_stamp() { dpkg-query -W -f '${Package}=${Version}\n' postgresql-16 libicu74 libc6 2>/dev/null || true; }
+pg_running() { systemctl is-active --quiet postgresql; }
 
 wait_postgresql() {
     local _
@@ -97,43 +138,22 @@ refresh_collations() {
     done
 }
 
-# The D70 rule after an OS package change: restart a running PostgreSQL when icu-libs or postgresql18 changed since <stamp>
+# The D70 rule after an OS package change: restart a running PostgreSQL when libicu74, libc6 or postgresql-16 changed since <stamp>
 # (pg_stamp), then refresh the collations. Does nothing before PostgreSQL is installed and running (first install).
 settle_postgresql() {
     pg_running || return 0
     if [ "$(pg_stamp)" != "$1" ]; then
-        log "icu-libs or postgresql18 changed: restarting postgresql"
+        log "libicu74, libc6 or postgresql-16 changed: restarting postgresql"
         restart_postgresql_alone
     fi
     refresh_collations
 }
 
-# Moves the guest to ALPINE_TARGET in place (D70), one release at a time (Alpine upgrade procedure). Only the Alpine
-# lines of /etc/apk/repositories change (other repositories, such as Claude Code's, stay). Idempotent: it does nothing on
-# the target release. Under set -e a failed apk stops the update before the new release switches.
-ensure_alpine() {
-    local current next stamp
-    [ -r /etc/alpine-release ] || return 0
-    stamp="$(pg_stamp)"
-    current="$(cut -d. -f1,2 /etc/alpine-release)"
-    while [ "$current" != "$ALPINE_TARGET" ] && [ "$(printf '%s\n%s\n' "$current" "$ALPINE_TARGET" | sort -V | head -n 1)" = "$current" ]; do
-        next="${current%.*}.$((${current#*.} + 1))"
-        if [ "$(printf '%s\n%s\n' "$next" "$ALPINE_TARGET" | sort -V | head -n 1)" != "$next" ] || [ "$next" = "$current" ]; then next="$ALPINE_TARGET"; fi
-        log "Upgrading Alpine $current -> $next"
-        sed -i -E "s#(/alpine/)v$current(/)#\1v$next\2#" /etc/apk/repositories
-        apk update
-        apk upgrade --available
-        current="$next"
-    done
-    settle_postgresql "$stamp"
-    log "Alpine $(cat /etc/alpine-release) (target $ALPINE_TARGET)"
-}
-
 # Installs RUNTIME_PACKAGE. squirrel-update runs it from the new release's script, so a release that needs another
 # runtime gets it before its migration bundle runs.
 ensure_runtime() {
-    apk update -q
-    apk add -q "$RUNTIME_PACKAGE"
+    apt_get update
+    apt_get install "$RUNTIME_PACKAGE"
 }
 
 # The build provenance check (INST-1, D55). cosign verifies the Sigstore bundle against the Sigstore public-good trust root
@@ -165,8 +185,8 @@ release_json() {
 download_release() {
     local json="$1" dir="$2" rid name file url
     case "$(uname -m)" in
-        x86_64) rid=linux-musl-x64 ;;
-        aarch64) rid=linux-musl-arm64 ;;
+        x86_64) rid=linux-x64 ;;
+        aarch64) rid=linux-arm64 ;;
         *) die "no Squirrel release for $(uname -m)" ;;
     esac
     name="$(jq -r --arg rid "$rid" '[.assets[].name | select(startswith("squirrel-") and endswith("-" + $rid + ".tar.gz"))][0] // empty' <<< "$json")"
@@ -218,7 +238,7 @@ release_options() {
     if [ -n "$OPT_TAG" ] && [ -n "$OPT_FROM" ]; then die "use --version or --from, not both"; fi
 }
 
-# Copies this script, the installer and the OpenRC services from a release folder (a new inode, so a running copy is not changed).
+# Copies this script, the installer and the systemd units from a release folder (a new inode, so a running copy is not changed).
 # cmd_update runs it twice: the old script installs its own file list, then `squirrel.sh tools` of the new script installs the new list.
 install_tools() {
     local release="$1" cmd script service
@@ -229,10 +249,11 @@ install_tools() {
         mv -f "$LIB_DIR/.$script.new" "$LIB_DIR/$script"
     done
     for service in $SERVICES; do
-        cp "$release/deploy/proxmox/install/$service.initd" "/etc/init.d/.$service.new"
-        chmod 0755 "/etc/init.d/.$service.new"
-        mv -f "/etc/init.d/.$service.new" "/etc/init.d/$service"
+        cp "$release/deploy/proxmox/install/$service.service" "/etc/systemd/system/.$service.service.new"
+        chmod 0644 "/etc/systemd/system/.$service.service.new"
+        mv -f "/etc/systemd/system/.$service.service.new" "/etc/systemd/system/$service.service"
     done
+    systemctl daemon-reload
     for cmd in $COMMANDS; do ln -sfn "$LIB_DIR/squirrel.sh" "/usr/local/bin/squirrel-$cmd"; done
     ln -sfn "$LIB_DIR/squirrel-ytdlp-update.sh" /usr/local/bin/squirrel-ytdlp-update
     ln -sfn "$LIB_DIR/squirrel-media-selftest.sh" /usr/local/bin/squirrel-media-selftest
@@ -242,10 +263,11 @@ install_tools() {
 # yt-dlp update. Idempotent. A failed yt-dlp download is not fatal: the nightly job retries.
 ensure_media() {
     log "Checking the media tools (ffmpeg, quickjs, yt-dlp)"
-    apk add -q ffmpeg quickjs gnupg
-    mkdir -p /var/log/squirrel /etc/periodic/daily
-    printf '#!/bin/sh\nexec /usr/local/bin/squirrel-ytdlp-update >> /var/log/squirrel/ytdlp-update.log 2>&1\n' > /etc/periodic/daily/squirrel-ytdlp-update
-    chmod 0755 /etc/periodic/daily/squirrel-ytdlp-update
+    apt_get install ffmpeg gnupg curl ca-certificates
+    ensure_qjs
+    mkdir -p /var/log/squirrel /etc/cron.daily
+    printf '#!/bin/sh\nexec /usr/local/bin/squirrel-ytdlp-update >> /var/log/squirrel/ytdlp-update.log 2>&1\n' > /etc/cron.daily/squirrel-ytdlp-update
+    chmod 0755 /etc/cron.daily/squirrel-ytdlp-update
     /usr/local/bin/squirrel-ytdlp-update || echo "warning: yt-dlp is not installed yet, the nightly job retries" >&2
     # Older guests have no yt-dlp path in the worker env (the binary is not on PATH). Only when the worker env exists and lacks it.
     # D84: the setting is Media__YtDlpPath now. Rename an old line (once), else add the line.
@@ -280,10 +302,10 @@ env_value() { { sed -n "s/^$2='\(.*\)'\$/\1/p" "$1" 2>/dev/null || true; } | hea
 ensure_children() {
     local child token
     id squirrel-worker >/dev/null 2>&1 || return 0
-    apk add -q doas
+    apt_get install doas
     for child in squirrel-media squirrel-claude; do
-        getent group "$child" >/dev/null || addgroup -S "$child"
-        id "$child" >/dev/null 2>&1 || adduser -S -D -H -h "/var/lib/$child" -s /sbin/nologin -G "$child" -g "$child" "$child"
+        getent group "$child" >/dev/null || groupadd --system "$child"
+        id "$child" >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "/var/lib/$child" --shell /usr/sbin/nologin --gid "$child" "$child"
         mkdir -p "/var/lib/$child"
         chown "$child:$child" "/var/lib/$child"
         chmod 0700 "/var/lib/$child"
@@ -292,9 +314,8 @@ ensure_children() {
     mkdir -p "$EXCHANGE"
     chown squirrel-worker:squirrel-media "$EXCHANGE"
     chmod 2770 "$EXCHANGE"
-    mkdir -p /etc/doas.d
-    printf 'permit nopass squirrel-worker as squirrel-media\npermit nopass squirrel-worker as squirrel-claude\n' > /etc/doas.d/doas.conf
-    chmod 0644 /etc/doas.d/doas.conf
+    printf 'permit nopass squirrel-worker as squirrel-media\npermit nopass squirrel-worker as squirrel-claude\n' > /etc/doas.conf
+    chmod 0644 /etc/doas.conf
     [ -f "$WORKER_ENV" ] || return 0
     token="$(env_value "$WORKER_ENV" CLAUDE_CODE_OAUTH_TOKEN)"
     [ -n "$token" ] || token="$(env_value "$WORKER_ENV" SQUIRREL_CLAUDE_TOKEN)"
@@ -350,17 +371,13 @@ switch_to() { ln -sfn "releases/$1" "$ROOT/current"; }
 
 # A failed restart must not end the script (set -e): the health gate decides, and cmd_update switches back.
 restart_services() {
-    local service
-    for service in $SERVICES; do rc-service "$service" restart >/dev/null; done
+    systemctl restart $SERVICES >/dev/null
 }
 
-# Both services need postgresql, so OpenRC stops them when postgresql restarts and starts them again in the background.
-# A restart_services at the same time then fails ("Call to flock failed", "stopped by something else").
-# So: stop them first, then restart postgresql. The caller starts them after it.
+# Stop web and worker first, then restart postgresql. The caller starts them after it.
 restart_postgresql_alone() {
-    local service
-    for service in $SERVICES; do rc-service --ifstarted "$service" stop >/dev/null; done
-    rc-service postgresql restart
+    systemctl stop $SERVICES >/dev/null
+    systemctl restart postgresql
 }
 
 now_utc() { date -u +%Y-%m-%dT%H:%M:%S; }
@@ -508,11 +525,10 @@ cmd_rollback() {
 }
 
 cmd_status() {
-    local service
     load_env
     echo "release:  $(current_version) (previous: $(cat "$ROOT/previous" 2>/dev/null || echo none))"
     echo "releases: $(ls -1 "$ROOT/releases" 2>/dev/null | tr '\n' ' ')"
-    for service in $SERVICES postgresql; do rc-service "$service" status || true; done
+    for service in $SERVICES postgresql; do echo "$service: $(systemctl is-active "$service" || true)"; done
     echo "health:   $(curl -sS "http://127.0.0.1:${SQUIRREL_PORT:-8080}/health" || echo unreachable)"
     echo "backup:   $(ls -1t "$BACKUP_DIR" 2>/dev/null | head -n 1)"
     echo "OAuth callbacks: https://${SQUIRREL_HOSTNAME:-<host>}/signin-oidc and https://${SQUIRREL_HOSTNAME:-<host>}/signin-github"
@@ -536,14 +552,15 @@ cmd_backup() {
     log "Backup $file"
 }
 
-# Nightly OS update (D33). Alpine has no stable auto-update tool and apk restarts nothing, so restart the services here.
-# claude-code stays on its pinned version (claude-code=<version> in /etc/apk/world).
+# Nightly OS update (D33, D54). apt restarts nothing that Squirrel needs, so restart the services here.
+# Claude Code is a pinned binary (#375), so apt upgrade does not touch it.
 cmd_os_upgrade() {
     local before after
-    before="$(apk info -v | sort | md5sum)"
+    before="$(dpkg-query -W | md5sum)"
     ensure_runtime
-    apk upgrade -q
-    after="$(apk info -v | sort | md5sum)"
+    apt_get update
+    apt_get upgrade
+    after="$(dpkg-query -W | md5sum)"
     if [ "$before" = "$after" ]; then
         log "No package changed"
         return 0
@@ -561,7 +578,7 @@ cmd_os_upgrade() {
 }
 
 main() {
-    local cmd
+    local cmd stamp
     cmd="$(basename "$0")"
     case "$cmd" in
         squirrel-*) cmd="${cmd#squirrel-}" ;;
@@ -570,7 +587,7 @@ main() {
     case "$cmd" in
         update) cmd_update "$@" ;;
         fetch) cmd_fetch "$@" ;;
-        runtime) ensure_alpine; ensure_runtime; ensure_media ;;
+        runtime) stamp="$(pg_stamp)"; ensure_runtime; settle_postgresql "$stamp"; ensure_media ;;
         media) ensure_media ;;
         children) ensure_children ;;
         tools) install_tools "${1:?usage: squirrel.sh tools <release-dir>}" ;;

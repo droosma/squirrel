@@ -38,7 +38,7 @@ trap 'rm -rf "$work"' EXIT
 
 echo "yt-dlp:      $(as_worker "$YTDLP" --version)"
 echo "ffmpeg:      $(as_worker ffmpeg -version | head -n 1 | cut -d ' ' -f 3)"
-echo "quickjs:     $(apk list -I quickjs | cut -d " " -f 1)"
+echo "quickjs:     $(qjs --help | head -n 1)"
 echo "whisper.cpp: $(cat "$WHISPER_DIR/WHISPER_VERSION")"
 
 for id in "$CAPTION_ID" "$NOCAPTION_ID"; do

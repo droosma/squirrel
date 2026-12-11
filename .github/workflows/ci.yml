@@ -80,8 +80,8 @@ jobs:
   migration-bundle:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    # D30: the EF Core migration bundle for the Alpine LXC. Framework-dependent: the LXC has the apk .NET runtime (D32).
-    name: migration bundle (linux-musl-x64)
+    # D30: the EF Core migration bundle for the Ubuntu LXC. Framework-dependent: the LXC has the apt .NET runtime (D32).
+    name: migration bundle (linux-x64)
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -100,13 +100,12 @@ jobs:
       - name: Restore
         run: dotnet tool restore && dotnet restore src/Squirrel.Adapters
       - name: Build the bundle
-        run: dotnet ef migrations bundle --project src/Squirrel.Adapters --configuration Release --target-runtime linux-musl-x64 --output bundle/efbundle
-      # Proof that the bundle runs where it will run: Alpine with the apk .NET runtime. A second run must find nothing to apply.
+        run: dotnet ef migrations bundle --project src/Squirrel.Adapters --configuration Release --target-runtime linux-x64 --output bundle/efbundle
+      # Proof that the bundle runs where it will run: Ubuntu 24.04 with the apt .NET runtime. A second run must find nothing to apply.
       # The runtime comes from the same command as on the LXC (squirrel.sh runtime).
-      - name: Run the bundle on Alpine against Postgres
+      - name: Run the bundle on Ubuntu against Postgres
         run: |
-          docker run --rm --network host -v "$PWD/bundle:/bundle:ro" -v "$PWD/deploy:/deploy:ro" alpine:3.25 sh -ec '
-            apk add -q bash
+          docker run --rm --network host -v "$PWD/bundle:/bundle:ro" -v "$PWD/deploy:/deploy:ro" ubuntu:24.04 bash -ec '
             bash /deploy/proxmox/install/squirrel.sh runtime
             cs="Host=127.0.0.1;Database=squirrel;Username=squirrel;Password=squirrel"
             /bundle/efbundle --connection "$cs"
@@ -115,7 +114,7 @@ jobs:
       - name: Upload the bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: efbundle-linux-musl-x64
+          name: efbundle-linux-x64
           path: bundle/efbundle
           retention-days: 1 # nothing downloads it
 
@@ -171,6 +170,8 @@ jobs:
         run: bash deploy/test/test-unprivileged-runs.sh
       - name: guest config test
         run: bash deploy/test/test-guest-config.sh
+      - name: update CLI on Ubuntu test
+        run: bash deploy/test/test-ops-ubuntu.sh
 
   web-test:
     needs: changes
