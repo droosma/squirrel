@@ -9,13 +9,28 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-11
+
+This release moves the install base from Alpine to Ubuntu 24.04 LTS (D87) and adds podcast shares and Azure AI Speech. Owner action: an Alpine guest cannot update to this release. Install a new Ubuntu guest with the one-liner in `deploy/proxmox/README.md`.
+
 ### Changed
 
-- Install base is Ubuntu 24.04 LTS (was Alpine). The installer uses `apt` and `systemctl`, and the install docs and the landing page say so.
+- Install base is Ubuntu 24.04 LTS, not Alpine (D87, #373-#380). The installer and the update CLI use `apt` and `systemd`. The release tarballs are glibc (`linux-x64`, `linux-arm64`). `ct/squirrel.sh` creates the Ubuntu LXC. The install docs and the landing page say so (#374, #375, #376, #379).
+- .NET stays on 10 LTS (D70). cosign and QuickJS-NG are pinned release binaries with a checked SHA-256. whisper.cpp is built for glibc (#377).
+- CI builds and checks the release, and the deploy tests run in an Ubuntu 24.04 systemd container (#377, #378).
+- Internal: the YouTube media feature is now called Media (D84).
 
 ### Added
 
 - Podcast shares (pca.st, pocketcasts.com, podcasts.apple.com) resolve to the episode and use the published transcript or the audio, behind `Media:Enabled` (#350).
+- Azure AI Speech fast transcription is a second transcription engine (#352).
+- The PWA list page has a link to add an item (#355).
+
+### Fixed
+
+- Security: `Microsoft.Bcl.Cryptography` is pinned to 10.0.16 for GHSA-jhxf-6qff-p2jg (#391).
+- The update brings existing guests the child users and `claude.env` (#344).
+- The process-tree kill test no longer fails under load (#341).
 
 ## [0.13.0] - 2026-12-05
 
