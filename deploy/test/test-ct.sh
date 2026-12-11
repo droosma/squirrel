@@ -31,18 +31,21 @@ pveam() {
 CALLS="$(mktemp)"
 trap 'rm -f "$CALLS"' EXIT
 LIST="local:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst  120MB"
-: > "$CALLS"; select_template; [ "$TEMPLATE" = ubuntu-24.04-standard_24.04-2_amd64.tar.zst ] && [ ! -s "$CALLS" ] && ok "1 on storage" || bad "1 on storage"
+: > "$CALLS"; select_template
+if [ "$TEMPLATE" = ubuntu-24.04-standard_24.04-2_amd64.tar.zst ] && [ ! -s "$CALLS" ]; then ok "1 on storage"; else bad "1 on storage"; fi
 LIST=""
-: > "$CALLS"; select_template; [ "$TEMPLATE" = ubuntu-24.04-standard_24.04-2_amd64.tar.zst ] && [ "$(cat "$CALLS")" = "download local ubuntu-24.04-standard_24.04-2_amd64.tar.zst" ] && ok "2 download newest" || bad "2 download newest"
+: > "$CALLS"; select_template
+if [ "$TEMPLATE" = ubuntu-24.04-standard_24.04-2_amd64.tar.zst ] && [ "$(cat "$CALLS")" = "download local ubuntu-24.04-standard_24.04-2_amd64.tar.zst" ]; then ok "2 download newest"; else bad "2 download newest"; fi
 ARCH=arm64
-: > "$CALLS"; select_template; [ "$TEMPLATE" = ubuntu-24.04-standard_24.04-2_arm64.tar.zst ] && ok "3 arm64" || bad "3 arm64"
+: > "$CALLS"; select_template
+if [ "$TEMPLATE" = ubuntu-24.04-standard_24.04-2_arm64.tar.zst ]; then ok "3 arm64"; else bad "3 arm64"; fi
 ARCH=amd64 AVAILABLE="system ubuntu-22.04-standard_22.04-1_amd64.tar.zst
 system alpine-3.23-default_20250101_amd64.tar.xz"
 out="$(select_template 2>&1)"; rc=$?
-{ [ "$rc" = 1 ] && grep -q 'no Ubuntu 24.04 template' <<<"$out"; } && ok "4 no 24.04" || bad "4 no 24.04 ($rc: $out)"
+if [ "$rc" = 1 ] && grep -q 'no Ubuntu 24.04 template' <<<"$out"; then ok "4 no 24.04"; else bad "4 no 24.04 ($rc: $out)"; fi
 
 out="$(var_os=alpine bash "$script" --dry-run --version v0.0.0 2>&1)"; rc=$?
-{ [ "$rc" = 1 ] && grep -q 'var_os must be ubuntu (D87)' <<<"$out"; } && ok "5 var_os alpine refused" || bad "5 var_os alpine refused ($rc)"
+if [ "$rc" = 1 ] && grep -q 'var_os must be ubuntu (D87)' <<<"$out"; then ok "5 var_os alpine refused"; else bad "5 var_os alpine refused ($rc)"; fi
 
 out="$(SQUIRREL_HOSTNAME=s.example SQUIRREL_NGINX_IP=10.0.0.1 var_backup=no bash "$script" --dry-run --version v0.0.0 </dev/null 2>&1)"; rc=$?
 if [ "$rc" = 0 ] && grep -q -- '--ostype ubuntu' <<<"$out" && grep -q 'nesting=0' <<<"$out" && grep -q 'getent.*hosts' <<<"$out" && ! grep -qi 'apk\|alpine' <<<"$out"; then ok "6 dry run"; else bad "6 dry run ($rc)"; fi
