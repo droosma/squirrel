@@ -22,7 +22,7 @@ Contract first (CLAUDE.md). Edit `docs/pipeline-contract.md`, `docs/capture-cont
 1. Step order: `fetch`, `extract`, `summarise`, `links`, `distil` (D83, already on origin/main, gives each item its topics, at most 3), then new steps `research` and `lists` (see below). Update the `PipelineSteps.InOrder` list in the contract text. Reel transcripts come from #351 and must be in the item text before `distil` runs.
 2. New step `research` (handler `ClaudeResearch`): one headless Claude run with WebSearch allowed. Input: `text`, `title`. Output artifact `research` (JSON): `books[]`, `skills[]`, `repos[]` (no topics: D83 owns topics, to avoid two topic sets), each with a `source` URL when Claude found one. No write to the item status.
 3. New step `lists` (handler `ListFacts`): deterministic. Confirms books through Open Library and Google Books and repos through `GitHubLinks`. No Claude call. Output: item field `lists` (jsonb, nullable, expand only).
-4. Digest: a stored object, built only by the owner (`POST /api/digests`, manual). Its input is the `research` and `lists` results of every item in scope (all sources, owner decision). Output: `GET /api/digests/{id}` with sections `topics`, `books`, `skills`, `repos`, and the item ids behind each entry. Storage: a new table `digests` (expand only).
+4. Digest: no new table. The digest is kg-4 (docs/design/knowledge-graph.md sections 4.3 and 6), stored in the existing `topics.digest` column with `IKnowledgeStore.SetDigestAsync`. It runs only when the owner presses the button (`POST /api/topics/digest`, owner decision 2026-12-11), and the same press starts the `distil-backfill` job so older items get topics. Reading is kg-5 contract v7 (`GET /api/topics`, `GET /api/topics/{id}`, section 9.1), extended with a `lists` section (books, skills, repos from the item field `lists`). Scope: every saved item (owner decision).
 5. Comments: a new handler `InstagramComments` reads only the reel author's own replies and the pinned comment. No other comments are read. It writes artifact `comments` (author replies only).
 6. Browser fallback: a handler `BrowserFetch` (agent-browser CLI on the new base) runs only when a fetch or extract step gives `needs-extractor`. Any site, no terms check (owner decision). Per run: a hard timeout and a kill of the child browser process when the run ends.
 7. Record in DESIGN.md: the owner's signed agreement covers transcripts and comments (owner statement, 2026-12-11); the terms risk for the browser and the comments is accepted by the owner; #3 and #20 relationships.
@@ -38,7 +38,7 @@ No code. Contract text only. Interface names used in later tasks: `IHandler` (ex
 
 ### Test plan
 - Each new name appears once in the contract and in DESIGN.md with the same spelling.
-- `grep -n "research\\|lists\\|digests\\|InstagramComments\\|BrowserFetch" docs/*.md DESIGN.md` shows all of them.
+- `grep -n "research\\|lists\\|topics/digest\\|InstagramComments\\|BrowserFetch" docs/*.md DESIGN.md` shows all of them.
 - Command: the grep above.
 
 ### PR proof
@@ -159,38 +159,54 @@ title = "Digest: a manual POST that groups every item's D83 topics and lists"
 type = "feat"
 scope = "api"
 priority = "p1"
-blocked_by = ["ig.research", "ig.lists"]
+# Native blockers on #384 still name #382 and #383 (created before this change); only #381 is needed. Remove those two by hand.
+blocked_by = ["ig.design"]
 body = """
 ### What to build
-1. Migration (expand only): new table `digests` (id, created_at, status, sections jsonb). New nullable item field `lists` (jsonb). Both nullable.
-2. Endpoint `POST /api/digests` (manual, owner only) starts a digest job. `GET /api/digests/{id}` returns the sections. Contract text from task `ig.design`.
-3. Builder: reads `research` and `lists` of every item that has them, groups the D83 topics stored on each item by theme (one Claude call over the topic list, no web search), and collects books, skills and repos with the item ids behind each entry.
-4. A digest of zero items returns a clear empty section, not an error.
-5. Store the digest even when some items lack `research`; list the count of items skipped.
+This is kg-4 from `docs/design/knowledge-graph.md` (sections 4.3 and 6), with the owner's trigger: the digest runs only when the owner asks (decision 2026-12-11, to control Claude usage). No new `digests` table: the digest lives in the existing `topics.digest` column (migration `20261205142146_KnowledgeStore`) and is written with `IKnowledgeStore.SetDigestAsync`.
+1. Contract first: job kinds `topic-digest` and `distil-backfill` in `docs/pipeline-contract.md`; endpoint `POST /api/topics/digest` (owner only, cookie, like `/api/tokens`, D68) in `docs/capture-contract.md`. The worker handles a known kind and still poisons an unknown one (`JobProcessor.cs:76`).
+2. `POST /api/topics/digest` enqueues one `topic-digest` job in lane `knowledge` and returns 202 with the job id. A second press while that job is queued returns the same job id.
+3. Per topic, the job folds in only the items that joined since the last build (section 4.3): input = the current digest (about 1500 characters at most), the new items' summaries and claims, and the topic description. Never the old items' text. Store `built_from_item_count`, `digest_version` and the last item id (nullable columns, expand only, if they do not exist yet).
+4. Backfill (section 6): job `distil-backfill` in lane `knowledge` for items with a `summary` and no `distil` result, newest first, batches of 20, daily cap `Knowledge:BackfillPerDay` (default 50), only when lanes `default` and `media` are empty. The button also starts one backfill pass. `blocked-quota` pauses both jobs (D52).
+5. Items with no topic yet are counted as `skipped` in the job result, not failed.
+
+Out of scope: the read endpoints and the PWA view (#385), MCP topic tools (#18, after #385), accept and dismiss (#19), research runs (#20, kg-7).
 
 ### Value
-One page that shows the themes across every saved item and the lists the reels named.
+Every saved item, old and new, feeds the topics. Claude usage is spent only when the owner presses the button.
 
 ### Program design
 ```csharp
-public sealed record DigestSection(string Kind, IReadOnlyList<DigestEntry> Entries);
-public sealed record DigestEntry(string Label, string? Url, IReadOnlyList<Guid> ItemIds);
+public static class JobKinds
+{
+    public const string TopicDigest = "topic-digest";
+    public const string DistilBackfill = "distil-backfill";
+}
+
+public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude, KnowledgeOptions options)
+{
+    public Task<TopicDigestResult> RunAsync(KnowledgeOwner owner, CancellationToken cancellationToken);
+}
+
+public sealed record TopicDigestResult(int TopicsUpdated, int ItemsFolded, int Skipped);
 ```
-`POST /api/digests` returns 202 with the digest id. The job runs on the worker lane `digest`.
+Call flow: `POST /api/topics/digest` -> enqueue (lane `knowledge`) -> worker claims `topic-digest` -> per topic: read the items added since the stored last item id -> one Claude call -> `SetDigestAsync`.
 
 ### Test plan
-- Two items with overlapping topics -> one theme entry with both ids.
-- An item with `lists` but no `research` -> skipped, counted in `skipped`.
-- Zero items -> sections present and empty, status `done`.
-- Migration: old release still reads items (column nullable), checked by the existing expand test.
-- Command: `dotnet test Squirrel.slnx --filter FullyQualifiedName~Digest`.
+- A second item changes the digest, and the first item's text is not in the prompt (assert on the fake CLI input).
+- Two presses while the job is queued -> one job.
+- Backfill resumes after a crash (select "no distil result"), stops at the daily cap, and pauses on `blocked-quota`.
+- An unknown job kind is still poisoned.
+- Isolation: fake `IClaudeCli`; Postgres through Testcontainers, as in the existing suite.
+- Command: `dotnet test Squirrel.slnx --filter "FullyQualifiedName~TopicDigest|FullyQualifiedName~DistilBackfill"`.
 
 ### PR proof
-Captured `curl` output of `POST` then `GET` on the test host, in the PR as a fenced block.
+Captured output of the POST and of the job result on a seeded database (topics updated, items folded, skipped), in the PR as a fenced block.
 """
 acceptance = [
-  "POST /api/digests returns 202 and GET returns the grouped sections",
-  "Items without research are counted as skipped, not failed",
+  "POST /api/topics/digest enqueues one topic-digest job and returns 202",
+  "A digest folds in only new items and is stored in topics.digest",
+  "The backfill gives older items topics within the daily cap",
 ]
 
 [[task]]
@@ -199,32 +215,43 @@ title = "PWA: a Build digest button and a digest page"
 type = "feat"
 scope = "pwa"
 priority = "p1"
-blocked_by = ["ig.digest"]
+blocked_by = ["ig.digest", "ig.lists"]
 body = """
 ### What to build
-`web/lib` and `web/` (existing PWA):
-1. A "Build digest" control on the list page, shown once, with a busy state while the job runs (poll `GET /api/digests/{id}`, same pattern as the live progress fallback).
-2. A digest page with four sections: topics, books, skills, repos. Each entry links to the items behind it.
-3. Keep the existing tag pills and filters unchanged. Use the existing `createTagEditor` pattern only if a tag is needed.
-4. Text is shown as text only (no HTML from the model).
+This is the web half of kg-5 (`docs/design/knowledge-graph.md` section 9.1), plus the lists. Contract v7 first, in `docs/capture-contract.md`:
+1. `GET /api/topics`: name, kind, state, item count, last item date, digest first 200 characters.
+2. `GET /api/topics/{id}`: digest, items, entities, open questions, and a new section `lists`: the books, skills and repos from the `lists` field (#383) of the topic's items, each with the item ids behind it.
+3. Endpoints live in Core and are mapped only on the web host. The Azure host does not map them (D47).
+4. PWA: a Topics view in the filter pane next to tags (D64), a topic chip on each item, and a "Build digest" button that calls `POST /api/topics/digest` (#384) and shows a busy state until the job ends.
+5. A topic page: digest, items, and the lists (books, skills, repos), each entry linking to its items. Everything the model wrote is shown as text (D21).
+
+Out of scope: accept and dismiss (#19), MCP topic tools (#18).
 
 ### Value
-The owner presses one button and reads the themes and lists.
+The owner presses one button and then reads each topic with its digest and the books, skills and repos that its items name.
 
 ### Program design
-No new storage in the PWA. Digest state comes only from `/api/digests`. No interface change to existing list calls.
+```csharp
+public sealed record TopicListItem(string Id, string Name, string Kind, string State, int ItemCount, string? LastItemAt, string? DigestPreview);
+public sealed record TopicDetail(string Id, string Name, string? Digest, IReadOnlyList<Guid> ItemIds, TopicLists Lists);
+public sealed record TopicLists(IReadOnlyList<ListEntryRef> Books, IReadOnlyList<ListEntryRef> Skills, IReadOnlyList<ListEntryRef> Repos);
+public sealed record ListEntryRef(string Title, string? Url, string Status, IReadOnlyList<Guid> ItemIds);
+```
+The PWA keeps no new storage; topic state comes only from these endpoints.
 
 ### Test plan
-- Playwright E2E with the mock API: button pressed -> busy state -> digest page shows the four sections.
-- A digest with an empty section shows the empty-state text.
-- Model text containing `<script>` is shown as text.
-- Command: `cd web && npm test` and the E2E suite (`npm run e2e`).
+- `GET /api/topics` without a cookie -> 401; another owner's topic -> 404; unknown id -> 404; the Azure host does not map the routes.
+- Two items in one topic name the same repo -> one `repos` entry with both item ids.
+- Playwright with the mock API: press "Build digest" -> busy state -> topic page shows the digest and the lists.
+- A digest that contains `<script>` is shown as text.
+- Commands: `dotnet test Squirrel.slnx --filter FullyQualifiedName~Topics`, `cd web && npm test`, and the E2E suite.
 
 ### PR proof
-Upload and embed a screenshot of the digest page with at least two sections filled, from the E2E run.
+Upload and embed a screenshot of the Topics view and of one topic page with its lists, from the E2E run.
 """
 acceptance = [
-  "The Build digest button shows a busy state and then the digest page",
+  "GET /api/topics and GET /api/topics/{id} follow contract v7, with the lists section",
+  "The Build digest button shows a busy state and then the updated topics",
   "Model output is shown as text only",
 ]
 
@@ -325,10 +352,10 @@ priority = "p2"
 blocked_by = ["ig.research", "ig.lists", "ig.digest", "ig.pwa"]
 body = """
 ### What to build
-An end-to-end test that takes one saved Instagram reel fixture (caption, one author reply with a repo link, one book title) through `research`, `lists` and the digest, and checks the digest page content.
+An end-to-end test that takes one saved Instagram reel fixture (caption, one author reply with a repo link, one book title) through `research`, `lists` and the digest, and checks the topic page content (#385).
 1. Fixture under `tests/fixtures/instagram/` (no real account data; invented names).
 2. The test runs the worker steps against Postgres (Testcontainers, as the existing suite does) and the fake web host.
-3. Assertions: the repo appears in `repos` with `confirmed`; the book appears in `books`; the digest links back to the item.
+3. Assertions: the repo appears in `repos` with `confirmed`; the book appears in `books`; the topic page links back to the item.
 
 ### Value
 Proves the whole path works once, so later changes break a test instead of the output.
