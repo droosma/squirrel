@@ -1,0 +1,23 @@
+# Squirrel web host (DESIGN.md D32, D33). squirrel-update installs it as /etc/systemd/system/squirrel-web.service.
+# Runs as the user squirrel (no shell, no home). Config: /etc/squirrel/squirrel.env (root:squirrel, 0640).
+# No sandboxing options (ProtectSystem, PrivateTmp): in an unprivileged LXC without nesting they can fail with 226/NAMESPACE.
+[Unit]
+Description=Squirrel web host (ASP.NET Core)
+Requires=postgresql.service nftables.service
+After=network-online.target postgresql.service nftables.service
+
+[Service]
+User=squirrel
+Group=squirrel
+WorkingDirectory=/opt/squirrel/current/app
+EnvironmentFile=/etc/squirrel/squirrel.env
+StandardOutput=append:/var/log/squirrel/web.log
+StandardError=inherit
+# '+' runs as root: the log file belongs to the service user, 0640 (INST-4).
+ExecStartPre=+/bin/sh -c 'chown squirrel:squirrel /var/log/squirrel/web.log && chmod 0640 /var/log/squirrel/web.log'
+ExecStart=/usr/bin/dotnet /opt/squirrel/current/app/Squirrel.Api.Web.dll
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

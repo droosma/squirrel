@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs Squirrel in an Alpine LXC (DESIGN.md D32-D34, D37). Runs inside the container as root. Idempotent:
+# Installs Squirrel in an Ubuntu 24.04 LXC (DESIGN.md D32-D34, D37). Runs inside the container as root. Idempotent:
 # run it again to repair the install or to change the config.
 #
 # Usage: squirrel-install.sh [--version <tag> | --from <squirrel-<version>-<rid>.tar.gz>] [--skip-provenance] [--answers <file>]
@@ -19,7 +19,7 @@
 #   SQUIRREL_AZURE_SPEECH_ENDPOINT, SQUIRREL_AZURE_SPEECH_KEY   Azure AI Speech transcription (optional, D85). Both or neither
 #   SQUIRREL_CLAUDE_TOKEN    Claude Code token from `claude setup-token` (D12). Only the Claude Code child can read it (SEC-12-05).
 #                            Empty: the worker sets every summary to blocked-auth (D20)
-#   SQUIRREL_CLAUDE_VERSION  claude-code apk version to pin (default: the newest in the stable channel)
+#   SQUIRREL_CLAUDE_VERSION  Claude Code native-installer version to pin (default: stable)
 #   SQUIRREL_EXTENSION_ORIGINS  comma-separated browser extension origins that may save (Auth:ExtensionOrigins, SEC-3).
 #                            Default: the release extension, chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl (D56).
 #                            Firefox: add moz-extension://<uuid> from about:debugging
@@ -38,10 +38,7 @@ CLAUDE_ENV=/etc/squirrel/claude.env
 EXCHANGE=/var/lib/squirrel-exchange
 MIGRATE_ENV=/etc/squirrel/migrate.env
 WORKER_HOME=/var/lib/squirrel-worker
-PG_DATA=/var/lib/postgresql/18/data
-CLAUDE_KEY=/etc/apk/keys/claude-code.rsa.pub
-CLAUDE_KEY_SHA256=395759c1f7449ef4cdef305a42e820f3c766d6090d142634ebdb049f113168b6
-CLAUDE_REPO=https://downloads.claude.ai/claude-code/apk/stable
+PG_CONF=/etc/postgresql/16/main
 # The browser extension of the GitHub Release. Its manifest key gives it this id (D56, extension/tests/shared.test.js).
 RELEASE_EXTENSION_ORIGIN=chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl
 
@@ -102,38 +99,42 @@ configure() {
     if [ -z "$SQUIRREL_CLAUDE_TOKEN" ]; then echo "warning: no Claude Code token, every summary gets blocked-auth until you set it" >&2; fi
 }
 
+# apt_get <args>: noninteractive, keeps local config files on upgrade (nftables.conf is a dpkg conffile).
+apt_get() { DEBIAN_FRONTEND=noninteractive apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"; }
+
 # install_packages <squirrel.sh>
 install_packages() {
     log "Installing packages"
-    apk update -q
-    # No compilers, no SSH server (D33).
-    # cosign and jq: squirrel-update checks the build provenance of every release (D55).
-    # ffmpeg and quickjs: yt-dlp (D74) needs them. gnupg: squirrel-ytdlp-update checks the yt-dlp signature.
-    apk add -q postgresql18 postgresql18-client nftables ca-certificates tzdata curl bash logrotate cosign jq ffmpeg quickjs gnupg doas
-    # The .NET runtime comes from apk, so apk upgrade patches it (D32). squirrel.sh names the package.
+    apt_get update >/dev/null
+    # No compilers, no SSH server (D33). jq: squirrel-update checks the build provenance of every release (D55).
+    # ffmpeg: yt-dlp (D74) needs it. gnupg: squirrel-ytdlp-update checks the yt-dlp signature.
+    # No cosign and no quickjs: noble has no cosign package, and its quickjs is older than the 2023-12-9 that yt-dlp needs
+    # (D87 d). squirrel.sh installs pinned binaries of both.
+    apt_get install postgresql postgresql-client nftables ca-certificates tzdata curl cron logrotate jq ffmpeg gnupg doas >/dev/null
+    # The .NET runtime and the media tools come through squirrel.sh (D32).
     bash "$1" runtime
     local ssh
-    ssh="$(apk info -e openssh openssh-server dropbear 2>/dev/null || true)"
+    ssh="$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' openssh-server dropbear 2>/dev/null | sed -n 's/^ii  //p' | tr '\n' ' ')"
     if [ -n "$ssh" ]; then
-        rc-service sshd stop >/dev/null 2>&1 || true
-        rc-update del sshd default >/dev/null 2>&1 || true
+        systemctl disable --now ssh.socket ssh.service >/dev/null 2>&1 || true
         # shellcheck disable=SC2086 # one package name per word
-        apk del -q $ssh
+        apt_get purge $ssh >/dev/null
         log "Removed the SSH server (use pct enter)"
     fi
 }
 
-# Claude Code from Anthropic's signed apk repository (D32), pinned, no self-update (D33). The worker runs it.
+# Claude Code from the native installer (D32), pinned, no self-update (D33). The worker runs it.
+# The installer writes to $HOME/.local: use a temporary HOME and copy the binary to /usr/local/bin, because root's home is 0700.
 install_claude_code() {
-    local installed
+    local tmp bin
     log "Installing Claude Code (pinned)"
-    if [ ! -f "$CLAUDE_KEY" ]; then curl -fsSL -o "$CLAUDE_KEY" https://downloads.claude.ai/keys/claude-code.rsa.pub; fi
-    echo "$CLAUDE_KEY_SHA256  $CLAUDE_KEY" | sha256sum -c - >/dev/null || { rm -f "$CLAUDE_KEY"; die "the Claude Code signing key has the wrong checksum"; }
-    grep -q "downloads.claude.ai/claude-code/apk" /etc/apk/repositories || echo "$CLAUDE_REPO" >> /etc/apk/repositories
-    apk update -q
-    if ! apk info -e claude-code >/dev/null; then apk add -q "claude-code${SQUIRREL_CLAUDE_VERSION:+=$SQUIRREL_CLAUDE_VERSION}"; fi
-    installed="$(apk info -v 2>/dev/null | sed -n 's/^claude-code-\([0-9].*\)$/\1/p')"
-    apk add -q "claude-code=$installed"
+    if [ ! -x /usr/local/bin/claude ] || [ -n "${SQUIRREL_CLAUDE_VERSION:-}" ]; then
+        tmp="$(mktemp -d)"
+        curl -fsSL https://claude.ai/install.sh | HOME="$tmp" bash -s -- "${SQUIRREL_CLAUDE_VERSION:-stable}" >/dev/null || { rm -rf "$tmp"; die "the Claude Code install failed"; }
+        bin="$(readlink -f "$tmp/.local/bin/claude")"
+        install -m 0755 -o root -g root "$bin" /usr/local/bin/claude || { rm -rf "$tmp"; die "the Claude Code binary is missing"; }
+        rm -rf "$tmp"
+    fi
     mkdir -p /etc/claude-code
     printf '{\n  "env": { "DISABLE_UPDATES": "1", "DISABLE_AUTOUPDATER": "1" }\n}\n' > /etc/claude-code/managed-settings.json
     printf 'export DISABLE_UPDATES=1\n' > /etc/profile.d/claude-code.sh
@@ -142,10 +143,8 @@ install_claude_code() {
 # One system user per service (D33, INST-2). No login shell. Only the worker has a home: Claude Code keeps its state there.
 # create_users <squirrel.sh>
 create_users() {
-    getent group squirrel >/dev/null || addgroup -S squirrel
-    id squirrel >/dev/null 2>&1 || adduser -S -D -H -h /var/empty -s /sbin/nologin -G squirrel -g squirrel squirrel
-    getent group squirrel-worker >/dev/null || addgroup -S squirrel-worker
-    id squirrel-worker >/dev/null 2>&1 || adduser -S -D -H -h "$WORKER_HOME" -s /sbin/nologin -G squirrel-worker -g squirrel-worker squirrel-worker
+    id squirrel >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /var/empty --shell /usr/sbin/nologin --user-group squirrel
+    id squirrel-worker >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "$WORKER_HOME" --shell /usr/sbin/nologin --user-group squirrel-worker
     mkdir -p "$WORKER_HOME"
     chown squirrel-worker:squirrel-worker "$WORKER_HOME"
     chmod 0700 "$WORKER_HOME"
@@ -169,20 +168,19 @@ login_role() {
 # gets only SELECT, INSERT, UPDATE and DELETE on the tables (squirrel.sh grants them after every migration).
 setup_postgres() {
     log "Setting up PostgreSQL (localhost only)"
-    rc-update add postgresql default >/dev/null
-    if [ ! -s "$PG_DATA/PG_VERSION" ]; then rc-service postgresql setup >/dev/null; fi
-    sed -i -E "s/^#?listen_addresses *=.*/listen_addresses = 'localhost'/" "$PG_DATA/postgresql.conf"
-    # initdb on Alpine trusts every local user. Peer for the postgres superuser, passwords for everyone else.
-    cat > "$PG_DATA/pg_hba.conf" <<'EOF'
+    sed -i -E "s/^#?listen_addresses *=.*/listen_addresses = 'localhost'/" "$PG_CONF/postgresql.conf"
+    # Peer for the postgres superuser, passwords for everyone else.
+    cat > "$PG_CONF/pg_hba.conf" <<'EOF'
 # Written by squirrel-install.sh
 local   all   postgres                 peer
 local   all   all                      scram-sha-256
 host    all   all   127.0.0.1/32       scram-sha-256
 host    all   all   ::1/128            scram-sha-256
 EOF
-    chown postgres:postgres "$PG_DATA/pg_hba.conf"
-    chmod 0600 "$PG_DATA/pg_hba.conf"
-    rc-service postgresql restart >/dev/null
+    chown postgres:postgres "$PG_CONF/pg_hba.conf"
+    chmod 0640 "$PG_CONF/pg_hba.conf"
+    systemctl enable postgresql >/dev/null 2>&1
+    systemctl restart postgresql
 
     OWNER_PASSWORD="$(existing Postgres__ConnectionString_Owner | sed -n 's/.*Password=\([^;]*\).*/\1/p')"
     APP_PASSWORD="$(existing Postgres__ConnectionString | sed -n 's/.*Username=squirrel_app;Password=\([^;]*\).*/\1/p')"
@@ -262,7 +260,7 @@ write_env() {
             line Media__AzureSpeech__Endpoint "$SQUIRREL_AZURE_SPEECH_ENDPOINT"
             line Media__AzureSpeech__Key "$SQUIRREL_AZURE_SPEECH_KEY"
         fi
-        line Claude__Path /usr/bin/claude
+        line Claude__Path /usr/local/bin/claude
     } | write_file "$WORKER_ENV" root:squirrel-worker 0640
     {
         echo "# Claude Code child config, written by squirrel-install.sh. Read by squirrel-claude-run as squirrel-claude only."
@@ -277,12 +275,34 @@ write_env() {
     } | write_file "$MIGRATE_ENV" root:root 0600
 }
 
-# Inbound: only nginx to the app port, plus established traffic (D33); the rest is Alpine's default ruleset (policy drop).
+# Inbound: only nginx to the app port, plus established traffic (D33); the rest is the base ruleset below (policy drop).
 # Outbound (INST-3): DNS and DHCP to any address, then no private, loopback, link-local or multicast address.
 # Postgres stays reachable on loopback. The worker fetches only public addresses (SEC-1); this is the second fence.
 setup_firewall() {
     log "Configuring nftables"
     mkdir -p /etc/nftables.d
+    # Ubuntu's default ruleset accepts everything and has no include: write the base (policy drop, no port 22).
+    cat > /etc/nftables.conf <<'EOF'
+#!/usr/sbin/nft -f
+# Written by squirrel-install.sh
+flush ruleset
+
+table inet filter {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iifname "lo" accept
+		ct state { established, related } accept
+		meta l4proto { icmp, ipv6-icmp } accept
+	}
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+	}
+	chain output {
+		type filter hook output priority filter; policy accept;
+	}
+}
+include "/etc/nftables.d/*.nft"
+EOF
     cat > /etc/nftables.d/squirrel.nft <<EOF
 # Written by squirrel-install.sh
 table inet filter {
@@ -300,24 +320,23 @@ table inet filter {
 	}
 }
 EOF
-    rc-update add nftables default >/dev/null
-    rc-service nftables restart >/dev/null || die "nftables did not load. The container needs nf_tables support (Proxmox LXC has it)."
+    systemctl enable nftables >/dev/null 2>&1
+    systemctl restart nftables || die "nftables did not load. The container needs nf_tables support (Proxmox LXC has it)."
 }
 
 # The cron jobs run as root, so their logs and the log folder belong to root (INST-4). Each service log is a
-# file of its own user in that folder (the OpenRC scripts create it).
+# file of its own user in that folder (the systemd units create it).
 setup_cron() {
     log "Scheduling the nightly backup and OS update"
-    mkdir -p /var/log/squirrel /etc/periodic/daily
+    mkdir -p /var/log/squirrel /etc/cron.daily
     chown root:root /var/log/squirrel
     chmod 0755 /var/log/squirrel
-    # run-parts runs these at 02:00 in name order: the backup first, then the upgrade.
-    printf '#!/bin/sh\nexec /usr/local/bin/squirrel-backup >> /var/log/squirrel/backup.log 2>&1\n' > /etc/periodic/daily/squirrel-backup
-    printf '#!/bin/sh\nexec /usr/local/bin/squirrel-os-upgrade >> /var/log/squirrel/os-upgrade.log 2>&1\n' > /etc/periodic/daily/squirrel-os-upgrade
-    printf '#!/bin/sh\nexec /usr/local/bin/squirrel-ytdlp-update >> /var/log/squirrel/ytdlp-update.log 2>&1\n' > /etc/periodic/daily/squirrel-ytdlp-update
-    chmod 0755 /etc/periodic/daily/squirrel-backup /etc/periodic/daily/squirrel-os-upgrade /etc/periodic/daily/squirrel-ytdlp-update
-    rc-update add crond default >/dev/null
-    rc-service crond start >/dev/null 2>&1 || true
+    # /etc/crontab runs run-parts for /etc/cron.daily at 06:25, in name order: the backup first, then the upgrade.
+    printf '#!/bin/sh\nexec /usr/local/bin/squirrel-backup >> /var/log/squirrel/backup.log 2>&1\n' > /etc/cron.daily/squirrel-backup
+    printf '#!/bin/sh\nexec /usr/local/bin/squirrel-os-upgrade >> /var/log/squirrel/os-upgrade.log 2>&1\n' > /etc/cron.daily/squirrel-os-upgrade
+    printf '#!/bin/sh\nexec /usr/local/bin/squirrel-ytdlp-update >> /var/log/squirrel/ytdlp-update.log 2>&1\n' > /etc/cron.daily/squirrel-ytdlp-update
+    chmod 0755 /etc/cron.daily/squirrel-backup /etc/cron.daily/squirrel-os-upgrade /etc/cron.daily/squirrel-ytdlp-update
+    systemctl enable --now cron >/dev/null 2>&1
 }
 
 # Weekly rotation through the logrotate package's daily cron job (INST-4). The services keep their log files open,
@@ -350,7 +369,7 @@ main() {
         esac
     done
     [ "$(id -u)" = 0 ] || die "run as root"
-    [ -f /etc/alpine-release ] || die "this script is for Alpine Linux"
+    grep -qx 'ID=ubuntu' /etc/os-release && grep -qx 'VERSION_ID="24.04"' /etc/os-release || die "this script is for Ubuntu 24.04"
     if [ -n "$from" ] && [ -n "$tag" ]; then die "use --version or --from, not both"; fi
     if [ -n "$from" ]; then [ -f "$from" ] || die "$from does not exist"; fi
     [ -n "$from$tag" ] || [ -L /opt/squirrel/current ] || die "--version <tag> or --from <tarball> is required for the first install"
@@ -390,19 +409,11 @@ main() {
 
     # The update checks the release again, then installs it with its own copy of squirrel.sh.
     if [ -n "$from" ]; then bash "$ops" update --from "$from" "${skip[@]}"; fi
-    rc-update add squirrel-web default >/dev/null
-    rc-update add squirrel-worker default >/dev/null
+    systemctl enable squirrel-web squirrel-worker >/dev/null 2>&1
     # A changed config takes effect only after a restart (an update to the current release does not restart).
     restart_at="$(date -u +%Y-%m-%dT%H:%M:%S)"
-    # Restarting nftables or PostgreSQL makes OpenRC restart the services that need them in the background. Until that ends,
-    # a restart here fails with "Call to flock failed" (OpenRC 0.6x): try again.
-    for service in squirrel-web squirrel-worker; do
-        for attempt in 1 2 3 4 5 6; do
-            if rc-service "$service" restart >/dev/null 2>&1; then break; fi
-            if [ "$attempt" = 6 ]; then die "$service did not restart"; fi
-            sleep 5
-        done
-    done
+    # systemctl restart waits for the job, so restarting right after nftables or PostgreSQL does not race.
+    systemctl restart squirrel-web squirrel-worker || die "squirrel-web or squirrel-worker did not restart"
     # The one wait_healthy lives in squirrel.sh; it reads the port from the environment.
     SQUIRREL_PORT="$SQUIRREL_PORT" bash "$ops" wait-healthy "$restart_at" || die "squirrel-web or squirrel-worker is not healthy. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
 
