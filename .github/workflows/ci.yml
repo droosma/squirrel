@@ -155,6 +155,8 @@ jobs:
           shellcheck --version
           find deploy -name '*.sh' -print0 | xargs -0 shellcheck -x
           shellcheck deploy/proxmox/install/*.initd
+      - name: ct script test
+        run: bash deploy/test/test-ct.sh
       - name: health gate test
         run: bash deploy/test/test-health-gate.sh
       - name: worker IPv6 reject rule test
