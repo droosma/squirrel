@@ -102,7 +102,7 @@ public sealed class InstagramReelTranscriptTests : IDisposable
         Assert.Equal("instagram", args[args.ToList().IndexOf("--use-extractors") + 1]);
         Assert.Equal($"http://127.0.0.1:{proxy.Port}", args[args.ToList().IndexOf("--proxy") + 1]);
         Assert.Equal("200M", args[args.ToList().IndexOf("--max-filesize") + 1]);
-        Assert.Equal("duration<=180", args[args.ToList().IndexOf("--match-filter") + 1]);
+        Assert.Equal("duration<=?180", args[args.ToList().IndexOf("--match-filter") + 1]);
         Assert.Equal("--", args[^2]);
         Assert.Contains("--ignore-config", args);
         Assert.Contains("--no-playlist", args);
@@ -140,6 +140,42 @@ public sealed class InstagramReelTranscriptTests : IDisposable
         var outcome = await Run(Ytdlp(file: false), Context());
 
         Assert.Equal("instagram-extractor-failed: no audio file", AudioError(outcome));
+    }
+
+    [Fact]
+    public async Task A_filtered_reel_names_the_duration_limit()
+    {
+        var fake = new FakeYtDlp(_ => new YtDlpResult(0, "Video by x does not pass filter (duration<=?180), skipping ..", ""));
+
+        var outcome = await Run(fake, Context());
+
+        Assert.Equal("instagram-extractor-failed: over 180 s", AudioError(outcome));
+    }
+
+    private const string ThinPage = """<html><head><meta property="og:title" content="ann on Instagram: &quot;wow&quot;"></head></html>""";
+
+    private static PipelineContext ThinContext() => new(Items.New("a", url: ReelUrl)) { Page = new FetchedPage(new Uri(ReelUrl), "text/html", ThinPage) };
+
+    [Fact]
+    public async Task A_thin_caption_with_a_transcript_is_done_with_caption_and_transcript()
+    {
+        var context = ThinContext();
+
+        var outcome = await Run(Ytdlp(), context, _ => "hello world this is a reel");
+
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        Assert.Equal("Instagram reel by ann\n\nwow\n\nTranscript:\nhello world this is a reel", context.Text);
+        Assert.Equal(context.Text!.Length, JsonSerializer.SerializeToElement(outcome.Result).GetProperty("contentLength").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_thin_caption_with_an_empty_transcript_stays_needs_extractor()
+    {
+        var outcome = await Run(Ytdlp(), ThinContext(), _ => " ");
+
+        Assert.Equal(StepStatus.NeedsExtractor, outcome.Status);
+        Assert.StartsWith("Thin caption: 3 characters", outcome.Error);
+        Assert.False(JsonSerializer.SerializeToElement(outcome.Result).TryGetProperty("caption", out _));
     }
 
     [Fact]
