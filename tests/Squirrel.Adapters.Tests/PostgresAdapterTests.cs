@@ -176,7 +176,7 @@ public class PostgresSchemaTests
 
         var after = await db.Database.SqlQuery<string>($"SELECT table_name || '.' || column_name AS \"Value\" FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1").ToListAsync();
         Assert.Empty(before.Except(after));
-        Assert.All(after.Except(before), c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links" }));
+        Assert.All(after.Except(before), c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs" }));
         var store = new PostgresKnowledgeStore(TestServers.Contexts(db.Database.GetConnectionString()!));
         await store.AddClaimAsync(new KnowledgeOwner("github", "1"), "a", "x", null, null, CancellationToken.None);
         // The previous release deletes an item with a plain DELETE.
