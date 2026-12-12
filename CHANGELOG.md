@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.16.3] - 2026-12-12
+
+This release makes every update convert the database to UTF8. Owner action: update with `squirrel-update` as usual. The update takes a backup first and stops the services for the one-time database conversion (seconds for a small collection).
+
 ### Fixed
 
 - The v0.16.2 update from v0.16.1 or older did not convert the database to UTF8, because the old `squirrel-update` calls only `tools` and `runtime` of the new script. `runtime` now converts it too, and `squirrel.sh utf8` runs the conversion by hand. Every guest gets the UTF8 database on its first update (#433).
@@ -425,7 +429,8 @@ Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
 [unreleased]: https://github.com/droosma/squirrel/compare/v0.15.0...HEAD
-[Unreleased]: https://github.com/droosma/squirrel/compare/v0.16.2...HEAD
+[Unreleased]: https://github.com/droosma/squirrel/compare/v0.16.3...HEAD
+[0.16.3]: https://github.com/droosma/squirrel/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/droosma/squirrel/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/droosma/squirrel/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/droosma/squirrel/compare/v0.15.0...v0.16.0
