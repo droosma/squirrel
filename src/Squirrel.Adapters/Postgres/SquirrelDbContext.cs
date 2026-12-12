@@ -8,7 +8,7 @@ using Squirrel.Core;
 namespace Squirrel.Adapters.Postgres;
 
 /// <summary>
-/// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, steps jsonb: legacy, no longer written, read as the column default '[]' for new rows, dropped in a later release),
+/// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, the old steps jsonb column is dropped, #23),
 /// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51),
 /// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
 /// </summary>
@@ -57,7 +57,7 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             capture.PrimitiveCollection(c => c.Tags).HasDefaultValueSql("'{}'");
             capture.Property(c => c.ArchivedAt).HasConversion(v => ToTimestamp(v!), v => CaptureValidator.FormatTimestamp(v));
             capture.Property(c => c.UpdatedAt).IsRequired(false).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
-            // Legacy captures.steps column (#23 step 4a): not mapped. It stays in the database with its default until the drop (4b), so the previous release keeps working.
+            // Steps live in capture_steps (D51); the item's Steps list is filled at read time. The old captures.steps column is dropped (#23 step 4b).
             capture.Ignore(c => c.Steps);
             // v3 column (expand only): null for every row of the previous release.
             capture.Property(c => c.Links).HasColumnType("jsonb").HasConversion(

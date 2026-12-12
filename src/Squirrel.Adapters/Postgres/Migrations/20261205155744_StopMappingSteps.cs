@@ -10,7 +10,7 @@ namespace Squirrel.Adapters.Postgres.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            // Empty on purpose: captures.steps stays (with its default) for a rollback to v0.12.1; the drop is #23 step 4b, one release later.
+            // Empty on purpose: captures.steps stays (with its default) for a rollback to v0.12.1; the drop was #23 step 4b: dropped by DropCapturesSteps.
         }
 
         /// <inheritdoc />
