@@ -229,7 +229,7 @@ check "squirrel-update refuses a tarball without its .sigstore.json" lxc_refused
 lxc "cp /root/other-artifact.sigstore.json $V4_FILE.sigstore.json"
 check "squirrel-update refuses a real attestation of another file (cosign)" lxc_refused "has no valid build provenance" "squirrel-update --from $V4_FILE"
 # Cron runs with env -i and PATH=/usr/bin:/bin: cosign must still be found (the refusal comes from cosign, not "command not found").
-cron_refused() { local out; if out="$(lxc "env -i PATH=/usr/bin:/bin squirrel-update --from $V4_FILE 2>&1")"; then echo "$out"; return 1; fi; [[ "$out" == *"has no valid build provenance"* && "$out" != *"command not found"* ]] || { echo "$out"; return 1; }; }
+cron_refused() { local out; if out="$(lxc "env -i PATH=/usr/bin:/bin /usr/local/bin/squirrel-update --from $V4_FILE 2>&1")"; then echo "$out"; return 1; fi; [[ "$out" == *"has no valid build provenance"* && "$out" != *"command not found"* ]] || { echo "$out"; return 1; }; }
 check "squirrel-update finds cosign under the cron PATH" cron_refused
 lxc "rm $V4_FILE.sigstore.json"
 check "current release is still $V2 after the refusals" current_is "$V2"
