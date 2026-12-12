@@ -260,8 +260,9 @@ To publish a release:
 
 1. Move the changes from `## [Unreleased]` in `CHANGELOG.md` to a new section `## [<version>] - <yyyy-mm-dd>`, and add its compare link
    at the end of the file. Commit and push to `main`.
-2. Check the notes: `bash deploy/release-notes.sh <version>`.
-3. Tag and push: `git tag v<version> && git push origin v<version>`.
+2. Update the landing page in `site/index.html`: set the version in the element with `id="version"` and bring "What it does today" and "Later" up to the new section. A web test fails when the page version is not the newest `## [x.y.z]` in `CHANGELOG.md`. To make new screenshots, run `node --experimental-websocket web/tools/site-shots.mjs`.
+3. Check the notes: `bash deploy/release-notes.sh <version>`.
+4. Tag and push: `git tag v<version> && git push origin v<version>`.
 
 The release fails, and publishes nothing, when `CHANGELOG.md` has no section for the version. The build writes the version into the
 extension manifest, so you do not change `extension/manifest.json` for a release.

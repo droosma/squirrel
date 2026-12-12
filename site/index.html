@@ -40,13 +40,13 @@
             <a class="button" href="https://github.com/droosma/squirrel/blob/main/deploy/proxmox/README.md">Install on Proxmox</a>
             <a class="button secondary" href="https://github.com/droosma/squirrel">View the source</a>
           </p>
-          <p class="small">Open source under the MIT license. Built for one user on one server.</p>
+          <p class="small">Current release: <a href="https://github.com/droosma/squirrel/releases/latest" id="version">v0.15.0</a>. Open source under the MIT license. Built for one user on one server.</p>
         </div>
         <figure class="phone hero-shot">
           <picture>
             <source srcset="assets/note-dark.png" media="(prefers-color-scheme: dark)">
             <img src="assets/note-light.png" width="780" height="1688"
-                 alt="The Squirrel note page after a share: the page title and link, a chosen tag, tag suggestions, a note field and a Save button.">
+                 alt="The Squirrel note page after a share: the squirrel, the page title and link, tag suggestions, a note field and a Save button.">
           </picture>
         </figure>
       </div>
@@ -90,12 +90,13 @@
           <li>
             <span class="step">5</span>
             <h3>Read</h3>
-            <p>The list shows each link with its status, note, tags and summary. Search it, filter it, archive what you are done with.</p>
+            <p>The list shows each link with its status, note, tags and summary, and new items appear by themselves. Search it, filter it, archive what you are done with.</p>
           </li>
         </ol>
         <p class="small">
-          Some pages cannot be read with a plain request, for example Instagram reels.
+          Some pages cannot be read with a plain request.
           Squirrel marks them <code>needs-extractor</code> and keeps them in the list with your note and link.
+          Instagram posts are the exception: the caption is the text, and a GitHub link in it is found and checked.
         </p>
       </div>
     </section>
@@ -108,17 +109,27 @@
             <picture>
               <source srcset="assets/list-dark.png" media="(prefers-color-scheme: dark)">
               <img src="assets/list-light.png" width="780" height="1688" loading="lazy"
-                   alt="The Squirrel list: a search field, status, source and archive filters, tag filter chips, and saved links with their status, tags, note and summary.">
+                   alt="The Squirrel list on a phone: the Add button, a search field, a Filters button, and saved link cards with status, title, link, note, summary and tags.">
             </picture>
-            <figcaption>The list with search, filters and summaries.</figcaption>
+            <figcaption>The list on a phone, with search and summaries.</figcaption>
           </figure>
           <figure class="phone">
             <picture>
               <source srcset="assets/note-dark.png" media="(prefers-color-scheme: dark)">
               <img src="assets/note-light.png" width="780" height="1688" loading="lazy"
-                   alt="The Squirrel note page after a share: the page title and link, a chosen tag, tag suggestions, a note field and a Save button.">
+                   alt="The Squirrel note page after a share: the squirrel, the page title and link, tag suggestions, a note field and a Save button.">
             </picture>
             <figcaption>The note page after a share, with tag suggestions.</figcaption>
+          </figure>
+        </div>
+        <div class="wide">
+          <figure>
+            <picture>
+              <source srcset="assets/list-wide-dark.png" media="(prefers-color-scheme: dark)">
+              <img src="assets/list-wide-light.png" width="1280" height="800" loading="lazy"
+                   alt="The Squirrel list on a wide screen: a filter pane with counts on the left and the saved links as a grid of cards, one with a step progress bar.">
+            </picture>
+            <figcaption>On a wide screen the list has a filter pane and a card grid.</figcaption>
           </figure>
         </div>
         <p class="small">Screenshots of the real app in headless Chrome. The items are sample data from the test server.</p>
@@ -130,8 +141,12 @@
         <h2 id="features-title">What it does today</h2>
         <ul class="cards">
           <li>
+            <h3>A new design</h3>
+            <p>The app has a new look in light and dark. On a wide screen the list has a filter pane and a card grid. A squirrel shows what each item is doing.</p>
+          </li>
+          <li>
             <h3>Capture with a note and tags</h3>
-            <p>Add a note and flat tags when you share. Tags are optional. Suggestions come from your recent, frequent and same-site tags.</p>
+            <p>Add a note and flat tags when you share. Tags are optional. Suggestions come from your recent, frequent and same-site tags. Your note shapes the summary and the suggestions.</p>
           </li>
           <li>
             <h3>Offline-first share target</h3>
@@ -139,15 +154,39 @@
           </li>
           <li>
             <h3>Browser extension</h3>
-            <p>Save the current page from Chrome, Edge or Firefox 140 and later, with a toolbar button or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>. It reads the title, description and image from your own browser view.</p>
+            <p>Save the current page from Chrome, Edge or Firefox 140 and later, with a toolbar button or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>.</p>
           </li>
           <li>
             <h3>Search, tags and archive</h3>
-            <p>Search notes, titles and links. Filter by tag, status, source or untagged items. Edit the note and tags later, archive or delete items.</p>
+            <p>Search matches notes, titles, links, summaries and tags. Filter by tag, status or source, with a count for each. Edit the note and tags later, archive or delete items.</p>
+          </li>
+          <li>
+            <h3>Live progress</h3>
+            <p>A segmented bar shows the step that runs now. New items and finished items show up in the open list without a reload. A stopped item says why.</p>
           </li>
           <li>
             <h3>Fetch, extract, summarise</h3>
-            <p>A worker fetches each page, extracts the text and asks Claude Code for a summary. Each step stores its result with the handler name and version, so you can run one step again.</p>
+            <p>A worker fetches each page, extracts the text and asks Claude Code for a title and a summary. Each step stores its result with the handler name and version, so you can run one step again.</p>
+          </li>
+          <li>
+            <h3>Instagram and GitHub links</h3>
+            <p>An Instagram post gets a summary from its caption. A repository named in the caption or the page keywords becomes a checked GitHub link.</p>
+          </li>
+          <li>
+            <h3>Podcasts, books and repositories</h3>
+            <p>Podcast shares resolve to the episode. The <code>confirm</code> step checks books against Open Library and Google Books, and repositories against GitHub.</p>
+          </li>
+          <li>
+            <h3>Ask Claude Code about it</h3>
+            <p>Create an access token in the app and add the read-only MCP endpoint <code>/mcp</code> to Claude Code. Then you can ask "what do I know about X". A token is valid for 90 days and you can revoke it.</p>
+          </li>
+          <li>
+            <h3>A knowledge store</h3>
+            <p>The <code>distil</code> step writes topics, entities and claims for each item into a knowledge store. New topics start as proposed. An API call builds topic digests.</p>
+          </li>
+          <li>
+            <h3>Media transcripts, off by default</h3>
+            <p>Audio from reels and podcasts can be turned into a transcript with whisper.cpp or Azure AI Speech. You turn it on with <code>Media:Enabled</code>.</p>
           </li>
           <li>
             <h3>Self-hosted on Proxmox</h3>
@@ -155,7 +194,7 @@
           </li>
           <li>
             <h3>Hardened container</h3>
-            <p>An unprivileged LXC with one non-root user per service, no compilers and no SSH. The firewall lets only your nginx reach the app. The installer checks the release checksum and its build provenance.</p>
+            <p>An unprivileged LXC with one non-root user per service and no SSH. Downloads and Claude Code run as separate users. The firewall lets only your nginx reach the app. The installer checks the release checksum and its build provenance.</p>
           </li>
           <li>
             <h3>Your own login</h3>
@@ -163,12 +202,12 @@
           </li>
         </ul>
 
-        <h3 class="planned-title">Planned</h3>
-        <p>These items are ideas for later versions. They do not exist yet and have no date.</p>
+        <h3 class="planned-title">Later</h3>
+        <p>These items are not in a release yet. They have no date.</p>
         <ul class="planned">
-          <li><span class="tag">Planned</span> Source-specific extractors, for example GitHub, arXiv, YouTube, Reddit and podcasts.</li>
-          <li><span class="tag">Planned</span> A knowledge graph that links your items to each other.</li>
-          <li><span class="tag">Planned</span> Digests, audio and research runs over what you saved.</li>
+          <li><span class="tag">Later</span> A button in the app to build topic digests.</li>
+          <li><span class="tag">Later</span> Source-specific extractors for more sites, for example arXiv and Reddit.</li>
+          <li><span class="tag">Later</span> Audio and research runs over what you saved.</li>
         </ul>
       </div>
     </section>
