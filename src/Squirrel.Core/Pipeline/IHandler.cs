@@ -125,10 +125,10 @@ public sealed class HandlerRegistry(IEnumerable<IHandler> handlers, IReadOnlyLis
     private readonly IReadOnlyList<IHandler> handlers = handlers.ToList();
     private readonly IReadOnlyList<string> steps = steps ?? PipelineSteps.InOrder;
 
-    /// <summary>The optional steps <see cref="PipelineSteps.Links"/>, <see cref="PipelineSteps.Distil"/> and <see cref="PipelineSteps.Confirm"/> are left out of the plan when no handler can do them.</summary>
+    /// <summary>The optional steps <see cref="PipelineSteps.Links"/>, <see cref="PipelineSteps.Follow"/>, <see cref="PipelineSteps.Distil"/> and <see cref="PipelineSteps.Confirm"/> are left out of the plan when no handler can do them.</summary>
     public IReadOnlyList<PlannedStep> Plan(CaptureItem item) =>
         steps.Select(step => new PlannedStep(step, handlers.FirstOrDefault(h => h.Step == step && h.CanHandle(item))))
-            .Where(p => p.Handler is not null || p.Step is not (PipelineSteps.Links or PipelineSteps.Distil or PipelineSteps.Confirm)).ToList();
+            .Where(p => p.Handler is not null || p.Step is not (PipelineSteps.Links or PipelineSteps.Follow or PipelineSteps.Distil or PipelineSteps.Confirm)).ToList();
 }
 
 /// <summary>The config hash of a handler (docs/pipeline-contract.md, "Step results and history").</summary>
