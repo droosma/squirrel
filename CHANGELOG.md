@@ -9,9 +9,19 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-12
+
+This release fixes the first install on a new Ubuntu guest and adds reel transcripts, the `confirm` step and topic digests. Owner action: v0.14.0 cannot install on a new guest, so use this release. An Alpine guest still cannot update: install a new Ubuntu guest with the one-liner in `deploy/proxmox/README.md`.
+
+### Added
+
+- Instagram reels get an audio transcript when `Media:Enabled` is on (D95, #351).
+- Step `confirm` checks books against Open Library and Google Books, and repos against GitHub (#383). New optional setting `GoogleBooks__ApiKey`.
+- `POST /api/topics/digest` builds topic digests and backfills distil for saved items (#384). The PWA button follows in a later release.
+
 ### Fixed
 
-- The first install on a new Ubuntu guest fails with "cosign: command not found" (v0.14.0). `pct exec` and cron start with a short PATH, so the install scripts now add `/usr/local/bin` to it (#404).
+- The first install on a new Ubuntu guest failed with "cosign: command not found", and the scheduled update had the same problem under cron (v0.14.0). `pct exec` and cron start with a short PATH, so the install scripts now add `/usr/local/bin` to it (#404).
 
 ## [0.14.0] - 2026-12-11
 
@@ -371,7 +381,9 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.13.0...HEAD
+[unreleased]: https://github.com/droosma/squirrel/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/droosma/squirrel/compare/v0.14.0...v0.15.0
+[0.14.0]: https://github.com/droosma/squirrel/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/droosma/squirrel/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/droosma/squirrel/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/droosma/squirrel/compare/v0.11.0...v0.12.0
