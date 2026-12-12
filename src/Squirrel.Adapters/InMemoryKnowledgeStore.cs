@@ -98,6 +98,14 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         }
     }
 
+    public Task<DigestRun?> GetLatestDigestRunAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult<DigestRun?>(runs.Where(r => r.Owner == owner).Select(r => r.Run).LastOrDefault());
+        }
+    }
+
     public Task<bool> StartDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken) =>
         Task.FromResult(UpdateRun(owner, runId, r => DigestRunStatus.Finished.Contains(r.Status) ? null : r with { Status = DigestRunStatus.Running, StartedAt = r.StartedAt ?? Now() }));
 

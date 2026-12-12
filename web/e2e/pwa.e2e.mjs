@@ -1616,3 +1616,56 @@ test('list: a created message pops the new row in at the top, once, only when it
     for (const id of ['n0', 'n1', 'n2', 'n3']) mock.state.items.delete(id);
   }
 });
+
+test('topics: Build digest shows a busy state, then the topic page shows the digest as text and the lists with links to their items', async () => {
+  mock.seed([
+    { id: 'tp1', url: 'https://github.com/rust-lang/rust', title: 'Rust repo', capturedAt: '2026-12-20T10:00:00.000Z' },
+    { id: 'tp2', url: 'https://example.com/rust-two', title: 'Another rust thing', capturedAt: '2026-12-21T10:00:00.000Z' },
+  ]);
+  mock.state.topics = [{
+    id: 't1', name: 'Rust', itemIds: ['tp1', 'tp2'], digest: null, pendingDigest: 'Rust ownership. <script>window.pwned=1</script>',
+    entities: {
+      book: [{ id: 'e1', name: 'The Rust Book', url: 'https://doc.rust-lang.org/book/', status: 'confirmed', itemIds: ['tp1'] }],
+      skill: [{ id: 'e2', name: 'Borrow checking', url: null, status: null, itemIds: ['tp1', 'tp2'] }],
+      project: [{ id: 'e3', name: 'rust-lang/rust', url: 'https://github.com/rust-lang/rust', status: 'confirmed', itemIds: ['tp1', 'tp2'] }],
+    },
+  }];
+  mock.state.digestMs = 1500;
+  const shot = async (name) => {
+    if (!process.env.SHOT) return;
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 900, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+    const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+    await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-${name}.png`, Buffer.from(data.data, 'base64'));
+    await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
+  };
+  try {
+    // The list shows the topic as a filter-pane link and as a chip on its items.
+    await p.goto(`${base}/index.html`);
+    await p.waitFor(`document.querySelectorAll('#server-list .item-topics a').length === 2`, { what: 'topic chips on tp1 and tp2' });
+    assert.equal(await p.evaluate(`document.querySelector('#topic-filter-options a').textContent`), 'Rust');
+
+    await p.goto(`${base}/topics.html`);
+    await p.waitFor(`document.querySelectorAll('#topics > li').length === 1`, { what: 'topic card' });
+    await clickButton('Build digest');
+    await p.waitFor(`document.getElementById('build-digest').disabled && document.getElementById('topics-status').textContent === 'Building the digest...'`, { what: 'busy state' });
+    assert.equal(requests('POST', '/api/topics/digest').length, 1);
+    await p.waitFor(`!document.getElementById('build-digest').disabled && document.querySelector('#topics .summary')?.textContent.startsWith('Rust ownership')`, { what: 'digest preview after the run' });
+    await shot('topics');
+
+    await p.evaluate(`document.querySelector('#topics a').click()`);
+    await p.waitFor(`document.getElementById('topic-name').textContent === 'Rust' && document.getElementById('topic-digest').textContent.includes('Rust ownership')`, { what: 'topic page' });
+    assert.equal(await p.evaluate(`document.getElementById('topic-digest').textContent`), 'Rust ownership. <script>window.pwned=1</script>');
+    assert.equal(await p.evaluate(`window.pwned`), undefined, 'the digest is text, not markup');
+    await p.waitFor(`document.querySelectorAll('#topic-lists section').length === 3`, { what: 'three lists' });
+    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#topic-lists h2')].map((h) => h.textContent)`), ['Books', 'Skills', 'Repos and projects']);
+    // The skill names both items: one entry, two links that point at the item rows.
+    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('[aria-label="Skills"] li a')].map((a) => a.getAttribute('href'))`), ['#item-tp1', '#item-tp2']);
+    assert.equal(await p.evaluate(`document.querySelector('[aria-label="Books"] h3 a').href`), 'https://doc.rust-lang.org/book/');
+    await shot('topic-page');
+  } finally {
+    mock.state.topics = [];
+    mock.state.items.delete('tp1');
+    mock.state.items.delete('tp2');
+    mock.state.digestRun = null;
+  }
+});

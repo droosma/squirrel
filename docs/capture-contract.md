@@ -12,11 +12,11 @@ v7 adds the knowledge reading routes and the digest request (DESIGN.md D93, D94)
 
 ### GET /api/topics (v7)
 
-Lists the owner's topics: `{ "topics": [{ "id", "name", "kind", "state", "itemCount", "hasDigest" }] }`. Optional query `state` (`proposed`, `active`, `archived`). Errors: 400 `invalid-state`.
+Lists the owner's topics: `{ "topics": [{ "id", "name", "kind", "state", "itemCount", "lastItemAt", "digestPreview" }], "digestRun": { "id", "status" } | null }`. `lastItemAt` is the newest `capturedAt` of the topic's items (null when it has none). `digestPreview` is the first 200 characters of the digest (null before the first build). `digestRun` is the newest digest run (`requested`, `running`, `done` or `failed`); the PWA shows a busy state while it is `requested` or `running`. Optional query `state` (`proposed`, `active`, `archived`). Errors: 400 `invalid-state`.
 
 ### GET /api/topics/{id} (v7)
 
-Returns `{ "id", "name", "kind", "state", "description", "digest", "entities": { "<type>": [{ "id", "name", "url", "status" }] } }`. The `entities` object groups by type (`book`, `skill`, `project`, `person`, `organisation`, `concept`). `url` and `status` (`confirmed`, `unconfirmed`, `unverified`) are null when not set. 404 `not-found`.
+Returns `{ "id", "name", "kind", "state", "description", "digest", "items": [{ "id", "title", "url", "capturedAt" }], "entities": { "<type>": [{ "id", "name", "url", "status", "itemIds" }] } }`. `itemIds` are the ids of the topic's items that name the entity. The `entities` object groups by type (`book`, `skill`, `project`, `person`, `organisation`, `concept`). `url` and `status` (`confirmed`, `unconfirmed`, `unverified`) are null when not set. 404 `not-found`.
 
 ### POST /api/topics/digest (v7)
 

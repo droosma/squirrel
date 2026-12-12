@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#6b4423">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1c1610">
+  <title>Squirrel: topics</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/squirrel.css">
+  <script type="module" src="/topics.js"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/index.html"><img src="/icons/icon.svg" alt="" width="28" height="28">Squirrel</a>
+    <span id="auth-link"></span>
+  </header>
+  <main>
+    <p id="banner" class="banner" hidden></p>
+    <section id="topic-list">
+      <div class="saved-head">
+        <h1>Topics</h1>
+        <button type="button" id="build-digest" class="header-button">Build digest</button>
+      </div>
+      <p id="topics-status" class="status" role="status"></p>
+      <ul id="topics" class="items"></ul>
+    </section>
+    <section id="topic-page" hidden>
+      <p><a href="/topics.html">All topics</a></p>
+      <h1 id="topic-name"></h1>
+      <p id="topic-meta" class="meta"></p>
+      <h2>Digest</h2>
+      <p id="topic-digest" class="summary digest"></p>
+      <h2>Items</h2>
+      <ul id="topic-items" class="items"></ul>
+      <div id="topic-lists"></div>
+    </section>
+  </main>
+</body>
+</html>
