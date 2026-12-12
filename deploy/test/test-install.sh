@@ -80,9 +80,10 @@ check "sshd runs before the install (template stand-in)" lxc "pgrep sshd"
 echo "== Provenance check before the install (D55)"
 install_env="SQUIRREL_HOSTNAME=$HOST SQUIRREL_NGINX_IP=$NGINX_IP SQUIRREL_PORT=8080 SQUIRREL_ALLOWED_USERS=github:42 SQUIRREL_GH_CLIENT_ID=test-client-id SQUIRREL_GH_CLIENT_SECRET=test-client-secret SQUIRREL_CLAUDE_TOKEN=test-claude-token"
 V1_FILE="/root/$(basename "$(tarball "$V1")")"
-installer() { timeout 900 docker exec "$LXC" sh -c "env $install_env bash /root/squirrel-install.sh $* </dev/null" 2>&1; }
+# PATH is the one of pct exec, without /usr/local/bin (cosign lives there).
+installer() { timeout 900 docker exec "$LXC" sh -c "env PATH=/sbin:/bin:/usr/sbin:/usr/bin $install_env bash /root/squirrel-install.sh $* </dev/null" 2>&1; }
 nothing_installed() { lxc "[ ! -e /opt/squirrel ] && [ ! -e /etc/systemd/system/squirrel-web.service ] && ! dpkg-query -W postgresql-16 aspnetcore-runtime-10.0 >/dev/null 2>&1"; }
-refused_with() { local out; if out="$(installer "$2")"; then echo "$out"; return 1; fi; [[ "$out" == *"$1"* ]] || { echo "$out"; return 1; }; }
+refused_with() { local out; if out="$(installer "$2")"; then echo "$out"; return 1; fi; [[ "$out" == *"$1"* && "$out" != *"command not found"* ]] || { echo "$out"; return 1; }; }
 check "the install refuses a tarball without its .sigstore.json" refused_with "sigstore.json is missing" "--from $V1_FILE"
 check "nothing is installed after the refusal" nothing_installed
 # The tarball and its checksum are good; the bundle is a real GitHub attestation, but of another file from a branch run.
@@ -227,6 +228,9 @@ V4_FILE="/root/$(basename "$(tarball "$V4")")"
 check "squirrel-update refuses a tarball without its .sigstore.json" lxc_refused "sigstore.json is missing" "squirrel-update --from $V4_FILE"
 lxc "cp /root/other-artifact.sigstore.json $V4_FILE.sigstore.json"
 check "squirrel-update refuses a real attestation of another file (cosign)" lxc_refused "has no valid build provenance" "squirrel-update --from $V4_FILE"
+# Cron runs with env -i and PATH=/usr/bin:/bin: cosign must still be found (the refusal comes from cosign, not "command not found").
+cron_refused() { local out; if out="$(lxc "env -i PATH=/usr/bin:/bin squirrel-update --from $V4_FILE 2>&1")"; then echo "$out"; return 1; fi; [[ "$out" == *"has no valid build provenance"* && "$out" != *"command not found"* ]] || { echo "$out"; return 1; }; }
+check "squirrel-update finds cosign under the cron PATH" cron_refused
 lxc "rm $V4_FILE.sigstore.json"
 check "current release is still $V2 after the refusals" current_is "$V2"
 

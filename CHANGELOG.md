@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Fixed
+
+- The first install on a new Ubuntu guest fails with "cosign: command not found" (v0.14.0). `pct exec` and cron start with a short PATH, so the install scripts now add `/usr/local/bin` to it (#404).
+
 ## [0.14.0] - 2026-12-11
 
 This release moves the install base from Alpine to Ubuntu 24.04 LTS (D87) and adds podcast shares and Azure AI Speech. Owner action: an Alpine guest cannot update to this release. Install a new Ubuntu guest with the one-liner in `deploy/proxmox/README.md`.

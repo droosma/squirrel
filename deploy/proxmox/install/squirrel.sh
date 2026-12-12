@@ -21,6 +21,8 @@
 # (the asset redirect) and tuf-repo-cdn.sigstore.dev (the Sigstore trust root). nftables allows them: they are public.
 # shellcheck disable=SC2012 # ls -t sorts by time; the names are versions and generated dump names
 set -euo pipefail
+# pct exec and cron start with a short PATH; the pinned tools (D87 d) live in /usr/local/bin.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 ROOT=/opt/squirrel
 ENV_FILE=/etc/squirrel/squirrel.env

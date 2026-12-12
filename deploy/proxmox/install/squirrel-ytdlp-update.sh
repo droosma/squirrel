@@ -6,6 +6,8 @@
 # A failed step keeps the old binary. The folder belongs to root and no other user can write in it.
 # Test hooks: YTDLP_RELEASE_URL (release download base), YTDLP_DIR (install folder).
 set -euo pipefail
+# pct exec and cron start with a short PATH; the pinned tools (D87 d) live in /usr/local/bin.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 DIR="${YTDLP_DIR:-/usr/local/lib/squirrel/ytdlp}"
 BASE="${YTDLP_RELEASE_URL:-https://github.com/yt-dlp/yt-dlp/releases/latest/download}"

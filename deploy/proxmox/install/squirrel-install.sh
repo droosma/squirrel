@@ -31,6 +31,8 @@
 #   squirrel-claude  runs Claude Code for the worker through doas. /etc/squirrel/claude.env root:squirrel-claude 0640 (Claude token)
 #   root             runs the migrations.  /etc/squirrel/migrate.env   root:root 0600 (the DB owner role)
 set -euo pipefail
+# pct exec and cron start with a short PATH; the pinned tools (D87 d) live in /usr/local/bin.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 WEB_ENV=/etc/squirrel/squirrel.env
 WORKER_ENV=/etc/squirrel/worker.env
