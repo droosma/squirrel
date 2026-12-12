@@ -309,11 +309,12 @@ public static class PipelineSteps
     public const string Extract = "extract";
     public const string Summarise = "summarise";
     public const string Links = "links";
+    public const string Follow = "follow";
     public const string Distil = "distil";
     public const string Confirm = "confirm";
     public const string Pipeline = "pipeline";
 
-    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links, Distil, Confirm];
+    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links, Follow, Distil, Confirm];
 }
 
 /// <summary>Artifact names in the content store (docs/pipeline-contract.md, "Artifacts").</summary>
@@ -326,6 +327,7 @@ public static class Artifacts
     public const string VideoJson = "video.json";
     public const string EpisodeJson = "episode.json";
     public const string SummaryTitle = "summary-title";
+    public const string Followed = "followed";
 }
 
 public static class ProcessingReason

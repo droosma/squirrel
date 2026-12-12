@@ -75,7 +75,21 @@ public sealed partial class GenericHttpFetch(HttpClient http, FetchOptions optio
 
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
-        var url = new Uri(context.Item.Url);
+        var (outcome, page) = await FetchPageAsync(new Uri(context.Item.Url), cancellationToken);
+        if (page is not null)
+        {
+            context.Page = page;
+        }
+
+        return outcome;
+    }
+
+    /// <summary>
+    /// The fetch of one URL (also used by the follow step, D90): the same fence, retry and classification as the fetch step.
+    /// The page is set only when the outcome is done.
+    /// </summary>
+    internal async Task<(StepOutcome Outcome, FetchedPage? Page)> FetchPageAsync(Uri url, CancellationToken cancellationToken)
+    {
         Fetched page;
         try
         {
@@ -88,7 +102,7 @@ public sealed partial class GenericHttpFetch(HttpClient http, FetchOptions optio
         }
         catch (BlockedAddressException blocked)
         {
-            return StepOutcome.Stop(StepStatus.Failed, blocked.Message);
+            return (StepOutcome.Stop(StepStatus.Failed, blocked.Message), null);
         }
 
         var (status, finalUrl, contentType) = (page.StatusCode, page.FinalUrl, page.ContentType?.MediaType ?? "");
@@ -101,32 +115,31 @@ public sealed partial class GenericHttpFetch(HttpClient http, FetchOptions optio
 
         if (status is (int)HttpStatusCode.NotFound or (int)HttpStatusCode.Gone)
         {
-            return StepOutcome.Stop(StepStatus.Failed, $"HTTP {status}: the page does not exist.", result);
+            return (StepOutcome.Stop(StepStatus.Failed, $"HTTP {status}: the page does not exist.", result), null);
         }
 
         if (status is < 200 or > 299)
         {
-            return StepOutcome.Stop(StepStatus.NeedsExtractor, $"Blocked: HTTP {status}.", result);
+            return (StepOutcome.Stop(StepStatus.NeedsExtractor, $"Blocked: HTTP {status}.", result), null);
         }
 
         if (finalUrl != url && LoginPath().IsMatch(finalUrl.AbsolutePath))
         {
-            return StepOutcome.Stop(StepStatus.NeedsExtractor, $"Redirected to a login page ({finalUrl.Host}{finalUrl.AbsolutePath}).", result);
+            return (StepOutcome.Stop(StepStatus.NeedsExtractor, $"Redirected to a login page ({finalUrl.Host}{finalUrl.AbsolutePath}).", result), null);
         }
 
         if (!IsHtml(contentType))
         {
-            return StepOutcome.Stop(StepStatus.NeedsExtractor, $"Content type '{contentType}' is not HTML.", result);
+            return (StepOutcome.Stop(StepStatus.NeedsExtractor, $"Content type '{contentType}' is not HTML.", result), null);
         }
 
         if (page.Body is null)
         {
-            return StepOutcome.Stop(StepStatus.NeedsExtractor, $"The page is larger than {options.MaxBytes} bytes.", result);
+            return (StepOutcome.Stop(StepStatus.NeedsExtractor, $"The page is larger than {options.MaxBytes} bytes.", result), null);
         }
 
         result["length"] = page.Body.Length;
-        context.Page = new FetchedPage(finalUrl, contentType, Decode(page.Body, page.ContentType));
-        return StepOutcome.Done(result);
+        return (StepOutcome.Done(result), new FetchedPage(finalUrl, contentType, Decode(page.Body, page.ContentType)));
     }
 
     /// <summary>The response after the redirects: final status, URL and headers, and the body of a 2xx HTML page (null when larger than MaxBytes).</summary>

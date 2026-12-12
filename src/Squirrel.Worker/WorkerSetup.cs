@@ -64,14 +64,16 @@ public static class WorkerSetup
                 sp.GetRequiredService<IAudioConverter>(), sp.GetRequiredService<ITranscriber>(), media));
         }
 
-        services.AddSingleton<IHandler>(sp =>
+        services.AddSingleton(sp =>
             new GenericHttpFetch(new HttpClient(GenericHttpFetch.CreateHttpHandler(fetch)) { Timeout = fetch.Timeout }, fetch, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<IHandler>(sp => sp.GetRequiredService<GenericHttpFetch>());
         services.AddSingleton<InstagramCaptionExtract>();
         services.AddSingleton<IHandler>(sp => sp.GetRequiredService<InstagramCaptionExtract>());
         services.AddSingleton<IHandler, ReadabilityExtract>();
         services.AddSingleton<IHandler, ClaudeCodeHeadless>();
         services.AddSingleton<IGitHubClient>(sp => new GitHubClient(CreateGitHubHttp(), github, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IHandler, GitHubLinks>();
+        services.AddSingleton<IHandler>(sp => new LinkFollow(sp.GetRequiredService<GenericHttpFetch>(), config.GetSection("Follow").Get<FollowOptions>() ?? new FollowOptions()));
         if (KnowledgeOwner.Parse(config["Knowledge:Owner"]) is { } owner)
         {
             // Without an owner (Knowledge:Owner, provider:userId) there is no distil step (D83).
