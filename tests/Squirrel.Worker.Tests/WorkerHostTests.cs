@@ -211,6 +211,26 @@ public class WorkerHostTests
         Assert.NotEqual(0, provider.GetRequiredService<PublicAddressProxy>().Port);
     }
 
+    private static HandlerRegistry RegistryWith(Dictionary<string, string?> extra)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Settings).Concat(extra).ToDictionary(p => p.Key, p => p.Value));
+        builder.Services.AddSquirrelStorage(builder.Configuration);
+        builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
+        using var host = builder.Build();
+        return new HandlerRegistry(host.Services.GetServices<IHandler>());
+    }
+
+    [Fact]
+    public void The_browser_fallback_is_registered_only_when_browser_is_enabled()
+    {
+        var item = Items.New("b", url: "https://example.com/a");
+
+        Assert.Null(RegistryWith([]).FallbackFor(PipelineSteps.Fetch, item));
+        Assert.IsType<BrowserFetch>(RegistryWith(new() { ["Browser:Enabled"] = "true" }).FallbackFor(PipelineSteps.Fetch, item));
+        Assert.Contains("timeoutSeconds=15", RegistryWith(new() { ["Browser:Enabled"] = "true", ["Browser:TimeoutSeconds"] = "15" }).FallbackFor(PipelineSteps.Fetch, item)!.Configuration);
+    }
+
     [Fact]
     public void Youtube_items_use_the_generic_fetch_when_youtube_is_not_enabled()
     {

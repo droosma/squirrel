@@ -76,6 +76,12 @@ public sealed class PipelineRunner(
             try
             {
                 outcome = await handler.RunAsync(context, cancellationToken);
+                if (outcome.Status == StepStatus.NeedsExtractor && !handler.IsFallback && registry.FallbackFor(step, item) is { } fallback)
+                {
+                    logger.LogInformation("{ItemId} {Step} {Handler}: needs-extractor ({Error}); retrying with {Fallback}.", item.Id, step, handler.Name, outcome.Error, fallback.Name);
+                    handler = fallback;
+                    outcome = await handler.RunAsync(context, cancellationToken);
+                }
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
@@ -85,23 +91,6 @@ public sealed class PipelineRunner(
                 return await SaveAsync(item.Id, failed, null, cancellationToken)
                     ? new PipelineResult(RunOutcome.Transient, Error: $"{step}: {ex.Message}")
                     : Gone;
-            }
-
-            if (outcome.Status == StepStatus.NeedsExtractor && !handler.IsFallback && registry.FallbackFor(step, item) is { } fallback)
-            {
-                logger.LogInformation("{ItemId} {Step} {Handler}: needs-extractor ({Error}); retrying with {Fallback}.", item.Id, step, handler.Name, outcome.Error, fallback.Name);
-                handler = fallback;
-                try
-                {
-                    outcome = await handler.RunAsync(context, cancellationToken);
-                }
-                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    var failed = Record(runId, step, handler, StepStatus.Failed, startedAt, null, ex.Message);
-                    return await SaveAsync(item.Id, failed, null, cancellationToken)
-                        ? new PipelineResult(RunOutcome.Transient, Error: $"{step}: {ex.Message}")
-                        : Gone;
-                }
             }
 
             logger.LogInformation("{ItemId} {Step} {Handler} v{Version}: {Status} in {Ms} ms{Error}",
