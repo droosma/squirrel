@@ -6,6 +6,8 @@
 # The first run downloads the pinned ggml small model (466 MiB) and checks it against the checksum in the release.
 # Test hooks: SELFTEST_CAPTION_ID, SELFTEST_NOCAPTION_ID (11-character YouTube ids).
 set -euo pipefail
+# pct exec and cron start with a short PATH; the pinned tools (D87 d) live in /usr/local/bin.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 YTDLP=/usr/local/lib/squirrel/ytdlp/yt-dlp
 WHISPER_DIR=/opt/squirrel/current/whisper
