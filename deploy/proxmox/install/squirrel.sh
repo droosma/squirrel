@@ -11,6 +11,7 @@
 #   squirrel.sh whisper-model  downloads the pinned ggml small model into /var/lib/squirrel-models (squirrel-install.sh and squirrel-media-selftest use it)
 #   squirrel.sh runtime   installs the .NET runtime of this release (restarting PostgreSQL and refreshing collations when libicu74,
 #                         libc6 or postgresql-16 changed), then the media tools (squirrel-install.sh, squirrel-update and CI use it)
+#   squirrel.sh utf8      converts a SQL_ASCII database to UTF8 (a no-op on a UTF8 database; runtime and squirrel-update run it too)
 #
 # Without --version and --from, squirrel-update installs the latest GitHub Release of $SQUIRREL_REPO (DESIGN.md D55).
 # It does nothing when that release is the current one. Every release is checked before anything in it runs (INST-1, D55):
@@ -656,7 +657,10 @@ main() {
     case "$cmd" in
         update) cmd_update "$@" ;;
         fetch) cmd_fetch "$@" ;;
-        runtime) stamp="$(pg_stamp)"; ensure_runtime; settle_postgresql "$stamp"; ensure_media ;;
+        # The update of v0.16.1 and older calls only `tools` and `runtime` of this script, so the UTF8 conversion (#433) runs here too.
+        # Without a running PostgreSQL (CI image, first install before the package starts) there is nothing to convert.
+        runtime) stamp="$(pg_stamp)"; ensure_runtime; settle_postgresql "$stamp"; ensure_media; if pg_running; then ensure_utf8_database; fi ;;
+        utf8) ensure_utf8_database ;;
         media) ensure_media ;;
         children) ensure_children ;;
         whisper-model) ensure_whisper_model ;;

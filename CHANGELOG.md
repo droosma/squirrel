@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Fixed
+
+- The v0.16.2 update from v0.16.1 or older did not convert the database to UTF8, because the old `squirrel-update` calls only `tools` and `runtime` of the new script. `runtime` now converts it too, and `squirrel.sh utf8` runs the conversion by hand. Every guest gets the UTF8 database on its first update (#433).
+
 ## [0.16.2] - 2026-12-12
 
 This release makes the PostgreSQL database UTF8 and fixes the queue label in the PWA. Owner action: update with `squirrel-update` as usual. The update takes a backup first and stops the services for a one-time database conversion (seconds for a small collection).

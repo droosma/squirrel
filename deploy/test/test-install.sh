@@ -325,6 +325,23 @@ check "the database is UTF8 after the retry" [ "$(db_enc | cut -d '|' -f 1)" = U
 lxc "squirrel-rollback" >/dev/null || fail "squirrel-rollback exits 0"
 check "current release is $V1 again" current_is "$V1"
 
+echo "== The update driven by the old script converts the database (#433)"
+# The v0.16.1 path: squirrel-update is the OLD script, whose cmd_update has no ensure_utf8_database call and calls only
+# `tools` and `runtime` of the new script. The old script here is the current one without that call.
+old_script="$(mktemp)"; sed '/^    ensure_utf8_database$/d' deploy/proxmox/install/squirrel.sh > "$old_script"
+check "the old script has no conversion call in cmd_update" [ "$(grep -c '^    ensure_utf8_database$' "$old_script")" = 0 ]
+seed_ascii "INSERT INTO probe VALUES ('Über café 🐿');"
+kept_before="$(pg_sql "SELECT count(*) FROM pg_database WHERE datname LIKE 'squirrel_sqlascii_%'")"
+rows_before="$(probe_rows)"
+docker cp "$old_script" "$LXC:/usr/local/lib/squirrel/squirrel.sh"
+lxc "chmod 0755 /usr/local/lib/squirrel/squirrel.sh; squirrel-update --from /root/$(basename "$(tarball "$V2")") --skip-provenance" || fail "the update driven by the old script exits 0"
+check "current release is $V2 after the old-script update" current_is "$V2"
+check "the database is UTF8 after the old-script update" [ "$(db_enc)" = 'UTF8|C.UTF-8|C.UTF-8' ]
+check "the row counts are the same after the old-script update" [ "$(probe_rows)" = "$rows_before" ]
+check "the old database is kept after the old-script update" [ "$(pg_sql "SELECT count(*) FROM pg_database WHERE datname LIKE 'squirrel_sqlascii_%'")" = $((kept_before + 1)) ]
+check "squirrel.sh utf8 on a UTF8 database is a no-op" sh -c "out=\$(timeout 120 docker exec $LXC bash /usr/local/lib/squirrel/squirrel.sh utf8 2>&1) && case \"\$out\" in *Converting*) false ;; esac"
+lxc "squirrel-rollback" >/dev/null || fail "squirrel-rollback exits 0"
+
 echo "== Second install run: config change only, with the kept installer (idempotent)"
 connection() { lxc "grep ^Postgres__ConnectionString= /etc/squirrel/squirrel.env"; }
 before="$(connection)"
