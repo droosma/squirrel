@@ -39,6 +39,11 @@ public sealed partial class InstagramCaptionExtract(ExtractOptions options) : IH
 
         if (account is null || caption.Length < options.InstagramMinCaptionLength)
         {
+            if (account is not null)
+            {
+                result["caption"] = caption; // for the reel transcript: a thin caption can still get one (D95)
+            }
+
             return Task.FromResult(StepOutcome.Stop(StepStatus.NeedsExtractor,
                 account is null
                     ? "No Instagram caption found (login page or no post data)."
