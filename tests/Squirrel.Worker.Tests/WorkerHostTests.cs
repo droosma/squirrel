@@ -92,7 +92,7 @@ public class WorkerHostTests
         var steps = host.Services.GetRequiredService<IStepStore>();
         var articleSteps = await steps.ListAsync(articleId, CancellationToken.None);
         var reelSteps = await steps.ListAsync(reelId, CancellationToken.None);
-        Assert.Equal(["fetch", "extract", "summarise", "links"], articleSteps.Select(s => s.Step));
+        Assert.Equal(["fetch", "extract", "summarise", "links", "follow"], articleSteps.Select(s => s.Step));
         Assert.Equal("rust", articleSteps[2].Result!.Value.GetProperty("suggestedTags")[0].GetProperty("tag").GetString());
         Assert.Equal(2, articleSteps[2].Result!.Value.GetProperty("suggestedTags").GetArrayLength()); // the fake also proposes a new tag
         Assert.Empty(article.Tags);

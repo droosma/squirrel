@@ -37,7 +37,7 @@ public class DistilBackfillTests
     {
         await AddAsync("d1", 1);
         await AddAsync("d2", 2);
-        await AddAsync("d3", 3, "1");
+        await AddAsync("d3", 3, KnowledgeDistil.CurrentVersion);
         await AddAsync("d4", 4);
         await AddAsync("old", 5, "0"); // an older handler version: queued again
         await AddAsync("nosummary", 6, summary: null);
@@ -91,7 +91,7 @@ public class DistilBackfillTests
         await NewJob().RunAsync(Message, false, Ct); // queues i4, i3; then the worker crashes and its memory is gone
         foreach (var id in new[] { "i4", "i3" })
         {
-            await ((IStepStore)store).AddAsync(id, new CaptureStep("distil", "KnowledgeDistil", "1", "done", null, null, null, null), Ct);
+            await ((IStepStore)store).AddAsync(id, new CaptureStep("distil", "KnowledgeDistil", KnowledgeDistil.CurrentVersion, "done", null, null, null, null), Ct);
         }
 
         await NewJob().RunAsync(Message, false, Ct);
@@ -102,7 +102,7 @@ public class DistilBackfillTests
     [Fact]
     public async Task DistilBackfill_completes_when_no_item_is_left()
     {
-        await AddAsync("a", 1, "1");
+        await AddAsync("a", 1, KnowledgeDistil.CurrentVersion);
 
         Assert.Equal(KindJobStatus.Done, (await NewJob().RunAsync(Message, false, Ct)).Status);
         Assert.Empty(Pending);
