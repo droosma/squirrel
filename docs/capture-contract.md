@@ -56,13 +56,15 @@ The server stores only the SHA-256 hash of the secret. Azure maps no token route
 
 ### Tools
 
-All three tools are read-only and call the same code as the matching `/api` route, so access rules, limits and errors are the same. A contract error (`invalid-filter`, `invalid-continuation-token`, not found) comes back as an MCP tool error that carries the contract `message`. Parameter names are the query parameter names of `GET /api/captures` (singular, as in the code). A client sends `tag`, `status` and `sourceType`; the server ignores an unknown name, so `tags` would give an unfiltered result.
+All five tools are read-only and call the same code as the matching `/api` route, so access rules, limits and errors are the same. A contract error (`invalid-filter`, `invalid-continuation-token`, not found) comes back as an MCP tool error that carries the contract `message`. Parameter names are the query parameter names of `GET /api/captures` (singular, as in the code). A client sends `tag`, `status` and `sourceType`; the server ignores an unknown name, so `tags` would give an unfiltered result.
 
 | Tool | Parameters | Result |
 |---|---|---|
 | `search_items` | `q`, `tag` (array of strings), `untagged` (string `true` or `false`), `status` (array), `sourceType` (array), `archived` (`false`, `true` or `all`), `pageSize` (string), `continuationToken` | One page of list items, newest first, without `text` and `steps`, plus the next token. Same as `GET /api/captures`. |
 | `get_item` | `id` | The item as `GET /api/captures/{id}`. |
 | `list_tags` | none | The tags as `GET /api/tags`. |
+| `list_topics` | `state` (`proposed`, `active` or `archived`; omitted: all states, as `GET /api/topics`) | The topics with item counts and a digest preview, as `GET /api/topics`. |
+| `get_topic` | `id` | The topic with its digest, items, and entities grouped by type (book, skill, project and others) with `status`, as `GET /api/topics/{id}`. |
 
 `q` covers `note`, `title`, `displayTitle`, `url`, `summary` and `tags`. It does **not** cover `text`. The tool description says so.
 

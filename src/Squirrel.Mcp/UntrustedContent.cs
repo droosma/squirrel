@@ -22,6 +22,10 @@ public static partial class UntrustedContent
         ["summary"] = "model-generated",
         ["text"] = "fetched-web-page",
         ["error"] = "pipeline-error",
+        ["name"] = "model-generated",
+        ["description"] = "model-generated",
+        ["digest"] = "model-generated",
+        ["digestPreview"] = "model-generated",
     };
 
     private const string ModelGenerated = "model-generated";
