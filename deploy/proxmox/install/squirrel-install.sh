@@ -196,7 +196,7 @@ EOF
     login_role squirrel "$OWNER_PASSWORD"
     login_role squirrel_app "$APP_PASSWORD"
     if [ "$(psql_admin "-tA -c \"SELECT 1 FROM pg_database WHERE datname = 'squirrel'\"")" != 1 ]; then
-        su -s /bin/sh postgres -c "createdb -O squirrel squirrel"
+        su -s /bin/sh postgres -c "createdb -O squirrel -E UTF8 -T template0 --locale=C.UTF-8 squirrel"
     fi
     psql_admin "-c \"REVOKE ALL ON DATABASE squirrel FROM PUBLIC\" -c \"GRANT CONNECT ON DATABASE squirrel TO squirrel_app\""
 }

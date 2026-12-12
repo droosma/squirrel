@@ -133,6 +133,10 @@ check "squirrel-worker has no login shell" lxc "getent passwd squirrel-worker | 
 check "postgres listens on localhost only" lxc "ss -ltn | grep ':5432 ' | grep -vqE '127.0.0.1:5432|\\[::1\\]:5432' && exit 1 || ss -ltn | grep -q '127.0.0.1:5432'"
 health | tail -n 1
 lxc "curl -s http://127.0.0.1:8080/health"; echo
+# #429: the database is UTF8 with C.UTF-8, although pct exec runs with LANG=C.
+pg_sql() { docker exec -i "$LXC" su -s /bin/sh postgres -c "psql -q -v ON_ERROR_STOP=1 -tA -d ${2:-postgres}" <<< "$1"; }
+db_enc() { pg_sql "SELECT pg_encoding_to_char(encoding) || '|' || datcollate || '|' || datctype FROM pg_database WHERE datname = 'squirrel'"; }
+check "a fresh install creates the database as UTF8 | C.UTF-8 | C.UTF-8 (#429)" [ "$(db_enc)" = 'UTF8|C.UTF-8|C.UTF-8' ]
 check "/health is 200 from nginx" healthy
 check "/health from nginx shows the status only" sh -c "[ \"\$(timeout 60 docker exec squirrel-nginx curl -s -H 'Host: $HOST' http://$LXC_IP:8080/health)\" = '{\"status\":\"healthy\"}' ]"
 check "/health: store, queue, migrations, worker and disk healthy" health_has '"checks":{"store":"healthy","queue":"healthy","migrations":"healthy","worker":"healthy","disk":"healthy"}'
@@ -279,6 +283,47 @@ echo "== Broken update $V3 (must switch back)"
 if lxc "squirrel-update --from /root/$(basename "$(tarball "$V3")") --skip-provenance"; then fail "broken update exits non-zero"; else pass "broken update exits non-zero"; fi
 check "current release is $V1 after the failed update" current_is "$V1"
 check "/health is 200 after the failed update" healthy
+
+echo "== A SQL_ASCII database is converted to UTF8 once (#429)"
+# seed_ascii <sql>: replaces "squirrel" by a SQL_ASCII copy of it (the state of a guest from before #429) plus the rows of <sql>.
+seed_ascii() {
+    lxc "systemctl stop squirrel-web squirrel-worker; su -s /bin/sh postgres -c 'pg_dump -Fc -f /tmp/seed.dump squirrel && dropdb squirrel && createdb -O squirrel -E SQL_ASCII -T template0 --locale=C squirrel && pg_restore --no-owner --role=squirrel -d squirrel /tmp/seed.dump'"
+    pg_sql "CREATE TABLE IF NOT EXISTS probe (title text); $1" squirrel
+}
+probe_rows() { pg_sql "SELECT (SELECT count(*) FROM captures) || '/' || (SELECT count(*) FROM queue_jobs) || '/' || (SELECT count(*) FROM probe)" squirrel; }
+seed_ascii "INSERT INTO probe VALUES ('Über café 🐿');"
+check "the seeded database is SQL_ASCII" [ "$(db_enc | cut -d '|' -f 1)" = SQL_ASCII ]
+rows_before="$(probe_rows)"
+lxc "squirrel-update --from /root/$(basename "$(tarball "$V2")") --skip-provenance" || fail "the update that converts the database exits 0"
+check "current release is $V2 after the conversion" current_is "$V2"
+check "the database is UTF8 | C.UTF-8 | C.UTF-8 after the update" [ "$(db_enc)" = 'UTF8|C.UTF-8|C.UTF-8' ]
+check "the row counts are the same after the conversion" [ "$(probe_rows)" = "$rows_before" ]
+check "lower(title) folds non-ASCII text after the conversion" [ "$(pg_sql "SELECT lower(title) FROM probe" squirrel)" = 'über café 🐿' ]
+check "the old database is kept as squirrel_sqlascii_*" [ "$(pg_sql "SELECT count(*) FROM pg_database WHERE datname LIKE 'squirrel_sqlascii_%' AND pg_encoding_to_char(encoding) = 'SQL_ASCII'")" = 1 ]
+check "/health is 200 after the conversion" healthy
+
+# A second update finds a UTF8 database and converts nothing.
+lxc "squirrel-rollback" >/dev/null || fail "squirrel-rollback exits 0"
+no_conversion() { local out; if out="$(lxc "squirrel-update --from /root/$(basename "$(tarball "$V2")") --skip-provenance 2>&1")" && [[ "$out" != *"Converting the database"* ]]; then return 0; fi; echo "$out"; return 1; }
+check "the second update does not convert the database" no_conversion
+check "still one squirrel_sqlascii_* database" [ "$(pg_sql "SELECT count(*) FROM pg_database WHERE datname LIKE 'squirrel_sqlascii_%'")" = 1 ]
+
+# A byte sequence that is not UTF-8 stops the conversion; the guest stays on the old database.
+lxc "squirrel-rollback" >/dev/null || fail "squirrel-rollback exits 0"
+seed_ascii "INSERT INTO probe VALUES (chr(255));"
+lxc "systemctl start squirrel-web squirrel-worker"
+bad_update() { local out; if out="$(lxc "squirrel-update --from /root/$(basename "$(tarball "$V2")") --skip-provenance 2>&1")"; then echo "$out"; return 1; fi; [[ "$out" == *"conversion of the database to UTF8 failed"* ]] || { echo "$out"; return 1; }; }
+check "an update with invalid UTF-8 bytes stops with the conversion error" bad_update
+check "the old database is still named squirrel (SQL_ASCII)" [ "$(db_enc | cut -d '|' -f 1)" = SQL_ASCII ]
+check "no squirrel_utf8 database is left" [ "$(pg_sql "SELECT count(*) FROM pg_database WHERE datname = 'squirrel_utf8'")" = 0 ]
+check "current release is still $V1 after the failed conversion" current_is "$V1"
+for _ in $(seq 30); do healthy >/dev/null 2>&1 && break; sleep 2; done
+check "/health is 200 after the failed conversion" healthy
+pg_sql "DELETE FROM probe WHERE title = chr(255)" squirrel
+lxc "squirrel-update --from /root/$(basename "$(tarball "$V2")") --skip-provenance" || fail "the update exits 0 after the bad row is gone"
+check "the database is UTF8 after the retry" [ "$(db_enc | cut -d '|' -f 1)" = UTF8 ]
+lxc "squirrel-rollback" >/dev/null || fail "squirrel-rollback exits 0"
+check "current release is $V1 again" current_is "$V1"
 
 echo "== Second install run: config change only, with the kept installer (idempotent)"
 connection() { lxc "grep ^Postgres__ConnectionString= /etc/squirrel/squirrel.env"; }

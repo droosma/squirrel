@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Fixed
+
+- The PostgreSQL database is UTF8 with locale C.UTF-8 on new installs. It was SQL_ASCII, so JSON queries on captions with curly quotes failed and search did not fold the case of non-ASCII letters. Owner note: the next `squirrel-update` converts an existing database once (the services stop for a short time, the old database stays as `squirrel_sqlascii_<date>`). If the conversion fails, the guest keeps the old database and the update stops with an error.
+
 ## [0.16.1] - 2026-12-12
 
 This release fixes reels that got no transcript and downloads that ran too long. Owner action: update with `squirrel-update` as usual, then use Retry (reprocess) on reels that have no transcript.

@@ -438,6 +438,53 @@ REVOKE INSERT, UPDATE, DELETE ON "__EFMigrationsHistory" FROM squirrel_app;
 SQL
 }
 
+# Row counts of every table in the public schema of database $1, one "table:count" line each.
+table_counts() {
+    su -s /bin/sh postgres -c "psql -q -v ON_ERROR_STOP=1 -tA -d '$1'" <<'SQL'
+SELECT table_name || ':' || (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM public.%I', table_name), false, true, '')))[1]::text
+FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1;
+SQL
+}
+
+# Dump the SQL_ASCII database, restore it into a new UTF8 one and compare the row counts. Runs in "if", so errors return.
+convert_database() {
+    local dump="$BACKUP_DIR/squirrel-sqlascii.dump"
+    su -s /bin/sh postgres -c "dropdb --if-exists squirrel_utf8" || return 1
+    su -s /bin/sh postgres -c "pg_dump --format=custom --file='$dump' squirrel" || return 1
+    su -s /bin/sh postgres -c "createdb -O squirrel -E UTF8 -T template0 --locale=C.UTF-8 squirrel_utf8" || return 1
+    # The dump is SQL_ASCII text, so the server skips the UTF-8 check on restore: check the bytes here.
+    su -s /bin/sh postgres -c "pg_restore -f - '$dump' | iconv -f UTF-8 -t UTF-8 >/dev/null" || { echo "error: the data holds bytes that are not valid UTF-8" >&2; return 1; }
+    su -s /bin/sh postgres -c "pg_restore --exit-on-error --no-owner --role=squirrel -d squirrel_utf8 '$dump'" || return 1
+    [ "$(table_counts squirrel)" = "$(table_counts squirrel_utf8)" ] || { echo "error: the row counts differ" >&2; return 1; }
+}
+
+# #429: a database that was created as SQL_ASCII (guests before this change) is converted once to UTF8 (C.UTF-8).
+# The old database stays as squirrel_sqlascii_<date>; a later release may drop it (expand/contract).
+# On a failure the old database keeps its name, the services start and the update stops.
+ensure_utf8_database() {
+    local encoding old
+    encoding="$(su -s /bin/sh postgres -c "psql -tA -c \"SELECT pg_encoding_to_char(encoding) FROM pg_database WHERE datname = 'squirrel'\"")"
+    if [ -z "$encoding" ] || [ "$encoding" = UTF8 ]; then return 0; fi
+    old="squirrel_sqlascii_$(date +%Y%m%d-%H%M%S)"
+    log "Converting the database from $encoding to UTF8 (the old one stays as $old)"
+    # shellcheck disable=SC2086 # one service name per word
+    systemctl stop $SERVICES >/dev/null
+    if cmd_backup && convert_database \
+        && su -s /bin/sh postgres -c "psql -q -v ON_ERROR_STOP=1 -d postgres -c 'ALTER DATABASE squirrel RENAME TO \"$old\"' -c 'ALTER DATABASE squirrel_utf8 RENAME TO squirrel' -c 'REVOKE ALL ON DATABASE squirrel FROM PUBLIC' -c 'GRANT CONNECT ON DATABASE squirrel TO squirrel_app'"; then
+        rm -f "$BACKUP_DIR/squirrel-sqlascii.dump"
+        # shellcheck disable=SC2086
+        systemctl start $SERVICES >/dev/null || true
+        return 0
+    fi
+    # A half-done rename (the first ALTER worked, the second did not) goes back; otherwise this fails harmlessly.
+    su -s /bin/sh postgres -c "psql -q -d postgres -c 'ALTER DATABASE \"$old\" RENAME TO squirrel'" 2>/dev/null || true
+    su -s /bin/sh postgres -c "dropdb --if-exists squirrel_utf8" || true
+    rm -f "$BACKUP_DIR/squirrel-sqlascii.dump"
+    # shellcheck disable=SC2086
+    systemctl start $SERVICES >/dev/null || true
+    die "the conversion of the database to UTF8 failed. The old database is still 'squirrel'. Fix the cause (bytes that are not UTF-8?) and run squirrel-update again."
+}
+
 # Keeps the current release, the previous one and the newest KEEP_RELEASES folders.
 prune_releases() {
     local keep_current keep_previous dir
@@ -503,6 +550,7 @@ cmd_update() {
     bash "$LIB_DIR/squirrel.sh" runtime
 
     # Expand/contract (D31): the previous release keeps working on the new schema, so a failed start can switch back.
+    ensure_utf8_database
     log "Applying database migrations"
     migrate "$new"
     grant_app_role
