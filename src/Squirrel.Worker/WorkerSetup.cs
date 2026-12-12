@@ -76,6 +76,15 @@ public static class WorkerSetup
         {
             // Without an owner (Knowledge:Owner, provider:userId) there is no distil step (D83).
             services.AddSingleton<IHandler>(sp => new KnowledgeDistil(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<IKnowledgeStore>(), owner, sp.GetRequiredService<ClaudeOptions>()));
+            var knowledgeOptions = new KnowledgeOptions(owner);
+            if (int.TryParse(config["Knowledge:BackfillPerDay"], out var perDay) && perDay >= 0)
+            {
+                knowledgeOptions.BackfillPerDay = perDay;
+            }
+
+            services.AddSingleton(knowledgeOptions);
+            services.AddSingleton<IKindJob, TopicDigestJob>();
+            services.AddSingleton<IKindJob, DistilBackfillJob>();
             services.AddSingleton<IHandler>(sp =>
             {
                 var confirm = new ConfirmOptions(owner) { GoogleBooksApiKey = config["GoogleBooks:ApiKey"] };

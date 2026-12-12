@@ -34,6 +34,87 @@ public abstract class KnowledgeStoreContract
         (await k.CreateTopicAsync(owner ?? Me, name, "topic", state, null, null, Ct))!;
 
     [Fact]
+    public async Task A_digest_build_records_the_last_item_the_count_and_a_version()
+    {
+        var k = await StoreWithItemsAsync();
+        var topic = await TopicAsync(k, "Rust");
+        Assert.Equal((null, null, null), (topic.BuiltFromItemCount, topic.DigestVersion, topic.DigestLastItemId));
+
+        Assert.True(await k.SetDigestAsync(Me, topic.Id, "one", "a", 1, Ct));
+        Assert.True(await k.SetDigestAsync(Me, topic.Id, "two", "b", 2, Ct));
+
+        var read = (await k.GetTopicAsync(Me, topic.Id, Ct))!;
+        Assert.Equal(("two", 2, 2, "b"), (read.Digest, read.BuiltFromItemCount, read.DigestVersion, read.DigestLastItemId));
+    }
+
+    [Fact]
+    public async Task A_digest_run_request_returns_the_open_run_and_a_new_one_after_it_finished()
+    {
+        var k = await StoreWithItemsAsync();
+        var (first, created) = await k.RequestDigestRunAsync(Me, Ct);
+        Assert.True(created);
+        Assert.Equal((DigestRunStatus.Requested, null, null), (first.Status, first.StartedAt, first.FinishedAt));
+        Assert.False((await k.RequestDigestRunAsync(Me, Ct)).Created);
+        Assert.True((await k.RequestDigestRunAsync(Other, Ct)).Created); // runs are per owner
+
+        Assert.True(await k.StartDigestRunAsync(Me, first.Id, Ct));
+        var running = (await k.RequestDigestRunAsync(Me, Ct)).Run;
+        Assert.Equal((first.Id, DigestRunStatus.Running), (running.Id, running.Status));
+        Assert.NotNull(running.StartedAt);
+
+        Assert.False(await k.FinishDigestRunAsync(Other, first.Id, DigestRunStatus.Done, 1, 1, 1, Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => k.FinishDigestRunAsync(Me, first.Id, "running", 0, 0, 0, Ct));
+        Assert.True(await k.FinishDigestRunAsync(Me, first.Id, DigestRunStatus.Done, 3, 5, 2, Ct));
+        var done = (await k.GetDigestRunAsync(Me, first.Id, Ct))!;
+        Assert.Equal((DigestRunStatus.Done, 3, 5, 2), (done.Status, done.TopicsUpdated, done.ItemsFolded, done.Skipped));
+        Assert.NotNull(done.FinishedAt);
+        Assert.Null(await k.GetDigestRunAsync(Other, first.Id, Ct));
+        Assert.False(await k.StartDigestRunAsync(Me, first.Id, Ct));
+
+        var (next, createdAgain) = await k.RequestDigestRunAsync(Me, Ct);
+        Assert.True(createdAgain);
+        Assert.NotEqual(first.Id, next.Id);
+    }
+
+    [Fact]
+    public async Task Items_after_lists_the_items_that_joined_a_topic_after_an_item_in_join_order()
+    {
+        var k = await StoreWithItemsAsync("a", "b", "c", "d");
+        var topic = await TopicAsync(k, "Rust");
+        var other = await TopicAsync(k, "Go");
+        foreach (var id in new[] { "c", "a", "d" })
+        {
+            await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", id, topic.Id, "model", id), Ct);
+        }
+
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "b", other.Id, "model", "b"), Ct);
+
+        Assert.Equal(["c", "a", "d"], (await k.ListItemsAfterAsync(Me, topic.Id, null, Ct)).Select(i => i.Id));
+        Assert.Equal(["d"], (await k.ListItemsAfterAsync(Me, topic.Id, "a", Ct)).Select(i => i.Id));
+        Assert.Empty(await k.ListItemsAfterAsync(Me, topic.Id, "d", Ct));
+        Assert.Equal(["c", "a", "d"], (await k.ListItemsAfterAsync(Me, topic.Id, "unknown", Ct)).Select(i => i.Id));
+        Assert.Empty(await k.ListItemsAfterAsync(Other, topic.Id, null, Ct));
+    }
+
+    [Fact]
+    public async Task Items_with_a_summary_and_no_topic_are_counted()
+    {
+        var k = await StoreWithItemsAsync("a", "b", "c");
+        foreach (var id in new[] { "a", "b" })
+        {
+            await items.UpdatePipelineAsync(id, i => i with { Summary = "s" }, Ct);
+        }
+
+        var topic = await TopicAsync(k, "Rust");
+        Assert.Equal(2, await k.CountItemsWithoutTopicAsync(Me, Ct));
+
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "a", topic.Id, "model", "a"), Ct);
+
+        Assert.Equal(1, await k.CountItemsWithoutTopicAsync(Me, Ct));
+        Assert.Equal(2, await k.CountItemsWithoutTopicAsync(Other, Ct)); // the link is the owner's
+    }
+
+    [Fact]
     public async Task An_entity_check_sets_url_status_and_time_on_the_merge_target_and_is_owner_scoped()
     {
         var k = await StoreWithItemsAsync();
@@ -69,11 +150,11 @@ public abstract class KnowledgeStoreContract
         Assert.NotNull(await k.CreateTopicAsync(Other, "Event sourcing", "topic", "active", null, null, Ct));
 
         Assert.True(await k.SetTopicStateAsync(Me, topic.Id, "active", Ct));
-        Assert.True(await k.SetDigestAsync(Me, topic.Id, "Short text", Ct));
+        Assert.True(await k.SetDigestAsync(Me, topic.Id, "Short text", null, null, Ct));
         var read = (await k.GetTopicAsync(Me, topic.Id, Ct))!;
         Assert.Equal(("active", "Short text", "About events"), (read.State, read.Digest, read.Description));
         Assert.False(await k.SetTopicStateAsync(Me, "nope", "archived", Ct));
-        Assert.False(await k.SetDigestAsync(Me, "nope", "x", Ct));
+        Assert.False(await k.SetDigestAsync(Me, "nope", "x", null, null, Ct));
     }
 
     [Fact]
@@ -115,7 +196,7 @@ public abstract class KnowledgeStoreContract
 
         Assert.Null(await k.GetTopicAsync(Other, topic.Id, Ct));
         Assert.Null(await k.GetTopicAsync(new KnowledgeOwner("google", "1"), topic.Id, Ct));
-        Assert.False(await k.SetDigestAsync(Other, topic.Id, "x", Ct));
+        Assert.False(await k.SetDigestAsync(Other, topic.Id, "x", null, null, Ct));
         Assert.False(await k.SetTopicStateAsync(Other, topic.Id, "archived", Ct));
         Assert.Equal(("active", null), ((await k.GetTopicAsync(Me, topic.Id, Ct))!.State, (await k.GetTopicAsync(Me, topic.Id, Ct))!.Digest));
     }

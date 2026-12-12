@@ -36,6 +36,8 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
 
     public DbSet<LinkRow> Links => Set<LinkRow>();
 
+    public DbSet<DigestRunRow> DigestRuns => Set<DigestRunRow>();
+
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     /// <summary>Npgsql with snake_case names. Both hosts and the design-time factory use this.</summary>
@@ -119,6 +121,14 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             row.HasKey(t => t.Id);
             row.HasIndex(t => new { t.Provider, t.UserId, t.NameKey }).IsUnique();
             row.HasIndex(t => new { t.Provider, t.UserId, t.State });
+        });
+
+        // At most one open run per owner: the partial unique index makes a second request race lose (D93).
+        modelBuilder.Entity<DigestRunRow>(row =>
+        {
+            row.ToTable("digest_runs");
+            row.HasKey(r => r.Id);
+            row.HasIndex(r => new { r.Provider, r.UserId }).IsUnique().HasFilter("status IN ('requested', 'running')");
         });
 
         modelBuilder.Entity<EntityRow>(row =>

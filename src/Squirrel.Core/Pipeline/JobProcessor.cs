@@ -37,7 +37,7 @@ public sealed class WorkerOptions
 /// The lease is renewed while the pipeline runs. A job whose item is gone is completed without work
 /// (docs/pipeline-contract.md, "Worker rules").
 /// </summary>
-public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IStepStore steps, PipelineRunner runner, WorkerOptions options, TimeProvider time, ILogger<JobProcessor> logger)
+public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IStepStore steps, PipelineRunner runner, WorkerOptions options, TimeProvider time, ILogger<JobProcessor> logger, IEnumerable<IKindJob>? kindJobs = null)
 {
     private static readonly HashSet<string> FinalStatuses =
         [CaptureStatus.Summarised, CaptureStatus.Processed, CaptureStatus.NeedsExtractor, CaptureStatus.Failed, CaptureStatus.BlockedAuth];
@@ -46,6 +46,7 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
     private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(10);
 
     private readonly IReadOnlyList<string?> lanes = QueueLanes.Parse(options.Lanes);
+    private readonly IReadOnlyList<IKindJob> kinds = kindJobs?.ToList() ?? [];
 
     /// <summary>Claims from the lanes in priority order and handles the first job. False when no lane has a visible job.</summary>
     public async Task<bool> ProcessNextAsync(CancellationToken cancellationToken)
@@ -73,6 +74,12 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
     private async Task HandleAsync(QueueJob job, CancellationToken cancellationToken)
     {
         var message = job.Message;
+        if (message.Kind is not null && kinds.FirstOrDefault(k => k.Kind == message.Kind) is { } kind)
+        {
+            await HandleKindAsync(job, kind, cancellationToken);
+            return;
+        }
+
         if (message.Kind is not null)
         {
             logger.LogWarning("{ItemId}: job {JobId} has kind '{Kind}', which this worker does not know; poisoned.", message.ItemId, job.Id, message.Kind);
@@ -153,6 +160,64 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
             var delay = Backoff(job.Attempts);
             logger.LogInformation("{ItemId}: retry in {Delay} ({Error})", item.Id, delay, result.Error);
             await LeaseResultAsync(queue.AbandonAsync(job, delay, cancellationToken), job, "abandon");
+        }
+    }
+
+    /// <summary>A job of a known kind (topic-digest, distil-backfill): not about an item, so no item status, step history or follow-up.</summary>
+    private async Task HandleKindAsync(QueueJob job, IKindJob kind, CancellationToken cancellationToken)
+    {
+        using var run = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var lease = new LeaseKeeper(queue, job, options.Lease, time, run, logger);
+        KindJobResult? result = null;
+        string? error = null;
+        try
+        {
+            result = await kind.RunAsync(job.Message, job.Attempts >= options.MaxAttempts, run.Token);
+        }
+        catch (OperationCanceledException) when (run.IsCancellationRequested)
+        {
+            await lease.StopAsync();
+            if (!lease.Lost)
+            {
+                await LeaseResultAsync(queue.ReleaseAsync(lease.Job, TimeSpan.Zero, CancellationToken.None), lease.Job, "release");
+                throw;
+            }
+
+            error = "lease lost";
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Job {JobId} of kind {Kind} failed.", job.Id, kind.Kind);
+            error = ex.Message;
+        }
+
+        await lease.StopAsync();
+        job = lease.Job;
+        if (lease.Lost)
+        {
+            logger.LogWarning("The lease of job {JobId} ({Kind}) was lost during the run; the new claimer has the job.", job.Id, kind.Kind);
+        }
+        else if (result is { Status: KindJobStatus.Done })
+        {
+            await LeaseResultAsync(queue.CompleteAsync(job, cancellationToken), job, "complete");
+        }
+        else if (result is { Status: KindJobStatus.BlockedQuota })
+        {
+            logger.LogWarning("Claude Code usage limit; job {JobId} ({Kind}) released for {Delay}.", job.Id, kind.Kind, options.QuotaDelay);
+            await LeaseResultAsync(queue.ReleaseAsync(job, options.QuotaDelay, cancellationToken), job, "release");
+        }
+        else if (result is { } later)
+        {
+            await LeaseResultAsync(queue.ReleaseAsync(job, later.Delay, cancellationToken), job, "release");
+        }
+        else if (job.Attempts >= options.MaxAttempts)
+        {
+            logger.LogWarning("Job {JobId} ({Kind}) stopped after {Attempts} attempts. Last error: {Error}", job.Id, kind.Kind, job.Attempts, error);
+            await LeaseResultAsync(queue.PoisonAsync(job, cancellationToken), job, "poison");
+        }
+        else
+        {
+            await LeaseResultAsync(queue.AbandonAsync(job, Backoff(job.Attempts), cancellationToken), job, "abandon");
         }
     }
 

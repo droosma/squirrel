@@ -20,6 +20,7 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
     private readonly Dictionary<string, EntityData> entities = [];
     private readonly List<LinkData> links = [];
     private readonly List<(KnowledgeOwner Owner, KnowledgeClaim Claim)> claims = [];
+    private readonly List<(KnowledgeOwner Owner, DigestRun Run)> runs = [];
 
     /// <summary>Drops the claims and evidence links of deleted items, like the foreign keys of the PostgreSQL adapter.</summary>
     private async Task PurgeAsync(CancellationToken cancellationToken)
@@ -70,8 +71,97 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         return Task.FromResult(Update(owner, topicId, t => t with { State = state }));
     }
 
-    public Task<bool> SetDigestAsync(KnowledgeOwner owner, string topicId, string digest, CancellationToken cancellationToken) =>
-        Task.FromResult(Update(owner, topicId, t => t with { Digest = digest }));
+    public Task<bool> SetDigestAsync(KnowledgeOwner owner, string topicId, string digest, string? lastItemId, int? builtFromItemCount, CancellationToken cancellationToken) =>
+        Task.FromResult(Update(owner, topicId, t => t with { Digest = digest, DigestLastItemId = lastItemId, BuiltFromItemCount = builtFromItemCount, DigestVersion = (t.DigestVersion ?? 0) + 1 }));
+
+    public Task<(DigestRun Run, bool Created)> RequestDigestRunAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            var open = runs.Where(r => r.Owner == owner && r.Run.Status is DigestRunStatus.Requested or DigestRunStatus.Running).Select(r => r.Run).FirstOrDefault();
+            if (open is not null)
+            {
+                return Task.FromResult((open, false));
+            }
+
+            var run = new DigestRun(Guid.NewGuid().ToString("N"), DigestRunStatus.Requested, Now(), null, null, 0, 0, 0);
+            runs.Add((owner, run));
+            return Task.FromResult((run, true));
+        }
+    }
+
+    public Task<DigestRun?> GetDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult<DigestRun?>(runs.Where(r => r.Owner == owner && r.Run.Id == runId).Select(r => r.Run).FirstOrDefault());
+        }
+    }
+
+    public Task<bool> StartDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken) =>
+        Task.FromResult(UpdateRun(owner, runId, r => DigestRunStatus.Finished.Contains(r.Status) ? null : r with { Status = DigestRunStatus.Running, StartedAt = r.StartedAt ?? Now() }));
+
+    public Task<bool> FinishDigestRunAsync(KnowledgeOwner owner, string runId, string status, int topicsUpdated, int itemsFolded, int skipped, CancellationToken cancellationToken)
+    {
+        KnowledgeModel.Require(DigestRunStatus.Finished, status, nameof(status));
+        return Task.FromResult(UpdateRun(owner, runId, r => r with { Status = status, FinishedAt = Now(), TopicsUpdated = topicsUpdated, ItemsFolded = itemsFolded, Skipped = skipped }));
+    }
+
+    private bool UpdateRun(KnowledgeOwner owner, string runId, Func<DigestRun, DigestRun?> change)
+    {
+        lock (gate)
+        {
+            var index = runs.FindIndex(r => r.Owner == owner && r.Run.Id == runId);
+            if (index < 0 || change(runs[index].Run) is not { } changed)
+            {
+                return false;
+            }
+
+            runs[index] = (owner, changed);
+            return true;
+        }
+    }
+
+    public async Task<IReadOnlyList<CaptureItem>> ListItemsAfterAsync(KnowledgeOwner owner, string topicId, string? afterItemId, CancellationToken cancellationToken)
+    {
+        string[] ids;
+        lock (gate)
+        {
+            ids = links.Where(l => l.Owner == owner && l.Link.Kind == "item-topic" && l.Link.ToId == topicId).Select(l => l.Link.FromId).ToArray();
+        }
+
+        var after = afterItemId is null ? -1 : Array.IndexOf(ids, afterItemId);
+        var result = new List<CaptureItem>();
+        foreach (var id in ids.Skip(after + 1))
+        {
+            if (await items.GetAsync(id, cancellationToken) is { } item)
+            {
+                result.Add(item);
+            }
+        }
+
+        return result;
+    }
+
+    public async Task<int> CountItemsWithoutTopicAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
+    {
+        HashSet<string> linked;
+        lock (gate)
+        {
+            linked = links.Where(l => l.Owner == owner && l.Link.Kind == "item-topic").Select(l => l.Link.FromId).ToHashSet();
+        }
+
+        var count = 0;
+        var query = new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
+        do
+        {
+            var page = await items.ListAsync(query, cancellationToken);
+            count += page.Items.Count(i => i.Summary is not null && !linked.Contains(i.Id));
+            query = query with { ContinuationToken = page.ContinuationToken };
+        }
+        while (query.ContinuationToken is not null);
+        return count;
+    }
 
     private bool Update(KnowledgeOwner owner, string topicId, Func<KnowledgeTopic, KnowledgeTopic> change)
     {
