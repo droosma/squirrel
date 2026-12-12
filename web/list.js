@@ -511,7 +511,7 @@ function tagsAfterSummary(li) {
   const tags = li.querySelector(':scope > .item-tags');
   if (tags) li.querySelector(':scope > p.summary')?.after(tags);
 }
-const QUEUED_VOICE = 'Queued… got it, next in line.';
+const QUEUED_VOICE = 'Queued… got it.';
 const tail = (li) => li.querySelector(':scope > .row-tail'); // the insert point: everything above it is the card body
 
 // The art box: the squirrel on the left, one column on its right. A problem row adds the help text and Retry to the column.

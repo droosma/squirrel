@@ -3,7 +3,7 @@
 const NS = 'http://www.w3.org/2000/svg';
 
 export const VOICE = {
-  holding: 'Got it. Next in line.',
+  holding: 'Got it. Waiting its turn.',
   burying: 'Burying it for later…',
   stashed: 'Stashed. Dig it up any time.',
   stuck: 'Couldn’t crack this one.',

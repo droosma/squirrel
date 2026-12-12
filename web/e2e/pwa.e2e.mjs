@@ -1115,7 +1115,7 @@ test('list: a queued row holds the nut with a waiting bar; reduced motion stops 
     await p.goto(`${base}/index.html?q=Queued`);
     await p.waitFor(`document.querySelector('#server-list svg.squirrel-holding') && document.querySelector('#server-list .step-bar.waiting') && document.querySelector('#server-list .sq-body')`, { what: 'queued row' });
     assert.equal(await p.evaluate(`document.querySelectorAll('#server-list .run-progress[data-state="holding"] .step-bar.waiting .seg:not(.done):not(.now)').length`), 4);
-    assert.equal(await p.evaluate(`document.querySelector('#server-list .run-progress[data-state="holding"] .voice').textContent`), 'Queued… got it, next in line.');
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .run-progress[data-state="holding"] .voice').textContent`), 'Queued… got it.');
     assert.equal(await p.evaluate(`document.querySelector('#server-list .run-progress[data-state="holding"] .step-label').hidden`), true);
     await shotRows('captured');
     const name = (sel) => p.evaluate(`getComputedStyle(document.querySelector('${sel}')).animationName`);
