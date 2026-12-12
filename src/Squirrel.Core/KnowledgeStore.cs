@@ -57,7 +57,23 @@ public static class KnowledgeModel
 }
 
 /// <summary>A topic. <c>Tag</c> is the tag it was migrated from, if any.</summary>
-public sealed record KnowledgeTopic(string Id, string Name, string Kind, string State, string? Description, string? Digest, string? Tag, string CreatedAt, string UpdatedAt);
+/// <remarks>The last three fields describe the digest build (D93): the number of items it covers, how many builds there were, and the last item folded in. All null before the first build.</remarks>
+public sealed record KnowledgeTopic(string Id, string Name, string Kind, string State, string? Description, string? Digest, string? Tag, string CreatedAt, string UpdatedAt,
+    int? BuiltFromItemCount = null, int? DigestVersion = null, string? DigestLastItemId = null);
+
+/// <summary>The status of a digest run (D93).</summary>
+public static class DigestRunStatus
+{
+    public const string Requested = "requested";
+    public const string Running = "running";
+    public const string Done = "done";
+    public const string Failed = "failed";
+
+    public static readonly IReadOnlyList<string> Finished = [Done, Failed];
+}
+
+/// <summary>One press of the digest button. The counts are set by <see cref="IKnowledgeStore.FinishDigestRunAsync"/>.</summary>
+public sealed record DigestRun(string Id, string Status, string RequestedAt, string? StartedAt, string? FinishedAt, int TopicsUpdated, int ItemsFolded, int Skipped);
 
 /// <summary>A topic and the number of items linked to it (<c>item-topic</c> links).</summary>
 public sealed record KnowledgeTopicSummary(KnowledgeTopic Topic, int ItemCount);
@@ -101,8 +117,28 @@ public interface IKnowledgeStore
 
     Task<KnowledgeTopic?> GetTopicAsync(KnowledgeOwner owner, string topicId, CancellationToken cancellationToken);
 
-    /// <summary>Replaces the digest of a topic. False when the owner has no such topic.</summary>
-    Task<bool> SetDigestAsync(KnowledgeOwner owner, string topicId, string digest, CancellationToken cancellationToken);
+    /// <summary>
+    /// Replaces the digest of a topic and records the build: the last item folded in, the number of items the digest covers, and digest_version + 1.
+    /// False when the owner has no such topic.
+    /// </summary>
+    Task<bool> SetDigestAsync(KnowledgeOwner owner, string topicId, string digest, string? lastItemId, int? builtFromItemCount, CancellationToken cancellationToken);
+
+    /// <summary>The owner's run in status requested or running (<c>Created</c> false), else a new run in status requested (<c>Created</c> true) (D93).</summary>
+    Task<(DigestRun Run, bool Created)> RequestDigestRunAsync(KnowledgeOwner owner, CancellationToken cancellationToken);
+
+    Task<DigestRun?> GetDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken);
+
+    /// <summary>Sets the run to running (started_at is set once). False when the owner has no such run or it is finished.</summary>
+    Task<bool> StartDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken);
+
+    /// <summary>Sets the status (<see cref="DigestRunStatus.Done"/> or <see cref="DigestRunStatus.Failed"/>), the counts and finished_at. False when the owner has no such run.</summary>
+    Task<bool> FinishDigestRunAsync(KnowledgeOwner owner, string runId, string status, int topicsUpdated, int itemsFolded, int skipped, CancellationToken cancellationToken);
+
+    /// <summary>The items linked to the topic (<c>item-topic</c>) after the item <paramref name="afterItemId"/>, in the order they joined the topic. All of them when it is null or no longer linked.</summary>
+    Task<IReadOnlyList<CaptureItem>> ListItemsAfterAsync(KnowledgeOwner owner, string topicId, string? afterItemId, CancellationToken cancellationToken);
+
+    /// <summary>The number of items with a summary that have no <c>item-topic</c> link of the owner.</summary>
+    Task<int> CountItemsWithoutTopicAsync(KnowledgeOwner owner, CancellationToken cancellationToken);
 
     /// <summary>
     /// Finds the entity of this type by name or alias (case-insensitive) or creates it, and adds the aliases it lacks. A merged entity resolves to its target.

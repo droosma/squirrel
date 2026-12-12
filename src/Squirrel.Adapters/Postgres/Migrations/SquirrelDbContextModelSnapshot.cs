@@ -190,6 +190,62 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.ToTable("claims", (string)null);
                 });
 
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.DigestRunRow", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset?>("FinishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("finished_at");
+
+                    b.Property<int>("ItemsFolded")
+                        .HasColumnType("integer")
+                        .HasColumnName("items_folded");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("provider");
+
+                    b.Property<DateTimeOffset>("RequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("requested_at");
+
+                    b.Property<int>("Skipped")
+                        .HasColumnType("integer")
+                        .HasColumnName("skipped");
+
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("started_at");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<int>("TopicsUpdated")
+                        .HasColumnType("integer")
+                        .HasColumnName("topics_updated");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_digest_runs");
+
+                    b.HasIndex("Provider", "UserId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_digest_runs_provider_user_id")
+                        .HasFilter("status IN ('requested', 'running')");
+
+                    b.ToTable("digest_runs", (string)null);
+                });
+
             modelBuilder.Entity("Squirrel.Adapters.Postgres.EntityAliasRow", b =>
                 {
                     b.Property<string>("EntityId")
@@ -436,6 +492,10 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasColumnType("text")
                         .HasColumnName("id");
 
+                    b.Property<int?>("BuiltFromItemCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("built_from_item_count");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -447,6 +507,14 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.Property<string>("Digest")
                         .HasColumnType("text")
                         .HasColumnName("digest");
+
+                    b.Property<string>("DigestLastItemId")
+                        .HasColumnType("text")
+                        .HasColumnName("digest_last_item_id");
+
+                    b.Property<int?>("DigestVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("digest_version");
 
                     b.Property<string>("Kind")
                         .IsRequired()

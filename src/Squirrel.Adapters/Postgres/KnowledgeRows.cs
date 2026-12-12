@@ -15,6 +15,24 @@ public sealed class TopicRow
     public string? Tag { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+    public int? BuiltFromItemCount { get; set; }
+    public int? DigestVersion { get; set; }
+    public string? DigestLastItemId { get; set; }
+}
+
+/// <summary>One press of the digest button (D93).</summary>
+public sealed class DigestRunRow
+{
+    public required string Id { get; set; }
+    public required string Provider { get; set; }
+    public required string UserId { get; set; }
+    public required string Status { get; set; }
+    public DateTimeOffset RequestedAt { get; set; }
+    public DateTimeOffset? StartedAt { get; set; }
+    public DateTimeOffset? FinishedAt { get; set; }
+    public int TopicsUpdated { get; set; }
+    public int ItemsFolded { get; set; }
+    public int Skipped { get; set; }
 }
 
 /// <summary>An entity. MergedInto points at the target of a merge; a row is never deleted.</summary>

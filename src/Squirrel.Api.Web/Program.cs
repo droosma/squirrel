@@ -27,6 +27,13 @@ if (hasTokens)
     builder.Services.AddSquirrelMcp();
 }
 
+// The digest button needs a knowledge store. Cosmos has none (D47), so the route does not exist there.
+var hasKnowledge = builder.Services.Any(d => d.ServiceType == typeof(IKnowledgeStore));
+if (hasKnowledge)
+{
+    builder.Services.AddSingleton<DigestEndpoints>();
+}
+
 var app = builder.Build();
 
 app.UseForwardedHeaders();
@@ -84,6 +91,12 @@ if (hasTokens)
         WithBody(context, body => endpoints.PostAsync(SquirrelAuth.Caller(context.User), body, context.RequestAborted)));
     api.MapDelete("/tokens/{id}", async (HttpContext context, string id, TokenEndpoints endpoints) =>
         ToResult(await endpoints.DeleteAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
+}
+
+if (hasKnowledge)
+{
+    api.MapPost("/topics/digest", async (HttpContext context, DigestEndpoints endpoints) =>
+        ToResult(await endpoints.PostAsync(SquirrelAuth.Caller(context.User), context.RequestAborted)));
 }
 
 // Without an active service worker, a share cannot be saved. Same rule as staticwebapp.config.json.

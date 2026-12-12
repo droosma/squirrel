@@ -11,7 +11,7 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
 
     private static string Format(DateTimeOffset value) => CaptureValidator.FormatTimestamp(value);
 
-    private static KnowledgeTopic ToTopic(TopicRow t) => new(t.Id, t.Name, t.Kind, t.State, t.Description, t.Digest, t.Tag, Format(t.CreatedAt), Format(t.UpdatedAt));
+    private static KnowledgeTopic ToTopic(TopicRow t) => new(t.Id, t.Name, t.Kind, t.State, t.Description, t.Digest, t.Tag, Format(t.CreatedAt), Format(t.UpdatedAt), t.BuiltFromItemCount, t.DigestVersion, t.DigestLastItemId);
 
     private static IQueryable<TopicRow> Mine(SquirrelDbContext db, KnowledgeOwner o) => db.Topics.Where(t => t.Provider == o.Provider && t.UserId == o.UserId);
 
@@ -48,11 +48,84 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
         return await Mine(db, owner).Where(t => t.Id == topicId).ExecuteUpdateAsync(s => s.SetProperty(t => t.State, state).SetProperty(t => t.UpdatedAt, now), cancellationToken) == 1;
     }
 
-    public async Task<bool> SetDigestAsync(KnowledgeOwner owner, string topicId, string digest, CancellationToken cancellationToken)
+    public async Task<bool> SetDigestAsync(KnowledgeOwner owner, string topicId, string digest, string? lastItemId, int? builtFromItemCount, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
         var now = DateTimeOffset.UtcNow;
-        return await Mine(db, owner).Where(t => t.Id == topicId).ExecuteUpdateAsync(s => s.SetProperty(t => t.Digest, digest).SetProperty(t => t.UpdatedAt, now), cancellationToken) == 1;
+        return await Mine(db, owner).Where(t => t.Id == topicId).ExecuteUpdateAsync(
+            s => s.SetProperty(t => t.Digest, digest).SetProperty(t => t.DigestLastItemId, lastItemId).SetProperty(t => t.BuiltFromItemCount, builtFromItemCount)
+                .SetProperty(t => t.DigestVersion, t => (t.DigestVersion ?? 0) + 1).SetProperty(t => t.UpdatedAt, now), cancellationToken) == 1;
+    }
+
+    private static DigestRun ToRun(DigestRunRow r) =>
+        new(r.Id, r.Status, Format(r.RequestedAt), r.StartedAt is { } s ? Format(s) : null, r.FinishedAt is { } f ? Format(f) : null, r.TopicsUpdated, r.ItemsFolded, r.Skipped);
+
+    private static IQueryable<DigestRunRow> Runs(SquirrelDbContext db, KnowledgeOwner o) => db.DigestRuns.Where(r => r.Provider == o.Provider && r.UserId == o.UserId);
+
+    public async Task<(DigestRun Run, bool Created)> RequestDigestRunAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var open = await Runs(db, owner).AsNoTracking().FirstOrDefaultAsync(r => r.Status == DigestRunStatus.Requested || r.Status == DigestRunStatus.Running, cancellationToken);
+        if (open is not null)
+        {
+            return (ToRun(open), false);
+        }
+
+        var row = new DigestRunRow { Id = NewId(), Provider = owner.Provider, UserId = owner.UserId, Status = DigestRunStatus.Requested, RequestedAt = DateTimeOffset.UtcNow };
+        db.DigestRuns.Add(row);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            return (ToRun(row), true);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            // A parallel press won the partial unique index: return its run.
+            await using var again = await contexts.CreateDbContextAsync(cancellationToken);
+            return (ToRun(await Runs(again, owner).AsNoTracking().FirstAsync(r => r.Status == DigestRunStatus.Requested || r.Status == DigestRunStatus.Running, cancellationToken)), false);
+        }
+    }
+
+    public async Task<DigestRun?> GetDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var row = await Runs(db, owner).AsNoTracking().FirstOrDefaultAsync(r => r.Id == runId, cancellationToken);
+        return row is null ? null : ToRun(row);
+    }
+
+    public async Task<bool> StartDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        return await Runs(db, owner).Where(r => r.Id == runId && (r.Status == DigestRunStatus.Requested || r.Status == DigestRunStatus.Running))
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, DigestRunStatus.Running).SetProperty(r => r.StartedAt, r => r.StartedAt ?? now), cancellationToken) == 1;
+    }
+
+    public async Task<bool> FinishDigestRunAsync(KnowledgeOwner owner, string runId, string status, int topicsUpdated, int itemsFolded, int skipped, CancellationToken cancellationToken)
+    {
+        KnowledgeModel.Require(DigestRunStatus.Finished, status, nameof(status));
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        return await Runs(db, owner).Where(r => r.Id == runId).ExecuteUpdateAsync(
+            s => s.SetProperty(r => r.Status, status).SetProperty(r => r.FinishedAt, now).SetProperty(r => r.TopicsUpdated, topicsUpdated)
+                .SetProperty(r => r.ItemsFolded, itemsFolded).SetProperty(r => r.Skipped, skipped), cancellationToken) == 1;
+    }
+
+    public async Task<IReadOnlyList<CaptureItem>> ListItemsAfterAsync(KnowledgeOwner owner, string topicId, string? afterItemId, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var topicLinks = db.Links.Where(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.Kind == "item-topic" && l.ToId == topicId);
+        var afterLink = afterItemId is null ? 0 : await topicLinks.Where(l => l.FromId == afterItemId).Select(l => l.Id).FirstOrDefaultAsync(cancellationToken);
+        return await topicLinks.Where(l => l.Id > afterLink).OrderBy(l => l.Id)
+            .Join(db.Captures, l => l.FromId, c => c.Id, (l, c) => new { l.Id, Item = c })
+            .OrderBy(x => x.Id).Select(x => x.Item).AsNoTracking().ToListAsync(cancellationToken);
+    }
+
+    public async Task<int> CountItemsWithoutTopicAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        return await db.Captures.CountAsync(c => c.Summary != null
+            && !db.Links.Any(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.Kind == "item-topic" && l.FromId == c.Id), cancellationToken);
     }
 
     public async Task<IReadOnlyList<KnowledgeTopicSummary>> ListTopicsAsync(KnowledgeOwner owner, string? state, CancellationToken cancellationToken)

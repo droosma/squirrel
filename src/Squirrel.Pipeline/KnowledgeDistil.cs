@@ -33,7 +33,10 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
 
     public string Name => "KnowledgeDistil";
 
-    public string Version => "1";
+    /// <summary>The handler version. The backfill queues an item whose latest distil result has another version (D94).</summary>
+    public const string CurrentVersion = "1";
+
+    public string Version => CurrentVersion;
 
     public string Configuration =>
         $"model={options.Model}\nmaxTextChars={MaxTextChars}\nmaxCandidates={MaxCandidates}\nmergeThreshold={MergeThreshold.ToString(System.Globalization.CultureInfo.InvariantCulture)}\n"
