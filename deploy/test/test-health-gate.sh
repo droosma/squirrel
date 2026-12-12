@@ -48,7 +48,7 @@ EOF
         set +u
         ROOT="$t/root" LIB_DIR="$t/lib" OPT_FROM="$t/rel.tgz" OPT_TAG="" OPT_TO="" OPT_SKIP=1
         load_env() { :; }; get_release() { TARBALL="$t/rel.tgz" RELEASE_VERSION=2.0.0; }
-        chown() { :; }; install_tools() { cp "$1/deploy/proxmox/install/squirrel.sh" "$LIB_DIR/squirrel.sh"; }; migrate() { :; }; grant_app_role() { :; }; prune_releases() { :; }
+        chown() { :; }; install_tools() { cp "$1/deploy/proxmox/install/squirrel.sh" "$LIB_DIR/squirrel.sh"; }; migrate() { :; }; ensure_utf8_database() { :; }; grant_app_role() { :; }; prune_releases() { :; }
         systemctl() { return 1; }
         sleep() { :; }
         wait_healthy() { return "$gate"; }
@@ -82,7 +82,7 @@ switch_back_case() {
         set +u
         ROOT="$t/root" LIB_DIR="$t/lib" OPT_FROM="$t/rel.tgz" OPT_TAG="" OPT_TO="" OPT_SKIP=1
         load_env() { :; }; get_release() { TARBALL="$t/rel.tgz" RELEASE_VERSION=2.0.0; }
-        chown() { :; }; migrate() { :; }; grant_app_role() { :; }; systemctl() { return 0; }; sleep() { :; }
+        chown() { :; }; migrate() { :; }; ensure_utf8_database() { :; }; grant_app_role() { :; }; systemctl() { return 0; }; sleep() { :; }
         # Both release scripts write the init script of their own version through the tools hook.
         install_tools() { cp "$1/deploy/proxmox/install/squirrel.sh" "$LIB_DIR/squirrel.sh"; bash "$LIB_DIR/squirrel.sh" tools "$1"; }
         wait_healthy() { [ "$(cat "$t/lib/initd")" = 1.0.0 ]; }
