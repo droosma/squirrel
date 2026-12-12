@@ -16,7 +16,7 @@ public delegate CallerIdentity? CallerResolver(ClaimsPrincipal user);
 /// There is no write tool.
 /// </summary>
 [McpServerToolType]
-public sealed class SquirrelTools(CaptureEndpoints endpoints, IHttpContextAccessor http, CallerResolver resolve)
+public sealed class SquirrelTools(CaptureEndpoints endpoints, TopicEndpoints topics, IHttpContextAccessor http, CallerResolver resolve)
 {
     private CallerIdentity? Caller => http.HttpContext is { } context ? resolve(context.User) : null;
 
@@ -53,6 +53,14 @@ public sealed class SquirrelTools(CaptureEndpoints endpoints, IHttpContextAccess
     [McpServerTool(Name = "list_tags", ReadOnly = true), Description("List every tag in use with counts. " + UntrustedContent.Rule)]
     public async Task<string> ListTags(CancellationToken cancellationToken = default) =>
         Output(await endpoints.ListTagsAsync(Caller, cancellationToken));
+
+    [McpServerTool(Name = "list_topics", ReadOnly = true), Description("List topics with item counts and a digest preview. Same parameter as GET /api/topics. " + UntrustedContent.Rule)]
+    public async Task<string> ListTopics([Description("Topic state: proposed, active or archived. Omit for all states.")] string? state = null, CancellationToken cancellationToken = default) =>
+        Output(await topics.ListAsync(Caller, state, cancellationToken));
+
+    [McpServerTool(Name = "get_topic", ReadOnly = true), Description("Get one topic with its digest, items, and entities grouped by type (books, skills, repos and projects) with confirm status. " + UntrustedContent.Rule)]
+    public async Task<string> GetTopic([Description("The topic id.")] string id, CancellationToken cancellationToken = default) =>
+        Output(await topics.GetAsync(Caller, id, cancellationToken));
 
     /// <summary>The one place that turns an endpoint result into tool output. A non-200 result becomes a tool error with its message.</summary>
     private static string Output(EndpointResult result) =>
