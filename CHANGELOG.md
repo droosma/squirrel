@@ -9,6 +9,16 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-12
+
+This release fixes reels that got no transcript and downloads that ran too long. Owner action: update with `squirrel-update` as usual, then use Retry (reprocess) on reels that have no transcript.
+
+### Fixed
+
+- Reels got no transcript. Instagram gives no duration, and the yt-dlp length filter rejected every reel. The filter now lets a missing duration pass (#422).
+- A reel with a very short caption now gets its transcript instead of stopping at "Thin caption" (#422).
+- A download that ran too long failed outside its step, because the worker could not stop a child of another user. It now ends as a normal timeout (#423).
+
 ## [0.16.0] - 2026-12-12
 
 This release adds link following and book and skill names to distil, topic pages in the PWA and two MCP tools for topics. Owner action: update with `squirrel-update` as usual. Media stays as configured. A rollback to v0.12.1 or older is no longer possible.
@@ -401,6 +411,8 @@ Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
 [unreleased]: https://github.com/droosma/squirrel/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/droosma/squirrel/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/droosma/squirrel/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/droosma/squirrel/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/droosma/squirrel/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/droosma/squirrel/compare/v0.13.0...v0.14.0
