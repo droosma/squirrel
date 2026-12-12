@@ -33,6 +33,14 @@ public class QueueLanesTests
     [InlineData("github", null)]
     public void Only_youtube_and_podcast_items_get_lane_media(string sourceType, string? lane) => Assert.Equal(lane, QueueLanes.For(sourceType));
 
+    [Theory]
+    [InlineData("instagram", "https://www.instagram.com/reel/abc/", "media")]
+    [InlineData("instagram", "https://www.instagram.com/reels/abc/", "media")]
+    [InlineData("instagram", "https://www.instagram.com/p/abc/", null)]
+    [InlineData("instagram", "not a url", null)]
+    [InlineData("web", "https://example.com/reel/abc/", null)]
+    public void Only_instagram_reel_urls_get_lane_media(string sourceType, string url, string? lane) => Assert.Equal(lane, QueueLanes.For(sourceType, url));
+
     [Fact]
     public void The_worker_polls_default_then_media_unless_configured()
     {
