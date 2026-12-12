@@ -9,9 +9,15 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-12
+
+This release makes the PostgreSQL database UTF8 and fixes the queue label in the PWA. Owner action: update with `squirrel-update` as usual. The update takes a backup first and stops the services for a one-time database conversion (seconds for a small collection).
+
 ### Fixed
 
-- The PostgreSQL database is UTF8 with locale C.UTF-8 on new installs. It was SQL_ASCII, so JSON queries on captions with curly quotes failed and search did not fold the case of non-ASCII letters. Owner note: the next `squirrel-update` converts an existing database once (the services stop for a short time, the old database stays as `squirrel_sqlascii_<date>`). If the conversion fails, the guest keeps the old database and the update stops with an error.
+- The PostgreSQL database is UTF8 with locale C.UTF-8. It was SQL_ASCII, so JSON queries on captions with curly quotes failed. New installs create it as UTF8. The first update converts an existing SQL_ASCII database once and keeps the old one as `squirrel_sqlascii_<date>`. If the conversion fails, the guest keeps the old database and the update stops with an error (#429).
+- Search now folds the case of non-ASCII letters (#429).
+- Queued items no longer all say "next in line" (#420).
 
 ## [0.16.1] - 2026-12-12
 
@@ -415,7 +421,8 @@ Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
 [unreleased]: https://github.com/droosma/squirrel/compare/v0.15.0...HEAD
-[Unreleased]: https://github.com/droosma/squirrel/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/droosma/squirrel/compare/v0.16.2...HEAD
+[0.16.2]: https://github.com/droosma/squirrel/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/droosma/squirrel/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/droosma/squirrel/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/droosma/squirrel/compare/v0.14.0...v0.15.0
