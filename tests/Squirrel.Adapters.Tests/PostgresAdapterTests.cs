@@ -37,7 +37,7 @@ public class PostgresCaptureStoreTests(PostgresDatabase database) : CaptureStore
         return new PostgresCaptureStore(database.Contexts);
     }
 
-    /// <summary>#23 step 3: CreateIfAbsent omits the legacy steps column, so the database default fills it and the item reads back with no steps.</summary>
+    /// <summary>#23 step 4b: the legacy steps column is gone, and an item reads back with no steps.</summary>
     [Fact]
     public async Task A_capture_is_stored_without_the_legacy_steps_column()
     {
@@ -46,7 +46,7 @@ public class PostgresCaptureStoreTests(PostgresDatabase database) : CaptureStore
             "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z"), CancellationToken.None);
 
         await using var db = await database.Contexts.CreateDbContextAsync();
-        Assert.Equal("[]", await db.Database.SqlQuery<string>($"SELECT steps::text AS \"Value\" FROM captures WHERE id = 'a'").SingleAsync());
+        Assert.Equal(0, await db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM information_schema.columns WHERE table_name = 'captures' AND column_name = 'steps'").SingleAsync());
         Assert.Empty((await store.GetAsync("a", CancellationToken.None))!.Steps);
     }
 
@@ -55,9 +55,9 @@ public class PostgresCaptureStoreTests(PostgresDatabase database) : CaptureStore
     {
         await using var db = await database.Contexts.CreateDbContextAsync();
         await db.Database.ExecuteSqlAsync($"""
-            INSERT INTO captures (id, schema_version, url, title, text, note, source_type, status, captured_at, received_at, client, summary, steps)
+            INSERT INTO captures (id, schema_version, url, title, text, note, source_type, status, captured_at, received_at, client, summary)
             VALUES ({id}, 1, {"https://example.com/" + id}, NULL, NULL, NULL, 'web', 'captured',
-                    {DateTimeOffset.Parse(capturedAt).ToUniversalTime()}, {new DateTimeOffset(2026, 11, 28, 0, 0, 0, TimeSpan.Zero)}, 'pwa/1', NULL, '[]'::jsonb)
+                    {DateTimeOffset.Parse(capturedAt).ToUniversalTime()}, {new DateTimeOffset(2026, 11, 28, 0, 0, 0, TimeSpan.Zero)}, 'pwa/1', NULL)
             """);
     }
 }
@@ -171,6 +171,7 @@ public class PostgresSchemaTests
             VALUES ('a', 2, 'https://example.com/a', 'web', 'captured', now(), now(), 'pwa/1')
             """);
         var before = await db.Database.SqlQuery<string>($"SELECT table_name || '.' || column_name AS \"Value\" FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1").ToListAsync();
+        before.Remove("captures.steps"); // dropped by DropCapturesSteps, a later migration
 
         await db.Database.MigrateAsync();
 
@@ -184,27 +185,23 @@ public class PostgresSchemaTests
         Assert.Empty(await store.ListClaimsAsync(new KnowledgeOwner("github", "1"), "a", CancellationToken.None));
     }
 
-    /// <summary>#23 step 4a: the model no longer maps captures.steps, but the column stays with its default, so the previous release (v0.12.1) still works on the new schema.</summary>
+    /// <summary>#23 step 4b: the drop removes the legacy column, and an insert without it still works.</summary>
     [Fact]
-    public async Task The_steps_column_stays_and_items_of_the_previous_release_read_through_the_store()
+    public async Task The_drop_migration_removes_the_steps_column_and_keeps_the_items()
     {
         await using var db = await TestServers.Contexts(await TestServers.NewPostgresDatabaseAsync()).CreateDbContextAsync();
-        await db.Database.MigrateAsync();
-        // v0.12.1 inserts with and without the steps column.
-        const string legacySteps = "[{\"step\":\"fetch\",\"handler\":\"h\",\"version\":1,\"status\":\"done\"}]";
-        await db.Database.ExecuteSqlAsync($"""
-            INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, steps)
-            VALUES ('with', 2, 'https://example.com/with', 'web', 'captured', now(), now(), 'pwa/1', {legacySteps}::jsonb)
-            """);
+        var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261212085934_DigestRuns");
         await db.Database.ExecuteSqlAsync($"""
             INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client)
-            VALUES ('without', 2, 'https://example.com/without', 'web', 'captured', now(), now(), 'pwa/1')
+            VALUES ('a', 2, 'https://example.com/a', 'web', 'captured', now(), now(), 'pwa/1')
             """);
 
+        await db.Database.MigrateAsync();
+
         var store = new PostgresCaptureStore(TestServers.Contexts(db.Database.GetConnectionString()!));
-        Assert.Empty((await store.GetAsync("with", CancellationToken.None))!.Steps);
-        Assert.Empty((await store.GetAsync("without", CancellationToken.None))!.Steps);
-        Assert.Equal("'[]'::jsonb", await db.Database.SqlQuery<string>($"SELECT column_default AS \"Value\" FROM information_schema.columns WHERE table_name = 'captures' AND column_name = 'steps'").SingleAsync());
+        Assert.Empty((await store.GetAsync("a", CancellationToken.None))!.Steps);
+        Assert.Equal(0, await db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM information_schema.columns WHERE table_name = 'captures' AND column_name = 'steps'").SingleAsync());
     }
 
     [Fact]

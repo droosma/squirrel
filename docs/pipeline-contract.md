@@ -264,7 +264,7 @@ A `pipeline` result (a worker-level result) has no handler configuration: `confi
 | Shape | Written | Read |
 |---|---|---|
 | Step store: PostgreSQL table `capture_steps`, one row per result, never overwritten (history) | yes | the API (`GET /api/captures/{id}`: the latest result per step name) |
-| `captures.steps` (jsonb): one entry per `step` + `handler` + `version`, a new run replaces the entry with the same three values (D6, D18) | no, since this release (#23 step 3). The column has the database default `'[]'::jsonb`, so an insert may omit it. The previous release still writes it, which is fine after a rollback | no code uses the value. The previous release maps the column but reads the step store for step results. The PostgreSQL model does not map the column since #23 step 4a |
+| `captures.steps` (jsonb): one entry per `step` + `handler` + `version`, a new run replaces the entry with the same three values (D6, D18) | no, since this release (#23 step 3). The column has the database default `'[]'::jsonb`, so an insert may omit it. The previous release still writes it, which is fine after a rollback | no code uses the value. The previous release maps the column but reads the step store for step results. The PostgreSQL model does not map the column since #23 step 4a. The migration `DropCapturesSteps` drops the column (#23 step 4b) |
 
 The migration that adds `capture_steps` copies the existing jsonb entries into it (`runId` and `configHash` null). This release stops writing the jsonb column, and the PostgreSQL model stops mapping it (#23 step 4a). The column stays with its default. The release after that drops it (step 4b).
 The Azure target has no step store (D47). Its items have no step results; the API returns `steps` `[]`.
