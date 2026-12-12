@@ -64,7 +64,14 @@ public sealed class TopicEndpoints(IKnowledgeStore knowledge, AllowList allowLis
         var inTopic = items.Select(i => i.Id).ToHashSet();
         var entities = new SortedDictionary<string, IReadOnlyList<TopicEntityView>>(StringComparer.Ordinal);
         var seen = new HashSet<string>();
-        foreach (var node in (await knowledge.NeighboursAsync(owner, KnowledgeModel.Topic, id, 1, cancellationToken)).Where(n => n.Type == KnowledgeModel.Entity))
+        // Entities linked to the topic (a project named in a note) and entities named by the topic's items (the repo or book of a reel).
+        var candidates = (await knowledge.NeighboursAsync(owner, KnowledgeModel.Topic, id, 1, cancellationToken)).Where(n => n.Type == KnowledgeModel.Entity).ToList();
+        foreach (var item in items)
+        {
+            candidates.AddRange((await knowledge.NeighboursAsync(owner, KnowledgeModel.Item, item.Id, 1, cancellationToken)).Where(n => n.Type == KnowledgeModel.Entity));
+        }
+
+        foreach (var node in candidates)
         {
             if (await knowledge.GetEntityAsync(owner, node.Id, cancellationToken) is not { } entity || !seen.Add(entity.Id))
             {

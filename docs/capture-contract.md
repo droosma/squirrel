@@ -16,7 +16,7 @@ Lists the owner's topics: `{ "topics": [{ "id", "name", "kind", "state", "itemCo
 
 ### GET /api/topics/{id} (v7)
 
-Returns `{ "id", "name", "kind", "state", "description", "digest", "items": [{ "id", "title", "url", "capturedAt" }], "entities": { "<type>": [{ "id", "name", "url", "status", "itemIds" }] } }`. `itemIds` are the ids of the topic's items that name the entity. The `entities` object groups by type (`book`, `skill`, `project`, `person`, `organisation`, `concept`). `url` and `status` (`confirmed`, `unconfirmed`, `unverified`) are null when not set. 404 `not-found`.
+Returns `{ "id", "name", "kind", "state", "description", "digest", "items": [{ "id", "title", "url", "capturedAt" }], "entities": { "<type>": [{ "id", "name", "url", "status", "itemIds" }] } }`. `itemIds` are the ids of the topic's items that name the entity.  The entities are those linked to the topic and those that the topic's items name. The `entities` object groups by type (`book`, `skill`, `project`, `person`, `organisation`, `concept`). `url` and `status` (`confirmed`, `unconfirmed`, `unverified`) are null when not set. 404 `not-found`.
 
 ### POST /api/topics/digest (v7)
 
