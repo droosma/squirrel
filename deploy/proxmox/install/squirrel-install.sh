@@ -17,6 +17,7 @@
 #   SQUIRREL_MS_CLIENT_ID, SQUIRREL_MS_CLIENT_SECRET   Microsoft login (optional)
 #   SQUIRREL_GH_CLIENT_ID, SQUIRREL_GH_CLIENT_SECRET   GitHub login (optional)
 #   SQUIRREL_AZURE_SPEECH_ENDPOINT, SQUIRREL_AZURE_SPEECH_KEY   Azure AI Speech transcription (optional, D85). Both or neither
+#   SQUIRREL_MEDIA           on or off (default off, D84). on: Media__Enabled, the whisper paths and the pinned model (or Azure Speech, no model)
 #   SQUIRREL_CLAUDE_TOKEN    Claude Code token from `claude setup-token` (D12). Only the Claude Code child can read it (SEC-12-05).
 #                            Empty: the worker sets every summary to blocked-auth (D20)
 #   SQUIRREL_CLAUDE_VERSION  Claude Code native-installer version to pin (default: stable)
@@ -89,12 +90,15 @@ configure() {
     if [ -n "$SQUIRREL_GH_CLIENT_ID" ]; then ask SQUIRREL_GH_CLIENT_SECRET "GitHub client secret" "" secret; fi
     : "${SQUIRREL_AZURE_SPEECH_ENDPOINT:=$(existing Media__AzureSpeech__Endpoint)}" # a re-run keeps the lines (D85)
     : "${SQUIRREL_AZURE_SPEECH_KEY:=$(existing Media__AzureSpeech__Key)}"
+    if [ -z "${SQUIRREL_MEDIA:-}" ] && [ "$(existing Media__Enabled)" = true ]; then SQUIRREL_MEDIA=on; fi # a re-run keeps media on
+    ask SQUIRREL_MEDIA "Media (reels, podcasts, transcripts): on or off" off
     : "${SQUIRREL_CLAUDE_TOKEN:=$(existing CLAUDE_CODE_OAUTH_TOKEN)}" # the token lives in claude.env under this name
     ask SQUIRREL_CLAUDE_TOKEN "Claude Code token from 'claude setup-token' (empty: summaries wait as blocked-auth)" "" secret
     ask SQUIRREL_EXTENSION_ORIGINS "Browser extension origins, comma-separated" "$RELEASE_EXTENSION_ORIGIN"
 
     [[ "$SQUIRREL_HOSTNAME" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "SQUIRREL_HOSTNAME must be a host name, for example squirrel.example.com"
     [[ "$SQUIRREL_NGINX_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "SQUIRREL_NGINX_IP must be an IPv4 address"
+    [[ "$SQUIRREL_MEDIA" =~ ^(on|off)$ ]] || die "SQUIRREL_MEDIA must be on or off"
     [[ "$SQUIRREL_PORT" =~ ^[0-9]+$ ]] || die "SQUIRREL_PORT must be a number"
     if [ -z "$SQUIRREL_MS_CLIENT_ID$SQUIRREL_GH_CLIENT_ID" ]; then echo "warning: no login provider configured, nobody can log in" >&2; fi
     if [ -z "$SQUIRREL_ALLOWED_USERS" ]; then echo "warning: the allow-list is empty, every login gets 403 until you set it" >&2; fi
@@ -257,6 +261,13 @@ write_env() {
         line Worker__Lanes default,media,knowledge
         line Knowledge__Owner "${SQUIRREL_ALLOWED_USERS%%,*}"
         line Media__YtDlpPath /usr/local/lib/squirrel/ytdlp/yt-dlp
+        if [ "$SQUIRREL_MEDIA" = on ]; then
+            line Media__Enabled true
+            if [ -z "${SQUIRREL_AZURE_SPEECH_ENDPOINT:-}" ] || [ -z "${SQUIRREL_AZURE_SPEECH_KEY:-}" ]; then
+                line Media__WhisperPath /opt/squirrel/current/whisper/whisper-cli
+                line Media__WhisperModelPath /var/lib/squirrel-models/ggml-small.bin
+            fi
+        fi
         # D85: Azure AI Speech only when the owner sets both variables. The key stays in this file (0640), never in git or logs.
         if [ -n "${SQUIRREL_AZURE_SPEECH_ENDPOINT:-}" ] && [ -n "${SQUIRREL_AZURE_SPEECH_KEY:-}" ]; then
             line Media__Transcriber azure-speech
@@ -412,6 +423,10 @@ main() {
 
     # The update checks the release again, then installs it with its own copy of squirrel.sh.
     if [ -n "$from" ]; then bash "$ops" update --from "$from" "${skip[@]}"; fi
+    # D84: the pinned model, after the release (its checksum file) is in place. Fails closed. Azure Speech needs no model (D85).
+    if [ "$SQUIRREL_MEDIA" = on ] && { [ -z "${SQUIRREL_AZURE_SPEECH_ENDPOINT:-}" ] || [ -z "${SQUIRREL_AZURE_SPEECH_KEY:-}" ]; }; then
+        bash "$ops" whisper-model
+    fi
     systemctl enable squirrel-web squirrel-worker >/dev/null 2>&1
     # A changed config takes effect only after a restart (an update to the current release does not restart).
     restart_at="$(date -u +%Y-%m-%dT%H:%M:%S)"

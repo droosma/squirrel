@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Added
+
+- Installer variable `SQUIRREL_MEDIA=on` turns media on with the pinned whisper model and paths, and a config re-run keeps it (#415). The media self-test warns, not stops, when its no-caption video gains captions.
+
 ## [0.15.0] - 2026-12-12
 
 This release fixes the first install on a new Ubuntu guest and adds reel transcripts, the `confirm` step and topic digests. Owner action: v0.14.0 cannot install on a new guest, so use this release. An Alpine guest still cannot update: install a new Ubuntu guest with the one-liner in `deploy/proxmox/README.md`.

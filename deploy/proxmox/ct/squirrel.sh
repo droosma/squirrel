@@ -134,12 +134,13 @@ ask_config() {
     if [ -n "$SQUIRREL_MS_CLIENT_ID" ]; then prompt SQUIRREL_MS_CLIENT_SECRET "Microsoft client secret" "" secret; fi
     prompt SQUIRREL_GH_CLIENT_ID "GitHub client id (empty: no GitHub login)"
     if [ -n "$SQUIRREL_GH_CLIENT_ID" ]; then prompt SQUIRREL_GH_CLIENT_SECRET "GitHub client secret" "" secret; fi
+    prompt SQUIRREL_MEDIA "Media (reels, podcasts, transcripts): on or off (empty: keep the current answer, off on a new install)"
     prompt SQUIRREL_CLAUDE_TOKEN "Claude Code token from 'claude setup-token' (empty: summaries wait as blocked-auth)" "" secret
     if [ -z "$SQUIRREL_HOSTNAME" ] || [ -z "$SQUIRREL_NGINX_IP" ]; then die "SQUIRREL_HOSTNAME and SQUIRREL_NGINX_IP are required"; fi
     (
         umask 077
         for var in SQUIRREL_HOSTNAME SQUIRREL_NGINX_IP SQUIRREL_PORT SQUIRREL_ALLOWED_USERS SQUIRREL_MS_CLIENT_ID \
-            SQUIRREL_MS_CLIENT_SECRET SQUIRREL_GH_CLIENT_ID SQUIRREL_GH_CLIENT_SECRET SQUIRREL_CLAUDE_TOKEN SQUIRREL_CLAUDE_VERSION SQUIRREL_AZURE_SPEECH_ENDPOINT SQUIRREL_AZURE_SPEECH_KEY \
+            SQUIRREL_MS_CLIENT_SECRET SQUIRREL_GH_CLIENT_ID SQUIRREL_GH_CLIENT_SECRET SQUIRREL_CLAUDE_TOKEN SQUIRREL_CLAUDE_VERSION SQUIRREL_AZURE_SPEECH_ENDPOINT SQUIRREL_AZURE_SPEECH_KEY SQUIRREL_MEDIA \
             SQUIRREL_EXTENSION_ORIGINS; do
             printf "%s=%q\n" "$var" "${!var:-}"
         done > "$WORK/answers"
