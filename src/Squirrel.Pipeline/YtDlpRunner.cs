@@ -79,10 +79,10 @@ public static class ChildProcess
 
     /// <summary>Throws <see cref="TimeoutException"/> when the process runs longer than <paramref name="timeout"/>.</summary>
     public static async Task<YtDlpResult> RunAsync(string path, IEnumerable<string> arguments, string workingDirectory, TimeSpan timeout, CancellationToken cancellationToken,
-        string? stdin = null, Func<string, bool>? isPassed = null, bool claude = false)
+        string? stdin = null, Func<string, bool>? isPassed = null, bool claude = false, string? runAs = null)
     {
         isPassed ??= PassedNames.Contains;
-        var user = claude ? ChildUser.Claude : ChildUser.Media;
+        var user = runAs ?? (claude ? ChildUser.Claude : ChildUser.Media);
         var (file, args) = claude
             ? user is null ? (path, arguments) : ChildUser.Wrap(user, ChildUser.ClaudeRunner, [path, .. arguments])
             : ChildUser.Wrap(user, path, arguments);

@@ -965,3 +965,85 @@ public class CaptureItemStepTests
         Assert.Equal(item with { Status = "summarised", Summary = "s" }, result);
     }
 }
+
+public class PipelineRunnerFallbackTests
+{
+    private sealed class Fallback(Func<PipelineContext, StepOutcome> run) : IHandler
+    {
+        public int Runs { get; private set; }
+        public string Step => PipelineSteps.Fetch;
+        public string Name => "Browser";
+        public string Version => "1";
+        public bool IsFallback => true;
+        public bool CanHandle(CaptureItem item) => true;
+        public Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
+        {
+            Runs++;
+            return Task.FromResult(run(context));
+        }
+    }
+
+    [Fact]
+    public async Task A_needs_extractor_fetch_is_retried_with_the_fallback_and_its_result_is_recorded()
+    {
+        var item = new CaptureItem("a", 2, "https://example.com/a", "Shared", null, null, "web", "captured", "t", "t", "c", null, [], [], null, "t");
+        var store = new InMemoryCaptureStore();
+        store.Items[item.Id] = item;
+        var http = new FakeHandler(PipelineSteps.Fetch, "Http", _ => StepOutcome.Stop(StepStatus.NeedsExtractor, "blocked"));
+        var browser = new Fallback(_ => StepOutcome.Done([]));
+        var runner = new PipelineRunner(new HandlerRegistry([http, browser], [PipelineSteps.Fetch]), store, store, store,
+            TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineRunner>.Instance);
+
+        await runner.RunAsync(item, null, CancellationToken.None);
+
+        Assert.Equal(1, http.Runs);
+        Assert.Equal(("Browser", StepStatus.Done), (store.History.Single().Step.Handler, store.History.Single().Step.Status));
+    }
+
+    private static CaptureItem Item => new("a", 2, "https://example.com/a", "Shared", null, null, "web", "captured", "t", "t", "c", null, [], [], null, "t");
+
+    private static async Task<(PipelineResult Result, InMemoryCaptureStore Store)> RunAsync(IHandler primary, IHandler? fallback)
+    {
+        var store = new InMemoryCaptureStore();
+        store.Items[Item.Id] = Item;
+        IHandler[] all = fallback is null ? [primary] : [primary, fallback];
+        var runner = new PipelineRunner(new HandlerRegistry(all, [PipelineSteps.Fetch]), store, store, store,
+            TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineRunner>.Instance);
+        return (await runner.RunAsync(Item, null, CancellationToken.None), store);
+    }
+
+    [Fact]
+    public async Task The_fallback_does_not_run_when_the_fetch_is_done_or_failed()
+    {
+        foreach (var status in new[] { StepStatus.Done, StepStatus.Failed })
+        {
+            var fallback = new Fallback(_ => StepOutcome.Done([]));
+            await RunAsync(new FakeHandler(PipelineSteps.Fetch, "Http", _ => new StepOutcome(status, [], null)), fallback);
+
+            Assert.Equal(0, fallback.Runs);
+        }
+    }
+
+    [Fact]
+    public async Task A_fallback_that_also_gives_needs_extractor_ends_the_item_and_runs_once()
+    {
+        var fallback = new Fallback(_ => StepOutcome.Stop(StepStatus.NeedsExtractor, "browser-empty"));
+
+        var (result, store) = await RunAsync(new FakeHandler(PipelineSteps.Fetch, "Http", _ => StepOutcome.Stop(StepStatus.NeedsExtractor, "blocked")), fallback);
+
+        Assert.Equal((RunOutcome.Finished, CaptureStatus.NeedsExtractor), (result.Outcome, result.Status));
+        Assert.Equal(1, fallback.Runs);
+        Assert.Equal("browser-empty", store.History.Single().Step.Error);
+    }
+
+    [Fact]
+    public async Task A_fallback_that_throws_is_a_transient_failure_recorded_for_the_fallback()
+    {
+        var fallback = new Fallback(_ => throw new InvalidOperationException("chrome crashed"));
+
+        var (result, store) = await RunAsync(new FakeHandler(PipelineSteps.Fetch, "Http", _ => StepOutcome.Stop(StepStatus.NeedsExtractor, "blocked")), fallback);
+
+        Assert.Equal(RunOutcome.Transient, result.Outcome);
+        Assert.Equal(("Browser", StepStatus.Failed), (store.History.Single().Step.Handler, store.History.Single().Step.Status));
+    }
+}

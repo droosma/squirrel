@@ -50,7 +50,8 @@ public sealed class PipelineRunner(
         string? followUp = null;
         for (var index = start; index < plan.Count; index++)
         {
-            var (step, handler) = plan[index];
+            var (step, planned) = plan[index];
+            var handler = planned;
             if (step == PipelineSteps.Distil && lane != QueueLanes.Knowledge)
             {
                 followUp = step;
@@ -75,6 +76,12 @@ public sealed class PipelineRunner(
             try
             {
                 outcome = await handler.RunAsync(context, cancellationToken);
+                if (outcome.Status == StepStatus.NeedsExtractor && !handler.IsFallback && registry.FallbackFor(step, item) is { } fallback)
+                {
+                    logger.LogInformation("{ItemId} {Step} {Handler}: needs-extractor ({Error}); retrying with {Fallback}.", item.Id, step, handler.Name, outcome.Error, fallback.Name);
+                    handler = fallback;
+                    outcome = await handler.RunAsync(context, cancellationToken);
+                }
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {

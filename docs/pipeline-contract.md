@@ -284,6 +284,16 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 | `KnowledgeDistil` | See "The distil step and lane `knowledge`" |
 | `ClaudeCodeHeadless` | `summary`, `title` (D62), `suggestedTags`, `model`. `suggestedTags` is an array of `{ "tag", "kind" }` (D39, amended 2026-12-02): `kind` is `existing` (at most 5) or `new` (at most 3). Claude may return any tag. The worker normalizes each one with the tag rules and drops the empty ones and the duplicates. A tag that equals an existing tag after a variant rule (the same without `-`, or with or without a final `s`) becomes that existing tag. The worker applies none of them: the user adds one by a tap (PATCH of `tags`). Older results hold plain strings; a reader treats a string as `existing`. |
 
+## Browser fallback (BrowserFetch)
+
+A fallback for the `fetch` step: the plan never picks it. When the first `fetch` handler ends `needs-extractor`, the runner runs `BrowserFetch` for the same step, and its outcome is the one recorded. It runs for any http(s) site, with no terms check and no robots.txt (owner decision 2026-12-11, risk accepted). It renders the page with agent-browser and stores the HTML as `page.html` and `page.json`. It only returns HTML: the page never goes into a prompt in this step.
+
+- Registered only when `Browser:Enabled` is `true` (default `false`). `Browser:Path` is the binary (default `agent-browser`). `Browser:TimeoutSeconds` (default 60) is one hard limit for the whole run.
+- The browser runs as the child user `SQUIRREL_BROWSER_USER` (D82). The worker kills every process of that user when a run ends (done, failed, timeout or cancel) and when it starts, so a crash leaves no browser process (issue #200).
+- A host that resolves to a non-public address: `failed`, `blocked-address: ...`. The browser opens its own sockets, so a redirect or script request to a private host is not checked by the worker. The host firewall for the browser user must allow public addresses only.
+- Timeout: `needs-extractor`, `browser-timeout: ...`. No HTML: `needs-extractor`, `browser-empty: ...`.
+- Step result: `finalUrl`, `contentType`, `length`, `browser: true`. Handler `BrowserFetch`, version `1`.
+
 ## YouTube handlers (D71 to D77)
 
 Only for `sourceType` `youtube` with a video id in the URL (a watch, shorts, embed, live, `v` or youtu.be URL; a channel or playlist URL has none and keeps the generic handlers, CQ-12-14). They are registered before the generic handlers, and only when `Media:Enabled` is `true` (default `false`). While it is `false`, `youtube` items use the generic handlers (`GenericHttpFetch`, `ReadabilityExtract`), because `YouTubeMetadata` writes no `html` artifact and `ReadabilityExtract` needs one. #296 turns it on, when `YouTubeTranscript` exists. The shared audio settings live in section `Media` (D84); the old `YouTube:*` names of them are read for one release when the `Media:*` key is not set, with a deprecation line in the log. `Media:YtDlpPath` is the yt-dlp binary (default `yt-dlp`; the guest sets `/usr/local/lib/squirrel/ytdlp/yt-dlp`). The plan keeps the four steps; progress shows no new step.
