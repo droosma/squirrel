@@ -139,7 +139,7 @@ public static class ChildProcess
             {
                 process.Kill(entireProcessTree: true);
             }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            catch (Exception ex) when (IsKillRace(ex))
             {
                 // The process already exited (only a background child holds the pipe), or it runs as another user and KillAll ended it.
             }
@@ -151,6 +151,11 @@ public static class ChildProcess
 
         return new YtDlpResult(process.ExitCode, stdout.Result, stderr.Result);
     }
+
+    /// <summary>Kill(true) on a child of another user (doas) throws an AggregateException that wraps the Win32Exception.</summary>
+    internal static bool IsKillRace(Exception ex) =>
+        ex is InvalidOperationException or System.ComponentModel.Win32Exception
+        || ex is AggregateException agg && agg.InnerExceptions.All(e => e is InvalidOperationException or System.ComponentModel.Win32Exception);
 
     /// <summary>Writes the input and closes the stream. A broken pipe (the child exited early) ends the write; the output says why.</summary>
     private static async Task WriteInputAsync(Process process, string stdin, CancellationToken cancellationToken)

@@ -22,6 +22,15 @@ public sealed class YtDlpRunnerTests : IDisposable
     }
 
     [Fact]
+    public void A_kill_failure_of_a_child_of_another_user_counts_as_a_kill_race()
+    {
+        Assert.True(ChildProcess.IsKillRace(new System.ComponentModel.Win32Exception(1)));
+        Assert.True(ChildProcess.IsKillRace(new AggregateException(new System.ComponentModel.Win32Exception(1))));
+        Assert.False(ChildProcess.IsKillRace(new AggregateException(new IOException())));
+        Assert.False(ChildProcess.IsKillRace(new IOException()));
+    }
+
+    [Fact]
     public async Task The_runner_gives_output_exit_code_and_arguments_and_the_version_is_read_once()
     {
         if (OperatingSystem.IsWindows())
