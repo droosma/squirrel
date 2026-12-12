@@ -551,9 +551,9 @@ public class JobProcessorTests
         Assert.Equal(0, counting.Renewals);
         for (var steps = 0; counting.Renewals < 3; steps++)
         {
-            Assert.True(steps < 1_000_000, "the lease was not renewed");
+            Assert.True(steps < 10_000, "the lease was not renewed");
             leaseTime.Advance(TimeSpan.FromMilliseconds(100));
-            await Task.Yield();
+            await Task.Delay(1); // a real pause: a busy loop can starve the renewal task on a small CI runner
         }
 
         release.Set();
