@@ -8,6 +8,7 @@
 #   squirrel.sh tools <release-dir>   installs the scripts and services of a release folder (squirrel-update uses it)
 #   squirrel.sh media     installs ffmpeg, quickjs (QuickJS-NG), gnupg, the nightly yt-dlp cron file and runs squirrel-ytdlp-update once (squirrel-update uses it)
 #   squirrel.sh children  creates the media and Claude Code child users, the doas rule and claude.env (ensure_media runs it too; squirrel-install.sh uses it)
+#   squirrel.sh whisper-model  downloads the pinned ggml small model into /var/lib/squirrel-models (squirrel-install.sh and squirrel-media-selftest use it)
 #   squirrel.sh runtime   installs the .NET runtime of this release (restarting PostgreSQL and refreshing collations when libicu74,
 #                         libc6 or postgresql-16 changed), then the media tools (squirrel-install.sh, squirrel-update and CI use it)
 #
@@ -287,6 +288,21 @@ ensure_media() {
     fi
     ensure_knowledge_env /etc/squirrel/worker.env "$ENV_FILE"
     ensure_children
+}
+
+# D84: the pinned whisper model (sha256 from the current release). No-op when the file matches; fails closed and leaves no file on a mismatch.
+# SQUIRREL_WHISPER_MODEL_URL is a test hook (a file:// URL works with curl).
+ensure_whisper_model() {
+    local dir=/var/lib/squirrel-models model want url="${SQUIRREL_WHISPER_MODEL_URL:-https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin}"
+    model="$dir/ggml-small.bin"
+    read -r want _ < "$ROOT/current/whisper/ggml-small.bin.sha256" || die "the current release has no ggml-small.bin.sha256"
+    if [ -f "$model" ] && [ "$(sha256sum "$model" | cut -d ' ' -f 1)" = "$want" ]; then return 0; fi
+    mkdir -p "$dir"
+    echo "model:       downloading ggml-small.bin"
+    curl -fsSL --retry 3 -o "$model.part" "$url" || { rm -f "$model.part"; die "model download failed"; }
+    [ "$(sha256sum "$model.part" | cut -d ' ' -f 1)" = "$want" ] || { rm -f "$model.part"; die "ggml-small.bin does not match the pinned SHA-256"; }
+    chmod 0644 "$model.part"
+    mv "$model.part" "$model"
 }
 
 WORKER_ENV=/etc/squirrel/worker.env
@@ -595,6 +611,7 @@ main() {
         runtime) stamp="$(pg_stamp)"; ensure_runtime; settle_postgresql "$stamp"; ensure_media ;;
         media) ensure_media ;;
         children) ensure_children ;;
+        whisper-model) ensure_whisper_model ;;
         tools) install_tools "${1:?usage: squirrel.sh tools <release-dir>}" ;;
         rollback) cmd_rollback ;;
         status) cmd_status ;;

@@ -108,6 +108,7 @@ The script asks these questions on the host. An environment variable with the sa
 | `SQUIRREL_MS_CLIENT_ID`, `SQUIRREL_MS_CLIENT_SECRET` | Microsoft login. Empty: no Microsoft login |
 | `SQUIRREL_GH_CLIENT_ID`, `SQUIRREL_GH_CLIENT_SECRET` | GitHub login. Empty: no GitHub login |
 | `SQUIRREL_AZURE_SPEECH_ENDPOINT`, `SQUIRREL_AZURE_SPEECH_KEY` | Optional, both or neither (D85). Transcribe audio with your own Azure AI Speech resource instead of local whisper.cpp. The audio file leaves the guest. The key goes to `worker.env` only |
+| `SQUIRREL_MEDIA` | `on` or `off`. Default `off` (D84). `on` turns media on: `Media__Enabled`, the whisper paths and the pinned `ggml-small.bin` model in `/var/lib/squirrel-models` (466 MiB, SHA-256 checked). With the Azure Speech variables set, no model is downloaded. A config re-run keeps `on` |
 | `SQUIRREL_CLAUDE_TOKEN` | Claude Code token from `claude setup-token`. Empty: every summary waits as `blocked-auth` until you set it |
 | `SQUIRREL_CLAUDE_VERSION` | Optional. The Claude Code version to pin. Default: the stable channel |
 | `SQUIRREL_EXTENSION_ORIGINS` | Optional. Browser extension origins that may save (`Auth:ExtensionOrigins`), comma-separated. Default: `chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl`, the release extension in Chrome and Edge. For Firefox, add `moz-extension://<uuid>` (`extension/README.md`) |

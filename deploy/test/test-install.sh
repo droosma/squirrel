@@ -297,6 +297,24 @@ check "the queue row is still there" health_has '"queue":{"depth":0,"poisoned":1
 check "the env file allows the release extension by default" lxc "grep -qx \"Auth__ExtensionOrigins='chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl'\" /etc/squirrel/squirrel.env"
 check "cosign and jq are installed for squirrel-update" lxc "command -v cosign && command -v jq"
 
+echo "== Media on (#415): the pinned model from a local file, a re-run keeps it, a wrong SHA-256 stops, Azure needs no model"
+sha_file=/opt/squirrel/current/whisper/ggml-small.bin.sha256
+lxc "cp $sha_file /root/sha.keep; echo fake-model > /root/fake-model.bin; sha256sum /root/fake-model.bin | cut -d ' ' -f 1 > $sha_file"
+reinstall() { timeout 600 docker exec "$LXC" sh -c "env $1 bash /usr/local/lib/squirrel/squirrel-install.sh </dev/null" >/dev/null; }
+reinstall "SQUIRREL_MEDIA=on SQUIRREL_WHISPER_MODEL_URL=file:///root/fake-model.bin" || fail "install with SQUIRREL_MEDIA=on exits 0"
+check "SQUIRREL_MEDIA=on writes the three Media lines" lxc "grep -qx \"Media__Enabled='true'\" /etc/squirrel/worker.env && grep -qx \"Media__WhisperPath='/opt/squirrel/current/whisper/whisper-cli'\" /etc/squirrel/worker.env && grep -qx \"Media__WhisperModelPath='/var/lib/squirrel-models/ggml-small.bin'\" /etc/squirrel/worker.env"
+check "SQUIRREL_MEDIA=on installs the model" lxc "cmp /root/fake-model.bin /var/lib/squirrel-models/ggml-small.bin"
+reinstall "SQUIRREL_ALLOWED_USERS=github:42" || fail "re-run without SQUIRREL_MEDIA exits 0"
+check "a re-run without the variable keeps the Media lines" lxc "grep -qx \"Media__Enabled='true'\" /etc/squirrel/worker.env && grep -q '^Media__WhisperModelPath=' /etc/squirrel/worker.env"
+reinstall "SQUIRREL_MEDIA=off" || fail "SQUIRREL_MEDIA=off exits 0"
+check "SQUIRREL_MEDIA=off writes no Media__Enabled" lxc "! grep -q Media__Enabled /etc/squirrel/worker.env"
+lxc "rm -f /var/lib/squirrel-models/ggml-small.bin; echo other > /root/bad-model.bin"
+if reinstall "SQUIRREL_MEDIA=on SQUIRREL_WHISPER_MODEL_URL=file:///root/bad-model.bin"; then fail "a model with a wrong SHA-256 stops the install"; else pass "a model with a wrong SHA-256 stops the install"; fi
+check "no model file is left after the wrong SHA-256" lxc "! ls /var/lib/squirrel-models/ggml-small.bin* 2>/dev/null"
+reinstall "SQUIRREL_MEDIA=on SQUIRREL_AZURE_SPEECH_ENDPOINT=https://example.cognitiveservices.azure.com SQUIRREL_AZURE_SPEECH_KEY=test-key SQUIRREL_WHISPER_MODEL_URL=file:///root/bad-model.bin" || fail "Azure Speech with SQUIRREL_MEDIA=on exits 0"
+check "Azure Speech with media on: azure-speech transcriber, no model download" lxc "grep -qx \"Media__Enabled='true'\" /etc/squirrel/worker.env && grep -qx \"Media__Transcriber='azure-speech'\" /etc/squirrel/worker.env && ! ls /var/lib/squirrel-models/ggml-small.bin* 2>/dev/null"
+lxc "cp /root/sha.keep $sha_file"
+
 echo "== squirrel-update from the latest GitHub Release (D55; a fake GitHub API on loopback, nftables allows lo)"
 API=http://127.0.0.1:8099
 fake=dist/fakegh   # relative: docker.exe on Windows does not know the Git Bash /tmp
