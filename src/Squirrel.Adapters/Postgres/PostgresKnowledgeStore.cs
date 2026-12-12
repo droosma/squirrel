@@ -93,6 +93,13 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
         return row is null ? null : ToRun(row);
     }
 
+    public async Task<DigestRun?> GetLatestDigestRunAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var row = await Runs(db, owner).AsNoTracking().OrderByDescending(r => r.RequestedAt).FirstOrDefaultAsync(cancellationToken);
+        return row is null ? null : ToRun(row);
+    }
+
     public async Task<bool> StartDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);

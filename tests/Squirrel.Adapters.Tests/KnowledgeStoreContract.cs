@@ -77,6 +77,22 @@ public abstract class KnowledgeStoreContract
     }
 
     [Fact]
+    public async Task The_latest_digest_run_is_the_newest_run_of_the_owner()
+    {
+        var k = await StoreWithItemsAsync();
+        Assert.Null(await k.GetLatestDigestRunAsync(Me, Ct));
+        var (first, _) = await k.RequestDigestRunAsync(Me, Ct);
+        Assert.Equal(first.Id, (await k.GetLatestDigestRunAsync(Me, Ct))!.Id);
+        Assert.Null(await k.GetLatestDigestRunAsync(Other, Ct));
+
+        await k.FinishDigestRunAsync(Me, first.Id, DigestRunStatus.Done, 0, 0, 0, Ct);
+        await Task.Delay(5, Ct);
+        var (next, _) = await k.RequestDigestRunAsync(Me, Ct);
+        Assert.Equal(next.Id, (await k.GetLatestDigestRunAsync(Me, Ct))!.Id);
+        await k.FinishDigestRunAsync(Me, next.Id, DigestRunStatus.Done, 0, 0, 0, Ct); // the database is shared: leave no open run
+    }
+
+    [Fact]
     public async Task Items_after_lists_the_items_that_joined_a_topic_after_an_item_in_join_order()
     {
         var k = await StoreWithItemsAsync("a", "b", "c", "d");

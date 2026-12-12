@@ -17,6 +17,7 @@ import { connectLive } from './lib/live.js';
 import { barFor, segmentsFor } from './lib/progress.js';
 import { displayUrl } from './lib/row-rules.js';
 import { squirrelArt, squirrelFor, VOICE } from './lib/squirrel.js';
+import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
 import { suggestionsFor } from './lib/suggestions.js';
 import { delayFor, isExpired, isFinal, isSettled, nextBatch, shouldPoll, stepsSignature } from './lib/watch.js';
 
@@ -58,6 +59,7 @@ renderLocal();
 loadServer();
 refreshCount();
 loadTags();
+loadTopics();
 
 onSyncResult(async (result) => {
   await renderLocal();
@@ -68,6 +70,37 @@ onSyncResult(async (result) => {
     loadTags();
   }
 });
+
+// Topics (D64): links in the filter pane, and a topic chip on each item. No new storage: both come from GET /api/topics.
+// shortcut: one detail request per topic to learn each topic's items, fine at one owner's scale, upgrade with topic ids on the list items.
+let topicsOfItem = new Map();
+async function loadTopics() {
+  const body = await listTopics();
+  if (!body || body.topics.length === 0) return;
+  $('topic-filter').hidden = false;
+  $('topic-filter-options').replaceChildren(...body.topics.map((t) => topicLink(t, 'chip suggestion')));
+  topicsOfItem = topicsByItem(await Promise.all(body.topics.map((t) => getTopic(t.id))));
+  for (const li of $('server-list').children) addTopicChips(li);
+}
+
+function topicLink(topic, className) {
+  const a = document.createElement('a');
+  a.className = className;
+  a.href = `/topics.html?id=${encodeURIComponent(topic.id)}`;
+  a.textContent = topic.name;
+  return a;
+}
+
+function addTopicChips(li) {
+  li.querySelector(':scope > .item-topics')?.remove();
+  const topics = topicsOfItem.get(li.dataset.id);
+  if (!topics) return;
+  const row = document.createElement('div');
+  row.className = 'chips item-topics';
+  row.setAttribute('aria-label', 'Topics');
+  row.append(...topics.map((t) => topicLink(t, 'chip topic')));
+  (li.querySelector(':scope > .item-tags') ?? li.querySelector(':scope > h3')).after(row);
+}
 
 async function loadTags() {
   tagList = await cachedTags();
@@ -312,6 +345,7 @@ function serverItem(item) {
   });
   li.dataset.id = item.id;
   li.dataset.sort = `${item.capturedAt}|${item.id}`;
+  addTopicChips(li);
   const summary = summaryOf(item);
   if (summary) li.append(line('summary', summary));
   tagsAfterSummary(li);

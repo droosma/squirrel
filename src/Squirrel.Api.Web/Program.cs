@@ -32,6 +32,7 @@ var hasKnowledge = builder.Services.Any(d => d.ServiceType == typeof(IKnowledgeS
 if (hasKnowledge)
 {
     builder.Services.AddSingleton<DigestEndpoints>();
+    builder.Services.AddSingleton<TopicEndpoints>();
 }
 
 var app = builder.Build();
@@ -95,6 +96,10 @@ if (hasTokens)
 
 if (hasKnowledge)
 {
+    api.MapGet("/topics", async (HttpContext context, TopicEndpoints endpoints) =>
+        ToResult(await endpoints.ListAsync(SquirrelAuth.Caller(context.User), context.Request.Query["state"].FirstOrDefault(), context.RequestAborted)));
+    api.MapGet("/topics/{id}", async (HttpContext context, string id, TopicEndpoints endpoints) =>
+        ToResult(await endpoints.GetAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
     api.MapPost("/topics/digest", async (HttpContext context, DigestEndpoints endpoints) =>
         ToResult(await endpoints.PostAsync(SquirrelAuth.Caller(context.User), context.RequestAborted)));
 }

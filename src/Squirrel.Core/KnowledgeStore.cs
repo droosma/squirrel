@@ -128,6 +128,9 @@ public interface IKnowledgeStore
 
     Task<DigestRun?> GetDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken);
 
+    /// <summary>The owner's newest run by request time, or null when there is none. The PWA reads it for the busy state.</summary>
+    Task<DigestRun?> GetLatestDigestRunAsync(KnowledgeOwner owner, CancellationToken cancellationToken);
+
     /// <summary>Sets the run to running (started_at is set once). False when the owner has no such run or it is finished.</summary>
     Task<bool> StartDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken);
 

@@ -17,7 +17,7 @@ const TYPES = {
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12) };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600 };
   const now = () => new Date(state.clock += 1000).toISOString();
 
   function seed(items) {
@@ -100,6 +100,31 @@ export function createMockApi() {
       if (!token) return send(res, 404, { error: 'not-found', message: 'No token.' });
       token.revokedAt ??= now();
       return send(res, 204);
+    }
+    // Contract v7 topics. A topic is { id, name, kind, state, description, digest, pendingDigest, itemIds, entities }; a press of the button builds `pendingDigest` after `digestMs`.
+    if (req.method === 'GET' && url.pathname === '/api/topics') {
+      const topics = state.topics.map((t) => ({
+        id: t.id, name: t.name, kind: t.kind ?? 'topic', state: t.state ?? 'active', itemCount: t.itemIds.length,
+        lastItemAt: t.itemIds.map((i) => state.items.get(i)?.capturedAt).filter(Boolean).sort().at(-1) ?? null, digestPreview: t.digest?.slice(0, 200) ?? null,
+      }));
+      return send(res, 200, { topics, digestRun: state.digestRun && { id: state.digestRun.id, status: state.digestRun.status } });
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/api/topics/') && id !== 'digest') {
+      const t = state.topics.find((x) => x.id === id);
+      if (!t) return send(res, 404, { error: 'not-found', message: 'No such topic.' });
+      const items = t.itemIds.filter((i) => state.items.has(i)).map((i) => ({ id: i, title: state.items.get(i).title ?? state.items.get(i).url, url: state.items.get(i).url, capturedAt: state.items.get(i).capturedAt }));
+      return send(res, 200, { id: t.id, name: t.name, kind: t.kind ?? 'topic', state: t.state ?? 'active', description: t.description ?? null, digest: t.digest ?? null, items, entities: t.entities ?? {} });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/topics/digest') {
+      if (!['requested', 'running'].includes(state.digestRun?.status)) {
+        const run = { id: `run${Date.now()}`, status: 'requested' };
+        state.digestRun = run;
+        setTimeout(() => {
+          for (const t of state.topics) t.digest = t.pendingDigest ?? t.digest;
+          run.status = 'done';
+        }, state.digestMs);
+      }
+      return send(res, 202, { runId: state.digestRun.id, status: state.digestRun.status });
     }
     if (req.method === 'GET' && url.pathname === '/api/tags') return send(res, 200, { tags: tagList() });
     if (req.method === 'GET' && url.pathname === '/api/captures/counts') {
