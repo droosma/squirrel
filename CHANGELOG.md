@@ -9,9 +9,24 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-12
+
+This release adds link following and book and skill names to distil, topic pages in the PWA and two MCP tools for topics. Owner action: update with `squirrel-update` as usual. Media stays as configured. A rollback to v0.12.1 or older is no longer possible.
+
 ### Added
 
+- Step `follow` reads up to 3 links found in a reel's caption, transcript or text, through the same network fence as the first fetch. Distil names books and skills (D90, #382).
+- The Topics page lists topics with item counts and a digest preview, and has a Build digest button. A topic page shows its digest, items, books, skills and repos with their confirm status (#385).
+- MCP tools `list_topics` and `get_topic` (#412).
 - Installer variable `SQUIRREL_MEDIA=on` turns media on with the pinned whisper model and paths, and a config re-run keeps it (#415). The media self-test warns, not stops, when its no-caption video gains captions.
+
+### Changed
+
+- Internal: the old `captures.steps` column is dropped (#23 step 4b). A rollback to v0.12.1 or older is no longer possible.
+
+### Fixed
+
+- The landing page names Ubuntu 24.04 (#357).
 
 ## [0.15.0] - 2026-12-12
 
@@ -386,6 +401,7 @@ Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
 [unreleased]: https://github.com/droosma/squirrel/compare/v0.15.0...HEAD
+[0.16.0]: https://github.com/droosma/squirrel/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/droosma/squirrel/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/droosma/squirrel/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/droosma/squirrel/compare/v0.12.1...v0.13.0
