@@ -8,6 +8,8 @@ main_branch = "main"
 [update]
 # Factory updates come from the factory repo, not this project repo.
 source = "https://github.com/xebia/xms-factory"
+# Follow xms-factory main: release builds cannot open the newer state database.
+channel = "main"
 
 [operator]
 # Accountable human, assigned to every claimed issue. "@me" = the gh user.
