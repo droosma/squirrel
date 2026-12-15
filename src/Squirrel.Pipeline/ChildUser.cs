@@ -18,6 +18,9 @@ public static class ChildUser
 
     public static string? Claude => FromEnvironment("SQUIRREL_CLAUDE_USER");
 
+    /// <summary>The user of the headless browser (<c>SQUIRREL_BROWSER_USER</c>). It owns every browser process, so <see cref="KillAll"/> can end them.</summary>
+    public static string? Browser => FromEnvironment("SQUIRREL_BROWSER_USER");
+
     /// <summary>The value of an environment variable, or null when it is not set or empty.</summary>
     public static string? FromEnvironment(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ? value : null;
 
