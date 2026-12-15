@@ -9,7 +9,7 @@ set -eu
 # The worker and its child users (SEC-12-05). A user that does not exist yet (an install before D82) is left out: nft stops on an unknown name.
 ruleset() {
     users='"squirrel-worker"'
-    for u in squirrel-media squirrel-claude; do
+    for u in squirrel-media squirrel-claude squirrel-browser; do
         if id "$u" >/dev/null 2>&1; then users="$users, \"$u\""; fi
     done
     echo "table inet squirrel_onlink"

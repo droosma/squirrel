@@ -11,6 +11,7 @@
 #   squirrel.sh whisper-model  downloads the pinned ggml small model into /var/lib/squirrel-models (squirrel-install.sh and squirrel-media-selftest use it)
 #   squirrel.sh runtime   installs the .NET runtime of this release (restarting PostgreSQL and refreshing collations when libicu74,
 #                         libc6 or postgresql-16 changed), then the media tools (squirrel-install.sh, squirrel-update and CI use it)
+#   squirrel.sh browser   installs agent-browser and the pinned Chrome it drives (x86_64 only), the browser child user and worker.env lines (runtime runs it too)
 #   squirrel.sh utf8      converts a SQL_ASCII database to UTF8 (a no-op on a UTF8 database; runtime and squirrel-update run it too)
 #
 # Without --version and --from, squirrel-update installs the latest GitHub Release of $SQUIRREL_REPO (DESIGN.md D55).
@@ -50,6 +51,18 @@ COSIGN_SHA256_ARM64=542d347f063b024a68bdf6f84927f5093b9684c843021a04b0ecdf2fef9e
 QJS_URL=https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0
 QJS_SHA256_X86_64=85ded23b9fabe8c1644fc40a8d2bbdd71157affcbd807359c618cc717ee24d7d
 QJS_SHA256_AARCH64=2c005c7171424a598d31c53c8dc4a0ae2e4958eb6fbb37908c885a307c78187c
+# agent-browser v0.45.1 (https://github.com/vercel-labs/agent-browser/releases/tag/v0.45.1, asset digests) and Chrome for Testing 159.0.8154.59
+# (https://googlechromelabs.github.io/chrome-for-testing/, SHA-256 of chrome-linux64.zip computed by us). Chrome for Testing has no linux arm64 build.
+# The URLs are test hooks (a file:// URL works with curl); the pins stay.
+AGENT_BROWSER_URL="${SQUIRREL_AGENT_BROWSER_URL:-https://github.com/vercel-labs/agent-browser/releases/download/v0.45.1/agent-browser-linux-x64}"
+AGENT_BROWSER_SHA256_X64=02a8212b11c45807eea77cee4dd3cd394f5b7574106d3b7f9d289fc23b934603
+CHROME_URL="${SQUIRREL_CHROME_URL:-https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip}"
+CHROME_SHA256_X64=90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423
+BROWSER_DIR=/usr/local/lib/squirrel/browser
+BROWSER_BIN=$BROWSER_DIR/agent-browser
+BROWSER_HOME=/var/lib/squirrel-browser
+# The system libraries of Chrome (Ubuntu 24.04 names).
+BROWSER_PACKAGES="unzip fonts-liberation libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 libxext6 libx11-6 libxcb1 libdbus-1-3 libglib2.0-0t64 libgtk-3-0t64"
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
@@ -247,7 +260,7 @@ release_options() {
 install_tools() {
     local release="$1" cmd script service
     mkdir -p "$LIB_DIR"
-    for script in squirrel.sh squirrel-install.sh squirrel-onlink6.sh squirrel-ytdlp-update.sh squirrel-media-selftest.sh squirrel-claude-run.sh yt-dlp-public.key; do
+    for script in squirrel.sh squirrel-install.sh squirrel-onlink6.sh squirrel-ytdlp-update.sh squirrel-media-selftest.sh squirrel-browser-selftest.sh squirrel-claude-run.sh yt-dlp-public.key; do
         cp "$release/deploy/proxmox/install/$script" "$LIB_DIR/.$script.new"
         chmod 0755 "$LIB_DIR/.$script.new"
         mv -f "$LIB_DIR/.$script.new" "$LIB_DIR/$script"
@@ -261,6 +274,7 @@ install_tools() {
     for cmd in $COMMANDS; do ln -sfn "$LIB_DIR/squirrel.sh" "/usr/local/bin/squirrel-$cmd"; done
     ln -sfn "$LIB_DIR/squirrel-ytdlp-update.sh" /usr/local/bin/squirrel-ytdlp-update
     ln -sfn "$LIB_DIR/squirrel-media-selftest.sh" /usr/local/bin/squirrel-media-selftest
+    ln -sfn "$LIB_DIR/squirrel-browser-selftest.sh" /usr/local/bin/squirrel-browser-selftest
 }
 
 # Brings a guest that was installed before D74 up to date: the media packages, the nightly yt-dlp cron file and one
@@ -288,6 +302,39 @@ ensure_media() {
             "$SQUIRREL_AZURE_SPEECH_ENDPOINT" "$SQUIRREL_AZURE_SPEECH_KEY" >> /etc/squirrel/worker.env
     fi
     ensure_knowledge_env /etc/squirrel/worker.env "$ENV_FILE"
+    ensure_children
+}
+
+# D96: agent-browser and the Chrome it drives, pinned (SHA-256) under /usr/local/lib/squirrel/browser, root-owned. Fails closed: a wrong
+# checksum leaves no binary. No-op when both match. x86_64 only: on another machine it warns and leaves the browser fallback off.
+# Chrome runs through a wrapper that adds the flags an unprivileged LXC needs; the config of the browser user names the wrapper.
+ensure_browser() {
+    local want zip tmp stamp="$BROWSER_DIR/chrome.sha256"
+    if [ "$(uname -m)" != x86_64 ]; then
+        echo "warning: no Chrome for Testing build for $(uname -m): the browser fallback stays off" >&2
+        return 0
+    fi
+    log "Checking the browser (agent-browser, Chrome)"
+    # shellcheck disable=SC2086 # one package name per word
+    apt_get install $BROWSER_PACKAGES || die "cannot install the Chrome libraries"
+    mkdir -p "$BROWSER_DIR"
+    install_pinned "$AGENT_BROWSER_URL" "$AGENT_BROWSER_SHA256_X64" "$BROWSER_BIN"
+    want="$CHROME_SHA256_X64"
+    if [ ! -x "$BROWSER_DIR/chrome-linux64/chrome" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$want" ]; then
+        tmp="$(mktemp -d)"
+        zip="$tmp/chrome.zip"
+        if ! curl -fsSL --retry 3 --max-time 600 -o "$zip" "$CHROME_URL"; then rm -rf "$tmp"; die "download of $CHROME_URL failed"; fi
+        if [ "$(sha256sum "$zip" | cut -d ' ' -f 1)" != "$want" ]; then rm -rf "$tmp"; die "SHA-256 of $CHROME_URL does not match the pin"; fi
+        unzip -q "$zip" -d "$tmp" || { rm -rf "$tmp"; die "cannot unpack Chrome"; }
+        rm -rf "$BROWSER_DIR/chrome-linux64"
+        mv "$tmp/chrome-linux64" "$BROWSER_DIR/chrome-linux64"
+        chown -R root:root "$BROWSER_DIR/chrome-linux64"
+        echo "$want" > "$stamp"
+        rm -rf "$tmp"
+    fi
+    printf '#!/bin/sh\nexec %s/chrome-linux64/chrome --no-sandbox --disable-dev-shm-usage "$@"\n' "$BROWSER_DIR" > "$BROWSER_DIR/chrome"
+    chmod 0755 "$BROWSER_DIR/chrome"
+    # Creates the browser user, its config and the worker.env lines (nothing yet on a first install: the installer calls it again).
     ensure_children
 }
 
@@ -322,7 +369,7 @@ ensure_children() {
     local child token
     id squirrel-worker >/dev/null 2>&1 || return 0
     apt_get install doas
-    for child in squirrel-media squirrel-claude; do
+    for child in squirrel-media squirrel-claude squirrel-browser; do
         getent group "$child" >/dev/null || groupadd --system "$child"
         id "$child" >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "/var/lib/$child" --shell /usr/sbin/nologin --gid "$child" "$child"
         mkdir -p "/var/lib/$child"
@@ -333,8 +380,13 @@ ensure_children() {
     mkdir -p "$EXCHANGE"
     chown squirrel-worker:squirrel-media "$EXCHANGE"
     chmod 2770 "$EXCHANGE"
-    printf 'permit nopass squirrel-worker as squirrel-media\npermit nopass squirrel-worker as squirrel-claude\n' > /etc/doas.conf
+    printf 'permit nopass squirrel-worker as squirrel-media\npermit nopass squirrel-worker as squirrel-claude\npermit nopass squirrel-worker as squirrel-browser\n' > /etc/doas.conf
     chmod 0644 /etc/doas.conf
+    if [ -x "$BROWSER_BIN" ]; then
+        mkdir -p "$BROWSER_HOME/.agent-browser"
+        printf '{\n  "executablePath": "%s/chrome"\n}\n' "$BROWSER_DIR" > "$BROWSER_HOME/.agent-browser/config.json"
+        chown -R squirrel-browser:squirrel-browser "$BROWSER_HOME"
+    fi
     [ -f "$WORKER_ENV" ] || return 0
     token="$(env_value "$WORKER_ENV" CLAUDE_CODE_OAUTH_TOKEN)"
     [ -n "$token" ] || token="$(env_value "$WORKER_ENV" SQUIRREL_CLAUDE_TOKEN)"
@@ -355,6 +407,10 @@ ensure_children() {
     # Only after claude.env holds the token (when there is one) does it leave worker.env.
     if [ -z "$token" ] || [ "$(env_value "$CLAUDE_ENV" CLAUDE_CODE_OAUTH_TOKEN)" = "$token" ]; then
         sed -i '/^SQUIRREL_CLAUDE_TOKEN=/d;/^CLAUDE_CODE_OAUTH_TOKEN=/d' "$WORKER_ENV"
+    fi
+    # Only with the binary: a guest without it (arm64, a failed download) keeps the browser fallback off.
+    if [ -x "$BROWSER_BIN" ] && ! grep -q '^Browser__Enabled=' "$WORKER_ENV"; then
+        printf "SQUIRREL_BROWSER_USER='squirrel-browser'\nBrowser__Path='%s'\nBrowser__Enabled='true'\n" "$BROWSER_BIN" >> "$WORKER_ENV"
     fi
     chown root:squirrel-worker "$WORKER_ENV"
     chmod 0640 "$WORKER_ENV"
@@ -659,9 +715,10 @@ main() {
         fetch) cmd_fetch "$@" ;;
         # The update of v0.16.1 and older calls only `tools` and `runtime` of this script, so the UTF8 conversion (#433) runs here too.
         # Without a running PostgreSQL (CI image, first install before the package starts) there is nothing to convert.
-        runtime) stamp="$(pg_stamp)"; ensure_runtime; settle_postgresql "$stamp"; ensure_media; if pg_running; then ensure_utf8_database; fi ;;
+        runtime) stamp="$(pg_stamp)"; ensure_runtime; settle_postgresql "$stamp"; ensure_media; if ! (ensure_browser); then echo "warning: the browser is not installed, run squirrel.sh browser to see why" >&2; fi; if pg_running; then ensure_utf8_database; fi ;;
         utf8) ensure_utf8_database ;;
         media) ensure_media ;;
+        browser) ensure_browser ;;
         children) ensure_children ;;
         whisper-model) ensure_whisper_model ;;
         tools) install_tools "${1:?usage: squirrel.sh tools <release-dir>}" ;;

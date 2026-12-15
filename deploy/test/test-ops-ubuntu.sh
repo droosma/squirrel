@@ -56,8 +56,9 @@ bash "$SH" children > /tmp/children.log 2>&1 || { tail -n 20 /tmp/children.log; 
 first="$(hashes)"
 bash "$SH" children >> /tmp/children.log 2>&1 || { tail -n 20 /tmp/children.log; fail=1; }
 check "children: nologin shells" '[ "$(getent passwd squirrel-media squirrel-claude | cut -d: -f7 | sort -u)" = /usr/sbin/nologin ]'
-check "children: doas.conf has two permit lines" '[ "$(grep -c "^permit nopass" /etc/doas.conf)" = 2 ]'
+check "children: doas.conf has three permit lines" '[ "$(grep -c "^permit nopass" /etc/doas.conf)" = 3 ]'
 check "children: worker runs as squirrel-media" '[ "$(su -s /bin/sh squirrel-worker -c "doas -u squirrel-media id -un")" = squirrel-media ]'
+check "children: worker runs as squirrel-browser" '[ "$(su -s /bin/sh squirrel-worker -c "doas -u squirrel-browser id -un")" = squirrel-browser ]'
 check "children: worker cannot become root" '! su -s /bin/sh squirrel-worker -c "doas -u root id" >/dev/null 2>&1'
 check "children: token only in claude.env" '[ "$(grep -rl tok-test /etc/squirrel)" = /etc/squirrel/claude.env ]'
 check "children: second run changes no file" '[ "$(hashes)" = "$first" ]'

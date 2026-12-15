@@ -29,6 +29,7 @@
 #   squirrel         runs squirrel-web.    /etc/squirrel/squirrel.env  root:squirrel 0640 (OAuth secrets, app DB role)
 #   squirrel-worker  runs squirrel-worker. /etc/squirrel/worker.env    root:squirrel-worker 0640 (app DB role)
 #   squirrel-media   runs yt-dlp, ffmpeg and whisper for the worker through doas. No file with secrets (SEC-12-05, D82)
+#   squirrel-browser runs agent-browser and Chrome for the worker through doas, with the same IPv6 and private-address rules (D96)
 #   squirrel-claude  runs Claude Code for the worker through doas. /etc/squirrel/claude.env root:squirrel-claude 0640 (Claude token)
 #   root             runs the migrations.  /etc/squirrel/migrate.env   root:root 0600 (the DB owner role)
 set -euo pipefail
@@ -275,6 +276,12 @@ write_env() {
             line Media__AzureSpeech__Key "$SQUIRREL_AZURE_SPEECH_KEY"
         fi
         line Claude__Path /usr/local/bin/claude
+        # D96: the browser fallback is on when squirrel.sh installed agent-browser (x86_64). A re-run keeps it: this file is written again from here.
+        if [ -x /usr/local/lib/squirrel/browser/agent-browser ]; then
+            line SQUIRREL_BROWSER_USER squirrel-browser
+            line Browser__Path /usr/local/lib/squirrel/browser/agent-browser
+            line Browser__Enabled true
+        fi
     } | write_file "$WORKER_ENV" root:squirrel-worker 0640
     {
         echo "# Claude Code child config, written by squirrel-install.sh. Read by squirrel-claude-run as squirrel-claude only."
@@ -442,7 +449,7 @@ main() {
 
     log "Done. Squirrel $(basename "$(readlink /opt/squirrel/current)") listens on port $SQUIRREL_PORT for $SQUIRREL_NGINX_IP only."
     echo "    OAuth callback URLs: https://$SQUIRREL_HOSTNAME/signin-oidc (Microsoft), https://$SQUIRREL_HOSTNAME/signin-github (GitHub)"
-    echo "    Commands: squirrel-status, squirrel-update, squirrel-rollback, squirrel-backup, squirrel-ytdlp-update, squirrel-media-selftest"
+    echo "    Commands: squirrel-status, squirrel-update, squirrel-rollback, squirrel-backup, squirrel-ytdlp-update, squirrel-media-selftest, squirrel-browser-selftest"
 }
 
 main "$@"
