@@ -9,8 +9,14 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-15
+
+This release adds a browser fallback for pages that the plain fetch cannot read. Owner action: none. The update installs the browser (about 1.6 GiB peak RSS, summed over its processes, in the CI container). Run `squirrel-browser-selftest` once after the update.
+
 ### Added
 
+- Browser fallback in step `fetch`. A page that the plain fetch cannot read (`needs-extractor`) is rendered in a headless browser, and its HTML is stored. Config: `Browser:Enabled` and `Browser:TimeoutSeconds` (default 60) (#386).
+- Instagram reels keep the reel author's own comment replies after the caption, so `follow` chases their links. yt-dlp gives only the first comments of a reel (12 of 226 in the live check) and no pinned flag (#387).
 - The installer and `squirrel-update` install agent-browser v0.45.1 and Chrome for Testing 159.0.8154.59 (pinned by SHA-256, x64 only), the child user `squirrel-browser`, its doas rule and egress rules, and turn the browser fallback on in `worker.env` (`SQUIRREL_BROWSER_USER`, `Browser__Path`, `Browser__Enabled`). `squirrel-browser-selftest` renders one page and reports the versions and the peak RSS (#442).
 
 ## [0.16.3] - 2026-12-12
@@ -433,7 +439,8 @@ Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
 [unreleased]: https://github.com/droosma/squirrel/compare/v0.15.0...HEAD
-[Unreleased]: https://github.com/droosma/squirrel/compare/v0.16.3...HEAD
+[Unreleased]: https://github.com/droosma/squirrel/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/droosma/squirrel/compare/v0.16.3...v0.17.0
 [0.16.3]: https://github.com/droosma/squirrel/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/droosma/squirrel/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/droosma/squirrel/compare/v0.16.0...v0.16.1
