@@ -328,6 +328,7 @@ public static class Artifacts
     public const string EpisodeJson = "episode.json";
     public const string SummaryTitle = "summary-title";
     public const string Followed = "followed";
+    public const string Comments = "comments";
 }
 
 public static class ProcessingReason
