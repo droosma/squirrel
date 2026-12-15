@@ -49,6 +49,10 @@ public static class WorkerSetup
         services.AddSingleton(config.GetSection("YouTube").Get<YouTubeOptions>() ?? new YouTubeOptions());
         services.AddSingleton<IYtDlpRunner>(new YtDlpRunner(media.YtDlpPath));
         services.AddSingleton(new PublicAddressProxy(SafeConnect.For(fetch)));
+        // Handlers are first-match: the reel comments handler goes in front of the reel extract handlers it wraps (the transcript when Media is on, else the caption).
+        services.AddSingleton<IHandler>(sp => new InstagramComments(
+            (IHandler?)sp.GetService<InstagramReelTranscript>() ?? sp.GetRequiredService<InstagramCaptionExtract>(),
+            sp.GetRequiredService<IYtDlpRunner>(), sp.GetRequiredService<PublicAddressProxy>()));
         if (media.Enabled)
         {
             services.AddSingleton<IHandler, YouTubeMetadata>();
@@ -59,9 +63,10 @@ public static class WorkerSetup
             services.AddSingleton(sp => new PodcastHttp(new HttpClient(GenericHttpFetch.CreateHttpHandler(fetch)) { Timeout = Timeout.InfiniteTimeSpan }, fetch));
             services.AddSingleton<IHandler>(sp => new PodcastFeed(sp.GetRequiredService<PodcastHttp>(), media, fetch, sp.GetRequiredService<TimeProvider>()));
             services.AddSingleton<IHandler, PodcastTranscript>();
-            services.AddSingleton<IHandler>(sp => new InstagramReelTranscript(
+            services.AddSingleton(sp => new InstagramReelTranscript(
                 sp.GetRequiredService<InstagramCaptionExtract>(), sp.GetRequiredService<IYtDlpRunner>(), sp.GetRequiredService<PublicAddressProxy>(),
                 sp.GetRequiredService<IAudioConverter>(), sp.GetRequiredService<ITranscriber>(), media));
+            services.AddSingleton<IHandler>(sp => sp.GetRequiredService<InstagramReelTranscript>());
         }
 
         services.AddSingleton(sp =>
