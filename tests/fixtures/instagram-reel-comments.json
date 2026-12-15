@@ -1,6 +1,6 @@
-{"id":"Dgkmm3yIXNy","comments":[
-{"author":"ann","author_is_uploader":true,"is_pinned":false,"text":"Repo: https://github.com/example/skill"},
-{"author":"bob","author_is_uploader":false,"is_pinned":false,"text":"spam: great reel"},
-{"author":"cy","author_is_uploader":false,"is_pinned":false,"text":"spam: first"},
-{"author":"dee","author_is_uploader":false,"is_pinned":true,"text":"Pinned tip from a fan"}
+{"id":"Dgkmm3yIXNy","uploader":"Ann Example","uploader_id":"6340133328","channel":"ann","comment_count":4,"comments":[
+{"author":"ann","author_id":"6340133328","id":"1","like_count":3,"timestamp":1,"text":"Repo: https://github.com/example/skill"},
+{"author":"bob","author_id":"2","id":"2","like_count":0,"timestamp":2,"text":"spam: great reel"},
+{"author":"cy","author_id":"3","id":"3","like_count":0,"timestamp":3,"text":"spam: first"},
+{"author":"dee","author_id":"4","id":"4","like_count":9,"timestamp":4,"is_pinned":true,"text":"Pinned tip from a fan"}
 ]}

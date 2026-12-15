@@ -99,10 +99,17 @@ public sealed class InstagramComments(IHandler inner, IYtDlpRunner runner, Publi
             throw new InvalidOperationException(line);
         }
 
-        // yt-dlp puts the embedded comments in "comments" with author_is_uploader and is_pinned.
-        return JsonNode.Parse(result.Stdout)?["comments"] is JsonArray comments
+        // Live check (yt-dlp 2026.12.12): comments have author, author_id and text only. No author_is_uploader and no is_pinned.
+        // So the author is the comment whose author_id is the reel's uploader_id, or whose author is its channel or uploader name.
+        // The two flags are still read, for a yt-dlp version that sets them.
+        var root = JsonNode.Parse(result.Stdout);
+        var ids = new[] { root?["uploader_id"], root?["channel_id"] }.Select(n => n?.ToString()).Where(v => !string.IsNullOrEmpty(v)).ToHashSet();
+        var names = new[] { root?["channel"], root?["uploader"] }.Select(n => n?.ToString()).Where(v => !string.IsNullOrEmpty(v)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return root?["comments"] is JsonArray comments
             ? comments.OfType<JsonObject>().Select(c => new CommentRead(
-                c["text"]?.GetValue<string>() ?? "", c["author_is_uploader"]?.GetValue<bool>() ?? false, c["is_pinned"]?.GetValue<bool>() ?? false)).ToList()
+                c["text"]?.GetValue<string>() ?? "",
+                c["author_is_uploader"]?.GetValue<bool>() is true || ids.Contains(c["author_id"]?.ToString() ?? "") || names.Contains(c["author"]?.ToString() ?? ""),
+                c["is_pinned"]?.GetValue<bool>() is true)).ToList()
             : [];
     }
 }
