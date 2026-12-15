@@ -4,7 +4,7 @@
 # Prints the page title, the agent-browser and Chrome versions and the peak RSS of all squirrel-browser processes.
 # Fails when a squirrel-browser process is left after `close`. Test hook: SELFTEST_URL.
 # Not covered here: the loopback address-check proxy (D75) is .NET code (PublicAddressProxy) and has its own tests.
-# shellcheck disable=SC2329,SC2016 # cleanup runs from a trap; the su -c script must expand in the inner shell
+# shellcheck disable=SC2329,SC2317,SC2016 # cleanup runs from a trap; the su -c script must expand in the inner shell
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
