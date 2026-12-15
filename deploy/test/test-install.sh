@@ -425,7 +425,11 @@ check "/health is 200 after the update to the latest release" healthy
 check "squirrel-update installs ffmpeg, qjs, gnupg, the cron file, the links and yt-dlp on an old guest" lxc "dpkg-query -W ffmpeg gnupg >/dev/null && [ -x /usr/local/bin/qjs ] && [ -x /etc/cron.daily/squirrel-ytdlp-update ] && [ -L /usr/local/bin/squirrel-media-selftest ] && /usr/local/lib/squirrel/ytdlp/yt-dlp --version"
 check "squirrel-update rewrites the old YouTube__YtDlpPath line to one Media__YtDlpPath line (D84)" lxc "[ \"\$(grep -c ^Media__YtDlpPath= /etc/squirrel/worker.env)\" = 1 ] && ! grep -q ^YouTube__YtDlpPath= /etc/squirrel/worker.env"
 check "squirrel-update installs agent-browser, Chrome and the browser user on an old guest (through runtime)" lxc "$browser_state"
-check "squirrel-browser-selftest renders a page and leaves no browser process" lxc "squirrel-browser-selftest | tee /dev/stderr | grep -q '^title:  *Example Domain' && ! pgrep -u squirrel-browser"
+# The output goes to the log: it is the proof of the PR (versions, title, peak RSS, no process left).
+selftest_out="$(lxc "squirrel-browser-selftest" 2>&1)" && selftest_rc=0 || selftest_rc=$?
+echo "--- squirrel-browser-selftest (exit $selftest_rc)"; echo "$selftest_out"; echo "---"
+selftest_ok() { [ "$selftest_rc" = 0 ] && grep -q '^title: *Example Domain' <<< "$selftest_out" && lxc "! pgrep -u squirrel-browser"; }
+check "squirrel-browser-selftest renders a page and leaves no browser process" selftest_ok
 check "a second squirrel.sh browser changes no file" lxc "sha256sum /usr/local/lib/squirrel/browser/agent-browser /usr/local/lib/squirrel/browser/chrome.sha256 > /tmp/b1 && bash /usr/local/lib/squirrel/squirrel.sh browser >/dev/null && sha256sum /usr/local/lib/squirrel/browser/agent-browser /usr/local/lib/squirrel/browser/chrome.sha256 | cmp - /tmp/b1"
 # A wrong checksum stops the install and leaves no binary (fail closed).
 lxc "echo wrong > /root/wrong-browser.bin; rm -f /usr/local/lib/squirrel/browser/agent-browser"
