@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Added
+
+- The installer and `squirrel-update` install agent-browser v0.45.1 and Chrome for Testing 159.0.8154.59 (pinned by SHA-256, x64 only), the child user `squirrel-browser`, its doas rule and egress rules, and turn the browser fallback on in `worker.env` (`SQUIRREL_BROWSER_USER`, `Browser__Path`, `Browser__Enabled`). `squirrel-browser-selftest` renders one page and reports the versions and the peak RSS (#442).
+
 ## [0.16.3] - 2026-12-12
 
 This release makes every update convert the database to UTF8. Owner action: update with `squirrel-update` as usual. The update takes a backup first and stops the services for the one-time database conversion (seconds for a small collection).

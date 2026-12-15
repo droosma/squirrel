@@ -115,6 +115,17 @@ anonymous_post_is_401() {
     headers="$(web "-D - -o /dev/null -X POST -H 'content-type: application/json' -d '{}' http://$LXC_IP:8080/api/captures")"
     [[ "$headers" == "HTTP/1.1 401"* ]] && ! grep -qi '^location:' <<< "$headers"
 }
+# D96: the browser user, the doas rule, the three worker.env lines and an executable Browser__Path.
+read -r -d '' browser_state <<'EOS' || true
+id squirrel-browser >/dev/null &&
+[ "$(getent passwd squirrel-browser | cut -d: -f6,7)" = /var/lib/squirrel-browser:/usr/sbin/nologin ] &&
+grep -qx 'permit nopass squirrel-worker as squirrel-browser' /etc/doas.conf &&
+grep -qx "SQUIRREL_BROWSER_USER='squirrel-browser'" /etc/squirrel/worker.env &&
+grep -qx "Browser__Enabled='true'" /etc/squirrel/worker.env &&
+p="$(sed -n "s/^Browser__Path='\(.*\)'\$/\1/p" /etc/squirrel/worker.env)" &&
+[ -x "$p" ] && [ "$(stat -c %U "$p")" = root ] && [ "$(stat -c %U /usr/local/lib/squirrel/browser/chrome-linux64/chrome)" = root ] &&
+[ "$(su -s /bin/sh squirrel-worker -c 'doas -u squirrel-browser id -un')" = squirrel-browser ]
+EOS
 current_is() { [ "$(lxc "basename \$(readlink /opt/squirrel/current)")" = "$1" ]; }
 runs_as() { lxc "[ \"\$(stat -c %U /proc/\$(pgrep -f '^/usr/bin/dotnet /opt/squirrel/current/$1/'))\" = $2 ]"; }
 # psql as the services' database role, with the password from the worker env file.
@@ -150,8 +161,8 @@ check "the LAN host's web server answers nginx (control)" from_nginx "curl -s --
 check "egress: the worker cannot reach a LAN host" fails worker_curl "http://$OTHER_IP:8081/"
 check "egress: the worker cannot reach the metadata address" fails worker_curl http://169.254.169.254/
 check "egress: the worker reaches a public HTTPS site" worker_curl https://archive.ubuntu.com/ubuntu/
-# nft 1.1 prints user ids, not names, and "reject with icmpv6" for an IPv6 reject: match the list of the three ids.
-check "nftables rejects IPv6 output of the worker" lxc "for u in squirrel-worker squirrel-media squirrel-claude; do id=\$(id -u \$u); nft list ruleset | grep -E \"skuid \\{[^}]*\\b\$id\\b[^}]*\\} oifname != .lo. (meta nfproto ipv6 reject|reject with icmpv6)\" >/dev/null || exit 1; done"
+# nft 1.1 prints user ids, not names, and "reject with icmpv6" for an IPv6 reject: match the list of the four ids.
+check "nftables rejects IPv6 output of the worker" lxc "for u in squirrel-worker squirrel-media squirrel-claude squirrel-browser; do id=\$(id -u \$u); nft list ruleset | grep -E \"skuid \\{[^}]*\\b\$id\\b[^}]*\\} oifname != .lo. (meta nfproto ipv6 reject|reject with icmpv6)\" >/dev/null || exit 1; done"
 check "no squirrel_onlink table" fails lxc "nft list ruleset | grep -q squirrel_onlink"
 check "egress: DNS works" lxc "getent hosts archive.ubuntu.com"
 check "web env file is root:squirrel 0640" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/squirrel.env)\" = 'root:squirrel 640' ]"
@@ -204,6 +215,8 @@ check "yt-dlp installed, signed and run by the nightly cron" lxc "/usr/local/lib
 check "yt-dlp folder is root-owned and read-only for the worker" lxc "[ \"\$(stat -c %U /usr/local/lib/squirrel/ytdlp)\" = root ] && ! su -s /bin/sh squirrel-worker -c 'touch /usr/local/lib/squirrel/ytdlp/x'"
 check "a second squirrel-ytdlp-update finds yt-dlp current" lxc "squirrel-ytdlp-update | grep -q 'is current'"
 check "the release has whisper.cpp and the model checksum" lxc "/opt/squirrel/current/whisper/whisper-cli --help >/dev/null 2>&1; [ -x /opt/squirrel/current/whisper/whisper-cli ] && grep -q ggml-small.bin /opt/squirrel/current/whisper/ggml-small.bin.sha256 && command -v squirrel-media-selftest"
+check "the fresh install has the browser user, the doas rule, the Browser lines and the binary" lxc "$browser_state"
+check "the browser self-test is linked" lxc "[ -L /usr/local/bin/squirrel-browser-selftest ]"
 check "log folder is root:root 0755" lxc "[ \"\$(stat -c '%U:%G %a' /var/log/squirrel)\" = 'root:root 755' ]"
 check "service logs belong to their services" lxc "[ \"\$(stat -c %U /var/log/squirrel/web.log)\" = squirrel ] && [ \"\$(stat -c %U /var/log/squirrel/worker.log)\" = squirrel-worker ]"
 check "logrotate config is valid and covers the logs" lxc "logrotate -d /etc/logrotate.d/squirrel 2>&1 | grep -q '/var/log/squirrel/web.log'"
@@ -352,6 +365,7 @@ check "second run applies the new allow-list" lxc "grep -qx \"Auth__AllowedUsers
 check "second run keeps the other values" lxc "grep -qx \"SQUIRREL_GH_CLIENT_ID='test-client-id'\" /etc/squirrel/squirrel.env"
 check "the worker env has the Media yt-dlp path, no YouTube__ line and no Media__Enabled (D84)" lxc "grep -qx \"Media__YtDlpPath='/usr/local/lib/squirrel/ytdlp/yt-dlp'\" /etc/squirrel/worker.env && ! grep -q YouTube__ /etc/squirrel/worker.env && ! grep -q Media__Enabled /etc/squirrel/worker.env"
 check "the worker env polls lane knowledge and names the owner (D83)" lxc "grep -qx \"Worker__Lanes='default,media,knowledge'\" /etc/squirrel/worker.env && grep -qx \"Knowledge__Owner='github:42'\" /etc/squirrel/worker.env"
+check "second run keeps the Browser lines and the binary" lxc "$browser_state"
 check "second run keeps the Claude token" lxc "grep -qx \"CLAUDE_CODE_OAUTH_TOKEN='test-claude-token'\" /etc/squirrel/claude.env"
 check "env file is still root:squirrel 0640" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/squirrel.env)\" = 'root:squirrel 640' ]"
 check "/health is 200 after the second run" healthy
@@ -402,12 +416,25 @@ check "squirrel-update (latest) refuses a release without .sigstore.json" lxc_re
 check "current release is still $V1" current_is "$V1"
 # A guest from before D74: no media packages, no cron file, no yt-dlp. squirrel-update must bring them in.
 lxc "sed -i 's/^Media__YtDlpPath=/YouTube__YtDlpPath=/' /etc/squirrel/worker.env"
+# The same guest has no browser: no user, no doas rule, no files, no Browser lines (the update of v0.16.3 and older).
+lxc "pkill -u squirrel-browser; userdel squirrel-browser; sed -i '/squirrel-browser/d' /etc/doas.conf; rm -rf /usr/local/lib/squirrel/browser /var/lib/squirrel-browser /usr/local/bin/squirrel-browser-selftest; sed -i '/^SQUIRREL_BROWSER_USER=/d;/^Browser__/d' /etc/squirrel/worker.env"
 lxc "apt-get remove -y -q ffmpeg >/dev/null; rm -rf /usr/local/bin/qjs /etc/cron.daily/squirrel-ytdlp-update /usr/local/lib/squirrel/ytdlp /usr/local/bin/squirrel-ytdlp-update /usr/local/bin/squirrel-media-selftest"
 lxc "$gh_api squirrel-update --skip-provenance" || fail "squirrel-update (latest) exits 0"
 check "squirrel-update without --version installs the latest release $V4" current_is "$V4"
 check "/health is 200 after the update to the latest release" healthy
 check "squirrel-update installs ffmpeg, qjs, gnupg, the cron file, the links and yt-dlp on an old guest" lxc "dpkg-query -W ffmpeg gnupg >/dev/null && [ -x /usr/local/bin/qjs ] && [ -x /etc/cron.daily/squirrel-ytdlp-update ] && [ -L /usr/local/bin/squirrel-media-selftest ] && /usr/local/lib/squirrel/ytdlp/yt-dlp --version"
 check "squirrel-update rewrites the old YouTube__YtDlpPath line to one Media__YtDlpPath line (D84)" lxc "[ \"\$(grep -c ^Media__YtDlpPath= /etc/squirrel/worker.env)\" = 1 ] && ! grep -q ^YouTube__YtDlpPath= /etc/squirrel/worker.env"
+check "squirrel-update installs agent-browser, Chrome and the browser user on an old guest (through runtime)" lxc "$browser_state"
+check "squirrel-browser-selftest renders a page and leaves no browser process" lxc "squirrel-browser-selftest | tee /dev/stderr | grep -q '^title:  *Example Domain' && ! pgrep -u squirrel-browser"
+check "a second squirrel.sh browser changes no file" lxc "sha256sum /usr/local/lib/squirrel/browser/agent-browser /usr/local/lib/squirrel/browser/chrome.sha256 > /tmp/b1 && bash /usr/local/lib/squirrel/squirrel.sh browser >/dev/null && sha256sum /usr/local/lib/squirrel/browser/agent-browser /usr/local/lib/squirrel/browser/chrome.sha256 | cmp - /tmp/b1"
+# A wrong checksum stops the install and leaves no binary (fail closed).
+lxc "echo wrong > /root/wrong-browser.bin; rm -f /usr/local/lib/squirrel/browser/agent-browser"
+check "an agent-browser with a wrong SHA-256 stops the install and leaves no binary" lxc "! SQUIRREL_AGENT_BROWSER_URL=file:///root/wrong-browser.bin bash /usr/local/lib/squirrel/squirrel.sh browser && [ ! -e /usr/local/lib/squirrel/browser/agent-browser ]"
+lxc "bash /usr/local/lib/squirrel/squirrel.sh browser >/dev/null"
+lxc "rm -rf /usr/local/lib/squirrel/browser/chrome-linux64 /usr/local/lib/squirrel/browser/chrome.sha256"
+check "a Chrome with a wrong SHA-256 stops the install and leaves no binary" lxc "! SQUIRREL_CHROME_URL=file:///root/wrong-browser.bin bash /usr/local/lib/squirrel/squirrel.sh browser && [ ! -e /usr/local/lib/squirrel/browser/chrome-linux64 ]"
+lxc "bash /usr/local/lib/squirrel/squirrel.sh browser >/dev/null"
+check "the browser is back after the wrong-checksum runs" lxc "$browser_state"
 latest_again() { local out; if out="$(lxc "$gh_api squirrel-update 2>&1")" && [[ "$out" == *"already the current release"* && "$out" != *Downloading* ]]; then return 0; fi; echo "$out"; return 1; }
 check "squirrel-update on the latest release does nothing (no download)" latest_again
 check "squirrel-update --version refuses a release that holds another version" \

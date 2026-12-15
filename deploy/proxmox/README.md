@@ -11,6 +11,7 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 | `install/squirrel.sh` | the LXC | `squirrel-update` (gets and checks a release), `squirrel-rollback`, `squirrel-status`, `squirrel-backup`, `squirrel-os-upgrade` |
 | `install/squirrel-ytdlp-update.sh`, `install/yt-dlp-public.key` | the LXC | `squirrel-ytdlp-update` (D74): gets the yt-dlp binary, checks the GPG signature of `SHA2-256SUMS` against the committed key and the SHA-256, smoke-tests, swaps atomically into `/usr/local/lib/squirrel/ytdlp/` (root only; the old binary stays as `yt-dlp.previous`) |
 | `install/squirrel-media-selftest.sh` | the LXC | `squirrel-media-selftest`: yt-dlp with `--js-runtimes quickjs` on a video with and one without captions, then whisper `small` on 10 minutes of audio. Prints versions, seconds per audio hour and peak RAM. Run it once after the install: it downloads the 466 MiB model |
+| `install/squirrel-browser-selftest.sh` | the LXC | `squirrel-browser-selftest` (D96): the worker renders one public page (`https://example.com/`) as `squirrel-browser` through `doas`. Prints the page title, the agent-browser and Chrome versions and the peak RSS of all `squirrel-browser` processes. Fails when a browser process is left after `close`. It does not run the loopback address-check proxy (D75): that is .NET code with its own tests |
 | `build-whisper.sh` | CI | builds the static `whisper-cli` that the release ships in `whisper/` with the pinned model checksum (D73). The x64 build uses SSE4.2, AVX and F16C only (no AVX2, FMA, BMI1, BMI2, LZCNT or MOVBE) because the guest host is an Intel i5-3210M (Ivy Bridge). `check-whisper-isa.sh` fails the build when the binary holds any instruction outside that set, and the build runs `whisper-cli` on a sample under `qemu-x86_64 -cpu IvyBridge`. This CPU runs whisper slower than a modern or aarch64 CPU |
 | `install/squirrel-onlink6.sh` | the LXC | Run by the worker service at each start: rejects all IPv6 output of the worker (D66) |
 | `install/squirrel-web.service` | the LXC | systemd service `squirrel-web` |
@@ -129,6 +130,20 @@ The answers go into the container in a file with mode 0600. The installer reads 
   `squirrel-update` grants these after every migration.
 - Two system users without a login shell (INST-2): `squirrel` runs `squirrel-web` (no home, `/var/empty`); `squirrel-worker` runs
   `squirrel-worker` (home `/var/lib/squirrel-worker`, mode 0700). The worker runs its children through `doas` as `squirrel-media` (yt-dlp, ffmpeg, whisper) and `squirrel-claude` (Claude Code, state in `/var/lib/squirrel-claude`), so they cannot read `worker.env` (SEC-12-05, D82).
+
+  The browser fallback (D96) adds the child `squirrel-browser` (home `/var/lib/squirrel-browser`, no login shell, the same egress rules as the other children) and these paths:
+
+  | Path | Holds |
+  |---|---|
+  | `/usr/local/lib/squirrel/browser/agent-browser` | agent-browser v0.45.1, pinned by SHA-256, root-owned. `Browser__Path` in `worker.env` |
+  | `/usr/local/lib/squirrel/browser/chrome-linux64/` | Chrome for Testing 159.0.8154.59, pinned by SHA-256 (`chrome.sha256` is the stamp) |
+  | `/usr/local/lib/squirrel/browser/chrome` | wrapper that adds `--no-sandbox --disable-dev-shm-usage` (an unprivileged LXC has no user namespaces for the Chrome sandbox) |
+  | `/var/lib/squirrel-browser/.agent-browser/config.json` | `executablePath` = the wrapper |
+
+  `squirrel.sh runtime` (so every `squirrel-update`, also from v0.16.3 and older) and `squirrel.sh browser` install them. A wrong checksum stops the step and leaves no binary.
+  Chrome for Testing has no arm64 build: on arm64 the install warns and `Browser__Enabled` stays unset. A config re-run of `squirrel-install.sh` keeps the lines `SQUIRREL_BROWSER_USER`, `Browser__Path` and `Browser__Enabled='true'`.
+
+  Memory (the guest has 1536 MB; whisper peaks at 889 MiB, #296): one worker loop claims one job at a time (`PipelineWorker`, `src/Squirrel.Worker/WorkerSetup.cs`), so a `fetch` job and a `media` job never run at the same time, and the browser and whisper never run together. BROWSER_PEAK_PLACEHOLDER
 - Config files in `/etc/squirrel/`. GSS is off in the connection strings, so `krb5-libs` is not necessary.
 
   | File | Owner, mode | Holds |
