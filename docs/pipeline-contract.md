@@ -109,6 +109,7 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `fetch` | `YouTubeMetadata` (only `sourceType` `youtube`, D71) | none | `video.json`, `title` |
 | `fetch` | `PodcastFeed` (only `sourceType` `podcast`, D86) | none | `episode.json`, `title` |
 | `fetch` | `GenericHttpFetch` | none | `page.html`, `page.json` |
+| `fetch` | `FetchWithBrowserFallback` (replaces `GenericHttpFetch` when `Browser:Enabled`) | none | `page.html`, `page.json` |
 | `extract` | `YouTubeTranscript` (only `sourceType` `youtube`, D71) | `video.json` | `text` |
 | `extract` | `PodcastTranscript` (only `sourceType` `podcast`, D86) | `episode.json` | `text` |
 | `extract` | `InstagramReelTranscript` (only an `instagram` reel, only when `Media:Enabled`, D95), else `InstagramCaption` (only `sourceType` `instagram`, D58) | `page.html`, `page.json` | `text`, `title` |
