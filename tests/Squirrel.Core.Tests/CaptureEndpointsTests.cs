@@ -193,11 +193,28 @@ public class CaptureEndpointsTests
         var token = page1.GetProperty("continuationToken").GetString();
         Assert.NotNull(token);
 
-        var page2 = Json(await Get(new() { ["sourceType"] = "github", ["pageSize"] = "1", ["continuationToken"] = token }));
+        // The token belongs to the filter set it came from; the page size may change (pageSize is not a filter).
+        var page2 = Json(await Get(new() { ["status"] = "captured", ["sourceType"] = "github", ["pageSize"] = "2", ["continuationToken"] = token }));
         Assert.Equal("00000000-0000-0000-0000-000000000001", Assert.Single(page2.GetProperty("items").EnumerateArray()).GetProperty("id").GetString());
 
         var none = Json(await Get(new() { ["status"] = "summarised" }));
         Assert.Equal(0, none.GetProperty("items").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Get_with_a_token_from_another_filter_set_is_400()
+    {
+        await Post(Body(id: "00000000-0000-0000-0000-000000000001", capturedAt: "2026-11-01T00:00:00Z"));
+        await Post(Body(id: "00000000-0000-0000-0000-000000000002", capturedAt: "2026-11-02T00:00:00Z"));
+
+        var page1 = Json(await Get(new() { ["status"] = "captured", ["pageSize"] = "1" }));
+        var token = page1.GetProperty("continuationToken").GetString();
+        Assert.NotNull(token);
+
+        var result = await Get(new() { ["pageSize"] = "1", ["continuationToken"] = token });
+
+        Assert.Equal(400, result.StatusCode);
+        Assert.Equal("invalid-continuation-token", Json(result).GetProperty("error").GetString());
     }
 
     [Fact]

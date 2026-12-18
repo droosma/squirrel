@@ -1,22 +1,32 @@
 using System.Buffers.Text;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Squirrel.Core;
 
 namespace Squirrel.Adapters;
 
 /// <summary>
-/// Opaque continuation token for keyset paging on (capturedAt, id), newest first: base64url of "capturedAt|id" of the last item on the page.
-/// Used by the in-memory and Postgres stores.
+/// Opaque continuation token for keyset paging on (capturedAt, id), newest first: base64url of
+/// "filter fingerprint|capturedAt|id" of the last item on the page. Used by the in-memory and Postgres stores.
+/// The fingerprint binds the token to the filter set of the query that returned it (docs/capture-contract.md,
+/// GET /api/captures): a token that was not returned by an earlier response for the same filters is invalid,
+/// and the store answers 400 invalid-continuation-token, never a 500.
 /// </summary>
 internal static class KeysetToken
 {
     public sealed record Position(DateTimeOffset CapturedAt, string Id);
 
-    /// <summary>The token after the item with <paramref name="capturedAt"/> (contract format) and <paramref name="id"/>.</summary>
-    public static string Encode(string capturedAt, string id) => Base64Url.EncodeToString(Encoding.UTF8.GetBytes(capturedAt + "|" + id));
+    /// <summary>The token after the item with <paramref name="capturedAt"/> (contract format) and <paramref name="id"/>, for the filters of <paramref name="query"/>.</summary>
+    public static string Encode(CaptureQuery query, string capturedAt, string id) =>
+        Base64Url.EncodeToString(Encoding.UTF8.GetBytes(Fingerprint(query) + "|" + capturedAt + "|" + id));
 
-    /// <summary>Throws <see cref="InvalidContinuationTokenException"/> when <paramref name="token"/> is not a value from <see cref="Encode"/>.</summary>
-    public static Position Decode(string token)
+    /// <summary>
+    /// Throws <see cref="InvalidContinuationTokenException"/> when <paramref name="token"/> is not a value from
+    /// <see cref="Encode"/> for the filters of <paramref name="query"/>: malformed, from another filter set, or without
+    /// a filter binding. The id must hold no control characters, so a crafted token never reaches a store query.
+    /// </summary>
+    public static Position Decode(CaptureQuery query, string token)
     {
         string text;
         try
@@ -28,8 +38,31 @@ internal static class KeysetToken
             throw new InvalidContinuationTokenException(ex);
         }
 
-        return text.Split('|', 2) is [var capturedAt, { Length: > 0 } id] && CaptureValidator.ParseTimestamp(capturedAt) is { } at
+        return text.Split('|', 3) is [var fingerprint, var capturedAt, { Length: > 0 } id]
+            && fingerprint == Fingerprint(query)
+            && !id.Any(char.IsControl)
+            && CaptureValidator.ParseTimestamp(capturedAt) is { } at
             ? new Position(at, id)
             : throw new InvalidContinuationTokenException();
+    }
+
+    /// <summary>
+    /// The first 9 bytes of the SHA-256 of the filter set in a canonical form: every list sorted and deduplicated
+    /// (ordinal), each filter under its own name. Two queries with the same filters get the same fingerprint,
+    /// whatever the order of the values; <see cref="CaptureQuery.PageSize"/> is not a filter, so it stays out.
+    /// </summary>
+    private static string Fingerprint(CaptureQuery query)
+    {
+        static string[] Sorted(IReadOnlyList<string> values) => values.Order(StringComparer.Ordinal).Distinct(StringComparer.Ordinal).ToArray();
+        var canonical = JsonSerializer.Serialize(new
+        {
+            archived = query.Archived.ToString(),
+            sourceTypes = Sorted(query.SourceTypes),
+            statuses = Sorted(query.Statuses),
+            tags = Sorted(query.Tags),
+            terms = Sorted(query.Terms),
+            untagged = query.Untagged,
+        });
+        return Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..12];
     }
 }

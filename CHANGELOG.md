@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Fixed
+
+- `GET /api/captures` answers 400 `invalid-continuation-token` for every bad continuation token, never a 500: the token now binds the filter set it came from, so a token from a different filter set is rejected instead of returning a wrong page, and the contract says when the error applies (#447).
+
 ## [0.17.0] - 2026-12-15
 
 This release adds a browser fallback for pages that the plain fetch cannot read. Owner action: none. The update installs the browser (about 1.6 GiB peak RSS, summed over its processes, in the CI container). Run `squirrel-browser-selftest` once after the update.
