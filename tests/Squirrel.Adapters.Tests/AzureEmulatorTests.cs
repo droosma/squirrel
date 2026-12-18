@@ -79,6 +79,11 @@ public class CosmosCaptureStoreTests(CosmosEmulatorContainer emulator) : Capture
     // The test needs a continuation token from an earlier response, and the emulator returns none for ORDER BY queries.
     [Fact(Skip = PageSizeIgnored)]
     public override Task A_token_from_a_different_filter_set_throws_invalid_continuation_token() => Task.CompletedTask;
+
+    // The Cosmos store pages with the service's native continuation token, not a keyset token, so keyset timestamp
+    // handling (#450, finding 1) does not apply to it.
+    [Fact(Skip = "The Cosmos store pages with the service's native continuation token, not a keyset token, so keyset timestamp handling does not apply.")]
+    public override Task A_token_with_a_non_zero_utc_offset_timestamp_is_a_page_or_a_400_never_an_exception() => Task.CompletedTask;
 }
 
 [Trait("Backend", "AzureEmulators")]

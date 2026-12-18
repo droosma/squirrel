@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Squirrel.Core;
 
@@ -83,7 +84,7 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         if (query.ContinuationToken is not null)
         {
             // A token from another filter set, malformed or without the key, is invalid (docs/capture-contract.md).
-            // The key itself holds '|', so split at the last one: the index after it is a number.
+            // The key is a named serialisation of the filter set (see FilterKey); split at the last '|', the index after it is a number.
             var sep = query.ContinuationToken.LastIndexOf('|');
             if (sep < 0 || query.ContinuationToken[..sep] != FilterKey(query) || !int.TryParse(query.ContinuationToken[(sep + 1)..], out start))
             {
@@ -100,9 +101,24 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         return Task.FromResult(new CapturePage(page, next));
     }
 
-    private static string FilterKey(CaptureQuery query) =>
-        string.Join('|', [.. query.Statuses.Order(StringComparer.Ordinal), .. query.SourceTypes.Order(StringComparer.Ordinal),
-            .. query.Tags.Order(StringComparer.Ordinal), .. query.Terms.Order(StringComparer.Ordinal), query.Untagged.ToString(), query.Archived.ToString()]);
+    /// <summary>
+    /// The key binds a token to its filter set, one named field per filter, each list sorted and deduplicated, the same
+    /// canonical form as <c>KeysetToken.Fingerprint</c> (#450, finding 3). A flat join let <c>Statuses=["x"]</c> and
+    /// <c>SourceTypes=["x"]</c> collide, so the fake accepted a token from another filter set.
+    /// </summary>
+    private static string FilterKey(CaptureQuery query)
+    {
+        static string[] Sorted(IReadOnlyList<string> values) => values.Order(StringComparer.Ordinal).Distinct(StringComparer.Ordinal).ToArray();
+        return JsonSerializer.Serialize(new
+        {
+            archived = query.Archived.ToString(),
+            sourceTypes = Sorted(query.SourceTypes),
+            statuses = Sorted(query.Statuses),
+            tags = Sorted(query.Tags),
+            terms = Sorted(query.Terms),
+            untagged = query.Untagged,
+        });
+    }
 
     public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken)
     {
