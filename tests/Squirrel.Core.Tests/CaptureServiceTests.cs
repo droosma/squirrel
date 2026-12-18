@@ -197,4 +197,24 @@ public class CaptureServiceTests
         Assert.Equal(["00000000-0000-0000-0000-000000000001"], second.Items.Select(i => i.Id));
         Assert.Null(second.ContinuationToken);
     }
+
+    /// <summary>
+    /// The fake store binds a token to its filter set the way the real stores do (#450, finding 3). A flat key joined
+    /// every list into one string, so the same value under <c>status</c> and under <c>sourceType</c> collided and the
+    /// fake accepted a token from another filter set; the named key keeps the two apart.
+    /// </summary>
+    [Fact]
+    public async Task A_token_is_rejected_when_the_same_value_moves_to_another_filter()
+    {
+        foreach (var (id, at) in new[] { ("00000000-0000-0000-0000-000000000001", "2026-11-01T00:00:00.000Z"), ("00000000-0000-0000-0000-000000000002", "2026-11-02T00:00:00.000Z") })
+        {
+            await store.CreateIfAbsentAsync(new CaptureItem(id, 2, "https://example.com/" + id, null, null, null, "web", "captured", at, at, "pwa/1", null, [], [], null, at), CancellationToken.None);
+        }
+
+        var token = (await store.ListAsync(new CaptureQuery(["captured"], [], null, 1), CancellationToken.None)).ContinuationToken;
+        Assert.NotNull(token);
+
+        await Assert.ThrowsAsync<InvalidContinuationTokenException>(
+            () => store.ListAsync(new CaptureQuery([], ["captured"], token, 1), CancellationToken.None));
+    }
 }

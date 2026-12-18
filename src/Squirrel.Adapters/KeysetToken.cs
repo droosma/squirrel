@@ -15,6 +15,7 @@ namespace Squirrel.Adapters;
 /// </summary>
 internal static class KeysetToken
 {
+    /// <summary>A keyset position. <see cref="CapturedAt"/> is always UTC, whatever offset the token carried.</summary>
     public sealed record Position(DateTimeOffset CapturedAt, string Id);
 
     /// <summary>The token after the item with <paramref name="capturedAt"/> (contract format) and <paramref name="id"/>, for the filters of <paramref name="query"/>.</summary>
@@ -24,7 +25,9 @@ internal static class KeysetToken
     /// <summary>
     /// Throws <see cref="InvalidContinuationTokenException"/> when <paramref name="token"/> is not a value from
     /// <see cref="Encode"/> for the filters of <paramref name="query"/>: malformed, from another filter set, or without
-    /// a filter binding. The id must hold no control characters, so a crafted token never reaches a store query.
+    /// a filter binding. The id must hold no control characters and the timestamp is normalised to UTC, so a crafted
+    /// token never reaches a store query: a non-zero offset is accepted as the instant it names, and PostgreSQL
+    /// (Npgsql) would otherwise reject a <c>timestamptz</c> parameter that carries an offset (#450, finding 1).
     /// </summary>
     public static Position Decode(CaptureQuery query, string token)
     {
@@ -42,7 +45,7 @@ internal static class KeysetToken
             && fingerprint == Fingerprint(query)
             && !id.Any(char.IsControl)
             && CaptureValidator.ParseTimestamp(capturedAt) is { } at
-            ? new Position(at, id)
+            ? new Position(at.ToUniversalTime(), id)
             : throw new InvalidContinuationTokenException();
     }
 

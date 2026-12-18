@@ -348,7 +348,7 @@ Response 200:
 **(v3)** Each item is a `CaptureListItem`: the `CaptureItem` fields without `text` and `steps`. Use `GET /api/captures/{id}` for those.
 
 Items are sorted by `capturedAt`, newest first. `pageSize` above 100 is capped at 100.
-`continuationToken` is opaque. Send back only a value from an earlier response with the same filter parameters (`status`, `sourceType`, **(v2)** `q`, `tag`, `untagged`, `archived`). A token belongs to the filter set it came from: `pageSize` is not a filter, so one token works with any page size, but a different `status`, `sourceType`, `q`, `tag`, `untagged` or `archived` invalidates it. A token the store cannot read, or one from a different filter set, gets 400 `invalid-continuation-token`, never a 500.
+`continuationToken` is opaque. Send back only a value from an earlier response with the same filter parameters (`status`, `sourceType`, **(v2)** `q`, `tag`, `untagged`, `archived`). A token belongs to the filter set it came from: `pageSize` is not a filter, so one token works with any page size, but a different `status`, `sourceType`, `q`, `tag`, `untagged` or `archived` invalidates it. A token the store cannot read gets 400 `invalid-continuation-token`, never a 500. The self-hosted store also binds each token to its filter set and rejects one from a different filter set with the same 400; on Azure (D47) the continuation token is the Cosmos service's native token and is not bound to a filter set.
 A page can hold fewer than `pageSize` items, also when `continuationToken` is not null. A null `continuationToken` means there are no more items.
 
 | Status | When | Body |

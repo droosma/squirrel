@@ -25,6 +25,17 @@ public class KeysetTokenTests
     }
 
     [Fact]
+    public static void A_timestamp_with_a_non_zero_offset_decodes_to_the_same_instant_in_utc()
+    {
+        // 2026-11-28T02:00:00+02:00 is 2026-11-28T00:00:00Z: the position keeps the instant, normalised to UTC, so a
+        // crafted token with an offset never reaches a store query as a value the store would reject (#450, finding 1).
+        var position = KeysetToken.Decode(Query, KeysetToken.Encode(Query, "2026-11-28T02:00:00+02:00", Id));
+
+        Assert.Equal(new DateTimeOffset(2026, 11, 28, 0, 0, 0, TimeSpan.Zero), position.CapturedAt);
+        Assert.Equal(Id, position.Id);
+    }
+
+    [Fact]
     public static void The_page_size_and_the_order_or_repeats_of_the_filter_values_do_not_change_the_token()
     {
         var reordered = new CaptureQuery(["captured", "captured"], ["web", "web"], null, 2) { Terms = ["rust", "rust"], Tags = ["cli"] };
