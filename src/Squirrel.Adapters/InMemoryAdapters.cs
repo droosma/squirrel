@@ -30,7 +30,7 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
 
     public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
     {
-        var after = query.ContinuationToken is null ? null : SortKey(KeysetToken.Decode(query.ContinuationToken));
+        var after = query.ContinuationToken is null ? null : SortKey(KeysetToken.Decode(query, query.ContinuationToken));
         List<CaptureItem> matches;
         lock (gate)
         {
@@ -43,7 +43,7 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         }
 
         var page = matches.Take(query.PageSize).Select(CaptureListItem.From).ToList();
-        var next = matches.Count > query.PageSize ? KeysetToken.Encode(page[^1].CapturedAt, page[^1].Id) : null;
+        var next = matches.Count > query.PageSize ? KeysetToken.Encode(query, page[^1].CapturedAt, page[^1].Id) : null;
         return Task.FromResult(new CapturePage(page, next));
     }
 

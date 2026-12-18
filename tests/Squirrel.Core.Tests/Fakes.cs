@@ -3,7 +3,7 @@ using Squirrel.Core;
 
 namespace Squirrel.Tests;
 
-/// <summary>In-memory CaptureStore, ContentStore and StepStore. The continuation token is the index of the next item.</summary>
+/// <summary>In-memory CaptureStore, ContentStore and StepStore. The continuation token is "filter key|index of the next item"; the key binds it to the filter set it came from (contract), like the real stores.</summary>
 public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepStore
 {
     public Dictionary<string, CaptureItem> Items { get; } = [];
@@ -80,9 +80,15 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
     public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
     {
         var start = 0;
-        if (query.ContinuationToken is not null && !int.TryParse(query.ContinuationToken, out start))
+        if (query.ContinuationToken is not null)
         {
-            throw new InvalidContinuationTokenException();
+            // A token from another filter set, malformed or without the key, is invalid (docs/capture-contract.md).
+            // The key itself holds '|', so split at the last one: the index after it is a number.
+            var sep = query.ContinuationToken.LastIndexOf('|');
+            if (sep < 0 || query.ContinuationToken[..sep] != FilterKey(query) || !int.TryParse(query.ContinuationToken[(sep + 1)..], out start))
+            {
+                throw new InvalidContinuationTokenException();
+            }
         }
 
         var matches = Items.Values
@@ -90,9 +96,13 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
             .OrderByDescending(i => i.CapturedAt, StringComparer.Ordinal)
             .ToList();
         var page = matches.Skip(start).Take(query.PageSize).Select(CaptureListItem.From).ToList();
-        var next = start + page.Count < matches.Count ? (start + page.Count).ToString() : null;
+        var next = start + page.Count < matches.Count ? FilterKey(query) + "|" + (start + page.Count) : null;
         return Task.FromResult(new CapturePage(page, next));
     }
+
+    private static string FilterKey(CaptureQuery query) =>
+        string.Join('|', [.. query.Statuses.Order(StringComparer.Ordinal), .. query.SourceTypes.Order(StringComparer.Ordinal),
+            .. query.Tags.Order(StringComparer.Ordinal), .. query.Terms.Order(StringComparer.Ordinal), query.Untagged.ToString(), query.Archived.ToString()]);
 
     public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken)
     {

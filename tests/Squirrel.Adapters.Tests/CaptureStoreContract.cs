@@ -171,12 +171,43 @@ public abstract class CaptureStoreContract
     [Theory]
     [InlineData("not-a-token")]
     [InlineData("bm90LWEtdG9rZW4")] // base64url of "not-a-token"
+    [InlineData("MjAyNi0xMS0yOFQwMDowMDowMC4wMDBafGE")] // base64url of "2026-11-28T00:00:00.000Z|a": a position without the filter binding
     public async Task A_token_the_store_cannot_read_throws_invalid_continuation_token(string token)
     {
         var store = await EmptyStoreAsync();
         await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
 
         await Assert.ThrowsAsync<InvalidContinuationTokenException>(() => store.ListAsync(new CaptureQuery([], [], token, 50), CancellationToken.None));
+    }
+
+    /// <summary>
+    /// The token belongs to the filter set it came from (docs/capture-contract.md, GET /api/captures): the same
+    /// filters with any page size work, another filter set is 400 invalid-continuation-token, never a 500.
+    /// </summary>
+    [Fact]
+    public virtual async Task A_token_from_a_different_filter_set_throws_invalid_continuation_token()
+    {
+        var store = await EmptyStoreAsync();
+        foreach (var (id, day, status) in new[] { ("a", 1, "failed"), ("b", 2, "captured"), ("c", 3, "captured") })
+        {
+            await store.CreateIfAbsentAsync(Item(id, Day(day), status: status), CancellationToken.None);
+        }
+
+        var page = await store.ListAsync(new CaptureQuery(["captured"], [], null, 1), CancellationToken.None);
+        Assert.Equal(["c"], page.Items.Select(i => i.Id));
+        var token = page.ContinuationToken;
+        Assert.NotNull(token);
+
+        // The same filter set with another page size keeps working: pageSize is not a filter.
+        Assert.Equal(["b"], (await store.ListAsync(new CaptureQuery(["captured"], [], token, 2), CancellationToken.None)).Items.Select(i => i.Id));
+
+        // Another filter set, with one value changed or none at all, is not a value from an earlier response.
+        await Assert.ThrowsAsync<InvalidContinuationTokenException>(
+            () => store.ListAsync(new CaptureQuery(["failed"], [], token, 1), CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidContinuationTokenException>(
+            () => store.ListAsync(new CaptureQuery([], [], token, 1), CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidContinuationTokenException>(
+            () => store.ListAsync(new CaptureQuery(["captured"], ["github"], token, 1), CancellationToken.None));
     }
 
     private static CaptureQuery All(int pageSize = 50) => new([], [], null, pageSize) { Archived = ArchivedFilter.All };

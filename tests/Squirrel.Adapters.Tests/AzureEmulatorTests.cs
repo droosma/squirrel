@@ -75,6 +75,10 @@ public class CosmosCaptureStoreTests(CosmosEmulatorContainer emulator) : Capture
 
     [Fact(Skip = PageSizeIgnored)]
     public override Task A_new_item_does_not_shift_the_next_page() => Task.CompletedTask;
+
+    // The test needs a continuation token from an earlier response, and the emulator returns none for ORDER BY queries.
+    [Fact(Skip = PageSizeIgnored)]
+    public override Task A_token_from_a_different_filter_set_throws_invalid_continuation_token() => Task.CompletedTask;
 }
 
 [Trait("Backend", "AzureEmulators")]

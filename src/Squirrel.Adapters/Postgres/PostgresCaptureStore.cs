@@ -35,10 +35,11 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
     public async Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        var after = query.ContinuationToken is null ? null : KeysetToken.Decode(query.ContinuationToken);
+        var after = query.ContinuationToken is null ? null : KeysetToken.Decode(query, query.ContinuationToken);
+        // The token values go in as parameters, so a crafted token cannot change the query (SEC: a bad token is a 400, never a 500).
         var captures = (after is null
             ? db.Captures
-            : db.Captures.FromSql($"SELECT * FROM captures WHERE (captured_at, id) < ({after.CapturedAt.ToUniversalTime()}, {after.Id})")).AsNoTracking();
+            : db.Captures.FromSqlInterpolated($"SELECT * FROM captures WHERE (captured_at, id) < ({after.CapturedAt}, {after.Id})")).AsNoTracking();
 
         captures = Filter(captures, query);
 
@@ -55,7 +56,7 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
                 c.Id, c.SchemaVersion, c.Url, c.Title, c.Note, c.SourceType, c.Status, c.CapturedAt, c.ReceivedAt, c.Client, c.Summary, c.Tags, c.ArchivedAt,
                 c.UpdatedAt ?? c.ReceivedAt, c.Links, DisplayTitle: c.DisplayTitle, Progress: c.Progress))
             .ToList();
-        return new CapturePage(page, matches.Count > query.PageSize ? KeysetToken.Encode(page[^1].CapturedAt, page[^1].Id) : null);
+        return new CapturePage(page, matches.Count > query.PageSize ? KeysetToken.Encode(query, page[^1].CapturedAt, page[^1].Id) : null);
     }
 
     public async Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken)

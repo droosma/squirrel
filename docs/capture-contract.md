@@ -348,14 +348,14 @@ Response 200:
 **(v3)** Each item is a `CaptureListItem`: the `CaptureItem` fields without `text` and `steps`. Use `GET /api/captures/{id}` for those.
 
 Items are sorted by `capturedAt`, newest first. `pageSize` above 100 is capped at 100.
-`continuationToken` is opaque. Send back only a value from an earlier response with the same filter parameters (`status`, `sourceType`, **(v2)** `q`, `tag`, `untagged`, `archived`).
+`continuationToken` is opaque. Send back only a value from an earlier response with the same filter parameters (`status`, `sourceType`, **(v2)** `q`, `tag`, `untagged`, `archived`). A token belongs to the filter set it came from: `pageSize` is not a filter, so one token works with any page size, but a different `status`, `sourceType`, `q`, `tag`, `untagged` or `archived` invalidates it. A token the store cannot read, or one from a different filter set, gets 400 `invalid-continuation-token`, never a 500.
 A page can hold fewer than `pageSize` items, also when `continuationToken` is not null. A null `continuationToken` means there are no more items.
 
 | Status | When | Body |
 |---|---|---|
 | 200 | Always, unless a row below applies | the list above |
 | 400 | `pageSize` is not a number or is below 1 | `{ "error": "invalid-page-size", "message": "<text>" }` |
-| 400 | The store cannot read `continuationToken` | `{ "error": "invalid-continuation-token", "message": "<text>" }` |
+| 400 | `continuationToken` is malformed, or was not returned by an earlier response for the same filters | `{ "error": "invalid-continuation-token", "message": "<text>" }` |
 | 400 | **(v2)** A filter value is not valid (list below) | `{ "error": "invalid-filter", "message": "<text that names the parameter>" }` |
 | 401 | Not logged in | none (no redirect) |
 | 403 | Logged in, but not on the allow-list | none |
