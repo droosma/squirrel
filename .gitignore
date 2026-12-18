@@ -506,6 +506,7 @@ handoff-archive/
 /apm_modules/
 t package (apm install output). Generated, do not commit.
 /.agents/skills/
+factory.local.toml
 /.claude/agents/
 /.claude/skills/
 /.github/agents/
