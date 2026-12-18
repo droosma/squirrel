@@ -1,0 +1,31 @@
+# 2026-12-05. v0.12.1 media self-test on canary 9150 (host i5-3210M): whisper-cli dies with "Illegal instruction".
+# CoS evidence: host flags sse4_2 popcnt avx f16c (no bmi1/bmi2/abm/movbe). objdump of the v0.12.1 whisper-cli:
+# 74 sarx, 20 shlx, 13 rorx, 11 shrx (BMI2), 28 lzcnt, in ggml_compute_forward_* and ggml_thread_apply_affinity. No ymm vpmaddubsw.
+# The build check (deploy/build-whisper.sh) looks only for AVX2/FMA. Blocks #296 (YouTube enable).
+
+[[task]]
+key = "whisper-ivybridge"
+title = "Whisper x64 build: no BMI2 or LZCNT, and a check that runs it on an Ivy Bridge CPU model"
+type = "fix"
+scope = "deploy"
+priority = "p1"
+body = """
+### What to build
+The v0.12.1 `whisper-cli` (x64) crashes with SIGILL on the guest host, an Intel i5-3210M (Ivy Bridge: SSE4.2, POPCNT, AVX, F16C; no BMI1, BMI2, LZCNT, MOVBE, AVX2, FMA). The Chief of Staff ran `objdump -d` on the shipped binary: 74 `sarx`, 20 `shlx`, 13 `rorx`, 11 `shrx` (BMI2) and 28 `lzcnt`, in `ggml_compute_forward_*` and `ggml_thread_apply_affinity`. The ggml CMake turns on instruction options by default when `GGML_NATIVE=OFF` (check `ggml/CMakeLists.txt` and `ggml/src/ggml-cpu/CMakeLists.txt` at tag v1.9.6, cite the lines).
+1. `deploy/build-whisper.sh`, `linux-musl-x64`: turn off every option the host does not have (at least `GGML_BMI2=OFF`; find what adds `lzcnt`, for example `-mlzcnt`, `-mbmi`, `-march` or `GGML_CPU_ALL_VARIANTS`, and turn it off). Keep AVX and F16C. Update the comment and `deploy/proxmox/README.md`.
+2. Replace the instruction grep with a list of every instruction outside the Ivy Bridge set: AVX2, FMA, BMI1 (`andn` with general registers, `bextr`, `blsi`, `blsmsk`, `blsr`, `tzcnt`), BMI2 (`bzhi`, `mulx`, `pdep`, `pext`, `rorx`, `sarx`, `shlx`, `shrx`), `lzcnt`, `movbe`, AVX-512 (`zmm`, `k` mask registers). Note: `lzcnt` and `tzcnt` run as `bsr` and `bsf` on this CPU and give wrong results, so they are also errors.
+3. Stronger check, if it costs less than about 2 CI minutes: run `whisper-cli` on a short sample (for example the jfk.wav sample from the tag with `ggml-tiny.en`, checksum pinned) under `qemu-x86_64 -cpu IvyBridge` (Alpine `qemu-x86_64`), and fail on SIGILL. Check first that qemu raises SIGILL for BMI2 on that CPU model (a 3-line test program with `shlx`). If it does not, keep only the objdump list and say why in the PR.
+4. Add the media self-test to the canary steps in `docs/` (where the release canary is described): run `squirrel-media-selftest` on an x64 guest before a release that changes whisper.
+
+### Value
+Unblocks #296: local transcription works on the owner's host.
+
+### Test plan
+- `deploy/build-whisper.sh out linux-musl-x64` passes, and the objdump list finds none of the instructions above. Paste the counts.
+- The check fails on the v0.12.1 binary (download it from the release) and passes on the new one. Paste both.
+- `factory verify`.
+
+### PR proof
+Not UI. Paste the objdump counts before and after, the qemu run (or why it is not used), and the CI build time.
+"""
+acceptance = ["The x64 whisper-cli holds no BMI1, BMI2, LZCNT, MOVBE, AVX2, FMA or AVX-512 instruction", "The build check fails on the v0.12.1 binary", "Canary docs include the media self-test"]

@@ -1,0 +1,30 @@
+# 2026-12-05. Owner: "When I push from my phone and I have the page open. I would like it to "websocket" add the new pane
+# in there automatically, like a pop in type of deal". CoS: /api/live (LiveProgress.cs) exists but pushes only progress and
+# settled for items in status processing; list.js opens it only when an item is watched. A new item shows only after a reload.
+
+[[task]]
+key = "live-new-items"
+title = "New items pop into the open list over the live socket"
+type = "feat"
+scope = "pwa"
+priority = "p1"
+body = """
+### What to build
+The owner shares a link from the phone while the list is open (on the phone after returning, or on the desktop). The new item must appear in the open list by itself, with a short pop-in animation. Today `/api/live` (`src/Squirrel.Api.Web/LiveProgress.cs`, contract "Live updates" in `docs/capture-contract.md`) sends only `progress` and `settled` for items in status `processing`, and `web/list.js` opens the socket only when an item is watched (`list.js:330`).
+1. **Contract first.** Add a message `{ "type": "created", "id": "…" }`: sent once when a capture that the socket's user may read appears after the socket opened (any client: share target, extension, PWA form). Say how the host detects it (for example the shared once-per-second loop also reads the newest items by `receivedAt` and remembers the ids it has seen; no store change unless needed) and that a client that reconnects reads the first page again. The Azure host still has no `/api/live` (D47). Keep the authorization of the existing socket (allow-list check per second, Origin check).
+2. **PWA.** While the list is visible, keep the socket open (not only when an item is watched); close it when the page is hidden, reconnect and reload the first page when it is visible again (this covers "share on the phone, switch back to the list"). On `created`: read the item with `GET /api/captures/{id}`; if it matches the current filters, search and sort, insert its row at the right place (newest first: at the top) and start the watch for it so its progress bar runs; if it does not match, show a toast "New item not matching filters" (owner decision; reuse SHOW_MS timing and the polite live region) and do not insert the row. Never insert a row twice (the same id may come from the socket and from a reload). Update the count in the header.
+3. **Pop-in.** A short scale-and-fade (about 200 ms) on the new row, in the design tokens of the list rows. With `prefers-reduced-motion: reduce`: no animation. Focus does not move; announce "New item: <title>" in a polite live region for screen readers.
+4. The items the PWA itself saves (the share page on the same device) follow the same path; no special case.
+
+### Value
+The owner sees a shared link land in the open list at once, without a reload.
+
+### Test plan
+- Host: a WebSocket test where a capture is stored after the socket opened gets one `created` message; an item stored before the connect gets none; another user's item gets none (if items are per user); the Azure host maps no `/api/live`.
+- Playwright (mock API with a fake live socket): `created` inserts the row at the top with the pop-in class, the count goes up, a second `created` or a reload for the same id adds no duplicate, a filtered-out item is not inserted, reduced motion has no animation.
+- `factory verify`.
+
+### PR proof
+UI: screenshots in light and dark at 390px and 1280px of the list right after a new item popped in (mid-animation frame or the highlighted row), uploaded to the PR. A short recording (GIF or WebM) of the pop-in, uploaded, if the tooling can make one.
+"""
+acceptance = ["Contract has the created message", "A new capture appears at the top of the open list without a reload", "No duplicate rows", "Pop-in animation, none with reduced motion", "Light and dark proof at 390 and 1280"]

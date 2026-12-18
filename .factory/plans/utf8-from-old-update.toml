@@ -1,0 +1,37 @@
+# 2026-12-12. v0.16.2 on guest 9100: the update from v0.16.1 left the database SQL_ASCII.
+
+[[task]]
+key = "utf8-from-old-update"
+title = "The UTF8 conversion also runs when an older script drives the update"
+type = "fix"
+scope = "deploy"
+priority = "p1"
+body = """
+### What to build
+Evidence (guest 9100, update v0.16.1 -> v0.16.2, 2026-12-12): the update ended healthy, but `squirrel` is still `SQL_ASCII | C`, and the log has no conversion line.
+Cause: `squirrel-update` is the installed script of the old release. Its `cmd_update` calls only `tools` and `runtime` of the new release's script (`deploy/proxmox/install/squirrel.sh:545-550`). `ensure_utf8_database` sits only in the new `cmd_update` (`:553`), so it runs one update later. The deploy test drives the update with the new script and missed this.
+Fix in `deploy/proxmox/install/squirrel.sh`:
+1. Call `ensure_utf8_database` at the end of the `runtime` subcommand too (after `settle_postgresql`). It is a no-op on a UTF8 database, so the second call in `cmd_update` stays harmless.
+2. Add a subcommand `utf8` that runs `ensure_utf8_database`, for a manual run.
+3. CHANGELOG Unreleased, Fixed: the v0.16.2 update from v0.16.1 or older did not convert the database; this release does.
+
+### Value
+Every guest gets the UTF8 database on its first update, whatever release it updates from.
+
+### Program design
+```bash
+runtime) stamp="$(pg_stamp)"; ensure_runtime; settle_postgresql "$stamp"; ensure_media; ensure_utf8_database ;;
+utf8) ensure_utf8_database ;;
+```
+No interface changes.
+
+### Test plan
+In `deploy/test/test-install.sh`:
+- Install a SQL_ASCII database, then run the update with the *previous* release's `squirrel.sh` as `squirrel-update` (the real v0.16.1 path: old `cmd_update` calls the new `runtime`) -> database UTF8, row counts equal, old database kept.
+- `squirrel.sh utf8` on a UTF8 database -> no-op, exit 0.
+- `shellcheck`. Command: `bash deploy/test/test-install.sh` and `factory verify`.
+
+### PR proof
+Captured output of the new test-install checks, as a fenced block. No UI.
+"""
+acceptance = ["An update driven by the old script converts the database", "squirrel.sh utf8 is a no-op on a UTF8 database"]

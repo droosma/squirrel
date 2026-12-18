@@ -1,0 +1,25 @@
+# v0.5.0: displayTitle (#148) and the 30 review findings (#99-#128), 2026-12-03.
+# 0.5.0, not 0.4.2: the release adds features (displayTitle, tag undo, processed filter), and CHANGELOG.md follows SemVer.
+
+[[task]]
+key = "release-notes-050"
+title = "Prepare the v0.5.0 release notes"
+priority = "p1"
+body = """
+### What to build
+Turn `## [Unreleased]` in `CHANGELOG.md` into `## [0.5.0] - <date of merge>` with a one-line release summary, and leave a new empty `## [Unreleased]`. Keep the entry that is already in Unreleased (#103). Fill it from every PR merged since the `v0.4.1` tag (`git log v0.4.1..origin/main`). Keep a Changelog 1.1.0 sections (Added, Changed, Fixed, Security where it applies). User-facing wording, one line per change. Group CI-only and test-only changes into one line or leave them out. No "Known limits" section (owner rule). Update the compare links at the end of the file. Update the version examples (`v0.4.1`) in README.md and deploy/proxmox/README.md where they mean "the newest release".
+
+### Value
+`release.yml` refuses a tag without a `## [0.5.0]` section (D57). The owner's instance on potato (guest 9101) needs displayTitle and the review fixes.
+
+### Program design
+No code. Do not create tags or releases: the Chief of Staff does that.
+
+### Test plan
+- `deploy/release-notes.sh 0.5.0` prints a non-empty section and exits 0.
+- `factory verify`.
+
+### PR proof
+Paste the output of `deploy/release-notes.sh 0.5.0`. Docs only.
+"""
+acceptance = ["CHANGELOG.md has a filled 0.5.0 section and an empty Unreleased section", "deploy/release-notes.sh 0.5.0 prints it"]

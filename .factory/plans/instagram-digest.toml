@@ -1,0 +1,378 @@
+# 2026-12-11. Owner decisions (this conversation):
+# - Output: a cross-item topic digest over every saved item (not Instagram only), built by a button in the PWA (manual).
+# - Lists: reels name books, skills and GitHub repos; the digest collects them.
+# - Research: Claude WebSearch in the headless run; book facts from Open Library and Google Books; repos via GitHubLinks.
+# - Caption plus audio transcript. The transcript is built in #351 (Media), not here; this plan reads it when present.
+# - Comments: the reel author's own replies and pinned comment only. The owner states a signed agreement covers
+#   auto transcripts and comments; that agreement is the owner's responsibility, not checked by the factory.
+# - Browser: fallback for needs-extractor items, any site, no terms check, no robots.txt (owner decision; risk accepted).
+# - Transcription engine: both, by config, whisper default (#351).
+# Related open work: #351 (transcript), #20 (digests, TTS, research runs; overlaps the digest), #3 (.NET 11).
+# Order: the browser and comment tasks need the Ubuntu base (plan ubuntu-base.toml). Link them to its issues after that plan is applied.
+
+[[task]]
+key = "ig.design"
+title = "Contract and design for the reel analysis: steps, digest, comments and browser"
+type = "docs"
+scope = "design"
+priority = "p1"
+body = """
+### What to build
+Contract first (CLAUDE.md). Edit `docs/pipeline-contract.md`, `docs/capture-contract.md` and `DESIGN.md`:
+1. Step order: `fetch`, `extract`, `summarise`, `links`, `distil` (D83, already on origin/main, gives each item its topics, at most 3), then new steps `research` and `lists` (see below). Update the `PipelineSteps.InOrder` list in the contract text. Reel transcripts come from #351 and must be in the item text before `distil` runs.
+2. New step `research` (handler `ClaudeResearch`): one headless Claude run with WebSearch allowed. Input: `text`, `title`. Output artifact `research` (JSON): `books[]`, `skills[]`, `repos[]` (no topics: D83 owns topics, to avoid two topic sets), each with a `source` URL when Claude found one. No write to the item status.
+3. New step `lists` (handler `ListFacts`): deterministic. Confirms books through Open Library and Google Books and repos through `GitHubLinks`. No Claude call. Output: item field `lists` (jsonb, nullable, expand only).
+4. Digest: no new table. The digest is kg-4 (docs/design/knowledge-graph.md sections 4.3 and 6), stored in the existing `topics.digest` column with `IKnowledgeStore.SetDigestAsync`. It runs only when the owner presses the button (`POST /api/topics/digest`, owner decision 2026-12-11), and the same press starts the `distil-backfill` job so older items get topics. Reading is kg-5 contract v7 (`GET /api/topics`, `GET /api/topics/{id}`, section 9.1), extended with a `lists` section (books, skills, repos from the item field `lists`). Scope: every saved item (owner decision).
+5. Comments: a new handler `InstagramComments` reads only the reel author's own replies and the pinned comment. No other comments are read. It writes artifact `comments` (author replies only).
+6. Browser fallback: a handler `BrowserFetch` (agent-browser CLI on the new base) runs only when a fetch or extract step gives `needs-extractor`. Any site, no terms check (owner decision). Per run: a hard timeout and a kill of the child browser process when the run ends.
+7. Record in DESIGN.md: the owner's signed agreement covers transcripts and comments (owner statement, 2026-12-11); the terms risk for the browser and the comments is accepted by the owner; #3 and #20 relationships.
+8. Expand/contract: every new column is nullable; the old release still reads the item.
+
+Cite every claim about Open Library and Google Books API limits from their docs. No number without a source.
+
+### Value
+One agreed shape before any code, so the seven build tasks do not drift.
+
+### Program design
+No code. Contract text only. Interface names used in later tasks: `IHandler` (existing), `PipelineSteps.Research`, `PipelineSteps.Lists`, `Artifacts.Research`, `Artifacts.Comments`.
+
+### Test plan
+- Each new name appears once in the contract and in DESIGN.md with the same spelling.
+- `grep -n "research\\|lists\\|topics/digest\\|InstagramComments\\|BrowserFetch" docs/*.md DESIGN.md` shows all of them.
+- Command: the grep above.
+
+### PR proof
+Documentation only. Proof is not applicable.
+"""
+acceptance = [
+  "Both contracts list the new steps, endpoints and artifacts with the same names",
+  "The owner's agreement and the accepted terms risk are recorded in DESIGN.md",
+]
+
+[[task]]
+key = "ig.research"
+title = "Research step: Claude with WebSearch checks books, skills and repos"
+type = "feat"
+scope = "pipeline"
+priority = "p1"
+blocked_by = ["ig.design", "#351"]
+body = """
+### What to build
+`src/Squirrel.Pipeline/ClaudeResearch.cs` (new) and the registration in `src/Squirrel.Worker/WorkerSetup.cs`.
+1. Handler `ClaudeResearch : IHandler`, step `research`, version 1, configuration string includes the model and the search limit.
+2. The prompt asks for JSON only (books, skills, repos, each with a source URL when found). The item text is untrusted: keep it inside the same nonce block as the summary prompt (#118). Claude may return any value; the worker validates it.
+3. Run Claude Code headless with the `WebSearch` tool allowed and a limit on searches per item (default 6, config `Research:MaxSearches`).
+4. Map a usage or rate limit to `blocked-quota` the same way `ClaudeCodeHeadless` does (D52).
+5. Store the output as artifact `research`. A run with no output stores nothing.
+6. Before relying on it, prove that WebSearch works in print mode (`claude -p` with `--allowedTools WebSearch`). The docs confirm the flag and the tool name, not the combination (verified 2026-12-11, code.claude.com cli-reference and tools-reference). If it does not work, stop and report; do not fall back to unrestricted tools.
+
+### Value
+Each reel gets the books, skills and repos it names, checked against the web. Topics come from D83 `distil`.
+
+### Program design
+```csharp
+public sealed class ClaudeResearch(IClaudeCli claude, ResearchOptions options) : IHandler
+{
+    public string Step => PipelineSteps.Research;
+    public string Name => "ClaudeResearch";
+    public string Version => "1";
+    public string Configuration => $"model={options.Model};maxSearches={options.MaxSearches}";
+    public IReadOnlyList<string> Inputs => [Artifacts.Text, Artifacts.Title];
+    public IReadOnlyList<string> Outputs => [Artifacts.Research];
+    public bool CanHandle(CaptureItem item) => true;
+    public Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken);
+}
+```
+Call flow: read `text` and `title` artifacts, build the prompt, run `IClaudeCli`, validate the JSON against the shape above, store `research`.
+
+### Test plan
+- A reel caption that names "github.com/example/tool" and two books -> output lists one repo and two books with sources.
+- Claude output that is not JSON -> step `failed` with an error; no artifact stored.
+- Output with a `books` entry that has no source -> kept but marked `unverified`.
+- Usage limit text on stdout -> `blocked-quota`, attempt not counted (D52).
+- Isolation: `IClaudeCli` is a fake; no network.
+- Command: `dotnet test Squirrel.slnx --filter FullyQualifiedName~ClaudeResearch`.
+
+### PR proof
+Captured output of the test run, pasted in the PR as a fenced block. No user-facing UI.
+"""
+acceptance = [
+  "The research artifact holds books, skills and repos as validated JSON",
+  "A usage limit gives blocked-quota and does not count the attempt",
+  "Untrusted text stays inside the nonce block",
+]
+
+[[task]]
+key = "ig.lists"
+title = "Lists step: confirm books through Open Library and Google Books"
+type = "feat"
+scope = "pipeline"
+priority = "p1"
+blocked_by = ["ig.design"]
+body = """
+### What to build
+`src/Squirrel.Pipeline/ListFacts.cs` (new) and registration in `WorkerSetup.cs`.
+1. Handler `ListFacts : IHandler`, step `lists`, no Claude call. Input artifact `research`.
+2. For each book in `research.books`: query Open Library search (`/search.json`) and the Google Books volumes API (`/books/v1/volumes`). Google Books needs an API key for public data (verified 2026-12-11, developers.google.com/books/docs/v1/using): read it from the environment variable `GoogleBooks__ApiKey`, never from a file in the repo. Send a descriptive User-Agent to Open Library (verified: unidentified 1 request per second, identified 3 per second, openlibrary.org/developers/api). Keep the first match with title, author and a link. Mark as `confirmed` when the title and first author match the research entry, else `unconfirmed`.
+3. Repos go to the existing `GitHubLinks` check, not a new call. Skills: no external check; kept as `unverified`.
+4. Retry with backoff on 429 and 5xx (max 3 tries). A conservative delay between requests (at least 1 second; Open Library's identified limit is 3 per second). Write results to the item as they come, so an interrupted run loses at most one item.
+5. An API error gives a `done` step with an `error` field; the item status does not change.
+
+### Value
+The book and repo list is checked against two catalogues, not only the model's memory.
+
+### Program design
+```csharp
+public sealed record ListEntry(string Kind, string Title, string? Author, string? Url, string Status);
+
+public sealed class ListFacts(IBookCatalogue catalogue, ListOptions options) : IHandler
+{
+    public string Step => PipelineSteps.Lists;
+    public string Name => "ListFacts";
+    public string Version => "1";
+    public IReadOnlyList<string> Inputs => [Artifacts.Research];
+    public IReadOnlyList<string> Outputs => [];
+    public bool CanHandle(CaptureItem item) => true;
+}
+```
+`IBookCatalogue` has two adapters (Open Library, Google Books). The first match wins.
+
+### Test plan
+- Open Library returns a title and author that match -> `confirmed` with the Open Library URL.
+- Google Books returns no match -> `unconfirmed`, no URL.
+- A 429 then a 200 -> one retry, then `confirmed`.
+- Three 429 -> `done` step with `error`; item status unchanged.
+- Isolation: fake `HttpMessageHandler`; no real network in tests.
+- Command: `dotnet test Squirrel.slnx --filter FullyQualifiedName~ListFacts`.
+
+### PR proof
+Captured test output in the PR as a fenced block. No user-facing UI.
+"""
+acceptance = [
+  "Book entries are confirmed only when title and first author match",
+  "Retry, backoff and delay follow the working rules; an error never changes the item status",
+]
+
+[[task]]
+key = "ig.digest"
+title = "Digest: a manual POST that groups every item's D83 topics and lists"
+type = "feat"
+scope = "api"
+priority = "p1"
+# Native blockers on #384 still name #382 and #383 (created before this change); only #381 is needed. Remove those two by hand.
+blocked_by = ["ig.design"]
+body = """
+### What to build
+This is kg-4 from `docs/design/knowledge-graph.md` (sections 4.3 and 6), with the owner's trigger: the digest runs only when the owner asks (decision 2026-12-11, to control Claude usage). No new `digests` table: the digest lives in the existing `topics.digest` column (migration `20261205142146_KnowledgeStore`) and is written with `IKnowledgeStore.SetDigestAsync`.
+1. Contract first: job kinds `topic-digest` and `distil-backfill` in `docs/pipeline-contract.md`; endpoint `POST /api/topics/digest` (owner only, cookie, like `/api/tokens`, D68) in `docs/capture-contract.md`. The worker handles a known kind and still poisons an unknown one (`JobProcessor.cs:76`).
+2. `POST /api/topics/digest` enqueues one `topic-digest` job in lane `knowledge` and returns 202 with the job id. A second press while that job is queued returns the same job id.
+3. Per topic, the job folds in only the items that joined since the last build (section 4.3): input = the current digest (about 1500 characters at most), the new items' summaries and claims, and the topic description. Never the old items' text. Store `built_from_item_count`, `digest_version` and the last item id (nullable columns, expand only, if they do not exist yet).
+4. Backfill (section 6): job `distil-backfill` in lane `knowledge` for items with a `summary` and no `distil` result, newest first, batches of 20, daily cap `Knowledge:BackfillPerDay` (default 50), only when lanes `default` and `media` are empty. The button also starts one backfill pass. `blocked-quota` pauses both jobs (D52).
+5. Items with no topic yet are counted as `skipped` in the job result, not failed.
+
+Out of scope: the read endpoints and the PWA view (#385), MCP topic tools (#18, after #385), accept and dismiss (#19), research runs (#20, kg-7).
+
+### Value
+Every saved item, old and new, feeds the topics. Claude usage is spent only when the owner presses the button.
+
+### Program design
+```csharp
+public static class JobKinds
+{
+    public const string TopicDigest = "topic-digest";
+    public const string DistilBackfill = "distil-backfill";
+}
+
+public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude, KnowledgeOptions options)
+{
+    public Task<TopicDigestResult> RunAsync(KnowledgeOwner owner, CancellationToken cancellationToken);
+}
+
+public sealed record TopicDigestResult(int TopicsUpdated, int ItemsFolded, int Skipped);
+```
+Call flow: `POST /api/topics/digest` -> enqueue (lane `knowledge`) -> worker claims `topic-digest` -> per topic: read the items added since the stored last item id -> one Claude call -> `SetDigestAsync`.
+
+### Test plan
+- A second item changes the digest, and the first item's text is not in the prompt (assert on the fake CLI input).
+- Two presses while the job is queued -> one job.
+- Backfill resumes after a crash (select "no distil result"), stops at the daily cap, and pauses on `blocked-quota`.
+- An unknown job kind is still poisoned.
+- Isolation: fake `IClaudeCli`; Postgres through Testcontainers, as in the existing suite.
+- Command: `dotnet test Squirrel.slnx --filter "FullyQualifiedName~TopicDigest|FullyQualifiedName~DistilBackfill"`.
+
+### PR proof
+Captured output of the POST and of the job result on a seeded database (topics updated, items folded, skipped), in the PR as a fenced block.
+"""
+acceptance = [
+  "POST /api/topics/digest enqueues one topic-digest job and returns 202",
+  "A digest folds in only new items and is stored in topics.digest",
+  "The backfill gives older items topics within the daily cap",
+]
+
+[[task]]
+key = "ig.pwa"
+title = "PWA: a Build digest button and a digest page"
+type = "feat"
+scope = "pwa"
+priority = "p1"
+blocked_by = ["ig.digest", "ig.lists"]
+body = """
+### What to build
+This is the web half of kg-5 (`docs/design/knowledge-graph.md` section 9.1), plus the lists. Contract v7 first, in `docs/capture-contract.md`:
+1. `GET /api/topics`: name, kind, state, item count, last item date, digest first 200 characters.
+2. `GET /api/topics/{id}`: digest, items, entities, open questions, and a new section `lists`: the books, skills and repos from the `lists` field (#383) of the topic's items, each with the item ids behind it.
+3. Endpoints live in Core and are mapped only on the web host. The Azure host does not map them (D47).
+4. PWA: a Topics view in the filter pane next to tags (D64), a topic chip on each item, and a "Build digest" button that calls `POST /api/topics/digest` (#384) and shows a busy state until the job ends.
+5. A topic page: digest, items, and the lists (books, skills, repos), each entry linking to its items. Everything the model wrote is shown as text (D21).
+
+Out of scope: accept and dismiss (#19), MCP topic tools (#18).
+
+### Value
+The owner presses one button and then reads each topic with its digest and the books, skills and repos that its items name.
+
+### Program design
+```csharp
+public sealed record TopicListItem(string Id, string Name, string Kind, string State, int ItemCount, string? LastItemAt, string? DigestPreview);
+public sealed record TopicDetail(string Id, string Name, string? Digest, IReadOnlyList<Guid> ItemIds, TopicLists Lists);
+public sealed record TopicLists(IReadOnlyList<ListEntryRef> Books, IReadOnlyList<ListEntryRef> Skills, IReadOnlyList<ListEntryRef> Repos);
+public sealed record ListEntryRef(string Title, string? Url, string Status, IReadOnlyList<Guid> ItemIds);
+```
+The PWA keeps no new storage; topic state comes only from these endpoints.
+
+### Test plan
+- `GET /api/topics` without a cookie -> 401; another owner's topic -> 404; unknown id -> 404; the Azure host does not map the routes.
+- Two items in one topic name the same repo -> one `repos` entry with both item ids.
+- Playwright with the mock API: press "Build digest" -> busy state -> topic page shows the digest and the lists.
+- A digest that contains `<script>` is shown as text.
+- Commands: `dotnet test Squirrel.slnx --filter FullyQualifiedName~Topics`, `cd web && npm test`, and the E2E suite.
+
+### PR proof
+Upload and embed a screenshot of the Topics view and of one topic page with its lists, from the E2E run.
+"""
+acceptance = [
+  "GET /api/topics and GET /api/topics/{id} follow contract v7, with the lists section",
+  "The Build digest button shows a busy state and then the updated topics",
+  "Model output is shown as text only",
+]
+
+[[task]]
+key = "ig.browser"
+title = "Browser fallback: agent-browser for needs-extractor items, any site, no terms check"
+type = "feat"
+scope = "pipeline"
+priority = "p2"
+blocked_by = ["#375", "#378"]
+body = """
+### What to build
+1. Install agent-browser on the new Ubuntu LXC (task `ubuntu.install` in plan ubuntu-base; link the dependency to its issue once applied). Chrome for Testing is glibc, so the default download works on Ubuntu.
+2. Handler `BrowserFetch : IHandler`, step `fetch` as a fallback: runs only when the HTTP fetch gives `needs-extractor`. Any site. No terms check and no robots.txt (owner decision 2026-12-11, risk accepted).
+3. Per run: a hard timeout (config `Browser:TimeoutSeconds`, default 60) and a kill of the child browser process when the run ends, also after a crash (issue #200 shows orphaned headless Chrome).
+4. Store the rendered HTML as artifact `page.html` so the extract steps read it as before.
+5. Keep the untrusted page out of any prompt: the browser step only returns HTML.
+
+### Value
+Pages that need JavaScript can be read when the plain fetch cannot.
+
+### Program design
+```csharp
+public sealed class BrowserFetch(IBrowserDriver driver, BrowserOptions options) : IHandler
+{
+    public string Step => PipelineSteps.Fetch;
+    public string Name => "BrowserFetch";
+    public string Version => "1";
+    public IReadOnlyList<string> Inputs => [];
+    public IReadOnlyList<string> Outputs => [Artifacts.Html, Artifacts.Page];
+    public bool CanHandle(CaptureItem item) => true;
+}
+```
+`IBrowserDriver` wraps the agent-browser CLI. The adapter is the only code that starts a process.
+
+### Test plan
+- A page that needs JavaScript -> HTML with the rendered text is stored.
+- A page that never finishes -> the run stops at the timeout, the child process is gone (checked with a process list in the test).
+- The worker crashes mid-run -> on restart no browser process of the job remains.
+- Isolation: `IBrowserDriver` fake in unit tests; one real-browser test marked as an integration test, run only on the Ubuntu host.
+- Command: `dotnet test Squirrel.slnx --filter FullyQualifiedName~BrowserFetch`.
+
+### PR proof
+Captured output of the integration run on the Ubuntu host (page title and step result), pasted as a fenced block.
+"""
+acceptance = [
+  "A needs-extractor item is retried through the browser and its rendered HTML is stored",
+  "No browser process survives a timeout or a crash",
+]
+
+[[task]]
+key = "ig.comments"
+title = "Comments: read only the reel author's replies and pinned comment"
+type = "feat"
+scope = "pipeline"
+priority = "p2"
+blocked_by = ["ig.browser"]
+body = """
+### What to build
+1. Handler `InstagramComments : IHandler`, step `extract`, only for `instagram` items of type reel.
+2. Read only the post author's own replies and the pinned comment. Every other comment is dropped before storage.
+3. Store artifact `comments` (author replies only). Add the author's replies to the item text after the caption, so `research` and `lists` read them.
+4. Verify first that the comments are reachable with the browser fallback and not by a new unauthenticated request. Record the result in the PR.
+5. The owner's signed agreement covers comments (owner statement, 2026-12-11).
+6. Source note (verified 2026-12-11, yt-dlp instagram.py): yt-dlp sets comments from the embedded data for posts and reels without --write-comments. The yt-dlp Instagram extractor is marked "Currently broken" in supportedsites.md, and this was not tested live. Try this route first, shared with #351's yt-dlp. Use the browser (#386) only when this route gives no comments. Re-check the blocked_by once the route is tested. Record that statement in the PR body; the factory does not check the agreement.
+
+### Value
+Reel authors often post the repo or book link in a reply. The step keeps that link.
+
+### Program design
+```csharp
+public sealed record CommentRead(string Text, bool IsAuthor, bool IsPinned);
+public static IReadOnlyList<CommentRead> KeepAuthorOnly(IEnumerable<CommentRead> all);
+```
+No change to the public API.
+
+### Test plan
+- Comments by the author and by two others -> only the author's replies remain.
+- A pinned comment by another user -> kept (pinned), marked `IsPinned`.
+- A reel with no author replies -> artifact `comments` is empty; no error.
+- Isolation: fixture HTML of a reel page, no network.
+- Command: `dotnet test Squirrel.slnx --filter FullyQualifiedName~InstagramComments`.
+
+### PR proof
+Captured test output in the PR as a fenced block, plus the fixture file name. No user-facing UI.
+"""
+acceptance = [
+  "Only the author's replies and the pinned comment are stored",
+  "The PR records how comments were reached and the owner's agreement statement",
+]
+
+[[task]]
+key = "ig.e2e"
+title = "End-to-end proof: one reel through research, lists and the digest"
+type = "test"
+scope = "pipeline"
+priority = "p2"
+blocked_by = ["ig.research", "ig.lists", "ig.digest", "ig.pwa"]
+body = """
+### What to build
+An end-to-end test that takes one saved Instagram reel fixture (caption, one author reply with a repo link, one book title) through `research`, `lists` and the digest, and checks the topic page content (#385).
+1. Fixture under `tests/fixtures/instagram/` (no real account data; invented names).
+2. The test runs the worker steps against Postgres (Testcontainers, as the existing suite does) and the fake web host.
+3. Assertions: the repo appears in `repos` with `confirmed`; the book appears in `books`; the topic page links back to the item.
+
+### Value
+Proves the whole path works once, so later changes break a test instead of the output.
+
+### Program design
+No interface change. Uses the existing test harness.
+
+### Test plan
+- The digest contains the repo with status `confirmed` and the item id.
+- The book has status `confirmed` only when the fake catalogue matches.
+- The second run of the digest job gives the same sections (idempotent).
+- Command: `dotnet test Squirrel.slnx --filter FullyQualifiedName~InstagramDigestE2E`.
+
+### PR proof
+Captured test output in the PR as a fenced block.
+"""
+acceptance = [
+  "The fixture reel produces the expected repo, book and digest entries",
+  "A second run of the digest gives the same sections",
+]

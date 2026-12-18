@@ -1,0 +1,42 @@
+# 2026-12-12. The first Ubuntu install on pve-dev (guest 9100, v0.14.0) failed: "cosign: command not found".
+# pct exec runs with PATH=/sbin:/bin:/usr/sbin:/usr/bin (checked in guest 9100). D87 moved cosign and qjs to /usr/local/bin.
+
+[[task]]
+key = "fix-local-bin-path"
+title = "Find the pinned tools in /usr/local/bin when PATH is short"
+type = "fix"
+scope = "deploy"
+priority = "p0"
+body = """
+### What to build
+The v0.14.0 install fails in a new Proxmox guest. Evidence from guest 9100 on pve-dev (2026-12-12):
+- `squirrel.sh` installs `/usr/local/bin/cosign` (`ensure_cosign`, SHA-256 checked), then `verify_provenance` calls bare `cosign` (`deploy/proxmox/install/squirrel.sh:170`) -> `cosign: command not found` -> "has no valid build provenance".
+- `pct exec 9100 -- sh -c 'echo $PATH'` prints `/sbin:/bin:/usr/sbin:/usr/bin`. `/usr/local/bin/cosign version` works.
+- Under Alpine, cosign came from apk in `/usr/bin`, so the D87 move to pinned binaries in `/usr/local/bin` exposed this.
+- cron also runs with a short PATH (`/usr/bin:/bin`), so the scheduled `squirrel-update` (setup_cron) and the yt-dlp lookup of `qjs` have the same problem.
+
+Fix: at the top of every script in `deploy/proxmox/install/` that runs as root or from cron (`squirrel.sh`, `squirrel-install.sh`, `squirrel-ytdlp-update.sh`, `squirrel-media-selftest.sh`), set
+`PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` and export it. Check the child-user paths (`as_worker`, doas) keep `/usr/local/bin` for `qjs`.
+Add a CHANGELOG `## [Unreleased]` Fixed line: the first install on a new Ubuntu guest fails with "cosign: command not found" (v0.14.0).
+
+### Value
+The owner can install v0.14.0's successor on Proxmox, and the scheduled update works. This blocks the Ubuntu move (D87).
+
+### Program design
+```bash
+# pct exec and cron start with a short PATH; the pinned tools (D87 d) live in /usr/local/bin.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+```
+No interface changes.
+
+### Test plan
+- New case in `deploy/test/test-install.sh` (runs in the Ubuntu systemd container of `deploy/test/lxc-emulation.Dockerfile`): run the first install with `env PATH=/sbin:/bin:/usr/sbin:/usr/bin`, as `pct exec` does -> provenance check passes, install healthy.
+- New case: `squirrel-update` under `env -i PATH=/usr/bin:/bin` (the cron PATH) -> it finds cosign and checks the release.
+- Remove the PATH line from `squirrel.sh` -> the new case fails (show this once in the PR).
+- `shellcheck` on the changed scripts.
+- Command: `bash deploy/test/test-install.sh` and `factory verify`.
+
+### PR proof
+Captured output of the two new test cases (pass) and of the failing case without the fix, as fenced blocks in the PR.
+"""
+acceptance = ["The first install succeeds when PATH is /sbin:/bin:/usr/sbin:/usr/bin", "squirrel-update finds cosign under the cron PATH", "A deploy test covers both PATH cases"]

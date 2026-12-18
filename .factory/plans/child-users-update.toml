@@ -1,0 +1,30 @@
+# 2026-12-05. PR #342 (#327, SEC-12-05, D82) adds the squirrel-media and squirrel-claude child users, doas and claude.env
+# only in squirrel-install.sh (fresh installs). squirrel.sh (the update path) does not create them, so existing guests
+# (potato 9101) keep the token in worker.env and run children as the worker. Safe (no break), but not hardened.
+
+[[task]]
+key = "child-users-update"
+title = "Existing guests get the child users and claude.env during the update (SEC-12-05 follow-up)"
+type = "fix"
+scope = "deploy"
+priority = "p2"
+body = """
+### What to build
+PR #342 (D82) runs yt-dlp, ffmpeg, whisper and Claude Code as `squirrel-media` and `squirrel-claude` through `doas`. Only `squirrel-install.sh` creates the users, the doas rule, `/etc/squirrel/claude.env` and the `SQUIRREL_MEDIA_USER` / `SQUIRREL_CLAUDE_USER` lines. An updated guest gets none of it, so the worker keeps the Claude token and runs every child as itself.
+1. Bring an existing guest to the same state during the update, idempotently: install `doas`, create the two users, write the doas rule, move `SQUIRREL_CLAUDE_TOKEN` from `worker.env` to `claude.env` (root:squirrel-claude 0640), add the two user lines to `worker.env`, set the media folder group as the installer does. Never print the token.
+2. Old-hook rule: the update of the previous release (v0.12.1) calls only `squirrel.sh tools <new>` and `squirrel.sh runtime` of the new script. Put the step where that old update reaches it, and make it run before the new worker starts.
+3. Order matters: the worker of the new release reads the user lines; the old release (rollback) must keep working after the move. Check: the old worker reads the token from `worker.env`. If a rollback would lose Claude, keep the token in both files for one release (expand/contract) and remove it from `worker.env` in a later release. Say which you chose and why.
+4. Share the code with `squirrel-install.sh` (one function), do not copy it.
+
+### Value
+The owner's guest gets the SEC-12-05 hardening, not only fresh installs.
+
+### Test plan
+- `deploy/test/test-install.sh`: an update from v0.12.1 ends with the two users, the doas rule, claude.env, and the install-test lines from #342 passing (`squirrel-claude cannot read worker.env`, `the worker has no Claude token in its environment`, and so on). A second update is a no-op.
+- A rollback to v0.12.1 after the update still summarises (or the test proves the token stays readable for it).
+- Run the deploy tests (`deploy-tests.yml`, workflow_dispatch on the branch) and paste the result. `factory verify`.
+
+### PR proof
+Not UI. Paste the update-path test output and the rollback check.
+"""
+acceptance = ["An updated guest has the child users, doas rule and claude.env", "The worker on an updated guest has no Claude token in its environment", "A rollback to the previous release still works", "Deploy tests pass on the branch"]

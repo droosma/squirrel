@@ -1,0 +1,112 @@
+# Design polish after v0.10.0, 2026-12-05. The CoS compared main (81312c8) in light and dark, at 390px and 1280px, with the design boards
+# (proof/234-contract-v4-boards, boards 2 and 3). Owner rule 2026-12-05: no approval needed; dog-food and improve.
+
+[[task]]
+key = "untitled-rows"
+title = "List: an item without a title shows its short link once"
+type = "fix"
+scope = "pwa"
+priority = "p1"
+body = """
+### What to build
+An item without a title (and without a display title) now shows its full URL with the scheme as the title (`https://example.com/members/article`), the title breaks inside a word ("articl" / "e"), and the same link repeats on the URL line below. The design (board 2, "example.com/members/article") shows the short link once.
+- When a row has no title, the title is `displayUrl(url)` and the URL line is not shown (the title links to the full URL like the URL line does now).
+- Long titles and links break at `/`, `?`, `-` or spaces before they break inside a word (for example `overflow-wrap: break-word` instead of `anywhere`, plus `<wbr>` after `/` in link text if needed). Check 390px and the desktop grid.
+- `web/list.js`, `web/lib/row-rules.js`, `web/app.css`; run `node extension/tools/copy-shared.mjs` if shared CSS changes.
+
+### Value
+Many web captures have no title until the pipeline runs or when it fails. Those rows are the ones the owner looks at most.
+
+### Program design
+```js
+// web/lib/row-rules.js (pure)
+export function rowHeading(item) // { title, showUrlLine }: display title, else title, else displayUrl(url) with showUrlLine false
+```
+
+### Test plan
+- `rowHeading` table: display title, title only, neither (URL), no URL and no title (the existing fallback).
+- e2e (mock API): an untitled failed item shows `example.com/members/article` once and no `https://`.
+- `npm test --prefix web`, `npm test --prefix extension`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing. Upload light and dark screenshots at 390px and 1280px of a list with an untitled failed row. Proof branch `proof/<issue>-<slug>`, raw.githubusercontent.com links, `gh pr edit <N> --body-file` (#193).
+"""
+acceptance = ["An untitled row shows displayUrl once, no scheme", "No word breaks inside a word at 390px for the test data"]
+
+[[task]]
+key = "problem-contract"
+title = "API: list items carry the reason a problem item stopped"
+type = "feat"
+scope = "api"
+priority = "p1"
+body = """
+### What to build
+The design shows why a problem item stopped ("fetch: the page answered 403", board 2). List items carry no steps (v3, BUG-9), so the PWA cannot show it.
+- Change `docs/capture-contract.md` first: contract v5 adds `problem` to list items and to `GET /api/captures/{id}`: `{ "step": "<step>", "message": "<text, at most 200 characters>" }` for an item whose status is `failed`, `needs-extractor` or `blocked-*`, from the latest failed step result. `null` for every other item, and `null` when the host has no step store (Azure, D47). Additive: old clients ignore it. Record the decision in DESIGN.md (next D number).
+- The API host fills `problem` with one batched step-store read per page, only for rows with a problem status. No N+1 reads.
+- If `IStepStore` needs a new batched method, add it to the shared step-store adapter suite and to every step store (in-memory, PostgreSQL). Cosmos has no step store (D47): no Cosmos work.
+- No schema change is expected. If one is needed, follow the expand/contract rules in CLAUDE.md.
+
+### Value
+The owner sees at a glance why an item stopped, without opening Details.
+
+### Test plan
+- Contract test: a failed item with a failed `fetch` result lists `problem.step == "fetch"` and the message; a summarised item lists `problem: null`; a message over 200 characters is cut.
+- Shared adapter suite for any new step-store method (in-memory and PostgreSQL).
+- `factory verify`.
+
+### PR proof
+API change: paste the captured JSON of a list response with a problem item from the host test, and the test output.
+"""
+acceptance = ["Contract v5 documents problem", "List and get return problem for problem items, null otherwise", "One batched step-store read per page"]
+
+[[task]]
+key = "problem-line"
+title = "List: a problem card shows the reason it stopped"
+type = "feat"
+scope = "pwa"
+priority = "p1"
+blocked_by = ["problem-contract"]
+body = """
+### What to build
+Show `problem` (contract v5) on problem cards as in board 2: the voice line, then `<step>: <message>` in the warn colour, then Retry. When `problem` is null, keep the status help text (`statusHelp`). When both exist and the help text adds something (for example the quota text "No action needed"), show the help text under the problem line.
+- `web/list.js`, `web/lib/row-rules.js`; the live update path (`onProgress` / row refresh) must update the line too.
+
+### Value
+Matches the design and saves a tap on Details for every failed item.
+
+### Test plan
+- Unit: the line text for problem present, null, and a quota status.
+- e2e (mock API with `problem` on a failed item): the card shows `fetch: the page answered 403` with the warn class, then Retry.
+- `npm test --prefix web`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing. Upload light and dark screenshots at 390px and 1280px of a failed card with a problem line, next to board 2. Proof branch `proof/<issue>-<slug>`, raw.githubusercontent.com links, `gh pr edit <N> --body-file` (#193).
+"""
+acceptance = ["A failed card shows step: message in the warn colour", "Null problem keeps the help text"]
+
+[[task]]
+key = "small-polish"
+title = "List: small design gaps at phone width"
+type = "fix"
+scope = "pwa"
+priority = "p2"
+body = """
+### What to build
+Gaps between main (81312c8) and the design boards at 390px:
+- The search placeholder is cut ("Search note, title, linl") because the Filters button is wide. Make the full placeholder fit at 390px (smaller Filters padding or gap, as in board 2), without a tap target under 44px.
+- Captured rows use the large squirrel. Board 2 shows the small Holding squirrel for a queued row, next to the empty bar.
+- Tag chips in the filter pane read `# ml`; card pills read `ml` (#237). Drop the `#` in the filter pane too.
+- `web/list.js`, `web/app.css`; run `node extension/tools/copy-shared.mjs` if shared CSS changes.
+
+### Value
+The phone list matches the design the owner approved.
+
+### Test plan
+- e2e: the search input's placeholder is not truncated at 390px (scrollWidth <= clientWidth); filter tag chips have no `#`.
+- `npm test --prefix web`, `npm test --prefix extension`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing. Upload light and dark screenshots at 390px of the list top and a captured row, and of the open filter pane. Proof branch `proof/<issue>-<slug>`, raw.githubusercontent.com links, `gh pr edit <N> --body-file` (#193).
+"""
+acceptance = ["Placeholder fits at 390px", "Captured rows use the small squirrel", "Filter tag chips have no #"]

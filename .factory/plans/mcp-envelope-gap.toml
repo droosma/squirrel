@@ -1,0 +1,26 @@
+# 2026-12-05. CoS review of PR #305 (#276 envelope): two fields outside D69's list can carry remote or model text.
+
+[[task]]
+key = "mcp-envelope-gap"
+title = "MCP: also wrap step errors and suggested tags as untrusted"
+type = "fix"
+scope = "mcp"
+priority = "p2"
+body = """
+### What to build
+`src/Squirrel.Mcp/UntrustedContent.cs` wraps `title`, `displayTitle`, `note`, `summary` and `text` (D69). Two more fields can hold text that an outsider or the model controls:
+- step `error` in `get_item` (for example `youtube-extractor-failed: <first line of the error>` quotes yt-dlp output, which can include remote text; HTTP error texts can quote a page).
+- suggested tags and `displayTitle`-like model output in step results (`suggestedTags`, any free-text field inside a step `result`).
+Wrap them with source `pipeline-error` and `model-generated`. Update D69 and the contract section for the envelope first. Keep trusted fields (ids, status, dates, counts, tag names chosen by the owner) outside.
+
+### Value
+A connected Claude session cannot be steered through an error message or a suggested tag.
+
+### Test plan
+- Unit: an error text with `</untrusted-content` and an instruction stays inside the wrapper; a suggested tag is wrapped; owner tags and ids are not.
+- `factory verify`.
+
+### PR proof
+Not UI. Paste one `get_item` tool result before and after.
+"""
+acceptance = ["Step errors and suggested tags are wrapped", "Trusted fields stay outside", "D69 and contract updated"]

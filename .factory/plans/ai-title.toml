@@ -1,0 +1,41 @@
+# Owner feedback 2026-12-04: "Chase AI: Comment JARVIS and I'll send you my exact Agentic OS setup" is not a descriptive title.
+# Decisions (interview 2026-12-04): the summary step asks Claude for a title in the same call; it is the display title for every item;
+# a confirmed GitHub link still wins (D60). Old items get it on a reprocess from "summarise" (no backfill).
+
+[[task]]
+key = "ai-title"
+title = "Pipeline: Claude writes a descriptive display title in the summary step"
+priority = "p2"
+body = """
+### What to build
+- Contract first. DESIGN.md: add D62 that amends D60: displayTitle = the first `confirmed` link title (owner/repo), else the summary step's title, else the extracted `title` artifact cut to 200 characters, else null. `title` keeps its meaning (as shared). `docs/pipeline-contract.md`: the summarise step's output adds the artifact `summary-title`; `docs/capture-contract.md`: update the `displayTitle` description.
+- `src/Squirrel.Pipeline/ClaudeCodeHeadless.cs` (`SummaryPrompt`): add a required `title` string to `Schema`, and one prompt line: "Write a title of at most 80 characters that says what the page is about, not how it asks for attention. Name the author or creator only when it helps. No quotes, no emoji, no trailing period." Clean the title like the summary (plain text, `CaptureValidator.Truncate(title, 80)`, no lone surrogate). An empty title after cleaning is no title. Bump the handler `Version` from "2" to "3" (config hash).
+- The summarise step writes the cleaned title as the artifact `summary-title` (stored after `done`, like the other artifacts), so a run that resumes from `links` still has it.
+- `src/Squirrel.Core/Pipeline/PipelineRunner.cs`: `DisplayTitleFor(links, summaryTitle, extracted)` uses the order above. The runner reads `summary-title` from the run context.
+- The untrusted page stays inside the nonce block (#118). The title is shown as text only, like the summary.
+
+### Value
+List headings say what an item is about. Instagram captions often start with bait ("Comment JARVIS and I'll send you..."), so the caption sentence is not a useful heading.
+
+### Program design
+```csharp
+// SummaryPrompt.Schema
+{"type":"object","properties":{"summary":{"type":"string"},"title":{"type":"string"},"tags":{...}},"required":["summary","title","tags"],"additionalProperties":false}
+
+public static class Artifacts { public const string SummaryTitle = "summary-title"; /* existing */ }
+
+internal static string? DisplayTitleFor(IReadOnlyList<ItemLink>? links, string? summaryTitle, string? extracted)
+// confirmed link title -> summaryTitle (trimmed, non-empty) -> extracted cut to 200 -> null
+```
+
+### Test plan
+- `DisplayTitleFor` table: confirmed link + summary title -> link title; no link + summary title -> summary title; no link, no summary title, extracted -> extracted; all empty -> null; whitespace summary title -> extracted.
+- `ClaudeCodeHeadless` with a fake CLI: structured output with `title` -> artifact `summary-title` is the cleaned title; a 200-character title is cut to 80 without a lone surrogate; an emoji-only title -> no artifact; missing `title` in the output -> the step fails as for a missing summary (schema says required).
+- Runner: a run that resumes `fromStep: links` uses the stored `summary-title`.
+- Prompt test: the system prompt contains the title rule, and the page is still inside the nonce block.
+- `dotnet test`. The mutation gate passes for core and pipeline.
+
+### PR proof
+Changes the list heading. Upload a screenshot of the PWA list (e2e mock API) with an Instagram row whose heading is the summary title, plus a pasted captured structured output from the fake-CLI test.
+"""
+acceptance = ["DESIGN.md D62 and both contracts define the new title order before the code", "The summary step returns and stores a cleaned title of at most 80 characters", "displayTitle uses the confirmed link, then the summary title, then the extracted title", "A run resumed from links keeps the summary title"]

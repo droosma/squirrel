@@ -1,0 +1,38 @@
+# Owner feedback 2026-12-04: the step progress bar (#191) does not match the app design.
+
+[[task]]
+key = "progress-bar-style"
+title = "PWA: style the step progress bar like the rest of the app"
+priority = "p2"
+body = """
+### What to build
+The bar in `.run-progress` (web/app.css:209-214, built in web/list.js `showBar`) uses the browser default look: a blue fill and a grey track. Style it with the app's own design tokens in `web/app.css`:
+- `appearance: none`, height `0.5rem`, pill shape `border-radius: 999px` (same as `.badge` and the tag pills), no browser border.
+- Track: `var(--border)`. Fill: `var(--accent)`. Both come from the theme variables, so dark mode (`prefers-color-scheme: dark`) follows by itself.
+- WebKit/Blink (`::-webkit-progress-bar`, `::-webkit-progress-value`) and Firefox (`::-moz-progress-bar`) pseudo-elements, with the same radius on the fill.
+- Indeterminate state (queued, or processing without `progress`): an accent segment that slides across the track. Keep the existing `prefers-reduced-motion: reduce` rule: then the bar shows a static accent fill, with no animation.
+- A short `transition` on the fill width when the step changes, also off under reduced motion.
+- `extension/lib/shared/app.css` is a copy: run `node extension/tools/copy-shared.mjs` so the copies stay byte-equal (the shared test checks it).
+CSS only. No change to `lib/progress.js`, the labels or the WebSocket.
+
+### Value
+The owner sees the bar as part of the app, in light and dark mode.
+
+### Program design
+No interface changes.
+```css
+.run-progress progress { appearance: none; -webkit-appearance: none; height: 0.5rem; border: 0; border-radius: 999px; background: var(--border); overflow: hidden; }
+.run-progress progress::-webkit-progress-bar { background: var(--border); border-radius: 999px; }
+.run-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; transition: width 0.3s ease; }
+.run-progress progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
+```
+
+### Test plan
+- e2e screenshots (light and dark, `colorScheme` emulation): a row at "Step 2 of 4: extract" and a queued row.
+- `web/tests/sw-shell.test.js` and the extension shared-copy test pass.
+- `npm test --prefix web`, `npm test --prefix extension`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing change. Upload four screenshots (light and dark, a determinate and a queued row) to a proof/<issue>-<slug> branch and embed them in the PR body with `gh pr edit --body-file` (factory submit does not replace an existing body, #193).
+"""
+acceptance = ["The bar uses --accent on a --border track with a pill shape", "Light and dark mode both match the app", "The queued bar animates, and does not under reduced motion", "The extension copy of app.css is byte-equal"]

@@ -1,0 +1,312 @@
+# Owner design file 2026-12-04: docs/Squirrel the burying squirrel.html (5 boards: design language, mobile list,
+# desktop list with a filter pane and account menu, share target, first run). Colours, share page and first run already match.
+# Decisions (interview 2026-12-04):
+# - Desktop filter pane: full design. Several statuses or sources at once, and a count next to each value (API change).
+# - Keep the '...' row menu (the design leaves it out). Keep the capture date in the chip row.
+# - "Saved · N links": the server total for the current filters.
+# - PWA updates: option C. Switch silently while the user has not touched the page; otherwise show an "Update ready" bar.
+# Reference (read-only): open the file in headless Chrome to render the boards; the contract-v4 PR embeds PNG renders.
+#   factory plan apply .factory/plans/design-file.toml --dry-run
+
+[[task]]
+key = "contract-v4"
+title = "Capture contract v4: several status and source values, and filter counts"
+type = "docs"
+scope = "contract"
+priority = "p1"
+body = """
+### What to build
+Change `docs/capture-contract.md` to v4 and add decision D64 to `DESIGN.md`. Docs only. The code follows in the next tasks.
+- `GET /api/captures`: `status` and `sourceType` can repeat (`?status=failed&status=blocked-auth`). Values of one parameter combine with OR. Parameters still combine with AND. At most 10 values each, else 400 `invalid-filter`. Empty values count as absent, as today. A single value works as in v3.
+- New `GET /api/captures/counts`. It takes the same filter parameters as the list (`status`, `sourceType`, `q`, `tag`, `untagged`, `archived`), no `pageSize` and no `continuationToken`. Same errors (400 `invalid-filter`, 401, 403) and the same access rule as the list.
+- Response 200: `{ "total": 12, "status": { "captured": 3, "failed": 1 }, "sourceType": { "web": 9, "github": 3 } }`.
+  - `total`: the number of items that match every filter. It equals the number of items the list returns over all pages.
+  - `status`: per status value, the number of items that match every filter **except** `status` (facet counts). Same for `sourceType` without `sourceType`.
+  - A value with count 0 is absent. The client shows 0 for known values.
+- Add a "What is new in v4" section like the v3 one. Mark new rows **(v4)**. Request and response bodies of other endpoints do not change.
+- DESIGN.md D64: the list filters are facets: OR inside a group, AND across groups, counts per value for the PWA filter pane (owner design file 2026-12-04).
+Out of scope: code, the pipeline contract.
+
+### Value
+The desktop filter pane in the owner's design needs several values per group and a count per value. The contract comes first (repo rule).
+
+### Program design
+No code. Contract text only.
+
+### Test plan
+- `factory verify` passes (docs lint).
+- Review: every row of the v4 section names the parameter, the values, the limit and the error.
+
+### PR proof
+Docs only. Paste the new v4 section and the counts response example in the PR body. Also upload PNG renders of the 5 boards of `docs/Squirrel the burying squirrel.html` (open it in headless Chrome) to a `proof/<issue>-<slug>` orphan branch and embed them, so later tasks can link to them. No PNG in the PR files.
+"""
+acceptance = ["capture-contract.md is v4 with repeatable status and sourceType", "GET /api/captures/counts is specified with facet semantics and errors", "DESIGN.md has D64", "The PR body embeds renders of the 5 design boards"]
+
+[[task]]
+key = "multi-filter"
+title = "List filter: accept several status and sourceType values"
+type = "feat"
+scope = "api"
+priority = "p1"
+blocked_by = ["contract-v4"]
+body = """
+### What to build
+Implement the v4 `status` and `sourceType` rules of `GET /api/captures` (docs/capture-contract.md).
+- `src/Squirrel.Core/Ports.cs`: `CaptureQuery` replaces `Status` and `SourceType` with lists. `Parse` reads every non-empty value; more than 10 values of one parameter -> `invalid-filter` naming the parameter.
+- Every capture store: `InMemoryAdapters.cs`, `Postgres/PostgresCaptureStore.cs` (`Statuses.Contains(c.Status)`), `CosmosCaptureStore.cs` (`ARRAY_CONTAINS(@statuses, c.status)`). An empty list means no filter.
+- Every caller of `CaptureQuery` (Core, worker, tests) builds the new shape. The worker's `status=processing` lookup keeps working.
+- Add the cases to the shared `CaptureStoreContract` suite (tests/Squirrel.Adapters.Tests). No behaviour in one adapter that the suite does not define.
+Out of scope: counts (next task), the PWA.
+
+### Value
+The filter pane can show failed and blocked items together, or two sources at once.
+
+### Program design
+```csharp
+public sealed record CaptureQuery(IReadOnlyList<string> Statuses, IReadOnlyList<string> SourceTypes, string? ContinuationToken, int PageSize)
+{
+    public const int MaxFilterValues = 10;
+    // Terms, Tags, Untagged, Archived as today
+}
+```
+Endpoint flow is unchanged: `CaptureEndpoints.ListAsync` -> `CaptureQuery.Parse` -> `CaptureService.ListAsync` -> `ICaptureStore.ListAsync`.
+
+### Test plan
+- Parse table: no status -> `[]`; `status=failed` -> `["failed"]`; `status=failed&status=blocked-auth` -> both; `status=` -> `[]`; 11 values -> `invalid-filter` naming `status`; same for `sourceType`.
+- `CaptureStoreContract`: items in captured, failed, blocked-auth; `Statuses=[failed, blocked-auth]` returns 2; with `SourceTypes=[web]` AND applies; paging with a continuation token keeps the filter. Runs for InMemory, Postgres (Testcontainers) and Cosmos (emulator) as today.
+- Api tests: `GET /api/captures?status=failed&status=captured` returns both statuses.
+- `dotnet test`, `factory verify`.
+
+### PR proof
+API change with no UI. Paste the output of a `curl` against the local web host with two `status` values, and the test summary.
+"""
+acceptance = ["status and sourceType accept up to 10 values each, OR within a parameter", "Every capture store passes the new shared suite cases", "A single value still works as in v3"]
+
+[[task]]
+key = "filter-counts"
+title = "GET /api/captures/counts: the total and a count per status and source"
+type = "feat"
+scope = "api"
+priority = "p1"
+blocked_by = ["multi-filter"]
+body = """
+### What to build
+Implement `GET /api/captures/counts` as docs/capture-contract.md v4 says.
+- `ICaptureStore.CountAsync(CaptureQuery query, CancellationToken)` -> `CaptureCounts`. Facets: `Status` counts ignore `query.Statuses`; `SourceType` counts ignore `query.SourceTypes`; `Total` uses every filter. Group-by queries in Postgres (EF `GroupBy`) and Cosmos (`SELECT c.status, COUNT(1) ... GROUP BY c.status`); LINQ in memory. Only non-zero values.
+- `CaptureService.CountsAsync` and `CaptureEndpoints.CountsAsync` with the same access check and `CaptureQuery.Parse` as the list (paging parameters ignored).
+- Hosts: `src/Squirrel.Api.Web/Program.cs` maps `GET /captures/counts`; `src/Squirrel.Api/CaptureFunctions.cs` adds `Route = "captures/counts"`. A test proves `/api/captures/counts` does not reach the `{id}` route on both hosts.
+- Shared `CaptureStoreContract` cases for `CountAsync`.
+Out of scope: the PWA, caching.
+
+### Value
+The filter pane shows how many items each choice gives, and the list heading shows "N links".
+
+### Program design
+```csharp
+public sealed record CaptureCounts(int Total, IReadOnlyDictionary<string, int> Status, IReadOnlyDictionary<string, int> SourceType);
+// ICaptureStore
+Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken);
+```
+JSON: `{ "total": 12, "status": { "captured": 3 }, "sourceType": { "web": 9 } }`.
+
+### Test plan
+- Contract suite, items: (captured, web), (failed, web), (failed, github), (captured, github, archived).
+  - No filter -> total 3, status {captured:1, failed:2}, sourceType {web:2, github:1}.
+  - `Statuses=[failed]` -> total 2; status still {captured:1, failed:2}; sourceType {web:1, github:1}.
+  - `Archived=All` -> total 4.
+  - `q`, `tag`, `untagged` narrow every number.
+- Api tests on both hosts: 200 shape; `status=` 11 times -> 400 `invalid-filter`; not logged in -> 401; not allowed -> 403; `/api/captures/counts` is not treated as an id.
+- `dotnet test`, `factory verify`.
+
+### PR proof
+API change with no UI. Paste `curl` output of `/api/captures/counts` with and without `status=failed` against the local web host, and the test summary.
+"""
+acceptance = ["GET /api/captures/counts returns total and facet counts", "All capture stores pass the shared CountAsync cases", "Both hosts route /counts and keep /{id}"]
+
+[[task]]
+key = "cards"
+title = "List cards: match the design file"
+type = "feat"
+scope = "pwa"
+priority = "p1"
+body = """
+### What to build
+Match the card details of the "List: a share is being buried" board of `docs/Squirrel the burying squirrel.html`. Keep the '...' row menu and the capture date (owner decision).
+- URL line: host and path without the scheme (`instagram.com/reel/...`), one line, ellipsis. The link target stays the full URL.
+- Tag pills without the `#` prefix.
+- Captured rows: the small Holding squirrel, four empty bar segments and the voice line "Queued... got it, next in line.", no step label.
+- Problem rows (`isProblem`): no squirrel. The voice line, then the status help text (`statusHelp`) in the warn colour, then Retry. (The design shows the step error, but list items carry no steps in v3; use the help text.)
+- `web/list.js`, `web/lib/*`, `web/app.css`; run `node extension/tools/copy-shared.mjs`.
+Out of scope: the header, filters, desktop layout.
+
+### Value
+The cards look like the design the owner approved.
+
+### Program design
+```js
+// web/lib/row-rules.js (pure)
+export function displayUrl(url) // 'https://www.instagram.com/reel/abc/' -> 'instagram.com/reel/abc/' (drops scheme and a leading 'www.')
+```
+
+### Test plan
+- `displayUrl` table: https with www, http, no path (`https://example.com` -> `example.com`), with query (`youtube.com/watch?v=x`), invalid URL -> the input unchanged.
+- e2e (mock API): a captured row shows 4 empty segments and "Queued"; a failed row shows no `svg.squirrel`, shows the help text with the warn class and Retry; tag pills read `ml`, not `# ml`; the URL text has no `https://`.
+- `npm test --prefix web`, `npm test --prefix extension`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing. Upload 390px screenshots, light and dark, of a list with a processing, a captured, a summarised (with tags) and a failed row, next to the design board render. Proof branch `proof/<issue>-<slug>`, raw.githubusercontent.com links, `gh pr edit <N> --body-file` (#193). No PNG in the PR files.
+"""
+acceptance = ["URLs show without scheme", "Tags show without #", "Captured rows show the queued bar and voice", "Problem rows show voice, help text in warn colour and Retry, no squirrel"]
+
+[[task]]
+key = "header-search"
+title = "Header and search row: account menu, inline Filters button, 'Saved · N links'"
+type = "feat"
+scope = "pwa"
+priority = "p1"
+blocked_by = ["filter-counts", "cards"]
+body = """
+### What to build
+Match the header and search row of the mobile list board of `docs/Squirrel the burying squirrel.html`.
+- Account menu: replace the "Log out (name)" link (`renderAuthLink` in `web/lib/page.js`) with a `<details class="account-menu">`: a round avatar button (inline stroke SVG person icon, accent background) and a chevron, `aria-label="Account"`, 44px target. The panel shows the user name and the existing log-out form. Escape closes it. Signed out: nothing, as today. Same on `note.html`.
+- Search row: one row with the search input (inline SVG magnifier inside the input's left padding, `aria-hidden`) and the Filters summary button (inline SVG sliders icon + "Filters (n)") on the right. No visible Search button: Enter submits (keep a visually hidden submit button).
+- Above the list: "Saved" heading and on the right "N links" from `GET /api/captures/counts` `total` with the current filters. Refresh it after a delete, archive or reprocess. On error hide the number.
+- No inline styles (CSP). `web/index.html`, `web/list.js`, `web/lib/page.js`, `web/app.css`; run `node extension/tools/copy-shared.mjs`.
+Out of scope: the filter controls inside the panel (next task), desktop layout.
+
+### Value
+The top of the list is one compact row, as in the design, and shows how many links match.
+
+### Program design
+```js
+// web/lib/list-api.js
+export async function fetchCounts(filters) // -> { total, status, sourceType } | null, GET /api/captures/counts?<buildQuery(filters) without paging>
+export function linkCountLabel(total) // 1 -> '1 link', 4 -> '4 links'
+```
+
+### Test plan
+- `linkCountLabel` table: 0, 1, 2.
+- e2e (mock API with a counts route): the heading shows "4 links"; with `?status=failed` the mock gets the same filter and the label follows; a delete lowers the number.
+- e2e: the account menu opens with Enter and with a click, shows the name and Log out, Escape closes it; signed out shows no menu.
+- e2e: the search input and the Filters button sit on one row at 390px (same `top` within 4px); Enter in search submits `q`.
+- `npm test --prefix web`, `npm test --prefix extension`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing. Upload 390px screenshots, light and dark: the list top with the count, and the open account menu, next to the design board render. Same upload method as the cards task.
+"""
+acceptance = ["Avatar account menu replaces the log-out link", "Search and Filters share one row", "The heading shows the server total as 'N links'"]
+
+[[task]]
+key = "filter-groups"
+title = "Filters: checkbox groups with counts"
+type = "feat"
+scope = "pwa"
+priority = "p1"
+blocked_by = ["header-search"]
+body = """
+### What to build
+Replace the Status and Source selects inside `#filter-panel` with checkbox groups, as in the desktop board of `docs/Squirrel the burying squirrel.html`.
+- Status: captured, processing, summarised, processed, needs-extractor, blocked, failed. "blocked" is one checkbox that sends `status=blocked-auth&status=blocked-quota`. Source: web, github, arxiv, youtube, reddit, instagram, podcast.
+- Each value shows its count from `fetchCounts` on the right (0 when absent). Show stays three radios (Active, Archived, All). "Untagged only" and the tag filter stay.
+- Each group is a `<fieldset>` with a `<legend>`, and its own `<details open>` so a group can collapse (chevron).
+- The form stays a GET form: checked boxes repeat the parameter in the URL. A change submits as today.
+- `parseFilters` and `buildQuery` (web/lib/list-api.js) handle lists; `activeFilterCount` counts each checked value (blocked counts 1).
+- `web/index.html`, `web/list.js`, `web/lib/*`, `web/app.css`; run `node extension/tools/copy-shared.mjs`.
+Out of scope: the desktop layout (next task).
+
+### Value
+The owner can see and pick several statuses or sources at once, with the numbers in view.
+
+### Program design
+```js
+// web/lib/list-api.js
+export function parseFilters(search) // { status: string[], sourceType: string[], archived, untagged, tags, q }
+export function buildQuery(filters) // repeats status and sourceType
+// web/lib/row-rules.js
+export const STATUS_GROUPS = { blocked: ['blocked-auth', 'blocked-quota'] }
+export function groupCount(counts, value) // 'blocked' -> blocked-auth + blocked-quota, absent -> 0
+```
+
+### Test plan
+- `parseFilters`/`buildQuery` round trip: `?status=failed&status=blocked-auth&status=blocked-quota&sourceType=web` and back; empty -> defaults.
+- `groupCount` table; `activeFilterCount` with blocked + failed + web -> 3.
+- e2e: open Filters, tick failed and blocked -> URL has the three status values, the list shows those rows, the summary reads "Filters (2)", the counts show next to each box.
+- `npm test --prefix web`, `npm test --prefix extension`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing. Upload 390px screenshots, light and dark, of the open filter panel with two statuses ticked and the counts. Same upload method as the cards task.
+"""
+acceptance = ["Status and Source are checkbox groups with counts", "Several values per group filter with OR", "Filters still live in the URL"]
+
+[[task]]
+key = "desktop-layout"
+title = "Desktop layout: filter pane on the left and a card grid"
+type = "feat"
+scope = "pwa"
+priority = "p1"
+blocked_by = ["filter-groups"]
+body = """
+### What to build
+Match the "List on desktop" board of `docs/Squirrel the burying squirrel.html` at widths of 1024px and more. CSS first; JS only for the collapse state.
+- Header: brand left, search input centred (max 560px), account menu right. The Filters summary button is hidden.
+- The filter panel shows as a left pane (about 270px, full height under the header, border right) with the heading "Filters" and a collapse icon button (`aria-label="Hide filters"` / "Show filters", `aria-expanded`). Collapsed, the pane is a narrow rail with the show button. Keep the state in `localStorage` (`squirrel.filterPane`).
+- The list is a grid of cards: `repeat(auto-fill, minmax(280px, 1fr))`, 16px gap. "Saved" in Fraunces (about 32px) with "N links" next to it.
+- Below 1024px nothing changes.
+- `web/index.html`, `web/list.js`, `web/app.css`; run `node extension/tools/copy-shared.mjs`.
+Out of scope: new filters.
+
+### Value
+On a laptop the owner sees the filters and three columns of cards at once, as in the design.
+
+### Program design
+```js
+// web/list.js
+function filterPaneToggle() // button that flips body.filters-collapsed and stores it
+```
+
+### Test plan
+- e2e at 1280x900: the pane is visible without a click; the list has 3 cards in the first row; the collapse button hides the pane and the choice survives a reload; at 390px the Filters button shows and the pane is a `details` panel as before.
+- e2e: keyboard: Tab reaches the collapse button; Enter toggles; `aria-expanded` follows.
+- `npm test --prefix web`, `npm test --prefix extension`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing. Upload 1280x900 screenshots, light and dark, with the pane open and collapsed, next to the design board render. Same upload method as the cards task.
+"""
+acceptance = ["At 1024px and wider the filters sit in a left pane that can collapse", "Cards form a grid", "Mobile layout is unchanged"]
+
+[[task]]
+key = "update-bar"
+title = "Updates: switch silently before the first touch, else show an Update ready bar"
+type = "feat"
+scope = "pwa"
+priority = "p1"
+body = """
+### What to build
+Owner feedback 2026-12-04: a new version often needs a switch-away before it shows. Change D44 (DESIGN.md) and `web/lib/update.js`:
+- A waiting version activates at once (and the page reloads) when the page is hidden, or when the user has not tapped, clicked or typed since the page load. No 2 s limit: drop `STARTUP_WINDOW_MS`.
+- Otherwise show a bar at the bottom of the page: "A new version of Squirrel is ready." and a primary "Reload" button. `role="status"`, focusable button, 44px. Reload runs `beforeReload` (draft flush) and activates the waiting worker; the page reloads on `controllerchange` as today.
+- The switch on page hide stays: if the user ignores the bar, the next switch-away updates.
+- One bar at most. It works on `index.html` and `note.html`.
+- Update the D44 row in DESIGN.md: "no prompt" becomes "a bar when the user already used the page".
+- No inline styles (CSP). `web/lib/update.js`, `web/app.css`; run `node extension/tools/copy-shared.mjs`.
+Out of scope: release notes in the bar, a dismiss button.
+
+### Value
+The owner sees a new release without a switch-away dance, and never loses a page he is using.
+
+### Program design
+```js
+// web/lib/update.js
+export function updateAction({ waiting, hidden, interacted }) // 'now' | 'prompt' | 'not-yet'
+function showUpdateBar(onReload) // appends one div.update-bar with the text and the Reload button
+```
+
+### Test plan
+- `updateAction` table: not waiting -> not-yet; hidden -> now; not interacted -> now (also at 10 s); interacted and visible -> prompt.
+- e2e (`web/e2e`, real web host): serve version A, tap the page, deploy version B, trigger the update check -> the bar shows; click Reload -> the page runs version B; a draft typed before survives. Without a tap -> the page switches to B with no bar.
+- `npm test --prefix web`, `npm test --prefix extension`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing. Upload a 390px screenshot, light and dark, of the page with the update bar. Same upload method as the cards task.
+"""
+acceptance = ["An untouched page switches to a new version without a 2 s limit", "A used page shows an Update ready bar with Reload", "D44 in DESIGN.md describes the bar"]

@@ -1,0 +1,34 @@
+# v0.13.0, 2026-12-05. Owner rule 2026-12-05: no approval needed. New features since v0.12.1 (distil step, live pop-in,
+# Instagram keyword repos), so a minor version. Releases were blocked by deploy-tests until #347 (merged).
+
+[[task]]
+key = "release-notes-0130"
+title = "Prepare the v0.13.0 release notes"
+priority = "p1"
+body = """
+### What to build
+Turn `## [Unreleased]` in `CHANGELOG.md` into `## [0.13.0] - <date of merge>` with a one-line summary, and leave a new empty `## [Unreleased]`. Fill it from every PR merged since the `v0.12.1` tag (`git log v0.12.1..origin/main`). Keep a Changelog 1.1.0 sections. Merge the lines already under Unreleased, do not duplicate. Expected lines (check each against the merged code):
+- Added: new items pop into the open list over the live socket; an item that does not match the filters shows "New item not matching filters" (#345).
+- Added: the distil step and lane `knowledge` (#340, D83) (already listed), plus: a project named in the note becomes a proposed project topic (#353).
+- Added: Instagram links find the repository from the page keywords when the caption names none (#348).
+- Fixed: the x64 whisper build runs on CPUs without BMI2/LZCNT, such as the Ivy Bridge guest host (#337). Media stays off by default.
+- Fixed: security lows and child users (already listed: SEC-12-02..06, #326, #327). Keep the owner action line for SEC-12-05 as it is (the automatic migration is #344, not in this release).
+- Fixed: pipeline and API fixes from the code review (#321), PWA mock and UI fixes (#322), deploy tests run in CI and on release (#323, #347).
+- Changed (internal): the PostgreSQL model no longer maps the old jsonb steps column (#23 step 4a). The column stays until a later release.
+User-facing wording, one line per change. No "Known limits" section (owner rule). Owner action: the update runs as usual; for the SEC-12-05 hardening run the one command in the Fixed line.
+Update the compare links at the end of the file. Update version examples (`v0.12.1`) in README.md and deploy/proxmox/README.md where they mean "the newest release".
+
+### Value
+`release.yml` refuses a tag without a `## [0.13.0]` section (D57). The owner's guest gets the new features.
+
+### Program design
+No code. Do not create tags or releases: the Chief of Staff does that.
+
+### Test plan
+- `deploy/release-notes.sh 0.13.0` prints a non-empty section and exits 0.
+- `factory verify`.
+
+### PR proof
+Paste the output of `deploy/release-notes.sh 0.13.0`. Docs only.
+"""
+acceptance = ["CHANGELOG.md has a filled 0.13.0 section and an empty Unreleased section", "deploy/release-notes.sh 0.13.0 prints it", "Version examples name v0.13.0"]

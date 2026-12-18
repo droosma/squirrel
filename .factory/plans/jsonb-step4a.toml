@@ -1,0 +1,31 @@
+# #23 expand/contract step 4a of 5, 2026-12-05. Owner rule: decide and act.
+# v0.12.1 (on potato) stops writing captures.steps but still maps it (SquirrelDbContext.cs:59), so EF selects it.
+# Dropping the column now breaks a rollback to v0.12.1. So: release N unmaps it; release N+1 drops it (separate task, later).
+
+[[task]]
+key = "jsonb-unmap"
+title = "Postgres: stop mapping the old jsonb steps column (#23, step 4a)"
+type = "refactor"
+scope = "postgres"
+priority = "p2"
+body = """
+### What to build
+`captures.steps` (jsonb) is no longer written since #23 step 3 (v0.12.0). The EF model still maps it (`src/Squirrel.Adapters/Postgres/SquirrelDbContext.cs:59`), so every capture query still selects it.
+1. Remove the `Steps` mapping from the PostgreSQL EF model only. The Core contract `Capture.Steps` stays (the API fills it from the step store, `CaptureService.cs:101`).
+2. The column stays in the database with its default `'[]'::jsonb` (migration `20261205124146_StepsColumnDefault`), so the previous release (v0.12.1), which still maps it, keeps working on the new schema (CLAUDE.md expand/contract).
+3. Add a migration whose `Up` and `Down` do not touch the column (remove the `DropColumn` that EF generates; say why in a one-line comment). The model snapshot no longer has the property.
+4. Update `docs/pipeline-contract.md` (the `captures.steps` row) and comment on #23: unmapped in the next release; the drop (step 4b) is one release after that.
+Do not drop the column in this task.
+
+### Value
+Captures stop carrying a dead column, and the drop in the next release is safe for a rollback.
+
+### Test plan
+- PostgreSQL adapter suite passes (`Backend=Postgres`, local `factory verify`).
+- A test that runs the migrations, then inserts a capture with raw SQL in the v0.12.1 shape (with a `steps` value) and one without, and reads both through the new store. Also assert the `steps` column still exists after all migrations.
+- `factory verify`.
+
+### PR proof
+Not UI. Paste the generated migration, the test output, and `\\d captures` from the test database showing the column and its default.
+"""
+acceptance = ["The EF model no longer maps captures.steps", "The column and its default stay in the database", "A rollback to v0.12.1 works on the new schema (test)", "#23 has a comment with the step 4b plan"]

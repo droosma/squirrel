@@ -1,0 +1,31 @@
+# v0.10.1: design polish (plan design-polish.toml: #254-#257), 2026-12-05. Owner rule 2026-12-05: no approval needed.
+# 0.10.1, not 0.11.0: fixes, plus one additive read-only field in contract v5 (old clients ignore it). CHANGELOG.md follows SemVer.
+
+[[task]]
+key = "release-notes-0101"
+title = "Prepare the v0.10.1 release notes"
+priority = "p1"
+body = """
+### What to build
+Turn `## [Unreleased]` in `CHANGELOG.md` into `## [0.10.1] - <date of merge>` with a one-line release summary, and leave a new empty `## [Unreleased]`. Fill it from every PR merged since the `v0.10.0` tag (`git log v0.10.0..origin/main`). Keep a Changelog 1.1.0 sections:
+- Added: list items and `GET /api/captures/{id}` carry `problem` (the step and a short message) for an item that stopped (capture contract v5, D65, #255).
+- Changed: a failed or blocked card shows why it stopped, for example "fetch: the page answered 403", in the warn colour above Retry (#256).
+- Fixed: an item without a title shows its short link once, without `https://`, and long links no longer break inside a word (#254).
+- Fixed: at phone width the search placeholder fits next to Filters, queued cards use the small squirrel, and filter tags have no `#` (#257).
+User-facing wording, one line per change. No "Known limits" section (owner rule). No owner action: there are no migrations.
+Update the compare links at the end of the file. Update the version examples (`v0.10.0`) in README.md and deploy/proxmox/README.md where they mean "the newest release".
+
+### Value
+`release.yml` refuses a tag without a `## [0.10.1]` section (D57). The owner's instance on potato (guest 9101) gets the polish.
+
+### Program design
+No code. Do not create tags or releases: the Chief of Staff does that.
+
+### Test plan
+- `deploy/release-notes.sh 0.10.1` prints a non-empty section and exits 0.
+- `factory verify`.
+
+### PR proof
+Paste the output of `deploy/release-notes.sh 0.10.1`. Docs only.
+"""
+acceptance = ["CHANGELOG.md has a filled 0.10.1 section and an empty Unreleased section", "deploy/release-notes.sh 0.10.1 prints it", "The version examples name v0.10.1"]

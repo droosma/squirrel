@@ -1,0 +1,25 @@
+# v0.12.1 notes, 2026-12-05. Main holds more than the update fix; the 0.12.1 section must describe everything a tag on main ships.
+
+[[task]]
+key = "release-notes-0121"
+title = "Complete the v0.12.1 release notes with everything merged since v0.12.0"
+priority = "p0"
+body = """
+### What to build
+`CHANGELOG.md`: move every line under `## [Unreleased]` into `## [0.12.1]` and leave an empty `## [Unreleased]`. Then check `git log v0.12.0..origin/main` and add what is missing, one user-facing line each (check each against the merged code):
+- Fixed: the worker gives up on a page after 30 s of parsing or when the HTML is nested deeper than 256 levels (`needs-extractor`, `extract-timeout` / `extract-too-deep`), so one hostile page cannot stall the worker (SEC-12-01, #325).
+- Changed: MCP results also mark step error texts, suggested tags and every text inside step results as untrusted (#312, D69).
+- Added (internal, off by default): YouTube metadata and transcript handlers (captions first, local whisper.cpp fallback) behind `YouTube:Enabled`; a later release turns them on (#293, #294, D71-D77). The update writes the yt-dlp path into the worker settings.
+- Keep the existing 0.12.1 lines (update fix #318), the sweep fix (#320) and the README MCP line (#277).
+Keep the summary line: do not install v0.12.0; update from v0.11.0 straight to v0.12.1; owner action none. Update the compare links. Update version examples (`v0.12.0`/`v0.11.0` meaning "newest release") in README.md and deploy/proxmox/README.md to v0.12.1.
+
+### Program design
+Docs only. Do not tag: the CoS tags.
+
+### Test plan
+- `deploy/release-notes.sh 0.12.1` prints the section and exits 0. `factory verify`.
+
+### PR proof
+Paste the output of `deploy/release-notes.sh 0.12.1`.
+"""
+acceptance = ["0.12.1 lists every change since v0.12.0", "Unreleased is empty", "release-notes.sh 0.12.1 works"]

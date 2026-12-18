@@ -1,0 +1,30 @@
+# v0.12.1, 2026-12-05. Found by the CoS canary (guest 9150: v0.11.0 -> v0.12.0). v0.12.0 is marked pre-release; potato stays on v0.11.0.
+
+[[task]]
+key = "fix-update-icu-media"
+title = "Update from v0.11.0: restart PostgreSQL after the Alpine upgrade, refresh collations, install the media tools"
+type = "fix"
+scope = "deploy"
+priority = "p0"
+body = """
+### What happened (canary guest 9150, v0.11.0 -> v0.12.0, log evidence)
+1. `ensure_alpine` upgraded 3.23 -> 3.24 -> 3.25. icu-libs went 76.1 -> 78.1 -> 78.3 and postgresql18 was replaced, but the running postmaster kept the old binary with libicu 76.1 mapped (`/proc/<pid>/maps`). Its ICU data file was deleted, so EVERY new connection failed: `FATAL: could not open collator for locale "en-001-x-icu": U_FILE_ACCESS_ERROR`. The migration bundle failed, the update stopped before the switch, but the old release also cannot open new connections: the guest is broken until PostgreSQL restarts.
+2. After `rc-service postgresql restart`: `WARNING: database "squirrel" has a collation version mismatch ... created using collation version 153.128, but the operating system provides version 153.136`. Text indexes that use the default collation must be rebuilt.
+3. The v0.11.0 `cmd_update` calls only `squirrel.sh tools <new>` and `squirrel.sh runtime` of the NEW script (v0.11.0 `squirrel.sh:290-292`); it never calls `media`. So ffmpeg, quickjs, gnupg, the yt-dlp cron file and yt-dlp are not installed on an update from v0.11.0.
+
+### What to build (deploy/proxmox/install/squirrel.sh)
+- After `ensure_alpine` performed at least one upgrade step (or whenever icu-libs or postgresql18 changed version), restart PostgreSQL (`rc-service postgresql restart`), wait until `pg_isready` succeeds, then for every database where `datcollversion IS DISTINCT FROM pg_database_collation_actual_version(oid)`: `REINDEX DATABASE <db>` and `ALTER DATABASE <db> REFRESH COLLATION VERSION` (include template1 and postgres). Log each step. A failure stops the update (set -e) before the switch.
+- `runtime)` runs `ensure_alpine; ensure_runtime; ensure_media`, because the previous release's update only calls `tools` and `runtime`. Keep `media)` as its own command too. Idempotent: a second run does nothing.
+- The nightly `squirrel-os-upgrade` (apk upgrade inside one Alpine release) must use the same PostgreSQL restart + collation check when icu-libs or postgresql18 changed.
+- Record it in DESIGN.md (amend D70): the PostgreSQL restart and collation refresh rule.
+- CHANGELOG.md: a `## [0.12.1]` section (Fixed: the two update problems; say v0.12.0 must not be installed) and the compare links. Do not tag: the CoS tags.
+
+### Test plan (this must reproduce the canary, the old test did not)
+- `deploy/test/test-install.sh` update test: start from an emulated Alpine 3.23 guest installed with the REAL previous release (v0.11.0 tarball and its scripts), keep PostgreSQL running across the update, run `squirrel-update` to the new build, then assert: a NEW psql connection works, no collation mismatch warning (`pg_database_collation_actual_version` = `datcollversion` for all databases), `/etc/alpine-release` 3.25.x, `apk info -e ffmpeg quickjs gnupg`, `/usr/local/lib/squirrel/ytdlp/yt-dlp --version`, health JSON healthy. A second `squirrel-update` run is a no-op for the OS and collation steps.
+- Show the test FAILS on v0.12.0 scripts and PASSES with the fix (paste both).
+- shellcheck; `factory verify`.
+
+### PR proof
+Not UI. Paste the failing and passing update-test output, including the psql connection and collation lines.
+"""
+acceptance = ["Update from a v0.11.0 guest on 3.23 ends with working new DB connections and refreshed collations", "Media tools installed on update from v0.11.0", "Nightly OS upgrade uses the same restart rule", "Test reproduces the canary failure", "CHANGELOG 0.12.1 section"]

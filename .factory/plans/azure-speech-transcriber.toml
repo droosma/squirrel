@@ -1,0 +1,33 @@
+# 2026-12-05. Owner: "we could also look at using azure ai foundry transcription like the tatl project".
+# Tatl (../tatl) uses Azure AI Speech fast transcription: src/Tatl.Pipeline/AzureFastTranscriptionClient.cs
+# (api-version 2024-11-15, one multipart POST, key auth, retries 429/5xx), plus a completeness guard (DESIGN.md:38).
+# Squirrel D73 chose local whisper.cpp behind ITranscriber; the guest CPU (i5-3210M, AVX only) is slow for it.
+
+[[task]]
+key = "azure-speech-transcriber"
+title = "Azure AI Speech fast transcription as a second ITranscriber, chosen by config"
+type = "feat"
+scope = "pipeline"
+priority = "p1"
+body = """
+### What to build
+The owner's guest host is an Intel i5-3210M (AVX, no AVX2/FMA): local whisper.cpp (D73) will be slow on long audio such as a 46-minute podcast. The owner asks for the Azure option that the tatl project uses. Add it as a second adapter behind `ITranscriber`; whisper stays the default.
+1. **DESIGN.md first:** a decision next to D73: `Media:Transcriber` = `whisper` (default) or `azure-speech`. Record what leaves the house (the audio file, to the owner's own Azure Speech resource), the price per audio hour and the file size and duration limits of fast transcription, each cited from the Microsoft docs or pricing page (no number without a source), and why this is not an Azure deployment target (D47: the self-hosted worker calls a service, like Claude). Do this after #349 (Media rename) so the option sits under `Media`.
+2. **Adapter `AzureSpeechTranscriber`:** port the approach of `../tatl/src/Tatl.Pipeline/AzureFastTranscriptionClient.cs` (read it, do not reference the tatl project): `POST {endpoint}/speechtotext/transcriptions:transcribe?api-version=2024-11-15`, multipart `audio` + `definition`, locales from config (default `en-US,nl-NL`), no diarization needed, retry 429 and 5xx with backoff and a cap, timeout from config. Keep tatl's completeness guard: fail when the last phrase ends before 85% of the audio duration. Text out, as the whisper adapter.
+3. **Config and secrets:** `Media:AzureSpeech:Endpoint` and `Media:AzureSpeech:Key` from the worker env file only (never in git, never logged). The installer and update write the lines only when the owner sets `SQUIRREL_AZURE_SPEECH_ENDPOINT` / `SQUIRREL_AZURE_SPEECH_KEY` in the install env (`deploy/proxmox`), same rules as the other secrets. The endpoint is an outbound call from the worker: check it goes through the existing HTTP rules (public address, SafeConnect if that applies to service calls; say what you chose).
+4. **Selection:** registration picks the adapter from `Media:Transcriber`; `azure-speech` without endpoint or key fails at start with a clear message (no silent fallback). Step result records the transcriber used, audio seconds and elapsed seconds.
+5. Upload limits: if the audio is over the documented limit, the step ends with the limit reason (no splitting in this task).
+
+### Value
+Long audio (podcasts, talks, reels) gets transcribed in minutes instead of hours on the owner's old CPU.
+
+### Test plan
+- Fake HTTP handler: a valid response gives the joined text; 429 then 200 retries; a 5xx after the cap fails the step with the reason; a short last phrase trips the completeness guard; the key never appears in logs or step results.
+- Selection: `whisper` default; `azure-speech` without config fails at start.
+- Installer env lines are written only when the variables are set.
+- `factory verify`.
+
+### PR proof
+Not UI. Paste the tests, the cited price and limits, and, if the owner has given an endpoint and key on the dev machine, one real run on a short public audio file with the elapsed time.
+"""
+acceptance = ["ITranscriber has an Azure Speech adapter chosen by Media:Transcriber", "Secrets only in the env file, never logged", "Completeness guard and retries", "Price and limits cited in the decision"]

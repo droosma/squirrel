@@ -1,0 +1,54 @@
+# Dog-food round 3, 2026-12-05. Owner rule 2026-12-05: decide and act. Two investigations the CoS turns into build plans.
+
+[[task]]
+key = "youtube-design"
+title = "Design note: YouTube adapter with audio transcription (#11)"
+type = "docs"
+scope = "design"
+priority = "p2"
+body = """
+### What to build
+Issue #11: yt-dlp gets the audio of a YouTube link, a transcription step makes the text, then the normal summary runs. Write `docs/design/youtube-adapter.md`, grounded in the code (cite `file:line` on main), that the CoS can turn into build tasks. No product code.
+Answer each question with options and one recommendation:
+1. Where it fits: the plan per item and handler registry (D51), source adapters, `sourceType` `youtube`, artifacts in the content store, `fromStep` resume. Can captions (when YouTube has them) skip transcription?
+2. Transcription engine: local (whisper.cpp / faster-whisper on the LXC CPU: model size, speed per audio hour, RAM, disk) vs a service (OpenAI, Azure, Deepgram, etc.: price per hour, data leaving the house). Check current prices and versions against primary sources and cite them. The worker runs in an Alpine LXC (deploy/proxmox); check what packages exist there.
+3. yt-dlp in the LXC: install and update (it breaks often; D32/D33 update rules), the worker's network rules (IPv4 only since D66, the public-address fence in `src/Squirrel.Pipeline/PublicAddress.cs`: yt-dlp opens its own connections, so the fence does not cover it: how to keep the fence), and YouTube terms of service risk (compare `docs/research/instagram-enrichment.md`).
+4. Limits: maximum video length, audio file size, temporary disk, cleanup, timeouts, queue lane (D50) so a long transcription does not block web items.
+5. Build plan: 3-6 right-sized tasks in dependency order, paste-ready for a factory plan file (contract and DESIGN.md first; tests and proof per task).
+
+### Value
+The owner saves YouTube talks; today they get no summary of the spoken content.
+
+### Test plan
+- Every cited code path exists on main. `factory verify`.
+
+### PR proof
+Docs only: link the rendered file.
+"""
+acceptance = ["docs/design/youtube-adapter.md answers questions 1-5 with a recommendation each", "Prices and versions cite primary sources", "Paste-ready build plan"]
+
+[[task]]
+key = "dotnet11-check"
+title = "Research: can Squirrel move to .NET 11 on stable Alpine now (#3)"
+type = "docs"
+scope = "research"
+priority = "p2"
+body = """
+### What to build
+Issue #3 and closed PR #28: on 2026-12-01 Alpine 3.23 had only .NET 10, and the PR needed the edge runtime (D58). Find out what is true now and write `docs/research/dotnet11-2026-12.md`:
+- Is .NET 11 GA, and its support type (STS/LTS) and end-of-support date (Microsoft lifecycle page)?
+- Does the current stable Alpine release ship `aspnetcore11-runtime` (pkgs.alpinelinux.org, the Alpine release notes)? Which Alpine version, and does `deploy/proxmox` target it?
+- What would the upgrade touch: `global.json`, every csproj target, Dockerfiles or CI images, `deploy/proxmox` runtime install (`squirrel.sh runtime`, D58 edge logic), Azure Functions (parked, D47: note only), NuGet packages without .NET 11 support (list them).
+- Recommendation: move now, or wait (and until when), with the reasons. If "move now", add a paste-ready build plan (tasks with tests and proof), including how an existing guest updates (`squirrel-update` installs no packages today: check).
+Cite primary sources for every version claim.
+
+### Value
+.NET 10 support ends earlier or later than .NET 11's; the owner wants to stay current without edge packages.
+
+### Test plan
+- `factory verify`.
+
+### PR proof
+Docs only: link the rendered file.
+"""
+acceptance = ["Every version claim cites a primary source", "A clear move-now or wait recommendation", "If move-now: a paste-ready plan"]

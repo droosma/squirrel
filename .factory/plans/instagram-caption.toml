@@ -1,0 +1,81 @@
+# Owner request 2026-12-02: "I have one item, an Instagram post, let's make it actually do something."
+#   factory plan apply .factory/plans/instagram-caption.toml --dry-run
+#
+# Live item on squirrel.roosma.me (guest 9101): https://www.instagram.com/reel/Df75QIqDYcg/
+# fetch done (200, 655 KB HTML). extract (Readability) ended needs-extractor: "Thin content: 0 characters of text, the minimum is 500."
+# But the extract result title already holds the caption: "The Big AI Story on Instagram: "Improve is a free, open source agent skill
+# from shadcn, the creator of shadcn/ui. ... Comment PLAN and I'll send you the link. #claudeco..."
+# Scope: only data the logged-out fetch already gets today. No yt-dlp, no login, no comments, no DMs
+# (docs/research/instagram-enrichment.md: those need an owner decision on the Instagram terms).
+
+[[task]]
+key = "instagram-caption-extract"
+title = "Instagram extract handler: use the post caption as the text, so the item gets a summary"
+priority = "p1"
+body = """
+### What to build
+A source-specific `extract` handler for `sourceType` `instagram` (the plan registry picks the first handler that can handle the item, docs/pipeline-contract.md "Plan (D51)"). It reads `page.html` / `page.json` from the fetch step and writes `text` and `title`, like `Readability`:
+- `text`: the post caption, plus the author and the post type (reel or post) when the page gives them. Source order: `og:description` / `og:title` / JSON-LD, the same metadata `Readability` already reads (`metadata=2`). Strip the "<Account> on Instagram: " prefix and the surrounding quotes. Keep hashtags.
+- `title`: a short title from the first sentence of the caption, with the account name.
+- A minimum length that fits a caption (for example 40 characters), not the 500 of D22. Below it, or a login page, or no caption: `needs-extractor`, as today.
+
+Then the existing `summarise` step (`ClaudeCodeHeadless`) runs on that text, so the item ends `summarised` with a summary and tags.
+
+### Value
+Every Instagram share ends `needs-extractor` today, with no summary, although the caption is already in the fetched page. The owner's real item (reel Df75QIqDYcg, a caption about shadcn's "Improve" agent skill) gets a summary.
+
+### Program design
+- Change `docs/pipeline-contract.md` first: the handler table (inputs and outputs), the config-hash row (minimum length, version), and the `needs-extractor` row.
+- Business logic stays target-neutral (D24-D28). No new dependency. No new request to Instagram: the handler uses only the stored fetch artifacts.
+- Look at `src/Squirrel.Pipeline/ReadabilityExtract.cs` for the metadata parsing and reuse it; do not copy it.
+- Record a DESIGN.md decision (next D number): caption-only Instagram extraction, and that transcript, comments and DMs stay parked (link docs/research/instagram-enrichment.md).
+
+### Test plan
+- Unit tests with HTML fixtures: a reel page with `og:description`, a post with JSON-LD only, a login-wall page (needs-extractor), an empty caption (needs-extractor). Use a trimmed, anonymised copy of a real reel page as one fixture: no personal data beyond the public caption.
+- Registry test: `instagram` items get the new handler, `web` items still get `Readability`.
+- The mutation gate (Stryker) passes for the changed project.
+
+### PR proof
+Paste the extract step result and the summary for the fixture reel (from a local run of the worker against the fixture, or a test output). Not a UI change, so no screenshot.
+After merge, the Chief of Staff reprocesses the live item on squirrel.roosma.me.
+"""
+acceptance = [
+  "An instagram item whose page has a caption ends summarised, with the caption as the extracted text",
+  "A login page or an empty caption still ends needs-extractor",
+  "web items still use Readability with the 500 minimum",
+  "docs/pipeline-contract.md and DESIGN.md describe the handler",
+]
+
+[[task]]
+key = "instagram-link-resolve"
+title = "Find the project behind a \"comment X and I'll send you the link\" post (GitHub lookup)"
+priority = "p2"
+blocked_by = ["instagram-caption-extract"]
+body = """
+### What to build
+Many saved reels say "Comment PLAN and I'll send you the link" and name a project in the caption (the owner's item: "Improve ... agent skill from shadcn, the creator of shadcn/ui"). Squirrel should find that link without commenting or sending a DM.
+
+Find candidate links from the caption: first any URL or `github.com/<owner>/<repo>` in the caption; else a named project and its author. Check each candidate with the GitHub REST API (repo lookup, then repository search). Store the confirmed links on the item, so the PWA list shows them. Mark a guess as a guess: never show an unchecked link as confirmed.
+
+### Value
+The reason the owner saved the reel is the link. Today the owner must comment on Instagram by hand to get it.
+
+### Program design
+Open: a new step after `summarise`, or a field the summary step fills plus a check. Options in docs/research/instagram-enrichment.md sections 5 and 6 ("Caption", "GitHub REST repo lookup / search"). Rules:
+- No comment, DM, login or new request to Instagram (terms, docs/research/instagram-enrichment.md section 2.1).
+- GitHub API without a token works (60 requests per hour core, 10 per minute search): add retry with backoff and a delay between calls. An optional token comes from configuration, never from a file in git.
+- Change docs/pipeline-contract.md (and docs/capture-contract.md if the item gets a new field) first. A new item field is an additive, nullable change (expand/contract rules in CLAUDE.md).
+- Prompt-injection: the caption is untrusted input to any Claude call.
+
+### Test plan
+- Unit tests: caption with a GitHub URL; caption that names a project and author (stub GitHub client returns one match, no match, many matches); rate-limit response (backoff).
+- No live GitHub calls in CI.
+
+### PR proof
+The item's links for the fixture caption, and a screenshot of the PWA list item that shows a confirmed link (uploaded, embedded in the PR).
+"""
+acceptance = [
+  "A caption with a GitHub URL gives that link, confirmed by the GitHub API",
+  "A caption that names a project gives checked candidates, and unchecked guesses are labeled",
+  "Squirrel sends nothing to Instagram",
+]

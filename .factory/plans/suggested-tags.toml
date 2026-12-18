@@ -1,0 +1,44 @@
+# Owner request 2026-12-02: "I would also expect suggested tags when the processing [is done]."
+# Owner decision (2026-12-02): existing + new tags. Changes DESIGN.md D39.
+#   factory plan apply .factory/plans/suggested-tags.toml --dry-run
+
+[[task]]
+key = "suggested-tags"
+title = "Suggested tags after processing: existing and new tags as tap-to-add chips"
+priority = "p1"
+body = """
+### What to build
+After the summary step, the item in the PWA list shows suggested tags as tap-to-add chips. A tap adds the tag to the item (the existing PATCH of tags). Nothing is applied without a tap. Dismissing is not needed: a suggestion that is not tapped does nothing.
+
+Owner decision (2026-12-02), which changes D39 ("Later LLM suggestions pick only from existing tags"):
+- The summary step prefers the owner's existing tags.
+- It may also propose up to 3 new tags.
+- Every new tag is normalized with the existing tag rules (`web/lib/tags.js`, `normalizeTag`, and the server rules) and matched against the existing tags first (case, plural, hyphen and space variants), so a near-duplicate becomes the existing tag.
+- The result marks each suggestion as `existing` or `new`. The chips show new tags differently (for example a "new" mark).
+
+Today: `ClaudeCodeHeadless` returns `suggestedTags` (at most 5, existing only) in the step result (docs/pipeline-contract.md), and the PWA does not show them. The owner has no tags yet, so the owner's Instagram item got none.
+
+### Value
+Tagging at a glance after processing, also when the owner has no tags yet.
+
+### Program design
+- Change docs/pipeline-contract.md (the `ClaudeCodeHeadless` result and config-hash rows) and DESIGN.md (amend D39 with the owner decision and date) first. If the item API needs a new field for the suggestions, change docs/capture-contract.md first and keep it additive (nullable). Reading them from the item's `steps` is also fine if the contract already exposes it.
+- The caption or page text is untrusted input to the Claude call (prompt injection): the server validates every suggested tag (length, characters, count) before it stores it.
+- Hide a suggestion that the item already has.
+- Reuse the tag chip UI from `web/lib/tag-editor.js`. No build step, no new dependency.
+- Work on top of #84 (live row updates): the chips must appear when the row updates by itself.
+
+### Test plan
+- .NET unit tests: the schema and the validation (too many tags, bad characters, an existing-tag variant maps to the existing tag).
+- Web unit tests: chips for existing and new suggestions, hide the ones the item has.
+- E2E (mock API): an item with suggestions shows chips; a tap adds the tag and the chip disappears.
+
+### PR proof
+Uploaded screenshot embedded in the PR (on a separate proof branch, not committed to the code branch): an item with existing and new suggested tags, light and dark, phone width.
+"""
+acceptance = [
+  "After processing, the list item shows suggested tags as chips, also when the owner has no tags",
+  "New tags are normalized and matched to existing tags first, at most 3 new",
+  "A tap adds the tag; nothing is applied without a tap",
+  "DESIGN.md D39 records the owner decision",
+]

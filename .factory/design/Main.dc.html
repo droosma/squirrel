@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Squirrel design language</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,400&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#6b4423}a:hover{color:#2b1d10}
+.sq-body{transform-box:fill-box;transform-origin:50% 100%;animation:dig .6s ease-in-out infinite alternate}
+.sq-paw{transform-box:fill-box;transform-origin:0 0;animation:paw .3s ease-in-out infinite alternate}
+.sq-tail{transform-box:fill-box;transform-origin:90% 90%;animation:sway 2.6s ease-in-out infinite alternate}
+.sq-acorn{animation:sink 4.8s ease-in infinite}
+.sq-dirt{transform-box:fill-box;animation:fling .9s ease-out infinite}
+.sq-dirt.d2{animation-delay:.3s}.sq-dirt.d3{animation-delay:.6s}
+.seg-now{animation:blink 1.2s ease-in-out infinite}
+@keyframes dig{from{transform:rotate(-3deg)}to{transform:rotate(5deg) translateY(1px)}}
+@keyframes paw{from{transform:rotate(-20deg)}to{transform:rotate(25deg)}}
+@keyframes sway{from{transform:rotate(-4deg)}to{transform:rotate(4deg)}}
+@keyframes sink{0%,15%{transform:translateY(0);opacity:1}80%{transform:translateY(22px);opacity:1}100%{transform:translateY(22px);opacity:0}}
+@keyframes fling{0%{transform:translate(0,0);opacity:0}20%{opacity:1}100%{transform:translate(-14px,-16px);opacity:0}}
+@keyframes blink{50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.sq-body,.sq-paw,.sq-tail,.sq-acorn,.sq-dirt,.seg-now{animation:none}}
+</style>
+</helmet>
+<div style="width: 1280px; height: 1820px; box-sizing: border-box; padding: 64px; background: #fbf6ee; color: #2b1d10; font: 16px/1.5 system-ui, sans-serif; display: flex; flex-direction: column; gap: 40px">
+
+<div style="display: flex; align-items: center; gap: 20px">
+<svg viewBox="0 0 100 100" width="64" height="64" role="img" aria-label="Squirrel app icon: an acorn"><rect width="100" height="100" rx="22" fill="#6b4423"></rect><ellipse cx="50" cy="58" rx="21" ry="26" fill="#f2c879"></ellipse><path d="M23 44 A27 14 0 0 1 77 44 V48 H23 Z" fill="#3e2412"></path><rect x="47" y="22" width="6" height="12" fill="#3e2412"></rect></svg>
+<div>
+<h1 style="margin: 0; font-family: Fraunces, Georgia, serif; font-weight: 600; font-size: 52px; line-height: 1.05">Squirrel</h1>
+<p style="margin: 4px 0 0; color: #6f604f; font-size: 18px">Warm paper, walnut ink, and one busy squirrel that buries what you share.</p>
+</div>
+</div>
+
+<section style="display: flex; flex-direction: column; gap: 16px">
+<h2 style="margin: 0; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: #6f604f">The squirrel, by item status</h2>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px">
+
+<div style="background: #ffffff; border: 1px solid #e4d8c6; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 8px">
+<svg viewBox="0 0 130 100" width="100%" height="150" aria-hidden="true"><g class="sq-tail"><path d="M42 76C14 80 6 50 18 30C28 14 50 18 46 38" fill="none" stroke="#8f4f22" stroke-width="15" stroke-linecap="round"></path></g><ellipse cx="50" cy="84" rx="9" ry="4" fill="#8f4f22"></ellipse><ellipse cx="56" cy="70" rx="17" ry="14" fill="#b8692f"></ellipse><ellipse cx="64" cy="73" rx="8" ry="9" fill="#f2c879"></ellipse><path d="M67 46L68 35L76 44Z" fill="#8f4f22"></path><circle cx="74" cy="54" r="11" fill="#b8692f"></circle><circle cx="78.5" cy="52" r="1.9" fill="#2b1d10"></circle><circle cx="85" cy="56" r="1.6" fill="#2b1d10"></circle><ellipse cx="88" cy="66" rx="5" ry="6" fill="#f2c879"></ellipse><path d="M82.5 63A5.5 4 0 0 1 93.5 63V64H82.5Z" fill="#3e2412"></path><path d="M70 72Q80 70 86 68" fill="none" stroke="#b8692f" stroke-width="5" stroke-linecap="round"></path><rect x="0" y="88" width="130" height="12" fill="#6b4423"></rect></svg>
+<div style="display: flex; align-items: center; gap: 8px"><strong>Holding</strong><span style="font-size: 13px; padding: 0 8px; border-radius: 999px; background: #efe3cf; color: #5a3a1c">captured</span></div>
+<p style="margin: 0; font-family: Fraunces, Georgia, serif; font-style: italic; color: #6f604f">“Got it. Next in line.”</p>
+<p style="margin: 0; font-size: 13px; color: #6f604f">Queued, or saved on this device. Only the tail moves.</p>
+</div>
+
+<div style="background: #ffffff; border: 1px solid #e4d8c6; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 8px">
+<svg viewBox="0 0 130 100" width="100%" height="150" aria-hidden="true"><g class="sq-tail"><path d="M42 76C14 80 6 50 18 30C28 14 50 18 46 38" fill="none" stroke="#8f4f22" stroke-width="15" stroke-linecap="round"></path></g><ellipse cx="50" cy="84" rx="9" ry="4" fill="#8f4f22"></ellipse><g class="sq-body"><ellipse cx="56" cy="70" rx="17" ry="14" fill="#b8692f"></ellipse><ellipse cx="64" cy="73" rx="8" ry="9" fill="#f2c879"></ellipse><path d="M67 46L68 35L76 44Z" fill="#8f4f22"></path><circle cx="74" cy="54" r="11" fill="#b8692f"></circle><circle cx="78.5" cy="52" r="1.9" fill="#2b1d10"></circle><circle cx="85" cy="56" r="1.6" fill="#2b1d10"></circle><g class="sq-paw"><path d="M72 70Q83 73 88 82" fill="none" stroke="#b8692f" stroke-width="5" stroke-linecap="round"></path></g></g><g class="sq-acorn"><ellipse cx="104" cy="66" rx="6" ry="7.5" fill="#f2c879"></ellipse><path d="M97 62A7 5 0 0 1 111 62V63H97Z" fill="#3e2412"></path><rect x="103" y="54" width="2" height="4" fill="#3e2412"></rect></g><path d="M82 88A22 12 0 0 1 126 88Z" fill="#8a5a33"></path><circle class="sq-dirt" cx="90" cy="84" r="2" fill="#8a5a33"></circle><circle class="sq-dirt d2" cx="94" cy="82" r="1.6" fill="#8a5a33"></circle><circle class="sq-dirt d3" cx="88" cy="80" r="1.4" fill="#8a5a33"></circle><rect x="0" y="88" width="130" height="12" fill="#6b4423"></rect></svg>
+<div style="display: flex; align-items: center; gap: 8px"><strong>Burying</strong><span style="font-size: 13px; padding: 0 8px; border-radius: 999px; background: #efe3cf; color: #5a3a1c">processing</span></div>
+<p style="margin: 0; font-family: Fraunces, Georgia, serif; font-style: italic; color: #6f604f">“Burying it for later…”</p>
+<p style="margin: 0; font-size: 13px; color: #6f604f">The run is busy. It digs, dirt flies, the acorn sinks into the mound.</p>
+</div>
+
+<div style="background: #ffffff; border: 1px solid #e4d8c6; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 8px">
+<svg viewBox="0 0 130 100" width="100%" height="150" aria-hidden="true"><path d="M42 76C14 80 6 50 18 30C28 14 50 18 46 38" fill="none" stroke="#8f4f22" stroke-width="15" stroke-linecap="round"></path><ellipse cx="50" cy="84" rx="9" ry="4" fill="#8f4f22"></ellipse><ellipse cx="56" cy="70" rx="17" ry="14" fill="#b8692f"></ellipse><ellipse cx="64" cy="73" rx="8" ry="9" fill="#f2c879"></ellipse><path d="M67 46L68 35L76 44Z" fill="#8f4f22"></path><circle cx="74" cy="54" r="11" fill="#b8692f"></circle><path d="M76 52Q78.5 50 81 52" fill="none" stroke="#2b1d10" stroke-width="1.6" stroke-linecap="round"></path><circle cx="85" cy="56" r="1.6" fill="#2b1d10"></circle><path d="M72 72Q78 76 80 82" fill="none" stroke="#b8692f" stroke-width="5" stroke-linecap="round"></path><path d="M82 88A22 12 0 0 1 126 88Z" fill="#8a5a33"></path><path d="M104 77V67" stroke="#5f7f3a" stroke-width="2"></path><path d="M104 69C98 66 97 61 99 60C103 61 105 65 104 69Z" fill="#6f8f43"></path><path d="M104 69C110 66 111 61 109 60C105 61 103 65 104 69Z" fill="#6f8f43"></path><rect x="0" y="88" width="130" height="12" fill="#6b4423"></rect></svg>
+<div style="display: flex; align-items: center; gap: 8px"><strong>Stashed</strong><span style="font-size: 13px; padding: 0 8px; border-radius: 999px; background: #e3efd9; color: #2f5a1f">summarised</span></div>
+<p style="margin: 0; font-family: Fraunces, Georgia, serif; font-style: italic; color: #6f604f">“Stashed. Dig it up any time.”</p>
+<p style="margin: 0; font-size: 13px; color: #6f604f">Summarised or processed. A sprout marks the spot. No motion.</p>
+</div>
+
+<div style="background: #ffffff; border: 1px solid #e4d8c6; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 8px">
+<svg viewBox="0 0 130 100" width="100%" height="150" aria-hidden="true"><path d="M42 76C14 80 6 50 18 30C28 14 50 18 46 38" fill="none" stroke="#8f4f22" stroke-width="15" stroke-linecap="round"></path><ellipse cx="50" cy="84" rx="9" ry="4" fill="#8f4f22"></ellipse><ellipse cx="56" cy="70" rx="17" ry="14" fill="#b8692f"></ellipse><ellipse cx="64" cy="73" rx="8" ry="9" fill="#f2c879"></ellipse><path d="M67 46L68 35L76 44Z" fill="#8f4f22"></path><circle cx="74" cy="54" r="11" fill="#b8692f"></circle><circle cx="78.5" cy="52" r="1.9" fill="#2b1d10"></circle><circle cx="85" cy="56" r="1.6" fill="#2b1d10"></circle><path d="M70 66Q74 52 70 46" fill="none" stroke="#b8692f" stroke-width="5" stroke-linecap="round"></path><text x="88" y="42" font-size="18" font-weight="700" fill="#9b2c1c" font-family="Georgia, serif">?</text><g transform="rotate(70 114 82)"><ellipse cx="114" cy="82" rx="5" ry="6" fill="#f2c879"></ellipse><path d="M108.5 79A5.5 4 0 0 1 119.5 79V80H108.5Z" fill="#3e2412"></path></g><rect x="0" y="88" width="130" height="12" fill="#6b4423"></rect></svg>
+<div style="display: flex; align-items: center; gap: 8px"><strong>Stuck</strong><span style="font-size: 13px; padding: 0 8px; border-radius: 999px; background: #f6dcd6; color: #9b2c1c">failed</span></div>
+<p style="margin: 0; font-family: Fraunces, Georgia, serif; font-style: italic; color: #6f604f">“Couldn’t crack this one.”</p>
+<p style="margin: 0; font-size: 13px; color: #6f604f">Failed, needs-extractor or blocked. The acorn rolls away. The tone chip names the cause.</p>
+</div>
+
+</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 16px">
+<h2 style="margin: 0; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: #6f604f">Step bar: the four pipeline steps</h2>
+<div style="background: #ffffff; border: 1px solid #e4d8c6; border-radius: 16px; padding: 24px; display: flex; align-items: center; gap: 28px">
+<svg viewBox="0 0 130 100" width="150" height="116" aria-hidden="true"><g class="sq-tail"><path d="M42 76C14 80 6 50 18 30C28 14 50 18 46 38" fill="none" stroke="#8f4f22" stroke-width="15" stroke-linecap="round"></path></g><ellipse cx="50" cy="84" rx="9" ry="4" fill="#8f4f22"></ellipse><g class="sq-body"><ellipse cx="56" cy="70" rx="17" ry="14" fill="#b8692f"></ellipse><ellipse cx="64" cy="73" rx="8" ry="9" fill="#f2c879"></ellipse><path d="M67 46L68 35L76 44Z" fill="#8f4f22"></path><circle cx="74" cy="54" r="11" fill="#b8692f"></circle><circle cx="78.5" cy="52" r="1.9" fill="#2b1d10"></circle><circle cx="85" cy="56" r="1.6" fill="#2b1d10"></circle><g class="sq-paw"><path d="M72 70Q83 73 88 82" fill="none" stroke="#b8692f" stroke-width="5" stroke-linecap="round"></path></g></g><g class="sq-acorn"><ellipse cx="104" cy="66" rx="6" ry="7.5" fill="#f2c879"></ellipse><path d="M97 62A7 5 0 0 1 111 62V63H97Z" fill="#3e2412"></path><rect x="103" y="54" width="2" height="4" fill="#3e2412"></rect></g><path d="M82 88A22 12 0 0 1 126 88Z" fill="#8a5a33"></path><circle class="sq-dirt" cx="90" cy="84" r="2" fill="#8a5a33"></circle><circle class="sq-dirt d2" cx="94" cy="82" r="1.6" fill="#8a5a33"></circle><rect x="0" y="88" width="130" height="12" fill="#6b4423"></rect></svg>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 10px">
+<p style="margin: 0; font-weight: 600">Step 3 of 4: summarise</p>
+<div role="progressbar" aria-label="Step 3 of 4: summarise" aria-valuemin="0" aria-valuemax="4" aria-valuenow="2" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px">
+<span style="height: 10px; border-radius: 999px; background: #6b4423"></span>
+<span style="height: 10px; border-radius: 999px; background: #6b4423"></span>
+<span class="seg-now" style="height: 10px; border-radius: 999px; background: #6b4423"></span>
+<span style="height: 10px; border-radius: 999px; background: #e4d8c6"></span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; font-size: 13px; color: #6f604f">
+<span>fetch</span><span>extract</span><span style="color: #2b1d10; font-weight: 600">summarise</span><span>links</span>
+</div>
+<p style="margin: 0; font-size: 14px; color: #6f604f">Done segments fill with accent. The current one pulses. A queued item shows four empty segments and “Queued…”. Reduced motion: no pulse, no digging, the acorn stays half buried.</p>
+</div>
+</div>
+</section>
+
+<section style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px">
+<div style="background: #ffffff; border: 1px solid #e4d8c6; border-radius: 16px; padding: 24px; display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: #6f604f">Light: paper</h2>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+<sc-for list="{{ light }}" as="t" hint-placeholder-count="8">
+<div style="display: flex; flex-direction: column; gap: 4px; font-size: 13px">
+<span style="height: 48px; border-radius: 8px; border: 1px solid #e4d8c6; background: {{ t.hex }}"></span>
+<strong>{{ t.name }}</strong>
+<span style="color: #6f604f; font-family: ui-monospace, monospace">{{ t.hex }} · {{ t.note }}</span>
+</div>
+</sc-for>
+</div>
+</div>
+<div style="background: #2a2119; border: 1px solid #44372a; border-radius: 16px; padding: 24px; display: flex; flex-direction: column; gap: 12px; color: #f1e8dc">
+<h2 style="margin: 0; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: #b3a491">Dark: burrow</h2>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+<sc-for list="{{ dark }}" as="t" hint-placeholder-count="8">
+<div style="display: flex; flex-direction: column; gap: 4px; font-size: 13px">
+<span style="height: 48px; border-radius: 8px; border: 1px solid #44372a; background: {{ t.hex }}"></span>
+<strong>{{ t.name }}</strong>
+<span style="color: #b3a491; font-family: ui-monospace, monospace">{{ t.hex }} · {{ t.note }}</span>
+</div>
+</sc-for>
+</div>
+</div>
+</section>
+
+<section style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px">
+<div style="background: #ffffff; border: 1px solid #e4d8c6; border-radius: 16px; padding: 24px; display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: #6f604f">Status tones</h2>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; font-size: 14px">
+<span style="padding: 2px 10px; border-radius: 999px; background: #efe3cf; color: #5a3a1c">info: captured, processing</span>
+<span style="padding: 2px 10px; border-radius: 999px; background: #e3efd9; color: #2f5a1f">ok: summarised, processed</span>
+<span style="padding: 2px 10px; border-radius: 999px; background: #f8e6c4; color: #7a4a00">attn: needs-extractor, blocked-quota</span>
+<span style="padding: 2px 10px; border-radius: 999px; background: #f6dcd6; color: #9b2c1c">danger: failed, blocked-auth</span>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; font-size: 14px; background: #2a2119; padding: 12px; border-radius: 10px">
+<span style="padding: 2px 10px; border-radius: 999px; background: #3a2d20; color: #e8cfa6">info</span>
+<span style="padding: 2px 10px; border-radius: 999px; background: #26331f; color: #b9d9a0">ok</span>
+<span style="padding: 2px 10px; border-radius: 999px; background: #3d2f14; color: #f0c879">attn</span>
+<span style="padding: 2px 10px; border-radius: 999px; background: #3f211b; color: #f08a76">danger</span>
+</div>
+<p style="margin: 0; font-size: 13px; color: #6f604f">Every pair passes 4.5:1 (5.8 to 8.8).</p>
+</div>
+<div style="background: #ffffff; border: 1px solid #e4d8c6; border-radius: 16px; padding: 24px; display: flex; flex-direction: column; gap: 10px">
+<h2 style="margin: 0; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: #6f604f">Type</h2>
+<p style="margin: 0; font-family: Fraunces, Georgia, serif; font-weight: 600; font-size: 30px; line-height: 1.1">Fraunces for the brand</p>
+<p style="margin: 0; font-family: Fraunces, Georgia, serif; font-style: italic; font-size: 18px; color: #6f604f">“and the squirrel’s voice.”</p>
+<p style="margin: 0">System UI for everything you read and tap: titles, summaries, tags, buttons.</p>
+<p style="margin: 0; font-family: ui-monospace, monospace; font-size: 13px; color: #6f604f">Mono for links and ids.</p>
+</div>
+<div style="background: #ffffff; border: 1px solid #e4d8c6; border-radius: 16px; padding: 24px; display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: #6f604f">Shapes</h2>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<button type="button" style="font: inherit; min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #6b4423; background: #6b4423; color: #ffffff">Save</button>
+<button type="button" style="font: inherit; min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #6b4423; background: transparent; color: #6b4423">Retry</button>
+<span style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid #6b4423; color: #6b4423">ai</span>
+<span style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px dashed #6b4423; color: #6b4423">+ talks</span>
+</div>
+<p style="margin: 0; font-size: 13px; color: #6f604f">Controls 10 px, cards 16 px, chips and bars are pills. Every target is at least 44 px. Today the app uses 6 px and 8 px: this proposal rounds them up.</p>
+</div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1820}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      light: [
+        { name: 'bg', hex: '#fbf6ee', note: 'paper' },
+        { name: 'card', hex: '#ffffff', note: 'surface' },
+        { name: 'border', hex: '#e4d8c6', note: 'track' },
+        { name: 'fg', hex: '#2b1d10', note: '15.2:1' },
+        { name: 'muted', hex: '#6f604f', note: '5.6:1' },
+        { name: 'accent', hex: '#6b4423', note: '7.9:1' },
+        { name: 'acorn', hex: '#f2c879', note: 'art only' },
+        { name: 'warn', hex: '#9b2c1c', note: '7.6:1' }
+      ],
+      dark: [
+        { name: 'bg', hex: '#1c1610', note: 'burrow' },
+        { name: 'card', hex: '#2a2119', note: 'surface' },
+        { name: 'border', hex: '#44372a', note: 'track' },
+        { name: 'fg', hex: '#f1e8dc', note: '14.8:1' },
+        { name: 'muted', hex: '#b3a491', note: '6.5:1' },
+        { name: 'accent', hex: '#d9a35f', note: '7.0:1' },
+        { name: 'acorn', hex: '#f2c879', note: 'art only' },
+        { name: 'warn', hex: '#f08a76', note: '6.5:1' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

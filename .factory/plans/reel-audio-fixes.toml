@@ -1,0 +1,80 @@
+# 2026-12-12. Found on guest 9100 (v0.15.0/v0.16.0) with the owner's 8 re-added items. Evidence gathered by the CoS in the guest.
+
+[[task]]
+key = "reel-audio-filter"
+title = "Reel audio downloads when Instagram gives no duration, and a thin caption still gets a transcript"
+type = "fix"
+scope = "pipeline"
+priority = "p1"
+body = """
+### What to build
+Evidence (guest 9100, 2026-12-12): every reel's extract result has `"audioError":"instagram-extractor-failed: no audio file"`.
+- Running the exact flags of `InstagramReelTranscript.TranscribeAsync` by hand prints `Video by alex_prompter does not pass filter (duration<=900), skipping ..` and exits 0. `--print duration` gives `NA`: the Instagram extractor sets no duration. The same command without `--match-filter` downloads `audio.m4a` (509 KiB).
+- So `--match-filter duration<=N` rejects every reel, yt-dlp exits 0, and the handler reports "no audio file".
+- Second defect: `RunAsync` returns at once when `InstagramCaptionExtract` gives `needs-extractor` (`Thin caption: 7 characters, the minimum is 40.`, reel `Dgj84PGzm13`). With Media on, the transcript is the main text of such a reel.
+
+Fix in `src/Squirrel.Pipeline/InstagramReelTranscript.cs`:
+1. Use `duration<=?{MaxSeconds}` (the `?` lets a missing value pass). The length stays capped: `MediaAudio.TranscribeAsync` cuts at `MaxSeconds`, and `--max-filesize` stays.
+2. When yt-dlp exits 0 with no file and stderr/stdout has "does not pass filter", record `instagram-extractor-failed: over {MaxSeconds} s`, not "no audio file".
+3. When the caption step returns `needs-extractor` only because the caption is thin, still download and transcribe. If the transcript is not empty, the step is `done` with `text` = caption + transcript; else keep the `needs-extractor` outcome unchanged.
+4. Raise `Version` (and `FlagsVersion`) so reprocess picks the new handler. Update D95 in DESIGN.md with one line on both rules.
+
+### Value
+Reels get transcripts, which is the point of Media for reels. Reels with a one-word caption become readable.
+
+### Program design
+```csharp
+"--match-filter", $"duration<=?{MaxSeconds}",
+```
+`RunAsync`: if `outcome.Status == StepStatus.NeedsExtractor && outcome.Result?["reason"] is thin-caption` (use the existing marker from `InstagramCaptionExtract`; add a typed flag if none exists), continue to the transcript path with the caption text as the start of `text`.
+
+### Test plan
+In `tests/Squirrel.Worker.Tests/InstagramReelTranscriptTests.cs` (fake `IYtDlpRunner`):
+- The argument list contains `duration<=?180`.
+- Fake run exits 0, no file, stdout has `does not pass filter` -> `audioError` is `instagram-extractor-failed: over 180 s`.
+- Thin caption (7 characters) + transcript "hello world ..." -> `done`, `text` holds caption and transcript.
+- Thin caption + empty transcript -> `needs-extractor` with the old message.
+- Command: `dotnet test Squirrel.slnx --filter "FullyQualifiedName~InstagramReelTranscript"`.
+
+### PR proof
+Captured test output, as a fenced block. No UI.
+"""
+acceptance = ["The yt-dlp filter is duration<=?180", "A thin-caption reel with a transcript is done", "A filtered reel names the duration limit"]
+
+[[task]]
+key = "child-kill"
+title = "A timed-out child of another user no longer fails the job outside the handler"
+type = "fix"
+scope = "pipeline"
+priority = "p1"
+body = """
+### What to build
+Evidence (guest 9100 worker log, 2026-12-12, podcast job 4):
+```
+the run of job 4 failed outside a handler.
+System.AggregateException: Not all processes in process tree could be terminated. (Operation not permitted)
+ ---> System.ComponentModel.Win32Exception (1): Operation not permitted
+   at System.Diagnostics.Process.Kill(Boolean entireProcessTree)
+```
+`YtDlpRunner.RunAsync` (`src/Squirrel.Pipeline/YtDlpRunner.cs:136-145`) calls `ChildUser.KillAll(user)`, then `process.Kill(entireProcessTree: true)`, and catches `InvalidOperationException or Win32Exception`. For a child that runs as another user (D82, doas), `Kill(true)` throws an `AggregateException` that wraps the `Win32Exception`, so the catch misses it and the `TimeoutException` never reaches the handler.
+Fix: also catch an `AggregateException` whose inner exceptions are all `Win32Exception` or `InvalidOperationException`. Check every other `Kill(` call in `src/` (`git grep -n "Kill("`) and apply the same rule there.
+
+### Value
+A slow podcast or reel ends as a normal timeout in its step, not as a retry loop outside the handler.
+
+### Program design
+```csharp
+catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
+    || ex is AggregateException agg && agg.InnerExceptions.All(e => e is InvalidOperationException or System.ComponentModel.Win32Exception))
+```
+No interface changes.
+
+### Test plan
+- Unit test with a process stub (or an extracted `static bool IsKillRace(Exception)` helper): `AggregateException(Win32Exception)` -> true; `AggregateException(IOException)` -> false; `Win32Exception` -> true.
+- Existing timeout test for `YtDlpRunner` still passes.
+- Command: `dotnet test Squirrel.slnx --filter "FullyQualifiedName~YtDlpRunner"`.
+
+### PR proof
+Captured test output, as a fenced block. No UI.
+"""
+acceptance = ["An AggregateException of Win32Exception from Kill is caught", "The job then ends with the step's TimeoutException"]

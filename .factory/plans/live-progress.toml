@@ -1,0 +1,129 @@
+# Live step progress for running items (owner request 2026-12-03).
+# Decisions (interview 2026-12-03): a step progress bar; a nullable item field `progress`; push over WebSocket;
+# the web host reads running items from the store once per second; the poll watch stays as the fallback;
+# every running item in the list shows the bar.
+#   factory plan apply .factory/plans/live-progress.toml --dry-run
+
+[[task]]
+key = "progress-field"
+title = "Item field progress: the step that runs now"
+body = """
+### What to build
+Add a nullable item field `progress` that tells which step of a run is active.
+- Contract first: `docs/pipeline-contract.md` (runner rules) and `docs/capture-contract.md` (full item and list item gain `progress`).
+- DESIGN.md: add D61 with the whole live-progress design: this field, the WebSocket `/api/live` (task 2), the host reads running items from the store once per second, the poll watch stays as the fallback, every running item in the list shows the bar. Azure and Cosmos leave `progress` null (D47).
+- `CaptureItem` gets `Progress`. `PipelineRunner` sets it with `UpdatePipelineAsync` before each step starts, and clears it in the same update that sets the final status (also in `MarkFailedAsync`).
+- PostgreSQL: a new nullable `jsonb` column `progress` (EF Core migration, expand only, CLAUDE.md). The previous release ignores the column.
+- Shared suite `tests/Squirrel.Adapters.Tests/CaptureStoreContract.cs`: `progress` round-trips through `UpdatePipelineAsync`, is returned by `GetAsync` and `ListAsync`, and a user `UpdateAsync` does not change it. Follow the `DisplayTitle` cases (line ~470). All adapters, Cosmos included, must pass.
+
+### Value
+The PWA cannot show a step progress bar today: a run writes a step row only when that step is done, and nothing says a step has started.
+
+### Program design
+```csharp
+public sealed record RunProgress(string Step, int Index, int Total); // Index is 1-based
+public sealed record CaptureItem(/* existing fields */, RunProgress? Progress = null);
+
+// PipelineRunner, per step of the plan:
+await captures.UpdatePipelineAsync(item.Id, i => i with { Status = CaptureStatus.Processing, Progress = new RunProgress(step, index, plan.Count) }, ct);
+// final update of the run:
+await captures.UpdatePipelineAsync(item.Id, i => i with { Status = final, Progress = null, /* existing fields */ }, ct);
+```
+JSON shape in both contracts: `"progress": { "step": "summarise", "index": 3, "total": 4 }` or `null`.
+
+### Test plan
+- Runner test with a 4-step plan and a recording store: the store sees progress (fetch,1,4), (extract,2,4), (summarise,3,4), (links,4,4), then null with the final status.
+- Runner test: a failed step clears `progress` with the failed status. A run started `fromStep: summarise` reports index 3 of 4.
+- Suite cases above, on in-memory, PostgreSQL (Testcontainers) and Cosmos.
+- Migration: the previous release's queries still run on the new schema (the column is nullable).
+- `dotnet test`. The mutation gate passes for core.
+
+### PR proof
+API change with no UI yet. Paste the test output, and a captured `GET /api/captures/{id}` response from a test host during a run that shows `progress`.
+"""
+acceptance = ["The contracts and DESIGN.md D61 define progress before the code", "The runner sets progress at each step start and clears it with the final status", "progress round-trips on every adapter in the shared suite", "The migration is additive and nullable"]
+
+[[task]]
+key = "live-socket"
+title = "WebSocket /api/live pushes the progress of running items"
+blocked_by = ["progress-field"]
+body = """
+### What to build
+A WebSocket endpoint `GET /api/live` on the self-hosted web host (`src/Squirrel.Api.Web`). The Azure host gets none (D47).
+- Contract first: a "Live updates" section in `docs/capture-contract.md` with the messages below.
+- Handshake: the same caller check as `/api` (login cookie, allow-list on immutable ids). Require `Origin` to equal the app origin, else 403 (cross-site WebSocket hijacking). Refuse with 401 or 403 before the upgrade.
+- One shared loop (a singleton service) runs only while at least one socket is open. Once per second it calls `ICaptureStore.ListAsync` with `Status = "processing"`, compares with the last result, and sends changes to every open socket.
+- Check the allow-list for each open socket on every loop, so a removed user loses the socket (same rule as `RequestGuards`).
+- `KeepAliveInterval` 30 s (the Cloudflare idle limit is 100 s). The server ignores client messages.
+- `deploy/proxmox/README.md` nginx sample: add `proxy_http_version 1.1`, `proxy_set_header Upgrade $http_upgrade` and `proxy_set_header Connection $connection_upgrade` with the `map` block. CHANGELOG.md `[Unreleased]`: name the nginx change as an owner action.
+
+### Value
+The PWA gets each step as it happens, without fast polling.
+
+### Program design
+```csharp
+public static IEndpointRouteBuilder MapSquirrelLive(this IEndpointRouteBuilder app); // GET /api/live
+
+public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, ILogger<LiveProgressHub> logger)
+{
+    public Task RunSocketAsync(WebSocket socket, Caller caller, CancellationToken ct); // until close or allow-list removal
+}
+```
+Messages (server to client, JSON text frames):
+```json
+{ "type": "progress", "id": "…", "status": "processing", "progress": { "step": "summarise", "index": 3, "total": 4 } }
+{ "type": "settled", "id": "…" }
+```
+`settled` is sent when an id leaves the `processing` result. The client then reads the item with `GET /api/captures/{id}`.
+
+### Test plan
+- Handshake without a cookie: 401. A caller not on the allow-list: 403. A foreign `Origin`: 403. No upgrade in all three.
+- With a fake store: an item enters `processing` with progress (summarise,3,4) -> the socket gets one `progress` message. The progress changes -> one more message. No change -> no message. The item becomes `summarised` -> one `settled` message.
+- No open socket -> the loop does not read the store (fake store counts calls).
+- Allow-list removal during an open socket -> the socket closes with 1008.
+- Isolation: `WebApplicationFactory` test host, fake `TimeProvider`, in-memory store.
+- `dotnet test`.
+
+### PR proof
+Externally facing endpoint. Paste the captured message sequence from the integration test, and the README nginx diff.
+"""
+acceptance = ["The contract defines /api/live and its messages", "Only an allowed caller with the app Origin gets a socket", "The host reads the store only while a socket is open", "A removed user loses the socket", "The README nginx sample supports WebSocket"]
+
+[[task]]
+key = "pwa-bar"
+title = "PWA list: a step progress bar on every running item"
+blocked_by = ["live-socket"]
+body = """
+### What to build
+- `web/lib/live.js`: open `/api/live` (wss on https), reconnect after 1, 2, 5, 15 s (then 15 s), close when the page is hidden, open again when it is visible. Add it to `SHELL_FILES` in `web/sw.js`.
+- `web/list.js`: every row whose item is queued or processing shows a native `<progress>` with a label:
+  - queued: no `value` (indeterminate), label "Queued…"
+  - processing with `progress`: `max = total`, `value = index - 1`, label "Step 3 of 4: summarise"
+  - processing without `progress` (older worker): indeterminate, label "Processing…"
+- On a `progress` message, update the bar of that row. On `settled`, read the item with `GET /api/captures/{id}` and apply it as the watch does today.
+- Keep the poll watch (`web/lib/watch.js`) as the fallback. It also fills the bar from `progress` in the GET answer. While the socket is open, the watch uses only the 30 s delay.
+- `prefers-reduced-motion: reduce`: no animation on the indeterminate bar.
+
+### Value
+The owner sees that a reprocess or a new share runs, and which step it is on.
+
+### Program design
+```js
+// web/lib/live.js
+export function connectLive({ onProgress, onSettled, onState }) // returns { close() }
+// web/lib/progress.js (pure)
+export function barFor(item) // -> { value: number|null, max: number|null, label: string } | null
+```
+`barFor` is pure and holds all label rules, so it has unit tests.
+
+### Test plan
+- `barFor` table: queued -> {null,null,"Queued…"}; processing (summarise,3,4) -> {2,4,"Step 3 of 4: summarise"}; processing, no progress -> {null,null,"Processing…"}; summarised -> null.
+- `live.js` with a fake WebSocket: reconnect delays 1, 2, 5, 15, 15 s; close on hidden; no reconnect after `close()`.
+- e2e in `web/e2e/pwa.e2e.mjs` with the mock API extended by a WebSocket: a row shows "Step 2 of 4: extract", then the final item after `settled`. With the socket refused, the poll watch still settles the row.
+- `sw-shell` test passes with `lib/live.js` and `lib/progress.js`.
+- `npm test --prefix web`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing change. Upload a recording, or two screenshots, of a row during a run (bar at "Step 2 of 4") and after it settles.
+"""
+acceptance = ["Every queued or processing row shows a bar with a label", "The bar follows WebSocket progress messages", "Without a socket the poll watch still updates the bar and settles the row", "Reduced motion stops the bar animation", "lib/live.js and lib/progress.js are in the service worker shell"]

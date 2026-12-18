@@ -1,0 +1,30 @@
+# 2026-12-05. PR #346 (#340 kg-3) proof: note "for FreeRange - we may need this for the order flow" gave FreeRange as an
+# entity (type project) but no topic. Design section 2.1/3.2: an owner project is a topic with kind project; a topic the
+# owner names in the note is matched first, else created proposed with origin owner. ReadTopics only trusts fromNote when the
+# model returns the name as a topic, which it did not.
+
+[[task]]
+key = "kg-note-project"
+title = "Distil: a project the owner names in the note becomes a proposed project topic"
+type = "fix"
+scope = "pipeline"
+priority = "p1"
+body = """
+### What to build
+In the real run of PR #346 the note "for FreeRange - we may need this for the order flow" produced the entity `FreeRange` (type `project`) and no topic. The owner's main use case (knowledge-graph.md section 8.4: "this might be interesting for FreeRange") needs the item linked to a `FreeRange` topic of kind `project` (design section 2.1: an owner project is a topic with `kind = project`; section 3.2: matched first, else created `proposed`, origin owner).
+1. Prompt and schema (`src/Squirrel.Pipeline/KnowledgeDistil.cs`): tell the model that a project or subject the owner names in the note is a topic with `fromNote: true` and `kind: project` when it is the owner's own project. Keep the note in its nonce block (D79).
+2. Deterministic backstop: after the call, every entity of type `project` whose name occurs in the note (same `Squash` check as `ReadTopics`) also becomes a topic link: match an existing topic (case, hyphen, plural), else create it `proposed` with kind `project`, link origin `owner`. Link the entity to the topic (`entity-topic`).
+3. Update the contract text for the distil result if it changes.
+
+### Value
+"for FreeRange" lands the item in the FreeRange topic, the core of the owner's knowledge-graph use case.
+
+### Test plan
+- Fake CLI returning FreeRange only as a project entity with that note: a proposed project topic `FreeRange` is created and linked, origin owner; a second item with "FreeRange" in the note links to the same topic.
+- A project entity not in the note creates no topic.
+- `factory verify`.
+
+### PR proof
+Not UI. Paste a real run (same item and note as PR #346) showing the FreeRange topic.
+"""
+acceptance = ["A project named in the note becomes a proposed project topic", "Existing topics are matched first", "Not-in-note projects create no topic"]

@@ -1,0 +1,79 @@
+# Owner feedback 2026-12-04 after v0.8.0: "what's currently displaying looks nothing like" the design canvas.
+# The squirrel-design plan covered tokens, font and art, not the row layout or the filters, which dominate the list.
+# Decisions (interview 2026-12-04): row actions move into one overflow menu per row, with Retry inline on problem rows;
+# the filters collapse behind a "Filters" button, search stays visible.
+# Reference mockup (read-only, from the design canvas): /home/duncan/vibecode/squirrel/.factory/design/Home.dc.html
+#   factory plan apply .factory/plans/list-layout.toml --dry-run
+
+[[task]]
+key = "row-layout"
+title = "PWA list: compact rows with an overflow menu, as in the design"
+priority = "p1"
+body = """
+### What to build
+Make each server row in `web/list.js` (`itemShell`, `itemActions`, `showBar`) match the List screen of the design. Reference: `/home/duncan/vibecode/squirrel/.factory/design/Home.dc.html` (read it; it is the canvas markup, not app code).
+- Order inside the card: (1) a chip row: source pill, status tone chip, the capture date as small muted text, and at the end of the row the overflow menu button; (2) the title `h3` (16px); (3) the URL as a small muted monospace link, one line with an ellipsis, not underlined (underline on hover and focus); (4) summary, note, links and tags as today; (5) for running and problem rows the art box.
+- Art box like the mockup: the squirrel on the left (78px), and on its right one column with the step label ("Step 3 of 4: summarise", 14px, weight 600), the segmented bar, and the voice line. Problem rows: the Stuck squirrel (56px) with the voice line and the status help text in that column.
+- Overflow menu: a native `<details class="row-menu">` with a `<summary>` icon button (inline stroke SVG of three dots, `aria-label="Actions for <title>"`, 44px target). Its panel holds the existing actions: Edit, Details, Reprocess, Archive or Unarchive, Delete. Keep every existing flow (delete confirm, reprocess step select, edit form, details panel, drafts) as it is; they now render inside the open menu panel or below the card body as today. Close the menu when an action finishes or when Escape is pressed. No other row has its menu open at the same time.
+- Problem rows (failed, needs-extractor, blocked-auth, blocked-quota) also show one inline secondary button "Retry" in the art column. It posts the same reprocess request as Reprocess with `reprocessBody('fetch')`, then starts the watch like Reprocess does.
+- Card: 16px radius, padding 12px 14px, 4px gap between lines. The bordered 5-button rows disappear from the card face.
+- `web/app.css` for all of this; run `node extension/tools/copy-shared.mjs`.
+Out of scope: the "On this device" rows, the filters (next task), new actions.
+
+### Value
+The list looks like the design the owner approved: compact cards where the title and the squirrel lead, not a wall of buttons.
+
+### Program design
+```js
+// web/list.js
+function rowMenu(title, actionsBox) // -> HTMLDetailsElement.row-menu; summary button + panel holding actionsBox
+function retryButton(item, li, message) // -> HTMLButtonElement "Retry", same request and watch as Reprocess from fetch
+// web/lib/row-rules.js (pure)
+export function isProblem(status) // failed | needs-extractor | blocked-auth | blocked-quota -> true
+```
+
+### Test plan
+- `isProblem` table: the 4 problem statuses -> true; captured, processing, summarised, processed, undefined -> false.
+- e2e (`web/e2e/pwa.e2e.mjs`, mock API): a summarised row shows no visible Edit/Delete button until its `.row-menu summary` is clicked; after the click Edit, Details, Reprocess, Archive, Delete are visible; Delete -> confirm -> the row leaves (existing flow). Escape closes the menu. Opening a second row's menu closes the first.
+- e2e: a failed row shows an inline "Retry"; clicking it posts `{ fromStep: "fetch" }` and the row shows the Holding or Burying squirrel.
+- e2e: the existing edit, reprocess, details, archive and draft-after-reload cases still pass with the menu (open it first).
+- e2e: the menu summary has the aria-label with the row title and is reachable with Tab; Enter opens it.
+- `npm test --prefix web`, `npm test --prefix extension`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing. Upload screenshots at 390px wide, light and dark, of a list with a processing row (Step 2 of 4), a summarised row with tags, and a failed row with Retry; plus one with an open row menu. Put them next to the mockup's List screen in the PR body for comparison. Upload to a `proof/<issue>-<slug>` orphan branch, embed raw.githubusercontent.com links, set the body with `gh pr edit <N> --body-file` (#193). No PNG in the PR files.
+"""
+acceptance = ["Cards show chips, title, mono URL and the art column as in the design", "All row actions live in one overflow menu per row and keep their flows", "Problem rows show an inline Retry", "Keyboard and screen reader users can open the menu and reach every action"]
+
+[[task]]
+key = "filter-panel"
+title = "PWA list: collapse the filters behind a Filters button"
+priority = "p1"
+blocked_by = ["row-layout"]
+body = """
+### What to build
+- `web/index.html`: the search row stays visible. Wrap Status, Source, Show, "Untagged only" and the tag filter (`#tag-filter`) in `<details id="filter-panel">` with `<summary>` "Filters". It stays inside the GET form, so the URL keeps the filters.
+- `web/list.js`: the summary shows the number of active filters ("Filters (2)") using the parsed `filters` (status, sourceType, archived other than the default Active, untagged, each tag counts 1). The panel starts closed. It starts open only when the page loads with a filter that has no other visible sign. Changing a select still submits as today.
+- The tag filter chips inside the panel use the small chip size (`.item-tags` size), not the 44px suggestion size; keep a 44px tap target with padding or min-height on the button.
+- `web/app.css`: the summary is a secondary button (10px radius, 44px). Run `node extension/tools/copy-shared.mjs`.
+Out of scope: new filters, server changes.
+
+### Value
+The list starts right under the search box, as in the design, and the filters stay one tap away.
+
+### Program design
+```js
+// web/lib/row-rules.js (pure)
+export function activeFilterCount(filters) // -> number; { status:'', sourceType:'', archived:'false', untagged:false, tags:[] } -> 0
+```
+
+### Test plan
+- `activeFilterCount` table: defaults -> 0; status failed -> 1; archived 'all' -> 1; untagged -> 1; tags ['a','b'] -> 2; all of them -> 5.
+- e2e: on `/index.html` the panel is closed and the first list row starts within 160px below the search row; open "Filters", pick Status failed -> the URL has `status=failed`, the summary says "Filters (1)", and the list shows the failed rows.
+- e2e: a tag chip in a row still filters by that tag and the summary count goes up.
+- `npm test --prefix web`, `npm test --prefix extension`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing. Upload screenshots at 390px wide, light and dark: the list with the panel closed, and with it open and one filter active. Same upload method as the row-layout task (proof branch, `gh pr edit --body-file`, #193).
+"""
+acceptance = ["Only the search row and a Filters button sit above the list", "The Filters button shows the active filter count", "Filters still work through the URL"]

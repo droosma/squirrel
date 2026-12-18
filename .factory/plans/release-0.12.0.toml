@@ -1,0 +1,35 @@
+# v0.12.0: MCP read access, search, Alpine 3.25, 2026-12-05. Owner rule 2026-12-05: no approval needed.
+# 0.12.0: new features (access tokens, /mcp endpoint, search on summary and tags) and the guest OS move (D70). CHANGELOG.md follows SemVer.
+# The CoS dispatches this only after PR #299 (#275 MCP endpoint) has merged: tokens without /mcp have no use.
+
+[[task]]
+key = "release-notes-0120"
+title = "Prepare the v0.12.0 release notes"
+priority = "p1"
+body = """
+### What to build
+Turn `## [Unreleased]` in `CHANGELOG.md` into `## [0.12.0] - <date of merge>` with a one-line release summary, and leave a new empty `## [Unreleased]`. Fill it from every PR merged since the `v0.11.0` tag (`git log v0.11.0..origin/main`). Keep a Changelog 1.1.0 sections. Expected lines (check each against the merged code; add any other merged change):
+- Added: personal access tokens in the account menu (create, copy once, revoke; read-only, 90 days) (#274, D68).
+- Added: a read-only MCP endpoint `/mcp` for Claude Code and other MCP clients, signed in with an access token (#275, D67, D69). Say in one line how to add it to Claude Code (see the merged docs for #275).
+- Changed: search also matches the summary and the tags (#278).
+- Changed: guests move to Alpine 3.25 during the update; Alpine 3.23 and 3.24 community packages no longer get security updates (#289, D70). The update upgrades the guest OS in place, one release at a time, and keeps PostgreSQL 18.
+- Changed (internal): YouTube items go to their own queue lane `media` (#295, D77). The YouTube adapter itself is not in this release.
+- Changed (internal): the old jsonb steps column is no longer written (#23 step 3 of 4). The column stays until a later release.
+If lines already exist under `## [Unreleased]`, merge them into these lines, do not duplicate.
+User-facing wording, one line per change. No "Known limits" section (owner rule). Owner action: none; the update runs the new database migration (`access_tokens` table) and the Alpine upgrade by itself. Say that the update takes longer than usual because of the OS upgrade.
+Update the compare links at the end of the file. Update the version examples (`v0.11.0`) in README.md and deploy/proxmox/README.md where they mean "the newest release".
+
+### Value
+`release.yml` refuses a tag without a `## [0.12.0]` section (D57). The owner's instance on potato (guest 9101) gets MCP access and a supported OS.
+
+### Program design
+No code. Do not create tags or releases: the Chief of Staff does that.
+
+### Test plan
+- `deploy/release-notes.sh 0.12.0` prints a non-empty section and exits 0.
+- `factory verify`.
+
+### PR proof
+Paste the output of `deploy/release-notes.sh 0.12.0`. Docs only.
+"""
+acceptance = ["CHANGELOG.md has a filled 0.12.0 section and an empty Unreleased section", "deploy/release-notes.sh 0.12.0 prints it", "The version examples name v0.12.0"]

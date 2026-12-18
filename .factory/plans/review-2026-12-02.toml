@@ -1,0 +1,811 @@
+# Adversarial review of v0.4.1 (2026-12-02, Fable reviewer, read-only, code-path checked).
+# Owner request 2026-12-03: "queue all the findings as items".
+#   factory plan apply .factory/plans/review-2026-12-02.toml --dry-run
+
+# ---------------------------------------------------------------- high (p1)
+
+[[task]]
+key = "rv-lease-leak"
+title = "Worker: a store error during a run leaks the job lease and stalls the queue"
+priority = "p1"
+body = """
+### What to build
+`src/Squirrel.Core/Pipeline/JobProcessor.cs` (~line 106-112) stops the `LeaseKeeper` only on a normal return or on cancellation. A non-cancel exception from `PipelineRunner.RunAsync` escapes: for example `content.SaveAsync`, `steps.AddAsync` or `UpdatePipelineAsync` (PipelineRunner.cs ~83), which are outside the handler try/catch. The worker loop logs it and continues, and the keeper renews the lease forever.
+Fix:
+- stop the lease in a `finally`
+- treat a non-cancel exception as a transient failure (normal attempts and back-off)
+- in `GenericHttpFetch.Decode` (GenericHttpFetch.cs ~128), strip U+0000 so PostgreSQL can store the page (SEC-8 covered only client input)
+
+### Value
+One bad page today keeps the item `processing`, keeps the queue non-empty (so the sweep never runs) and repeats after every restart.
+
+### Program design
+```csharp
+var lease = new LeaseKeeper(queue, job, options.Lease, time, run, logger);
+try { result = await runner.RunAsync(item, message.FromStep, run.Token); }
+catch (OperationCanceledException) when (run.IsCancellationRequested) { /* as today */ }
+catch (Exception ex) { await lease.StopAsync(); await FailTransientAsync(lease.Job, item, ex); return; }
+finally { await lease.StopAsync(); } // StopAsync is idempotent
+```
+Update docs/pipeline-contract.md "Worker rules" if the failure rule text changes.
+
+### Test plan
+- JobProcessor test with a content store that throws on `SaveAsync`: the lease keeper stops (no renew after the run), the job is released with attempts + 1, and the item status leaves `processing`.
+- After `MaxAttempts` such failures the job is poisoned and the item is `failed`.
+- `GenericHttpFetch`: a body with `\\u0000` stores the text without NUL.
+- `dotnet test`. The mutation gate passes for core and pipeline.
+
+### PR proof
+Internal worker change. Paste the test output for the throwing-store tests.
+"""
+acceptance = ["A store exception during a run stops the lease and fails the attempt", "A page with a NUL byte is stored without NUL", "Tests cover both"]
+
+[[task]]
+key = "rv-sw-shell"
+title = "PWA: the service worker shell misses lib/watch.js and lib/suggestions.js"
+priority = "p1"
+body = """
+### What to build
+`web/sw.js` `SHELL_FILES` (~line 20-45) lacks `/lib/watch.js` and `/lib/suggestions.js`, which `web/list.js:14-15` imports. Add both. Add a test that fails when a module imported by a shell page is missing from `SHELL_FILES`. Parse the `import ... from './lib/x.js'` lines of every shell file.
+
+### Value
+Offline, the list page stays empty, because the module graph fails on the two 503 answers. After a deploy an old cached `list.js` can run with new copies of the files (BUG-6, against D44).
+
+### Program design
+```js
+// web/tests/sw-shell.test.js
+const shell = await shellFilesFrom('web/sw.js');
+for (const file of shell.filter(f => f.endsWith('.js'))) for (const dep of importsOf(file)) assert.ok(shell.includes(dep), `${dep} missing`);
+```
+No interface changes.
+
+### Test plan
+- The new test fails on main today (missing watch.js and suggestions.js) and passes after the fix.
+- E2E: the list loads offline after one online visit (existing offline e2e, if present; else add one with the mock API).
+- `npm test` in web/.
+
+### PR proof
+Paste the new test output, failing before and passing after.
+"""
+acceptance = ["SHELL_FILES lists every module the shell pages import", "A test enforces it"]
+
+# ---------------------------------------------------------------- medium (p2)
+
+[[task]]
+key = "rv-links-never-fail"
+title = "Links step: a timeout or bad JSON reruns the whole item; store the summary before links"
+priority = "p2"
+body = """
+### What to build
+The contract says the links step never stops the run. `src/Squirrel.Pipeline/GitHubLinks.cs` (~104, ~200) catches only `HttpRequestException` and `GitHubUnavailableException`. An HttpClient timeout (`TaskCanceledException` that is not the job token) or a non-JSON body becomes a transient failure. The job reruns from fetch, with a new Claude call each time. Also the runner writes the summary to the item only after the links step (PipelineRunner.cs ~106), so after 5 attempts the item is `failed` with no summary.
+Fix:
+- catch every exception in `GitHubLinks.RunAsync` except the cancellation of the job token, and record it as `error`
+- persist the summary when the summarise step is done
+
+### Value
+Saves Claude calls and keeps a summary when GitHub misbehaves.
+
+### Program design
+```csharp
+catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested) { error = ex.Message; }
+```
+Runner: call `UpdatePipelineAsync` with the summary after the summarise step, and again with the links.
+
+### Test plan
+- Stub client throws `TaskCanceledException` (job token not cancelled): step done with `error`, item `summarised`.
+- Stub returns invalid JSON (JsonException): same.
+- Job token cancelled: the exception propagates.
+- A later failing step still leaves the stored summary.
+
+### PR proof
+Internal. Paste the test output.
+"""
+acceptance = ["No GitHub failure fails the item", "The summary is stored when the summarise step finishes"]
+
+[[task]]
+key = "rv-fromstep-links"
+title = "Reprocess from the links step marks a summarised item failed"
+priority = "p2"
+blocked_by = ["rv-links-never-fail"]
+body = """
+### What to build
+`PipelineRunner.cs` (~100): with `fromStep: "links"` (contract v3) only the links step runs. `context.Summary` is null, so the runner records "The summary step gave no summary", sets the item to `failed` and drops the links. Apply the "no summary" rule only when the summarise step ran in this run, and save `Links` in the links-only case.
+
+### Value
+A direct API reprocess from `links` destroys a good item today.
+
+### Program design
+```csharp
+var summariseRan = plan.Skip(start).Any(p => p.Step == PipelineSteps.Summarise);
+if (summariseRan && context.Summary is null) { /* fail as today */ }
+```
+
+### Test plan
+- Summarised item, `fromStep: links`: the status stays `summarised`, the summary is unchanged and the links are stored.
+- Full run whose summarise gives no summary: `failed` (unchanged).
+
+### PR proof
+Internal. Paste the test output.
+"""
+acceptance = ["fromStep links keeps the item summarised and stores links"]
+
+[[task]]
+key = "rv-update-health"
+title = "squirrel-update: the health gate accepts the old worker's heartbeat"
+priority = "p2"
+body = """
+### What to build
+`deploy/proxmox/install/squirrel.sh` (~194) and the same code in `squirrel-install.sh`: `wait_healthy` greps `"worker":"healthy"`. That accepts a heartbeat up to 2 minutes old, and the old worker wrote one at most 30 s before the restart. Record the time before the restart. Require a `lastBeatAt` after it (from `/health`, or the worker_heartbeats row).
+
+### Value
+A new release whose worker fails at start passes the gate. The update then prunes the old releases and reports healthy.
+
+### Program design
+```bash
+restart_at=$(date -u +%s)
+# ... restart ...
+wait_healthy "$restart_at"   # passes only when worker lastBeatAt >= restart_at
+```
+If `/health` has no `lastBeatAt`, add it to the health contract first (additive).
+
+### Test plan
+- Bats or shell test: a fake health answer with an old `lastBeatAt` fails the gate, and a fresh one passes.
+- `shellcheck` clean.
+- Run on guest 9101 by the CoS after release (not in the PR).
+
+### PR proof
+Paste the shell test output for both cases.
+"""
+acceptance = ["The update fails when no heartbeat is newer than the restart"]
+
+[[task]]
+key = "rv-password-argv"
+title = "Installer and update: the database password is visible in process arguments"
+priority = "p2"
+body = """
+### What to build
+In `deploy/proxmox/install/squirrel.sh` (~207), `efbundle --connection "$connection"` puts the owner-role password in argv. `ALTER ROLE ... PASSWORD` in `squirrel-install.sh` (~152) does the same through psql `-c`. No `hidepid` is set on /proc.
+Fix:
+- pass the connection through an environment variable that efbundle reads (or a 0600 file)
+- send the SQL to psql on stdin
+- do not print either value
+
+### Value
+The `squirrel-worker` user runs Claude Code on untrusted pages and can read /proc during an update, which defeats the INST-2 role split.
+
+### Program design
+```bash
+ConnectionStrings__Squirrel="$connection" ./efbundle   # no --connection
+printf "ALTER ROLE %s PASSWORD '%s';\\n" "$role" "$pw" | psql -v ON_ERROR_STOP=1
+```
+
+### Test plan
+- Shell test: during the bundle and psql calls, `ps -o args` shows no password (use a stub efbundle that prints its argv).
+- `shellcheck` clean.
+
+### PR proof
+Paste the stub output showing the argv without the password.
+"""
+acceptance = ["No password in any process argv during install or update"]
+
+[[task]]
+key = "rv-ext-login"
+title = "Extension: Log in opens /.auth/login/aad, a 404 on a GitHub-only host"
+priority = "p2"
+body = """
+### What to build
+`extension/lib/capture.js:25` hard-codes `/.auth/login/aad`. Use the provider list from `GET /.auth/providers`, as the PWA does since #75 (`web/lib/page.js`, `PROVIDERS_URL`). With one provider, open its login URL. With several, or none, or on error, open the app root (the welcome page shows the buttons). Reuse the shared code under `extension/lib/shared/` if the PWA helper can be shared.
+
+### Value
+On the owner's host, "Log in to Squirrel" opens a 404.
+
+### Program design
+```js
+export async function loginUrl(origin, fetchImpl = fetch) { /* providers -> `${origin}/.auth/login/${p}` or `${origin}/` */ }
+```
+
+### Test plan
+- providers `[github]` -> `/.auth/login/github`.
+- providers `[github, aad]` -> origin root.
+- fetch fails -> origin root.
+- `npm test` in extension/.
+
+### PR proof
+Paste the test output. An uploaded screenshot of the popup's login link target is welcome.
+"""
+acceptance = ["The extension login link works on a GitHub-only host"]
+
+[[task]]
+key = "rv-ext-403"
+title = "Extension: every 403 shows 'log in first', also forbidden-origin"
+priority = "p2"
+blocked_by = ["rv-ext-login"]
+body = """
+### What to build
+`extension/lib/capture.js` (~107-112) maps every 403 to `login`. A 403 `forbidden-origin` (a Firefox random UUID, or an id not in `Auth:ExtensionOrigins`) then shows "log in first" forever, and the pending send stops at that item. Read the 403 body (the error code from docs/capture-contract.md). Show an origin message that names the extension origin to add to `Auth:ExtensionOrigins`.
+
+### Value
+A setup error looks like a login problem today, and the owner cannot fix it from the message.
+
+### Program design
+```js
+if (res.status === 403) return (await errorCode(res)) === 'forbidden-origin' ? { state: 'origin', origin: self.location.origin } : { state: 'login' };
+```
+
+### Test plan
+- 403 `forbidden-origin` -> `origin` state with the origin text.
+- 403 other/no body -> `login`.
+- The pending queue continues after the message is fixed (next send works).
+
+### PR proof
+Uploaded screenshot of the popup with the origin message.
+"""
+acceptance = ["A forbidden-origin 403 shows an origin message"]
+
+[[task]]
+key = "rv-ext-dup"
+title = "Extension: a double Save or held Ctrl+Enter creates duplicate captures"
+priority = "p2"
+blocked_by = ["rv-ext-403"]
+body = """
+### What to build
+`extension/popup.js` (~41-50, ~105) creates a new UUID on each submit, and Ctrl+Enter ignores the disabled Save button. Create the capture id once per popup. Ignore a submit while one is running. Because the id stays the same, a retry is idempotent on the server (contract: same id = same capture).
+
+### Value
+Duplicate items in the list.
+
+### Program design
+```js
+const captureId = crypto.randomUUID();   // once per popup
+let sending = false;
+async function submit() { if (sending) return; sending = true; try { /* send with captureId */ } finally { sending = false; } }
+```
+
+### Test plan
+- Two submits in a row -> one request, same id.
+- Ctrl+Enter while sending -> ignored.
+
+### PR proof
+Paste the test output.
+"""
+acceptance = ["One popup gives at most one capture id and one request at a time"]
+
+[[task]]
+key = "rv-tag-edit-loss"
+title = "PWA: editing tags after tapping a suggestion removes the tapped tag"
+priority = "p2"
+body = """
+### What to build
+`web/list.js` (~330-351): a tap on a suggested tag updates only the local `item` in `showSuggestions`. The edit form keeps the old item. Tap "+ rust", Edit, add "go", Save: the PATCH sends `tags: ["go"]` and drops `rust`. Replace the row (and the item the edit form uses) from the PATCH response, as the edit save does.
+
+### Value
+Silent tag loss.
+
+### Program design
+One source of truth per row: after any PATCH, call the same `replaceRow(item)` the edit save uses. No interface changes.
+
+### Test plan
+- E2E (mock API): tap a suggestion, open Edit, add a tag, Save -> the PATCH body holds both tags.
+- Unit: if the logic moves to `web/lib/`, test it there.
+
+### PR proof
+Uploaded screenshot (or short recording) of the row after the edit, showing both tags.
+"""
+acceptance = ["Tapped suggestion tags survive a later edit"]
+
+[[task]]
+key = "rv-release-guard"
+title = "Release workflow: a v* tag off main gets a valid release; tag text expands into run lines"
+priority = "p2"
+body = """
+### What to build
+`.github/workflows/release.yml` (~15-16, 52, 109, 112).
+- No step checks that the tagged commit is on main or that CI passed.
+- The tag text expands into `run:` lines, in a job with `id-token: write`.
+
+Fix:
+- add a first step `git merge-base --is-ancestor "$GITHUB_SHA" origin/main` (fetch main first)
+- pass the version through `env:` instead of `${{ }}` inside `run:`
+- check the version format with a regex (`^v[0-9]+\\.[0-9]+\\.[0-9]+$`)
+
+Also check that the repo's tag ruleset exists and say so in the PR (`gh api repos/{owner}/{repo}/rulesets`). The ruleset is the owner's setting, so the worker does not change it.
+
+### Value
+`squirrel-update` installs any attested release. A tag on an unmerged commit must not become one.
+
+### Program design
+```yaml
+- name: Tag is on main
+  run: git fetch origin main && git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+- env: { VERSION: ${{ github.ref_name }} }
+  run: '[[ "$VERSION" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]'
+```
+
+### Test plan
+- `actionlint` clean.
+- Paste the workflow diff.
+- No test tag is pushed: the CoS checks the guard on the next real release.
+
+### PR proof
+Paste the actionlint output and the rulesets API output (names only).
+"""
+acceptance = ["release.yml refuses a tag not on main", "No ${{ }} expression of the tag inside run lines"]
+
+[[task]]
+key = "rv-ipv6-egress"
+title = "Container firewall: worker egress over global IPv6 reaches LAN hosts"
+priority = "p2"
+body = """
+### What to build
+`deploy/proxmox/install/squirrel-install.sh` (~281): the nftables egress rules reject only special IPv6 ranges. On a LAN with global IPv6 (SLAAC), the worker can reach the Proxmox host and the router. The app SSRF guard also allows global unicast. Reject the on-link IPv6 prefixes of the container's interfaces (read at boot), or reject IPv6 output except to the DNS resolver, if the fetcher works over IPv4 only. Pick the smaller rule that keeps fetches working, and document it in deploy/proxmox/README.md.
+
+Also from the review: in the initd files, `after nftables` should be `need nftables`.
+
+### Value
+Two fences (app guard and firewall) are both open on IPv6 LANs.
+
+### Program design
+```nft
+table inet squirrel { chain out { type filter hook output priority 0; meta skuid "squirrel-worker" ip6 daddr @onlink6 reject } }
+```
+
+### Test plan
+- Shell test of the rule generator with a sample `ip -6 addr` output.
+- `nft -c -f` syntax check in CI, if available.
+- The CoS checks on guest 9101 (`curl -6` to the host from the worker user fails) after release.
+
+### PR proof
+Paste the generated ruleset and the syntax check output.
+"""
+acceptance = ["The worker user cannot reach on-link IPv6 hosts", "initd uses need nftables"]
+
+[[task]]
+key = "rv-github-retry"
+title = "GitHub client: 422 and 401 are retried; retry only 403/429/5xx"
+priority = "p2"
+blocked_by = ["rv-links-never-fail"]
+body = """
+### What to build
+`src/Squirrel.Pipeline/GitHubLinks.cs` `GitHubClient.SendAsync` retries every status except 200 and 404. An Instagram `@handle` that is not a GitHub user makes the search answer 422 (the reviewer recalls this, untested). A bad `GitHub:Token` gives 401. Each is retried 3 times (about 40 s, 4 of 10 searches per minute).
+Fix:
+- retry only 403 with rate-limit headers, 429, 5xx and network errors
+- treat 422 as an empty result
+- treat 401 as an error with the message "GitHub token rejected"
+
+Check the real 422 with one `gh api` call and paste it.
+
+### Value
+Saves the search budget and about 40 s per item.
+
+### Program design
+```csharp
+if (response.StatusCode == HttpStatusCode.UnprocessableEntity) return Empty;   // search only
+if (response.StatusCode == HttpStatusCode.Unauthorized) throw new GitHubUnavailableException("GitHub token rejected.");
+```
+
+### Test plan
+- 422 -> no retry, no links, no error.
+- 401 -> one request, error recorded.
+- 429 and 503 -> retried as today.
+
+### PR proof
+Paste the `gh api` 422 answer and the test output.
+"""
+acceptance = ["422 and 401 are not retried"]
+
+[[task]]
+key = "rv-watch-rotate"
+title = "PWA live refresh: with 6+ unfinished items the later ones never refresh"
+priority = "p2"
+blocked_by = ["rv-tag-edit-loss"]
+body = """
+### What to build
+`web/list.js` (~245) takes the same first `MAX_PER_TICK` (5) watched items on every tick. Rotate the batch, for example round-robin from a cursor in `web/lib/watch.js` (pure function, unit-tested).
+
+### Value
+After a burst of shares, items 6+ show "Queued…" for 15 minutes.
+
+### Program design
+```js
+export function nextBatch(ids, cursor, max = MAX_PER_TICK) { /* returns { batch, cursor } */ }
+```
+
+### Test plan
+- 7 ids, max 5: tick 1 -> 1-5, tick 2 -> 6,7,1,2,3.
+- Finished ids drop out.
+- E2E: 6 captured items in the mock all reach their final state.
+
+### PR proof
+Paste the unit test output.
+"""
+acceptance = ["Every watched item is polled within two ticks"]
+
+[[task]]
+key = "rv-list-n1"
+title = "List API: one step-history query per item"
+priority = "p2"
+body = """
+### What to build
+`src/Squirrel.Core/CaptureService.cs` (~53) runs one step-history query per item with a summary (up to 100 per page). Each query reads every history row with its result JSON. Replace it with one store call for the page's ids that returns only the latest summarise step per item. Add it to the store port and to the shared adapter test suite.
+
+### Value
+The list gets slower with every reprocess.
+
+### Program design
+```csharp
+Task<IReadOnlyDictionary<string, CaptureStep>> LatestStepsAsync(IReadOnlyCollection<string> itemIds, string step, CancellationToken ct);
+```
+PostgreSQL: `DISTINCT ON (item_id) ... ORDER BY item_id, finished_at DESC`.
+
+### Test plan
+- Shared adapter suite: latest per item with several runs, no row for an item without the step.
+- CaptureService test: one store call for a page of 3 items.
+
+### PR proof
+Internal. Paste the test output.
+"""
+acceptance = ["The list makes one step query per page"]
+
+# ---------------------------------------------------------------- low (p3)
+
+[[task]]
+key = "rv-link-trailing-dot"
+title = "Links: github.com/foo/bar. at a sentence end captures 'bar.'"
+priority = "p3"
+blocked_by = ["rv-github-retry"]
+body = """
+### What to build
+The `RepoUrl` regex in `src/Squirrel.Pipeline/GitHubLinks.cs` (~278) takes a trailing `.` (and `,`, `)`) into the repo name, so the lookup gives 404 and the steps after it are skipped. Strip trailing punctuation from the repo group.
+
+### Value
+A common caption shape finds no link.
+
+### Program design
+```csharp
+var repo = m.Groups["repo"].Value.TrimEnd('.', ',', ')', ':', ';').RemoveSuffix(".git");
+```
+
+### Test plan
+- "see github.com/foo/bar." -> lookup foo/bar.
+- "github.com/foo/bar.js" -> foo/bar.js (a real dot inside the name stays).
+
+### PR proof
+Internal. Paste the test output.
+"""
+acceptance = ["Trailing punctuation is not part of the repo name"]
+
+[[task]]
+key = "rv-links-wipe"
+title = "Links: a GitHub error on reprocess wipes the earlier links"
+priority = "p3"
+blocked_by = ["rv-link-trailing-dot"]
+body = """
+### What to build
+`src/Squirrel.Pipeline/GitHubLinks.cs` (~205) sets `context.Links = []` when GitHub fails. On a reprocess this replaces good links. When the step has an `error` and found nothing, leave `context.Links` null (the runner then keeps the stored links). Say so in docs/pipeline-contract.md.
+
+### Value
+A GitHub outage during reprocess loses data.
+
+### Program design
+```csharp
+context.Links = error is not null && links.Count == 0 ? null : links;
+```
+Check that the runner treats null as "keep". Change the runner if it does not.
+
+### Test plan
+- Item with stored links, reprocess with a failing client -> the links are unchanged.
+- Successful empty search -> links `[]`.
+
+### PR proof
+Internal. Paste the test output.
+"""
+acceptance = ["A failed lookup keeps the stored links"]
+
+[[task]]
+key = "rv-sync-413"
+title = "PWA sync: 413 and 415 keep the share pending with no message"
+priority = "p3"
+body = """
+### What to build
+`web/lib/sync.js` (~55-57): a 413 or 415 answer keeps the record pending. It is posted again on every focus, and the owner sees no message. Mark the record rejected with the reason, in the same way as other permanent errors, so the existing rejected-share UI shows it.
+
+### Value
+A share that can never succeed retries forever without a word.
+
+### Program design
+Treat 413 and 415 like the existing 400 path. No interface changes.
+
+### Test plan
+- 413 -> record rejected with a reason, no retry on focus.
+- 503 -> stays pending (unchanged).
+
+### PR proof
+Uploaded screenshot of the rejected-share message for a 413 (mock API).
+"""
+acceptance = ["413 and 415 show a rejected share with a reason"]
+
+[[task]]
+key = "rv-login-path"
+title = "Fetch: the login-page rule fires without a redirect"
+priority = "p3"
+blocked_by = ["rv-lease-leak"]
+body = """
+### What to build
+`src/Squirrel.Pipeline/GenericHttpFetch.cs` (~112): the login-path rule also runs when there was no redirect. A real page at `/docs/login` gets `needs-extractor` "Redirected to a login page". Apply the rule only when the final URL differs from the requested URL.
+
+### Value
+Real documentation pages about login are not archived.
+
+### Program design
+```csharp
+if (redirected && LooksLikeLogin(finalUri)) { ... }
+```
+
+### Test plan
+- Direct 200 at `/docs/login` -> done.
+- Redirect from `/post` to `/login` -> needs-extractor (unchanged).
+
+### PR proof
+Internal. Paste the test output.
+"""
+acceptance = ["A page at a login-like path without a redirect is fetched"]
+
+[[task]]
+key = "rv-prompt-markers"
+title = "Summary prompt: the page title is outside the untrusted markers, and the text can hold the end marker"
+priority = "p3"
+body = """
+### What to build
+`src/Squirrel.Pipeline/ClaudeCodeHeadless.cs` (~152) puts the page title outside the untrusted-content markers. The page text can also contain `<<<PAGE END>>>`. Move the title inside the markers. Use a per-run random marker (for example `<<<PAGE-{nonce} END>>>`), or escape the marker in the text. Update the prompt text in docs/pipeline-contract.md if it is quoted there, and bump the handler version (new config hash).
+
+### Value
+Prompt injection hardening (D21). The impact today is limited to the summary text and tap-only tags.
+
+### Program design
+```csharp
+var nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(6));
+```
+
+### Test plan
+- A text containing the old end marker cannot close the block (the prompt has exactly one end marker with the nonce).
+- The title appears inside the block.
+
+### PR proof
+Internal. Paste a rendered prompt from a test fixture.
+"""
+acceptance = ["Title and text are both inside nonce markers"]
+
+[[task]]
+key = "rv-ci-pg18"
+title = "CI tests on PostgreSQL 17, the installer uses 18"
+priority = "p3"
+body = """
+### What to build
+`.github/workflows/ci.yml` (~60) uses `postgres:17`. The installer installs `postgresql18` (Alpine). Use `postgres:18` (an exact tag) so the adapter suite and migrations run on the deployed major version.
+
+### Value
+Tests match production.
+
+### Program design
+No interface changes.
+
+### Test plan
+CI green on the PR with postgres 18.
+
+### PR proof
+Link the green CI run.
+"""
+acceptance = ["CI uses PostgreSQL 18"]
+
+[[task]]
+key = "rv-processed-filter"
+title = "PWA: the status filter has no 'processed' option"
+priority = "p3"
+blocked_by = ["rv-watch-rotate"]
+body = """
+### What to build
+`web/index.html` (~35-44): the status filter lists statuses but not `processed` (a final status in docs/capture-contract.md). Add it with the same label style.
+
+### Value
+Items with that status cannot be filtered.
+
+### Program design
+No interface changes.
+
+### Test plan
+- E2E or unit: the filter offers every status of the contract (test against the contract list).
+
+### PR proof
+Uploaded screenshot of the filter menu.
+"""
+acceptance = ["Every contract status is in the filter"]
+
+# ---------------------------------------------------------------- improvements (p3)
+
+[[task]]
+key = "rv-dead-guess"
+title = "Remove the dead 'guess' link status (dead since the D59 amendment)"
+priority = "p3"
+blocked_by = ["rv-links-wipe"]
+body = """
+### What to build
+`LinkStatus.Guess`, the `guesses` count in the links result and `GitHubOptions.MaxGuesses` are dead since the D59 amendment. docs/capture-contract.md still describes `guess`. The PWA may render a guess style. Remove them from the code and the PWA. For the contract: keep `guess` documented as "not produced since v0.4.1, clients still accept it". An old item may hold it, so it is not a breaking change.
+
+### Value
+Less dead code. The contract matches the behaviour.
+
+### Program design
+Delete the members and fix the callers. The config hash text drops `maxGuesses`, so bump the handler version.
+
+### Test plan
+- Build and tests green. Mutation gate for the pipeline passes.
+- A stored item with a `guess` link still renders.
+
+### PR proof
+Internal. Paste the test output.
+"""
+acceptance = ["No code produces guess links", "The contract says guess is legacy"]
+
+[[task]]
+key = "rv-tests-ui"
+title = "Tests: list.js, sw.js and popup.js have no unit tests"
+priority = "p3"
+blocked_by = ["rv-sw-shell", "rv-ext-dup", "rv-processed-filter"]
+body = """
+### What to build
+Add unit tests for the logic in `web/list.js`, `web/sw.js` and `extension/popup.js`. Move pure logic into `web/lib/` or `extension/lib/` where a test needs it. No new dependency, no build step. Use the existing node test setup.
+
+### Value
+The review found 4 bugs in files without unit tests.
+
+### Program design
+Only moves of pure functions. Export them from lib modules.
+
+### Test plan
+At least: sw.js cache-name and fetch routing, list.js row replace and suggestion state, popup.js submit guard.
+
+### PR proof
+Internal. Paste the test output with the new test counts.
+"""
+acceptance = ["Each of the three files has unit tests for its logic"]
+
+[[task]]
+key = "rv-health-cache"
+title = "Public /health runs about 5 database queries per request with no cache"
+priority = "p3"
+blocked_by = ["rv-update-health"]
+body = """
+### What to build
+The public `/health` endpoint runs about 5 database queries per request. Cache the computed result for a few seconds (for example 5 s, `IMemoryCache` or a field with a timestamp). Keep the response shape.
+
+### Value
+An unauthenticated endpoint should not be a cheap way to load the database.
+
+### Program design
+```csharp
+private (DateTimeOffset At, HealthReport Report)? cached;
+```
+
+### Test plan
+- Two calls within 5 s -> one set of queries (fake TimeProvider).
+- After 5 s -> new queries.
+
+### PR proof
+Internal. Paste the test output.
+"""
+acceptance = ["/health hits the database at most once per cache window"]
+
+[[task]]
+key = "rv-reprocess-pending"
+title = "PWA: Reprocess can be tapped again while a job is pending"
+priority = "p3"
+blocked_by = ["rv-processed-filter"]
+body = """
+### What to build
+Each Reprocess tap queues a job and a Claude call (the contract allows it). In the PWA, disable the Reprocess button while the row is watched and not final (the live-status state from `web/lib/watch.js`). Enable it again when the row is final.
+
+### Value
+Saves Claude calls from double taps.
+
+### Program design
+No interface changes.
+
+### Test plan
+- E2E: tap Reprocess -> the button is disabled until the mock item is final.
+
+### PR proof
+Uploaded screenshot of the disabled button while queued.
+"""
+acceptance = ["Reprocess is disabled while a job is pending"]
+
+[[task]]
+key = "rv-empty-search"
+title = "PWA: an empty search shows 'Nothing here yet.'"
+priority = "p3"
+blocked_by = ["rv-reprocess-pending"]
+body = """
+### What to build
+When a search or filter is active and nothing matches, show "No items match." with a clear-filter link, not "Nothing here yet."
+
+### Value
+The owner thinks the archive is empty.
+
+### Program design
+No interface changes.
+
+### Test plan
+- E2E: search "zzz" -> the no-match text and a clear link. The empty archive keeps the old text.
+
+### PR proof
+Uploaded screenshot of the no-match state, light and dark.
+"""
+acceptance = ["An empty search result says no items match"]
+
+[[task]]
+key = "rv-chip-size"
+title = "PWA: tag chips are about 22 px high and a mistaken tap has no undo"
+priority = "p3"
+blocked_by = ["rv-empty-search"]
+body = """
+### What to build
+Make tag and suggestion chips at least 44 px touch targets (WCAG 2.5.5, visual size can stay smaller with padding). After tapping a suggestion, show a short "Added <tag> · Undo" toast that removes the tag on Undo (PATCH).
+
+### Value
+Phone use: mis-taps apply tags with no way back except Edit.
+
+### Program design
+Reuse the existing toast, if there is one (`SHOW_MS` in web/lib). Do not add a dependency.
+
+### Test plan
+- E2E: tap a suggestion, tap Undo -> the tag is removed (PATCH body).
+- CSS: chip hit area >= 44 px (measure in e2e with getBoundingClientRect).
+
+### PR proof
+Uploaded screenshot at phone width with the toast.
+"""
+acceptance = ["Chips have a 44 px hit area", "A tapped suggestion can be undone"]
+
+[[task]]
+key = "rv-remove-confirm"
+title = "PWA: Remove on a rejected share deletes the only copy without a confirm"
+priority = "p3"
+blocked_by = ["rv-chip-size"]
+body = """
+### What to build
+"Remove" on a rejected share deletes the only copy at once. Ask for a confirm first (a native `confirm()` or the existing dialog pattern). Offer "Copy link" in the same place so the URL is not lost.
+
+### Value
+Prevents data loss on a mis-tap.
+
+### Program design
+No interface changes.
+
+### Test plan
+- E2E: Remove -> cancel keeps the record. Confirm removes it.
+
+### PR proof
+Uploaded screenshot of the confirm.
+"""
+acceptance = ["Removing a rejected share asks first"]
+
+[[task]]
+key = "rv-dark-splash"
+title = "PWA: dark mode gets a light splash and theme colour"
+priority = "p3"
+body = """
+### What to build
+The manifest has one light `theme_color` and `background_color`, so dark mode gets a light splash. Add `<meta name="theme-color" media="(prefers-color-scheme: dark)" content="...">` next to the light one in the HTML pages. Use the dark background token. The manifest keeps one value, because it supports only one.
+
+### Value
+No white flash at start in dark mode.
+
+### Program design
+No interface changes.
+
+### Test plan
+- Unit or e2e: each shell page has a light and a dark theme-color meta.
+
+### PR proof
+Uploaded screenshot of the dark start screen (or the browser toolbar colour) on a phone emulation.
+"""
+acceptance = ["Dark mode uses a dark theme colour"]

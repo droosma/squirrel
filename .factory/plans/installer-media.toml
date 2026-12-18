@@ -1,0 +1,44 @@
+# 2026-12-12. Found on the first Ubuntu install (guest 9100, v0.15.0): the installer cannot turn Media on, so reels get no transcript.
+
+[[task]]
+key = "installer-media"
+title = "Installer question turns Media on with the whisper model and paths"
+type = "feat"
+scope = "deploy"
+priority = "p1"
+body = """
+### What to build
+Evidence from guest 9100 (v0.15.0, 2026-12-12):
+- `worker.env` has `Media__YtDlpPath` only. No `Media__Enabled`, `Media__WhisperPath`, `Media__WhisperModelPath` (the deploy test even asserts "no Media__Enabled", `deploy/test/test-install.sh:291`).
+- `MediaOptions.WhisperPath` defaults to `whisper-cli`, which is not on the worker PATH (the binary is `/opt/squirrel/current/whisper/whisper-cli`). `WhisperModelPath` defaults to empty, and `Transcription.cs:43` throws "Media:WhisperModelPath is not set."
+- Only `squirrel-media-selftest` downloads `ggml-small.bin` (pinned SHA-256 in `whisper/ggml-small.bin.sha256`). A manual `worker.env` edit is lost when the installer runs again ("Change the config").
+- The self-test's no-caption video `aqz-KE-bpKQ` now has captions: the self-test stops with "should have no captions" before the whisper step.
+
+Build, in `deploy/proxmox/install/` and `deploy/proxmox/ct/squirrel.sh`:
+1. New installer variable `SQUIRREL_MEDIA` (`on`/`off`, default `off`, D84 keeps media off by default). Kept on a config re-run like the other answers.
+2. When `on`: download the model into `/var/lib/squirrel-models/ggml-small.bin` with the pinned SHA-256 (move the download from the self-test into `squirrel.sh`, one function, used by both), and write `Media__Enabled='true'`, `Media__WhisperPath='/opt/squirrel/current/whisper/whisper-cli'`, `Media__WhisperModelPath='/var/lib/squirrel-models/ggml-small.bin'` to `worker.env`. When `off`: write none of them.
+3. With `SQUIRREL_AZURE_SPEECH_*` set, `Media__Transcriber='azure'` and no model download (D85).
+4. Self-test: replace the no-caption fixture with a video checked to have no captions today, and make a caption change a warning, not a stop, so the whisper step still runs.
+5. README table row for `SQUIRREL_MEDIA`; CHANGELOG Unreleased line.
+
+### Value
+Reels and podcasts get transcripts after one installer answer, and a config re-run keeps them working.
+
+### Program design
+```bash
+# squirrel.sh
+ensure_whisper_model()   # download + SHA-256 check, no-op when the file matches; fails closed
+```
+`squirrel-install.sh write_env` adds the `Media__*` lines from `SQUIRREL_MEDIA`. No .NET changes.
+
+### Test plan
+- `deploy/test/test-install.sh`: install with `SQUIRREL_MEDIA=on` (model download faked by a local file with a matching `.sha256`) -> `worker.env` has the three `Media__` lines; a re-run without the variable keeps them.
+- Default install -> no `Media__Enabled` (the existing check stays).
+- Model with a wrong SHA-256 -> install stops, no model file left.
+- `SQUIRREL_AZURE_SPEECH_*` set + `SQUIRREL_MEDIA=on` -> `Media__Transcriber='azure'`, no model download.
+- `shellcheck`. Command: `bash deploy/test/test-install.sh` and `factory verify`.
+
+### PR proof
+Captured output of the new test-install checks, as a fenced block. No UI.
+"""
+acceptance = ["SQUIRREL_MEDIA=on writes Media__Enabled, WhisperPath and WhisperModelPath and installs the pinned model", "A config re-run keeps the media settings", "The media self-test reaches the whisper step"]

@@ -1,0 +1,96 @@
+# 2026-12-05. Owner: "ah it's called youtube media, but that is more than just youtube ... might want to make a better name
+# for that feature". And a podcast share to follow: pca.st -> pocketcasts.com episode page -> libsyn page with a download.
+# CoS check (curl, 2026-12-05): pca.st/episode/88ca1c25-... redirects to pocketcasts.com/podcast/.../88ca1c25-...;
+# pocketcasts.com answers 403 to curl's default User-Agent and 200 to a browser User-Agent; that page holds the enclosure
+# https://traffic.libsyn.com/secure/thoughtworks/AHL_Episode.mp3?dest-id=790869. The libsyn episode page links the feed
+# http://feeds.libsyn.com/130291/rss; the feed item has <enclosure length=66745760 type=audio/mpeg>, duration 46:17,
+# link = the libsyn page, and no <podcast:transcript> (the whole feed has none).
+
+[[task]]
+key = "media-rename"
+title = "Rename the YouTube media feature to Media: config, docs and deploy names"
+type = "refactor"
+scope = "pipeline"
+priority = "p1"
+body = """
+### What to build
+The audio path built for YouTube (D71-D77: yt-dlp, ffmpeg, whisper.cpp behind `ITranscriber`, lane `media`, the loopback proxy fence) will also serve podcasts and Instagram reels. Its names say "YouTube". Make the shared parts generic; keep the YouTube-only handlers named YouTube.
+1. **DESIGN.md first:** a decision that names the feature "Media" (shared: download, transcription, limits, fence, lane) and lists which names change.
+2. **Config:** shared options move to a `Media` section: for example `Media:Enabled`, `Media:YtDlpPath`, `Media:MaxDurationMinutes`, `Media:WhisperPath`/model/temp paths (whatever exists in `YouTubeOptions`, `src/Squirrel.Pipeline/YouTubeMetadata.cs:9`). YouTube-only options (`YouTube:Captions`) stay. **Compatibility for one release:** the old `YouTube:*` keys are still read when the new key is not set (a guest updated by the old script has `YouTube__YtDlpPath` in its env file, `deploy/proxmox/install/squirrel.sh:250`). Log a one-line deprecation at start. The removal is a later task.
+3. **Deploy:** the installer and the update write the new env names (`Media__YtDlpPath`, ...); the update rewrites an old line to the new name idempotently. Old-hook rule: the old update calls only `squirrel.sh tools` and `squirrel.sh runtime` of the new script.
+4. **Code:** rename shared types (options, the yt-dlp runner if it is not YouTube-specific, docs comments). Do not rename `YouTubeMetadata` / `YouTubeTranscript` handlers or `sourceType` `youtube`. No behaviour change.
+5. Docs: `docs/design/youtube-adapter.md` keeps its name (history) but gets a line pointing to the new decision; `deploy/proxmox/README.md` and the contract use "Media".
+
+### Value
+One name for one feature, before podcasts and reels use it. #296 (enable on the guest) then sets the new names.
+
+### Test plan
+- Options binding test: new keys win; old keys still work; both absent gives the defaults.
+- `deploy/test/test-install.sh` (or its unit-level part): a fresh install writes `Media__*`; an env file with `YouTube__YtDlpPath` is rewritten once.
+- `factory verify`.
+
+### PR proof
+Not UI. Paste the binding tests and the env file before and after the update.
+"""
+acceptance = ["Shared media options live under Media with the old YouTube keys still read", "Installer and update write the new names", "No behaviour change", "Decision recorded"]
+
+[[task]]
+key = "podcast-extractor"
+title = "Podcast extractor: follow a share link to the episode, then published transcript or audio (#21, kg-6)"
+type = "feat"
+scope = "pipeline"
+priority = "p1"
+blocked_by = ["media-rename"]
+body = """
+### What to build
+Design: `docs/design/knowledge-graph.md` section 8 (kg-6) and D71-D77. Real case from the owner (2026-12-05), use it as the main fixture:
+`https://pca.st/episode/88ca1c25-28b8-41c1-b2df-a470070fa1bd` redirects to `https://pocketcasts.com/podcast/thoughtworks-technology-podcast/65805520-c875-0131-2aed-723c91aeae46/on-the-psychology-of-software-teams-w-cat-hicks/88ca1c25-28b8-41c1-b2df-a470070fa1bd`. That page answers 403 to curl's default User-Agent and 200 to a browser User-Agent, and it holds the enclosure URL `https://traffic.libsyn.com/secure/thoughtworks/AHL_Episode.mp3?dest-id=790869`. The show's own episode page `https://thoughtworks.libsyn.com/on-the-psychology-of-software-teams-w-cat-hicks` links the feed `http://feeds.libsyn.com/130291/rss`; the feed item has the same enclosure (66 745 760 bytes, audio/mpeg, 46:17), and the feed has no `<podcast:transcript>`.
+1. **Contract and DESIGN.md first:** `sourceType` `podcast` (which hosts: pca.st, pocketcasts.com, podcasts.apple.com, and any page that resolves to a feed episode), artifact `episode.json` (feed URL, guid, title, enclosure URL/type/length, duration, transcript URLs, how it was resolved), the resolution order, limits (`Media:MaxDurationMinutes`, size cap), lane `media`.
+2. **Resolution ("follow the thing"), in order, each hop through the normal fetch (`SafeConnect`, public addresses only, D66/D75), at most 5 hops:**
+   a. Follow redirects (pca.st).
+   b. Read the page: `<link rel="alternate" type="application/rss+xml">`, a direct audio enclosure in the page (as Pocket Casts has), `og:audio`, JSON-LD `PodcastEpisode`, or a link to the show's own episode page.
+   c. With a feed: match the episode by guid, enclosure URL (ignore query strings), link or title; read `<podcast:transcript>` and `<enclosure>`.
+   d. Check the User-Agent the fetch step sends; if Pocket Casts refuses it, decide (with evidence) whether a browser-like User-Agent is acceptable for this host only, and record the decision.
+   e. Nothing found: the item ends `needs-extractor` with the reason (D2, D22). No guessing.
+3. **Transcript, in order:** published transcript (VTT, SRT, JSON, text; reuse the YouTube caption parser for VTT/SRT), else the audio through `ITranscriber` (download through the fence, D75/D76 limits, temp-folder cleanup), else show notes text. The step result records which source was used and the duration.
+4. `summarise`, `links`, `distil` stay unchanged and read the transcript as `text`.
+5. Off unless `Media:Enabled` (as YouTube). Azure registers no handler (D47).
+
+### Value
+The owner shares a podcast episode and gets a summary of what was said, not of the show notes.
+
+### Test plan
+- Fixtures (trimmed real pages, no network in tests): the pca.st chain resolves to the libsyn enclosure; the libsyn page resolves through the feed; a feed with `<podcast:transcript>` uses it and does not download audio; a page with nothing ends `needs-extractor`.
+- A private-address hop ends `blocked-address`; too long (duration or size) ends with the limit reason; the hop cap holds.
+- `factory verify`.
+
+### PR proof
+Not UI. Paste the step results for the fixtures. A real run of the owner's episode on a dev machine or the canary when #337 has merged: transcript source, duration, transcription time, and the first lines of the summary.
+"""
+acceptance = ["The owner's pca.st link resolves to the episode audio", "Published transcripts are used before audio", "Unresolvable shares end needs-extractor with a reason", "Every hop goes through the public-address fence"]
+
+[[task]]
+key = "reel-audio"
+title = "Instagram reels: transcribe the audio through Media when Media is enabled"
+type = "feat"
+scope = "pipeline"
+priority = "p2"
+blocked_by = ["media-rename"]
+body = """
+### What to build
+Reels often name the thing (a repository, a tool, a person) only out loud. Example: reel `Dgkmm3yIXNy` names `openai/mcpfs` only in the video (#348 covers the page keywords). yt-dlp supports Instagram. When `Media:Enabled` is on, an `instagram` item of type reel also gets its audio transcribed through the Media path (fence D75, limits D76, lane `media`), and the transcript is added to the item text after the caption, so `summarise`, `links` (#348) and `distil` read it.
+1. **Contract and DESIGN.md first:** the Instagram plan with audio, the lane (reels go to `media` when enabled), and what happens when yt-dlp cannot read the reel (login wall, rate limit): the caption-only result stays, the step records the reason, the item does not fail. Check the Instagram terms note in `docs/research/instagram-enrichment.md` and record the risk.
+2. **Links:** the transcript is searched like the caption (D59 rules), still never the comments.
+3. Off by default (with `Media:Enabled`).
+
+### Value
+The owner gets the repository or tool a reel talks about, even when the caption says nothing.
+
+### Test plan
+- Fake yt-dlp and fake transcriber: a reel gets caption + transcript in `text`; a yt-dlp failure keeps the caption-only result with the reason; `Media:Enabled` off runs no download.
+- `factory verify`.
+
+### PR proof
+Not UI. Paste the step results; a real run on reel `Dgkmm3yIXNy` on a dev machine or the canary if possible.
+"""
+acceptance = ["Reels get a transcript when Media is enabled", "A yt-dlp failure keeps the caption result", "Off by default"]

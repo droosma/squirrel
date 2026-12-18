@@ -1,0 +1,31 @@
+# 2026-12-05. Owner: "https://droosma.github.io/squirrel/ is out of date, put that on the backlog too".
+# CoS: site/ was last changed 2026-12-02 (feat(release): arm64 tarball). pages.yml deploys on push to main under site/**.
+# Since then: new design, MCP endpoint and access tokens, search on summary/tags, Instagram GitHub links, Alpine 3.25,
+# YouTube/Media path, knowledge store and distil step, live progress. Old screenshots (list/note light/dark).
+
+[[task]]
+key = "site-refresh"
+title = "Bring the landing page up to date and keep it current with each release"
+type = "docs"
+scope = "site"
+priority = "p2"
+body = """
+### What to build
+`https://droosma.github.io/squirrel/` (`site/`, deployed by `.github/workflows/pages.yml`) was last changed on 2026-12-02. It misses everything since about v0.4.
+1. **Content:** rewrite "What it does today" and "Later" from `CHANGELOG.md` (released sections only, up to the newest `## [x.y.z]`). Include at least: the new design, read-only MCP endpoint with access tokens (Claude Code can ask "what do I know about X"), search on summary and tags, GitHub links for Instagram posts, live progress, Alpine 3.25. Mention features that are off by default (Media transcription, knowledge distillation) only as "off by default" or under "Later" if not released. Do not claim anything that is not in a released section. Controlled English, short sentences (repo style).
+2. **Screenshots:** replace `site/assets/list-*.png` and `note-*.png` with current light and dark shots of the PWA (use the e2e mock and the proof tooling the PWA PRs use), list and note page, at a phone width and a desktop width if the layout allows. Keep alt text accurate.
+3. **Keep it current (deterministic):** add a version line to the page (for example "Current release: v0.12.1") and a check in `deploy/release-notes.sh` or the test suite (`factory verify`) that fails when the version on the page is not the newest released version in `CHANGELOG.md`. Then the release-notes task must update the page, or verify fails. Say in `docs/` where the release-notes steps are listed that the site is part of a release.
+4. Links: install link to `deploy/proxmox/README.md` stays; check every link on the page resolves (no 404).
+
+### Value
+People who find the project see what it does now, and the page cannot fall behind a release again without a failing check.
+
+### Test plan
+- The new check fails with an old version on the page and passes with the newest.
+- A link check over `site/index.html` (local script or a test) passes.
+- `factory verify`.
+
+### PR proof
+UI: screenshots of the updated landing page in light and dark at 390px and 1280px, uploaded to the PR.
+"""
+acceptance = ["The page lists only released features, current to the newest release", "New light and dark screenshots", "A check fails when the page version lags CHANGELOG.md", "No broken links"]

@@ -1,0 +1,39 @@
+# Owner request 2026-12-02: a welcome page with a "Sign in with GitHub" button when nobody is signed in.
+#   factory plan apply .factory/plans/welcome-page.toml --dry-run
+
+[[task]]
+key = "welcome-page"
+title = "Welcome page with a Sign in with GitHub button when nobody is signed in"
+priority = "p1"
+body = """
+### What to build
+When the PWA has no valid sign-in, show a welcome page: the Squirrel name and icon, one line on what Squirrel does, and a "Sign in with GitHub" button styled like a normal OAuth button (GitHub mark, dark button). Show one button per login provider that the host has configured, so a host with Microsoft also shows "Sign in with Microsoft".
+
+Today the PWA shows only a small banner and a header "Log in" link, and both go to `LOGIN_URL = '/.auth/login/aad'` in `web/lib/page.js`. The owner's host (squirrel.roosma.me) has only GitHub configured, so that link returns 404. This bug must be fixed by this task.
+
+Keep a separate state for "signed in, but not on the allow-list" (403): show the account name, a Log out button and "sign in with an allowed account". Keep the text "Your shares stay on this device until then" for the share flow: a share that arrives while signed out still goes to the outbox (do not block capture behind the welcome page).
+
+### Value
+The owner installs v0.2.0 on squirrel.roosma.me (#71). The first page a new visitor sees must offer a working GitHub sign-in.
+
+### Program design
+- The PWA must not hard-code the deployment target (DESIGN.md D24-D28, D36). The provider list comes from the host. Suggested: the web host adds `GET /.auth/providers` that returns the configured provider ids (from `SquirrelAuth`, the schemes that are registered, plus the fake login in Development). The PWA falls back to `["aad"]` when the endpoint is missing (SWA, D10). Document the new route in `docs/capture-contract.md` first (contract before code).
+- The welcome page replaces the list view when `/.auth/me` has no principal and the API answers 401. `note.html` (share target) keeps its outbox behaviour and shows the sign-in buttons in its banner.
+- Use `post_login_redirect_uri` so the user lands back on the page they came from.
+- No build step, no new dependency. Inline SVG for the GitHub and Microsoft marks. Light and dark theme from `app.css`.
+
+### Test plan
+- Unit test (web/tests) for the provider list fallback and for the three states: signed out, signed in and allowed, signed in and forbidden.
+- .NET test for `/.auth/providers`: GitHub only, Microsoft only, both, fake login.
+- E2E (web/e2e): signed out shows the welcome page and a GitHub button whose href is `/.auth/login/github?...`; the fake login signs in and the list shows; a non-allowed user sees the 403 state.
+
+### PR proof
+Uploaded screenshots embedded in the PR: welcome page (light and dark, phone width 390 px and desktop), and the 403 state.
+"""
+acceptance = [
+  "Signed out, the PWA shows a welcome page with a Sign in with GitHub button that works on a GitHub-only host",
+  "No PWA code path links to /.auth/login/aad on a host that does not configure Microsoft",
+  "A signed-in user who is not allowed sees a separate message with Log out",
+  "A share made while signed out still goes to the outbox",
+  "Screenshots are embedded in the PR",
+]

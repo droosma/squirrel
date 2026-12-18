@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Squirrel: first run</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,400&amp;display=swap">
+<style>
+body{margin:0}
+a{color:var(--accent)}a:hover{color:var(--fg)}
+.sq-body{transform-box:fill-box;transform-origin:50% 100%;animation:dig .6s ease-in-out infinite alternate}
+.sq-paw{transform-box:fill-box;transform-origin:0 0;animation:paw .3s ease-in-out infinite alternate}
+.sq-tail{transform-box:fill-box;transform-origin:90% 90%;animation:sway 2.6s ease-in-out infinite alternate}
+.sq-acorn{animation:sink 4.8s ease-in infinite}
+.sq-dirt{transform-box:fill-box;animation:fling .9s ease-out infinite}
+.sq-dirt.d2{animation-delay:.3s}.sq-dirt.d3{animation-delay:.6s}
+@keyframes dig{from{transform:rotate(-3deg)}to{transform:rotate(5deg) translateY(1px)}}
+@keyframes paw{from{transform:rotate(-20deg)}to{transform:rotate(25deg)}}
+@keyframes sway{from{transform:rotate(-4deg)}to{transform:rotate(4deg)}}
+@keyframes sink{0%,15%{transform:translateY(0);opacity:1}80%{transform:translateY(22px);opacity:1}100%{transform:translateY(22px);opacity:0}}
+@keyframes fling{0%{transform:translate(0,0);opacity:0}20%{opacity:1}100%{transform:translate(-14px,-16px);opacity:0}}
+@media (prefers-reduced-motion:reduce){.sq-body,.sq-paw,.sq-tail,.sq-acorn,.sq-dirt{animation:none}}
+</style>
+</helmet>
+<div style="{{ vars }}; width: 390px; height: 844px; box-sizing: border-box; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; overflow: hidden">
+
+<header style="display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; min-height: 68px; box-sizing: border-box; border-bottom: 1px solid var(--border)">
+<a href="#" style="font-family: Fraunces, Georgia, serif; font-weight: 600; font-size: 22px; color: var(--fg); text-decoration: none">Squirrel</a>
+</header>
+
+<main style="padding: 24px 24px 16px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center">
+<svg viewBox="0 0 130 100" width="300" height="231" role="img" aria-label="A squirrel buries an acorn"><g class="sq-tail"><path d="M42 76C14 80 6 50 18 30C28 14 50 18 46 38" fill="none" stroke="#8f4f22" stroke-width="15" stroke-linecap="round"></path></g><ellipse cx="50" cy="84" rx="9" ry="4" fill="#8f4f22"></ellipse><g class="sq-body"><ellipse cx="56" cy="70" rx="17" ry="14" fill="#b8692f"></ellipse><ellipse cx="64" cy="73" rx="8" ry="9" fill="#f2c879"></ellipse><path d="M67 46L68 35L76 44Z" fill="#8f4f22"></path><circle cx="74" cy="54" r="11" fill="#b8692f"></circle><circle cx="78.5" cy="52" r="1.9" fill="#2b1d10"></circle><circle cx="85" cy="56" r="1.6" fill="#2b1d10"></circle><g class="sq-paw"><path d="M72 70Q83 73 88 82" fill="none" stroke="#b8692f" stroke-width="5" stroke-linecap="round"></path></g></g><g class="sq-acorn"><ellipse cx="104" cy="66" rx="6" ry="7.5" fill="#f2c879"></ellipse><path d="M97 62A7 5 0 0 1 111 62V63H97Z" fill="#3e2412"></path><rect x="103" y="54" width="2" height="4" fill="#3e2412"></rect></g><path d="M82 88A22 12 0 0 1 126 88Z" fill="#8a5a33"></path><circle class="sq-dirt" cx="90" cy="84" r="2" fill="#8a5a33"></circle><circle class="sq-dirt d2" cx="94" cy="82" r="1.6" fill="#8a5a33"></circle><circle class="sq-dirt d3" cx="88" cy="80" r="1.4" fill="#8a5a33"></circle><rect x="0" y="88" width="130" height="12" rx="6" fill="#6b4423"></rect></svg>
+<h1 style="margin: 0; font-family: Fraunces, Georgia, serif; font-weight: 600; font-size: 38px; line-height: 1.1">Squirrel</h1>
+<p style="margin: 0">Squirrel keeps the links you share, with your notes and tags, and summarises them for later.</p>
+<p style="margin: 0; font-family: Fraunces, Georgia, serif; font-style: italic; font-size: 18px; color: var(--muted)">“Share a link. I’ll bury it, and dig it up when you need it.”</p>
+<div style="display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 280px; margin-top: 8px">
+<a href="#" style="display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; border-radius: 10px; background: #24292f; border: 1px solid #57606a; color: #ffffff; text-decoration: none; font-weight: 600"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4 1.5-4-2-6-2.5m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12 12 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"></path></svg>Sign in with GitHub</a>
+<a href="#" style="display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; border-radius: 10px; background: var(--card); border: 1px solid var(--border); color: var(--fg); text-decoration: none; font-weight: 600"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="8" height="8"></rect><rect x="13" y="3" width="8" height="8"></rect><rect x="3" y="13" width="8" height="8"></rect><rect x="13" y="13" width="8" height="8"></rect></svg>Sign in with Microsoft</a>
+</div>
+<p style="margin: 8px 0 0; font-size: 14px; color: var(--muted)">Your shares stay on this device until you sign in.</p>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":true},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const light = { bg: '#fbf6ee', fg: '#2b1d10', muted: '#6f604f', card: '#ffffff', border: '#e4d8c6', accent: '#6b4423' };
+    const dark = { bg: '#1c1610', fg: '#f1e8dc', muted: '#b3a491', card: '#2a2119', border: '#44372a', accent: '#d9a35f' };
+    const t = (this.props.dark ?? true) ? dark : light;
+    return { vars: Object.entries(t).map(([k, v]) => `--${k}: ${v}`).join('; ') };
+  }
+}
+</script>
+</body>
+</html>

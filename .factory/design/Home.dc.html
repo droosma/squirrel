@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Squirrel list</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,400&amp;display=swap">
+<style>
+body{margin:0}
+a{color:var(--accent)}a:hover{color:var(--fg)}
+.sq-body{transform-box:fill-box;transform-origin:50% 100%;animation:dig .6s ease-in-out infinite alternate}
+.sq-paw{transform-box:fill-box;transform-origin:0 0;animation:paw .3s ease-in-out infinite alternate}
+.sq-tail{transform-box:fill-box;transform-origin:90% 90%;animation:sway 2.6s ease-in-out infinite alternate}
+.sq-acorn{animation:sink 4.8s ease-in infinite}
+.sq-dirt{transform-box:fill-box;animation:fling .9s ease-out infinite}
+.sq-dirt.d2{animation-delay:.3s}
+.seg-now{animation:blink 1.2s ease-in-out infinite}
+@keyframes dig{from{transform:rotate(-3deg)}to{transform:rotate(5deg) translateY(1px)}}
+@keyframes paw{from{transform:rotate(-20deg)}to{transform:rotate(25deg)}}
+@keyframes sway{from{transform:rotate(-4deg)}to{transform:rotate(4deg)}}
+@keyframes sink{0%,15%{transform:translateY(0);opacity:1}80%{transform:translateY(22px);opacity:1}100%{transform:translateY(22px);opacity:0}}
+@keyframes fling{0%{transform:translate(0,0);opacity:0}20%{opacity:1}100%{transform:translate(-14px,-16px);opacity:0}}
+@keyframes blink{50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.sq-body,.sq-paw,.sq-tail,.sq-acorn,.sq-dirt,.seg-now{animation:none}}
+</style>
+</helmet>
+<div style="{{ vars }}; width: 390px; height: 1080px; box-sizing: border-box; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; overflow: hidden">
+
+<header style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border)">
+<a href="#" style="display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--fg)"><svg viewBox="0 0 100 100" width="30" height="30" aria-hidden="true"><rect width="100" height="100" rx="22" fill="#6b4423"></rect><ellipse cx="50" cy="58" rx="21" ry="26" fill="#f2c879"></ellipse><path d="M23 44 A27 14 0 0 1 77 44 V48 H23 Z" fill="#3e2412"></path><rect x="47" y="22" width="6" height="12" fill="#3e2412"></rect></svg><span style="font-family: Fraunces, Georgia, serif; font-weight: 600; font-size: 22px">Squirrel</span></a>
+<button type="button" style="font: inherit; min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--accent); text-decoration: underline">Sign out</button>
+</header>
+
+<main style="padding: 16px; display: flex; flex-direction: column; gap: 12px">
+<form style="display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; gap: 8px">
+<input type="search" aria-label="Search" placeholder="Search note, title, link" style="flex: 1; min-width: 0; font: inherit; min-height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--fg)">
+<button type="submit" style="font: inherit; min-height: 44px; padding: 0 16px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent); color: var(--accent-fg)">Search</button>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; font-size: 13px; color: var(--muted)">
+<label style="display: flex; flex-direction: column; gap: 2px">Status<select style="font: inherit; font-size: 15px; min-height: 44px; padding: 0 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--fg)"><option>All</option></select></label>
+<label style="display: flex; flex-direction: column; gap: 2px">Source<select style="font: inherit; font-size: 15px; min-height: 44px; padding: 0 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--fg)"><option>All</option></select></label>
+<label style="display: flex; flex-direction: column; gap: 2px">Show<select style="font: inherit; font-size: 15px; min-height: 44px; padding: 0 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--fg)"><option>Active</option></select></label>
+</div>
+</form>
+
+<h2 style="margin: 4px 0 0; font-size: 15px; color: var(--muted)">Saved</h2>
+
+<article style="background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; gap: 6px; font-size: 13px"><span style="padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted)">instagram</span><span style="padding: 0 8px; border-radius: 999px; background: var(--info-bg); color: var(--info-fg)">processing</span></div>
+<h3 style="margin: 0; font-size: 16px">Building a personal agent setup with Claude Code</h3>
+<span style="font-size: 14px; color: var(--muted); font-family: ui-monospace, monospace">instagram.com/reel/…</span>
+<div style="display: flex; align-items: center; gap: 12px; margin-top: 6px">
+<svg viewBox="0 0 130 100" width="78" height="60" aria-hidden="true"><g class="sq-tail"><path d="M42 76C14 80 6 50 18 30C28 14 50 18 46 38" fill="none" stroke="#8f4f22" stroke-width="15" stroke-linecap="round"></path></g><ellipse cx="50" cy="84" rx="9" ry="4" fill="#8f4f22"></ellipse><g class="sq-body"><ellipse cx="56" cy="70" rx="17" ry="14" fill="#b8692f"></ellipse><ellipse cx="64" cy="73" rx="8" ry="9" fill="#f2c879"></ellipse><path d="M67 46L68 35L76 44Z" fill="#8f4f22"></path><circle cx="74" cy="54" r="11" fill="#b8692f"></circle><circle cx="78.5" cy="52" r="1.9" fill="#2b1d10"></circle><circle cx="85" cy="56" r="1.6" fill="#2b1d10"></circle><g class="sq-paw"><path d="M72 70Q83 73 88 82" fill="none" stroke="#b8692f" stroke-width="5" stroke-linecap="round"></path></g></g><g class="sq-acorn"><ellipse cx="104" cy="66" rx="6" ry="7.5" fill="#f2c879"></ellipse><path d="M97 62A7 5 0 0 1 111 62V63H97Z" fill="#3e2412"></path><rect x="103" y="54" width="2" height="4" fill="#3e2412"></rect></g><path d="M82 88A22 12 0 0 1 126 88Z" fill="#8a5a33"></path><circle class="sq-dirt" cx="90" cy="84" r="2" fill="#8a5a33"></circle><circle class="sq-dirt d2" cx="94" cy="82" r="1.6" fill="#8a5a33"></circle><rect x="0" y="88" width="130" height="12" fill="#6b4423"></rect></svg>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 5px">
+<span style="font-size: 14px; font-weight: 600">Step 3 of 4: summarise</span>
+<div role="progressbar" aria-label="Step 3 of 4: summarise" aria-valuemin="0" aria-valuemax="4" aria-valuenow="2" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px"><span style="height: 8px; border-radius: 999px; background: var(--accent)"></span><span style="height: 8px; border-radius: 999px; background: var(--accent)"></span><span class="seg-now" style="height: 8px; border-radius: 999px; background: var(--accent)"></span><span style="height: 8px; border-radius: 999px; background: var(--border)"></span></div>
+<span style="font-family: Fraunces, Georgia, serif; font-style: italic; font-size: 14px; color: var(--muted)">Burying it for later…</span>
+</div>
+</div>
+</article>
+
+<article style="background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; gap: 6px; font-size: 13px"><span style="padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted)">github</span><span style="padding: 0 8px; border-radius: 999px; background: var(--info-bg); color: var(--info-fg)">captured</span></div>
+<h3 style="margin: 0; font-size: 16px">anthropics/claude-code</h3>
+<div style="display: flex; align-items: center; gap: 12px; margin-top: 4px">
+<svg viewBox="0 0 130 100" width="56" height="43" aria-hidden="true"><g class="sq-tail"><path d="M42 76C14 80 6 50 18 30C28 14 50 18 46 38" fill="none" stroke="#8f4f22" stroke-width="15" stroke-linecap="round"></path></g><ellipse cx="50" cy="84" rx="9" ry="4" fill="#8f4f22"></ellipse><ellipse cx="56" cy="70" rx="17" ry="14" fill="#b8692f"></ellipse><ellipse cx="64" cy="73" rx="8" ry="9" fill="#f2c879"></ellipse><path d="M67 46L68 35L76 44Z" fill="#8f4f22"></path><circle cx="74" cy="54" r="11" fill="#b8692f"></circle><circle cx="78.5" cy="52" r="1.9" fill="#2b1d10"></circle><circle cx="85" cy="56" r="1.6" fill="#2b1d10"></circle><ellipse cx="88" cy="66" rx="5" ry="6" fill="#f2c879"></ellipse><path d="M82.5 63A5.5 4 0 0 1 93.5 63V64H82.5Z" fill="#3e2412"></path><path d="M70 72Q80 70 86 68" fill="none" stroke="#b8692f" stroke-width="5" stroke-linecap="round"></path><rect x="0" y="88" width="130" height="12" fill="#6b4423"></rect></svg>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 5px">
+<div role="progressbar" aria-label="Queued" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px"><span style="height: 8px; border-radius: 999px; background: var(--border)"></span><span style="height: 8px; border-radius: 999px; background: var(--border)"></span><span style="height: 8px; border-radius: 999px; background: var(--border)"></span><span style="height: 8px; border-radius: 999px; background: var(--border)"></span></div>
+<span style="font-family: Fraunces, Georgia, serif; font-style: italic; font-size: 14px; color: var(--muted)">Queued… got it, next in line.</span>
+</div>
+</div>
+</article>
+
+<article style="background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; gap: 6px; font-size: 13px"><span style="padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted)">arxiv</span><span style="padding: 0 8px; border-radius: 999px; background: var(--ok-bg); color: var(--ok-fg)">summarised</span></div>
+<h3 style="margin: 0; font-size: 16px">Attention Is All You Need</h3>
+<p style="margin: 0; font-size: 15px">Introduces the Transformer, a network built only on attention. It drops recurrence and trains faster on translation.</p>
+<div style="display: flex; gap: 6px; margin-top: 4px; font-size: 13px"><span style="padding: 1px 10px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent)">ml</span><span style="padding: 1px 10px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent)">papers</span></div>
+</article>
+
+<article style="background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; gap: 6px; font-size: 13px"><span style="padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted)">web</span><span style="padding: 0 8px; border-radius: 999px; background: var(--danger-bg); color: var(--danger-fg)">failed</span></div>
+<h3 style="margin: 0; font-size: 16px">example.com/members/article</h3>
+<span style="font-family: Fraunces, Georgia, serif; font-style: italic; font-size: 14px; color: var(--muted)">Couldn’t crack this one.</span>
+<span style="font-size: 14px; color: var(--warn)">fetch: the page answered 403.</span>
+<div style="display: flex; gap: 8px; margin-top: 4px"><button type="button" style="font: inherit; min-height: 44px; padding: 0 16px; border: 1px solid var(--accent); border-radius: 10px; background: transparent; color: var(--accent)">Retry</button></div>
+</article>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":390,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const light = { bg: '#fbf6ee', fg: '#2b1d10', muted: '#6f604f', card: '#ffffff', border: '#e4d8c6', accent: '#6b4423', 'accent-fg': '#ffffff', warn: '#9b2c1c', 'info-bg': '#efe3cf', 'info-fg': '#5a3a1c', 'ok-bg': '#e3efd9', 'ok-fg': '#2f5a1f', 'danger-bg': '#f6dcd6', 'danger-fg': '#9b2c1c' };
+    const dark = { bg: '#1c1610', fg: '#f1e8dc', muted: '#b3a491', card: '#2a2119', border: '#44372a', accent: '#d9a35f', 'accent-fg': '#1c1610', warn: '#f08a76', 'info-bg': '#3a2d20', 'info-fg': '#e8cfa6', 'ok-bg': '#26331f', 'ok-fg': '#b9d9a0', 'danger-bg': '#3f211b', 'danger-fg': '#f08a76' };
+    const t = (this.props.dark ?? false) ? dark : light;
+    return { vars: Object.entries(t).map(([k, v]) => `--${k}: ${v}`).join('; ') };
+  }
+}
+</script>
+</body>
+</html>

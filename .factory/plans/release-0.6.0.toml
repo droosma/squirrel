@@ -1,0 +1,31 @@
+# v0.6.0: live step progress (#189-#191) and the 2026-12-03 review fixes (#170-#181), 2026-12-04.
+# 0.6.0, not 0.5.1: the release adds features (progress field, WebSocket /api/live, PWA step bar), and CHANGELOG.md follows SemVer.
+
+[[task]]
+key = "release-notes-060"
+title = "Prepare the v0.6.0 release notes"
+priority = "p1"
+body = """
+### What to build
+Turn `## [Unreleased]` in `CHANGELOG.md` into `## [0.6.0] - <date of merge>` with a one-line release summary, and leave a new empty `## [Unreleased]`. Keep the entries that are already in Unreleased (`/api/live`, the updater fixes, the manual step for updates from 0.4.1 or older). Fill it from every PR merged since the `v0.5.0` tag (`git log v0.5.0..origin/main`, 27 commits on 2026-12-04). Keep a Changelog 1.1.0 sections (Added, Changed, Fixed, Security where it applies):
+- Added: item field `progress` (D61), WebSocket `/api/live`, the PWA step progress bar.
+- Security: S1 share-target capture planting (#170), S3 Azure host origin and content-type checks (#180).
+- Fixed: CQ-1 note saved during the sync (#172), CQ-3 surrogate-pair cut (#173), CQ-4/CQ-13 list refresh (#174), CQ-5/CQ-6/CQ-12 (#175), CQ-7 Claude CLI read timeout (#176), CQ-9 links request limit (#177), CQ-10 extension rejected captures (#178), the updater fixes (#171).
+User-facing wording, one line per change. Group CI-only and test-only changes (#98, #159, #179, #181, mutation tests) into one line or leave them out. No "Known limits" section (owner rule).
+Reword the existing nginx owner action: the proxy must pass WebSocket upgrades for `/api/live` (README nginx sample; in Nginx Proxy Manager, the "Websockets Support" switch). Without it the list falls back to polling.
+Update the compare links at the end of the file. Update the version examples (`v0.5.0`) in README.md and deploy/proxmox/README.md where they mean "the newest release".
+
+### Value
+`release.yml` refuses a tag without a `## [0.6.0]` section (D57). The owner's instance on potato (guest 9101) needs the progress bar and the review fixes.
+
+### Program design
+No code. Do not create tags or releases: the Chief of Staff does that.
+
+### Test plan
+- `deploy/release-notes.sh 0.6.0` prints a non-empty section and exits 0.
+- `factory verify`.
+
+### PR proof
+Paste the output of `deploy/release-notes.sh 0.6.0`. Docs only.
+"""
+acceptance = ["CHANGELOG.md has a filled 0.6.0 section and an empty Unreleased section", "deploy/release-notes.sh 0.6.0 prints it", "The nginx owner action names the Nginx Proxy Manager switch"]

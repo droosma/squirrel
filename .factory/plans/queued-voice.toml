@@ -1,0 +1,28 @@
+# 2026-12-12. Owner report: every queued item says "next in line", also when 8 items wait. Low priority.
+
+[[task]]
+key = "queued-voice"
+title = "Queued items no longer all claim to be next in line"
+type = "fix"
+scope = "pwa"
+priority = "p3"
+body = """
+### What to build
+Every item with status `captured` shows "Queued… got it, next in line." (`web/list.js:514`, `QUEUED_VOICE`), and the Holding squirrel text is "Got it. Next in line." (`web/lib/squirrel.js:6`, `VOICE.holding`). With 8 queued items (owner, 2026-12-12) all 8 claim to be next. The client does not know the queue order: lanes `default`, `media` and `knowledge` run in their own order (D77, D83).
+Change both texts so they make no position claim: `QUEUED_VOICE = 'Queued… got it.'` and `VOICE.holding = 'Got it. Waiting its turn.'`. Update the assertion in `web/e2e/pwa.e2e.mjs:1118` and any unit test that matches the old text. Out of scope: showing a queue position (needs a server field).
+
+### Value
+The list stops telling the owner something false.
+
+### Program design
+No interface changes. Two string constants.
+
+### Test plan
+- `web/e2e/pwa.e2e.mjs`: a queued row shows `Queued… got it.` (the existing assertion, new text).
+- `git grep -n -i "next in line" web extension` returns nothing.
+- Command: `npm test --prefix web` and the e2e suite as `factory verify` runs it.
+
+### PR proof
+Upload and embed a screenshot of the list with two queued items, both showing the new text.
+"""
+acceptance = ["No queued item says next in line", "The e2e assertion uses the new text"]

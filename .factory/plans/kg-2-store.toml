@@ -1,0 +1,32 @@
+# Knowledge graph, task 2 of 7 (docs/design/knowledge-graph.md sections 2, 5 and 11). 2026-12-05.
+# The CoS starts it now to keep the slot full: additive tables only, no pipeline change. kg-3 (distil) waits for the owner's reaction to the note.
+
+[[task]]
+key = "kg-2-knowledge-store"
+title = "Knowledge store: port, in-memory and PostgreSQL adapters for topics, entities, claims and links (#19)"
+type = "feat"
+scope = "adapters"
+priority = "p2"
+body = """
+### What to build
+Follow `docs/design/knowledge-graph.md` section 2 (model), section 5 (Recommendation A: plain PostgreSQL tables) and section 11 task kg-2.
+- Contract and DESIGN.md first: decisions (next D numbers) for the model (topic states `proposed`/`active`/`archived`; entity types `person`/`organisation`/`project`/`concept`; claims always have a source item; link kinds and `origin` owner/tag/model; entity `merged_into`, no delete) and for plain PostgreSQL (no pgvector, no AGE, no Neo4j, with the reasons in section 5.2). Document the tables in a new section of `docs/pipeline-contract.md`.
+- Port `IKnowledgeStore` in `Squirrel.Core` (next to `ICaptureStore`/`IStepStore`) with the small operation set of section 5.3 (UpsertEntity, AddLink, ListTopics, GetTopic, SetDigest, Neighbours, FindEntityCandidates, plus what topic create/state change needs). Every operation is scoped to the owner `(provider, userId)` where items are.
+- Adapters: in-memory and PostgreSQL. One additive EF Core migration: new tables only (`topics`, `entities`, `entity_aliases`, `claims`, `links`), nullable columns or defaults, indexes for the queries in section 5.1. `pg_trgm` only if `postgresql18-contrib` is already installed on the guest; else use a plain lower-case prefix match and say so (no package changes in this task).
+- Shared contract suite `KnowledgeStoreContract` in `tests/Squirrel.Adapters.Tests/` for both adapters (like `StepStoreContract.cs`). No behaviour outside the suite.
+- Cosmos and the Functions host do not implement it (D47). Register it only on the self-hosted PostgreSQL/in-memory configuration.
+- No pipeline step, no endpoint, no UI in this task.
+
+### Value
+The base the distil step, topic views, MCP topic tools and research runs build on.
+
+### Test plan
+- `KnowledgeStoreContract` passes for in-memory and PostgreSQL (Testcontainers; it runs in local `factory verify`, D78).
+- Migration test: the previous release (v0.11.x/v0.12.x) works on the new schema (new tables only).
+- Neighbours to depth 2 on a small fixture graph; a merged entity resolves to its target; owner scoping.
+- `factory verify`.
+
+### PR proof
+Not UI. Paste the migration SQL (`dotnet ef migrations script` for this migration) and the contract suite output.
+"""
+acceptance = ["IKnowledgeStore with in-memory and PostgreSQL adapters", "Shared contract suite passes for both", "Additive migration only", "Decisions recorded, no Cosmos adapter"]

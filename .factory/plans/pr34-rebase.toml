@@ -1,0 +1,32 @@
+[[task]]
+key = "pr34-rebase"
+title = "Land PR #34 (stay on .NET 10) on the current main"
+priority = "p1"
+body = """
+### What to build
+PR #34 (branch `net10-runtime-and-updates`, head `554984a`, 6 commits) was green but now conflicts with main after #47 (installer helper paths), #53 (arm64 release matrix) and the docs PRs. Rebase its 6 commits onto the current main in this task's branch, resolve every conflict, and open the PR from this branch. Keep both sides:
+- `squirrel.sh runtime` (#34) must be used by the arm64 matrix in `release.yml` (#53) for both architectures.
+- The `/usr/local/bin/...` full paths from #47 stay.
+- DESIGN.md D34 text from #34; CHANGELOG Unreleased keeps the entries of both.
+Do not change behaviour beyond #34's own description (`gh pr view 34`).
+
+### Value
+The PostgreSQL restart fix, the runtime command and the v0.1.0 update test reach main before the next release.
+
+### Program design
+No new interfaces. `git cherry-pick` or rebase the 6 commits; resolve conflicts by hand.
+
+### Test plan
+- `factory verify`.
+- `deploy/test/test-install.sh` (LXC emulation, Docker) passes all checks; paste the PASS/FAIL count.
+- `deploy/test/test-update-from-v0.1.0.sh` passes; paste the count.
+- shellcheck 0.9.0 on `deploy/` (CI runs it).
+
+### PR proof
+Paste the two test counts. In the PR body write "Supersedes #34". Not user-facing otherwise.
+"""
+acceptance = [
+  "All 6 commits of #34 are on the branch, rebased on main, with conflicts resolved",
+  "test-install.sh and test-update-from-v0.1.0.sh pass",
+  "CI is green",
+]

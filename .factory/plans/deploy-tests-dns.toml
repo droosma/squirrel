@@ -1,0 +1,28 @@
+# 2026-12-05. First deploy-tests.yml run (47558562848, workflow_dispatch on main, rerun once): both jobs fail on
+# "DNS: transient error" for apk inside the test container, at the first apk call. release.yml needs deploy-tests (PR #333),
+# so the next release is blocked until this passes. Locally (dev machine, Docker) the same tests passed in earlier PRs.
+
+[[task]]
+key = "deploy-tests-dns"
+title = "Deploy tests fail on GitHub runners: no DNS inside the test container"
+type = "fix"
+scope = "ci"
+priority = "p1"
+body = """
+### What to build
+`deploy-tests.yml` ran for the first time on 2026-12-05 (run 47558562848, and a rerun of the failed jobs). `test-install.sh` and `test-update-from-v0.1.0.sh` fail at the first `apk` call inside the test container: `updating and opening https://cdn.alpinelinux.org/v3.25/main/x86_64/APKINDEX.tar.gz: DNS: transient error (try again later)`, then `unable to select packages`, and every later check fails. `test-health-gate.sh` passes. The same scripts passed on the dev machine in earlier PRs. `release.yml` now needs `deploy-tests` (PR #333), so no release can publish until this passes.
+1. Find the cause with evidence from a run (add a short diagnostic step if needed: `cat /etc/resolv.conf` in the container, `getent hosts cdn.alpinelinux.org`, the Docker network and `--dns` options the scripts use, and whether the install's nftables rules (D66, IPv4 only) block the resolver the container uses, for example Docker's embedded DNS at 127.0.0.11 or an IPv6 resolver on the runner).
+2. Fix it in the test setup (`deploy/test/*.sh`, `deploy/test/lxc-emulation.Dockerfile`, the workflow), not by weakening a product rule. If the product firewall itself blocks DNS in a way a real guest would also hit, STOP and report it with the evidence: that is a product bug and needs its own task.
+3. Keep the tests the same: no check removed or skipped.
+
+### Value
+Releases can publish again, and the deploy tests guard install, update and rollback.
+
+### Test plan
+- `gh workflow run deploy-tests.yml --ref <branch>` passes for both jobs. Paste the run link and the PASS/FAIL summary.
+- `factory verify`.
+
+### PR proof
+Not UI. Paste the cause with the diagnostic output, and the green run link.
+"""
+acceptance = ["The cause is shown with evidence", "deploy-tests.yml passes on the branch for both jobs", "No check removed"]

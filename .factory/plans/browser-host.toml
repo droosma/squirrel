@@ -1,0 +1,79 @@
+# 2026-12-15. Owner said yes to "install agent-browser and turn on the browser fallback" after #386 (PR #440) and #387 (PR #441) merged.
+# #386 item 1 (install agent-browser on the Ubuntu LXC) was not built: Browser:Enabled is false and the host has no agent-browser, no Chrome and no browser user.
+# #387 live check (PR #441): yt-dlp 2026.12.12 returns 12 of 226 reel comments, with no pinned flag and no author flag.
+
+[[task]]
+key = "browser-install"
+title = "Installer installs agent-browser with Chrome and a browser child user, and turns the browser fallback on"
+type = "feat"
+scope = "deploy"
+priority = "p1"
+body = """
+### What to build
+Evidence: `AgentBrowserDriver` (`src/Squirrel.Pipeline/AgentBrowserDriver.cs`) runs `Browser:Path` (default `agent-browser`) as the child user from `SQUIRREL_BROWSER_USER` (`ChildUser.Browser`), through doas, with the loopback address-check proxy (D75). `deploy/proxmox/install/` installs none of this, so `Browser:Enabled` must stay false today.
+
+Build, in `deploy/proxmox/install/` and `deploy/proxmox/ct/squirrel.sh`:
+1. Install agent-browser and the Chrome it drives, pinned to one version, with a checksum or provenance check, the same way as yt-dlp and whisper (fail closed). Put them under `/usr/local/lib/squirrel/browser` or `/opt/squirrel/current`, not in a user home. Install the Chrome system libraries with `apt`.
+2. Child user `squirrel-browser` (system user, no login shell, home `/var/lib/squirrel-browser`), a doas rule `permit nopass squirrel-worker as squirrel-browser`, and the same egress rules as `squirrel-media` (`squirrel-onlink6.sh`, nftables).
+3. `worker.env`: `SQUIRREL_BROWSER_USER='squirrel-browser'`, `Browser__Path='<absolute path>'`, `Browser__Enabled='true'`. Keep them on a config re-run.
+4. Updates: the old installed `squirrel-update` calls only `tools` and `runtime` of the new `squirrel.sh` (lesson of #433). Hang the browser install on `runtime` too, so an update from v0.16.3 gets it.
+5. A self-test `squirrel-browser-selftest`: render one public page through the driver path (doas, proxy), print the page title, the agent-browser and Chrome versions, and the peak RSS of the browser user. Fail when a browser-user process is left after the run.
+6. Memory: the guest has 1536 MB and whisper peaks at 889 MiB (#296 comment). Check in the code whether a `fetch` job and a `media` job can run at the same time. Record the answer and the browser peak RSS in the PR and in the README.
+7. README rows for the new paths and the self-test, DESIGN.md D-row for the install decision, CHANGELOG Unreleased line.
+
+### Value
+Pages that need JavaScript get read on the live instance, and #387 can read pinned comments through the browser.
+
+### Program design
+```bash
+# squirrel.sh
+ensure_browser()   # pinned download + check, apt libs, user, doas rule; no-op when current; fails closed
+```
+No .NET changes, unless the memory check shows that `fetch` and `media` run in parallel: then report it in the PR and do not change the lanes.
+
+### Test plan
+- `deploy/test/test-install.sh`: a fresh install has the user, the doas rule, the three `worker.env` lines and an executable `Browser__Path`; a config re-run keeps them.
+- `deploy/test/test-update-from-*.sh`: an update from the previous release installs the browser through `runtime`.
+- A wrong checksum stops the install and leaves no binary.
+- `squirrel-browser-selftest` passes in the deploy-tests container.
+- `shellcheck`. Command: `factory verify`, plus a green deploy-tests run on the PR branch.
+
+### PR proof
+The `squirrel-browser-selftest` output from the deploy-tests run (page title, versions, peak RSS, no process left), pasted as a fenced block, with the run link.
+"""
+acceptance = ["A fresh install and an update both install agent-browser, Chrome and the squirrel-browser user", "worker.env turns Browser on and keeps it on a config re-run", "squirrel-browser-selftest renders a page and leaves no browser process"]
+
+[[task]]
+key = "comments-browser"
+title = "Reel comments: read the pinned comment and later author replies through the browser"
+type = "feat"
+scope = "pipeline"
+priority = "p2"
+body = """
+### What to build
+Evidence (PR #441, live, 2026-12-15): yt-dlp 2026.12.12 gives 12 of 226 comments for reel `Dgkmm3yIXNy`, with fields `author`, `author_id`, `id`, `like_count`, `timestamp`, `text` and no pinned or author flag. `InstagramComments` (`src/Squirrel.Pipeline/InstagramComments.cs`) keeps author replies by `author_id == uploader_id`. It cannot find the pinned comment.
+
+1. Spike first: render a public reel page with agent-browser (no login) and check whether the HTML shows the pinned comment (with a marker) and author replies that yt-dlp did not return. Use a local agent-browser in a scratch folder. Record the command and the result in the PR.
+2. If the page shows them: when `Browser:Enabled`, `InstagramComments` also renders the reel through `IBrowserDriver` and merges the pinned comment and the author replies into the yt-dlp result (no duplicates by comment id). Every other comment is dropped before storage, as today. Raise the handler `Version`.
+3. If the page does not show them without login: change no code. Record the result in the issue and report done with the evidence (`factory complete`).
+
+### Value
+Reel authors often pin the repo or book link. The `follow` step then chases it.
+
+### Program design
+```csharp
+public static IReadOnlyList<CommentRead> ReadFromPage(string html, string authorId); // parser, pure
+```
+`InstagramComments` gets an optional `IBrowserDriver` (null when Browser is off).
+
+### Test plan
+- Fixture HTML of a rendered reel page: the pinned comment by another user is kept with `IsPinned`; an author reply not in the yt-dlp list is added; other comments are dropped.
+- Browser off: the result equals today's yt-dlp-only result.
+- Browser throws or times out: the yt-dlp result is kept and the reason is recorded.
+- Isolation: fake `IBrowserDriver`, no network.
+- Command: `dotnet test Squirrel.slnx --filter FullyQualifiedName~InstagramComments`.
+
+### PR proof
+The spike command and its result, plus the captured test output, as fenced blocks. No UI.
+"""
+acceptance = ["The spike result is recorded", "When the page shows them, the pinned comment and missing author replies are kept", "Browser off or failing keeps the yt-dlp result"]

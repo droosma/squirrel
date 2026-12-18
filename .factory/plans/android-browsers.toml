@@ -1,0 +1,42 @@
+# Owner request 2026-12-02: the install works in Chrome on Android, not in Brave. Investigate Brave and the other browsers.
+#   factory plan apply .factory/plans/android-browsers.toml --dry-run
+
+[[task]]
+key = "android-browser-install"
+title = "Research: PWA install and share target in Brave and other Android browsers"
+priority = "p2"
+body = """
+### What to build
+A research note, `docs/research/android-browser-install.md`. No product code.
+
+Owner facts (2026-12-02, squirrel.roosma.me v0.2.0, phone on the LAN, Pi-hole resolves the name to nginx 10.0.0.206):
+- Chrome on Android: "Install app" works and gives a real app. Chrome first needed the Android local network permission ("Nearby devices").
+- Brave on Android: the install makes only a home-screen shortcut. A shortcut does not appear in the Android share sheet, so the share flow (D3) does not work.
+- Headless Chromium against the live site reports no installability errors (manifest, icons, service worker, share_target all fine).
+
+For each browser: Brave, Firefox, Samsung Internet, Edge, Vivaldi, Opera on Android, find out from primary sources:
+1. Does "install" make a WebAPK (or the browser's own equivalent), or only a shortcut?
+2. Does the installed app appear in the Android share sheet (Web Share Target)?
+3. Is there a setting, flag or version that changes this (for example a Brave flag)?
+4. Does the Android 17 local network permission affect it for a LAN-only host?
+
+### Value
+The owner uses Brave. Squirrel's main flow is "share from the phone". The owner needs to know which browsers can do that and what Squirrel can do about the rest.
+
+### Program design
+- Primary sources only: browser bug trackers (github.com/brave/brave-browser issues, bugzilla.mozilla.org, Chromium source and issues), official docs and release notes. A forum post is a user report: label it so. Cite every claim with a link. Label anything you could not verify as an assumption.
+- No Android device or emulator in the factory. Say what only a device test can prove.
+- End with options, not a decision (the owner decides). Examples to weigh: a hint on the welcome page or note page when the browser cannot install (for example `navigator.brave`), a README section "Which browser to use", the Android 17 permission note, doing nothing.
+- Add one line to DESIGN.md D3 that points to the note.
+
+### Test plan
+Markdown only. Every claim in the table has a source link or an "unverified" label.
+
+### PR proof
+Not applicable (docs only). The PR body has the per-browser table.
+"""
+acceptance = [
+  "docs/research/android-browser-install.md has a per-browser table (WebAPK or shortcut, share sheet, settings, sources)",
+  "Every claim cites a primary source or is labeled unverified or a user report",
+  "The note ends with options for the owner and no decision",
+]

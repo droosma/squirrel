@@ -1,0 +1,56 @@
+# Dog-food round 1, 2026-12-05. Owner rule 2026-12-05: decide and act. The CoS picked these from the items that waited on the owner.
+# S2 decision: the smallest fix named in docs/reviews/2026-12-03/security.md (IPv4-only worker). #23: the next expand/contract step.
+
+[[task]]
+key = "ipv4-only-worker"
+title = "Worker: fetch over IPv4 only, close the IPv6 fence gaps (S2)"
+type = "fix"
+scope = "pipeline"
+priority = "p2"
+body = """
+### What to build
+Security review S2 (`docs/reviews/2026-12-03/security.md`): the IPv6 fetch fence misses routed LAN prefixes and prefixes that appear after the worker starts. Decision (CoS, owner rule 2026-12-05): take the smallest fix the review names. The worker fetches over IPv4 only.
+- App fence: the fetch connect path (`src/Squirrel.Pipeline/PublicAddress.cs` and its caller) uses only IPv4 addresses. A name with only AAAA records fails with a clear step error ("no IPv4 address"), not a hang. Redirect targets follow the same rule.
+- Firewall fence (Proxmox install): replace the on-link IPv6 rule (`deploy/proxmox/install/squirrel-onlink6.sh`, called from `squirrel-worker.initd`) with one nft rule that rejects all IPv6 output of the `squirrel-worker` user. Keep loopback if the worker needs it. Updates of existing guests must get the new rule (`squirrel-update`), and the old table must be removed.
+- Record the decision in DESIGN.md (next D number) and mark S2 fixed in the review file.
+- The web host is not affected.
+
+### Value
+Closes a blind-GET path from a shared link to hosts on the owner's network over IPv6.
+
+### Test plan
+- Unit: the address filter keeps IPv4 and drops IPv6 (global, ULA, link-local, mapped `::ffff:` IPv4 stays allowed only if it maps to a public IPv4).
+- Unit: a host with only AAAA records gives the step error.
+- `deploy/proxmox/test-install.sh` (or the existing install check): after install and after update, `nft list ruleset` has the worker IPv6 reject rule and no `squirrel_onlink` table.
+- `factory verify`.
+
+### PR proof
+Not UI. Paste the unit test output and the `nft list ruleset` lines from the install check.
+"""
+acceptance = ["Worker connects over IPv4 only", "nft rejects IPv6 output of squirrel-worker after install and update", "Old onlink6 table removed", "Decision recorded"]
+
+[[task]]
+key = "stop-writing-jsonb-steps"
+title = "Postgres: stop writing the old jsonb steps column (#23, expand/contract step 2)"
+type = "refactor"
+scope = "adapters"
+priority = "p2"
+body = """
+### What to build
+`capture_steps` replaced the jsonb `steps` column of the captures table (D51). The code still writes both (`src/Squirrel.Adapters/Postgres/PostgresCaptureStore.cs:16,111`, `SquirrelDbContext.cs:45`). Issue #23 drops the column. Per CLAUDE.md (expand/contract), this release only stops using it:
+- Stop writing and reading the jsonb `steps` column. Keep the column in the schema. If inserts need a value, give the column a database default (`'[]'::jsonb`) in an additive migration, so the previous release still works on this schema.
+- Check that the previous release (v0.10.x) does not read the jsonb column for anything that this release stops filling. If it does, stop and report BLOCKED with the evidence.
+- Do not drop the column. A later release drops it (leave #23 open, add a comment with the release that stopped writing).
+
+### Value
+Ends the double write and makes the drop safe in the next release.
+
+### Test plan
+- Shared capture-store adapter suite passes (in-memory, PostgreSQL).
+- Migration test: the previous release's insert and read work on the new schema (or a written argument why the default makes this true, checked by a test that inserts without `steps`).
+- `factory verify`.
+
+### PR proof
+Not UI. Paste the migration SQL and the test output.
+"""
+acceptance = ["No code writes or reads the jsonb steps column", "The column still exists", "Previous release works on the new schema"]

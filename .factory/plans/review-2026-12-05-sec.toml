@@ -1,0 +1,63 @@
+# From docs/reviews/2026-12-05/security.md (Fable review of origin/main c7225e6). No critical or high findings.
+
+[[task]]
+key = "sec-extract-timeout"
+title = "Worker: time and size limits for the extract step, so a hostile page cannot stall the worker (SEC-12-01)"
+type = "fix"
+scope = "pipeline"
+priority = "p1"
+body = """
+### What to build
+SEC-12-01 (`docs/reviews/2026-12-05/security.md`): the extract step has no time limit. Measured: 10 kB of nested `<div>` takes 95 s in SmartReader, about quadratic growth. One shared link stalls the only worker loop (D50) for every item.
+- A hard time limit for extract (config `Extract:Timeout`, default from a measurement, for example 30 s). On timeout the step ends `needs-extractor` with a clear error (`extract-timeout`), final, no retry loop. The parse must really stop (cancellation token if SmartReader honours it; else run it on a separate thread/process that is abandoned and accounted for, and say which).
+- A cheap pre-check before parsing: maximum HTML size already exists or add one; add a nesting-depth cap (count open tags in a fast scan) with the same `needs-extractor` result.
+- Contract first (`docs/pipeline-contract.md`: extract limits and the error), DESIGN.md decision.
+
+### Test plan
+- Unit: the review's nested-div page (generate it in the test) ends `needs-extractor` within the limit; a normal page is unchanged. `factory verify`.
+
+### PR proof
+Not UI. Paste the timing before (from the review) and after.
+"""
+acceptance = ["Extract has a hard time limit and a depth cap", "Hostile page ends needs-extractor quickly", "Normal pages unchanged"]
+
+[[task]]
+key = "sec-low-findings"
+title = "Security low findings: MCP lockout, root yt-dlp runs, S1 remainder, confirm metadata wrapping (SEC-12-02/03/04/06)"
+type = "fix"
+scope = "security"
+priority = "p2"
+body = """
+### What to build
+From `docs/reviews/2026-12-05/security.md`, each with a test:
+- SEC-12-02: confirm on main that #316 now wraps every string under a step `result` (description, author, siteName, keywords, ...). Add a test with an extract step result; fix if anything is still bare.
+- SEC-12-03: the /mcp failure limit counts per remote address, but behind nginx/cloudflared every request has the proxy's address, and it runs before the token check: anyone can lock out all MCP clients. Use the forwarded client address only where the host already trusts forwarded headers (check the ForwardedHeaders setup and the known proxies), and never block a request that carries a VALID token (check the token first, count only failures).
+- SEC-12-04: `squirrel-ytdlp-update` runs the new binary's smoke test as root, and `squirrel-media-selftest` runs yt-dlp, ffmpeg and whisper as root. Run them as `squirrel-worker` (or a dedicated unprivileged user) with `su`/`setpriv`, no network beyond what the worker has.
+- SEC-12-06: S1 remainder: any tap or key on the note page marks a planted share as seen. Only an explicit Save (or editing the note field) may set `seen: true`. e2e test.
+Record changes in DESIGN.md where a decision changes (D11, D68, D74).
+
+### Test plan
+- One test per item. `factory verify`, `npm run e2e --prefix web` for SEC-12-06, shellcheck for SEC-12-04.
+
+### PR proof
+SEC-12-06 changes the note page: light and dark screenshots at 390px of the planted-share state. Proof branch, raw.githubusercontent.com links, gh pr edit --body-file. Others: paste test output.
+"""
+acceptance = ["Metadata wrapping confirmed by a test", "MCP lockout not possible with a valid token", "No root execution of downloaded binaries", "Only Save marks a share seen"]
+
+[[task]]
+key = "sec-child-secrets"
+title = "Hardening: child processes cannot read the worker secrets (SEC-12-05)"
+type = "fix"
+scope = "deploy"
+priority = "p3"
+body = """
+### What to build
+SEC-12-05: yt-dlp, ffmpeg, whisper and Claude Code run as `squirrel-worker` and can read `/etc/squirrel/worker.env` and `/proc/<worker pid>/environ`; the cleared environment is not a boundary. Options (pick the smallest that works on Alpine in an unprivileged LXC, write the choice in DESIGN.md): run media children as a separate user `squirrel-media` with no read access to worker.env (via a tiny root-owned helper or `doas` rule limited to fixed commands), or move secrets out of the environment into files readable only before the worker drops them. Claude Code needs its token: keep it scoped to that child. Measure that a child cannot read the DB connection string after the change.
+
+### Test plan
+- Install test: as the child user, reading worker.env and the worker's environ fails. `factory verify`, shellcheck.
+
+### PR proof
+Not UI. Paste the install-test lines.
+"""
+acceptance = ["Media children cannot read the DB connection string", "Decision recorded"]

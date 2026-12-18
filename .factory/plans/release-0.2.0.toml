@@ -1,0 +1,59 @@
+# v0.2.0 and the real install on pve-dev (the owner's "potato"), 2026-12-02.
+
+[[task]]
+key = "release-notes"
+title = "Prepare the v0.2.0 release notes"
+priority = "p1"
+body = """
+### What to build
+Turn `## [Unreleased]` in `CHANGELOG.md` into `## [0.2.0] - <date of merge>` and fill it from every PR merged since the `v0.1.0` tag (`git log v0.1.0..origin/main`, `gh pr list --state merged`). Keep a Changelog 1.1.0 sections (Added, Changed, Fixed). User-facing wording, one line per change, no PR noise. Leave a new empty `## [Unreleased]`. Do not list docs-only options notes one by one: one line "Options notes for ... in docs/research/" is enough. The release notes must not have a "Known limits" section (owner rule). Must include PR #34's changes (landed by #68).
+
+Check every other place that names a version for a release (for example `deploy/build-release.sh`, `site/index.html`, `deploy/proxmox/README.md` examples with `--version v0.1.0`) and update them where they mean "the newest release".
+
+### Value
+`release.yml` refuses a tag without a `## [0.2.0]` section (D57). The v0.1.0 installer fails on real Proxmox at the backup step (#47), so a real install needs this release.
+
+### Program design
+No code. `deploy/release-notes.sh 0.2.0` must print the section.
+
+### Test plan
+- `deploy/release-notes.sh 0.2.0` prints a non-empty section and exits 0.
+- `factory verify`.
+
+### PR proof
+Paste the output of `deploy/release-notes.sh 0.2.0`. Docs only otherwise.
+"""
+acceptance = ["CHANGELOG.md has a filled 0.2.0 section and an empty Unreleased section", "deploy/release-notes.sh 0.2.0 prints it"]
+
+[[task]]
+key = "pve-install"
+title = "Install v0.2.0 on pve-dev as the owner's instance (squirrel.roosma.me, GitHub login)"
+priority = "p1"
+blocked_by = ["release-notes"]
+body = """
+### What to build
+After the Chief of Staff publishes the `v0.2.0` release (check `gh release view v0.2.0`; do not create tags or releases yourself), install it on `pve-dev` with the host script `deploy/proxmox/ct/squirrel.sh --version v0.2.0`, as a guest that stays (owner's instance). This is the install part of #6.
+
+### Dev host rules (from the owner)
+- `ssh pve-dev`, root, key set up. Use `pvesh`, `pct`, `qm`; add `--output-format json` to `pvesh`.
+- Guest ids 9100-9199 only; tag the guest `squirrel`. Do not touch guests outside the range. Use the first free id from 9101.
+- Do not change the host: no packages, network, storage, firewall, users or reboots. Ask the owner (through your final report) before any host-level action.
+- Secrets: source `/root/squirrel-dev.env` on the host for the installer. Do not print or copy any value. It has `SQUIRREL_HOSTNAME`, `SQUIRREL_NGINX_IP`, `SQUIRREL_GH_CLIENT_ID`, `SQUIRREL_GH_CLIENT_SECRET`, `SQUIRREL_CLAUDE_TOKEN` and more; if a required one is empty, stop and report which name.
+- Keep this guest (the owner asked). Report its id and IP.
+- The host has 3 GB RAM: report the guest's memory use after start.
+
+### Value
+The owner's real Squirrel. Then the owner points nginx and Cloudflare at it and tests from the phone (#6).
+
+### Program design
+No code unless the real install fails; then fix it like #47 did and say so.
+
+### Test plan
+- `squirrel-status` in the guest: release 0.2.0, services up, `/health` healthy with a worker heartbeat.
+- `curl -sI http://<guest-ip>:<port>/` from the nginx IP is not possible here; instead check that the app listens on the port and that `AllowedHosts` is the hostname.
+- The GitHub login cannot complete before the owner's nginx/Cloudflare route exists; say so.
+
+### PR proof
+No PR unless a fix was needed. Otherwise complete the task with the evidence: guest id, IP, `squirrel-status` output (no secrets).
+"""
+acceptance = ["v0.2.0 runs healthy in a kept guest on pve-dev", "The report names the guest id, IP and memory use"]

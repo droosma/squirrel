@@ -1,0 +1,32 @@
+# v0.16.2, 2026-12-12. The database becomes UTF8 (#429), and queued items stop claiming to be next in line (#420).
+# Patch version: fixes only since v0.16.1.
+
+[[task]]
+key = "release-notes-0162"
+title = "Prepare the v0.16.2 release notes"
+type = "docs"
+scope = "release"
+priority = "p1"
+body = """
+### What to build
+Turn `## [Unreleased]` in `CHANGELOG.md` into `## [0.16.2] - <date of merge>` with a one-line summary, and leave a new empty `## [Unreleased]`. Fill it from every PR merged since the `v0.16.1` tag (`git log v0.16.1..origin/main`), one user-facing line per change. Must cover:
+- Fixed: the PostgreSQL database is UTF8 (#429). New installs create it as UTF8; the first update converts an existing SQL_ASCII database once and keeps the old one as `squirrel_sqlascii_<date>`. Search now folds the case of non-ASCII letters.
+- Fixed: queued items no longer all say "next in line" (#420).
+- Any other PR merged since v0.16.1.
+Owner action line: the update stops the services for the one-time database conversion (seconds for a small collection) and takes a backup first.
+No "Known limits" section (owner rule). Update the compare links at the end of the file. Update version examples (`v0.16.1`) in README.md and deploy/proxmox/README.md where they mean "the newest release".
+
+### Value
+`release.yml` refuses a tag without a `## [0.16.2]` section (D57). The owner can install the Ubuntu guest from a release.
+
+### Program design
+No code. Do not create tags or releases: the Chief of Staff does that.
+
+### Test plan
+- `deploy/release-notes.sh 0.16.2` prints a non-empty section and exits 0.
+- `factory verify`.
+
+### PR proof
+Paste the output of `deploy/release-notes.sh 0.16.2`. Docs only.
+"""
+acceptance = ["CHANGELOG.md has a filled 0.16.2 section and an empty Unreleased section", "deploy/release-notes.sh 0.16.2 prints it", "The Fixed lines name #429 and #420"]

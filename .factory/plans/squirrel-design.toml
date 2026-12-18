@@ -1,0 +1,214 @@
+# Owner request 2026-12-04: implement the "burying squirrel" design (canvas https://claude.ai/artifact/J4znr7e5rJgdXLPThHMz4r).
+# Decisions (interview 2026-12-04): the full design; v0.7.0 ships first, this goes into v0.8.0;
+# squirrel art on running and problem rows only (Holding, Burying, Stuck); settled rows show only the ok tone chip;
+# a row that settles live shows Stashed for 4 s (there is no item page).
+# Order: tokens -> font -> (art module in parallel) -> list rows -> welcome and share pages. app.css and list.js are shared files, so the chain avoids conflicts.
+#   factory plan apply .factory/plans/squirrel-design.toml --dry-run
+
+[[task]]
+key = "design-tokens"
+title = "PWA design: status tone chips and rounder shapes"
+priority = "p2"
+body = """
+### What to build
+- DESIGN.md: add D63 "Visual design: the burying squirrel". It records the tone pairs, radii and type below, the four squirrel states and the status for each (Holding: captured; Burying: processing; Stuck: failed, needs-extractor, blocked-auth, blocked-quota; Stashed: for 4 s after a live settle), and that settled rows show no art. Reference canvas: https://claude.ai/artifact/J4znr7e5rJgdXLPThHMz4r.
+- `web/app.css`, both themes (`:root` and the dark `@media` block), new tokens:
+  light `--info-bg:#efe3cf --info-fg:#5a3a1c --ok-bg:#e3efd9 --ok-fg:#2f5a1f --attn-bg:#f8e6c4 --attn-fg:#7a4a00 --danger-bg:#f6dcd6 --danger-fg:#9b2c1c`;
+  dark `--info-bg:#3a2d20 --info-fg:#e8cfa6 --ok-bg:#26331f --ok-fg:#b9d9a0 --attn-bg:#3d2f14 --attn-fg:#f0c879 --danger-bg:#3f211b --danger-fg:#f08a76`.
+  Every pair passes 4.5:1 (5.8 to 8.8, checked 2026-12-04).
+- Classes `.badge.tone-info|tone-ok|tone-attn|tone-danger`: background `--<tone>-bg`, color `--<tone>-fg`, no border.
+- Radii: controls (button, input, select, textarea, `.oauth`) 6px -> 10px; cards (`.item`, `.preview`, `.banner`, `.welcome img`) 8px -> 16px. Pills stay 999px.
+- `web/lib/row-rules.js`: a pure `toneFor(status)`. `web/list.js` gives the status badge (only that badge, not the source or archived badge) the class `badge tone-<tone>`, and `applyItem` updates the class with the text.
+- `node extension/tools/copy-shared.mjs` so `extension/lib/shared/app.css` stays byte-equal.
+Out of scope: the font, the squirrel, the step bar.
+
+### Value
+The status reads at a glance, and the app gets the softer shapes of the design.
+
+### Program design
+```js
+// web/lib/row-rules.js
+export function toneFor(status) // -> 'info' | 'ok' | 'attn' | 'danger' | null
+// captured, processing -> info; summarised, processed -> ok; needs-extractor, blocked-quota -> attn; failed, blocked-auth -> danger; other -> null
+```
+
+### Test plan
+- `toneFor` table: each of the 8 statuses in `index.html`'s filter -> the tone above; `undefined` and `'weird'` -> null.
+- e2e (`web/e2e/pwa.e2e.mjs`, mock API): a failed row's status badge has class `tone-danger`; after a live settle to `summarised` the class is `tone-ok`.
+- `web/tests/theme-color.test.js`, the sw-shell test and the extension shared-copy test pass.
+- `npm test --prefix web`, `npm test --prefix extension`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing. Upload two screenshots (light and dark, `colorScheme` emulation) of the list with a processing, a summarised, a needs-extractor and a failed row to a `proof/<issue>-<slug>` orphan branch and embed the raw.githubusercontent.com links. Set the PR body with `gh pr edit <N> --body-file` (factory submit does not replace a body, #193).
+"""
+acceptance = ["DESIGN.md D63 records the design before the code", "Status badges use the four tone pairs in light and dark", "Controls use 10px and cards 16px radii", "The extension copy of app.css is byte-equal"]
+
+[[task]]
+key = "design-font"
+title = "PWA design: self-hosted Fraunces for the wordmark and voice lines"
+priority = "p2"
+blocked_by = ["design-tokens"]
+body = """
+### What to build
+- Fonts: two Latin-subset woff2 files of Fraunces (SIL OFL 1.1), weight 600 normal and weight 400 italic, from the `@fontsource/fraunces` package (`npm pack @fontsource/fraunces`, take the `latin-600-normal` and `latin-400-italic` woff2). Commit them as `web/fonts/fraunces-600.woff2` and `web/fonts/fraunces-400-italic.woff2` with `web/fonts/OFL.txt`. No npm dependency at runtime.
+- The CSP is `font-src 'self'` (`src/Squirrel.Api.Web/RequestGuards.cs`), so no Google Fonts link.
+- `web/app.css`: two `@font-face` rules with `font-display: swap` and relative urls (`fonts/...`, so the extension copy works too). `.brand`: Fraunces 600, 1.4rem. A new class `.voice`: Fraunces italic 400, `color: var(--muted)`. Fallback stack `Fraunces, Georgia, serif`.
+- `web/sw.js` SHELL_FILES: add both woff2 files. `extension/tools/copy-shared.mjs` SHARED: add both files to `extension/lib/shared/fonts/`. Run it.
+Out of scope: where voice lines appear (the next tasks).
+
+### Value
+The wordmark and the squirrel's voice get the design's serif, also offline.
+
+### Program design
+No interface changes.
+```css
+@font-face { font-family: Fraunces; font-weight: 600; font-style: normal; font-display: swap; src: url("fonts/fraunces-600.woff2") format("woff2"); }
+@font-face { font-family: Fraunces; font-weight: 400; font-style: italic; font-display: swap; src: url("fonts/fraunces-400-italic.woff2") format("woff2"); }
+.voice { font-family: Fraunces, Georgia, serif; font-style: italic; color: var(--muted); }
+```
+
+### Test plan
+- sw-shell test: both font files are in SHELL_FILES and exist on disk.
+- Extension shared-copy test: the font copies are byte-equal.
+- e2e: on the list page `document.fonts.check('600 16px Fraunces')` is true after load, and the response for a font file has no CSP error in the console.
+- `npm test --prefix web`, `npm test --prefix extension`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing. Upload a screenshot of the list header (light and dark) showing the Fraunces wordmark, embedded as in the other design tasks (`proof/<issue>-<slug>` branch, `gh pr edit --body-file`, #193).
+"""
+acceptance = ["Fraunces 600 and 400 italic are self-hosted with the OFL licence", "The wordmark uses Fraunces", "A .voice class exists", "The fonts are in the service worker shell and the extension copy"]
+
+[[task]]
+key = "squirrel-art"
+title = "PWA design: the squirrel art in four states"
+priority = "p2"
+body = '''
+### What to build
+A new module `web/lib/squirrel.js` and stylesheet `web/squirrel.css` (own file, so it does not conflict with app.css work). Link `squirrel.css` from `index.html` and `note.html`, add both files to `web/sw.js` SHELL_FILES. No caller yet: the next tasks use it.
+- The CSP blocks `style` attributes (`style-src 'self'`), so the SVG uses presentation attributes (`fill`, `stroke`) and classes only. Build it with `document.createElementNS`, never `innerHTML`.
+- Every SVG is decoration: `aria-hidden="true"`, `focusable="false"`. The text next to it carries the meaning.
+- The art (viewBox `0 0 130 100`, original, from the design canvas). Shared parts:
+```
+tail   <path d="M42 76C14 80 6 50 18 30C28 14 50 18 46 38" fill="none" stroke="#8f4f22" stroke-width="15" stroke-linecap="round"/>
+foot   <ellipse cx="50" cy="84" rx="9" ry="4" fill="#8f4f22"/>
+body   <ellipse cx="56" cy="70" rx="17" ry="14" fill="#b8692f"/> <ellipse cx="64" cy="73" rx="8" ry="9" fill="#f2c879"/>
+ear    <path d="M67 46L68 35L76 44Z" fill="#8f4f22"/>
+head   <circle cx="74" cy="54" r="11" fill="#b8692f"/>
+eye    <circle cx="78.5" cy="52" r="1.9" fill="#2b1d10"/>
+nose   <circle cx="85" cy="56" r="1.6" fill="#2b1d10"/>
+ground <rect x="0" y="88" width="130" height="12" rx="6" fill="#6b4423"/>
+mound  <path d="M82 88A22 12 0 0 1 126 88Z" fill="#8a5a33"/>
+acorn  <ellipse cx="104" cy="66" rx="6" ry="7.5" fill="#f2c879"/> <path d="M97 62A7 5 0 0 1 111 62V63H97Z" fill="#3e2412"/> <rect x="103" y="54" width="2" height="4" fill="#3e2412"/>
+```
+- holding: `<g class="sq-tail">tail</g>`, foot, body, ear, head, eye, nose, a small acorn at the chest (`<ellipse cx="88" cy="66" rx="5" ry="6" fill="#f2c879"/> <path d="M82.5 63A5.5 4 0 0 1 93.5 63V64H82.5Z" fill="#3e2412"/>`), arm `<path d="M70 72Q80 70 86 68" fill="none" stroke="#b8692f" stroke-width="5" stroke-linecap="round"/>`, ground.
+- burying: `<g class="sq-tail">tail</g>`, foot, `<g class="sq-body">` body, ear, head, eye, nose, `<g class="sq-paw"><path d="M72 70Q83 73 88 82" fill="none" stroke="#b8692f" stroke-width="5" stroke-linecap="round"/></g></g>`, `<g class="sq-acorn">acorn</g>`, mound, three dirt circles `class="sq-dirt"`, `"sq-dirt d2"`, `"sq-dirt d3"` at (90,84 r2), (94,82 r1.6), (88,80 r1.4) fill `#8a5a33`, ground. Order matters: the acorn is drawn before the mound and the ground, so it sinks behind them.
+- stashed: tail (no class), foot, body, ear, head, closed eye `<path d="M76 52Q78.5 50 81 52" fill="none" stroke="#2b1d10" stroke-width="1.6" stroke-linecap="round"/>`, nose, arm `<path d="M72 72Q78 76 80 82" .../>`, mound, sprout `<path d="M104 77V67" stroke="#5f7f3a" stroke-width="2"/>`, leaves `<path d="M104 69C98 66 97 61 99 60C103 61 105 65 104 69Z" fill="#6f8f43"/>` and `<path d="M104 69C110 66 111 61 109 60C105 61 103 65 104 69Z" fill="#6f8f43"/>`, ground.
+- stuck: tail, foot, body, ear, head, eye, nose, raised arm `<path d="M70 66Q74 52 70 46" .../>`, a "?" `<text x="88" y="42" font-size="18" font-weight="700" fill="#9b2c1c">?</text>`, the acorn rolled away `<g transform="rotate(70 114 82)">` small acorn at (114,82) `</g>`, ground.
+- `web/squirrel.css`:
+```css
+.squirrel { display: block; flex: none; }
+.sq-body { transform-box: fill-box; transform-origin: 50% 100%; animation: sq-dig .6s ease-in-out infinite alternate; }
+.sq-paw { transform-box: fill-box; transform-origin: 0 0; animation: sq-paw .3s ease-in-out infinite alternate; }
+.sq-tail { transform-box: fill-box; transform-origin: 90% 90%; animation: sq-sway 2.6s ease-in-out infinite alternate; }
+.sq-acorn { animation: sq-sink 4.8s ease-in infinite; }
+.sq-dirt { transform-box: fill-box; animation: sq-fling .9s ease-out infinite; }
+.sq-dirt.d2 { animation-delay: .3s; } .sq-dirt.d3 { animation-delay: .6s; }
+@keyframes sq-dig { from { transform: rotate(-3deg); } to { transform: rotate(5deg) translateY(1px); } }
+@keyframes sq-paw { from { transform: rotate(-20deg); } to { transform: rotate(25deg); } }
+@keyframes sq-sway { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
+@keyframes sq-sink { 0%, 15% { transform: translateY(0); opacity: 1; } 80% { transform: translateY(22px); opacity: 1; } 100% { transform: translateY(22px); opacity: 0; } }
+@keyframes sq-fling { 0% { transform: translate(0, 0); opacity: 0; } 20% { opacity: 1; } 100% { transform: translate(-14px, -16px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .sq-body, .sq-paw, .sq-tail, .sq-acorn, .sq-dirt { animation: none; } }
+```
+
+### Value
+One shared source for the mascot, so every page draws the same squirrel and stops it under reduced motion.
+
+### Program design
+```js
+// web/lib/squirrel.js
+export const VOICE = { holding: 'Got it. Next in line.', burying: 'Burying it for later…', stashed: 'Stashed. Dig it up any time.', stuck: 'Couldn’t crack this one.' };
+export function squirrelFor(status) // pure: captured -> 'holding'; processing -> 'burying'; failed, needs-extractor, blocked-auth, blocked-quota -> 'stuck'; other -> null
+export function squirrelArt(doc, state, width) // -> SVGSVGElement with class "squirrel squirrel-<state>", width px, height = round(width * 100 / 130)
+```
+
+### Test plan
+- `squirrelFor` table: all 8 statuses plus `undefined` -> the mapping above.
+- `squirrelArt` with a small fake `doc` (records `createElementNS` calls): each state returns an `svg` with `aria-hidden="true"`, viewBox `0 0 130 100`, the class names; burying has exactly one `sq-acorn`, three `sq-dirt`, and the acorn group comes before the mound path; holding has `sq-tail` and no `sq-body`; stashed and stuck have no animated class. An unknown state throws.
+- The module source contains no `innerHTML` and no `style` (a CSP guard test).
+- sw-shell test passes with the two new files.
+- `npm test --prefix web`.
+
+### PR proof
+User-facing art. Upload one screenshot of a test page (e2e mock host) that shows the four states in light and dark, embedded from a `proof/<issue>-<slug>` branch with `gh pr edit --body-file` (#193).
+'''
+acceptance = ["lib/squirrel.js draws the four states with presentation attributes only", "squirrel.css animates burying and holding and stops under reduced motion", "squirrelFor maps every status", "Both files are in the service worker shell"]
+
+[[task]]
+key = "list-squirrel"
+title = "PWA list: the burying squirrel and a segmented step bar on running rows"
+priority = "p2"
+blocked_by = ["design-font", "squirrel-art"]
+body = """
+### What to build
+In `web/list.js` (`showBar` and `applyItem`), for server rows:
+- Replace the native `<progress>` from #191/#207 with a segmented bar: a `div.step-bar` with `role="progressbar"`, `aria-label` = the `barFor` label, `aria-valuemin=0`, `aria-valuemax=max`, `aria-valuenow=value` (left out when indeterminate), and `max` child `span.seg` (4 when indeterminate). Done segments `.seg.done`, the current one `.seg.now` (pulses), the rest plain. Indeterminate: no segment done, the whole bar gets `.waiting` (a slow pulse). `barFor` (`lib/progress.js`) and its labels do not change.
+- A `.run-art` box before the bar: `squirrelArt(document, state, 78)` with `state = squirrelFor(item.status)`, and a `p.voice` with `VOICE[state]`. Holding for captured, Burying for processing.
+- Problem rows (failed, needs-extractor, blocked-auth, blocked-quota): the Stuck art (56px) and its voice line, next to the existing `status-help` text, which stays.
+- Settled rows (summarised, processed): no art. When a row settles live (WebSocket `settled` or the watch), it shows the Stashed art and voice for 4 s, then removes them. A row that loads settled shows nothing.
+- `web/app.css`: `.step-bar` (grid, `gap: 4px`), `.seg` (height 0.5rem, pill, `var(--border)`), `.seg.done, .seg.now` (`var(--accent)`), `.seg.now` and `.step-bar.waiting` pulse animations, both off under `prefers-reduced-motion: reduce`. Remove the `.run-progress progress` rules that #207 added (now unused). Run `node extension/tools/copy-shared.mjs`.
+Out of scope: the "On this device" rows, the welcome and share pages.
+
+### Value
+The owner sees the squirrel bury a share while it runs, and which step it is on, in the app's own look.
+
+### Program design
+```js
+// web/lib/progress.js (pure, new)
+export function segmentsFor(bar) // bar from barFor -> { count, done, now } ; {value:2,max:4} -> {count:4, done:2, now:2}; {value:null} -> {count:4, done:0, now:null}
+// web/list.js
+function showBar(li, item)   // builds .run-art + .step-bar from barFor/segmentsFor/squirrelFor
+function showStashed(li)     // Stashed art + voice, removed after STASH_MS = 4000
+```
+
+### Test plan
+- `segmentsFor` table: (0,4) -> done 0 now 0; (2,4) -> done 2 now 2; (3,4) -> done 3 now 3; indeterminate -> count 4, done 0, now null.
+- e2e (`web/e2e/pwa.e2e.mjs`, mock API with WebSocket): a processing row at (extract,2,4) shows `svg.squirrel-burying`, 4 `.seg`, 1 `.seg.done`, `.seg.now` on the second, `aria-valuenow="1"` and the label "Step 2 of 4: extract"; a queued row shows `svg.squirrel-holding` and `.step-bar.waiting`; a failed row shows `svg.squirrel-stuck`; after `settled` to summarised the row shows `svg.squirrel-stashed`, and after 4 s (fake clock or a short `STASH_MS` in the test) none.
+- e2e with `reducedMotion: 'reduce'`: the computed `animation-name` of `.seg.now` and `.sq-body` is `none`.
+- The existing #191 e2e cases still pass (poll fallback settles the row).
+- `npm test --prefix web`, `npm test --prefix extension`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing. Upload screenshots, light and dark, of: a processing row at Step 2 of 4, a queued row, a failed row, and a row in the 4 s Stashed moment. A short screen recording (GIF or WebM) of the burying loop is welcome. Embed from a `proof/<issue>-<slug>` branch with `gh pr edit --body-file` (#193).
+"""
+acceptance = ["Running rows show Holding or Burying with a segmented step bar", "Problem rows show Stuck; settled rows show no art", "A live settle shows Stashed for 4 seconds", "The step bar keeps the barFor labels and progressbar semantics", "Reduced motion stops every animation"]
+
+[[task]]
+key = "pages-squirrel"
+title = "PWA design: the squirrel on the welcome and share pages"
+priority = "p2"
+blocked_by = ["list-squirrel"]
+body = """
+### What to build
+- Welcome (`web/index.html` `#welcome`, filled by `web/list.js`): replace the 72px icon `<img>` with `squirrelArt(document, 'burying', 240)`. The `h1` uses Fraunces 600 (2.2rem). After the intro paragraph, a `p.voice` "Share a link. I'll bury it, and dig it up when you need it." Keep the sign-in buttons and the "Your shares stay on this device until you sign in." line.
+- Share target (`web/note.html` `#share`, `web/note.js`): before `.saved-hint`, a row with `squirrelArt(document, 'holding', 88)` and a `p.voice` "Got it. Saved on this device." The `.saved-hint` text becomes "Tags and a note are optional."
+- Header on both pages: the acorn icon (`/icons/icon.svg`, 28px, `alt=""`) before the `.brand` wordmark.
+- CSS in `web/app.css` for the two rows (flex, gap), then `node extension/tools/copy-shared.mjs`.
+Out of scope: the extension popup layout.
+
+### Value
+The first screen and the share sheet greet the owner with the squirrel and say what happens next.
+
+### Program design
+No interface changes. Uses `squirrelArt` and `VOICE` from `web/lib/squirrel.js`.
+
+### Test plan
+- e2e signed out: `#welcome svg.squirrel-burying` is visible, the voice line text matches, the sign-in buttons still work.
+- e2e share target (`/note.html` with a share): `svg.squirrel-holding` and "Got it. Saved on this device." are visible; saving still works.
+- The CSP stays as it is: no console CSP errors on both pages (e2e collects console messages).
+- `npm test --prefix web`, `npm test --prefix extension`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing. Upload four screenshots (welcome and share page, light and dark) at a 390px wide viewport, embedded from a `proof/<issue>-<slug>` branch with `gh pr edit --body-file` (#193).
+"""
+acceptance = ["The welcome page shows the burying squirrel and its voice line", "The share page shows the holding squirrel", "The header shows the acorn icon and the Fraunces wordmark", "No CSP errors"]

@@ -1,0 +1,29 @@
+# v0.8.0: the burying squirrel design (#212, #214, #215; #211 and #213 already shipped in v0.7.0), 2026-12-04.
+# 0.8.0, not 0.7.1: the release adds user-facing features (squirrel states, segmented step bar, Fraunces), and CHANGELOG.md follows SemVer.
+
+[[task]]
+key = "release-notes-080"
+title = "Prepare the v0.8.0 release notes"
+priority = "p1"
+body = """
+### What to build
+Turn `## [Unreleased]` in `CHANGELOG.md` into `## [0.8.0] - <date of merge>` with a one-line release summary, and leave a new empty `## [Unreleased]`. Fill it from every PR merged since the `v0.7.0` tag (`git log v0.7.0..origin/main`). Keep a Changelog 1.1.0 sections:
+- Added: a squirrel on running and problem rows (Holding while queued, Burying while processing, Stuck on failed or blocked items) with a voice line, and a short Stashed moment when a run settles live (#214). The squirrel on the welcome and share pages (#215). Self-hosted Fraunces for the wordmark and voice lines (#212).
+- Changed: the step progress bar is a segmented bar, one segment for each pipeline step, with the current step pulsing (#214). Reduced motion stops every animation.
+User-facing wording, one line per change. No "Known limits" section (owner rule). No owner action: the update needs no proxy or config change.
+Update the compare links at the end of the file. Update the version examples (`v0.7.0`) in README.md and deploy/proxmox/README.md where they mean "the newest release".
+
+### Value
+`release.yml` refuses a tag without a `## [0.8.0]` section (D57). The owner's instance on potato (guest 9101) gets the squirrel design.
+
+### Program design
+No code. Do not create tags or releases: the Chief of Staff does that.
+
+### Test plan
+- `deploy/release-notes.sh 0.8.0` prints a non-empty section and exits 0.
+- `factory verify`.
+
+### PR proof
+Paste the output of `deploy/release-notes.sh 0.8.0`. Docs only.
+"""
+acceptance = ["CHANGELOG.md has a filled 0.8.0 section and an empty Unreleased section", "deploy/release-notes.sh 0.8.0 prints it", "The version examples name v0.8.0"]

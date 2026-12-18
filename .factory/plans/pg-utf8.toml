@@ -1,0 +1,44 @@
+# 2026-12-12. Found on guest 9100 (v0.16.1): the PostgreSQL cluster is SQL_ASCII with locale C.
+
+[[task]]
+key = "pg-utf8"
+title = "PostgreSQL database is UTF8 on new installs and is converted on existing guests"
+type = "fix"
+scope = "deploy"
+priority = "p1"
+body = """
+### What to build
+Evidence (guest 9100, Ubuntu 24.04, v0.16.1, 2026-12-12):
+- `select datname, pg_encoding_to_char(encoding), datcollate, datctype from pg_database` -> every database, `squirrel` too, is `SQL_ASCII | C | C`.
+- The installer installs `postgresql` under `pct exec`, which runs with `LANG=C`; the Ubuntu package creates the main cluster from that locale. `squirrel-install.sh:199` runs `createdb -O squirrel squirrel`, which copies `template1` (SQL_ASCII).
+- Effects: `capture_steps.result->>'title'` fails with "unsupported Unicode escape sequence ... SQL_ASCII" on a caption with curly quotes; `ILIKE` search (`PostgresCaptureStore.cs:84-90`) does not fold case of non-ASCII letters under ctype `C`.
+
+Build, in `deploy/proxmox/install/`:
+1. New installs: create the database as `createdb -O squirrel -E UTF8 -T template0 --locale=C.UTF-8 squirrel` (C.UTF-8 exists on Ubuntu without extra packages; check it in the test). Do not change the cluster.
+2. Existing guests: `squirrel.sh` (update path, before migrations) detects `pg_encoding_to_char(encoding) <> 'UTF8'` for `squirrel` and converts once: stop both services, take the normal pre-update backup (it already exists, D37), `pg_dump -Fc` the database, create `squirrel_utf8` as in step 1, `pg_restore` into it, check the row counts of every table match, then rename (`squirrel` -> `squirrel_sqlascii_<date>`, `squirrel_utf8` -> `squirrel`), re-grant, start the services. On any failure: keep the old database under its name, start the services, and stop with a clear error. Keep the old database (no drop): a later release may drop it (expand/contract, CLAUDE.md).
+3. Stored bytes are UTF-8 already (the app writes UTF-8 through Npgsql); a byte sequence that is not valid UTF-8 makes `pg_restore` fail -> the failure path of step 2.
+4. DESIGN.md: a line under D32/D87 that the database is UTF8 with locale C.UTF-8. CHANGELOG Unreleased: Fixed line with the owner note that the next update converts the database once.
+
+### Value
+Search finds non-ASCII words in any case, and server-side JSON queries work on real captions (emoji, accents, curly quotes).
+
+### Program design
+```bash
+# squirrel-install.sh setup_postgres
+su -s /bin/sh postgres -c "createdb -O squirrel -E UTF8 -T template0 --locale=C.UTF-8 squirrel"
+# squirrel.sh
+ensure_utf8_database()   # no-op when UTF8; else dump, restore, compare counts, swap names; fails safe
+```
+
+### Test plan
+In `deploy/test/test-install.sh` (Ubuntu systemd container):
+- Fresh install -> `squirrel` is `UTF8 | C.UTF-8 | C.UTF-8`.
+- Seed: create the database as SQL_ASCII with rows that hold UTF-8 text (`'Über café 🐿'`), run the update -> database is UTF8, same row counts, `select lower(title)` gives `über café 🐿`, `squirrel_sqlascii_*` still exists, services healthy.
+- Second update -> no conversion (no-op).
+- A row with invalid UTF-8 bytes in the SQL_ASCII database -> update stops with the error, old database still named `squirrel`, services healthy.
+- `shellcheck`. Command: `bash deploy/test/test-install.sh` and `factory verify`.
+
+### PR proof
+Captured output of the new test-install checks, as a fenced block. No UI.
+"""
+acceptance = ["A fresh install creates a UTF8 database", "An update converts a SQL_ASCII database once and keeps the old one", "A failed conversion leaves the guest on the old database and healthy"]

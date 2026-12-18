@@ -1,0 +1,36 @@
+# 2026-12-05. Owner: Instagram reel https://www.instagram.com/reels/Dgkmm3yIXNy/ "clearly refers to a github repo, but it's not
+# getting picked up". CoS evidence on potato (item ace7eab1-506c-4472-b52f-cdab0f7634ba):
+# - caption (text artifact, 265 chars): "Another win for Unix methodology. ... Imagine uploading a zip or folder structure ..." No repo name, no URL, no "@" author.
+# - links step: {"confirmed":0,"links":[]}: correct under D59 (caption only).
+# - page.html <meta name="keywords" content="openai,mcpfs,agent building,folder structure,cli,token usage,...">: Instagram's own keywords name it.
+# - gh search: openai/mcpfs exists (1252 stars, "MCP Filesystem Tools"). The repo is named in the video, not in the caption.
+# - The only github.com URL in the page is in a stranger's comment (hyperlibs/hyperstackhtmx): must stay ignored.
+
+[[task]]
+key = "instagram-keywords-repo"
+title = "Instagram links: find the repository from the page keywords when the caption names none"
+type = "feat"
+scope = "pipeline"
+priority = "p1"
+body = """
+### What to build
+Real case (owner, 2026-12-05): reel `Dgkmm3yIXNy`. The caption has no repository, URL or author, so `GitHubLinks` (D59, `src/Squirrel.Pipeline/GitHubLinks.cs`) correctly finds nothing. But the saved page has `<meta name="keywords" content="openai,mcpfs,agent building,folder structure,cli,token usage,model collection,...">` (Instagram derives it from the video), and `openai/mcpfs` is a real repository (GitHub, 1252 stars). The page also has a `github.com` URL in a stranger's comment: that must never count.
+1. **Contract and DESIGN.md first** (amend D59 or a new decision): the links step also reads the page keywords for `instagram` items.
+2. **Extract**: store the Instagram page keywords (`meta[name=keywords]`, at most 20, as `ReadabilityExtract.cs:34` already caps them for web pages) where the links step can read them (an artifact or the extract result; say which). Do not read comments.
+3. **Links**: when the caption gives no confirmed repository, try keyword pairs as `GET /repos/<owner>/<repo>`: owner and repo are single keyword tokens that look like GitHub names (`[A-Za-z0-9-]`, no spaces, not stop words), at most 3 owner candidates x 3 repo candidates = 9 lookups, a constant. A hit is `confirmed`. Also allow one `GET /search/repositories` with `<token> in:name` for a keyword that looks like a project name (no space, not a dictionary word if a simple check exists, or skip this part), and confirm only an exact name match with at least a minimum star count (a constant, for example 50); otherwise `suggested`, not `confirmed`. Keep the existing order: caption first.
+4. Keep the rate limits and retry rules of `GitHubClient`. Never put caption or comment text into a query except the single keyword token.
+5. Reprocess: after deploy, the owner can rerun `links` on this item (`fromStep` `links`) and see `openai/mcpfs`.
+
+### Value
+Reels that name a repository only in the video still get the link the owner saved them for.
+
+### Test plan
+- A fixture of this page (trim it, keep the keywords meta and the stranger's comment): the result is `openai/mcpfs` confirmed (fake GitHub client), and `hyperlibs/hyperstackhtmx` is not in the result.
+- A caption with a repository still wins, and no keyword lookup runs.
+- The lookup cap holds (9 + 1); a GitHub error keeps the stored links (D59 rule).
+- `factory verify`.
+
+### PR proof
+Not UI. Paste the test output and the step result for the fixture. If possible, a local run on the real URL.
+"""
+acceptance = ["Keywords are stored for Instagram items", "The fixture of reel Dgkmm3yIXNy gives openai/mcpfs", "Comments never count", "Lookups are capped"]

@@ -1,0 +1,63 @@
+# Owner decision 2026-12-02 ("New field, shown first"); owner report 2026-12-03: "it's not updating a display name though, still only url after processing".
+#   factory plan apply .factory/plans/display-title.toml --dry-run
+
+[[task]]
+key = "display-title"
+title = "Items get a displayTitle from the worker; the PWA shows it instead of the URL"
+priority = "p1"
+body = """
+### What to build
+After processing, an item in the PWA list shows a readable title, not its URL.
+
+Today an Instagram share has no shared `title`. The contract says `title` is "As shared". So `web/list.js` `itemShell` shows `title || url || '(no title)'`, which is the URL. The extract step already makes a `title` artifact. Examples from the owner's instance:
+- "The Big AI Story: Improve is a free, open source agent skill from shadcn, the creator of s…"
+- "Laan Labs: Android phones don't have LiDAR… so I added one (VL53L9CX) #3dscanning"
+
+Owner decision (2026-12-02): add a new field, set by the worker, and show it first.
+- New nullable item field `displayTitle`. `title` keeps its meaning ("As shared").
+- The worker sets `displayTitle` at the end of a run:
+  1. the `title` of the first `confirmed` link (the repo name, `owner/repo`), when the links step found one
+  2. else the extracted `title` artifact, trimmed to 200 characters
+  3. else null
+- The PWA shows `displayTitle || title || url`.
+- Search (D40) also matches `displayTitle`.
+
+### Value
+The owner's list shows URLs for every Instagram item. It is hard to scan.
+
+### Program design
+Contract first:
+- `docs/capture-contract.md`: add `displayTitle` (string or null) to `CaptureItem` and `CaptureListItem`. It is additive and response-only. Mark it the same way D59 added `links`. The worker sets it, and PATCH ignores it.
+- Add the search rule.
+- `docs/pipeline-contract.md`: add the runner rule above.
+- DESIGN.md: one decision row with the owner decision and the date.
+
+```csharp
+// Squirrel.Core: CaptureItem gets
+public string? DisplayTitle { get; init; }
+// PipelineRunner, after the links step (also for fromStep runs):
+var display = context.Links?.FirstOrDefault(l => l.Status == LinkStatus.Confirmed)?.Title
+              ?? Trim(context.Title, 200);
+```
+- EF migration: add a nullable `display_title` column to `captures`, additive and safe for the previous release (CLAUDE.md expand/contract).
+- Update both store adapters and the shared adapter suite.
+- Cosmos and Azure are capture-only (D47): the field stays null there, and the suite must allow that.
+- PWA: `web/list.js` heading uses `displayTitle`, also when the row updates by itself (web/lib/watch.js). There is no build step and no new dependency.
+
+### Test plan
+- Runner: a confirmed link gives `displayTitle` = `owner/repo`. No link but an extracted title gives the trimmed title. Neither gives null. A `fromStep: links` run updates it.
+- Adapter suite: the field round-trips. Search matches `displayTitle`.
+- API test: `GET /api/captures` and `GET /api/captures/{id}` return `displayTitle`. A PATCH body with `displayTitle` is ignored.
+- Web unit or e2e (mock API): an item with `displayTitle` shows it as the heading. Without it, `title`, then `url`.
+- `factory verify`. The mutation gate passes.
+
+### PR proof
+Uploaded screenshot (on a separate proof branch, not in the code branch): the list at phone width with an Instagram item that shows its displayTitle, light and dark.
+After merge and release, the Chief of Staff reprocesses the owner's two items.
+"""
+acceptance = [
+  "After processing, the list shows displayTitle (repo name when a confirmed link exists, else the extracted title)",
+  "title keeps its 'as shared' meaning; displayTitle is additive and nullable",
+  "Search matches displayTitle",
+  "Uploaded proof is embedded in the PR",
+]

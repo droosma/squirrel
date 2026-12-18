@@ -1,0 +1,109 @@
+# YouTube adapter (#11), from docs/design/youtube-adapter.md section 6 (PR #288). CoS accepted all recommendations 2026-12-05 (owner rule).
+# Open points decided: languages mixed Dutch/English -> whisper `small` multilingual, measured in yt-2; lane option A; CI images are alpine:3.25 (#289).
+
+[[task]]
+key = "yt-1-contract"
+title = "Contract and DESIGN.md for the YouTube adapter (#11)"
+type = "docs"
+scope = "pipeline"
+priority = "p2"
+body = """
+### What to build
+change docs only. Add to docs/pipeline-contract.md: artifact `video.json`; handlers YouTubeMetadata (fetch) and
+YouTubeTranscript (extract) with the caption-first order and step-result fields (source, durationSeconds, ytDlpVersion);
+status rules (needs-extractor codes youtube-too-long, youtube-extractor-failed, blocked-address); lane `media` for sourceType youtube.
+Add DESIGN.md decisions (next free D number): plan option A, captions first, whisper.cpp behind ITranscriber, pinned yt-dlp binary,
+loopback proxy fence, limits table, lane `media`; and a risks line for the YouTube terms (docs/design/youtube-adapter.md section 4.3).
+
+### Test plan
+`factory verify` (docs links and cited paths exist). Proof: link the rendered diff.
+"""
+
+[[task]]
+key = "yt-2-spike-install"
+title = "Yt-dlp, ffmpeg, quickjs and whisper.cpp in the LXC + measured speed"
+type = "feat"
+scope = "deploy"
+priority = "p2"
+blocked_by = ["yt-1-contract"]
+body = """
+### What to build
+(1) squirrel-ytdlp-update script: download yt-dlp_musllinux, verify SHA2-256SUMS.sig (GPG key committed in repo) and SHA-256,
+smoke test, atomic swap, keep previous; root-owned read-only; call it from the nightly cron and the installer. (2) installer adds
+`apk add ffmpeg quickjs`. (3) CI builds whisper.cpp for linux-musl-x64 on Alpine, ships it and the pinned ggml small model checksum in the
+release tarball (D55 provenance). (4) A script `squirrel-media-selftest` that runs yt-dlp --js-runtimes quickjs on one fixed public
+video with a caption and one without, and times whisper small on a 10-minute file; prints version, seconds per audio hour, peak RAM.
+
+### Test plan
+shellcheck, installer test in CI on alpine:3.25. Proof: pasted self-test output from the real LXC; if quickjs fails, switch to deno and say so.
+"""
+
+[[task]]
+key = "yt-3-fence-and-runner"
+title = "YouTubeMetadata handler, yt-dlp runner and the public-address proxy"
+type = "feat"
+scope = "pipeline"
+priority = "p2"
+blocked_by = ["yt-2-spike-install"]
+body = """
+### What to build
+`YtDlpRunner` (process with cleared environment, flags from design section 4.2, per-call timeout, process-tree kill, temp folder,
+version capture); `PublicAddressProxy` (loopback CONNECT proxy built on SafeConnect); `YouTubeMetadata` (fetch step: id from URL, yt-dlp
+--dump-single-json, writes video.json and title; stops on is_live, unavailable, too long). Register before GenericHttpFetch in WorkerSetup.
+
+### Test plan
+unit tests with a fake runner; proxy tests that 127.0.0.1, 10.0.0.0/8 and 169.254.169.254 are refused and a public IPv4 stub is allowed;
+id-validation tests. Proof: test output + log lines of one real metadata run.
+"""
+
+[[task]]
+key = "yt-4-transcript"
+title = "YouTubeTranscript handler (captions first, whisper.cpp fallback)"
+type = "feat"
+scope = "pipeline"
+priority = "p2"
+blocked_by = ["yt-3-fence-and-runner"]
+body = """
+### What to build
+`YouTubeTranscript` (extract step; inputs video.json, output text): manual then auto captions (VTT parser with rolling-cue
+de-duplication), else audio download + ffmpeg to 16 kHz mono WAV + `ITranscriber`/`WhisperCppTranscriber` under `nice`; limits and cleanup from
+design section 5; step result records source. Long text: make the summary of a transcript longer than ClaudeOptions.MaxInputChars
+(ClaudeCodeHeadless.cs:23) cover the whole talk (design 2.2).
+
+### Test plan
+VTT fixtures (manual, auto with duplicates), fake transcriber, timeout and cleanup tests (temp folder gone after success, failure and cancel),
+over-limit stops as needs-extractor, fromStep summarise reuses text. Proof: the item JSON of a real caption item and a real no-caption item with summaries.
+"""
+
+[[task]]
+key = "yt-5-lane"
+title = "Lane `media` for YouTube items"
+type = "feat"
+scope = "core"
+priority = "p2"
+blocked_by = ["yt-1-contract"]
+body = """
+### What to build
+choose lane `media` for sourceType youtube at both enqueue sites (CaptureService.cs:36, :118) and the sweep; worker.env default
+`Worker:Lanes=default,media`; update the pipeline-contract lane table. Shared adapter suite gets a case for a message with lane `media` (both adapters).
+
+### Test plan
+CaptureService test for the lane; adapter suite on Postgres and Storage. Proof: log of one web item and one YouTube item queued together,
+web item runs first; measured worst-case wait during a transcription, written in the PR.
+"""
+
+[[task]]
+key = "yt-6-e2e-proof"
+title = "End-to-end YouTube proof and operator notes"
+type = "test"
+scope = "pipeline"
+priority = "p2"
+blocked_by = ["yt-4-transcript", "yt-5-lane"]
+body = """
+### What to build
+README/deploy notes (limits, config keys, update command, rollback of yt-dlp); one end-to-end run on the real LXC of three videos
+(captions, no captions, over the duration limit) and the PWA screenshot of each card.
+
+### Test plan
+`factory verify`. Proof: screenshots and the status/step JSON of each item.
+"""

@@ -1,0 +1,44 @@
+# Bug found on the owner's instance (v0.4.0, 2026-12-02): the links step finds nothing for the owner's real reels.
+#   factory plan apply .factory/plans/links-search-fix.toml --dry-run
+
+[[task]]
+key = "links-search-fix"
+title = "Links step finds no repo for real captions: the search query uses the first six words"
+priority = "p1"
+body = """
+### What to build
+Fix `src/Squirrel.Pipeline/GitHubLinks.cs` so the two real captions below give the right repository.
+
+Evidence (owner's instance, v0.4.0, links step result `{"confirmed":0,"guesses":0,"links":[]}`):
+- Caption 1 (reel by The Big AI Story): "Improve is a free, open source agent skill from shadcn, the creator of shadcn/ui. Your most capable model audits the codebase and writes self-contained plans, then cheaper models do the building, and it never edits your source code itself. Would you let your best model only plan? Comment PLAN and I'll send you the link. #claudecode #aitools #opensource #shadcn #aicoding"
+  The repo exists: `gh api repos/shadcn/improve` returns `shadcn/improve`, and `search/repositories?q=improve+user:shadcn` returns it as the only match.
+- Caption 2 (reel by Laan Labs, from the item summary): "... The board is based on RemiFM's open-source USB-LiDAR-VL53L9 design ..." The repo `RemiFM/USB-LiDAR-VL53L9` exists (repository search for `USB-LiDAR-VL53L9` returns it first).
+
+Root cause for caption 1: the query is the first six words of the caption plus `user:<author>` ("Improve is a free open source user:shadcn"). GitHub repository search ANDs the words, so nothing matches.
+
+Caption 2 has no "from/by/@" author, so the step does not search at all.
+
+### Value
+The owner saved these reels for the link. The step exists but finds nothing on real data.
+
+### Program design
+Keep the rules of D59: no Claude call on the caption, only safe characters in a query, no request to Instagram, a search match is a `guess`, a repo the API returns for an exact `owner/repo` is `confirmed`. Options for the fix (pick the smallest that passes both fixtures):
+- With an author: search `user:<author>` only (or list the author's repos), then keep repos whose name appears in the caption as a word or a hyphenated token (case-insensitive). `shadcn/improve` matches the word "Improve". Such a match can be `confirmed` when the name and the owner both appear in the caption; say so in the contract.
+- Possessive author: "<Name>'s <token>" where the token looks like a repo name (letters, digits, hyphens): try `GET repos/<Name>/<token>` (exact lookup) before any search.
+- Stop words must not reach the query.
+Respect the rate limits already in `GitHubClient` (search is 10 per minute without a token). At most 3 requests per item.
+Update docs/pipeline-contract.md (the `GitHubLinks` row) and the D59 text first. Bump the handler `Version`.
+
+### Test plan
+- Unit tests with both real captions as fixtures, with a stub GitHub client that answers like the real API for these queries: caption 1 gives `shadcn/improve`, caption 2 gives `RemiFM/USB-LiDAR-VL53L9`.
+- Keep the existing tests green. A caption that names no repo still makes no request.
+- Mutation gate passes for the pipeline project.
+
+### PR proof
+Paste the links step result for both fixtures. After merge and release, the Chief of Staff reprocesses both live items.
+"""
+acceptance = [
+  "Caption 1 gives https://github.com/shadcn/improve",
+  "Caption 2 gives https://github.com/RemiFM/USB-LiDAR-VL53L9",
+  "No stop words in a search query, at most 3 GitHub requests per item",
+]

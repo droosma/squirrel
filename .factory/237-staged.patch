@@ -1,0 +1,175 @@
+diff --git a/web/e2e/pwa.e2e.mjs b/web/e2e/pwa.e2e.mjs
+index e7eb82d..d960957 100644
+--- a/web/e2e/pwa.e2e.mjs
++++ b/web/e2e/pwa.e2e.mjs
+@@ -261,7 +261,7 @@ test('list: tag filter chips combine with AND; a chosen filter is removable', as
+ 
+ test('list: a tap on a tag of an item filters by it', async () => {
+   await p.goto(`${base}/index.html?q=Go+repo`);
+-  await clickChip('# go', `document.getElementById('server-list')`);
++  await clickChip('go', `document.getElementById('server-list')`);
+   await p.waitFor(`location.search === '?q=Go+repo&tag=go'`, { what: 'tag from item' });
+ });
+ 
+@@ -288,7 +288,7 @@ test('list: edit note and tags with the chip editor; PATCH sends only the change
+   const patch = await until(() => requests('PATCH', '/api/captures/s1')[0], 'PATCH');
+   assert.deepEqual(patch.body, { note: 'new note', tags: ['rust', 'go'] });
+   await p.waitFor(`!document.querySelector('.edit-form') && document.querySelector('#server-list .note')?.textContent === 'new note'`, { what: 'updated item' });
+-  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#server-list .item-tags button')].map((b) => b.textContent)`), ['# rust', '# go']);
++  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#server-list .item-tags button')].map((b) => b.textContent)`), ['rust', 'go']);
+ });
+ 
+ test('list: archive shows "Archived." then removes the item; the archived view restores it the same way', async () => {
+@@ -960,8 +960,11 @@ test('list: a failed row shows the Stuck squirrel and a loaded settled row shows
+   try {
+     await p.goto(`${base}/index.html?q=Stuck`);
+     await p.waitFor(`document.querySelectorAll('#server-list li').length === 2`, { what: 'rows' });
+-    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list svg.squirrel-stuck').length`), 1);
+-    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list svg.squirrel').length`), 1);
++    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list svg.squirrel-stuck').length`), 0, 'a problem row has no squirrel');
++    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list svg.squirrel').length`), 0);
++    assert.equal(await p.evaluate(`(() => { const e = document.body.appendChild(Object.assign(document.createElement('p'), { className: 'error' })); const warn = getComputedStyle(e).color; e.remove(); return getComputedStyle(document.querySelector('#server-list .run-art .status-help')).color === warn; })()`), true, 'the help text uses the warn colour');
++    assert.equal(await p.evaluate(`document.querySelector('#server-list .run-art .run-col button').textContent`), 'Retry');
++    assert.equal(await p.evaluate(`document.querySelector('#server-list a.url').textContent`), 'example.com/f1', 'the URL shows without the scheme');
+     await shotRows('failed');
+   } finally {
+     mock.state.items.delete('f1');
+@@ -974,6 +977,9 @@ test('list: a queued row holds the nut with a waiting bar; reduced motion stops
+   try {
+     await p.goto(`${base}/index.html?q=Queued`);
+     await p.waitFor(`document.querySelector('#server-list svg.squirrel-holding') && document.querySelector('#server-list .step-bar.waiting') && document.querySelector('#server-list .sq-body')`, { what: 'queued row' });
++    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list .run-progress[data-state="holding"] .step-bar.waiting .seg:not(.done):not(.now)').length`), 4);
++    assert.equal(await p.evaluate(`document.querySelector('#server-list .run-progress[data-state="holding"] .voice').textContent`), 'Queued… got it, next in line.');
++    assert.equal(await p.evaluate(`document.querySelector('#server-list .run-progress[data-state="holding"] .step-label').hidden`), true);
+     await shotRows('captured');
+     const name = (sel) => p.evaluate(`getComputedStyle(document.querySelector('${sel}')).animationName`);
+     assert.notEqual(await name('#server-list .step-bar'), 'none');
+@@ -1108,7 +1114,7 @@ test('list: a summarised row shows the summary before small tag pills (#229)', a
+ 
+ test('list: a tag chip in a row adds a tag filter and the count goes up (#229)', async () => {
+   await p.goto(`${base}/index.html?q=Go+repo`);
+-  await clickChip('# go', `document.getElementById('server-list')`);
++  await clickChip('go', `document.getElementById('server-list')`);
+   await p.waitFor(`location.search === '?q=Go+repo&tag=go'`, { what: 'tag from item' });
+   await p.waitFor(`document.getElementById('filter-summary').textContent === 'Filters (1)'`, { what: 'count' });
+ });
+diff --git a/web/lib/row-rules.js b/web/lib/row-rules.js
+index 7dd3214..5601592 100644
+--- a/web/lib/row-rules.js
++++ b/web/lib/row-rules.js
+@@ -33,3 +33,13 @@ export function isProblem(status) {
+ export function activeFilterCount(filters) {
+   return [filters.status, filters.sourceType, filters.archived !== 'false', filters.untagged].filter(Boolean).length + filters.tags.length;
+ }
++
++/** The URL as the card shows it: host and path without the scheme and a leading 'www.'. An invalid URL stays as it is. */
++export function displayUrl(url) {
++  try {
++    const { host, pathname, search } = new URL(url);
++    return host.replace(/^www\./, '') + (pathname === '/' && !search ? '' : pathname) + search;
++  } catch {
++    return url;
++  }
++}
+diff --git a/web/list.js b/web/list.js
+index 4c4883a..d1c630b 100644
+--- a/web/list.js
++++ b/web/list.js
+@@ -14,6 +14,7 @@ import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
+ import { createTagEditor } from './lib/tag-editor.js';
+ import { connectLive } from './lib/live.js';
+ import { barFor, segmentsFor } from './lib/progress.js';
++import { displayUrl } from './lib/row-rules.js';
+ import { squirrelArt, squirrelFor, VOICE } from './lib/squirrel.js';
+ import { suggestionsFor } from './lib/suggestions.js';
+ import { delayFor, isExpired, isFinal, isSettled, nextBatch, shouldPoll, stepsSignature } from './lib/watch.js';
+@@ -375,6 +376,7 @@ function tagsAfterSummary(li) {
+   const tags = li.querySelector(':scope > .item-tags');
+   if (tags) li.querySelector(':scope > p.summary')?.after(tags);
+ }
++const QUEUED_VOICE = 'Queued… got it, next in line.';
+ const tail = (li) => li.querySelector(':scope > .row-tail'); // the insert point: everything above it is the card body
+ 
+ // The art box: the squirrel on the left, one column on its right. A problem row adds the help text and Retry to the column.
+@@ -384,7 +386,7 @@ function artBox(state, width, item, li) {
+   const col = line('run-col', '', 'div');
+   col.append(line('voice', VOICE[state]));
+   if (state === 'stuck') col.append(line('status-help', statusHelp(item.status)), retryButton(item, li, li.querySelector('p.status')));
+-  box.append(squirrelArt(document, state, width), col);
++  box.append(...(state === 'stuck' ? [col] : [squirrelArt(document, state, width), col])); // a problem row has no squirrel
+   return box;
+ }
+ 
+@@ -442,8 +444,9 @@ function showBar(li, item) {
+     box.dataset.state = state;
+     box.querySelector('svg')?.remove();
+     box.prepend(squirrelArt(document, state, 78));
+-    box.querySelector('.voice').textContent = VOICE[state];
+   }
++  const queued = item.status === 'captured';
++  box.querySelector('.voice').textContent = queued ? QUEUED_VOICE : VOICE[state];
+   const steps = box.querySelector('.step-bar');
+   const { count, done, now } = segmentsFor(bar);
+   steps.className = bar.value === null ? 'step-bar waiting' : 'step-bar';
+@@ -455,7 +458,9 @@ function showBar(li, item) {
+   if (bar.value !== null) steps.setAttribute('aria-valuenow', bar.value);
+   else steps.removeAttribute('aria-valuenow');
+   steps.replaceChildren(...Array.from({ length: count }, (_, i) => line(i < done ? 'seg done' : i === now ? 'seg now' : 'seg', '', 'span')));
+-  box.querySelector('.step-label').textContent = bar.label;
++  const label = box.querySelector('.step-label');
++  label.textContent = bar.label;
++  label.hidden = queued; // the design shows the voice line only
+ }
+ 
+ // Updates status, help, summary, tags and open step details of one row in place. The edit form and focus stay.
+@@ -796,13 +801,13 @@ function itemShell({ title, url, badges, note, tags, onTag, capturedAt }) {
+     if (isHttpUrl(url)) {
+       const a = document.createElement('a');
+       a.href = url;
+-      a.textContent = url;
++      a.textContent = displayUrl(url);
+       a.rel = 'noopener noreferrer';
+       a.target = '_blank';
+       a.className = 'url';
+       li.append(a);
+     } else {
+-      li.append(line('url', url));
++      li.append(line('url', displayUrl(url)));
+     }
+   }
+ 
+@@ -811,8 +816,8 @@ function itemShell({ title, url, badges, note, tags, onTag, capturedAt }) {
+     row.className = 'chips item-tags';
+     // A tap on a tag of a server item filters the list by that tag.
+     row.append(...tags.map((tag) => (onTag
+-      ? chip(`# ${tag}`, `Filter by tag ${tag}`, 'chip tag', () => onTag(tag))
+-      : line('chip tag', `# ${tag}`, 'span'))));
++      ? chip(tag, `Filter by tag ${tag}`, 'chip tag', () => onTag(tag))
++      : line('chip tag', tag, 'span'))));
+     li.append(row);
+   }
+ 
+diff --git a/web/tests/row-rules.test.js b/web/tests/row-rules.test.js
+index e4725d5..1f7eb75 100644
+--- a/web/tests/row-rules.test.js
++++ b/web/tests/row-rules.test.js
+@@ -1,6 +1,6 @@
+ import { test } from 'node:test';
+ import assert from 'node:assert/strict';
+-import { activeFilterCount, archiveOutcome, isProblem, suggestionPatch, toneFor } from '../lib/row-rules.js';
++import { activeFilterCount, displayUrl, archiveOutcome, isProblem, suggestionPatch, toneFor } from '../lib/row-rules.js';
+ import { suggestionsFor } from '../lib/suggestions.js';
+ 
+ test('suggestionPatch adds the tapped tag after the item tags', () => {
+@@ -56,3 +56,11 @@ test('activeFilterCount counts status, source, a non-default show, untagged and
+   assert.equal(activeFilterCount({ ...base, tags: ['a', 'b'] }), 2);
+   assert.equal(activeFilterCount({ status: 'failed', sourceType: 'web', archived: 'true', untagged: true, tags: ['a'] }), 5);
+ });
++
++test('displayUrl drops the scheme and a leading www', () => {
++  assert.equal(displayUrl('https://www.instagram.com/reel/abc/'), 'instagram.com/reel/abc/');
++  assert.equal(displayUrl('http://example.com/a'), 'example.com/a');
++  assert.equal(displayUrl('https://example.com'), 'example.com');
++  assert.equal(displayUrl('https://youtube.com/watch?v=x'), 'youtube.com/watch?v=x');
++  assert.equal(displayUrl('not a url'), 'not a url');
++});

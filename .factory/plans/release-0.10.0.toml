@@ -1,0 +1,34 @@
+# v0.10.0: the owner design file (plan design-file.toml: #234-#241), 2026-12-05. Owner rule 2026-12-05: no approval needed.
+# 0.10.0, not 0.9.1: new API endpoint and filter shape (capture contract v4, D64), new list header, filters and desktop layout. CHANGELOG.md follows SemVer.
+
+[[task]]
+key = "release-notes-0100"
+title = "Prepare the v0.10.0 release notes"
+priority = "p1"
+body = """
+### What to build
+Turn `## [Unreleased]` in `CHANGELOG.md` into `## [0.10.0] - <date of merge>` with a one-line release summary, and leave a new empty `## [Unreleased]`. Fill it from every PR merged since the `v0.9.0` tag (`git log v0.9.0..origin/main`). Keep a Changelog 1.1.0 sections:
+- Added: on a wide screen the list shows a filter pane on the left and the links as a card grid. The pane folds away with one button (#240).
+- Added: `GET /api/captures/counts` returns the total and a count per status and per source (capture contract v4, #236).
+- Changed: the list filter accepts several `status` and `sourceType` values (capture contract v4, D64, #234, #235).
+- Changed: list cards match the design: links show host and path, tag pills without `#`, a queued item shows four empty segments and "Queued… got it, next in line.", a problem item shows its help text and Retry (#237).
+- Changed: the header has an account menu, the Filters button sits next to the search box, and the list shows "Saved · N links" with the server total (#238).
+- Changed: the filters are checkbox groups with a count per value. Several statuses or sources can be on at once (#239).
+- Changed: a new version is used at once when the app opens and you have not touched it yet. After that, an "Update ready" bar asks first (D44, #241).
+User-facing wording, one line per change. No "Known limits" section (owner rule). No owner action: there are no migrations.
+Update the compare links at the end of the file. Update the version examples (`v0.9.0`) in README.md and deploy/proxmox/README.md where they mean "the newest release".
+
+### Value
+`release.yml` refuses a tag without a `## [0.10.0]` section (D57). The owner's instance on potato (guest 9101) gets the design-file layout.
+
+### Program design
+No code. Do not create tags or releases: the Chief of Staff does that.
+
+### Test plan
+- `deploy/release-notes.sh 0.10.0` prints a non-empty section and exits 0.
+- `factory verify`.
+
+### PR proof
+Paste the output of `deploy/release-notes.sh 0.10.0`. Docs only.
+"""
+acceptance = ["CHANGELOG.md has a filled 0.10.0 section and an empty Unreleased section", "deploy/release-notes.sh 0.10.0 prints it", "The version examples name v0.10.0"]

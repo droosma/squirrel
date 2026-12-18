@@ -1,0 +1,302 @@
+# Review-fix plan for the 2026-12-03 reviews (docs/reviews/2026-12-03/security.md, code-quality.md),
+# plus the updater bug found during the v0.5.0 update of guest 9101 (.factory/cos-handoff.md).
+# Medium findings are p1, low findings are p3. S2 (IPv6 fence gaps) is not in this plan: it needs an owner decision.
+#   factory plan apply .factory/plans/review-2026-12-03.toml --dry-run
+
+# ---------------------------------------------------------------- medium (p1)
+
+[[task]]
+key = "rf-share-csrf"
+title = "PWA: another site can plant a capture through the share target (S1)"
+priority = "p1"
+body = """
+### What to build
+Read docs/reviews/2026-12-03/security.md, section S1.
+Another site can submit a form `POST /share-target`. The service worker stores it as a `pending-note` record (`web/sw.js:97-103`, rule at `web/lib/sw-rules.js:29`). After 10 minutes `promoteStaleNotes` (`web/lib/sync.js:70-77`) changes it to `pending-sync`, and the sync posts it with the app origin, so the server CSRF check passes.
+
+Fix (keeps D11, "a share must not stay on the device forever"):
+- `note.html`: on the first trusted user input event (`event.isTrusted`, for example pointerdown or keydown), set `seen: true` on the record.
+- `promoteStaleNotes`: promote only records with `seen: true`. A record without `seen` stays `pending-note`.
+- List page: show unseen `pending-note` records clearly, with Save and Discard actions, so they do not stay on the device unnoticed.
+- Update DESIGN.md D11 with one line about the rule.
+
+### Value
+Today any web site the owner opens can write items into the archive and spend worker time and Claude quota. No click is necessary.
+
+### Test plan
+- e2e next to `web/e2e/pwa.e2e.mjs`: a form POST from another origin to `/share-target`, then a simulated 11-minute wait. `POST /api/captures` must not happen.
+- e2e: a real share, one user input on the note page, the wait. The record is posted.
+- Unit test for `promoteStaleNotes` with and without `seen`.
+- `npm test --prefix web`.
+
+### PR proof
+User-facing change. Upload a screenshot of the list page with an unseen shared record and its Save and Discard actions.
+"""
+acceptance = ["A cross-site POST to /share-target never reaches POST /api/captures without a user action", "A real share with user input still syncs", "The list shows unseen shared records with Save and Discard", "e2e tests cover both paths"]
+
+[[task]]
+key = "rf-updater"
+title = "squirrel-update: a failed restart skips the health gate and the switch back (CQ-2, CQ-8, onlink6 update bug)"
+priority = "p1"
+body = """
+### What to build
+Read docs/reviews/2026-12-03/code-quality.md, sections CQ-2 and CQ-8.
+Three problems in `deploy/proxmox/install/squirrel.sh`:
+
+1. CQ-2: the script runs with `set -euo pipefail`. `restart_services` (line 177-180) fails when an OpenRC `start_pre` fails. The script then exits at line 296, before `wait_healthy` and before the switch back. The same call is at lines 307, 323 and 372.
+2. Updater bug (seen on guest 9101, update 0.4.1 to 0.5.0): `cmd_update` runs the OLD script's `install_tools`. The 0.4.1 `install_tools` did not copy `squirrel-onlink6.sh`, which the 0.5.0 worker initd needs, so the worker did not start. Because of CQ-2 the script then exited with no switch back, and `previous` was not written.
+3. CQ-8: `wait_healthy` accepts a worker beat from the same second as `restart_at`, so an old worker's beat can pass the gate.
+
+Fix:
+- `cmd_update`, `cmd_rollback`, `cmd_os_upgrade`: a failed `restart_services` does not end the script. The health gate decides, and a failed gate in `cmd_update` switches back. Example: `restart_services || echo "warning: a service did not restart" >&2`.
+- Add a command to the script that installs the tools of a release folder (for example `squirrel.sh tools <release-dir>`). After its own `install_tools`, `cmd_update` runs `bash "$LIB_DIR/squirrel.sh" tools "$ROOT/releases/$new"`, the same way it runs `runtime` from the new script today. So the new release's own file list is installed. Updates from 0.4.1 and older cannot get this fix: note this in CHANGELOG.md with the manual step (copy `squirrel-onlink6.sh` to `/usr/local/lib/squirrel/`).
+- `wait_healthy`: require the beat to be later than `restart_at` (or `sleep 1` before the restart).
+
+### Value
+An update that cannot start the new release must switch back to the old one. On 2026-12-03 the update left the worker down until a manual fix.
+
+### Test plan
+- `deploy/test/test-health-gate.sh`: a case where `rc-service restart` fails. The script switches back to the old release and writes no `previous` for the failed release.
+- A case where a beat in the same second as the restart does not pass the gate.
+- A case where the new release adds a script to the tool list: after the update it is in `$LIB_DIR`.
+
+### PR proof
+Deploy change. Paste the output of the health-gate test cases.
+"""
+acceptance = ["A failed service restart goes through the health gate and switches back", "cmd_update installs the tools list of the new release", "A beat from the same second as the restart does not pass the gate", "test-health-gate.sh covers the three cases", "CHANGELOG.md names the manual step for updates from 0.4.1 or older"]
+
+[[task]]
+key = "rf-note-race"
+title = "PWA: a note saved while the sync POST runs is lost (CQ-1)"
+priority = "p1"
+blocked_by = ["rf-share-csrf"]
+body = """
+### What to build
+Read docs/reviews/2026-12-03/code-quality.md, section CQ-1.
+`syncPending` deletes the local record after a 200 or 201 without a check (`web/lib/sync.js:47`). When the user saves a note while the POST runs (`web/note.js:86-94`), the note and tags are lost, and the note page says "Saved and synced."
+
+Fix in `web/lib/sync.js`: after a 200 or 201, remove the record only when its `updatedAt` equals the `updatedAt` of the record that was sent. If it changed, keep it and send the new note and tags with `PATCH /api/captures/{id}`, then remove it. One check covers both orders in the review.
+
+### Value
+A note written on a slow mobile network is lost silently today.
+
+### Test plan
+- Unit test with a fake store: change the record while the POST is open. After the sync the server got a PATCH with the new note, and the local record is gone only after the PATCH.
+- The other order: the record is removed, then created again by Save. The next sync sends the note with PATCH, not with a POST that the server ignores (200 changes nothing).
+- `npm test --prefix web`.
+
+### PR proof
+User-facing change. Upload a screenshot or recording of a note saved during a slow sync that then shows on the item.
+"""
+acceptance = ["A note saved while the sync POST runs reaches the server", "The local record is removed only after the server has the latest note and tags", "Tests cover both orders"]
+
+[[task]]
+key = "rf-surrogate"
+title = "Pipeline: a cut inside a surrogate pair fails the item (CQ-3)"
+priority = "p1"
+body = """
+### What to build
+Read docs/reviews/2026-12-03/code-quality.md, section CQ-3.
+Five places cut a string by UTF-16 index:
+- `src/Squirrel.Pipeline/InstagramCaptionExtract.cs:49` (`sentence[..80]`)
+- `src/Squirrel.Pipeline/ReadabilityExtract.cs:120` (`text[..1000]`)
+- `src/Squirrel.Core/Pipeline/PipelineRunner.cs:128` (`title[..200]`)
+- `src/Squirrel.Pipeline/ClaudeCodeHeadless.cs:162` (`text[..2000]`)
+- `src/Squirrel.Pipeline/ClaudeCodeHeadless.cs:276` (`text[..500]`)
+A lone high surrogate cannot be stored in PostgreSQL text, so the item fails after 5 attempts. Use `CaptureValidator.Truncate` (`src/Squirrel.Core/CaptureValidator.cs:80-89`) in all five places.
+
+### Value
+Instagram captions hold many emoji. One emoji at the cut fails the item and costs up to 5 Claude calls.
+
+### Test plan
+- `ContentStoreContract`: save `"a\\uD83D"` on PostgreSQL. Record whether it throws (confirms the finding).
+- A test per place: input with an emoji across the cut. The result has no lone surrogate.
+- `dotnet test`. The mutation gate passes for core and pipeline.
+
+### PR proof
+Internal change. Paste the test output.
+"""
+acceptance = ["No string cut leaves a lone surrogate", "All five places use CaptureValidator.Truncate", "Tests cover each place"]
+
+# ---------------------------------------------------------------- low (p3)
+
+[[task]]
+key = "rf-list-refresh"
+title = "PWA list: live refresh misses the heading and links, and a reload can show an older list (CQ-4, CQ-13)"
+priority = "p3"
+body = """
+### What to build
+Read docs/reviews/2026-12-03/code-quality.md, sections CQ-4 and CQ-13.
+- CQ-4: `applyItem` (`web/list.js:315-336`) does not update the heading (`displayTitle`) or the links list. When an item settles and no edit form is open, replace the row with `serverItem(item)`. Else update the `h3` and `.links` in `applyItem`.
+- CQ-13: `loadServer()` (`web/list.js:51-58,162-203`) has no order check. Add a request counter and ignore a response that is not the latest. On `sync-result`, add the new items at the top instead of a full replace, so "More" pages and open edit forms stay.
+
+### Value
+D59 and D60 say the client shows the display title and the link. Today the user must reload to see them.
+
+### Test plan
+- e2e in `web/e2e/pwa.e2e.mjs`: an item settles while the list is open. The heading and the "Link:" row change without a reload.
+- Unit or e2e test: two `loadServer` calls where the first answers last. The list shows the latest answer.
+- `npm test --prefix web`.
+
+### PR proof
+User-facing change. Upload a recording or two screenshots: a row before and after it settles, with no reload.
+"""
+acceptance = ["A settled item shows its display title and links without a reload", "An older loadServer response never replaces a newer one", "A sync adds new items without a full replace"]
+
+[[task]]
+key = "rf-runner-edges"
+title = "Pipeline: three edge cases in the runner and fetch (CQ-5, CQ-6, CQ-12)"
+priority = "p3"
+blocked_by = ["rf-surrogate"]
+body = """
+### What to build
+Read docs/reviews/2026-12-03/code-quality.md, sections CQ-5, CQ-6 and CQ-12.
+- CQ-5 (`src/Squirrel.Core/Pipeline/PipelineRunner.cs:108-115`): a run that starts after `summarise` on an item with no stored summary sets `summarised` with `summary` null. Start such a run at the first step, as for a missing artifact.
+- CQ-6 (`src/Squirrel.Core/Pipeline/JobProcessor.cs:181-184`): mark the item failed first, then poison the job. If the poison fails, the job returns and the claim check poisons it again.
+- CQ-12 (`src/Squirrel.Pipeline/GenericHttpFetch.cs:266-281`): `EncodingFor` also catches `NotSupportedException` (for example `charset=utf-7`) and falls back to UTF-8.
+
+### Value
+Each case leaves an item in a wrong state (`summarised` with no summary, `processing` forever) or fails a readable page.
+
+### Test plan
+- Runner test: reprocess `fromStep: links` on a `blocked-auth` item with no summary. The run starts at the first step.
+- JobProcessor test: `MarkFailedAsync` throws on the last attempt. The item is not left `processing` with a poisoned job.
+- `GenericHttpFetchTests`: `Content-Type: text/html; charset=utf-7` decodes as UTF-8.
+- `dotnet test`. The mutation gate passes for core and pipeline.
+
+### PR proof
+Internal change. Paste the test output.
+"""
+acceptance = ["Reprocess after summarise with no summary runs from the first step", "A store error at poison time does not leave the item processing", "An unsupported charset falls back to UTF-8", "Tests cover all three"]
+
+[[task]]
+key = "rf-claude-read-timeout"
+title = "Claude CLI: the read of stdout and stderr after exit has no timeout (CQ-7)"
+priority = "p3"
+body = """
+### What to build
+Read docs/reviews/2026-12-03/code-quality.md, section CQ-7.
+`src/Squirrel.Pipeline/ProcessClaudeCli.cs:66-81` awaits the stdout and stderr reads with no limit after the process exits. A child process that keeps the pipe open stops the worker loop, while the lease keeper and heartbeat keep running.
+Fix: `await Task.WhenAll(stdout, stderr).WaitAsync(limit.Token)`, and kill the process tree on the timeout, as for the wait.
+
+### Value
+One stuck read stops the whole queue, and /health still says healthy.
+
+### Test plan
+- A test CLI script that starts a background `sleep 600` with inherited stdout and exits. `RunAsync` returns a timeout result within the limit.
+- `dotnet test`.
+
+### PR proof
+Internal change. Paste the test output.
+"""
+acceptance = ["RunAsync returns within the limit when a child keeps the pipe open", "The process tree is killed on the timeout", "A test covers it"]
+
+[[task]]
+key = "rf-links-limit"
+title = "Links step: the code makes more GitHub requests than the contract allows (CQ-9)"
+priority = "p3"
+body = """
+### What to build
+Read docs/reviews/2026-12-03/code-quality.md, section CQ-9.
+`docs/pipeline-contract.md:188` says at most 3 GitHub requests per item (2 lookups and 1 search). `GitHubLinks.cs:188,248` asks for up to 5 caption candidates.
+Keep the contract limit: change the contract text of step 1 so it says "the first 2 `github.com/<owner>/<repo>` in the text" (contract first, CLAUDE.md), then set `MaxCaptionRepos` to 2.
+
+### Value
+Without a token the budget is 60 requests per hour. The contract and the code must agree.
+
+### Test plan
+- `GitHubLinksTests`: a caption with 5 repo URLs makes at most 2 lookups and at most 3 requests in total.
+- `dotnet test`. The mutation gate passes for pipeline.
+
+### PR proof
+Internal change. Paste the test output.
+"""
+acceptance = ["The contract and the code state the same request limit", "A caption with 5 repo URLs makes at most 3 requests", "The contract change is in the same PR, before the code change"]
+
+[[task]]
+key = "rf-ext-pending"
+title = "Extension: rejected pending captures vanish, and 413/415 block the pending queue (CQ-10)"
+priority = "p3"
+body = """
+### What to build
+Read docs/reviews/2026-12-03/code-quality.md, section CQ-10.
+- `extension/lib/capture.js:138-144`: map 413 and 415 to `rejected`, as #116 did for the PWA.
+- `extension/popup.js:125-140`: before a rejected pending capture is removed, show the count and the server message.
+
+### Value
+Today a rejected capture disappears with no message, and one 413 or 415 blocks every later pending capture.
+
+### Test plan
+- `npm test --prefix extension`: 413 and 415 give `rejected`. A rejected pending capture shows a message and does not stop the next one.
+
+### PR proof
+User-facing change. Upload a screenshot of the popup message for a rejected pending capture.
+"""
+acceptance = ["413 and 415 are treated as rejected", "A rejected pending capture shows the server message", "Later pending captures still send"]
+
+[[task]]
+key = "rf-search-case"
+title = "Search: the shared suite does not define case rules for non-ASCII text (CQ-11)"
+priority = "p3"
+body = """
+### What to build
+Read docs/reviews/2026-12-03/code-quality.md, section CQ-11.
+Add a case to `tests/Squirrel.Adapters.Tests/CaptureStoreContract.cs`: a search for `CAFÉ` finds a note with `café`. If PostgreSQL fails it, fix the adapter (for example an ICU collation or `lower()` on both sides) so both adapters pass. Do not change the installer locale in this task.
+
+### Value
+CLAUDE.md: no adapter behaviour that the shared suite does not define.
+
+### Test plan
+- The new suite case passes on the in-memory store and on PostgreSQL (Testcontainers).
+
+### PR proof
+Internal change. Paste the suite output for both adapters.
+"""
+acceptance = ["The shared suite has a non-ASCII case-insensitive search case", "Both adapters pass it"]
+
+[[task]]
+key = "rf-azure-guards"
+title = "Azure host: no Origin check and no Content-Type check on writes (S3)"
+priority = "p3"
+body = """
+### What to build
+Read docs/reviews/2026-12-03/security.md, section S3.
+`src/Squirrel.Api/CaptureFunctions.cs:16,36` reads the body for any content type and does not read `Origin`. `src/Squirrel.Api.Web/RequestGuards.cs:60-68` has both checks for the self-hosted host only.
+Change `docs/capture-contract.md:81` first: both hosts apply the origin and content-type checks. Then move the two rules into Core so both hosts call the same code. Azure is capture-only (D47): change only the capture endpoints.
+
+### Value
+A cross-site `text/plain` form POST can plant a capture on the Azure target if the SWA cookie is `SameSite=None`.
+
+### Test plan
+- Core unit tests for the shared rules.
+- Functions tests: a POST with another `Origin` or a non-JSON content type is refused with the same error codes as the web host.
+- `dotnet test`.
+
+### PR proof
+Internal change. Paste the test output.
+"""
+acceptance = ["The contract says both hosts apply the checks", "The origin and content-type rules live in Core", "The Functions host refuses cross-origin and non-JSON writes"]
+
+[[task]]
+key = "rf-nits"
+title = "Stale comments from the code-quality review (CQ-14)"
+priority = "p3"
+body = """
+### What to build
+Read docs/reviews/2026-12-03/code-quality.md, section CQ-14. Fix the comments only:
+- `src/Squirrel.Core/CaptureEndpoints.cs:130`: the step list also allows `links`.
+- `src/Squirrel.Core/Ports.cs:153`: terms also match `displayTitle`.
+- `extension/lib/capture.js:103`: move the `buildBody` doc comment to `buildBody`.
+- `src/Squirrel.Adapters/CosmosCaptureStore.cs:13-14`: one `<summary>` block.
+Do not change the `Microsoft.Extensions.*` package versions: #3 tracks that.
+
+### Value
+Comments that state wrong behaviour mislead the next change.
+
+### Test plan
+- `dotnet build`, `npm test --prefix extension`.
+
+### PR proof
+Comment-only change. No proof needed.
+"""
+acceptance = ["The four comments match the code", "No behaviour change"]

@@ -1,0 +1,45 @@
+# Owner request 2026-12-02: after Reprocess the list says "Queued. Reload the list to see the new status."
+# "This should just automatically refresh when it's done."
+#   factory plan apply .factory/plans/live-status.toml --dry-run
+
+[[task]]
+key = "live-status"
+title = "PWA list: update an item by itself when its processing finishes"
+priority = "p1"
+body = """
+### What to build
+The PWA list updates an item in place when the worker finishes it. No manual reload.
+
+Today, after Reprocess, `web/list.js` (line ~248) shows "Queued. Reload the list to see the new status." A new share also shows `captured` until the owner reloads.
+
+Behaviour:
+- Every item in the list whose status is not final (`captured`, `processing`, and an item that was just queued for reprocess) is watched.
+- When the status becomes final (`summarised`, `processed`, `needs-extractor`, `failed`, `blocked-auth`, `blocked-quota`), the row updates in place: status badge, summary, step details, suggested tags. Keep focus and any open edit form or draft (drafts in `lib/draft.js`).
+- Replace the "Reload the list" text with a live state, for example "Queued…", then "Processing…", then the result.
+
+### Value
+The owner reprocessed an Instagram item today and had to reload to see the summary.
+
+### Program design
+Default design: poll the existing `GET /api/captures/{id}` (docs/capture-contract.md) for watched items. No contract change, and it works on both targets (D24-D28).
+- Poll only while the page is visible (`visibilitychange`). Back off: for example 2 s, then 5 s, then 15 s, cap at 30 s.
+- Stop after a time limit (for example 15 minutes) and then show "Still processing. Reload later." On the Azure target there is no pipeline worker (D47), so an item can stay `captured`: the limit stops endless polling.
+- One request per watched item per tick at most, and no more than a few items at once (batch through `GET /api/captures` with a status filter if that is fewer requests).
+- 401/403 during polling: stop and show the existing auth state (`showAuthProblem`).
+- Put the pure logic (which statuses are final, the backoff schedule, the stop rule) in a module under `web/lib/` with unit tests. No build step, no new dependency.
+- An alternative is a server push (Server-Sent Events from the web host, with PostgreSQL LISTEN/NOTIFY from the worker). Do not build it in this task. If you find a strong reason that polling does not work, stop and report it in the PR; do not switch design on your own.
+
+### Test plan
+- Unit tests (web/tests): final status set, backoff schedule, stop after the limit, pause while hidden.
+- E2E (web/e2e with the mock API): an item goes `captured` -> `processing` -> `summarised` in the mock, and the row shows the summary without a reload. A reprocess shows "Queued…" and then the new result. A 401 during polling shows the sign-in state.
+
+### PR proof
+A short recording (GIF or video, uploaded and embedded in the PR) or a before/after pair of uploaded screenshots of the E2E run: Reprocess, then the row updates by itself.
+"""
+acceptance = [
+  "After Reprocess, the row shows the new final status and summary without a reload",
+  "A new captured item updates by itself when the worker finishes it",
+  "Polling pauses while the page is hidden and stops after a time limit",
+  "No contract change and no new dependency",
+  "Uploaded proof is embedded in the PR",
+]

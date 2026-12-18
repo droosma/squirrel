@@ -1,0 +1,33 @@
+# v0.16.1, 2026-12-12. Fixes found on guest 9100 with real reels: reel audio never downloaded, and a timed-out child crashed the job.
+# Patch version: fixes only since v0.16.0.
+
+[[task]]
+key = "release-notes-0161"
+title = "Prepare the v0.16.1 release notes"
+type = "docs"
+scope = "release"
+priority = "p1"
+body = """
+### What to build
+Turn `## [Unreleased]` in `CHANGELOG.md` into `## [0.16.1] - <date of merge>` with a one-line summary, and leave a new empty `## [Unreleased]`. Fill it from every PR merged since the `v0.16.0` tag (`git log v0.16.0..origin/main`), one user-facing line per change. Must cover:
+- Fixed: reels got no transcript. Instagram gives no duration, and the yt-dlp length filter rejected every reel; the filter now lets a missing duration pass (#422).
+- Fixed: a reel with a very short caption now gets its transcript instead of stopping at "Thin caption" (#422).
+- Fixed: a download that ran too long failed outside its step, because the worker could not stop a child of another user; it now ends as a normal timeout (#423).
+- Any other PR merged since v0.16.0.
+Owner action line: update as usual, then use Retry (reprocess) on reels that have no transcript.
+No "Known limits" section (owner rule). Update the compare links at the end of the file. Update version examples (`v0.16.0`) in README.md and deploy/proxmox/README.md where they mean "the newest release".
+
+### Value
+`release.yml` refuses a tag without a `## [0.16.1]` section (D57). The owner can install the Ubuntu guest from a release.
+
+### Program design
+No code. Do not create tags or releases: the Chief of Staff does that.
+
+### Test plan
+- `deploy/release-notes.sh 0.16.1` prints a non-empty section and exits 0.
+- `factory verify`.
+
+### PR proof
+Paste the output of `deploy/release-notes.sh 0.16.1`. Docs only.
+"""
+acceptance = ["CHANGELOG.md has a filled 0.16.1 section and an empty Unreleased section", "deploy/release-notes.sh 0.16.1 prints it", "The Fixed lines name #422 and #423"]

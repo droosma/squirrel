@@ -1,0 +1,112 @@
+# From docs/reviews/2026-12-05/code-quality.md (Fable review of origin/main c7225e6). CQ-12-01/02 are fixed by #318.
+# CQ-12-16 (knowledge store has no caller yet) is intentional: kg-3 adds the caller. CQ-12-17 (Azure pipeline code) stays: D47, no Azure work.
+
+[[task]]
+key = "cq-sweep-lanes"
+title = "Sweep: a job in a lane the worker does not serve must not stop the sweep"
+type = "fix"
+scope = "core"
+priority = "p1"
+body = """
+### What to build
+Review finding CQ-12-05 (`docs/reviews/2026-12-05/code-quality.md`). The sweep enqueues only when the queue is empty. A rolled-back worker (v0.11.0, lanes `default`) never claims a `media` job, so the queue is never empty and the sweep stops for every item. Same for any worker whose `Worker:Lanes` leaves out a lane that has jobs.
+- Contract first (`docs/pipeline-contract.md`, queue section): the emptiness check is per set of lanes. Then `IsEmptyAsync` (or its replacement) takes the worker's lanes in every queue adapter, and the sweeper passes `Worker:Lanes`.
+- Shared adapter suite: a job in a lane the worker does not serve does not block the sweep; a job in a served lane does.
+- Add a release-note line for the next release: a rollback below 0.12 leaves YouTube items queued until the next update (they are not lost).
+
+### Test plan
+- Queue adapter suite for every adapter. Unit test of the sweeper with lanes. `factory verify`.
+
+### PR proof
+Not UI. Paste the new suite tests passing.
+"""
+acceptance = ["Emptiness check takes the worker's lanes in every adapter", "Shared suite covers it", "Contract updated"]
+
+[[task]]
+key = "cq-pipeline-contract-fixes"
+title = "Pipeline and API fixes from the 2026-12-05 code review (CQ-12-07 to 12, 14, 25)"
+type = "fix"
+scope = "pipeline"
+priority = "p2"
+body = """
+### What to build
+Fix these findings from `docs/reviews/2026-12-05/code-quality.md`, each with a test. Read each section for evidence and the smallest fix:
+- CQ-12-07 poison on a lost lease: code and test contradict docs/pipeline-contract.md. Decide which side is right from the contract and DESIGN.md; change the other (contract first if the code is right).
+- CQ-12-08 MCP tool parameter names differ from the contract: make them match the contract (or change the contract first if the code names are the better ones, and say why).
+- CQ-12-09 five small contract/code differences.
+- CQ-12-10 shutdown resets the status but leaves a stale `progress`.
+- CQ-12-11 the attempts check runs before the final-status check and can fail a finished item.
+- CQ-12-12 PATCH with a lone surrogate escape gives 500, not 400.
+- CQ-12-14 `YouTubeMetadata.CanHandle` takes channel and playlist URLs: only watch/shorts/youtu.be video URLs with a valid id; others keep the generic handlers.
+- CQ-12-25 small defects (stale `summary-title`, silent note cut, progress bar after 404).
+Contract changes first (CLAUDE.md). No behaviour change beyond the findings.
+
+### Test plan
+- One test per finding. `factory verify`.
+
+### PR proof
+Not UI except the progress bar item: if that changes the PWA, add light and dark screenshots at 390px (proof branch, raw.githubusercontent.com links, gh pr edit --body-file).
+"""
+acceptance = ["Each listed finding fixed with a test", "Contract and code agree"]
+
+[[task]]
+key = "cq-web-mock-and-ui"
+title = "PWA: e2e mock API matches the contract; More button and Access tokens menu fixes"
+type = "fix"
+scope = "pwa"
+priority = "p2"
+body = """
+### What to build
+From `docs/reviews/2026-12-05/code-quality.md`:
+- CQ-12-06: `web/e2e` `createMockApi` differs from the capture contract in search (q now matches summary and tags, #278), counts, paging (continuation tokens) and error bodies. Make the mock follow `docs/capture-contract.md`; add a small contract check test so it cannot drift silently.
+- CQ-12-13: the "More" button stays hidden after a failed or superseded load. It must come back (or show a retry) when more pages exist.
+- CQ-12-18: the account menu shows "Access tokens" on a host without token routes (Cosmos/Functions, D47). Hide it when `/api/tokens` is not served (for example a capability flag the host already exposes, or a 404 check), without a new endpoint if possible.
+
+### Test plan
+- e2e for each UI fix; unit test for the mock contract check. `npm test --prefix web`, `npm run e2e --prefix web`, `factory verify`.
+
+### PR proof
+User-facing: light and dark screenshots at 390px and 1280px of the More button after a failed load and the menu without Access tokens. Proof branch `proof/<issue>-<slug>`, raw.githubusercontent.com links, `gh pr edit <N> --body-file` (#193).
+"""
+acceptance = ["Mock follows the contract with a drift check", "More button recovers", "Access tokens hidden when not served"]
+
+[[task]]
+key = "cq-deploy-tests"
+title = "Deploy tests: run install/update/rollback in CI, test rollback writes, restore old tools on switch back"
+type = "fix"
+scope = "deploy"
+priority = "p1"
+body = """
+### What to build
+Start only after #318 (v0.12.1 update fix) is merged: same files. From `docs/reviews/2026-12-05/code-quality.md`:
+- CQ-12-03: no workflow runs `deploy/test/test-install.sh` or `deploy/test/test-update-from-*.sh`. Add a job (release workflow before publishing, plus a weekly schedule or `workflow_dispatch`) that runs them in Docker. Check the probable v0.1.0 failure the review names and fix or retire that test.
+- CQ-12-04: rollback tests check only `/health`. After a rollback to the PREVIOUS RELEASED TAG, post one capture, read the list and wait for one pipeline step (the old release must work on the new schema, CLAUDE.md).
+- CQ-12-23: a failed update keeps the new tools and init scripts with the old release. On the switch back, run the `tools` hook of the old release folder. Test with two packages whose init scripts differ.
+- CQ-12-22: a failed PostgreSQL restart in `os-upgrade` leaves web and worker stopped. Start them again in a trap, then report the failure. Test with a stub `rc-service` that fails for postgresql.
+- Rule in DESIGN.md (amend D31/D70): every new update hook is also called from an older hook (the old release drives the update, CQ-12-02).
+
+### Test plan
+- The new CI job passes on main. The rollback-write check and the switch-back test fail before and pass after. shellcheck. `factory verify`.
+
+### PR proof
+Not UI. Link the CI run and paste the before/after test output.
+"""
+acceptance = ["Deploy integration tests run in a workflow", "Rollback test writes and reads", "Switch back restores the old tools", "os-upgrade restart failure restarts the services"]
+
+[[task]]
+key = "cq-cleanup"
+title = "Cleanup from the 2026-12-05 code review: warnings, duplicated runners, Mcp mutation job, real-time tests, packages"
+type = "refactor"
+scope = "build"
+priority = "p3"
+body = """
+### What to build
+From `docs/reviews/2026-12-05/code-quality.md`: CQ-12-15 (two process runners, two `Deny` methods, two `wait_healthy` functions: keep one of each), CQ-12-19 (fix the 9 build warnings and the dead parameter; consider TreatWarningsAsErrors only if it stays green), CQ-12-20 (add `Squirrel.Mcp` to the mutation plan), CQ-12-21 (three tests depend on real time: inject a clock), CQ-12-24 (`Microsoft.Extensions.*` 11.0.0 on `net10.0`: align to 10.x unless a reason is written down). No behaviour change. Do not touch the Azure target code (D47) or the knowledge store (kg-3 adds its caller).
+
+### Test plan
+- `dotnet build` with 0 warnings; all suites green; `factory verify`.
+
+### PR proof
+Not UI. Paste the build output with 0 warnings.
+"""
+acceptance = ["0 build warnings", "One runner, one Deny, one wait_healthy", "Mcp in the mutation plan", "No real-time tests"]

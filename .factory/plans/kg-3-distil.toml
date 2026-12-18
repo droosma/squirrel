@@ -1,0 +1,59 @@
+# kg-3 from docs/design/knowledge-graph.md section 11, 2026-12-05. Owner goal: items are distilled into a graph of interests.
+# kg-1 (note into summary, D79) and kg-2 (IKnowledgeStore, D80/D81) are merged. D81: candidates are a prefix match, no pg_trgm.
+
+[[task]]
+key = "kg-3-distil"
+title = "Distil step: topics, entities and claims per item, with entity resolution (#19)"
+type = "feat"
+scope = "pipeline"
+priority = "p1"
+body = """
+### What to build
+Design: `docs/design/knowledge-graph.md` sections 2, 3.2, 4.1, 4.2 and 11 (kg-3). Store: `IKnowledgeStore` (`src/Squirrel.Core/KnowledgeStore.cs:75`, D80, D81).
+1. **Contract and DESIGN.md first.** `docs/pipeline-contract.md`: step `distil` after `links`, lane `knowledge`, optional in the plan (only when a handler is registered, as `links`), its `fromStep` value, its result shape, and the job release on `blocked-quota`. Add a decision (next D number). Update the PWA step list (step names and labels).
+2. **Handler `KnowledgeDistil`.** One structured `IClaudeCli` call per item (`--json-schema`, as summarise). Input: the summary, the note in its own nonce block (as D79), a cut of the text (8 000 characters, a constant), and up to 5 candidates per extracted entity from `FindEntityCandidates` (prefix match, D81). Two calls are allowed only if candidates need the first call's entity names: keep it to at most 2 and record it. Output: at most 3 topics, entities (person, organisation, project, concept) with a candidate id or `new`, short claims with an optional quote, at most 5 questions.
+3. **Validation (section 3.2).** Topic names through `TagRules.Normalize`; an owner-named topic from the note matches an existing topic first (case, plural, hyphen, as `ClassifyTags`); a new topic is `proposed`. 200 characters per string. No URLs in questions. A merge below the confidence threshold is a `same-as` link with origin `model` (a proposal), never a `MergeEntity`. Never merge across types. Write topics, entities, links and claims through `IKnowledgeStore`.
+4. **Lane `knowledge`.** `Worker:Lanes` default becomes `default,media,knowledge` (polled last). Update the deploy env template (`deploy/proxmox`) and its test, and keep the old-hook rule: an older update script must still produce a working config.
+5. **Usage counters.** The step result records model, calls, characters in and out.
+6. Azure registers no handler (D47). Questions are stored only; research is kg-7.
+
+### Value
+Each new item lands in the owner's topic graph: the first step from saved links to a map of interests.
+
+### Test plan
+- Fake CLI: a valid output writes the expected topics, entities, links and claims.
+- Injection: a note and a page that try to close the block or change the task; the output format stays.
+- A topic named in the note matches an existing topic; an unknown one is created `proposed`.
+- A low-confidence merge is a proposal; a cross-type merge is refused.
+- `blocked-quota` releases the job without counting an attempt.
+- A plan without the handler has no `distil` step.
+- `factory verify` (includes the PostgreSQL suite).
+
+### PR proof
+Not UI. Paste a real run on one item (local stack with a real Claude call): the step result with the usage counters, and the topics, entities and claims it wrote.
+"""
+acceptance = ["Contract and DESIGN.md describe step distil and lane knowledge", "One item run writes topics, entities, links and claims through IKnowledgeStore", "Owner-named topics match first, low-confidence merges are proposals", "Usage counters in the step result"]
+
+[[task]]
+key = "review-reports"
+title = "Add the 2026-12-03 and 2026-12-05 review reports to docs/reviews"
+type = "docs"
+scope = "reviews"
+priority = "p3"
+body = """
+### What to build
+The Chief of Staff wrote review reports that are not in git. Copy them as they are from the main checkout into the same paths in your worktree:
+- `/home/duncan/vibecode/squirrel/docs/reviews/2026-12-03/code-quality.md`, `design-and-plans.md`, `security.md`
+- `/home/duncan/vibecode/squirrel/docs/reviews/2026-12-05/code-quality.md`, `security.md`
+Do not change their content, except to remove anything that names a private host, IP address, domain or person (the repository is public). Report what you removed. Add one line per report to the index if `docs/reviews/` has one.
+
+### Value
+The findings behind the review tasks stay with the code.
+
+### Test plan
+- `gitleaks` style check: `grep -nE '([0-9]{1,3}\\.){3}[0-9]{1,3}'` and the owner's domain do not match. `factory verify`.
+
+### PR proof
+Docs only: link the files.
+"""
+acceptance = ["Five reports are in docs/reviews", "No private host, IP, domain or name"]

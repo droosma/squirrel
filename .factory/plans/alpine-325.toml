@@ -1,0 +1,33 @@
+# Alpine 3.25 move, 2026-12-05. From docs/research/dotnet11-2026-12.md (PR #287). CoS decision (owner rule: decide and act):
+# stay on .NET 10 LTS; move guests, CI and test images to Alpine 3.25 now. Verified by the CoS: alpinelinux.org/releases.json says
+# v3.23 community EOL 2026-05-01, v3.24 community EOL 2026-11-01, v3.25 community EOL 2027-05-01. Potato (9101) runs 3.23.8 with
+# postgresql18 and the aspnetcore10-runtime from 3.23 community. Proxmox `pveam available` offers alpine-3.23 and 3.24 templates, no 3.25.
+
+[[task]]
+key = "alpine-325"
+title = "Guests, CI and test images move to Alpine 3.25 (still .NET 10)"
+type = "chore"
+scope = "deploy"
+priority = "p1"
+body = """
+### What to build
+Alpine 3.23 `community` (where `aspnetcore10-runtime` lives) lost support on 2026-05-01, 3.24 `community` on 2026-11-01 (alpinelinux.org/releases.json). Move to 3.25, keep `aspnetcore10-runtime` (3.25 community has 10.0.15). See `docs/research/dotnet11-2026-12.md`.
+1. **In-place release upgrade for existing guests.** A new `squirrel.sh` step (for example `ensure_alpine`) with one constant `ALPINE_TARGET=3.25`: when `/etc/alpine-release` is older, rewrite the `vX.Y` part of the Alpine lines in `/etc/apk/repositories` (leave other repositories, such as the Claude Code apk repository, untouched), then `apk update` and `apk upgrade --available`. Follow the Alpine upgrade procedure (https://wiki.alpinelinux.org/wiki/Upgrading_Alpine; check it). `squirrel-update` runs it before `ensure_runtime` (`squirrel.sh` around line 291), so an update brings the guest to 3.25. It must be idempotent, log what it does, and stop the update (set -e) before the new release switches if apk fails, so the old release keeps running.
+2. **PostgreSQL major must not change.** Guests use the versioned `postgresql18` package. Check that 3.25 ships `postgresql18` (APKINDEX). If it does not, STOP and report BLOCKED with the evidence (a major upgrade needs pg_upgrade and its own task).
+3. **New guests.** `ct/squirrel.sh` `var_version`: Proxmox has no alpine-3.25 template yet (`pveam available`: 3.23, 3.24). Create from the newest available template and let the install run step 1, or use 3.25 if a template exists. Document it in `deploy/proxmox/README.md`.
+4. **CI and test images**: `alpine:3.23` -> `alpine:3.25` in `.github/workflows/ci.yml`, `release.yml`, `deploy/test/test-install.sh`, `deploy/test/lxc-emulation.Dockerfile`. The release tarball is linux-musl: build and guest must agree.
+5. Record the decision in DESIGN.md (next D number): stay on .NET 10 LTS, Alpine target 3.25, the in-place upgrade rule, and when to revisit (next LTS .NET in a stable Alpine).
+Do not touch the .NET target frameworks.
+
+### Value
+The runtime and every community package on the owner's guest get security updates again.
+
+### Test plan
+- `deploy/test/test-install.sh`: a fresh install ends on 3.25; an update test starts from an emulated 3.23 guest with a previous release, runs `squirrel-update`, and ends on 3.25 with `postgresql18`, the runtime, and a healthy `/health`. A second run is a no-op.
+- The Claude Code apk repository line is unchanged after the upgrade.
+- `factory verify`.
+
+### PR proof
+Not UI. Paste the test-install output for the 3.23 -> 3.25 update path (alpine-release before and after, `apk info -e postgresql18 aspnetcore10-runtime`, the health JSON) and the APKINDEX line that shows postgresql18 in 3.25.
+"""
+acceptance = ["An updated 3.23 guest ends on 3.25 with postgresql18 and aspnetcore10-runtime and is healthy", "Fresh installs end on 3.25", "CI and test images use alpine:3.25", "No .NET target change"]

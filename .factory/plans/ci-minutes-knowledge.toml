@@ -1,0 +1,63 @@
+# 2026-12-05. Owner: "The github action minutes are running out again, we should find a way to do more locally for now."
+# Owner: the end goal is a knowledge graph of interests that items are distilled into (DESIGN.md line 11, #19, #20). Design note first.
+
+[[task]]
+key = "ci-minutes"
+title = "CI: use fewer GitHub Actions minutes, run more checks locally"
+type = "ci"
+scope = "ci"
+priority = "p1"
+body = """
+### What to build
+The owner reports that GitHub Actions minutes run out. The last two days had 69 `ci` and 69 `mutation` pull_request runs and 50 `ci` push runs. Cut the minutes without losing a check that protects main:
+1. `mutation.yml`: add `concurrency: { group: mutation-${{ github.ref }}, cancel-in-progress: true }` (ci.yml has it, mutation.yml has none, so every push to a PR runs Stryker again in parallel with the old run).
+2. Skip CI for changes that cannot break the build: `paths-ignore` for `**/*.md`, `docs/**`, `.factory/**` on `ci.yml` and `mutation.yml` pull_request triggers. FIRST check how `factory shepherd` and `factory watch` treat a PR with no checks, and whether branch protection on main requires named checks (`gh api repos/{owner}/{repo}/branches/main/protection`). If a skipped workflow would block a docs PR forever, use the standard pattern instead (a job that always runs and exits early on a docs-only diff, so the required check still reports success). Report what you found.
+3. Move work into local `factory verify` (factory.toml `[verify] steps`) where Docker is available on the dev machine: add the PostgreSQL adapter suite (`Backend=Postgres`, Testcontainers). Keep the Azure emulator suite in CI only. Measure the local verify time before and after and report it.
+4. `ci.yml` push to main: keep it (it tests the merge result), but check whether any job repeats work the PR run already did on the same tree, and remove only an exact duplicate.
+5. Do not change what Stryker checks or its thresholds (CLAUDE.md: mutation testing runs in the PR flow).
+Record the decision in DESIGN.md (next D number): what runs locally, what runs in CI, and why.
+
+### Value
+Factory work does not stop when the Actions minutes are used up.
+
+### Test plan
+- `actionlint` (or `gh workflow view`) on the changed workflows.
+- A docs-only test PR (or a dry run of the paths filter) shows the skipped or early-exit behaviour and the shepherd can still merge it. Paste the evidence.
+- `factory verify` passes with the new step; paste its timing.
+
+### PR proof
+Not UI. Paste: the branch protection / shepherd finding, the verify timing before and after, and the workflow diff summary.
+"""
+acceptance = ["mutation.yml cancels superseded runs", "Docs-only PRs use no or near-zero minutes and still merge", "The PostgreSQL suite runs in local factory verify", "Decision recorded"]
+
+[[task]]
+key = "knowledge-design"
+title = "Design note: knowledge graph of interests, topic distillation and research runs (#19, #20)"
+type = "docs"
+scope = "design"
+priority = "p1"
+body = """
+### What to build
+The owner's end goal (2026-12-05): Squirrel is not a bookmark manager. It squirrels away what the owner meets day to day and distills it into a graph of the owner's interests: items feed topics, topics grow as new items arrive, and the system helps the owner understand, digest and learn. DESIGN.md line 11 already says "Later versions link items in a knowledge graph and produce digests, audio and research"; #19 (knowledge store) and #20 (digests, research runs) are parked. Example use case from the owner: two podcast episodes shared with the note "this might be interesting for FreeRange" should be transcribed (or their published transcript used), the people and topics found, some of it researched, and the result attached to the FreeRange topic.
+Write `docs/design/knowledge-graph.md`, grounded in the code (cite `file:line` on main) and primary sources. No product code. Options and one recommendation per question:
+1. Model: what a topic, an entity (person, organisation, project, concept), a claim and a link from an item are. How a topic is born (from tags, from the note, from the LLM) and how it grows. How the existing tags (D39) relate to topics.
+2. Intent: the note today does not reach the summary step (`src/Squirrel.Pipeline/ClaudeCodeHeadless.cs:70`, `SummaryPrompt.Input`). How the note ("for FreeRange") becomes structure: a project or topic link, questions to research. Note text is user input; fetched text stays untrusted (D21).
+3. Distillation: new pipeline steps after `summarise` (D51 plan per item): entity and topic extraction, entity resolution (one person under several names), and how a topic summary is rebuilt when an item joins (incremental, not from scratch). Cost per item under the Claude Code usage limit (blocked-quota exists).
+4. Store: PostgreSQL tables, pgvector, Apache AGE, or Neo4j (#19). Compare on the self-hosted LXC (RAM, disk, Alpine 3.25 packages: check APKINDEX), the adapter rules in CLAUDE.md (shared adapter suite, Azure capture-only D47), and the queries the PWA and MCP need. Expand/contract migrations.
+5. Backfill: existing items get topics too (a sweep job in its own lane, D50).
+6. Research runs (#20): trigger (by hand, from the note, scheduled per topic), scope, the public-address fence (D66, D75), output as artifacts, and limits.
+7. Podcasts: how a podcast extractor reuses the YouTube work (D71-D77: transcript first, `ITranscriber`, lane `media`): episode page / RSS `podcast:transcript` / audio. Relation to #21.
+8. Reading it back: a topic view in the PWA and MCP tools (D67-D69, #275-#277) so a Claude Code session in another project (FreeRange) can ask "what do I know about X".
+9. Build plan: staged, smallest useful first (for example: note into summary, then entities and topics in PostgreSQL, then topic pages, then research), 4-8 right-sized tasks paste-ready for a factory plan file, contract and DESIGN.md first, tests and proof per task.
+Check current versions and prices against primary sources and cite them.
+
+### Value
+Moves Squirrel from a list of saved links toward the owner's goal: a growing map of interests that helps digest and learn.
+
+### Test plan
+- Every cited code path exists on main. `factory verify`.
+
+### PR proof
+Docs only: link the rendered file.
+"""
+acceptance = ["docs/design/knowledge-graph.md answers questions 1-9 with options and a recommendation each", "Claims cite code or primary sources", "A staged, paste-ready build plan"]

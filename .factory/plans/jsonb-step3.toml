@@ -1,0 +1,29 @@
+# #23 expand/contract step 3 of 3 prep: stop writing the old jsonb steps column. 2026-12-05. Owner rule: decide and act.
+# v0.11.0 (#265) stopped reading it. This release stops writing it. A later release drops it.
+
+[[task]]
+key = "stop-writing-jsonb-steps"
+title = "Postgres: stop writing the old jsonb steps column (#23, step 3 of 4)"
+type = "refactor"
+scope = "adapters"
+priority = "p2"
+body = """
+### What to build
+#265 (v0.11.0) moved every read of the jsonb `steps` column of the captures table to the step store (`capture_steps`). This release stops writing it:
+- Remove the jsonb write paths (`src/Squirrel.Adapters/Postgres/PostgresCaptureStore.cs`, the legacy rebuild in `PipelineRunner` added by #265, and the mapping in `SquirrelDbContext.cs`). Keep the column in the schema.
+- If inserts need a value after the mapping goes, add an additive EF Core migration that gives the column a database default (`'[]'::jsonb`) or makes it nullable. Nothing is dropped (CLAUDE.md).
+- Rollback check: v0.11.0 must still work on the new schema. Show that v0.11.0 does not read the column (grep at tag v0.11.0) and that its writes still succeed against the new schema (it still writes the column, which is fine).
+- Update `docs/pipeline-contract.md` (the `captures.steps` row) and comment on #23: step 3 done in the next release; the drop is step 4, one release later.
+
+### Value
+Ends the double write; the drop becomes a one-line migration later.
+
+### Test plan
+- Shared capture-store adapter suite (in-memory, PostgreSQL).
+- A test that inserts a capture without `steps` on the new schema.
+- `factory verify`.
+
+### PR proof
+Not UI. Paste the migration SQL (or "no migration needed" with the reason), the v0.11.0 grep, and the test output.
+"""
+acceptance = ["No code writes the jsonb steps column", "The column still exists", "v0.11.0 works on the new schema"]

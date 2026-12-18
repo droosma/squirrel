@@ -1,0 +1,31 @@
+# v0.11.0: dog-food round 1 and 2 (#264, #265, #268), 2026-12-05. Owner rule 2026-12-05: no approval needed.
+# 0.11.0, not 0.10.2: the worker network changes (IPv4 only, new firewall rule, D66). CHANGELOG.md follows SemVer.
+
+[[task]]
+key = "release-notes-0110"
+title = "Prepare the v0.11.0 release notes"
+priority = "p1"
+body = """
+### What to build
+Turn `## [Unreleased]` in `CHANGELOG.md` into `## [0.11.0] - <date of merge>` with a one-line release summary, and leave a new empty `## [Unreleased]`. Fill it from every PR merged since the `v0.10.1` tag (`git log v0.10.1..origin/main`). Keep a Changelog 1.1.0 sections:
+- Changed: the worker fetches over IPv4 only, and a firewall rule rejects all IPv6 output of the worker user. This closes two gaps in the IPv6 fence (security review S2, D66, #264). A site that has only an IPv6 address fails with a clear step error.
+- Changed: a quota-blocked card no longer shows Retry; the worker retries by itself (#268).
+- Changed (internal): the worker reads step history from the step store, not from the old jsonb column (#23 step 2 of 3, #265). No schema change.
+If #264 already added lines under `## [Unreleased]`, merge them into these lines, do not duplicate.
+User-facing wording, one line per change. No "Known limits" section (owner rule). No owner action: there are no migrations.
+Update the compare links at the end of the file. Update the version examples (`v0.10.1`) in README.md and deploy/proxmox/README.md where they mean "the newest release".
+
+### Value
+`release.yml` refuses a tag without a `## [0.11.0]` section (D57). The owner's instance on potato (guest 9101) gets the polish.
+
+### Program design
+No code. Do not create tags or releases: the Chief of Staff does that.
+
+### Test plan
+- `deploy/release-notes.sh 0.11.0` prints a non-empty section and exits 0.
+- `factory verify`.
+
+### PR proof
+Paste the output of `deploy/release-notes.sh 0.11.0`. Docs only.
+"""
+acceptance = ["CHANGELOG.md has a filled 0.11.0 section and an empty Unreleased section", "deploy/release-notes.sh 0.11.0 prints it", "The version examples name v0.11.0"]

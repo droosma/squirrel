@@ -1,0 +1,56 @@
+# Dog-food round 2, 2026-12-05. Owner rule 2026-12-05: decide and act.
+
+[[task]]
+key = "quota-no-retry"
+title = "List: a quota-blocked card does not offer Retry"
+type = "fix"
+scope = "pwa"
+priority = "p2"
+body = """
+### What to build
+A `blocked-quota` card says "The Claude Code usage limit is reached. The worker tries again by itself later. No action needed." and still shows a Retry button. A retry only hits the limit again, and the text tells the owner to do nothing. Seen by the CoS in the 1280px light/dark check of v0.10.0 (main 81312c8).
+- `blocked-quota` cards show no Retry button. The `...` menu keeps Reprocess for the rare case the owner wants to force it.
+- Every other problem status (`failed`, `needs-extractor`, `blocked-auth`, other `blocked-*`) keeps Retry.
+- `web/list.js`, `web/lib/row-rules.js`.
+
+### Value
+The card no longer contradicts itself.
+
+### Test plan
+- Unit: the Retry rule per status (table).
+- e2e (mock API): a `blocked-quota` item has no Retry button; a `failed` item has one.
+- `npm test --prefix web`, `npm run e2e --prefix web`.
+
+### PR proof
+User-facing. Upload light and dark screenshots at 390px of a quota-blocked card and a failed card. Proof branch `proof/<issue>-<slug>`, raw.githubusercontent.com links, `gh pr edit <N> --body-file` (#193).
+"""
+acceptance = ["blocked-quota cards have no Retry", "Other problem cards keep Retry"]
+
+[[task]]
+key = "mcp-design"
+title = "Design note: MCP query port over the store (#18)"
+type = "docs"
+scope = "design"
+priority = "p1"
+body = """
+### What to build
+Issue #18: an MCP server so Claude Code can search and read the owner's collection. Write `docs/design/mcp-query-port.md`, grounded in the code (cite files and lines), that the CoS can turn into build tasks. Do not write product code.
+Cover, with options and one recommended choice per question:
+1. Transport and placement: a remote MCP endpoint on the self-hosted web host (streamable HTTP), or a local stdio server (a small CLI) that calls the existing HTTP API. Consider the deployment rules (DESIGN.md D24-D28, D47: Azure is capture-only) and the architecture rule that business logic does not depend on a target.
+2. Auth: the API uses an OAuth cookie session (D26) and identity enters shared code only as `(provider, userId)`. An MCP client needs a non-interactive credential. Options such as personal access tokens (created and revoked in the PWA account menu, stored hashed, read-only scope), or OAuth for MCP clients. Include the threat model: the host is reachable through the Cloudflare tunnel (D27).
+3. Tools: the smallest useful set (for example search with the v4 filters, get an item with summary and text, list tags). Map each to existing Core services and the capture contract. Read-only in the first version.
+4. Untrusted content: item text is fetched web content (D21). How the server marks it so the calling model treats it as data.
+5. Build plan: 3-6 right-sized tasks in dependency order, each with what to build, tests and proof, ready to paste into a factory plan file. Contract and DESIGN.md changes first.
+Check the current MCP specification and the official C# MCP SDK (or another SDK) against primary sources and cite them.
+
+### Value
+#18 has waited since the start. The owner wants to use the archive from Claude Code (dog-fooding).
+
+### Test plan
+- The note cites code paths that exist on main.
+- `factory verify`.
+
+### PR proof
+Docs only: link the rendered file in the PR.
+"""
+acceptance = ["docs/design/mcp-query-port.md answers questions 1-5 with a recommendation each", "Claims cite code or primary sources", "A paste-ready build plan"]

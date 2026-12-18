@@ -1,0 +1,31 @@
+# 2026-12-05. Owner: "I think it would make sense to be able to create an item on the webpage itself too, not only through
+# a plugin or android". CoS: the PWA list has no add form; items come from the Android share target (sw.js handleShare ->
+# IndexedDB first, D11 -> note.html) and the extension.
+
+[[task]]
+key = "add-link-pwa"
+title = "Add a link from the list page: Add button, URL with optional note and tags"
+type = "feat"
+scope = "pwa"
+priority = "p1"
+body = """
+### What to build
+Today an item can only come from the Android share target or the browser extension. Add a way to create one in the PWA itself, on phone and desktop.
+1. **Entry:** an "Add" button in the list header (design tokens of the header buttons; 44px tap area). It opens a sheet/dialog (an accessible `<dialog>`: focus moves in, Escape and Cancel close it, focus returns to the button).
+2. **Form:** URL (required; `http`/`https` only, trimmed, with a clear inline error; prefill from the clipboard only if the browser allows it without a prompt, else leave it empty), note (same limit as the share page, `NOTE_MAX`), tags (reuse `createTagEditor` from `web/lib`, the same tag rules). Save and Cancel.
+3. **Save path:** reuse the share path, not a new one: write the capture to IndexedDB first (D11, as `sw.js` `handleShare`), then sync with the existing sync code, so it works offline and retries. `client` stays the PWA client id. A URL that is already saved behaves as the share target does for a duplicate (check the contract; do not invent a new rule).
+4. After Save the dialog closes and the item shows at the top of the list; with #345 (live pop-in) merged first, use its insert path and pop-in; without it, insert the row the same way a sync does.
+5. Contract: no API change expected; if one is needed, change `docs/capture-contract.md` first.
+
+### Value
+The owner can save a link from any browser where the extension is not installed, without the phone.
+
+### Test plan
+- Playwright (mock API): open the dialog with the button and the keyboard; an invalid URL shows the error and saves nothing; a valid URL with note and tags saves, closes the dialog and shows the row; offline save stays pending and syncs when online; Escape closes and returns focus.
+- Unit: URL validation.
+- `factory verify`.
+
+### PR proof
+UI: screenshots in light and dark at 390px and 1280px of the list header with the Add button, the open dialog (empty and with a URL error), and the list right after a save. Uploaded to the PR.
+"""
+acceptance = ["Add button and accessible dialog on the list page", "URL required, http/https only", "Saves through the offline-first share path with note and tags", "Light and dark proof at 390 and 1280"]

@@ -1,0 +1,42 @@
+# 2026-12-12. kg-5 MCP half (#18 note 2026-12-11): topic tools over the endpoints #385 shipped. search_knowledge is out (needs its own design).
+
+[[task]]
+key = "mcp-topics"
+title = "MCP tools list_topics and get_topic"
+type = "feat"
+scope = "mcp"
+priority = "p1"
+body = """
+### What to build
+Add two read-only MCP tools to `src/Squirrel.Mcp/SquirrelTools.cs`, over the `TopicEndpoints` that #385 shipped (`src/Squirrel.Core/TopicEndpoints.cs`). Same pattern as `get_item` and `list_tags`: call the endpoint with the resolved caller, return through `Output` (UntrustedContent render, non-200 -> `McpException`). Document both tools in `docs/design/mcp-query-port.md` and in the MCP section of `docs/capture-contract.md`. Out of scope: `search_knowledge`, any write tool (accept, dismiss, digest).
+
+### Value
+Claude Code can read the topics, their digests and the books, skills and repos per topic for a deep dive, with the same access rule and untrusted-content fence as the other tools. Part of #18.
+
+### Program design
+```csharp
+public sealed class SquirrelTools(CaptureEndpoints endpoints, TopicEndpoints topics, IHttpContextAccessor http, CallerResolver resolve)
+
+[McpServerTool(Name = "list_topics", ReadOnly = true), Description("List topics with item counts and a digest preview. Same parameter as GET /api/topics. " + UntrustedContent.Rule)]
+public async Task<string> ListTopics([Description("Topic state: proposed, active or archived. Empty: active.")] string? state = null, CancellationToken cancellationToken = default) =>
+    Output(await topics.ListAsync(Caller, state, cancellationToken));
+
+[McpServerTool(Name = "get_topic", ReadOnly = true), Description("Get one topic with its digest, items, and entities grouped by type (books, skills, repos and projects) with confirm status. " + UntrustedContent.Rule)]
+public async Task<string> GetTopic([Description("The topic id.")] string id, CancellationToken cancellationToken = default) =>
+    Output(await topics.GetAsync(Caller, id, cancellationToken));
+```
+Register `TopicEndpoints` for the MCP host if `McpSetup.cs` does not already resolve it.
+
+### Test plan
+In `tests/Squirrel.Api.Web.Tests/McpTests.cs`, with the in-memory stores:
+- `tools/list` contains `list_topics` and `get_topic`, both read-only.
+- Seeded topic with a digest, 2 items, a `book` and a `project` entity -> `get_topic` output holds the digest, both items and both entities with `status`.
+- Digest text with an injection line -> output wraps it in the untrusted-content fence (same assertion as the `get_item` test).
+- Unknown topic id -> tool error with the 404 message. Topic of another owner -> tool error, no data.
+- Caller not on the allow-list -> tool error (same as `search_items`).
+- Command: `dotnet test Squirrel.slnx --filter "FullyQualifiedName~McpTests"`.
+
+### PR proof
+Captured output of an MCP `tools/call` for `list_topics` and `get_topic` against a seeded test host, as fenced blocks in the PR. No UI.
+"""
+acceptance = ["list_topics and get_topic are listed as read-only MCP tools", "get_topic returns digest, items and entities with status inside the untrusted fence", "Access is refused for other owners and unknown callers"]
