@@ -1,6 +1,7 @@
 lockfile_version: '4'
-apm_version: 0.39.2
+apm_version: 0.42.0
 manifest_targets:
+- agent-skills
 - claude
 dependencies:
 - repo_url: xebia/xms-factory

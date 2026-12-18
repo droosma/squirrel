@@ -8,6 +8,7 @@ author: Developer
 # Accepted values: agent-skills, antigravity, claude, codex, copilot, cursor, gemini, grok-bot, grok-build, hermes, kiro, opencode, windsurf
 targets:
   - claude
+  - agent-skills
 dependencies:
   apm:
     - Xebia/xms-factory

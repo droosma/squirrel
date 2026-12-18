@@ -11,10 +11,6 @@ source = "https://github.com/xebia/xms-factory"
 # Follow xms-factory main: release builds cannot open the newer state database.
 channel = "main"
 
-[operator]
-# Accountable human, assigned to every claimed issue. "@me" = the gh user.
-login = "@me"
-
 [labels]
 claimed = "factory:claimed"
 blocked = "factory:blocked"
@@ -30,29 +26,25 @@ priority_prefix = "priority:"
 claimable_kinds = ["task"]
 unlabeled_is_task = false
 
-[wip]
-# Claimed issues per operator, and the number of pooled worktrees.
-limit = 3
-
 [worktrees]
 path_template = "../{repo}.worktrees/slot-{slot}"
 branch_template = "factory/{issue}-{slug}"
-# Commands that warm a fresh worktree (example):
-# warmup = [["cargo", "build"], ["npm", "ci"]]
-warmup = [["dotnet", "build", "Squirrel.slnx"]]
 
 [agent]
-# One harness runs every role. Set review_model to turn on pull request review.
 harness = "claude"
 model = "sonnet"
 
-[worker]
+[agent.worker]
 implement_prompt = ".factory/prompts/implement.md"
 fix_prompt = ".factory/prompts/fix.md"
-collapse_prompt = true
 
-[terminal]
+[agent.reviewer]
+timeout_seconds = 600
+
+[runtime]
 launcher = "herdr"
+wip_limit = 3
+warmup_command = [["dotnet", "build", "Squirrel.slnx"]]
 
 [verify]
 fail_fast = false
@@ -74,19 +66,15 @@ steps = [
 ]
 
 [verify.review]
-timeout_seconds = 600
 blocking_severities = ["high", "critical"]
 
 [submit]
 template = ".factory/templates/pull_request.md"
 title_template = "{issue.title} (#{issue.number})"
-draft = false
 
 [shepherd]
 merge_method = "rebase"
 # "required": a human approval is needed. "bypass_when_green": merge without
 # approval when CI is green and no review feedback is open.
 approval = "bypass_when_green"
-# Treat sessions with no state activity for this many seconds as stale.
-worker_stale_after_seconds = 3600
 max_review_rounds = 3
