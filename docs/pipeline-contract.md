@@ -36,7 +36,7 @@ Plain JSON, UTF-8, no base64 wrapping. Message TTL is `-1` (never expires).
 | `itemId` | string | The item id. |
 | `reason` | string | `captured`, `reprocess` or `sweep`. |
 | `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract`, `summarise`, `links`, `follow`, `distil` or `confirm`. Absent means `fetch`. See "Runs and resume". |
-| `kind` | string, optional | What the job does. Absent (null) means `pipeline`: run the item's plan. Other kinds (D93, D94): `topic-digest` (`itemId` is the digest run id) and `distil-backfill` (`itemId` is the literal `distil-backfill`), both in lane `knowledge`. See "Digest runs and backfill". A worker that does not know the kind poisons the job. |
+| `kind` | string, optional | What the job does. Absent (null) means `pipeline`: run the item's plan. Other kinds (D93, D94, D97 to D101): `topic-digest` (`itemId` is the digest run id) and `distil-backfill` (`itemId` is the literal `distil-backfill`), both in lane `knowledge`, and `owner-backfill` (`itemId` is the literal `owner-backfill`, default lane). See "Digest runs and backfill" and "Owner backfill". A worker that does not know the kind poisons the job. |
 | `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. Items with `sourceType` `youtube` or `podcast`, and `instagram` items whose URL path has a `/reel/` or `/reels/` segment, get lane `media` (D77, D86, D95); every other item gets null. Lane `knowledge` (D83) holds only follow-up jobs with `reason` `reprocess` and `fromStep` `distil`. |
 
 Absent optional fields are not written, so a message of the previous release is a valid message.
@@ -96,6 +96,18 @@ The runner sets `progress` to `null` in the same update that sets a final status
 - A run that ends `blocked-quota` releases the job with `Worker:QuotaDelay`; any other finished run completes it.
 - Complete, abandon, release and poison respect a lost lease: when one returns false, the worker logs it and changes nothing else. On poison the worker sets the item to `failed` before it calls the queue, so a poison that finds the lease lost still leaves the item `failed`. The reason: a poison that throws leaves the job in the queue, and the next claim poisons it again (CQ-6).
 - The sweep (D19) runs only when the queue is empty for the lanes in `Worker:Lanes` (`IsEmpty(lanes)`). A job in a lane the worker does not serve does not stop the sweep, and the sweep skips items of such a lane (no other worker is known to claim them). Then it queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`. So it never queues a second job for an item that has one. Items stuck during a backlog wait until the backlog is done.
+
+## Owner backfill (D97 to D101)
+
+Job kind `owner-backfill` gives the items that were stored before item ownership (capture contract v8) the owner they get at read time. Like `distil-backfill`, it is not per item: `itemId` is the literal `owner-backfill`. It runs in the default lane:
+
+```json
+{ "itemId": "owner-backfill", "reason": "sweep", "kind": "owner-backfill" }
+```
+
+The worker queues one of these jobs at start when an instance owner is set (the setting `Auth:Owner`, falling back to `Knowledge:Owner`; D99) and items with no owner exist. The job assigns the instance owner to at most 500 items without an owner per batch and runs again until none are left, so a cancel or a crash only delays it. A row that already has an owner never changes. Without an instance owner, the job completes with a warning and changes nothing.
+
+Azure has no worker (D47): nothing fills old rows there (D101). Cosmos items stay without an owner, and the read-time rule of the capture contract ("Items stored before v8") is their only owner.
 
 ## Plan (D51)
 
