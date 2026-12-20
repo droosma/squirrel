@@ -105,7 +105,13 @@ Job kind `owner-backfill` gives the items that were stored before item ownership
 { "itemId": "owner-backfill", "reason": "sweep", "kind": "owner-backfill" }
 ```
 
-The worker queues one of these jobs at start when an instance owner is set (the setting `Auth:Owner`, falling back to `Knowledge:Owner`; D99) and items with no owner exist. The job assigns the instance owner to at most 500 items without an owner per batch and runs again until none are left, so a cancel or a crash only delays it. A row that already has an owner never changes. Without an instance owner, the job completes with a warning and changes nothing.
+A worker whose `Worker:Lanes` includes `default` queues one of these jobs at start when an instance owner is set (the setting `Auth:Owner`, falling back to `Knowledge:Owner`; D99) and items with no owner exist. The queue port cannot return or look up a job (D50), so the worker cannot check whether one is already queued: several workers or several restarts before the first job runs can each queue one. That is acceptable because the job is idempotent and the rules below keep duplicates bounded:
+
+- **Batch:** the job assigns the instance owner to at most 500 items without an owner, with each update conditioned on the row still having no owner. A row that already has an owner never changes, and two jobs cannot overwrite each other's work.
+- **Continuation:** a full batch (500 rows) means more may be left, so the job queues exactly one successor `owner-backfill` job and completes; a short batch means none are left and the job completes. Every job queues at most one successor, so the number of live `owner-backfill` jobs never grows past the number of worker starts, and each chain ends when the rows run out.
+- **A cancel or a crash** only delays it: the lease ends, the job is visible again, and the next claim runs the same idempotent batch.
+
+Without an instance owner, the job completes with a warning and changes nothing.
 
 Azure has no worker (D47): nothing fills old rows there (D101). Cosmos items stay without an owner, and the read-time rule of the capture contract ("Items stored before v8") is their only owner.
 

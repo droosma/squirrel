@@ -16,7 +16,9 @@ Every item stores its owner: the `(provider, userId)` of the user who captured i
 
 ### Every item route is scoped to the caller
 
-These routes list or read items, and each one shows only the caller's items: `GET /api/captures`, `GET /api/captures/counts`, `GET /api/tags`, `GET /api/captures/{id}`, `PATCH /api/captures/{id}`, `DELETE /api/captures/{id}`, `POST /api/captures/{id}/reprocess`, the `/api/live` socket and the MCP tools `search_items`, `get_item` and `list_tags`. An id that exists for another user answers 404 `not-found`, the same body as an unknown id: a caller cannot tell the two apart.
+These routes list or read items, and each one shows only the caller's items: `GET /api/captures`, `GET /api/captures/counts`, `GET /api/tags`, `GET /api/captures/{id}`, `PATCH /api/captures/{id}`, `DELETE /api/captures/{id}`, `POST /api/captures/{id}/reprocess`, the `/api/live` socket and the MCP tools `search_items`, `get_item` and `list_tags`. On these routes an id that exists for another user answers 404 `not-found`, the same body as an unknown id: a caller cannot tell the two apart. `POST /api/captures` is the one exception: it answers 409 `id-taken` for another owner's id (next section), so a POST does show whether an id exists. That is acceptable: the id is a client-generated UUID, so it is hard to guess, and the 409 reveals nothing about the other user's item beyond the fact that the id is taken.
+
+The v7 knowledge routes (`GET /api/topics` and `GET /api/topics/{id}`) are not in this list: they read the knowledge store, which is scoped to the instance owner's `Knowledge:Owner` (D83, D99), not to the item owner. A second user's captures still distil into the instance owner's graph, and the instance owner sees them on these routes. This is a known gap (DESIGN.md D97) that the multi-user direction (Parked) closes.
 
 ### Items stored before v8
 
@@ -25,6 +27,8 @@ Items stored before this release have no owner. They count as the instance owner
 ### POST /api/captures: 409 id-taken
 
 A POST whose `id` exists for another owner answers 409 `{ "error": "id-taken", "message": "<text>" }` (the response table of "POST /api/captures"). A retry by the same owner keeps the 200: the client-generated id is a dedup key per owner (D11).
+
+A 409 is final for that id: resending the same id answers 409 again. A client with a retrying outbox must not retry the same id; it drops the entry or generates a new `id` and resends the capture once. Because ids are client-generated UUIDs, a 409 means the id collided with another user's item (a reused id or a client bug).
 
 ## What is new in v7
 
@@ -270,7 +274,7 @@ Responses:
 | 400 | Invalid body, or no URL can be resolved | `{ "error": "<code>", "message": "<text>" }` |
 | 401 | Not logged in | none (no redirect) |
 | 403 | Logged in, but not on the allow-list | none |
-| 409 | **(v8)** An item with this `id` exists and its owner is another user | `{ "error": "id-taken", "message": "<text>" }` |
+| 409 | **(v8)** An item with this `id` exists and its owner is another user. Final for this id: do not resend it; drop the entry or use a new `id` (see "POST /api/captures: 409 id-taken") | `{ "error": "id-taken", "message": "<text>" }` |
 
 Error codes for 400: `invalid-body`, `unsupported-schema-version`, `invalid-id`, `invalid-captured-at`, `invalid-client`, `note-too-long`, `no-url`, **(v2)** `invalid-tags`.
 The server stores `capturedAt` as fixed-width UTC (`yyyy-MM-ddTHH:mm:ss.fffZ`), so string order is time order. It accepts any ISO 8601 offset.
