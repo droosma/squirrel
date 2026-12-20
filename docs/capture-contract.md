@@ -1,10 +1,30 @@
-# Capture contract v7
+# Capture contract v8
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v8
+
+v8 gives every item an owner and scopes every item route to the caller (DESIGN.md D97 to D101). It is additive: request bodies do not change and the `schemaVersion` of capture bodies stays 2. Both hosts scope their reads; only the self-hosted host runs the backfill job that fills the owner of old items.
+
+### Item owner
+
+Every item stores its owner: the `(provider, userId)` of the user who captured it. The server sets it from the caller's identity; a client never sends it and never sees it. The stored fields are `ownerProvider` and `ownerUserId` (see "CaptureItem"); they are stored but not returned.
+
+### Every item route is scoped to the caller
+
+These routes list or read items, and each one shows only the caller's items: `GET /api/captures`, `GET /api/captures/counts`, `GET /api/tags`, `GET /api/captures/{id}`, `PATCH /api/captures/{id}`, `DELETE /api/captures/{id}`, `POST /api/captures/{id}/reprocess`, the `/api/live` socket and the MCP tools `search_items`, `get_item` and `list_tags`. An id that exists for another user answers 404 `not-found`, the same body as an unknown id: a caller cannot tell the two apart.
+
+### Items stored before v8
+
+Items stored before this release have no owner. They count as the instance owner's: the setting `Auth:Owner` (`provider:userId`, the same format as the allow-list entries), falling back to `Knowledge:Owner`. Only the instance owner sees an item with no owner. A one-time worker job (`owner-backfill`, `docs/pipeline-contract.md` "Owner backfill") fills the owner column of these items for real; the read-time rule stays until then. With neither setting set, items with no owner are visible to nobody and the hosts log a warning.
+
+### POST /api/captures: 409 id-taken
+
+A POST whose `id` exists for another owner answers 409 `{ "error": "id-taken", "message": "<text>" }` (the response table of "POST /api/captures"). A retry by the same owner keeps the 200: the client-generated id is a dedup key per owner (D11).
 
 ## What is new in v7
 
@@ -246,10 +266,11 @@ Responses:
 | Status | When | Body |
 |---|---|---|
 | 201 | New item stored and queued | `{ "id": "...", "status": "captured" }` |
-| 200 | An item with this `id` already exists | `{ "id": "...", "status": "<current status>" }` |
+| 200 | **(v8)** An item with this `id` already exists for the caller | `{ "id": "...", "status": "<current status>" }` |
 | 400 | Invalid body, or no URL can be resolved | `{ "error": "<code>", "message": "<text>" }` |
 | 401 | Not logged in | none (no redirect) |
 | 403 | Logged in, but not on the allow-list | none |
+| 409 | **(v8)** An item with this `id` exists and its owner is another user | `{ "error": "id-taken", "message": "<text>" }` |
 
 Error codes for 400: `invalid-body`, `unsupported-schema-version`, `invalid-id`, `invalid-captured-at`, `invalid-client`, `note-too-long`, `no-url`, **(v2)** `invalid-tags`.
 The server stores `capturedAt` as fixed-width UTC (`yyyy-MM-ddTHH:mm:ss.fffZ`), so string order is time order. It accepts any ISO 8601 offset.
@@ -560,7 +581,8 @@ Rename and merge of tags are not in v2.
 - `settled` is sent when an id is no longer in status `processing`. The client then reads the item with `GET /api/captures/{id}`.
 - `created` is sent once for a capture that appears after the host first read the store for this socket (any client: share target, extension, PWA form).
   The host detects it in the shared once-per-second loop: the loop also reads the newest page of items (`capturedAt` order, archived too) and remembers the ids it has seen.
-  The first read after the loop starts only fills that set, so an item stored before the connect gets no message. There is no per-user data: every allowed user may read every capture.
+  The first read after the loop starts only fills that set, so an item stored before the connect gets no message.
+  **(v8)** The host reads the page with the scope of the socket's caller: `progress`, `settled` and `created` carry only items the caller can see, so a capture by another user sends nothing to this socket.
   An item whose `capturedAt` is older than the whole newest page is not seen. The client reads the item with `GET /api/captures/{id}`.
   A client that reconnects reads the first page of `GET /api/captures` again, because it may have missed messages while it was disconnected.
 - The host checks the allow-list for each open socket once per second. A user who leaves the allow-list gets close code 1008.
@@ -573,6 +595,7 @@ Rename and merge of tags are not in v2.
 | Field | Type | Notes |
 |---|---|---|
 | `id` | string | Client-generated UUID. Also the Cosmos partition key (`/id`). |
+| `ownerProvider`, `ownerUserId` | string or null | **(v8)** The owner of the item: the `(provider, userId)` of the user who captured it, set by the server from the caller. **Stored, never returned**: no response carries these two fields. `null` for items stored before v8, until the `owner-backfill` job fills them (DESIGN.md D98). |
 | `schemaVersion` | int | **(v2)** The version of the stored item shape. A v2 server writes `2` for every new item, also from a v1 body. Items stored before v2 keep `1`. Clients must not depend on this value. |
 | `url` | string | The resolved URL. |
 | `title`, `text`, `note` | string or null | As received. `note` can change by PATCH. |
