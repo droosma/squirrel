@@ -1,0 +1,1553 @@
+# Consume what I saved: recall, written answers, a reading queue, and per-user ownership.
+# Design interview with the operator on 2026-12-20 (Chief of Staff session). Factory 0.7 plan format.
+#   factory plan check .factory/plans/consume.toml
+#   factory plan apply .factory/plans/consume.toml --dry-run
+#
+# Schema chain: every task that adds a migration is chained with blocked_by in merge order:
+#   owner.migration -> recall.postgres -> queue.postgres -> asks.postgres
+# Each takes the next free migration name/timestamp after its blocker merges, and renumbers if needed.
+
+[[goal]]
+key = "consume"
+title = "Consume what I saved: recall, answers and a reading queue"
+priority = "p1"
+body = """
+### Outcome
+The owner can get things back out of Squirrel, not only put them in:
+
+- Ask a recall question ("I remember something about X, what can you tell me") and get ranked evidence at once, then a short written answer with citations to the items.
+- Work through a reading queue of new items, one tap per item (Done or Archive).
+- Let other agents use the collection as a reference over MCP (`recall`, `list_queue`, `list_asks`, `get_ask`), read-only.
+- Every item has an owner and every read is scoped to the caller, so the later multi-user work (colleagues, each with their own graph) starts on a correct base.
+
+### Why now
+Ingestion is broad (web, YouTube, podcasts, reels, link follow, distil, confirm, research, digest), but reading back is thin. The list searches only `note`, `title`, `displayTitle`, `url`, `summary` and tags by substring (`src/Squirrel.Adapters/Postgres/PostgresCaptureStore.cs:84-90`), and there is no read state. The collection grows and the owner cannot use it. Items have no owner (`CaptureItem`, `src/Squirrel.Core/Contract.cs:129-153`): every allow-listed user sees every item, and the live socket says "every allowed user may read every capture" (`docs/capture-contract.md`, "Live updates").
+
+### Context and constraints
+Decisions from the design interview (2026-12-20). Each slice writes its part into the contract docs and DESIGN.md (next free D-numbers) in its first task, before code:
+
+1. **Owner.** Items store `ownerProvider`/`ownerUserId` from the caller at capture. Every item read and write is scoped to the caller. A row with no owner counts as the instance owner's: setting `Auth:Owner` (`provider:userId`), falling back to `Knowledge:Owner`. A worker job fills missing owners once. Expand-only migration (nullable columns).
+2. **Recall search.** PostgreSQL full-text search with the language-neutral `simple` configuration (Dutch and English mixed) over item fields, the `text` artifact, claims, entities and topics. An entity or topic hit pulls in its linked items. One port (`IRecallStore`) so vectors (pgvector, possible on Ubuntu since D87) can join later without client changes.
+3. **Ask.** PWA: evidence at once, then a job of kind `ask` (own lane `ask`, polled first) writes a short answer with citations from the collection only (no web). Citations are checked against the evidence. Asks are kept per user and can be reopened and rerun. No follow-up turns. MCP returns evidence only; the calling agent writes its own answer.
+4. **Reading queue.** Per-user state keyed by `(provider, userId, itemId)`. New items enter by default; an "Add to reading queue" switch on the note page (on by default) keeps a share out. Items saved before the feature stay out; "Queue this" adds any item. Done or Archive removes it. Newest first, oldest-first switch, topic and tag filters, a time estimate per card.
+5. **PWA = web page.** New views work on a phone and at desktop width.
+
+Rules for every task: CLAUDE.md (contract first, shared adapter suites, expand/contract migrations, identity only as `(provider, userId)`, authorize on immutable ids). Azure is capture-only (D47): the Functions host stores and scopes the owner on captures, but maps no recall, ask or queue routes, and Cosmos implements no new store. Model output and stored text are untrusted (D21, D69). Usage limits use `blocked-quota` handling (D52). MCP tokens stay scope `read` (D68).
+
+### Out of scope
+Shared items and join points between users' graphs, sharing with colleagues, asking about another user's graph, joint research threads, vector search, follow-up questions on an ask, ranked queue ordering, MCP write tools, public share links, a queue switch in the browser extension.
+
+### Goal acceptance criteria
+- [ ] Every slice is complete and the goal audit has findings resolved or tracked.
+"""
+
+# =====================================================================
+# Slice 1: owner
+# =====================================================================
+
+[[goal.slice]]
+key = "owner"
+title = "Items have an owner and every read is scoped to the caller"
+priority = "p1"
+body = """
+### Capability and user flow
+When a user captures an item (PWA share, note page, extension, either host), the item stores that user as owner. Every route that lists or reads items (`GET /api/captures`, `/counts`, `/api/tags`, `GET/PATCH/DELETE /api/captures/{id}`, `/reprocess`, `/api/live`, the MCP item tools) shows only the caller's items. Another user's item answers 404. Items saved before this slice belong to the instance owner (`Auth:Owner`): first by a read-time rule, then for real after a one-time worker job fills the columns.
+
+### Context and background
+`CaptureItem` (`src/Squirrel.Core/Contract.cs:129-153`) has no owner. `ICaptureStore` (`src/Squirrel.Core/Ports.cs:6-46`) reads without one. `CaptureEndpoints` (`src/Squirrel.Core/CaptureEndpoints.cs`) checks only the allow-list. `CallerIdentity(Provider, UserId, DisplayName)` is in `src/Squirrel.Core/AllowList.cs:9`. The knowledge store is already owner-scoped (`KnowledgeOwner`, `src/Squirrel.Core/KnowledgeStore.cs:4`), owner from `Knowledge:Owner` (`src/Squirrel.Worker/WorkerSetup.cs:92`). Capture store adapters: in-memory (`src/Squirrel.Adapters/InMemoryAdapters.cs`), PostgreSQL (`src/Squirrel.Adapters/Postgres/PostgresCaptureStore.cs`) and Cosmos (`src/Squirrel.Adapters/CosmosCaptureStore.cs`), all run by `tests/Squirrel.Adapters.Tests/CaptureStoreContract.cs`. The live hub is `src/Squirrel.Api.Web/LiveProgress.cs`.
+
+### Design and constraints
+- `ItemOwner(Provider, UserId)` in Core; `CaptureItem.Owner` nullable; stored as `ownerProvider`/`ownerUserId`, not returned to clients.
+- Store reads take `OwnerScope(Owner, IncludeUnowned)`. Core decides who the instance owner is (`OwnerPolicy`); the store does not.
+- `POST /api/captures` with an id that exists for another owner answers 409 `id-taken`; the same owner keeps the idempotent 200.
+- PostgreSQL: one additive migration with nullable `owner_provider`, `owner_user_id` and an index `(owner_provider, owner_user_id, captured_at desc)`. Cosmos: two optional properties. The previous release ignores them, so rollback by restart works.
+- `Auth:Owner` is read by both hosts and the worker, falling back to `Knowledge:Owner`. With neither set, unowned rows are visible to nobody and the hosts log a warning.
+
+### Out of scope
+Sharing items, shared items or join points, ownership UI, owner on knowledge rows (they have one).
+
+### Slice acceptance criteria
+- [ ] A capture stores the caller as owner on every adapter (shared suite).
+- [ ] A second allow-listed user sees none of the first user's items on any route, including live and MCP; direct id access gives 404.
+- [ ] Old rows are visible to the instance owner before and after the backfill job.
+- [ ] Slice audit is complete with findings resolved or tracked.
+"""
+
+[[goal.slice.task]]
+key = "owner.contract"
+type = "docs"
+scope = "contract"
+title = "Define item ownership and per-caller scoping in the contracts"
+priority = "p1"
+body = """
+### What to build
+Docs only, before code (CLAUDE.md: change the contract first). Files:
+- `docs/capture-contract.md`: "What is new in v<next>": items have an owner; every item route is scoped to the caller; another user's id gives 404; `POST /api/captures` with an id owned by someone else gives 409 `{ "error": "id-taken" }`; the live socket sends only the caller's items (replace "There is no per-user data: every allowed user may read every capture"). Add `ownerProvider`, `ownerUserId` (stored, not returned) to the stored CaptureItem table.
+- `docs/pipeline-contract.md`: job kind `owner-backfill` (`itemId` is the literal `owner-backfill`, default lane).
+- `DESIGN.md`: decision rows (next free D-numbers) for the owner model, the read-time rule for unowned rows, `Auth:Owner` with fallback `Knowledge:Owner`, 409 `id-taken`, Azure stores the owner but runs no backfill. Under "Parked", record the multi-user direction from the interview: each user has their own graph; an item saved by several users is the join point; asking about another user's graph and joint research threads come later.
+
+### Value
+The store, endpoint and worker tasks build to one written rule, and the multi-user direction is recorded where future design work finds it.
+
+### Program design
+No interface changes (docs only). The text fixes these names for later tasks:
+```csharp
+public readonly record struct ItemOwner(string Provider, string UserId);
+// setting: Auth:Owner = "github:12345"  (fallback: Knowledge:Owner)
+// error:   409 { "error": "id-taken", "message": "..." }
+// job:     { "itemId": "owner-backfill", "reason": "sweep", "kind": "owner-backfill" }
+```
+
+### Test plan
+- `grep -n "every allowed user may read every capture" docs/` returns nothing.
+- `dotnet build Squirrel.slnx` and `factory verify` pass.
+
+### PR proof
+Text output is enough. Paste the new contract section headings and the grep output.
+"""
+acceptance = [
+  "`docs/capture-contract.md` defines owner scoping for every item route, 404 for another user's id and 409 id-taken",
+  "`docs/pipeline-contract.md` defines job kind owner-backfill",
+  "`DESIGN.md` has decision rows for the owner model and a Parked note for the multi-user direction",
+]
+
+[[goal.slice.task]]
+key = "owner.model"
+type = "feat"
+scope = "core"
+title = "Add ItemOwner, OwnerScope and OwnerPolicy to Core"
+priority = "p1"
+blocked_by = ["owner.contract"]
+body = """
+### What to build
+In `src/Squirrel.Core` only:
+- New file `src/Squirrel.Core/Ownership.cs`: `ItemOwner`, `OwnerScope`, `OwnerPolicy`.
+- `src/Squirrel.Core/Contract.cs`: `CaptureItem` gets nullable `Owner` (JSON `ownerProvider`, `ownerUserId`, ignored when null); `CaptureItem.Create` takes an optional owner.
+- `src/Squirrel.Core/CaptureService.cs`: pass `null` for now (enforcement is `owner.enforce`).
+- Tests in `tests/Squirrel.Core.Tests/OwnershipTests.cs`.
+No store or endpoint behaviour changes.
+
+### Value
+Shared types for every later task, with the instance-owner rule in one tested place.
+
+### Program design
+```csharp
+public readonly record struct ItemOwner(string Provider, string UserId)
+{
+    public static ItemOwner? Parse(string? value);          // "provider:userId", null when empty or malformed
+}
+public sealed record OwnerScope(ItemOwner Owner, bool IncludeUnowned);
+public sealed class OwnerPolicy(ItemOwner? instanceOwner)
+{
+    public ItemOwner? InstanceOwner { get; } = instanceOwner;
+    public static OwnerPolicy FromConfiguration(string? authOwner, string? knowledgeOwner); // Auth:Owner wins
+    public OwnerScope ScopeFor(CallerIdentity caller);       // IncludeUnowned only for the instance owner
+}
+```
+
+### Test plan
+| Input | Expected |
+|---|---|
+| `ItemOwner.Parse("github:12")` | `("github","12")` |
+| `Parse("github")`, `Parse("")`, `Parse(null)` | null |
+| `FromConfiguration("github:1", "github:2")` | instance owner `github:1` |
+| `FromConfiguration(null, "github:2")` | `github:2` |
+| `FromConfiguration(null, null)`, `ScopeFor(any)` | `IncludeUnowned == false` |
+| `ScopeFor(caller github:1)` with instance `github:1` | `IncludeUnowned == true` |
+| `CaptureItem` with owner serialized and read back | owner round-trips; null owner writes no fields |
+Command: `dotnet test tests/Squirrel.Core.Tests --filter Ownership`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste the output of `dotnet test tests/Squirrel.Core.Tests --filter Ownership`.
+"""
+acceptance = [
+  "`dotnet test tests/Squirrel.Core.Tests --filter Ownership` passes the cases in the test plan",
+  "CaptureItem serializes the owner and writes no owner fields when it is null",
+]
+
+[[goal.slice.task]]
+key = "owner.migration"
+type = "feat"
+scope = "adapters"
+title = "Store the item owner in PostgreSQL with an additive migration"
+priority = "p1"
+blocked_by = ["owner.model"]
+body = """
+### What to build
+In `src/Squirrel.Adapters/Postgres`:
+- `SquirrelDbContext.cs`: map `CaptureItem.Owner` to nullable `owner_provider`, `owner_user_id`; index `(owner_provider, owner_user_id, captured_at desc)`.
+- Migration `ItemOwner` (`dotnet ef migrations add ItemOwner`): `AddColumn` nullable x2 and `CreateIndex` only. First migration of the schema chain; take the next free timestamp.
+- `tests/Squirrel.Adapters.Tests/CaptureStoreContract.cs`: shared case "owner round-trips" (create with owner, get, owner equal; create without owner, get, null). In-memory and Cosmos store the record as is; confirm they pass the case.
+
+### Value
+The owner survives in the database; later reads can filter on it.
+
+### Program design
+No interface changes. EF mapping:
+```csharp
+capture.OwnsOne(c => c.Owner, o => { o.Property(x => x.Provider).HasColumnName("owner_provider");
+                                     o.Property(x => x.UserId).HasColumnName("owner_user_id"); });
+// or two shadow-free columns via a value conversion if OwnsOne on a struct is not supported
+```
+
+### Test plan
+- Shared case passes on in-memory and PostgreSQL (Testcontainers).
+- The generated migration contains only `AddColumn(nullable: true)` and `CreateIndex` (assert in a test that reads the migration operations, or review the file).
+- Existing suite still green: the old release's queries run on the new schema.
+- Command: `dotnet test tests/Squirrel.Adapters.Tests --filter "Backend!=AzureEmulators"`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste the shared-suite result lines for in-memory and PostgreSQL and the `Up()` body of the migration.
+"""
+acceptance = [
+  "The owner round-trip case passes on in-memory and PostgreSQL",
+  "The ItemOwner migration only adds nullable columns and an index",
+]
+
+[[goal.slice.task]]
+key = "owner.scope"
+type = "feat"
+scope = "adapters"
+title = "Scope capture store reads by owner in every adapter"
+priority = "p1"
+blocked_by = ["owner.migration"]
+body = """
+### What to build
+- `src/Squirrel.Core/Ports.cs`: `ICaptureStore` read and user-write methods take `OwnerScope`; add `AssignMissingOwnerAsync`. Worker paths (`GetAsync(id)`, `UpdatePipelineAsync`) keep unscoped overloads. `CreateResult` gains `ExistingOwner`.
+- `src/Squirrel.Adapters/InMemoryAdapters.cs`, `src/Squirrel.Adapters/Postgres/PostgresCaptureStore.cs`, `src/Squirrel.Adapters/CosmosCaptureStore.cs`: implement the filter.
+- `tests/Squirrel.Adapters.Tests/CaptureStoreContract.cs`: scope cases.
+Callers in Core and hosts pass `new OwnerScope(instanceOwner-or-caller, IncludeUnowned: true)` mechanically so behaviour stays the same until `owner.enforce`; keep that change to call sites only. This task necessarily touches the port and its three adapters together, because the port change does not compile without them.
+
+### Value
+Every adapter answers owner-scoped reads the same way, proven by the shared suite.
+
+### Program design
+```csharp
+Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken ct);
+Task<CaptureCounts> CountAsync(OwnerScope scope, CaptureQuery query, CancellationToken ct);
+Task<CaptureItem?> GetAsync(OwnerScope scope, string id, CancellationToken ct);              // null when out of scope
+Task<CaptureItem?> UpdateAsync(OwnerScope scope, string id, Func<CaptureItem, CaptureItem> change, CancellationToken ct);
+Task<bool> DeleteAsync(OwnerScope scope, string id, CancellationToken ct);
+Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken ct);
+Task<int> AssignMissingOwnerAsync(ItemOwner owner, int max, CancellationToken ct);
+```
+PostgreSQL filter: `(owner_provider = @p AND owner_user_id = @u) OR (@includeUnowned AND owner_provider IS NULL)`.
+
+### Test plan
+| Case | Expected |
+|---|---|
+| Owner A creates, scope A lists | listed |
+| Scope B lists, counts, tags | excluded |
+| Scope B get / update / delete | null / null / false, unchanged |
+| Unowned row, scope A + IncludeUnowned | listed |
+| Unowned row, scope A without IncludeUnowned | not listed |
+| CreateIfAbsent same id by B | `Existing`, `ExistingOwner == A` |
+| AssignMissingOwner(A, 2) with 3 unowned | 2, then 1, then 0 |
+Command: `dotnet test tests/Squirrel.Adapters.Tests --filter "Backend!=AzureEmulators"`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste the shared-suite result lines for in-memory and PostgreSQL.
+"""
+acceptance = [
+  "The scope cases in the test plan pass on in-memory and PostgreSQL",
+  "All existing tests pass with callers passing an IncludeUnowned scope",
+]
+
+[[goal.slice.task]]
+key = "owner.enforce"
+type = "feat"
+scope = "core"
+title = "Scope every capture endpoint to the caller"
+priority = "p1"
+blocked_by = ["owner.scope"]
+body = """
+### What to build
+In `src/Squirrel.Core`:
+- `CaptureService.cs`: create sets the owner from the caller; 409 `id-taken` when `ExistingOwner` differs.
+- `CaptureEndpoints.cs`: take `OwnerPolicy` and pass `policy.ScopeFor(caller)` to every store call; out-of-scope ids give 404.
+- Tests in `tests/Squirrel.Core.Tests/CaptureEndpointsOwnerTests.cs`.
+MCP item tools call `CaptureEndpoints`, so they inherit the scoping.
+
+### Value
+A second allow-listed person sees only their own items on every HTTP and MCP route.
+
+### Program design
+```csharp
+public sealed class CaptureEndpoints(CaptureService service, AllowList allowList, OwnerPolicy owners, ILogger<CaptureEndpoints> logger)
+// each method: deny check -> var scope = owners.ScopeFor(caller!) -> service.XAsync(scope, ...)
+public sealed record ErrorResponse(string Error, string Message); // "id-taken"
+```
+
+### Test plan
+In-memory store, callers A (instance owner) and B:
+- A posts item 1; B lists -> 0; B GET/PATCH/DELETE/reprocess item 1 -> 404 each.
+- B posts id 1 -> 409 `id-taken`; A posts id 1 again -> 200.
+- Seeded unowned item: A sees it, B does not.
+Command: `dotnet test tests/Squirrel.Core.Tests`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste the test output of `CaptureEndpointsOwnerTests`.
+"""
+acceptance = [
+  "Another user's id gives 404 on get, patch, delete and reprocess",
+  "A clashing POST gives 409 id-taken and a same-owner retry gives 200",
+]
+
+[[goal.slice.task]]
+key = "owner.hosts"
+type = "feat"
+scope = "api-web"
+title = "Wire OwnerPolicy into both hosts and scope live updates"
+priority = "p1"
+blocked_by = ["owner.enforce"]
+body = """
+### What to build
+- `src/Squirrel.Api.Web/Program.cs` and `src/Squirrel.Api/Program.cs`: register `OwnerPolicy.FromConfiguration(config["Auth:Owner"], config["Knowledge:Owner"])`; web host logs a warning when it has no instance owner.
+- `src/Squirrel.Api.Web/LiveProgress.cs`: `LiveProgressHub` sends `progress`, `settled` and `created` only for the socket caller's items (scope from the socket's caller).
+- Tests in `tests/Squirrel.Api.Web.Tests` (live and MCP scoping).
+
+### Value
+Live updates and MCP stop leaking items between users.
+
+### Program design
+```csharp
+public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, Func<AllowList> allowList, OwnerPolicy owners, ILogger<LiveProgressHub> logger)
+// per socket: var scope = owners.ScopeFor(caller); read pages with scope
+```
+
+### Test plan
+- Socket of B receives no `created` for A's capture; socket of A does.
+- MCP `search_items` with B's token does not return A's item.
+- Host starts with neither setting -> warning logged, unowned rows hidden.
+Command: `dotnet test tests/Squirrel.Api.Web.Tests`, then `factory verify`.
+
+### PR proof
+Screen: the PWA list in two browser profiles side by side, user A with items and user B empty.
+Capture route: run the web host locally with the fake login (README "Run locally") for two test users, then take a screenshot and upload and embed the PNG.
+Data: three captures made by user A.
+Fallback: if a browser cannot run in the worker environment, paste `curl -i` output of B's `GET /api/captures/{A's id}` returning 404 and one line that gives the reason.
+"""
+acceptance = [
+  "The live socket only reports the caller's items",
+  "MCP item tools only return the token user's items",
+]
+
+[[goal.slice.task]]
+key = "owner.backfill"
+type = "feat"
+scope = "worker"
+title = "Fill the owner of old items with an owner-backfill job"
+priority = "p1"
+blocked_by = ["owner.scope"]
+body = """
+### What to build
+- New `src/Squirrel.Worker/OwnerBackfillJob.cs`: `IKindJob` with kind `owner-backfill`; calls `AssignMissingOwnerAsync(instanceOwner, 500)` until 0.
+- `src/Squirrel.Worker/WorkerSetup.cs`: register the job and `OwnerPolicy`; at start, when an instance owner is set and an unowned row exists, queue one `owner-backfill` job.
+- Tests in `tests/Squirrel.Worker.Tests/OwnerBackfillJobTests.cs`.
+Azure has no worker (D47); nothing changes there.
+
+### Value
+Old items get a real owner, so the read-time rule becomes a safety net.
+
+### Program design
+```csharp
+public sealed class OwnerBackfillJob(ICaptureStore store, OwnerPolicy policy, ILogger<OwnerBackfillJob> log) : IKindJob
+{
+    public string Kind => "owner-backfill";
+    public Task<KindJobResult> RunAsync(ProcessingMessage message, bool finalAttempt, CancellationToken ct);
+}
+```
+Dispatch already exists: `JobProcessor.cs:77`.
+
+### Test plan
+- 1 200 unowned rows -> all assigned in 3 batches; a second run assigns 0.
+- Rows owned by B unchanged.
+- No instance owner -> nothing queued at start; a queued job ends done with a warning.
+- Cancel after batch 1, rerun -> rest assigned.
+Command: `dotnet test tests/Squirrel.Worker.Tests`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste the test output and the worker log lines of one local run on PostgreSQL with `SELECT count(*) FROM captures WHERE owner_provider IS NULL` returning 0 afterwards.
+"""
+acceptance = [
+  "`dotnet test tests/Squirrel.Worker.Tests --filter OwnerBackfill` passes the cases in the test plan",
+  "Owned rows are never changed by the job",
+]
+
+[[goal.slice.task]]
+key = "owner.docs"
+type = "docs"
+role = "docs"
+title = "Document Auth:Owner and per-user items"
+priority = "p1"
+blocked_by = ["owner.contract", "owner.model", "owner.migration", "owner.scope", "owner.enforce", "owner.hosts", "owner.backfill"]
+body = """
+### What to build
+Update the pages that this slice changes: `README.md` ("Web host configuration": `Auth:Owner`, fallback, what a second allow-listed user sees; "Connect Claude Code (MCP)": tokens see only their user's items) and `deploy/` installer prompts or docs if they list settings. Do not document behaviour that the slice does not change.
+
+### Value
+Operators and agents read documentation that matches the code.
+
+### Program design
+Documentation only. No code or interface changes.
+
+### Test plan
+- Each changed behaviour of the slice appears in the page that owns it.
+- `factory docs check` exits 0.
+- Do not add tests that assert on wording.
+
+### PR proof
+Text output is enough. Paste the output of `factory docs check` and list the pages that changed.
+"""
+acceptance = ["`factory docs check` exits 0 and README.md documents Auth:Owner"]
+
+[[goal.slice.task]]
+key = "owner.audit"
+type = "chore"
+title = "Audit the item owner slice"
+priority = "p1"
+blocked_by = ["owner.contract", "owner.model", "owner.migration", "owner.scope", "owner.enforce", "owner.hosts", "owner.backfill", "owner.docs"]
+body = """
+### What to build
+Audit the completed owner slice and fix small findings: every store call outside the worker passes an `OwnerScope`; nothing authorizes on email or display name; contract, DESIGN.md and code agree; Cosmos and the Functions host behave as the contract says.
+
+### Value
+The base for multi-user is correct before recall, asks and the queue build on it.
+
+### Program design
+No interface changes unless small audit fixes require cleanup. Review integration coherence, duplicated code, behavioral tests and their mocks, and clear, consistently named module interfaces. Check that the docs task updated each documentation page that the slice changes.
+
+### Test plan
+Check that tests exercise real behavior rather than prose or ineffective mocks. Fix small findings here; create follow-up tasks for larger findings and keep the slice incomplete until they are resolved. Run `factory verify`.
+
+### PR proof
+Internal audit task; if no user-facing output changes, state why proof is not applicable.
+"""
+acceptance = ["The slice audit is complete and its findings are resolved or tracked"]
+
+# =====================================================================
+# Slice 2: recall
+# =====================================================================
+
+[[goal.slice]]
+key = "recall"
+title = "Recall search: ranked evidence for what do I know about X"
+priority = "p1"
+body = """
+### Capability and user flow
+The owner opens the new **Ask** view in the PWA (phone or desktop), types a question or half-remembered words ("that Kleppmann thing about retries"), and sees at once ranked evidence: items (title, source, why it matched with an excerpt), claims, entities and topics, each linking to its item or topic. An agent gets the same evidence from MCP tool `recall`. The written answer comes in the asks slice.
+
+### Context and background
+Today `q` is a case-insensitive substring match on item fields (`PostgresCaptureStore.cs:84-90`), unranked. Page text and transcripts are artifact `text` in the content store (`Artifacts.Text`, `src/Squirrel.Core/Contract.cs:325`; `CaptureContents`, `src/Squirrel.Adapters/Postgres/SquirrelDbContext.cs:21,91`). Knowledge rows `Topics`, `Entities`, `EntityAliases`, `Claims`, `Links` are owner-scoped (`SquirrelDbContext.cs:29-37`). MCP tools are in `src/Squirrel.Mcp/SquirrelTools.cs` with the untrusted envelope (D69). No pg_trgm, no pgvector (D81); the OS is Ubuntu 24.04 (D87).
+
+### Design and constraints
+- Port `IRecallStore` in Core; in-memory and PostgreSQL adapters; shared suite `RecallStoreContract`. No Cosmos adapter; the Functions host maps no recall route (D47).
+- PostgreSQL `tsvector` with configuration `simple`. Weights: A = title, displayTitle, note, topic name, entity name and aliases; B = summary, tags, claim text, topic description and digest; C = the `text` artifact. Generated columns where the expression is immutable; tags (`text[]`) through an `IMMUTABLE` SQL helper created in the migration. GIN indexes. Additive migration.
+- Query `websearch_to_tsquery('simple', q)`, rank `ts_rank_cd`, excerpt `ts_headline` (max 200 characters). Entity or topic hits add linked items (via `links`) at half the hit's score; keep the max per item.
+- Scope: the caller's items (`OwnerScope`) and the caller's knowledge rows. Archived items included and flagged.
+- `q` 1 to 200 characters; `limit` default 20, max 50.
+
+### Out of scope
+Vectors, the written answer (asks slice), changing the list view's `q`, synonyms and spelling correction.
+
+### Slice acceptance criteria
+- [ ] `GET /api/recall?q=` returns ranked items, claims, entities and topics with excerpts, scoped to the caller.
+- [ ] A word only in page text, a transcript, a claim or an entity name finds the item.
+- [ ] The PWA Ask view shows the evidence at phone and desktop widths.
+- [ ] MCP `recall` returns the same evidence, wrapped as untrusted.
+- [ ] Slice audit is complete with findings resolved or tracked.
+"""
+
+[[goal.slice.task]]
+key = "recall.contract"
+type = "docs"
+scope = "contract"
+title = "Define GET /api/recall, the recall store and the recall MCP tool"
+priority = "p1"
+blocked_by = ["owner.contract"]
+body = """
+### What to build
+Docs only. Files:
+- `docs/capture-contract.md` "What is new in v<next>": `GET /api/recall?q=&limit=` (self-hosted only), the response below, 400 `invalid-query`, 401/403 as other routes; MCP tool `recall` in the Tools table.
+- `docs/pipeline-contract.md` "Recall store": port operation and the A/B/C weights.
+- `DESIGN.md`: decision rows for full-text search with `simple`, weights, graph expansion at half score, archived included, no vectors yet (note that Ubuntu makes pgvector possible, superseding the reason in D81), one port so vectors can join later.
+- `docs/design/mcp-query-port.md`: mark gap G1 closed by `recall`.
+
+### Value
+One response shape for the store, endpoint, PWA, MCP and asks tasks.
+
+### Program design
+```json
+{
+  "query": "kleppmann retries",
+  "items":    [ { "id": "…", "title": "…", "sourceType": "web", "capturedAt": "…", "archived": false,
+                  "score": 0.82, "matchedIn": ["text", "note"], "excerpt": "…" } ],
+  "claims":   [ { "itemId": "…", "text": "…", "score": 0.6 } ],
+  "entities": [ { "id": "…", "name": "Martin Kleppmann", "type": "person", "itemIds": ["…"], "score": 0.5 } ],
+  "topics":   [ { "id": "…", "name": "Distributed systems", "itemCount": 12, "score": 0.4 } ]
+}
+```
+`matchedIn`: `title`, `note`, `summary`, `tags`, `text`, `claim`, `entity`, `topic`.
+
+### Test plan
+- The JSON example parses (`node -e` on the snippet).
+- `factory verify` passes.
+
+### PR proof
+Text output is enough. Paste the new section headings.
+"""
+acceptance = [
+  "The capture contract defines GET /api/recall and the MCP recall tool with one response shape",
+  "The pipeline contract defines the recall store operation and weights",
+]
+
+[[goal.slice.task]]
+key = "recall.port"
+type = "feat"
+scope = "adapters"
+title = "Add the IRecallStore port with an in-memory adapter and shared suite"
+priority = "p1"
+blocked_by = ["recall.contract", "owner.scope"]
+body = """
+### What to build
+- New `src/Squirrel.Core/Recall.cs`: port and records below.
+- New `src/Squirrel.Adapters/InMemoryRecallStore.cs`: term matching over the in-memory capture, content and knowledge stores with the same weights, deterministic order; registered in `AdapterServices.cs` for the in-memory backend.
+- New `tests/Squirrel.Adapters.Tests/RecallStoreContract.cs`, run from `InMemoryAdapterTests.cs`.
+
+### Value
+Callers can be built and tested against one recall interface before the PostgreSQL search exists.
+
+### Program design
+```csharp
+public sealed record RecallQuery(string Text, int Limit);
+public sealed record RecallItemHit(string Id, string? Title, string SourceType, string CapturedAt, bool Archived,
+                                   double Score, IReadOnlyList<string> MatchedIn, string? Excerpt);
+public sealed record RecallClaimHit(string ItemId, string Text, double Score);
+public sealed record RecallEntityHit(string Id, string Name, string Type, IReadOnlyList<string> ItemIds, double Score);
+public sealed record RecallTopicHit(string Id, string Name, int ItemCount, double Score);
+public sealed record RecallResult(IReadOnlyList<RecallItemHit> Items, IReadOnlyList<RecallClaimHit> Claims,
+                                  IReadOnlyList<RecallEntityHit> Entities, IReadOnlyList<RecallTopicHit> Topics);
+public interface IRecallStore
+{
+    Task<RecallResult> SearchAsync(OwnerScope scope, RecallQuery query, CancellationToken ct);
+}
+```
+
+### Test plan
+Shared suite (owners A and B):
+| Seed | Query | Expected |
+|---|---|---|
+| word only in `text` artifact | that word | found, `matchedIn` = [`text`] |
+| title match vs text-only match | title word | title item ranks first |
+| claim "uses event sourcing" on X | `event sourcing` | claim hit and item X |
+| entity "Martin Kleppmann" linked to X, Y | `kleppmann` | entity hit; X and Y listed |
+| B's item with the word | as A | not found |
+| archived item | its word | found, `Archived = true` |
+| `wachtrij` in a note | `wachtrij` | found |
+Command: `dotnet test tests/Squirrel.Adapters.Tests --filter "Recall&Backend!=AzureEmulators"`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste the shared-suite output for the in-memory adapter.
+"""
+acceptance = ["`RecallStoreContract` passes on the in-memory adapter for every case in the test plan"]
+
+[[goal.slice.task]]
+key = "recall.postgres"
+type = "feat"
+scope = "adapters"
+title = "Search with PostgreSQL full-text indexes in a PostgreSQL recall store"
+priority = "p1"
+blocked_by = ["recall.port", "owner.migration"]
+body = """
+### What to build
+In `src/Squirrel.Adapters/Postgres`:
+- New `PostgresRecallStore.cs` implementing `IRecallStore` (SQL sketch below); registered in `AdapterServices.cs` for the PostgreSQL backend.
+- `SquirrelDbContext.cs` and migration `RecallSearch`: generated `tsvector` columns (or expression indexes) on captures, contents, claims, entities, entity aliases and topics; the `IMMUTABLE` tags helper; GIN indexes. Additive only. Second migration of the schema chain: take the next free timestamp after `owner.migration` merges and renumber if needed.
+- `tests/Squirrel.Adapters.Tests/PostgresAdapterTests.cs`: run `RecallStoreContract`.
+
+### Value
+Recall finds items wherever the remembered words are, ranked, on the real database.
+
+### Program design
+No interface changes. SQL sketch:
+```sql
+WITH q AS (SELECT websearch_to_tsquery('simple', @q) AS tsq)
+SELECT c.id, ts_rank_cd(c.search, q.tsq) AS score, ts_headline('simple', ..., q.tsq, 'MaxFragments=1,MaxWords=30') AS excerpt
+FROM captures c, q WHERE c.search @@ q.tsq AND <owner scope filter>
+UNION ALL  -- contents (C), claims (B), entities/aliases (A), topics (A/B); entity/topic hits joined to links for items at score/2
+```
+
+### Test plan
+- `RecallStoreContract` passes on PostgreSQL (Testcontainers), all cases as in `recall.port`, plus: `"exact phrase" -noise` follows `websearch_to_tsquery` semantics.
+- `EXPLAIN` of one item query shows a GIN index scan on a seeded table of 5 000 rows.
+- The migration only adds columns, functions and indexes.
+Command: `dotnet test tests/Squirrel.Adapters.Tests --filter "Recall&Backend!=AzureEmulators"`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste the shared-suite output for PostgreSQL and the `EXPLAIN` output.
+"""
+acceptance = [
+  "`RecallStoreContract` passes on PostgreSQL",
+  "The RecallSearch migration is additive and the item query uses a GIN index",
+]
+
+[[goal.slice.task]]
+key = "recall.api"
+type = "feat"
+scope = "core"
+title = "Serve GET /api/recall from Core on the self-hosted host"
+priority = "p1"
+blocked_by = ["recall.port", "owner.hosts"]
+body = """
+### What to build
+- New `src/Squirrel.Core/RecallEndpoints.cs`: `RecallService` (validation) and `RecallEndpoints.SearchAsync`.
+- `src/Squirrel.Api.Web/Program.cs`: map `GET /api/recall` with the API guards. The Functions host maps nothing.
+- Tests in `tests/Squirrel.Core.Tests/RecallEndpointsTests.cs` and one mapping test in `tests/Squirrel.Api.Web.Tests`.
+
+### Value
+One endpoint gives the PWA and the ask job the same evidence.
+
+### Program design
+```csharp
+public sealed class RecallService(IRecallStore store)
+{
+    public const int DefaultLimit = 20, MaxLimit = 50, MaxQueryLength = 200;
+    public Task<RecallResult> SearchAsync(OwnerScope scope, string q, int limit, CancellationToken ct);
+}
+public sealed class RecallEndpoints(RecallService service, AllowList allowList, OwnerPolicy owners, ILogger<RecallEndpoints> log)
+{
+    public Task<EndpointResult> SearchAsync(CallerIdentity? caller, Func<string, IReadOnlyList<string>> queryValues, CancellationToken ct);
+}
+```
+
+### Test plan
+- Missing or empty `q` -> 400 `invalid-query`; 201 characters -> 400; `limit=500` -> 50; `limit=abc` -> 400.
+- Not logged in -> 401; not allowed -> 403.
+- B never gets A's items.
+Command: `dotnet test Squirrel.slnx --filter "Backend!=AzureEmulators"`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste `curl -i` output from a local host with seeded data: one `GET /api/recall?q=kleppmann` with all four groups and one empty-`q` call returning 400.
+"""
+acceptance = [
+  "GET /api/recall returns the contract shape for the caller's data",
+  "Invalid q and limit give 400",
+]
+
+[[goal.slice.task]]
+key = "recall.pwa"
+type = "feat"
+scope = "pwa"
+title = "Show ranked recall evidence in a new Ask view"
+priority = "p1"
+blocked_by = ["recall.api"]
+body = """
+### What to build
+In `web/`:
+- New `ask.html` and `ask.js`: search box and four groups (Items, Claims, People and things, Topics). Item rows: title, source type, date, archived badge, excerpt as text. Highlight marks are split into text nodes, never set with `innerHTML`. Rows link to the item; topics to `topics.html`. Reserve a slot above the evidence for the answer panel (asks slice).
+- `index.html` navigation: an "Ask" entry next to the list and Topics. `sw.js`: cache the new files.
+- New `tests/ask.test.js`.
+Layout: one column at 360 px; groups side by side above 1024 px.
+
+### Value
+The owner finds what they half remember from the phone or the desktop.
+
+### Program design
+```js
+export async function recall(q, { limit = 20, fetchImpl = fetch } = {}) // GET /api/recall
+export function renderEvidence(root, result)                          // DOM build with textContent only
+export function splitHighlight(excerpt)                               // -> [{ text, hit }]
+```
+
+### Test plan
+- Unit: `splitHighlight` with no mark, one mark, adjacent marks, `<script>` in the excerpt (stays text); `renderEvidence` with all groups empty shows "Nothing found" once.
+- E2E (`web/e2e/pwa.e2e.mjs` with a recall fixture in `mock-api.mjs`): type, see four groups; tap an item, land on its detail; a 400 shows an inline message.
+Command: `npm test --prefix web`, then `factory verify`.
+
+### PR proof
+Screen: the Ask view with fixture results at 360 px and at 1280 px width.
+Capture route: run the PWA against `web/e2e/mock-api.mjs`, open `/ask.html`, query `kleppmann`, then upload and embed both PNGs.
+Data: the recall fixture with two items, one claim, one entity and one topic.
+Fallback: if a browser cannot run in the worker environment, paste the output of `npm test --prefix web` and one line that gives the reason.
+"""
+acceptance = [
+  "The Ask view renders items, claims, entities and topics from GET /api/recall",
+  "Excerpts with HTML stay text in the unit tests",
+]
+
+[[goal.slice.task]]
+key = "recall.mcp"
+type = "feat"
+scope = "mcp"
+title = "Expose recall evidence to agents as an MCP tool"
+priority = "p1"
+blocked_by = ["recall.api"]
+body = """
+### What to build
+`src/Squirrel.Mcp/SquirrelTools.cs`: read-only tool `recall(query, limit?)` calling `RecallEndpoints` as the token's caller; titles, excerpts, claim text and names wrapped in the untrusted envelope (`UntrustedContent`, D69). The description asks the agent to cite item ids. Tests in `tests/Squirrel.Api.Web.Tests` next to the existing MCP tool tests.
+
+### Value
+Agents in other projects can use the owner's collection as a reference.
+
+### Program design
+```csharp
+[McpServerTool(Name = "recall", ReadOnly = true),
+ Description("Find what the owner saved about a subject: ranked items, claims, entities and topics with excerpts. Cite item ids. " + UntrustedContent.Rule)]
+public Task<string> Recall(string query, int? limit, CancellationToken ct);
+```
+
+### Test plan
+- Four groups present; every text field inside the wrapper; a closing-marker string in an excerpt is escaped.
+- Empty `query` -> tool error with the 400 message. B's token -> no A items.
+Command: `dotnet test Squirrel.slnx --filter "Backend!=AzureEmulators"`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste a captured MCP `tools/call` request and response for `recall` against a local host with seeded data.
+"""
+acceptance = [
+  "MCP recall returns the contract evidence for the token's user",
+  "Every stored or model-written field is wrapped as untrusted",
+]
+
+[[goal.slice.task]]
+key = "recall.docs"
+type = "docs"
+role = "docs"
+title = "Document recall in the README and site"
+priority = "p1"
+blocked_by = ["recall.contract", "recall.port", "recall.postgres", "recall.api", "recall.pwa", "recall.mcp"]
+body = """
+### What to build
+Update the pages that this slice changes: `README.md` ("Connect Claude Code (MCP)": the `recall` tool and an example prompt; a short "Ask" usage note) and `site/index.html` (feature list: recall). Do not document behaviour that the slice does not change.
+
+### Value
+Operators and agents read documentation that matches the code.
+
+### Program design
+Documentation only. No code or interface changes.
+
+### Test plan
+- Each changed behaviour of the slice appears in the page that owns it.
+- `factory docs check` exits 0.
+- Do not add tests that assert on wording.
+
+### PR proof
+Text output is enough. Paste the output of `factory docs check` and list the pages that changed.
+"""
+acceptance = ["`factory docs check` exits 0 and README.md documents the recall tool"]
+
+[[goal.slice.task]]
+key = "recall.audit"
+type = "chore"
+title = "Audit the recall slice"
+priority = "p1"
+blocked_by = ["recall.contract", "recall.port", "recall.postgres", "recall.api", "recall.pwa", "recall.mcp", "recall.docs"]
+body = """
+### What to build
+Audit the completed recall slice and fix small findings: weights and expansion match the contract; store, endpoint, PWA and MCP agree on the shape; owner scoping holds; the in-memory adapter does not drift from PostgreSQL beyond the suite. Run ten real queries against a realistic seed and record expected item, found, rank.
+
+### Value
+Recall is coherent and ready to be the evidence source for asks.
+
+### Program design
+No interface changes unless small audit fixes require cleanup. Review integration coherence, duplicated code, behavioral tests and their mocks, and clear, consistently named module interfaces. Check that the docs task updated each documentation page that the slice changes.
+
+### Test plan
+Check that tests exercise real behavior rather than prose or ineffective mocks. Fix small findings here; create follow-up tasks for larger findings (for example: vectors needed) and keep the slice incomplete until they are resolved. Run `factory verify`.
+
+### PR proof
+Internal audit task; paste the ten-query table. If no user-facing output changes, state why screenshots are not applicable.
+"""
+acceptance = ["The slice audit is complete and its findings are resolved or tracked"]
+
+# =====================================================================
+# Slice 3: queue
+# =====================================================================
+
+[[goal.slice]]
+key = "queue"
+title = "Reading queue: new items wait until I mark them done"
+priority = "p1"
+body = """
+### Capability and user flow
+Every new share enters the owner's reading queue unless the "Add to reading queue" switch on the note page (on by default) is off. The new **Queue** view lists unread items newest first (switch: oldest first), filterable by topic and tag; each card shows summary, source type and a time estimate ("6 min read", "42 min listen"). One tap: **Done** (leaves the queue) or **Archive** (leaves the queue and archives). Items saved before this slice are not queued; "Queue this" on any item adds it. Agents read the queue with MCP `list_queue`.
+
+### Context and background
+Items have only `archivedAt` (`src/Squirrel.Core/Contract.cs:143`); no read state. Statuses: `captured`, `processing`, `summarised`, `needs-extractor`, `failed`, `blocked-auth`, `blocked-quota` (`Contract.cs:285-292`). Media durations are in artifacts `video.json` and `episode.json` (`docs/pipeline-contract.md:234-235`); text and transcripts are artifact `text`. PWA files: `web/note.html`, `web/note.js`, `web/list.js`, `web/topics.js`, `web/sw.js`. Old client bodies must keep working (D43).
+
+### Design and constraints
+- Port `IReadingQueueStore`; in-memory and PostgreSQL; shared suite `ReadingQueueStoreContract`. Table `reading_queue` (new, expand only): `owner_provider`, `owner_user_id`, `item_id` (FK to captures, cascade delete), `queued_at`, `done_at` (nullable), `estimate_seconds`, `estimate_kind` (`read`/`listen`/`watch`, nullable); PK `(owner_provider, owner_user_id, item_id)`. Per user, so a shared item later keeps each user's state.
+- `POST /api/captures` gains optional `queue` (bool); absent means true, so the extension and old clients queue. Written on create for the caller. Azure ignores it (no queue store, D47).
+- The queue lists an entry only when the item is settled (not `captured` or `processing`).
+- Estimate set by the worker when the item settles: media duration (`watch` for video, `listen` for podcasts), else `text` length / 6 / 230 words per minute (`read`), minimum one minute; none when neither exists.
+- Archive (PATCH `archivedAt`) marks the entry done; delete cascades.
+- Routes (web host only): `GET /api/queue?topic=&tag=&sort=newest|oldest&continuationToken=&pageSize=`, `POST /api/captures/{id}/queue`, `POST /api/captures/{id}/done`.
+
+### Out of scope
+Ranked ordering, reading progress inside an item, a queue switch in the extension, a read state outside the queue, MCP write tools.
+
+### Slice acceptance criteria
+- [ ] New captures are queued unless the switch is off; old items are not; "Queue this" adds any item.
+- [ ] The Queue view lists settled unread items with estimate, sort and filters; Done and Archive remove them.
+- [ ] MCP `list_queue` returns the caller's queue.
+- [ ] Slice audit is complete with findings resolved or tracked.
+"""
+
+[[goal.slice.task]]
+key = "queue.contract"
+type = "docs"
+scope = "contract"
+title = "Define the reading queue routes, queue field and estimate"
+priority = "p1"
+blocked_by = ["owner.contract"]
+body = """
+### What to build
+Docs only. Files:
+- `docs/capture-contract.md` "What is new in v<next>": `queue` on `POST /api/captures` (absent = true), `GET /api/queue` (shape below), `POST /api/captures/{id}/queue`, `POST /api/captures/{id}/done`, archive marks done, the settled rule, MCP `list_queue`, client notes (note page switch; extension sends nothing).
+- `docs/pipeline-contract.md`: estimate rules; table `reading_queue`; store operations.
+- `DESIGN.md`: decision rows for the per-user queue table, default-in, old items out, estimate rules.
+
+### Value
+One shape for the store, endpoints, worker, PWA and MCP tasks.
+
+### Program design
+```json
+{ "items": [ { "id": "…", "title": "…", "displayTitle": "…", "sourceType": "youtube", "summary": "…",
+               "tags": ["…"], "queuedAt": "…", "estimate": { "seconds": 2520, "kind": "watch" } } ],
+  "continuationToken": null }
+```
+
+### Test plan
+- The JSON example parses. `factory verify` passes.
+
+### PR proof
+Text output is enough. Paste the new section headings.
+"""
+acceptance = [
+  "The capture contract defines the queue field, the queue routes, the settled rule and list_queue",
+  "The pipeline contract defines the estimate rules and the reading_queue table",
+]
+
+[[goal.slice.task]]
+key = "queue.port"
+type = "feat"
+scope = "adapters"
+title = "Add the IReadingQueueStore port with an in-memory adapter and shared suite"
+priority = "p1"
+blocked_by = ["queue.contract", "owner.scope"]
+body = """
+### What to build
+- New `src/Squirrel.Core/ReadingQueue.cs`: port and records below.
+- `src/Squirrel.Adapters/InMemoryAdapters.cs`: `InMemoryReadingQueueStore` (joins the in-memory capture store for the settled rule and filters); register in `AdapterServices.cs`.
+- New `tests/Squirrel.Adapters.Tests/ReadingQueueStoreContract.cs`, run from `InMemoryAdapterTests.cs`.
+
+### Value
+Per-user read state with one tested behaviour before the database table exists.
+
+### Program design
+```csharp
+public sealed record ReadingEstimate(int Seconds, string Kind);       // read | listen | watch
+public sealed record QueueQuery(string Sort, string? TopicId, string? Tag, string? ContinuationToken, int PageSize);
+public sealed record QueueEntryView(string Id, string? Title, string? DisplayTitle, string SourceType, string? Summary,
+                                    IReadOnlyList<string> Tags, string QueuedAt, ReadingEstimate? Estimate);
+public interface IReadingQueueStore
+{
+    Task<bool> AddAsync(ItemOwner owner, string itemId, CancellationToken ct);           // insert or clear done_at; false when no item
+    Task<bool> MarkDoneAsync(ItemOwner owner, string itemId, CancellationToken ct);      // false when not queued
+    Task<QueuePage> ListAsync(ItemOwner owner, QueueQuery query, CancellationToken ct);  // unread + settled only
+    Task<int> SetEstimateAsync(string itemId, ReadingEstimate estimate, CancellationToken ct);
+}
+```
+
+### Test plan
+Shared suite: add + settled -> listed; `processing` -> not listed; done -> gone; add again -> back; other owner -> not listed; delete item -> entry gone; sort oldest; tag and topic filters; bad token -> `InvalidContinuationTokenException`; estimate shows in the list.
+Command: `dotnet test tests/Squirrel.Adapters.Tests --filter "ReadingQueue&Backend!=AzureEmulators"`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste the shared-suite output for the in-memory adapter.
+"""
+acceptance = ["`ReadingQueueStoreContract` passes on the in-memory adapter for every case in the test plan"]
+
+[[goal.slice.task]]
+key = "queue.postgres"
+type = "feat"
+scope = "adapters"
+title = "Store the reading queue in a PostgreSQL reading_queue table"
+priority = "p1"
+blocked_by = ["queue.port", "recall.postgres"]
+body = """
+### What to build
+In `src/Squirrel.Adapters/Postgres`: new `PostgresReadingQueueStore.cs`; `SquirrelDbContext.cs` mapping; migration `ReadingQueue` (new table, FK cascade to captures, index `(owner_provider, owner_user_id, done_at, queued_at desc)`); register in `AdapterServices.cs`; run the suite from `tests/Squirrel.Adapters.Tests/PostgresAdapterTests.cs`. Third migration of the schema chain: take the next free timestamp after `recall.postgres` merges and renumber if needed.
+
+### Value
+Read state survives restarts.
+
+### Program design
+No interface changes. Topic filter joins `links` (`item-topic`) for the owner; settled filter `c.status NOT IN ('captured','processing')`.
+
+### Test plan
+- `ReadingQueueStoreContract` passes on PostgreSQL.
+- The migration only creates the table, FK and index.
+Command: `dotnet test tests/Squirrel.Adapters.Tests --filter "ReadingQueue&Backend!=AzureEmulators"`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste the suite output and the migration `Up()` body.
+"""
+acceptance = [
+  "`ReadingQueueStoreContract` passes on PostgreSQL",
+  "The ReadingQueue migration only adds a table with a cascading foreign key and an index",
+]
+
+[[goal.slice.task]]
+key = "queue.api"
+type = "feat"
+scope = "core"
+title = "Queue new captures and serve the queue routes from Core"
+priority = "p1"
+blocked_by = ["queue.port", "owner.hosts"]
+body = """
+### What to build
+- `src/Squirrel.Core/Contract.cs`: `CaptureRequest` gains optional `Queue`.
+- `src/Squirrel.Core/CaptureService.cs`: on create, add the entry for the caller when `Queue != false` and a queue store is registered; PATCH with `archivedAt` set marks done.
+- New `src/Squirrel.Core/QueueEndpoints.cs`: list, add, done.
+- `src/Squirrel.Api.Web/Program.cs`: map the routes with the API guards (POSTs with the origin check). The Functions host maps nothing and ignores `queue`.
+- Tests in `tests/Squirrel.Core.Tests/QueueEndpointsTests.cs`.
+
+### Value
+Shares land in the queue without extra taps, and the queue can be read and worked through.
+
+### Program design
+```csharp
+public sealed class QueueEndpoints(IReadingQueueStore queue, ICaptureStore captures, AllowList allowList, OwnerPolicy owners, ILogger<QueueEndpoints> log)
+{
+    public Task<EndpointResult> ListAsync(CallerIdentity? caller, Func<string, IReadOnlyList<string>> q, CancellationToken ct);
+    public Task<EndpointResult> AddAsync(CallerIdentity? caller, string itemId, CancellationToken ct);   // 204; 404 when not the caller's item
+    public Task<EndpointResult> DoneAsync(CallerIdentity? caller, string itemId, CancellationToken ct);  // 204; 404 when not queued
+}
+```
+
+### Test plan
+- Capture without `queue` -> queued; `queue: false` -> not; v1 body -> queued; same-id retry -> one entry.
+- Archive -> done; delete -> gone.
+- `sort=sideways` -> 400; large `pageSize` -> capped.
+- Add/done on B's item as A -> 404.
+Command: `dotnet test Squirrel.slnx --filter "Backend!=AzureEmulators"`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste `curl -i` output from a local host: capture with and without `queue: false`, `GET /api/queue` showing only the queued one, `POST .../done`, then an empty queue.
+"""
+acceptance = [
+  "Captures are queued unless queue is false, also for v1 bodies",
+  "Queue list, add and done work for the caller only, and archive marks done",
+]
+
+[[goal.slice.task]]
+key = "queue.estimate"
+type = "feat"
+scope = "worker"
+title = "Set the reading or listening estimate when an item settles"
+priority = "p2"
+blocked_by = ["queue.port"]
+body = """
+### What to build
+- New `src/Squirrel.Core/ReadingEstimates.cs`: pure calculator.
+- `src/Squirrel.Worker` run-finished path (after `UpdatePipelineAsync` with a settled status): read `video.json`, `episode.json` and the `text` length, compute, call `SetEstimateAsync`.
+- Tests in `tests/Squirrel.Core.Tests/ReadingEstimatesTests.cs` and one worker test.
+
+### Value
+The owner can pick a two-minute read or a forty-minute listen to fit the moment.
+
+### Program design
+```csharp
+public static class ReadingEstimates
+{
+    public static ReadingEstimate? From(string sourceType, string? videoJson, string? episodeJson, int? textLength);
+}
+```
+
+### Test plan
+| Input | Expected |
+|---|---|
+| youtube, duration 2520 | (2520, watch) |
+| podcast, duration 3600 | (3600, listen) |
+| podcast, no duration, text 50 000 chars | read estimate from text |
+| web, text 13 800 chars | (600, read) |
+| web, text 100 chars | (60, read) |
+| no text, no duration | null |
+Worker test: a settled run on a queued item sets the estimate.
+Command: `dotnet test Squirrel.slnx --filter "Backend!=AzureEmulators"`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste the test output for the table.
+"""
+acceptance = ["Every row of the estimate table in the test plan passes"]
+
+[[goal.slice.task]]
+key = "queue.view"
+type = "feat"
+scope = "pwa"
+title = "Show the reading queue with Done and Archive in a new Queue view"
+priority = "p1"
+blocked_by = ["queue.api"]
+body = """
+### What to build
+In `web/`: new `queue.html`, `queue.js`, `tests/queue.test.js`; navigation entry "Queue" with the unread count in `index.html`; `sw.js` caches the files. Cards: title, source type, summary as text, tags, estimate. Done and Archive remove the card at once and restore it on a failed request. Newest/oldest switch, topic and tag filters (reuse the filter code of `list.js`), paging. One column at 360 px; list and detail side by side above 1024 px.
+
+### Value
+The owner works through new items one tap at a time on any screen.
+
+### Program design
+```js
+export async function loadQueue({ sort = 'newest', topic, tag, token } = {}, fetchImpl = fetch) // GET /api/queue
+export async function markDone(id, fetchImpl = fetch)                                         // POST /api/captures/{id}/done
+export function formatEstimate(estimate)                                                      // { seconds, kind } -> "6 min read"
+```
+
+### Test plan
+- Unit: `formatEstimate` for read, listen, watch, under a minute, over an hour, null.
+- E2E with the mock API: two cards; Done removes one; Archive removes the other and sends the PATCH; the sort switch reorders; the topic filter narrows; a failed Done brings the card back.
+Command: `npm test --prefix web`, then `factory verify`.
+
+### PR proof
+Screen: the Queue view with estimates at 360 px and 1280 px width.
+Capture route: run the PWA against `web/e2e/mock-api.mjs` with a queue fixture, open `/queue.html`, then upload and embed both PNGs.
+Data: a queue fixture with a web item (read), a YouTube item (watch) and a podcast (listen).
+Fallback: if a browser cannot run in the worker environment, paste the output of `npm test --prefix web` and one line that gives the reason.
+"""
+acceptance = [
+  "The Queue view lists queued items with estimates, sort and filters",
+  "Done and Archive remove a card and a failed request restores it",
+]
+
+[[goal.slice.task]]
+key = "queue.switch"
+type = "feat"
+scope = "pwa"
+title = "Add the reading queue switch to the note page and Queue this to items"
+priority = "p1"
+blocked_by = ["queue.api"]
+body = """
+### What to build
+In `web/`: `note.html`/`note.js` get an "Add to reading queue" switch, on by default, sent as `queue` in the capture body; `sw.js` keeps the flag on the offline IndexedDB record through sync; `list.js` item rows and detail get a "Queue this" action (`POST /api/captures/{id}/queue`) for items not in the queue. Tests in `tests/capture.test.js` and `tests/sync.test.js`.
+
+### Value
+A share the owner already read stays out of the queue, and any older item can be pulled in.
+
+### Program design
+```js
+// note.js
+export function captureBody({ url, note, tags, queue }) // -> { ..., queue: true|false }
+// list.js
+export async function queueItem(id, fetchImpl = fetch)  // POST /api/captures/{id}/queue
+```
+
+### Test plan
+- Switch on -> body `queue: true`; off -> `queue: false`.
+- Offline share with the switch off -> synced body still has `queue: false`.
+- "Queue this" calls the route and hides the action on 204.
+- E2E: share with the switch off -> the mock receives `queue: false`.
+Command: `npm test --prefix web`, then `factory verify`.
+
+### PR proof
+Screen: the note page with the "Add to reading queue" switch, and an item row with "Queue this".
+Capture route: run the PWA against `web/e2e/mock-api.mjs`, open a share on `/note.html`, then the list; upload and embed both PNGs.
+Data: one shared URL and one older item that is not queued.
+Fallback: if a browser cannot run in the worker environment, paste the output of `npm test --prefix web` and one line that gives the reason.
+"""
+acceptance = [
+  "The note page switch sets queue in the capture body, also for offline shares",
+  "Queue this adds an older item to the queue",
+]
+
+[[goal.slice.task]]
+key = "queue.mcp"
+type = "feat"
+scope = "mcp"
+title = "Expose the reading queue to agents as an MCP tool"
+priority = "p2"
+blocked_by = ["queue.api"]
+body = """
+### What to build
+`src/Squirrel.Mcp/SquirrelTools.cs`: read-only `list_queue(topic?, tag?, sort?, continuationToken?)` through `QueueEndpoints`; titles, summaries and tags wrapped as untrusted (D69). Tests next to the existing MCP tool tests in `tests/Squirrel.Api.Web.Tests`.
+
+### Value
+An agent can answer "what should I read about X before this meeting" from the owner's unread items.
+
+### Program design
+```csharp
+[McpServerTool(Name = "list_queue", ReadOnly = true), Description("List the owner's unread reading queue with summaries and time estimates. " + UntrustedContent.Rule)]
+public Task<string> ListQueue(string? topic, string? tag, string? sort, string? continuationToken, CancellationToken ct);
+```
+
+### Test plan
+- Stored text wrapped; estimate fields plain. B's token -> B's queue only. Invalid sort -> tool error with the 400 message.
+Command: `dotnet test Squirrel.slnx --filter "Backend!=AzureEmulators"`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste a captured MCP `tools/call` request and response for `list_queue` against a local host.
+"""
+acceptance = ["list_queue returns the token user's unread queue with stored text wrapped as untrusted"]
+
+[[goal.slice.task]]
+key = "queue.docs"
+type = "docs"
+role = "docs"
+title = "Document the reading queue in the README and site"
+priority = "p1"
+blocked_by = ["queue.contract", "queue.port", "queue.postgres", "queue.api", "queue.estimate", "queue.view", "queue.switch", "queue.mcp"]
+body = """
+### What to build
+Update the pages that this slice changes: `README.md` (queue usage, the note page switch, MCP `list_queue`) and `site/index.html` (feature list: reading queue). Do not document behaviour that the slice does not change.
+
+### Value
+Operators and agents read documentation that matches the code.
+
+### Program design
+Documentation only. No code or interface changes.
+
+### Test plan
+- Each changed behaviour of the slice appears in the page that owns it.
+- `factory docs check` exits 0.
+- Do not add tests that assert on wording.
+
+### PR proof
+Text output is enough. Paste the output of `factory docs check` and list the pages that changed.
+"""
+acceptance = ["`factory docs check` exits 0 and README.md documents the reading queue"]
+
+[[goal.slice.task]]
+key = "queue.audit"
+type = "chore"
+title = "Audit the reading queue slice"
+priority = "p1"
+blocked_by = ["queue.contract", "queue.port", "queue.postgres", "queue.api", "queue.estimate", "queue.view", "queue.switch", "queue.mcp", "queue.docs"]
+body = """
+### What to build
+Audit the completed queue slice and fix small findings: every capture path (PWA online, PWA offline, extension, v1 bodies) honours the queue rule; archive and delete keep the queue consistent; the settled rule holds in both adapters; server text renders as text.
+
+### Value
+The queue can be trusted as the daily reading list.
+
+### Program design
+No interface changes unless small audit fixes require cleanup. Review integration coherence, duplicated code (filters shared with the list view), behavioral tests and their mocks, and clear, consistently named module interfaces. Check that the docs task updated each documentation page that the slice changes.
+
+### Test plan
+Check that tests exercise real behavior rather than prose or ineffective mocks. Fix small findings here; create follow-up tasks for larger findings and keep the slice incomplete until they are resolved. Run `factory verify`.
+
+### PR proof
+Internal audit task; if no user-facing output changes, state why proof is not applicable.
+"""
+acceptance = ["The slice audit is complete and its findings are resolved or tracked"]
+
+# =====================================================================
+# Slice 4: asks
+# =====================================================================
+
+[[goal.slice]]
+key = "asks"
+title = "Ask: a written answer with citations, kept per user"
+priority = "p1"
+body = """
+### Capability and user flow
+In the Ask view the owner submits a question. The evidence (recall slice) shows at once; above it an answer panel says "Writing an answer…" and a few seconds later shows a short answer whose statements cite items (tap to open). On a usage limit the panel says "Waiting for quota" and the answer arrives later. Every ask is kept: "Recent asks" reopens a question with its answer; "Ask again" reruns it on the grown collection. Agents read kept asks with MCP `list_asks` and `get_ask`.
+
+### Context and background
+Claude Code runs only in the worker as `squirrel-claude` (D82) through `IClaudeCli` (`src/Squirrel.Pipeline/ClaudeCodeHeadless.cs:30`), without tools (D21). Extra job kinds use `IKindJob` (`src/Squirrel.Core/KnowledgeJobs.cs:55`; dispatch `JobProcessor.cs:77`). Lanes come from `Worker:Lanes`, default `default,media,knowledge` (`docs/pipeline-contract.md:93`). The live socket is `src/Squirrel.Api.Web/LiveProgress.cs`. Digest runs show the pattern of job state kept in a table because the queue cannot be queried (D93).
+
+### Design and constraints
+- `IAskStore`; in-memory and PostgreSQL; shared suite `AskStoreContract`. Table `asks` (new): `id`, `owner_provider`, `owner_user_id`, `question`, `status` (`pending`, `answering`, `answered`, `waiting-quota`, `failed`), `answer`, `citations` (jsonb item ids), `evidence` (jsonb recall snapshot), `created_at`, `answered_at`, `error`.
+- `POST /api/asks` stores a `pending` ask and queues `{ itemId: <askId>, reason: "ask", kind: "ask", lane: "ask" }`. Default `Worker:Lanes` becomes `ask,default,media,knowledge`. A running media job is not preempted (D77).
+- Job: recall for the owner (limit 20); question and evidence in nonce-marked untrusted blocks like summarise; structured output `{ "answer": <= 1500 chars, "citations": [itemId] }`; unknown citations dropped; no evidence -> fixed answer without a model call; `blocked-quota` -> `waiting-quota`, release with `Worker:QuotaDelay` (D52); last failed attempt -> `failed`.
+- Live message `{ "type": "ask", "id", "status" }` to the asking user's sockets only.
+- Model text is rendered as text and wrapped as untrusted in MCP. Web host only (D47).
+
+### Out of scope
+Follow-up turns, web search in answers, sharing or deleting asks, asks started over MCP.
+
+### Slice acceptance criteria
+- [ ] A question shows evidence at once and a cited answer when the job finishes.
+- [ ] Quota limits show "Waiting for quota" and the answer completes later.
+- [ ] Asks are kept per user, listed, reopened and rerun.
+- [ ] MCP `list_asks` and `get_ask` return the caller's asks, wrapped as untrusted.
+- [ ] Slice audit is complete with findings resolved or tracked.
+"""
+
+[[goal.slice.task]]
+key = "asks.contract"
+type = "docs"
+scope = "contract"
+title = "Define the asks routes, job kind, lane and live message"
+priority = "p1"
+blocked_by = ["recall.contract"]
+body = """
+### What to build
+Docs only. Files:
+- `docs/capture-contract.md` "What is new in v<next>": `POST /api/asks` (`{ "question" }`, 1 to 500 characters, 202), `GET /api/asks` (newest first, paged), `GET /api/asks/{id}`, `POST /api/asks/{id}/rerun` (202, new ask); the ask shape; live message `ask`; MCP `list_asks`, `get_ask`. Self-hosted only.
+- `docs/pipeline-contract.md`: job kind `ask`, lane `ask`, new default `Worker:Lanes`; prompt rules (untrusted blocks, schema, citation check, no-evidence rule, quota, failure); table `asks`; `IAskStore` operations.
+- `DESIGN.md`: decision rows for the above and for "MCP returns evidence only".
+
+### Value
+Store, job, endpoints, PWA and MCP build to one shape and status model.
+
+### Program design
+```json
+{ "id": "…", "question": "What do I know about event sourcing?", "status": "answered",
+  "answer": "You saved three items… [1] … [2]", "citations": ["itemA", "itemB"],
+  "evidence": { "items": [], "claims": [], "entities": [], "topics": [] },
+  "createdAt": "…", "answeredAt": "…", "error": null }
+```
+Statuses: `pending` -> `answering` -> `answered` | `waiting-quota` (-> `answering`) | `failed`.
+
+### Test plan
+- The JSON example parses. `factory verify` passes.
+
+### PR proof
+Text output is enough. Paste the new section headings.
+"""
+acceptance = [
+  "The capture contract defines the asks routes, the ask shape, the live ask message and the MCP ask tools",
+  "The pipeline contract defines job kind ask, lane ask, the prompt rules and the asks table",
+]
+
+[[goal.slice.task]]
+key = "asks.port"
+type = "feat"
+scope = "adapters"
+title = "Add the IAskStore port with an in-memory adapter and shared suite"
+priority = "p1"
+blocked_by = ["asks.contract", "owner.model"]
+body = """
+### What to build
+- New `src/Squirrel.Core/Asks.cs`: `Ask`, `AskStatus`, `AskPage`, `IAskStore`.
+- `src/Squirrel.Adapters/InMemoryAdapters.cs`: `InMemoryAskStore`; register in `AdapterServices.cs`.
+- New `tests/Squirrel.Adapters.Tests/AskStoreContract.cs`, run from `InMemoryAdapterTests.cs`.
+
+### Value
+Asks can be stored, listed and reopened per user, with one tested behaviour.
+
+### Program design
+```csharp
+public sealed record Ask(string Id, ItemOwner Owner, string Question, string Status, string? Answer,
+                         IReadOnlyList<string> Citations, string? EvidenceJson, string CreatedAt, string? AnsweredAt, string? Error);
+public interface IAskStore
+{
+    Task<Ask> CreateAsync(ItemOwner owner, string question, CancellationToken ct);           // pending
+    Task<Ask?> GetAsync(ItemOwner owner, string id, CancellationToken ct);                    // owner-filtered
+    Task<Ask?> GetForWorkerAsync(string id, CancellationToken ct);                            // unscoped
+    Task<AskPage> ListAsync(ItemOwner owner, string? continuationToken, int pageSize, CancellationToken ct);
+    Task<bool> SetStatusAsync(string id, string status, string? error, CancellationToken ct);
+    Task<bool> CompleteAsync(string id, string answer, IReadOnlyList<string> citations, string evidenceJson, CancellationToken ct);
+}
+```
+
+### Test plan
+Shared suite: create -> pending; get as other owner -> null; list newest first with paging; bad token -> `InvalidContinuationTokenException`; complete sets answer, citations, evidence, `answered`, `answeredAt`; set status on a missing id -> false.
+Command: `dotnet test tests/Squirrel.Adapters.Tests --filter "AskStore&Backend!=AzureEmulators"`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste the shared-suite output for the in-memory adapter.
+"""
+acceptance = ["`AskStoreContract` passes on the in-memory adapter for every case in the test plan"]
+
+[[goal.slice.task]]
+key = "asks.postgres"
+type = "feat"
+scope = "adapters"
+title = "Store asks in a PostgreSQL asks table"
+priority = "p1"
+blocked_by = ["asks.port", "queue.postgres"]
+body = """
+### What to build
+In `src/Squirrel.Adapters/Postgres`: new `PostgresAskStore.cs`; `SquirrelDbContext.cs` mapping; migration `Asks` (new table, index `(owner_provider, owner_user_id, created_at desc)`); register in `AdapterServices.cs`; run the suite from `tests/Squirrel.Adapters.Tests/PostgresAdapterTests.cs`. Fourth migration of the schema chain: take the next free timestamp after `queue.postgres` merges and renumber if needed.
+
+### Value
+Asks survive restarts.
+
+### Program design
+No interface changes. `citations` and `evidence` as `jsonb`.
+
+### Test plan
+- `AskStoreContract` passes on PostgreSQL. The migration only creates the table and index.
+Command: `dotnet test tests/Squirrel.Adapters.Tests --filter "AskStore&Backend!=AzureEmulators"`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste the suite output and the migration `Up()` body.
+"""
+acceptance = [
+  "`AskStoreContract` passes on PostgreSQL",
+  "The Asks migration only adds a table and an index",
+]
+
+[[goal.slice.task]]
+key = "asks.job"
+type = "feat"
+scope = "pipeline"
+title = "Write a cited answer from recall evidence in an ask job"
+priority = "p1"
+blocked_by = ["asks.port", "recall.port"]
+body = """
+### What to build
+- New `src/Squirrel.Pipeline/AskAnswerJob.cs` (`IKindJob`, kind `ask`) and `src/Squirrel.Pipeline/AskPrompt.cs` (system prompt, input with nonce-marked untrusted blocks, schema, parser). Uses `IClaudeCli` with the summarise no-tools arguments.
+- `src/Squirrel.Worker/WorkerSetup.cs`: register the job; default `Worker:Lanes` `ask,default,media,knowledge`.
+- Tests in `tests/Squirrel.Worker.Tests/AskAnswerJobTests.cs`.
+
+### Value
+The owner gets a short answer in their own collection's words, every statement traceable to an item.
+
+### Program design
+```csharp
+public sealed class AskAnswerJob(IAskStore asks, IRecallStore recall, OwnerPolicy owners, IClaudeCli cli, WorkerOptions options, ILogger<AskAnswerJob> log) : IKindJob
+{
+    public string Kind => "ask";
+    public Task<KindJobResult> RunAsync(ProcessingMessage message, bool finalAttempt, CancellationToken ct);
+}
+public static class AskPrompt
+{
+    public static string Input(string question, RecallResult evidence, string nonce);
+    public static (string Answer, IReadOnlyList<string> Citations) Parse(string stdout, ISet<string> evidenceItemIds);
+}
+```
+Flow: load ask (unscoped) -> `answering` -> `recall.SearchAsync(owners scope for ask.Owner)` -> no items: complete with the fixed text -> else CLI -> parse -> drop unknown citations -> `CompleteAsync`.
+
+### Test plan
+Fake `IClaudeCli`:
+| Case | Expected |
+|---|---|
+| Output cites 2 evidence ids and 1 unknown | answered, 2 citations |
+| No evidence | fixed answer, CLI not called |
+| Question tries to close the nonce block | stays inside the block (assert on stdin) |
+| CLI usage limit | `waiting-quota`, release with QuotaDelay |
+| Malformed JSON on last attempt | `failed`, error set |
+| Answer over 1500 chars | cut to 1500 |
+Lane test: `ask` is claimed before `default`.
+Command: `dotnet test tests/Squirrel.Worker.Tests --filter AskAnswer`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste a fake-CLI run showing stdin (question and evidence inside the nonce blocks) and the stored ask, plus one real run on a local host with its answer.
+"""
+acceptance = [
+  "Every row of the ask job table in the test plan passes",
+  "Lane ask is claimed before default",
+]
+
+[[goal.slice.task]]
+key = "asks.api"
+type = "feat"
+scope = "core"
+title = "Serve the asks routes from Core"
+priority = "p1"
+blocked_by = ["asks.port", "owner.hosts"]
+body = """
+### What to build
+- New `src/Squirrel.Core/AskEndpoints.cs`: create (validate 1 to 500 characters after trim, store, queue the `ask` job), list, get, rerun.
+- `src/Squirrel.Api.Web/Program.cs`: map the four routes with the API guards (POSTs with the origin check). The Functions host maps nothing.
+- Tests in `tests/Squirrel.Core.Tests/AskEndpointsTests.cs`.
+
+### Value
+The PWA can start an ask and reopen it later.
+
+### Program design
+```csharp
+public sealed class AskEndpoints(IAskStore asks, IProcessingQueue queue, AllowList allowList, OwnerPolicy owners, ILogger<AskEndpoints> log)
+{
+    public Task<EndpointResult> CreateAsync(CallerIdentity? caller, string body, CancellationToken ct);   // 202
+    public Task<EndpointResult> ListAsync(CallerIdentity? caller, Func<string, IReadOnlyList<string>> q, CancellationToken ct);
+    public Task<EndpointResult> GetAsync(CallerIdentity? caller, string id, CancellationToken ct);        // 404 for other users
+    public Task<EndpointResult> RerunAsync(CallerIdentity? caller, string id, CancellationToken ct);      // 202, new ask
+}
+```
+
+### Test plan
+- Create -> 202, `pending`, one queue message (kind `ask`, lane `ask`, itemId = ask id).
+- Empty or 501-character question -> 400; invalid JSON -> 400.
+- Get or rerun B's ask as A -> 404.
+Command: `dotnet test Squirrel.slnx --filter "Backend!=AzureEmulators"`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste `curl -i` output from a local host: POST an ask (202), GET it pending, GET it answered (fake or real CLI), and 404 for another user's id.
+"""
+acceptance = [
+  "POST /api/asks stores a pending ask and queues an ask job",
+  "List, get and rerun are scoped to the caller",
+]
+
+[[goal.slice.task]]
+key = "asks.live"
+type = "feat"
+scope = "api-web"
+title = "Push ask status changes over the live socket"
+priority = "p1"
+blocked_by = ["asks.api"]
+body = """
+### What to build
+`src/Squirrel.Api.Web/LiveProgress.cs`: the hub reads the caller's asks in status `pending`, `answering` or `waiting-quota` in its once-per-second loop and sends `{ "type": "ask", "id", "status" }` on a change, only to that user's sockets. Tests in `tests/Squirrel.Api.Web.Tests`.
+
+### Value
+The answer appears in the PWA as soon as it is written, without polling.
+
+### Program design
+```csharp
+// LiveProgressHub gains IAskStore and tracks the last status per open ask per socket owner.
+public sealed record AskLiveMessage(string Type, string Id, string Status); // Type = "ask"
+```
+
+### Test plan
+- A's socket gets `ask` answered for A's ask; B's socket gets nothing.
+- No message when the status did not change between loops.
+Command: `dotnet test tests/Squirrel.Api.Web.Tests`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste the test output and a captured WebSocket frame log from a local host showing the `ask` message.
+"""
+acceptance = ["The live socket sends ask status changes to the asking user only"]
+
+[[goal.slice.task]]
+key = "asks.pwa"
+type = "feat"
+scope = "pwa"
+title = "Show the answer panel and recent asks in the Ask view"
+priority = "p1"
+blocked_by = ["asks.live", "recall.pwa"]
+body = """
+### What to build
+In `web/ask.js`, `web/ask.html`, `web/tests/ask.test.js`: submit calls `GET /api/recall` and `POST /api/asks` together. The answer panel above the evidence shows the status ("Writing an answer…", "Waiting for quota", "Could not answer: …") and, when answered, the answer as text with citation markers turned into links (DOM nodes, never `innerHTML`). It follows the live `ask` message and polls `GET /api/asks/{id}` every 3 seconds when the socket is down. "Recent asks" (from `GET /api/asks`) reopens an ask with its stored answer and evidence; "Ask again" calls rerun.
+
+### Value
+The owner gets an answer they can check, and can return to earlier questions.
+
+### Program design
+```js
+export async function startAsk(question, { fetchImpl = fetch } = {})   // POST /api/asks -> ask
+export function renderAnswer(root, ask)                                 // status text or answer with citation links
+export function linkCitations(answer, citations)                        // -> [{ text } | { text, itemId }]
+```
+
+### Test plan
+- Unit: `linkCitations` maps `[1]` to ids, leaves a marker without a citation as text, keeps HTML in the answer as text; `renderAnswer` for each status.
+- E2E with the mock API: submit -> evidence and "Writing an answer…"; mock pushes `ask` answered -> answer with two links; Recent asks opens the old ask; Ask again -> new pending ask; socket closed -> polling answers.
+Command: `npm test --prefix web`, then `factory verify`.
+
+### PR proof
+Screen: the Ask view with an answered ask and citation links above the evidence, at 360 px and 1280 px, and the Recent asks list.
+Capture route: run the PWA against `web/e2e/mock-api.mjs` with an ask fixture, open `/ask.html`, submit a question, then upload and embed the PNGs.
+Data: an answered ask citing two fixture items.
+Fallback: if a browser cannot run in the worker environment, paste the output of `npm test --prefix web` and one line that gives the reason.
+"""
+acceptance = [
+  "The Ask view shows a live answer panel with citation links above the evidence",
+  "Recent asks can be reopened and asked again",
+]
+
+[[goal.slice.task]]
+key = "asks.mcp"
+type = "feat"
+scope = "mcp"
+title = "Expose kept asks to agents as MCP tools"
+priority = "p2"
+blocked_by = ["asks.api"]
+body = """
+### What to build
+`src/Squirrel.Mcp/SquirrelTools.cs`: read-only `list_asks(continuationToken?)` and `get_ask(id)` through `AskEndpoints`; question, answer and evidence text wrapped as untrusted (D69). Tests next to the existing MCP tool tests.
+
+### Value
+Agents can reuse what the owner already found out.
+
+### Program design
+```csharp
+[McpServerTool(Name = "list_asks", ReadOnly = true), Description("List the owner's kept questions and answers, newest first. " + UntrustedContent.Rule)]
+public Task<string> ListAsks(string? continuationToken, CancellationToken ct);
+[McpServerTool(Name = "get_ask", ReadOnly = true), Description("Get one kept question with its answer, citations and evidence. " + UntrustedContent.Rule)]
+public Task<string> GetAsk(string id, CancellationToken ct);
+```
+
+### Test plan
+- Question, answer, excerpts and names wrapped; a closing marker inside an answer is escaped.
+- Another user's id -> tool error (not found).
+Command: `dotnet test Squirrel.slnx --filter "Backend!=AzureEmulators"`, then `factory verify`.
+
+### PR proof
+Text output is enough. Paste captured MCP `tools/call` requests and responses for `list_asks` and `get_ask` against a local host.
+"""
+acceptance = ["list_asks and get_ask return the token user's asks with all stored and model text wrapped as untrusted"]
+
+[[goal.slice.task]]
+key = "asks.docs"
+type = "docs"
+role = "docs"
+title = "Document asks in the README and site"
+priority = "p1"
+blocked_by = ["asks.contract", "asks.port", "asks.postgres", "asks.job", "asks.api", "asks.live", "asks.pwa", "asks.mcp"]
+body = """
+### What to build
+Update the pages that this slice changes: `README.md` (Ask usage, the `ask` lane in `Worker:Lanes`, MCP `list_asks`/`get_ask`) and `site/index.html` (feature list: answers with citations). Do not document behaviour that the slice does not change.
+
+### Value
+Operators and agents read documentation that matches the code.
+
+### Program design
+Documentation only. No code or interface changes.
+
+### Test plan
+- Each changed behaviour of the slice appears in the page that owns it.
+- `factory docs check` exits 0.
+- Do not add tests that assert on wording.
+
+### PR proof
+Text output is enough. Paste the output of `factory docs check` and list the pages that changed.
+"""
+acceptance = ["`factory docs check` exits 0 and README.md documents asks and the ask lane"]
+
+[[goal.slice.task]]
+key = "asks.audit"
+type = "chore"
+title = "Audit the ask slice"
+priority = "p1"
+blocked_by = ["asks.contract", "asks.port", "asks.postgres", "asks.job", "asks.api", "asks.live", "asks.pwa", "asks.mcp", "asks.docs"]
+body = """
+### What to build
+Audit the completed ask slice and fix small findings: status transitions match the contract on every path; prompt-injection handling matches summarise; quota handling matches D52; no model text reaches `innerHTML`; MCP wraps everything. Run five real asks with the real CLI and record answer quality and citation correctness.
+
+### Value
+Asks are safe and coherent before daily use.
+
+### Program design
+No interface changes unless small audit fixes require cleanup. Review integration coherence, duplicated code (prompt building shared with summarise where it fits), behavioral tests and their mocks, and clear, consistently named module interfaces. Check that the docs task updated each documentation page that the slice changes.
+
+### Test plan
+Check that tests exercise real behavior rather than prose or ineffective mocks. Fix small findings here; create follow-up tasks for larger findings and keep the slice incomplete until they are resolved. Run `factory verify`.
+
+### PR proof
+Internal audit task; paste the five-ask table (question, answered, citations correct, seconds). If no user-facing output changes, state why screenshots are not applicable.
+"""
+acceptance = ["The slice audit is complete and its findings are resolved or tracked"]
+
+# =====================================================================
+# Goal audit
+# =====================================================================
+
+[[goal.task]]
+key = "consume.audit"
+type = "chore"
+title = "Audit the consume goal end to end"
+priority = "p1"
+blocked_by = ["owner", "recall", "queue", "asks"]
+body = """
+### What to build
+Audit the whole goal on a local host with realistic data: capture as two users, recall, ask, queue, and the four MCP tools from a Claude Code session. Check that the slices fit together (one owner rule everywhere, one evidence shape, consistent PWA navigation) and that DESIGN.md and both contracts describe what was built. Fix small findings; file follow-ups for larger ones.
+
+### Value
+The owner gets one coherent consumption experience, and the multi-user work can start from a verified base.
+
+### Program design
+No interface changes unless small audit fixes require cleanup. Review integration coherence across slices, duplicated code, behavioral tests and their mocks, and clear, consistently named module interfaces.
+
+### Test plan
+Run `factory verify`. Walk the end-to-end script above and record each step's result in the PR.
+
+### PR proof
+Screen: the Ask view with an answer, the Queue view, and user B's empty list, on a local host.
+Capture route: run the web host and worker locally (README "Run locally") with seeded data for two users; upload and embed the PNGs.
+Data: seeded items, topics and one answered ask for user A; nothing for user B.
+Fallback: if a browser cannot run in the worker environment, paste the curl transcript of the same walk and one line that gives the reason.
+"""
+acceptance = ["The goal audit is complete and its findings are resolved or tracked"]
