@@ -16,13 +16,11 @@
 
 ## Issue
 
-Closes #{issue.number}
+{issue.link}
 
 ## Verification
 
 {verification}
-
-{review}
 
 ---
 _Submitted by the factory. @{operator} is the accountable operator for this change._

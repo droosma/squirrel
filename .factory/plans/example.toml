@@ -1,26 +1,53 @@
-# A design plan: Epic > Feature > Task. Create the issues with
+# A design plan: Goal > Slice > Task, or standalone Slice and Task roots.
+# Create the issues with
 #   factory plan apply .factory/plans/example.toml --dry-run
-#   factory plan apply .factory/plans/example.toml
+#   factory plan apply .factory/plans/example.toml --approve <digest>
+#
+# Size minimums: a slice needs at least 4 implementation tasks (its final
+# auditor task is not counted), and a goal needs at least 4 slices. With
+# fewer, use standalone tasks linked with blocked_by instead of a parent.
+#
+# Every slice needs exactly one task with role = "docs". The docs task is not
+# counted toward the minimum, must be blocked_by every implementation task, and
+# the auditor must be blocked_by the docs task.
+#
+# Every goal needs exactly one audit task: a [[goal.task]] blocked_by every
+# slice of the goal. It is the only task that may sit directly under a goal.
+# Plan apply labels every slice audit and goal audit task with type:audit.
+#
+# A task has a changeset by default. Set changeset = false on a task that needs
+# no changeset (docs, test, ci, chore or refactor only). The pull request of
+# that task gets the no-changeset label. A feat or fix task cannot set it.
+#
+# The later slices and tasks omit their bodies to keep this example short. A
+# real plan gives every goal, slice and task the sections of its issue template.
 
-[[epic]]
+[[goal]]
+type = "feat"
+scope = "web-app"
 key = "auth"
-title = "Users can sign in"
+title = "Sign-in"
 priority = "p0"
 body = """
-### Outcome
-Users can authenticate with email and password so account-scoped pages and billing can ship.
+### Capability and user flow
+Users sign in with email and password, reset a forgotten password, are locked out after repeated failures and sign out.
 
-### Why now
-Today every page is public. We need user accounts and sessions before billing and private workspaces can launch.
+### Context and background
+Groups the sign-in work so that the goal audit can check the whole flow after every slice is done.
 
-### Context and constraints
-The web app lives in `crates/web-app` and already exposes a `CredentialService` port. Sessions must use `HttpOnly`, `SameSite=Lax` cookies, and passwords must never be logged or echoed back in error responses.
+### Design and constraints
+Credential checks stay behind `CredentialService`. Session cookies are written by the slice that sets them.
 
 ### Out of scope
-OAuth/SSO providers, MFA, and self-service password recovery.
+OAuth/SSO providers and MFA.
+
+### Goal acceptance criteria
+- [ ] Every slice is complete and the goal audit has findings resolved or tracked.
 """
 
-[[epic.feature]]
+[[goal.slice]]
+type = "feat"
+scope = "web-app"
 key = "auth.password"
 title = "Password sign-in"
 priority = "p1"
@@ -29,20 +56,22 @@ body = """
 Unauthenticated users visit `/signin`, submit an email and password, and receive an `HttpOnly` session cookie before being redirected to `/`. Malformed or invalid credentials return an inline error while keeping the entered email populated.
 
 ### Context and background
-First feature of the authentication epic. Connects `crates/web-app/src/routes/signin.rs` to the existing `CredentialService` port and response cookie writer.
+Connects `crates/web-app/src/routes/signin.rs` to the existing `CredentialService` port and response cookie writer. Users cannot reach account-scoped pages until this lands.
 
 ### Design and constraints
-Use `SignInFormData` for form submissions and keep credential verification behind `CredentialService`. Never echo back the submitted password on error.
+Use `SignInFormData` for form submissions and keep credential verification behind `CredentialService`. Sessions use `HttpOnly`, `SameSite=Lax` cookies. Never echo back the submitted password or log it.
 
 ### Out of scope
-Password recovery, session renewal, and remember-me cookies.
+OAuth/SSO providers, MFA, password recovery, session renewal, and remember-me cookies.
 
-### Feature acceptance criteria
+### Slice acceptance criteria
 - [ ] Users can render and submit `/signin`, receive a session cookie on valid credentials, and see clear errors on invalid input.
-- [ ] Feature audit is complete with findings resolved or tracked.
+- [ ] Slice audit is complete with findings resolved or tracked.
 """
 
-[[epic.feature.task]]
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
 key = "auth.form"
 title = "Sign-in form"
 priority = "p1"
@@ -62,7 +91,7 @@ pub struct SignInFormData {
 
 pub fn validate_signin(form: &SignInFormData) -> Result<(), SignInError>
 ```
-`GET /signin` returns the form; `POST /signin` runs `validate_signin` and delegates valid submissions to `CredentialService`.
+`GET /signin` returns the form; `POST /signin` runs `validate_signin` before any credential check.
 
 ### Test plan
 - `GET /signin` -> 200 and renders email and password inputs.
@@ -71,18 +100,55 @@ pub fn validate_signin(form: &SignInFormData) -> Result<(), SignInError>
 - Command: `cargo test -p web-app signin`
 
 ### PR proof
-Upload and embed a screenshot of `/signin` showing both the default form and the inline validation error state.
+Screen: `/signin`, both the default form and the inline validation error state.
+Capture route: `<capture command for the /signin page>` run against the dev server, then upload and embed the PNG.
+Data: an empty email field and a malformed email, with the fake `CredentialService` from the test fixtures.
+Fallback: if a browser cannot run in the worker environment, paste the output of `cargo test -p web-app signin` and one line that gives the reason.
 """
 acceptance = [
   "GET /signin renders the form",
   "Empty or malformed email shows an inline error",
 ]
 
-[[epic.feature.task]]
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
+key = "auth.credentials"
+title = "Verify credentials through CredentialService"
+priority = "p1"
+blocked_by = ["auth.form"]
+body = """
+### What to build
+In `crates/web-app/src/routes/signin.rs`, pass validated `SignInFormData` to `CredentialService::authenticate` and map its result to a response. Do not write cookies in this task.
+
+### Value
+Credential checks stay behind the port, so handlers remain testable without a real user store.
+
+### Program design
+`CredentialService::authenticate(&SignInFormData) -> Result<Session, CredentialError>`. The handler maps `CredentialError::Invalid` to 401 and `CredentialError::Unavailable` to 503.
+
+### Test plan
+- Valid fake credentials -> handler receives the `Session`.
+- Invalid fake credentials -> 401 result.
+- Unavailable fake port -> 503 result.
+- Isolation: handler tests use a fake `CredentialService`.
+- Command: `cargo test -p web-app signin`
+
+### PR proof
+Text output is enough. Paste the output of `cargo test -p web-app signin`, which lists the three cases and their results.
+"""
+acceptance = [
+  "Handler delegates to CredentialService",
+  "Invalid credentials map to 401 and unavailable credentials map to 503",
+]
+
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
 key = "auth.session"
 title = "Session cookie after sign-in"
 priority = "p1"
-blocked_by = ["auth.form"]
+blocked_by = ["auth.credentials"]
 body = """
 ### What to build
 On valid credentials in `crates/web-app/src/routes/signin.rs`, set an `HttpOnly` session cookie and redirect to `/`. Do not add session renewal.
@@ -91,27 +157,87 @@ On valid credentials in `crates/web-app/src/routes/signin.rs`, set an `HttpOnly`
 A secure session lets signed-in users access protected pages without re-entering credentials.
 
 ### Program design
-No interface changes. `POST /signin` passes `SignInFormData` to `CredentialService::authenticate`, writes the `HttpOnly` cookie through the existing response interface, and returns `303 See Other` to `/`.
+No interface changes. `POST /signin` writes the `HttpOnly` cookie through the existing response interface and returns `303 See Other` to `/`.
 
 ### Test plan
 - Valid credentials -> 303 redirect to `/` with `Set-Cookie` containing `HttpOnly` and `SameSite=Lax`.
-- Invalid credentials -> 401 with email retained and password cleared.
 - Missing session result from `CredentialService` -> 500 error without setting a cookie.
 - Isolation: handler tests use a fake `CredentialService`.
 - Command: `cargo test -p web-app signin`
 
 ### PR proof
-Include captured HTTP response output (or uploaded screenshot) demonstrating the `Set-Cookie` header and redirect on valid sign-in and 401 on invalid credentials.
+Text output is enough. Paste the output of `curl -i -X POST http://localhost:3000/signin` with the valid fake credentials. It must show the `Set-Cookie` header and the redirect on valid sign-in.
 """
 acceptance = [
   "Valid credentials set the cookie and redirect",
-  "Invalid credentials return 401 and keep the form filled",
+  "Cookie carries HttpOnly and SameSite=Lax",
 ]
 
-[[epic.feature.task]]
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
+key = "auth.errors"
+title = "Render inline sign-in errors"
+priority = "p2"
+blocked_by = ["auth.credentials"]
+body = """
+### What to build
+Re-render `/signin` with an inline error and the entered email when credentials are rejected. Do not echo the password back.
+
+### Value
+Users can correct a typo without retyping their email.
+
+### Program design
+Add the error message to the form template context. The password field is always rendered empty.
+
+### Test plan
+- Invalid credentials -> 401 with the error text and the email value in the HTML.
+- The response body never contains the submitted password.
+- Command: `cargo test -p web-app signin`
+
+### PR proof
+Screen: `/signin`, the inline error state with the email still filled.
+Capture route: `<capture command for the /signin page>` run against the dev server, then upload and embed the PNG.
+Data: a malformed email in the form, with the fake `CredentialService` from the test fixtures.
+Fallback: if a browser cannot run in the worker environment, paste the output of `cargo test -p web-app signin` and one line that gives the reason.
+"""
+acceptance = [
+  "Invalid credentials re-render the form with an inline error",
+  "The submitted password never appears in the response",
+]
+
+[[goal.slice.task]]
+type = "docs"
+scope = "auth"
+key = "auth.docs"
+title = "Document session cookie settings"
+role = "docs"
+changeset = false
+blocked_by = ["auth.form", "auth.credentials", "auth.session", "auth.errors"]
+body = """
+### What to build
+Add a short note to `docs/auth.md` describing the `HttpOnly`, `SameSite=Lax` session cookie that `POST /signin` sets. Do not document password recovery.
+
+### Value
+Operators need to know how sessions behave before they deploy sign-in.
+
+### Program design
+Documentation only; no code or interface changes.
+
+### Test plan
+Confirm the note matches the `Set-Cookie` header captured in the session task's test output.
+
+### PR proof
+Text output is enough. Paste the output of `factory docs check` and list the pages that changed.
+"""
+acceptance = ["Session cookie behaviour is documented"]
+
+[[goal.slice.task]]
+type = "refactor"
+scope = "web-app"
 key = "auth.audit"
 title = "Audit password sign-in feature"
-blocked_by = ["auth.form", "auth.session"]
+blocked_by = ["auth.form", "auth.credentials", "auth.session", "auth.errors", "auth.docs"]
 body = """
 ### What to build
 Audit the completed password sign-in feature and fix small findings.
@@ -122,7 +248,7 @@ The feature fits the application and is ready to complete.
 ### Program design
 No interface changes unless small audit fixes require cleanup. Review integration
 coherence, duplicated code, behavioral tests and their mocks, and
-clear, consistently named module interfaces.
+clear, consistently named module interfaces. Check that the docs task updated each documentation page that the slice changes.
 
 ### Test plan
 Check that tests exercise real behavior rather than prose or ineffective mocks.
@@ -133,3 +259,180 @@ feature incomplete until they are resolved. Run `cargo test -p web-app`.
 Internal audit task; if no user-facing output changes, state why proof is not applicable.
 """
 acceptance = ["The feature audit is complete and its findings are resolved or tracked"]
+
+[[goal.slice]]
+type = "feat"
+scope = "web-app"
+key = "auth.reset"
+title = "Password reset"
+priority = "p2"
+
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
+key = "auth.reset.form"
+title = "Reset request form"
+priority = "p2"
+acceptance = ["Known and unknown emails get the same response"]
+
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
+key = "auth.reset.token"
+title = "Issue a single-use reset token"
+priority = "p2"
+blocked_by = ["auth.reset.form"]
+acceptance = ["Tokens expire after 30 minutes and work once"]
+
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
+key = "auth.reset.password"
+title = "Set the new password"
+priority = "p2"
+blocked_by = ["auth.reset.token"]
+acceptance = ["A valid token sets the new password once"]
+
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
+key = "auth.reset.errors"
+title = "Render reset errors"
+priority = "p2"
+blocked_by = ["auth.reset.form"]
+acceptance = ["Invalid input shows an inline error"]
+
+[[goal.slice.task]]
+type = "docs"
+key = "auth.reset.docs"
+title = "Document password reset"
+role = "docs"
+changeset = false
+blocked_by = ["auth.reset.form", "auth.reset.token", "auth.reset.password", "auth.reset.errors"]
+acceptance = ["The reset flow is documented"]
+
+[[goal.slice]]
+type = "feat"
+scope = "web-app"
+key = "auth.lockout"
+title = "Account lockout"
+priority = "p2"
+
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
+key = "auth.lockout.count"
+title = "Count failed sign-ins"
+priority = "p2"
+acceptance = ["Each failed sign-in increments the count"]
+
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
+key = "auth.lockout.block"
+title = "Block after five failures"
+priority = "p2"
+blocked_by = ["auth.lockout.count"]
+acceptance = ["The sixth attempt is refused"]
+
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
+key = "auth.lockout.message"
+title = "Explain a locked account"
+priority = "p2"
+blocked_by = ["auth.lockout.block"]
+acceptance = ["A locked account sees a clear message"]
+
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
+key = "auth.lockout.clear"
+title = "Clear the count on success"
+priority = "p2"
+blocked_by = ["auth.lockout.count"]
+acceptance = ["A successful sign-in resets the count"]
+
+[[goal.slice.task]]
+type = "docs"
+key = "auth.lockout.docs"
+title = "Document account lockout"
+role = "docs"
+changeset = false
+blocked_by = ["auth.lockout.count", "auth.lockout.block", "auth.lockout.message", "auth.lockout.clear"]
+acceptance = ["The lockout rule is documented"]
+
+[[goal.slice]]
+type = "feat"
+scope = "web-app"
+key = "auth.logout"
+title = "Sign out"
+priority = "p2"
+
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
+key = "auth.logout.route"
+title = "Sign-out route"
+priority = "p2"
+acceptance = ["POST /signout is accepted"]
+
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
+key = "auth.logout.session"
+title = "Delete the server session"
+priority = "p2"
+blocked_by = ["auth.logout.route"]
+acceptance = ["The session no longer authenticates"]
+
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
+key = "auth.logout.cookie"
+title = "Expire the session cookie"
+priority = "p2"
+blocked_by = ["auth.logout.route"]
+acceptance = ["The response clears the session cookie"]
+
+[[goal.slice.task]]
+type = "feat"
+scope = "web-app"
+key = "auth.logout.redirect"
+title = "Redirect to sign-in"
+priority = "p2"
+blocked_by = ["auth.logout.route"]
+acceptance = ["The response redirects to /signin"]
+
+[[goal.slice.task]]
+type = "docs"
+key = "auth.logout.docs"
+title = "Document sign-out"
+role = "docs"
+changeset = false
+blocked_by = ["auth.logout.route", "auth.logout.session", "auth.logout.cookie", "auth.logout.redirect"]
+acceptance = ["Sign-out behaviour is documented"]
+
+[[goal.task]]
+type = "refactor"
+scope = "web-app"
+key = "auth.goal.audit"
+title = "Audit the sign-in goal"
+blocked_by = ["auth.password", "auth.reset", "auth.lockout", "auth.logout"]
+body = """
+### What to build
+Audit the whole sign-in flow across all four slices and fix small findings.
+
+### Value
+The flow works end to end and each slice fits the others.
+
+### Program design
+No interface changes unless small audit fixes require cleanup.
+
+### Test plan
+Run `cargo test -p web-app signin` and `cargo test -p web-app reset`. Create follow-up tasks for larger findings.
+
+### PR proof
+Internal audit task; if no user-facing output changes, state why proof is not applicable.
+"""
+acceptance = ["The goal audit is complete and its findings are resolved or tracked"]

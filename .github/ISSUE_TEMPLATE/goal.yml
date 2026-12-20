@@ -1,18 +1,18 @@
-name: Epic
-description: A goal made of features. Not claimable; workers pick up its tasks.
+name: Goal
+description: A goal made of slices. Not claimable; workers pick up its tasks.
 labels: ["type:epic"]
 body:
   - type: markdown
     attributes:
       value: |
-        Epics hold features and features hold tasks, as native sub-issues. Prefer the factory-design skill and
+        Goals hold slices and slices hold tasks, as native sub-issues. Prefer the factory-design skill and
         `factory plan apply` to create the whole tree at once.
         Fill every required section with concrete, specific context—do not write one-line restatements of the title or placeholders.
   - type: textarea
     id: outcome
     attributes:
       label: Outcome
-      description: What is true for users when this epic is complete, who notices, and how overall success is observed. Be concrete; do not write a one-line summary.
+      description: What is true for users when this goal is complete, who notices, and how overall success is observed. Be concrete; do not write a one-line summary.
     validations:
       required: true
   - type: textarea
@@ -26,13 +26,13 @@ body:
     id: context
     attributes:
       label: Context and constraints
-      description: Relevant architecture, existing system boundaries, technical or product constraints, and links to existing code, issues, or docs so child features share the same foundation.
+      description: Relevant architecture, existing system boundaries, technical or product constraints, and links to existing code, issues, or docs so child slices share the same foundation.
     validations:
       required: true
   - type: textarea
     id: out-of-scope
     attributes:
       label: Out of scope
-      description: Explicit non-goals and deferred work so child features and tasks do not drift. State "None" only if nothing is deferred.
+      description: Explicit non-goals and deferred work so child slices and tasks do not drift. State "None" only if nothing is deferred.
     validations:
       required: true

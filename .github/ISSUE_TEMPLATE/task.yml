@@ -47,7 +47,7 @@ body:
     id: proof
     attributes:
       label: PR proof
-      description: Specify the actual proof artifact the worker must upload or embed in the PR (for example, an uploaded screenshot, TUI recording, or captured command output for user- or externally facing changes). Do not accept a prose description of proof. For purely internal changes, state explicitly why proof is not applicable.
+      description: Specify the actual proof artifact the worker must upload or embed in the PR (for example, an uploaded screenshot, TUI recording, or captured command output for user- or externally facing changes). For visual proof, give the screen or flow and its state, the capture route (the command, test or tool that makes the file), the data or setup the capture needs, and a fallback (captured text output and one line giving the reason) for when capture is not possible in the worker environment. When text output is enough, give the command. Do not accept a prose description of proof. For purely internal changes, state explicitly why proof is not applicable.
     validations:
       required: true
   - type: textarea
