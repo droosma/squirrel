@@ -34,7 +34,11 @@ public sealed class LiveTests : IDisposable
         public int Calls => Volatile.Read(ref calls);
         public List<CaptureListItem> Items { get; } = [];
 
-        public Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken)
+        public Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) => ListPage(query);
+
+        public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken) => ListPage(query);
+
+        private Task<CapturePage> ListPage(CaptureQuery query)
         {
             if (query.Statuses.Count > 0)
             {
@@ -55,6 +59,7 @@ public sealed class LiveTests : IDisposable
         public Task<CaptureItem?> UpdatePipelineAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<bool> DeleteAsync(OwnerScope scope, string id, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<int> AssignMissingOwnerAsync(ItemOwner owner, int max, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 

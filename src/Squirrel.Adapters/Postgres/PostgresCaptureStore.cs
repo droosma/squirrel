@@ -33,7 +33,14 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
         return new CreateResult(false, existing.Status, existing.OwnerProvider is { } provider && existing.OwnerUserId is { } userId ? new ItemOwner(provider, userId) : null);
     }
 
-    public async Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken)
+    public Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) =>
+        ListPageAsync(scope, query, cancellationToken);
+
+    /// <summary>Unscoped worker read: every item that matches the filters, whatever its owner (the sweep, the live progress, the knowledge counts).</summary>
+    public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken) =>
+        ListPageAsync(null, query, cancellationToken);
+
+    private async Task<CapturePage> ListPageAsync(OwnerScope? scope, CaptureQuery query, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
         var after = query.ContinuationToken is null ? null : KeysetToken.Decode(query, query.ContinuationToken);
@@ -73,7 +80,7 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
 
     /// <summary>
     /// The owner filter (D97, D98): the items of the scope's owner, and, when the scope includes them, the items stored before ownership with no owner.
-    /// The captured values go in as parameters, like every other filter value.
+    /// The captured values go in as parameters, like every other filter value. A null scope is the worker path: no owner filter at all.
     /// </summary>
     private static Expression<Func<CaptureItem, bool>> ScopeFilter(OwnerScope scope)
     {
@@ -82,9 +89,12 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
         return c => (c.OwnerProvider == provider && c.OwnerUserId == userId) || (includeUnowned && c.OwnerProvider == null);
     }
 
-    private static IQueryable<CaptureItem> Filter(IQueryable<CaptureItem> captures, OwnerScope scope, CaptureQuery query)
+    private static IQueryable<CaptureItem> Filter(IQueryable<CaptureItem> captures, OwnerScope? scope, CaptureQuery query)
     {
-        captures = captures.Where(ScopeFilter(scope));
+        if (scope is { } owner)
+        {
+            captures = captures.Where(ScopeFilter(owner));
+        }
 
         if (query.Statuses.Count > 0)
         {
@@ -163,14 +173,19 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
 
     /// <summary>
     /// The owner-backfill (D98, docs/pipeline-contract.md "Owner backfill"): assigns the owner to items stored before ownership, at most <paramref name="max"/> per call.
-    /// One statement: the update only touches rows that still have no owner, so two backfills cannot overwrite each other's work.
+    /// Two guards keep two concurrent backfills from overwriting each other's work. The <c>MATERIALIZED</c> CTE picks and locks the rows in one
+    /// pass (<c>FOR UPDATE SKIP LOCKED</c>: a second backfill skips the locked rows and takes other rows; the fence makes the planner run the
+    /// locking query exactly once, never per candidate row). The outer <c>owner_provider IS NULL</c> is then checked again on each row before the
+    /// write, so a row that another backfill filled in between keeps its owner and is not counted twice.
     /// </summary>
     public async Task<int> AssignMissingOwnerAsync(ItemOwner owner, int max, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
         var assigned = await db.Database.SqlQuery<string>($"""
+            WITH picked AS MATERIALIZED (SELECT id FROM captures WHERE owner_provider IS NULL LIMIT {max} FOR UPDATE SKIP LOCKED)
             UPDATE captures SET owner_provider = {owner.Provider}, owner_user_id = {owner.UserId}
-            WHERE id IN (SELECT id FROM captures WHERE owner_provider IS NULL LIMIT {max})
+            WHERE owner_provider IS NULL
+              AND id IN (SELECT id FROM picked)
             RETURNING id AS "Value"
             """).ToListAsync(cancellationToken);
         return assigned.Count;
@@ -180,10 +195,17 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
     /// Reads tags, url and updatedAt of the tagged items in the scope and counts them in process, because the host rule (punycode, www.) is .NET code.
     /// Fine for one user's items.
     /// </summary>
-    public async Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken) =>
+        ReadTagsAsync(scope, cancellationToken);
+
+    /// <summary>Unscoped worker read: every tag in use across every item, whatever its owner (the summary prompt).</summary>
+    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken) => ReadTagsAsync(null, cancellationToken);
+
+    private async Task<IReadOnlyList<TagSummary>> ReadTagsAsync(OwnerScope? scope, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        var tagged = await db.Captures.Where(ScopeFilter(scope)).Where(c => c.Tags.Count > 0)
+        var tagged = await (scope is { } owner ? db.Captures.Where(ScopeFilter(owner)) : db.Captures)
+            .Where(c => c.Tags.Count > 0)
             .Select(c => new { c.Tags, c.Url, c.UpdatedAt, c.ReceivedAt })
             .ToListAsync(cancellationToken);
         return TagStatistics.Summarize(tagged.Select(c => (c.Tags, c.Url, c.UpdatedAt ?? c.ReceivedAt)));

@@ -322,6 +322,9 @@ public class PipelineRunnerTests
     private const string Id = "a";
     private static readonly DateTimeOffset Now = new(2026, 11, 29, 12, 0, 0, TimeSpan.Zero);
 
+    /// <summary>The items in these tests have no owner; a scope that includes the unowned items reaches them (the read-time rule, D98).</summary>
+    private static readonly OwnerScope UnownedScope = new(new ItemOwner("test", "test"), IncludeUnowned: true);
+
     private readonly InMemoryCaptureStore store = new();
     private readonly List<string> seenStatus = [];
 
@@ -884,7 +887,7 @@ public class PipelineRunnerTests
         var item = Stored;
         var fetch = Fetch(c =>
         {
-            _ = store.DeleteAsync(OwnerScope.EveryItem, Id, CancellationToken.None);
+            _ = store.DeleteAsync(UnownedScope, Id, CancellationToken.None);
             c.Page = new FetchedPage(new Uri(c.Item.Url), "text/html", "x");
             return StepOutcome.Done([]);
         });

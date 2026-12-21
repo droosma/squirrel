@@ -78,7 +78,11 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
     public Task<CaptureCounts> CountAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) =>
         Task.FromResult(CaptureCounts.From(Items.Values.Where(i => InScope(i, scope)), query));
 
-    public Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken)
+    public Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) => ListPage(scope, query);
+
+    public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken) => ListPage(null, query);
+
+    private Task<CapturePage> ListPage(OwnerScope? scope, CaptureQuery query)
     {
         var start = 0;
         if (query.ContinuationToken is not null)
@@ -93,7 +97,7 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         }
 
         var matches = Items.Values
-            .Where(i => InScope(i, scope))
+            .Where(i => scope is null || InScope(i, scope))
             .Where(query.Matches)
             .OrderByDescending(i => i.CapturedAt, StringComparer.Ordinal)
             .ToList();
@@ -174,8 +178,12 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         return Task.FromResult(missing.Count);
     }
 
-    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken) =>
-        Task.FromResult(TagStatistics.Summarize(Items.Values.Where(i => InScope(i, scope)).Select(i => (i.Tags, i.Url, i.UpdatedAt))));
+    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken) => ListTags(scope);
+
+    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken) => ListTags(null);
+
+    private Task<IReadOnlyList<TagSummary>> ListTags(OwnerScope? scope) =>
+        Task.FromResult(TagStatistics.Summarize(Items.Values.Where(i => scope is null || InScope(i, scope)).Select(i => (i.Tags, i.Url, i.UpdatedAt))));
 
     /// <summary>The read-time rule (D97, D98), the same as the adapter: the owner's items, and the unowned items when the scope includes them.</summary>
     private static bool InScope(CaptureItem item, OwnerScope scope) =>

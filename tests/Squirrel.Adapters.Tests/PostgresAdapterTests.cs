@@ -53,6 +53,32 @@ public class PostgresCaptureStoreTests(PostgresDatabase database) : CaptureStore
         Assert.Empty((await store.GetAsync("a", CancellationToken.None))!.Steps);
     }
 
+    /// <summary>
+    /// Review of #460: two concurrent owner-backfills must not overwrite each other's work. Every item gets one owner and the two
+    /// batches count disjoint rows: the locking CTE skips rows another backfill holds, and the outer owner_provider IS NULL is
+    /// checked again after the row lock, so a row filled in between is neither rewritten nor counted twice.
+    /// </summary>
+    [Fact]
+    public async Task Two_concurrent_backfills_assign_each_item_once_and_count_disjoint_rows()
+    {
+        await database.TruncateAsync();
+        var store = new PostgresCaptureStore(database.Contexts);
+        for (var i = 0; i < 6; i++)
+        {
+            await store.CreateIfAbsentAsync(new CaptureItem($"u{i}", 2, $"https://example.com/u{i}", null, null, null, "web", "captured", "2026-11-01T00:00:00.000Z",
+                "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z"), CancellationToken.None);
+        }
+
+        var results = await Task.WhenAll(
+            store.AssignMissingOwnerAsync(new ItemOwner("github", "a"), 4, CancellationToken.None),
+            store.AssignMissingOwnerAsync(new ItemOwner("github", "b"), 4, CancellationToken.None));
+
+        await using var check = await database.Contexts.CreateDbContextAsync();
+        var owners = await check.Database.SqlQuery<string>($"""SELECT owner_provider || ':' || owner_user_id AS "Value" FROM captures WHERE owner_provider IS NOT NULL""").ToListAsync();
+        Assert.Equal(results[0] + results[1], owners.Count); // every assigned item counted exactly once: no overwrite, no double count
+        Assert.All(owners, owner => Assert.Contains(owner, new[] { "github:a", "github:b" }));
+    }
+
     // The INSERT of the release before v2: the new columns get their defaults (tags '{}', archived_at and updated_at null).
     protected override async Task StoreV1ItemAsync(ICaptureStore store, string id, string capturedAt)
     {

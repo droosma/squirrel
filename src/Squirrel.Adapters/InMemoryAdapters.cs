@@ -28,14 +28,19 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         }
     }
 
-    public Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken)
+    public Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) => ListPage(scope, query);
+
+    /// <summary>Unscoped worker read: every item that matches the filters, whatever its owner.</summary>
+    public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken) => ListPage(null, query);
+
+    private Task<CapturePage> ListPage(OwnerScope? scope, CaptureQuery query)
     {
         var after = query.ContinuationToken is null ? null : SortKey(KeysetToken.Decode(query, query.ContinuationToken));
         List<CaptureItem> matches;
         lock (gate)
         {
             matches = items.Values
-                .Where(i => InScope(i, scope))
+                .Where(i => scope is null || InScope(i, scope))
                 .Where(query.Matches)
                 .Where(i => after is null || string.CompareOrdinal(SortKey(i), after) < 0)
                 .OrderByDescending(SortKey, StringComparer.Ordinal)
@@ -182,11 +187,16 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         }
     }
 
-    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken) => ListTags(scope);
+
+    /// <summary>Unscoped worker read: every tag in use across every item, whatever its owner.</summary>
+    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken) => ListTags(null);
+
+    private Task<IReadOnlyList<TagSummary>> ListTags(OwnerScope? scope)
     {
         lock (gate)
         {
-            return Task.FromResult(TagStatistics.Summarize(items.Values.Where(i => InScope(i, scope)).Select(i => (i.Tags, i.Url, i.UpdatedAt))));
+            return Task.FromResult(TagStatistics.Summarize(items.Values.Where(i => scope is null || InScope(i, scope)).Select(i => (i.Tags, i.Url, i.UpdatedAt))));
         }
     }
 

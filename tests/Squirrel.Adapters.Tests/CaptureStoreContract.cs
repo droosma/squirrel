@@ -589,6 +589,37 @@ public abstract class CaptureStoreContract
         Assert.Equal(["go"], tagsB.Select(t => t.Tag));
     }
 
+    /// <summary>
+    /// The worker reads (the sweep, the live progress, the summary prompt, the knowledge counts) are unscoped: they list every item
+    /// and every tag, whatever its owner. A scope names one owner, so it can never stand for "every item" (review of #460).
+    /// </summary>
+    [Fact]
+    public async Task The_unscoped_worker_reads_list_every_item_and_tag_of_every_owner()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("mine", Day(1), tags: ["rust"], owner: OwnerA), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("theirs", Day(2), tags: ["go"], owner: OwnerB), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("old", Day(3)), CancellationToken.None);
+
+        // The sweep and the live progress page through the unscoped read, a page at a time.
+        var ids = new List<string>();
+        var token = (string?)null;
+        var query = new CaptureQuery([], [], null, 1);
+        for (var page = 0; page < 10; page++)
+        {
+            var result = await store.ListAsync(query with { ContinuationToken = token }, CancellationToken.None);
+            ids.AddRange(result.Items.Select(i => i.Id));
+            token = result.ContinuationToken;
+            if (token is null)
+            {
+                break;
+            }
+        }
+
+        Assert.Equal(["old", "theirs", "mine"], ids);
+        Assert.Equal(["go", "rust"], (await store.ListTagsAsync(CancellationToken.None)).Select(t => t.Tag).Order(StringComparer.Ordinal));
+    }
+
     /// <summary>Contract v8 (D97): an id of another owner is null, null, false for get, update and delete, and the item stays unchanged.</summary>
     [Fact]
     public async Task An_item_of_another_owner_is_out_of_reach_and_unchanged_for_get_update_and_delete()
