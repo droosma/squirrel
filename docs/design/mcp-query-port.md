@@ -87,6 +87,8 @@ Rules:
 
 **Gap G1 (search does not cover `text` or `summary`).** An agent that asks "what did I save about X" finds only items whose note, title or URL contain X. This is the main weakness of version 1. Do not hide it. Version 1 ships with the existing `q`, and the tool description says what `q` covers. A follow-up contract change (separate issue, not in this plan) can add a `scope=all` option for `q` that searches `summary` and `tags` (cheap in PostgreSQL) and later `text`. It needs the shared adapter suite (D28) and a Cosmos decision (D47 says no new Cosmos work for the pipeline, but `summary` exists there as `null`).
 
+**Update: gap G1 is closed by `recall`** (recall slice, issues #466 and #467; capture contract v9; DESIGN.md D102, D103). The recall slice adds `GET /api/recall` and the MCP tool `recall`: ranked PostgreSQL full-text search over the item fields, `summary`, `tags` and the `text` artifact, plus claims, entities and topics, scoped to the caller. An agent that asks "what did I save about X" now finds items whose text holds X. The `scope=all` option this paragraph proposed is not needed: recall is a separate endpoint with one response shape for the PWA, the MCP tool and the asks tasks, and `q` of the list keeps its substring semantics. v6 already widened `q` to `summary` and `tags` (capture contract, "Search with `q`"); what was left of the gap, the `text` match, is recall's.
+
 ## 5. Q4: Untrusted content
 
 Facts: `text` is page text from the fetch step. `summary` and `displayTitle` come from a model that read that text. `title` and `note` come from the share and the user. Any of them can hold instructions aimed at a model.

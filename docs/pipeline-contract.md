@@ -15,6 +15,7 @@ The pipeline worker, the content store and later graph or vector stores run only
 | Processing queue | `queue_jobs` table | Storage Queue `captures` |
 | Content store (artifacts) | `capture_contents` table | none. The worker refuses `Store:Provider` Cosmos |
 | Step store (step history) | `capture_steps` table | none. `GET /api/captures/{id}` returns `steps` `[]` |
+| Recall store (full-text search) | PostgreSQL `tsvector` columns and GIN indexes on the existing tables ("Recall store") | none. The Functions host maps no recall route (D47) |
 | Pipeline worker | yes | no |
 
 ## Capture path: order of writes
@@ -396,6 +397,21 @@ Port `IKnowledgeStore`. Self-hosted targets only (D47). Every row carries the ow
 | `links` | `id`, owner, `kind`, `from_type`, `from_id`, `to_type`, `to_id`, `origin` (`owner`, `model`, `tag`), `source_item_id`, `confidence`, `created_at` | Unique on (owner, `kind`, `from_id`, `to_id`). Kinds and ends: `item-topic` (item, topic), `item-entity` (item, entity), `entity-topic` (entity, topic), `related` and `part-of` (topic, topic), `same-as` (entity, entity: a proposed merge, D83) |
 
 Operations: `CreateTopic` (null when the name exists), `SetTopicState`, `ListTopics` (with item counts, optional state), `GetTopic`, `SetDigest` (digest, last item id, item count; `digest_version` + 1), `UpsertEntity` (match on name or alias, any case; adds aliases; a merged entity resolves to its target), `GetEntity`, `MergeEntity` (names become aliases, links and claim subjects move to the target, duplicate links are dropped; false for unknown, different types or the same entity), `FindEntityCandidates` (prefix of a name or alias, case-insensitive; no trigram because `pg_trgm` is not installed), `AddLink` (false for a duplicate or an unknown node, item or source item; entity ends resolve to merge targets), `Neighbours` (depth 1 or 2, both directions, nearest first), `AddClaim` (null for an unknown item or a subject of another owner), `ListClaims`. An invalid state, type, kind or origin throws `ArgumentException`. A link to an item is not removed when the item is deleted unless the item is its `source_item_id`.
+
+## Recall store (D102, D103)
+
+Port `IRecallStore` in Core: one operation, the ranked search behind `GET /api/recall` and the MCP tool `recall` (capture contract v9). Self-hosted targets only (D47): no Cosmos adapter and no recall route on the Functions host. Every row carries the owner, and the operation reads only the caller's items and knowledge rows.
+
+| Operation | Effect |
+|---|---|
+| `SearchAsync(scope, query)` | The `RecallResult` for the query: ranked `items`, `claims`, `entities` and `topics`, each with a `score`. `query` carries the text (1 to 200 characters) and the limit (at most 50) the endpoint validated. The response shape is the capture contract's "GET /api/recall". |
+
+The PostgreSQL adapter searches with full-text indexes on the existing tables; the migration only adds generated `tsvector` columns, the tags helper and GIN indexes (expand/contract, CLAUDE.md). The other adapters match the same terms with the same weights in code and keep a deterministic order. Every adapter passes the shared recall suite.
+
+- **Search**: `tsvector` columns with configuration `simple`, one column per searchable row (captures, contents, claims, entities, entity aliases and topics); generated columns where the expression is immutable, and the `tags` array (`text[]`) through an `IMMUTABLE` SQL helper created in the migration; a GIN index on every column. The query is `websearch_to_tsquery('simple', q)`; the rank is `ts_rank_cd` over the weighted vector; the excerpt is `ts_headline`, at most 200 characters.
+- **Weights**: the rank weighs the fields in three groups. A: item `title`, `displayTitle` and `note`, topic `name`, entity `name` and entity aliases. B: item `summary` and `tags`, claim `text`, topic `description` and `digest`. C: the `text` artifact (page text and transcripts). A weighs above B, B above C.
+- **Graph expansion**: an entity or topic hit also finds the items linked to it (through `links`); such an item takes half the score of the graph hit, and an item keeps the highest score it receives.
+- **Scope and flags**: the caller's items and knowledge rows; archived items are included and flagged.
 
 ## Worker heartbeat (D37, BUG-8)
 
