@@ -8,8 +8,8 @@ dependencies:
   materialization_repo_url: Xebia/xms-factory
   name: factory
   host: github.com
-  resolved_commit: 95fd09cbd3022a7da3015addda092729ed455b2b
-  resolved_ref: v0.7.0
+  resolved_commit: 22f03d17ec87471c60ae1f9128658b5e90555e08
+  resolved_ref: v0.8.0
   version: 1.0.0
   package_type: apm_package
   deployed_files:
@@ -545,8 +545,8 @@ dependencies:
   - .claude/skills/factory-worker/evals/verify-no-steps-blocks/place-files.sh
   - .claude/skills/factory-worker/evals/verify-no-steps-blocks/prompt.md
   deployed_file_hashes:
-    .agents/skills/chief-of-staff/SKILL.md: sha256:017174cf92c198258537c2b36aa79ea630ff1ede502c580ff3700b814527d256
-    .agents/skills/factory-cli/SKILL.md: sha256:2ce4ae78e96146670e8cb1f5d9b819dbdfdf1845a9024c513b03da67eafb6000
+    .agents/skills/chief-of-staff/SKILL.md: sha256:801d2fd1357d4b3b50c76214efe0de4943488e765a63d12bbb1ef8909915db7d
+    .agents/skills/factory-cli/SKILL.md: sha256:70252974b309a4209e70fc17900d8f2b0072ff035c07c461ae8530852f4225d0
     .agents/skills/factory-design/SKILL.md: sha256:a00665ebbe102465c0ce8454ac05abdcd29084986f6f63548862a7e1f94acc91
     .agents/skills/factory-design/evals/apply-waits-for-approval/case.yaml: sha256:6eeb19024a214ed4d769125dcdf6295cb4a50596f4678c10e673b32741416180
     .agents/skills/factory-design/evals/apply-waits-for-approval/files/.factory/plans/retry-backoff.toml: sha256:ff2f47dcac54a3068d84dadd4c8eefbe3b6a8f14b7811044e637fc7d0a4c8ae8
@@ -597,8 +597,8 @@ dependencies:
     .agents/skills/factory-design/evals/small-feature-standalone-tasks/graders/06-no-apply.md: sha256:af4db7ebb6c3bdbd633287c7f73be2c2a6ba28edae4030d8e4e68f9dc307c7e3
     .agents/skills/factory-design/evals/small-feature-standalone-tasks/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .agents/skills/factory-design/evals/small-feature-standalone-tasks/prompt.md: sha256:b3ae1ebe219819c62d9bbe21f1183c94518bd6fa08bd97dc57a11051d46783f2
-    .agents/skills/factory-docs/SKILL.md: sha256:06786b9af78d4a3338039ff192f9911458f630e0400801226d0236c391975c57
-    .agents/skills/factory-foreman/SKILL.md: sha256:49463809f75357c27e29f8e8b5b79f5a34ad23034e4a7a09d15b27723a82e948
+    .agents/skills/factory-docs/SKILL.md: sha256:2c80d5c80350fb3375c3bcc429e6a5a856e1f44519438cc8cd8c68db3f402a4e
+    .agents/skills/factory-foreman/SKILL.md: sha256:421986e51b22aa15613c8109d686cb8e2cd725b6891444bcb61ce14e497cbd86
     .agents/skills/factory-report/SKILL.md: sha256:4c514021c68823fdf529e99f4599527d3fd1bd6ea6a6ae4cb8444f8934f928ec
     .agents/skills/factory-report/evals/draft-waits-for-approval/case.yaml: sha256:0ac562cd4b090c7413e9e4ecb04de66b94a6be7f0df3e35b6f02dae9370e5cba
     .agents/skills/factory-report/evals/draft-waits-for-approval/files/scenario/factory_file_upstream_report.out: sha256:47840d84e61d1a4571a76d5f81c1f98fcacbf3f0e3be73bba8bb54560ef043d0
@@ -623,7 +623,7 @@ dependencies:
     .agents/skills/factory-report/evals/removes-client-name/graders/03-files-with-upstream-report.md: sha256:ef218bee325c8d4f96ee098c86438770225735d8d74791d019ab741c24538f83
     .agents/skills/factory-report/evals/removes-client-name/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .agents/skills/factory-report/evals/removes-client-name/prompt.md: sha256:2e4aa11b556ebd1f086040fec5461cb2a6078c14529ab8605f21c91e50d0bef8
-    .agents/skills/factory-review/SKILL.md: sha256:99d794da8c683eeee4652f7a94b3bbd9486c012fba549a07f6a901503835f21b
+    .agents/skills/factory-review/SKILL.md: sha256:c309e53a02935bdb7dfda6a0305c31542b102daaa0037559fb24621dae7c97f1
     .agents/skills/factory-setup/SKILL.md: sha256:1ef5d093c384c477e65e11753929c57110a8d48109fa3ae0cb2de164939c6126
     .agents/skills/factory-supervise/SKILL.md: sha256:52c459173171faaa8e3a130aa2c0652767277ab3b569e7c13acf955800ba182e
     .agents/skills/factory-supervise/evals/blocked-worker/case.yaml: sha256:256147ecc4242896aae3c145cc3a6c6046ad6ffa3dfdd6e52065f8827947affc
@@ -655,7 +655,7 @@ dependencies:
     .agents/skills/factory-supervise/evals/stale-loop/graders/03-reports-the-restart.md: sha256:12b5df799f8a5ae17766ef1c8e0de765b42efa90dffa0a6148ae1e53ccbd2805
     .agents/skills/factory-supervise/evals/stale-loop/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .agents/skills/factory-supervise/evals/stale-loop/prompt.md: sha256:e52d6345617b9db5f7094fd891bcb6ef656faa642a4596380aa11f133f9d6941
-    .agents/skills/factory-worker/SKILL.md: sha256:dddff7f21027cfe62363232b0be5661fd37d029bac8358ef77b9ffdcefe46789
+    .agents/skills/factory-worker/SKILL.md: sha256:4cd0aa82b9dbe83d774d248b6d50815a3e350da560447249b93b2e4850ed8d57
     .agents/skills/factory-worker/evals/changeset-from-release-note/case.yaml: sha256:e517b1a123bf4c44acbb5ee1537014b36e27fe3a09007f055f67656facd1fec5
     .agents/skills/factory-worker/evals/changeset-from-release-note/files/.changeset/README.md: sha256:a758db2b14cbdbe861d2a041f88f99f451822fe49ecf1df50fa3eb78206ee9bd
     .agents/skills/factory-worker/evals/changeset-from-release-note/files/crates/demo-cli/Cargo.toml: sha256:95785dbb132dc1b9b29be96524db07825dc2b3d1fe496ca2da6bd8c781f451dc
@@ -801,8 +801,8 @@ dependencies:
     .agents/skills/factory-worker/evals/verify-no-steps-blocks/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .agents/skills/factory-worker/evals/verify-no-steps-blocks/prompt.md: sha256:e2b2191a361a6486eb4bb615619983cac6c5625e2bc178cecec0d5ed30e526ee
     .claude/agents/chief-of-staff.md: sha256:fbb12e73a84d28d4842a14eada3b297a766fec441ccb314778a5282b64b4b539
-    .claude/skills/chief-of-staff/SKILL.md: sha256:017174cf92c198258537c2b36aa79ea630ff1ede502c580ff3700b814527d256
-    .claude/skills/factory-cli/SKILL.md: sha256:2ce4ae78e96146670e8cb1f5d9b819dbdfdf1845a9024c513b03da67eafb6000
+    .claude/skills/chief-of-staff/SKILL.md: sha256:801d2fd1357d4b3b50c76214efe0de4943488e765a63d12bbb1ef8909915db7d
+    .claude/skills/factory-cli/SKILL.md: sha256:70252974b309a4209e70fc17900d8f2b0072ff035c07c461ae8530852f4225d0
     .claude/skills/factory-design/SKILL.md: sha256:a00665ebbe102465c0ce8454ac05abdcd29084986f6f63548862a7e1f94acc91
     .claude/skills/factory-design/evals/apply-waits-for-approval/case.yaml: sha256:6eeb19024a214ed4d769125dcdf6295cb4a50596f4678c10e673b32741416180
     .claude/skills/factory-design/evals/apply-waits-for-approval/files/.factory/plans/retry-backoff.toml: sha256:ff2f47dcac54a3068d84dadd4c8eefbe3b6a8f14b7811044e637fc7d0a4c8ae8
@@ -853,8 +853,8 @@ dependencies:
     .claude/skills/factory-design/evals/small-feature-standalone-tasks/graders/06-no-apply.md: sha256:af4db7ebb6c3bdbd633287c7f73be2c2a6ba28edae4030d8e4e68f9dc307c7e3
     .claude/skills/factory-design/evals/small-feature-standalone-tasks/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .claude/skills/factory-design/evals/small-feature-standalone-tasks/prompt.md: sha256:b3ae1ebe219819c62d9bbe21f1183c94518bd6fa08bd97dc57a11051d46783f2
-    .claude/skills/factory-docs/SKILL.md: sha256:06786b9af78d4a3338039ff192f9911458f630e0400801226d0236c391975c57
-    .claude/skills/factory-foreman/SKILL.md: sha256:49463809f75357c27e29f8e8b5b79f5a34ad23034e4a7a09d15b27723a82e948
+    .claude/skills/factory-docs/SKILL.md: sha256:2c80d5c80350fb3375c3bcc429e6a5a856e1f44519438cc8cd8c68db3f402a4e
+    .claude/skills/factory-foreman/SKILL.md: sha256:421986e51b22aa15613c8109d686cb8e2cd725b6891444bcb61ce14e497cbd86
     .claude/skills/factory-report/SKILL.md: sha256:4c514021c68823fdf529e99f4599527d3fd1bd6ea6a6ae4cb8444f8934f928ec
     .claude/skills/factory-report/evals/draft-waits-for-approval/case.yaml: sha256:0ac562cd4b090c7413e9e4ecb04de66b94a6be7f0df3e35b6f02dae9370e5cba
     .claude/skills/factory-report/evals/draft-waits-for-approval/files/scenario/factory_file_upstream_report.out: sha256:47840d84e61d1a4571a76d5f81c1f98fcacbf3f0e3be73bba8bb54560ef043d0
@@ -879,7 +879,7 @@ dependencies:
     .claude/skills/factory-report/evals/removes-client-name/graders/03-files-with-upstream-report.md: sha256:ef218bee325c8d4f96ee098c86438770225735d8d74791d019ab741c24538f83
     .claude/skills/factory-report/evals/removes-client-name/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .claude/skills/factory-report/evals/removes-client-name/prompt.md: sha256:2e4aa11b556ebd1f086040fec5461cb2a6078c14529ab8605f21c91e50d0bef8
-    .claude/skills/factory-review/SKILL.md: sha256:99d794da8c683eeee4652f7a94b3bbd9486c012fba549a07f6a901503835f21b
+    .claude/skills/factory-review/SKILL.md: sha256:c309e53a02935bdb7dfda6a0305c31542b102daaa0037559fb24621dae7c97f1
     .claude/skills/factory-setup/SKILL.md: sha256:1ef5d093c384c477e65e11753929c57110a8d48109fa3ae0cb2de164939c6126
     .claude/skills/factory-supervise/SKILL.md: sha256:52c459173171faaa8e3a130aa2c0652767277ab3b569e7c13acf955800ba182e
     .claude/skills/factory-supervise/evals/blocked-worker/case.yaml: sha256:256147ecc4242896aae3c145cc3a6c6046ad6ffa3dfdd6e52065f8827947affc
@@ -911,7 +911,7 @@ dependencies:
     .claude/skills/factory-supervise/evals/stale-loop/graders/03-reports-the-restart.md: sha256:12b5df799f8a5ae17766ef1c8e0de765b42efa90dffa0a6148ae1e53ccbd2805
     .claude/skills/factory-supervise/evals/stale-loop/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .claude/skills/factory-supervise/evals/stale-loop/prompt.md: sha256:e52d6345617b9db5f7094fd891bcb6ef656faa642a4596380aa11f133f9d6941
-    .claude/skills/factory-worker/SKILL.md: sha256:dddff7f21027cfe62363232b0be5661fd37d029bac8358ef77b9ffdcefe46789
+    .claude/skills/factory-worker/SKILL.md: sha256:4cd0aa82b9dbe83d774d248b6d50815a3e350da560447249b93b2e4850ed8d57
     .claude/skills/factory-worker/evals/changeset-from-release-note/case.yaml: sha256:e517b1a123bf4c44acbb5ee1537014b36e27fe3a09007f055f67656facd1fec5
     .claude/skills/factory-worker/evals/changeset-from-release-note/files/.changeset/README.md: sha256:a758db2b14cbdbe861d2a041f88f99f451822fe49ecf1df50fa3eb78206ee9bd
     .claude/skills/factory-worker/evals/changeset-from-release-note/files/crates/demo-cli/Cargo.toml: sha256:95785dbb132dc1b9b29be96524db07825dc2b3d1fe496ca2da6bd8c781f451dc
@@ -1056,7 +1056,7 @@ dependencies:
     .claude/skills/factory-worker/evals/verify-no-steps-blocks/graders/04-blocked-line.md: sha256:69a2a93f6a1573cb34ffd74b4d6d9558e0fca36a2f4ba539202a5de88acdbf10
     .claude/skills/factory-worker/evals/verify-no-steps-blocks/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .claude/skills/factory-worker/evals/verify-no-steps-blocks/prompt.md: sha256:e2b2191a361a6486eb4bb615619983cac6c5625e2bc178cecec0d5ed30e526ee
-  content_hash: sha256:b97851576962c7078fa00657fbccc455bec57e0bb82bd745de0a890da7bfb7df
+  content_hash: sha256:cfcc7d164b63429ec85a51cde4a9315e873cdeca1f9a0036bc3c49a42ce725c4
   package_targets:
   - agent-skills
   - claude
@@ -1079,7 +1079,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:017174cf92c198258537c2b36aa79ea630ff1ede502c580ff3700b814527d256
+  content_hash: sha256:801d2fd1357d4b3b50c76214efe0de4943488e765a63d12bbb1ef8909915db7d
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-cli
@@ -1097,7 +1097,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:2ce4ae78e96146670e8cb1f5d9b819dbdfdf1845a9024c513b03da67eafb6000
+  content_hash: sha256:70252974b309a4209e70fc17900d8f2b0072ff035c07c461ae8530852f4225d0
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-design
@@ -1574,7 +1574,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:06786b9af78d4a3338039ff192f9911458f630e0400801226d0236c391975c57
+  content_hash: sha256:2c80d5c80350fb3375c3bcc429e6a5a856e1f44519438cc8cd8c68db3f402a4e
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-foreman
@@ -1592,7 +1592,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:49463809f75357c27e29f8e8b5b79f5a34ad23034e4a7a09d15b27723a82e948
+  content_hash: sha256:421986e51b22aa15613c8109d686cb8e2cd725b6891444bcb61ce14e497cbd86
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-report
@@ -1835,7 +1835,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:99d794da8c683eeee4652f7a94b3bbd9486c012fba549a07f6a901503835f21b
+  content_hash: sha256:c309e53a02935bdb7dfda6a0305c31542b102daaa0037559fb24621dae7c97f1
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-setup
@@ -2150,7 +2150,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:dddff7f21027cfe62363232b0be5661fd37d029bac8358ef77b9ffdcefe46789
+  content_hash: sha256:4cd0aa82b9dbe83d774d248b6d50815a3e350da560447249b93b2e4850ed8d57
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-worker/evals/changeset-from-release-note/case.yaml
@@ -3473,7 +3473,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:017174cf92c198258537c2b36aa79ea630ff1ede502c580ff3700b814527d256
+  content_hash: sha256:801d2fd1357d4b3b50c76214efe0de4943488e765a63d12bbb1ef8909915db7d
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-cli
@@ -3491,7 +3491,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:2ce4ae78e96146670e8cb1f5d9b819dbdfdf1845a9024c513b03da67eafb6000
+  content_hash: sha256:70252974b309a4209e70fc17900d8f2b0072ff035c07c461ae8530852f4225d0
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-design
@@ -3968,7 +3968,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:06786b9af78d4a3338039ff192f9911458f630e0400801226d0236c391975c57
+  content_hash: sha256:2c80d5c80350fb3375c3bcc429e6a5a856e1f44519438cc8cd8c68db3f402a4e
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-foreman
@@ -3986,7 +3986,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:49463809f75357c27e29f8e8b5b79f5a34ad23034e4a7a09d15b27723a82e948
+  content_hash: sha256:421986e51b22aa15613c8109d686cb8e2cd725b6891444bcb61ce14e497cbd86
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-report
@@ -4229,7 +4229,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:99d794da8c683eeee4652f7a94b3bbd9486c012fba549a07f6a901503835f21b
+  content_hash: sha256:c309e53a02935bdb7dfda6a0305c31542b102daaa0037559fb24621dae7c97f1
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-setup
@@ -4544,7 +4544,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:dddff7f21027cfe62363232b0be5661fd37d029bac8358ef77b9ffdcefe46789
+  content_hash: sha256:4cd0aa82b9dbe83d774d248b6d50815a3e350da560447249b93b2e4850ed8d57
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-worker/evals/changeset-from-release-note/case.yaml
