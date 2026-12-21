@@ -39,6 +39,12 @@ if (hasKnowledge)
 
 var app = builder.Build();
 
+// D98: with neither instance-owner setting, items stored without an owner are visible to nobody. The operator must notice.
+if (app.Services.GetRequiredService<OwnerPolicy>().InstanceOwner is null)
+{
+    app.Logger.LogWarning("No instance owner is set (Auth:Owner, falling back to Knowledge:Owner). Items with no owner are visible to nobody; set Auth:Owner to provider:userId.");
+}
+
 app.UseForwardedHeaders();
 app.UseSquirrelSecurityHeaders();
 

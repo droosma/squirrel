@@ -22,9 +22,10 @@ public readonly record struct ItemOwner(string Provider, string UserId)
 /// true, also the items stored before ownership with no owner (D98). Only the instance owner's scope includes them.
 /// </summary>
 /// <remarks>
-/// A worker path that reads across items (the sweep, the live progress, the summary prompt, the knowledge counts) does not take a scope:
+/// A worker path that reads across items (the sweep, the summary prompt, the knowledge counts) does not take a scope:
 /// the store's unscoped list and tag reads answer every item, whatever its owner. A scope always names one owner, so it can never stand for
-/// "every item": an owner with empty ids matches no item (D35, D99).
+/// "every item": an owner with empty ids matches no item (D35, D99). The live socket is no such path: it reads its pages with the scope of
+/// its caller (docs/capture-contract.md "Live updates", v8), so it never reports another user's item.
 /// </remarks>
 public sealed record OwnerScope(ItemOwner Owner, bool IncludeUnowned);
 

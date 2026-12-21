@@ -16,7 +16,8 @@ public interface ICaptureStore
 
     /// <summary>
     /// Like <see cref="ListAsync(OwnerScope, CaptureQuery, CancellationToken)"/>, but unscoped: every item that matches the filters, whatever its owner.
-    /// Worker path: the sweep, the live progress and the knowledge counts read across items, so they must not skip an item because it has an owner.
+    /// Worker path: the sweep and the knowledge counts read across items, so they must not skip an item because it has an owner.
+    /// The live socket does not read here: it reads with the scope of its caller (contract v8).
     /// </summary>
     Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken);
 

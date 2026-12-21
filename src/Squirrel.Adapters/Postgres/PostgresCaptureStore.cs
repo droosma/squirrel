@@ -36,7 +36,7 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
     public Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) =>
         ListPageAsync(scope, query, cancellationToken);
 
-    /// <summary>Unscoped worker read: every item that matches the filters, whatever its owner (the sweep, the live progress, the knowledge counts).</summary>
+    /// <summary>Unscoped worker read: every item that matches the filters, whatever its owner (the sweep, the knowledge counts).</summary>
     public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken) =>
         ListPageAsync(null, query, cancellationToken);
 
