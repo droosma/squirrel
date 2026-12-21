@@ -30,7 +30,7 @@ A POST whose `id` exists for another owner answers 409 `{ "error": "id-taken", "
 
 An item stored before v8 has no owner, so its id answers 409 for every caller, the instance owner included, until the `owner-backfill` job fills its owner: the capture service does not resolve the instance owner at capture time. The item is stored, so a dropped retry loses nothing.
 
-A 409 is final for that id: resending the same id answers 409 again. A client with a retrying outbox must not retry the same id; it drops the entry or generates a new `id` and resends the capture once. Because ids are client-generated UUIDs, a 409 means the id collided with another user's item (a reused id or a client bug).
+A 409 is final for that id: resending the same id answers 409 again. A client with a retrying outbox must not retry the same id; it drops the entry or generates a new `id` and resends the capture once. Because ids are client-generated UUIDs, a 409 means the id collided with another user's item (a reused id or a client bug) or with an item stored before v8 whose owner the `owner-backfill` job has not yet assigned.
 
 ## What is new in v7
 
