@@ -15,10 +15,10 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
         DateTimeOffset? archivedAt = item.ArchivedAt is null ? null : SquirrelDbContext.ToTimestamp(item.ArchivedAt);
         var inserted = await db.Database.SqlQuery<string>($"""
             INSERT INTO captures (id, schema_version, url, title, text, note, source_type, status, captured_at, received_at, client, summary,
-                                  tags, archived_at, updated_at)
+                                  tags, archived_at, updated_at, owner_provider, owner_user_id)
             VALUES ({item.Id}, {item.SchemaVersion}, {item.Url}, {item.Title}, {item.Text}, {item.Note}, {item.SourceType}, {item.Status},
                     {SquirrelDbContext.ToTimestamp(item.CapturedAt)}, {SquirrelDbContext.ToTimestamp(item.ReceivedAt)}, {item.Client}, {item.Summary},
-                    {item.Tags.ToArray()}, {archivedAt}, {SquirrelDbContext.ToTimestamp(item.UpdatedAt)})
+                    {item.Tags.ToArray()}, {archivedAt}, {SquirrelDbContext.ToTimestamp(item.UpdatedAt)}, {item.OwnerProvider}, {item.OwnerUserId})
             ON CONFLICT (id) DO NOTHING
             RETURNING status AS "Value"
             """).ToListAsync(cancellationToken);
