@@ -1,0 +1,282 @@
+using Squirrel.Core;
+
+namespace Squirrel.Tests;
+
+/// <summary>
+/// The shared RecallStore suite (D102, D103, docs/pipeline-contract.md "Recall store"). One ranked search over the
+/// caller's items, the text artifact and the knowledge rows: the same terms, the same weights (A above B above C)
+/// and the same deterministic order on every adapter. Owners A and B seed the cases: only the caller's rows answer.
+/// </summary>
+public abstract class RecallStoreContract
+{
+    /// <summary>The stores of one empty deployment: the capture store (which also holds the texts), the knowledge store and the recall store under test.</summary>
+    protected abstract Task<RecallStores> EmptyStoresAsync();
+
+    protected sealed record RecallStores(ICaptureStore Items, IContentStore Contents, IKnowledgeStore Knowledge, IRecallStore Recall);
+
+    private static readonly ItemOwner OwnerA = new("test", "a");
+
+    private static readonly OwnerScope ScopeA = new(OwnerA, IncludeUnowned: false);
+
+    private static readonly KnowledgeOwner KnowledgeA = new("test", "a");
+
+    private static readonly CancellationToken Ct = CancellationToken.None;
+
+    private static CaptureItem Item(string id, ItemOwner? owner = null, string? title = null, string? note = null, string? summary = null,
+        IReadOnlyList<string>? tags = null, string? displayTitle = null, string capturedAt = "2026-12-01T00:00:00.000Z", bool archived = false) =>
+        new(id, 2, "https://example.com/" + id, title, null, note, "web", "summarised", capturedAt, capturedAt, "pwa/1", summary, [], tags ?? [],
+            archived ? capturedAt : null, capturedAt, DisplayTitle: displayTitle)
+        {
+            Owner = owner ?? OwnerA,
+        };
+
+    private static async Task SeedAsync(RecallStores stores, CaptureItem item, string? text = null)
+    {
+        await stores.Items.CreateIfAbsentAsync(item, Ct);
+        if (text is not null)
+        {
+            Assert.True(await stores.Contents.SaveAsync(item.Id, Artifacts.Text, text, Ct));
+        }
+    }
+
+    private static Task<RecallResult> SearchAsync(RecallStores stores, string query, int limit = 20, OwnerScope? scope = null) =>
+        stores.Recall.SearchAsync(scope ?? ScopeA, new RecallQuery(query, limit), Ct);
+
+    [Fact]
+    public async Task A_word_only_in_the_text_artifact_is_found_and_reported_in_matchedIn()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("quiet"), text: "The quantum field theory explains the behaviour.");
+
+        var result = await SearchAsync(stores, "quantum");
+
+        var hit = Assert.Single(result.Items);
+        Assert.Equal("quiet", hit.Id);
+        Assert.Equal(["text"], hit.MatchedIn);
+        Assert.Contains("quantum", hit.Excerpt, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(result.Claims);
+        Assert.Empty(result.Entities);
+        Assert.Empty(result.Topics);
+    }
+
+    [Fact]
+    public async Task A_title_match_ranks_above_a_text_only_match()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("in-title", title: "Distributed systems"));
+        await SeedAsync(stores, Item("in-text"), text: "A book about distributed systems.");
+
+        var result = await SearchAsync(stores, "distributed");
+
+        Assert.Equal(["in-title", "in-text"], result.Items.Select(item => item.Id));
+        Assert.True(result.Items[0].Score > result.Items[1].Score);
+    }
+
+    [Fact]
+    public async Task A_claim_match_returns_the_claim_and_its_item()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("item-x", title: "Designing data-intensive applications"));
+        var claim = (await stores.Knowledge.AddClaimAsync(KnowledgeA, "item-x", "The service uses event sourcing", null, null, Ct))!;
+
+        var result = await SearchAsync(stores, "event sourcing");
+
+        var claimHit = Assert.Single(result.Claims);
+        Assert.Equal((claim.ItemId, claim.Text), (claimHit.ItemId, claimHit.Text));
+
+        // An item that only a claim found carries the claim's score and reports the claim in matchedIn.
+        var item = Assert.Single(result.Items);
+        Assert.Equal("item-x", item.Id);
+        Assert.Contains("claim", item.MatchedIn);
+        Assert.Equal(claimHit.Score, item.Score);
+    }
+
+    [Fact]
+    public async Task An_entity_match_lists_the_items_linked_to_it()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("item-x", title: "Designing data-intensive applications"));
+        await SeedAsync(stores, Item("item-y", title: "Database Internals"));
+        var entity = await stores.Knowledge.UpsertEntityAsync(KnowledgeA, "person", "Martin Kleppmann", [], Ct);
+        Assert.True(await stores.Knowledge.AddLinkAsync(KnowledgeA, new KnowledgeLink("item-entity", "item-x", entity.Id, "owner"), Ct));
+        Assert.True(await stores.Knowledge.AddLinkAsync(KnowledgeA, new KnowledgeLink("item-entity", "item-y", entity.Id, "owner"), Ct));
+
+        var result = await SearchAsync(stores, "kleppmann");
+
+        var hit = Assert.Single(result.Entities);
+        Assert.Equal(("Martin Kleppmann", "person"), (hit.Name, hit.Type));
+        Assert.Equal(["item-x", "item-y"], hit.ItemIds);
+
+        // The items linked to the hit are found at half its score and report the entity in matchedIn.
+        Assert.Equal(["item-x", "item-y"], result.Items.Select(item => item.Id));
+        Assert.All(result.Items, item =>
+        {
+            Assert.Equal(["entity"], item.MatchedIn);
+            Assert.Equal(hit.Score / 2, item.Score);
+        });
+    }
+
+    [Fact]
+    public async Task Another_owners_item_is_not_found()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("b-item", owner: new ItemOwner("test", "b"), note: "The wachtrij was long."));
+        var ownerB = new KnowledgeOwner("test", "b");
+        await stores.Knowledge.CreateTopicAsync(ownerB, "wachtrij", "topic", "active", null, null, Ct);
+        await stores.Knowledge.UpsertEntityAsync(ownerB, "person", "Wachtrijman", [], Ct);
+        await stores.Knowledge.AddClaimAsync(ownerB, "b-item", "wachtrij", null, null, Ct);
+
+        var result = await SearchAsync(stores, "wachtrij");
+
+        Assert.Empty(result.Items);
+        Assert.Empty(result.Claims);
+        Assert.Empty(result.Entities);
+        Assert.Empty(result.Topics);
+    }
+
+    [Fact]
+    public async Task An_archived_item_is_found_and_flagged()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("old-item", title: "The wachtrij reform", archived: true));
+
+        var result = await SearchAsync(stores, "wachtrij");
+
+        var hit = Assert.Single(result.Items);
+        Assert.True(hit.Archived);
+    }
+
+    [Fact]
+    public async Task A_word_in_the_note_is_found()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("note-item", note: "De wachtrij voor het station was lang."));
+
+        var result = await SearchAsync(stores, "wachtrij");
+
+        var hit = Assert.Single(result.Items);
+        Assert.Equal("note-item", hit.Id);
+        Assert.Contains("note", hit.MatchedIn);
+    }
+
+    [Fact]
+    public async Task Each_group_holds_at_most_the_limit_and_ties_break_deterministically()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("z-newest", title: "wachtrij", capturedAt: "2026-12-02T00:00:00.000Z"));
+        await SeedAsync(stores, Item("b-same", title: "wachtrij", capturedAt: "2026-12-01T00:00:00.000Z"));
+        await SeedAsync(stores, Item("a-same", title: "wachtrij", capturedAt: "2026-12-01T00:00:00.000Z"));
+
+        var limited = await SearchAsync(stores, "wachtrij", limit: 1);
+        Assert.Equal("z-newest", Assert.Single(limited.Items).Id); // the same score: the newest capturedAt first
+
+        var all = await SearchAsync(stores, "wachtrij");
+        Assert.Equal(["z-newest", "a-same", "b-same"], all.Items.Select(item => item.Id)); // then the id ascending
+    }
+
+    [Fact]
+    public async Task A_topic_match_reports_the_item_count_and_finds_the_linked_items()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("item-x", title: "Designing data-intensive applications"));
+        var topic = (await stores.Knowledge.CreateTopicAsync(KnowledgeA, "Distributed systems", "topic", "active", null, null, Ct))!;
+        Assert.True(await stores.Knowledge.AddLinkAsync(KnowledgeA, new KnowledgeLink("item-topic", "item-x", topic.Id, "owner"), Ct));
+
+        var result = await SearchAsync(stores, "distributed");
+
+        var hit = Assert.Single(result.Topics);
+        Assert.Equal(("Distributed systems", 1), (hit.Name, hit.ItemCount));
+
+        // The items linked to the hit are found at half its score and report the topic in matchedIn.
+        var item = Assert.Single(result.Items);
+        Assert.Equal("item-x", item.Id);
+        Assert.Equal(["topic"], item.MatchedIn);
+        Assert.Equal(hit.Score / 2, item.Score);
+    }
+
+    [Fact]
+    public async Task A_dashed_term_excludes_the_rows_that_hold_it()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("plain", note: "De wachtrij was lang."));
+        await SeedAsync(stores, Item("druk", note: "De wachtrij was druk."));
+
+        var result = await SearchAsync(stores, "wachtrij -druk");
+
+        Assert.Equal(["plain"], result.Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task A_quoted_phrase_matches_only_together()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("together", note: "The service uses event sourcing for state."));
+        await SeedAsync(stores, Item("apart", note: "Events arrive and sourcing decides."));
+
+        var result = await SearchAsync(stores, "\"event sourcing\"");
+
+        Assert.Equal(["together"], result.Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task A_word_in_a_tag_is_found_and_reported_in_matchedIn()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("tagged", title: "Notulen", tags: ["wachtrij", "rekenen"]));
+
+        var result = await SearchAsync(stores, "wachtrij");
+
+        var hit = Assert.Single(result.Items);
+        Assert.Equal("tagged", hit.Id);
+        Assert.Equal(["tags"], hit.MatchedIn);
+    }
+
+    [Fact]
+    public async Task A_displayTitle_match_is_reported_as_title()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("display", displayTitle: "De wachtrij van vanavond"));
+
+        var result = await SearchAsync(stores, "wachtrij");
+
+        var hit = Assert.Single(result.Items);
+        Assert.Equal("display", hit.Id);
+        Assert.Equal(["title"], hit.MatchedIn);
+    }
+
+    [Fact]
+    public async Task A_merged_entity_answers_through_its_target()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("item-x"));
+        var merged = await stores.Knowledge.UpsertEntityAsync(KnowledgeA, "person", "Kleppmann", [], Ct);
+        var target = await stores.Knowledge.UpsertEntityAsync(KnowledgeA, "person", "Martin Kleppmann", [], Ct);
+        Assert.True(await stores.Knowledge.MergeEntityAsync(KnowledgeA, merged.Id, target.Id, Ct));
+        Assert.True(await stores.Knowledge.AddLinkAsync(KnowledgeA, new KnowledgeLink("item-entity", "item-x", merged.Id, "owner"), Ct));
+
+        var result = await SearchAsync(stores, "kleppmann");
+
+        // The merged entity is not returned; its target is, with the merged name as an alias and the link moved to it.
+        var hit = Assert.Single(result.Entities);
+        Assert.Equal(target.Id, hit.Id);
+        Assert.Equal(["item-x"], hit.ItemIds);
+        var item = Assert.Single(result.Items);
+        Assert.Equal("item-x", item.Id);
+        Assert.Equal(["entity"], item.MatchedIn);
+    }
+
+    [Fact]
+    public async Task The_excerpt_holds_at_most_200_characters_around_the_match()
+    {
+        var stores = await EmptyStoresAsync();
+        var filler = string.Concat(Enumerable.Repeat("word ", 100));
+        await SeedAsync(stores, Item("long-text"), text: filler + "quantum " + filler);
+
+        var result = await SearchAsync(stores, "quantum");
+
+        var hit = Assert.Single(result.Items);
+        Assert.NotNull(hit.Excerpt);
+        Assert.True(hit.Excerpt.Length <= 200);
+        Assert.Contains("quantum", hit.Excerpt, StringComparison.Ordinal);
+    }
+}

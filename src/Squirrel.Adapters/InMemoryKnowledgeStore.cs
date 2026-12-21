@@ -470,4 +470,28 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
     private static IEnumerable<string> Keys(EntityData e) => Names(e).Select(KnowledgeModel.Key);
 
     private static KnowledgeEntity ToEntity(EntityData e) => new(e.Id, e.Type, e.Name, e.Aliases.OrderBy(a => a, StringComparer.Ordinal).ToList(), e.Url, e.Status, e.CheckedAt);
+
+    /// <summary>
+    /// A scoped, read-only view of the owner's knowledge rows for the recall adapter (InMemoryRecallStore): the topics
+    /// of every state, the entities that are not merged (a merged entity is its target, its old names now aliases),
+    /// and the owner's links and claims.
+    /// </summary>
+    internal KnowledgeSnapshot Snapshot(KnowledgeOwner owner)
+    {
+        lock (gate)
+        {
+            return new KnowledgeSnapshot(
+                topics.Values.Where(t => t.Owner == owner).Select(t => t.Topic).ToList(),
+                entities.Values.Where(e => e.Owner == owner && e.MergedInto is null).Select(ToEntity).ToList(),
+                links.Where(l => l.Owner == owner).Select(l => l.Link).ToList(),
+                claims.Where(c => c.Owner == owner).Select(c => c.Claim).ToList());
+        }
+    }
 }
+
+/// <summary>The owner's knowledge rows at one moment, for the recall adapter (InMemoryKnowledgeStore.Snapshot).</summary>
+internal sealed record KnowledgeSnapshot(
+    IReadOnlyList<KnowledgeTopic> Topics,
+    IReadOnlyList<KnowledgeEntity> Entities,
+    IReadOnlyList<KnowledgeLink> Links,
+    IReadOnlyList<KnowledgeClaim> Claims);

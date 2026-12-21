@@ -14,6 +14,7 @@ public static class AdapterServices
     /// <summary>
     /// Store:Provider = InMemory | Cosmos | Postgres; Queue:Provider = InMemory | StorageQueue | Postgres. Postgres uses Postgres:ConnectionString.
     /// Registers ICaptureStore, IProcessingQueue and, for InMemory and Postgres, IContentStore, IStepStore, IKnowledgeStore, IHeartbeatStore and IAccessTokenStore.
+    /// Only InMemory also registers IRecallStore (D102, D103): the other backends have no recall adapter yet.
     /// Cosmos has neither: Azure is a capture-only target (D47).
     /// No host changes the schema: the migration bundle does (D30).
     /// </summary>
@@ -32,7 +33,9 @@ public static class AdapterServices
                 services.AddSingleton<ICaptureStore>(sp => sp.GetRequiredService<InMemoryCaptureStore>());
                 services.AddSingleton<IContentStore>(sp => sp.GetRequiredService<InMemoryCaptureStore>());
                 services.AddSingleton<IStepStore>(sp => sp.GetRequiredService<InMemoryCaptureStore>());
-                services.AddSingleton<IKnowledgeStore>(sp => new InMemoryKnowledgeStore(sp.GetRequiredService<InMemoryCaptureStore>()));
+                services.AddSingleton<InMemoryKnowledgeStore>(sp => new InMemoryKnowledgeStore(sp.GetRequiredService<InMemoryCaptureStore>()));
+                services.AddSingleton<IKnowledgeStore>(sp => sp.GetRequiredService<InMemoryKnowledgeStore>());
+                services.AddSingleton<IRecallStore>(sp => new InMemoryRecallStore(sp.GetRequiredService<InMemoryCaptureStore>(), sp.GetRequiredService<InMemoryKnowledgeStore>()));
                 services.AddSingleton<IHeartbeatStore, InMemoryHeartbeatStore>();
                 services.AddSingleton<IAccessTokenStore, InMemoryAccessTokenStore>();
                 break;
