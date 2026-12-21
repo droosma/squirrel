@@ -40,7 +40,7 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
     public Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) =>
         ListPageAsync(BuildQuery(scope, query), query, cancellationToken);
 
-    /// <summary>Unscoped worker read: every item that matches the filters, whatever its owner (the sweep, the live progress, the knowledge counts).</summary>
+    /// <summary>Unscoped worker read: every item that matches the filters, whatever its owner (the sweep, the knowledge counts).</summary>
     public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken) =>
         ListPageAsync(BuildQuery(null, query), query, cancellationToken);
 

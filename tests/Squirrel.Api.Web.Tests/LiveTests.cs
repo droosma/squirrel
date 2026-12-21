@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text;
 using Microsoft.AspNetCore.TestHost;
@@ -8,13 +9,16 @@ using Squirrel.Core;
 
 namespace Squirrel.Tests;
 
-/// <summary>GET /api/live: handshake checks, the message sequence, the idle loop and allow-list removal.</summary>
+/// <summary>GET /api/live: handshake checks, the message sequence, the per-caller scoping, the idle loop and allow-list removal.</summary>
 public sealed class LiveTests : IDisposable
 {
     private readonly FakeTimeProvider time = new();
     private readonly FakeStore store = new();
     private AllowList allowList = AllowList.Parse("github:42");
-    private readonly WebHostFactory factory = new("Development", true);
+
+    // github:42 is the instance owner (Auth:Owner), so the items of the tests that carry no owner (stored before
+    // ownership, D98) stay visible to the socket of github:42. The allow-list carries both test users for the scoping test.
+    private readonly WebHostFactory factory = new("Development", true, ("Auth:AllowedUsers", "github:42,github:43"), ("Auth:Owner", "github:42"));
     private readonly WebApplicationFactoryHolder host;
 
     public LiveTests() => host = new(factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
@@ -32,24 +36,38 @@ public sealed class LiveTests : IDisposable
     {
         private int calls;
         public int Calls => Volatile.Read(ref calls);
-        public List<CaptureListItem> Items { get; } = [];
 
-        public Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) => ListPage(query);
+        /// <summary>Every item with its owner, as the real store stores it (D97). A null owner: stored before ownership (D98).</summary>
+        public List<(ItemOwner? Owner, CaptureListItem Item)> Items { get; } = [];
 
-        public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken) => ListPage(query);
+        private readonly ConcurrentDictionary<OwnerScope, int> reads = new();
 
-        private Task<CapturePage> ListPage(CaptureQuery query)
+        /// <summary>The scoped processing reads the loop made for one scope. One per tick per open socket of that scope.</summary>
+        public int ReadsOf(OwnerScope scope) => reads.GetOrAdd(scope, _ => 0);
+
+        public Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) => ListPage(scope, query);
+
+        /// <summary>The live loop reads with the scope of the caller only (contract v8); an unscoped read here is a bug.</summary>
+        public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        private Task<CapturePage> ListPage(OwnerScope scope, CaptureQuery query)
         {
             if (query.Statuses.Count > 0)
             {
                 Interlocked.Increment(ref calls); // one tick = one processing read
+                reads.AddOrUpdate(scope, 1, (_, count) => count + 1);
             }
 
             lock (Items)
             {
-                return Task.FromResult(new CapturePage([.. Items.Where(i => query.Statuses.Count == 0 || query.Statuses.Contains(i.Status))], null));
+                return Task.FromResult(new CapturePage(
+                    [.. Items.Where(e => InScope(e.Owner, scope) && (query.Statuses.Count == 0 || query.Statuses.Contains(e.Item.Status))).Select(e => e.Item)],
+                    null));
             }
         }
+
+        private static bool InScope(ItemOwner? owner, OwnerScope scope) =>
+            (owner is { } itemOwner && itemOwner == scope.Owner) || (scope.IncludeUnowned && owner is null);
 
         public Task<CaptureCounts> CountAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<CreateResult> CreateIfAbsentAsync(CaptureItem item, CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -63,16 +81,16 @@ public sealed class LiveTests : IDisposable
         public Task<int> AssignMissingOwnerAsync(ItemOwner owner, int max, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
-    private static CaptureListItem Item(string id, string status, RunProgress? progress) =>
-        new(id, 2, "https://example.com/x", null, null, "url", status, "2026-12-03T10:00:00Z", "2026-12-03T10:00:00Z", "test/1", null, [], null,
-            "2026-12-03T10:00:00Z", Progress: progress);
+    private static (ItemOwner? Owner, CaptureListItem Item) Item(string id, string status, RunProgress? progress, ItemOwner? owner = null) =>
+        (owner, new CaptureListItem(id, 2, "https://example.com/x", null, null, "url", status, "2026-12-03T10:00:00Z", "2026-12-03T10:00:00Z", "test/1", null, [], null,
+            "2026-12-03T10:00:00Z", Progress: progress));
 
-    private void SetItems(params CaptureListItem[] items)
+    private void SetItems(params (ItemOwner? Owner, CaptureListItem Item)[] entries)
     {
         lock (store.Items)
         {
             store.Items.Clear();
-            store.Items.AddRange(items);
+            store.Items.AddRange(entries);
         }
     }
 
@@ -122,6 +140,17 @@ public sealed class LiveTests : IDisposable
     {
         time.Advance(LiveProgressHub.Interval);
         await WaitForCalls(calls);
+    }
+
+    /// <summary>Advances the clock until the condition holds. A socket joins the loop a moment after its handshake, so the first tick after a connect can miss it.</summary>
+    private async Task AdvanceUntil(Func<bool> condition)
+    {
+        using var cts = new CancellationTokenSource(5000);
+        while (!condition())
+        {
+            time.Advance(LiveProgressHub.Interval);
+            await Task.Delay(10, cts.Token);
+        }
     }
 
     [Theory]
@@ -201,5 +230,37 @@ public sealed class LiveTests : IDisposable
         allowList = AllowList.Parse("github:7");
         time.Advance(LiveProgressHub.Interval);
         Assert.Equal($"close:{(int)WebSocketCloseStatus.PolicyViolation}", await Receive(socket));
+    }
+
+    [Fact]
+    public async Task A_socket_reports_only_the_callers_items()
+    {
+        var a = new ItemOwner("github", "42");
+        var b = new ItemOwner("github", "43");
+        var scopeA = new OwnerScope(a, true); // Auth:Owner is github:42, so its scope also carries the unowned items (D98)
+        var scopeB = new OwnerScope(b, false);
+        allowList = AllowList.Parse("github:42,github:43");
+        SetItems(Item("b1", "captured", null, b));
+
+        using var socketA = await Connect("github:42");
+        await WaitForCalls(1); // the first tick of A only fills its seen set
+        using var socketB = await Connect("github:43");
+        await AdvanceUntil(() => store.ReadsOf(scopeB) >= 1); // B is on the loop; its first tick only fills its seen set
+
+        Assert.Null(await Receive(socketA, 200));
+        Assert.Null(await Receive(socketB, 200));
+
+        // A stores a capture while both sockets are open: only A's socket hears of it, in every message type.
+        SetItems(Item("b1", "captured", null, b), Item("a1", "processing", new("summarise", 1, 2), a));
+        await AdvanceUntil(() => store.ReadsOf(scopeA) >= 3);
+        Assert.Equal("""{"type":"created","id":"a1"}""", await Receive(socketA));
+        Assert.Equal("""{"type":"progress","id":"a1","status":"processing","progress":{"step":"summarise","index":1,"total":2}}""", await Receive(socketA));
+        Assert.Null(await Receive(socketB, 200));
+
+        // A's item settles: only A's socket hears of it; B's pages never carried a1.
+        SetItems(Item("b1", "captured", null, b), Item("a1", "captured", null, a));
+        await AdvanceUntil(() => store.ReadsOf(scopeA) >= 4);
+        Assert.Equal("""{"type":"settled","id":"a1"}""", await Receive(socketA));
+        Assert.Null(await Receive(socketB, 200));
     }
 }

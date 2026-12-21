@@ -295,6 +295,28 @@ public class McpTests : IClassFixture<McpTests.Host>
         var (_, bad) = await Rpc(client, token, "tools/call", new { name = "search_items", arguments = new { archived = "x" } });
         Assert.Contains("invalid-filter", bad.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
     }
+
+    [Fact]
+    public async Task The_item_tools_answer_only_in_the_token_users_scope()
+    {
+        var aItem = await Capture("github:42", "https://example.com/for-a");
+        var bItem = await Capture("github:43", "https://example.com/for-b");
+
+        var (bSearchError, bSearch) = await Call(await Token("github:43"), "search_items", new { });
+        Assert.False(bSearchError);
+        var bItems = JsonDocument.Parse(bSearch.Split('\n', 2)[1]).RootElement.GetProperty("items");
+        Assert.Contains(bItems.EnumerateArray(), item => item.GetProperty("id").GetString() == bItem);
+        Assert.DoesNotContain(bItems.EnumerateArray(), item => item.GetProperty("id").GetString() == aItem);
+
+        var (getError, _) = await Call(await Token("github:43"), "get_item", new { id = aItem });
+        Assert.True(getError);
+
+        var (aSearchError, aSearch) = await Call(await Token("github:42"), "search_items", new { });
+        Assert.False(aSearchError);
+        var aItems = JsonDocument.Parse(aSearch.Split('\n', 2)[1]).RootElement.GetProperty("items");
+        Assert.Contains(aItems.EnumerateArray(), item => item.GetProperty("id").GetString() == aItem);
+        Assert.DoesNotContain(aItems.EnumerateArray(), item => item.GetProperty("id").GetString() == bItem);
+    }
 }
 
 public class UntrustedContentTests

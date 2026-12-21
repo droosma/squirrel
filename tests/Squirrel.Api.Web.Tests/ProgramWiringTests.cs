@@ -1,5 +1,11 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Squirrel.Core;
 
 namespace Squirrel.Tests;
 
@@ -11,7 +17,7 @@ public class ProgramWiringTests
 {
     private const string User = "github:42";
 
-    private static async Task<HttpResponseMessage> Send(WebHostFactory factory, HttpMethod method, string path, string? json = null, string? origin = null)
+    private static async Task<HttpResponseMessage> Send(WebApplicationFactory<Program> factory, HttpMethod method, string path, string? json = null, string? origin = null)
     {
         var request = new HttpRequestMessage(method, path) { Content = json is null ? null : new StringContent(json, Encoding.UTF8, "application/json") };
         request.Headers.Add(WebHostFactory.TestUserHeader, User);
@@ -20,7 +26,8 @@ public class ProgramWiringTests
             request.Headers.Add("Origin", origin);
         }
 
-        return await factory.Client().SendAsync(request);
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
+        return await client.SendAsync(request);
     }
 
     private static string Capture(string id) =>
@@ -95,5 +102,58 @@ public class ProgramWiringTests
         var other = await Send(factory, HttpMethod.Post, "/api/captures", Capture(Guid.NewGuid().ToString()), "chrome-extension://zzz");
         Assert.Equal(HttpStatusCode.Created, ok.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, other.StatusCode);
+    }
+
+    [Fact]
+    public async Task With_no_instance_owner_the_host_warns_and_unowned_rows_stay_hidden()
+    {
+        var logs = new LogCollector();
+        using var factory = new WebHostFactory("Development", true)
+            .WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton<ILoggerProvider>(logs)));
+
+        // An item stored before the owner slice has no owner (D98).
+        var id = Guid.NewGuid().ToString();
+        await factory.Services.GetRequiredService<ICaptureStore>().CreateIfAbsentAsync(new CaptureItem(id, 2, "https://example.org/old", null, null, null,
+            "url", "captured", "2026-11-29T10:00:00Z", "2026-11-29T10:00:00Z", "test/1", null, [], [], null, "2026-11-29T10:00:00Z"), CancellationToken.None);
+
+        var list = await Send(factory, HttpMethod.Get, "/api/captures");
+        Assert.DoesNotContain(id, await list.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(factory, HttpMethod.Get, "/api/captures/" + id)).StatusCode);
+
+        Assert.Contains(logs.Entries, entry => entry.Level == LogLevel.Warning && entry.Message.Contains("instance owner", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task With_an_instance_owner_set_the_host_does_not_warn_about_one()
+    {
+        var logs = new LogCollector();
+        using var factory = new WebHostFactory("Development", true, ("Auth:Owner", "github:42"))
+            .WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton<ILoggerProvider>(logs)));
+
+        await Send(factory, HttpMethod.Get, "/api/captures");
+
+        Assert.DoesNotContain(logs.Entries, entry => entry.Level == LogLevel.Warning && entry.Message.Contains("instance owner", StringComparison.Ordinal));
+    }
+
+    /// <summary>Collects every log entry of the host, so a test can assert on a startup warning.</summary>
+    private sealed class LogCollector : ILoggerProvider
+    {
+        public ConcurrentQueue<(LogLevel Level, string Message)> Entries { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => new Collector(this);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Collector(LogCollector owner) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+                owner.Entries.Enqueue((logLevel, formatter(state, exception)));
+        }
     }
 }

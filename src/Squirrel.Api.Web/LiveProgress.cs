@@ -47,32 +47,45 @@ public static class LiveEndpoints
 }
 
 /// <summary>
-/// One shared loop for all open sockets. It runs only while a socket is open. Once per second it reads the items in status processing and the newest page of items,
-/// compares them with the last result and sends the changes to every socket (progress, settled, created). A socket whose user left the allow-list closes with 1008.
+/// One shared loop for all open sockets. It runs only while a socket is open. Once per second it reads, for each open socket, the items in status processing
+/// and the newest page of items in the scope of that socket's caller, compares them with the last result of that socket and sends the changes only to that socket
+/// (progress, settled, created): a socket never learns of another caller's items (contract v8, D97). A socket whose user left the allow-list closes with 1008.
 /// </summary>
-public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, Func<AllowList> allowList, ILogger<LiveProgressHub> logger)
+public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, Func<AllowList> allowList, OwnerPolicy owners, ILogger<LiveProgressHub> logger)
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
 
     private readonly object gate = new();
     private readonly List<Client> clients = [];
     private CancellationTokenSource? loopStop;
-    private Dictionary<string, RunProgress?> last = [];
-    private HashSet<string>? seen; // ids of the newest page at the last tick; null until the first tick of a loop
 
-    private sealed record Client(WebSocket Socket, CallerIdentity Caller, TaskCompletionSource Done);
+    /// <summary>One socket and what the loop has already reported to it. The state is per socket: a socket that connects later fills its own seen set on its first tick.</summary>
+    private sealed class Client(WebSocket socket, CallerIdentity caller, OwnerScope scope, TaskCompletionSource done)
+    {
+        public WebSocket Socket { get; } = socket;
+        public CallerIdentity Caller { get; } = caller;
+
+        /// <summary>The caller's scope (D97): the pages the loop reads for this socket carry only these items.</summary>
+        public OwnerScope Scope { get; } = scope;
+
+        public TaskCompletionSource Done { get; } = done;
+
+        /// <summary>The progress of the processing items at the last tick. Empty until the first tick: the first message reports the items that already run.</summary>
+        public Dictionary<string, RunProgress?> Last { get; set; } = [];
+
+        /// <summary>Ids of the newest page at the last tick; null until the first tick, which only fills the set.</summary>
+        public HashSet<string>? Seen { get; set; }
+    }
 
     /// <summary>Returns when the socket closes or its user leaves the allow-list.</summary>
     public async Task RunSocketAsync(WebSocket socket, CallerIdentity caller, CancellationToken ct)
     {
-        var client = new Client(socket, caller, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        var client = new Client(socket, caller, owners.ScopeFor(caller), new(TaskCreationOptions.RunContinuationsAsynchronously));
         lock (gate)
         {
             clients.Add(client);
             if (loopStop is null)
             {
-                last = [];
-                seen = null;
                 loopStop = new CancellationTokenSource();
                 _ = Task.Run(() => LoopAsync(loopStop.Token));
             }
@@ -149,57 +162,58 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
             return;
         }
 
-        Dictionary<string, RunProgress?> now = [];
-        List<string> newest;
-        try
+        // One read pair per socket, in the scope of its caller: the pages carry only the caller's items, so a socket
+        // never learns of another caller's items (contract v8). Each socket keeps its own last result and seen set.
+        foreach (var client in open)
         {
-            // One loop serves every socket, so it reads every item, whatever its owner; per-caller scoping is owner.enforce.
-            var first = await captures.ListAsync(new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All }, stop);
-            newest = [.. first.Items.Select(i => i.Id)];
-
-            var query = new CaptureQuery(["processing"], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
-            do
+            Dictionary<string, RunProgress?> now = [];
+            List<string> newest;
+            try
             {
-                var page = await captures.ListAsync(query, stop);
-                foreach (var item in page.Items)
+                var first = await captures.ListAsync(client.Scope, new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All }, stop);
+                newest = [.. first.Items.Select(i => i.Id)];
+
+                var query = new CaptureQuery(["processing"], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
+                do
                 {
-                    now[item.Id] = item.Progress;
+                    var page = await captures.ListAsync(client.Scope, query, stop);
+                    foreach (var item in page.Items)
+                    {
+                        now[item.Id] = item.Progress;
+                    }
+
+                    query = query with { ContinuationToken = page.ContinuationToken };
                 }
-
-                query = query with { ContinuationToken = page.ContinuationToken };
+                while (query.ContinuationToken is not null);
             }
-            while (query.ContinuationToken is not null);
-        }
-        catch (Exception e) when (e is not OperationCanceledException)
-        {
-            // Keep the last result: a store error must not report every item as settled.
-            logger.LogWarning(e, "Live progress: reading the store failed.");
-            return;
-        }
-
-        var messages = new List<string>();
-        if (seen is not null)
-        {
-            // The page is newest first: send the oldest new item first.
-            messages.AddRange(newest.Where(id => !seen.Contains(id)).Reverse().Select(id => JsonSerializer.Serialize(new { type = "created", id }, SquirrelJson.Options)));
-        }
-
-        seen = [.. newest];
-        foreach (var (id, progress) in now)
-        {
-            if (!last.TryGetValue(id, out var before) || before != progress)
+            catch (Exception e) when (e is not OperationCanceledException)
             {
-                messages.Add(JsonSerializer.Serialize(new { type = "progress", id, status = "processing", progress }, SquirrelJson.Options));
+                // Keep the last result: a store error must not report every item as settled.
+                logger.LogWarning(e, "Live progress: reading the store failed.");
+                continue;
             }
-        }
 
-        messages.AddRange(last.Keys.Where(id => !now.ContainsKey(id)).Select(id => JsonSerializer.Serialize(new { type = "settled", id }, SquirrelJson.Options)));
-        last = now;
-        foreach (var message in messages)
-        {
-            var bytes = System.Text.Encoding.UTF8.GetBytes(message);
-            foreach (var client in open)
+            var messages = new List<string>();
+            if (client.Seen is not null)
             {
+                // The page is newest first: send the oldest new item first.
+                messages.AddRange(newest.Where(id => !client.Seen.Contains(id)).Reverse().Select(id => JsonSerializer.Serialize(new { type = "created", id }, SquirrelJson.Options)));
+            }
+
+            client.Seen = [.. newest];
+            foreach (var (id, progress) in now)
+            {
+                if (!client.Last.TryGetValue(id, out var before) || before != progress)
+                {
+                    messages.Add(JsonSerializer.Serialize(new { type = "progress", id, status = "processing", progress }, SquirrelJson.Options));
+                }
+            }
+
+            messages.AddRange(client.Last.Keys.Where(id => !now.ContainsKey(id)).Select(id => JsonSerializer.Serialize(new { type = "settled", id }, SquirrelJson.Options)));
+            client.Last = now;
+            foreach (var message in messages)
+            {
+                var bytes = System.Text.Encoding.UTF8.GetBytes(message);
                 await TryAsync(() => client.Socket.SendAsync(bytes, WebSocketMessageType.Text, true, stop));
             }
         }
