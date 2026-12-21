@@ -28,12 +28,12 @@ public sealed class OwnerBackfillJob(ICaptureStore store, OwnerPolicy policy, IP
         var assigned = await store.AssignMissingOwnerAsync(owner, BatchSize, cancellationToken);
         if (assigned < BatchSize)
         {
-            log.LogInformation("Owner backfill: assigned {Count} item(s) to the instance owner {Owner}; no item is left without an owner.", assigned, owner);
+            log.LogInformation("Owner backfill: assigned {Count} item(s) to the instance owner {Provider}:{UserId}; no item is left without an owner.", assigned, owner.Provider, owner.UserId);
             return KindJobResult.Done;
         }
 
         await queue.EnqueueAsync(new ProcessingMessage(JobKinds.OwnerBackfill, ProcessingReason.Sweep, Kind: JobKinds.OwnerBackfill), cancellationToken);
-        log.LogInformation("Owner backfill: assigned a full batch of {Count} item(s) to the instance owner {Owner}; queued one successor job.", BatchSize, owner);
+        log.LogInformation("Owner backfill: assigned a full batch of {Count} item(s) to the instance owner {Provider}:{UserId}; queued one successor job.", BatchSize, owner.Provider, owner.UserId);
         return KindJobResult.Done;
     }
 }
