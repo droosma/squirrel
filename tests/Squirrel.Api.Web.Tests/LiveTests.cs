@@ -42,7 +42,7 @@ public sealed class LiveTests : IDisposable
 
         private readonly ConcurrentDictionary<OwnerScope, int> reads = new();
 
-        /// <summary>The scoped processing reads the loop made for one scope. One per tick per open socket of that scope.</summary>
+        /// <summary>The scoped processing reads the loop made for one scope. One per tick per distinct scope, whatever the number of open sockets.</summary>
         public int ReadsOf(OwnerScope scope) => reads.GetOrAdd(scope, _ => 0);
 
         public Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) => ListPage(scope, query);
@@ -251,16 +251,42 @@ public sealed class LiveTests : IDisposable
         Assert.Null(await Receive(socketB, 200));
 
         // A stores a capture while both sockets are open: only A's socket hears of it, in every message type.
+        // The wait is relative to a baseline: every tick while the test waited for B's first read also read
+        // scope A, so an absolute count can already be reached before the items change here.
         SetItems(Item("b1", "captured", null, b), Item("a1", "processing", new("summarise", 1, 2), a));
-        await AdvanceUntil(() => store.ReadsOf(scopeA) >= 3);
+        var beforeCreate = store.ReadsOf(scopeA);
+        await AdvanceUntil(() => store.ReadsOf(scopeA) > beforeCreate);
         Assert.Equal("""{"type":"created","id":"a1"}""", await Receive(socketA));
         Assert.Equal("""{"type":"progress","id":"a1","status":"processing","progress":{"step":"summarise","index":1,"total":2}}""", await Receive(socketA));
         Assert.Null(await Receive(socketB, 200));
 
         // A's item settles: only A's socket hears of it; B's pages never carried a1.
         SetItems(Item("b1", "captured", null, b), Item("a1", "captured", null, a));
-        await AdvanceUntil(() => store.ReadsOf(scopeA) >= 4);
+        var beforeSettle = store.ReadsOf(scopeA);
+        await AdvanceUntil(() => store.ReadsOf(scopeA) > beforeSettle);
         Assert.Equal("""{"type":"settled","id":"a1"}""", await Receive(socketA));
         Assert.Null(await Receive(socketB, 200));
+    }
+
+    [Fact]
+    public async Task Two_sockets_of_one_user_share_the_reads_and_both_hear_of_a_capture()
+    {
+        using var socketA = await Connect("github:42");
+        await WaitForCalls(1); // A is on the loop; its first tick only fills its seen set
+        using var socketB = await Connect("github:42");
+
+        // Two ticks put B on the loop even when the first tick after its connect missed it. The scope is read once
+        // per tick, not once per socket: the two sockets of one user share the read pair.
+        var calls = store.Calls;
+        time.Advance(LiveProgressHub.Interval);
+        await WaitForCalls(calls + 1);
+        time.Advance(LiveProgressHub.Interval);
+        await WaitForCalls(calls + 2);
+        Assert.Equal(calls + 2, store.Calls);
+
+        SetItems(Item("a1", "captured", null, new ItemOwner("github", "42")));
+        await Tick(calls + 3);
+        Assert.Equal("""{"type":"created","id":"a1"}""", await Receive(socketA));
+        Assert.Equal("""{"type":"created","id":"a1"}""", await Receive(socketB));
     }
 }
