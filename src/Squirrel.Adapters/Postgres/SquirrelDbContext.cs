@@ -59,6 +59,10 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             capture.Property(c => c.UpdatedAt).IsRequired(false).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
             // Steps live in capture_steps (D51); the item's Steps list is filled at read time. The old captures.steps column is dropped (#23 step 4b).
             capture.Ignore(c => c.Steps);
+            // v8 owner fields (D97): not stored yet; the owner.migration task adds the columns. Cosmos stores them as document properties.
+            capture.Ignore(c => c.Owner);
+            capture.Ignore(c => c.OwnerProvider);
+            capture.Ignore(c => c.OwnerUserId);
             // v3 column (expand only): null for every row of the previous release.
             capture.Property(c => c.Links).HasColumnType("jsonb").HasConversion(
                 v => v == null ? null : JsonSerializer.Serialize(v, SquirrelJson.Options),
