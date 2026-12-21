@@ -21,7 +21,15 @@ public readonly record struct ItemOwner(string Provider, string UserId)
 /// Whose items a read shows (D97): the items of <see cref="Owner"/>, and, when <see cref="IncludeUnowned"/> is
 /// true, also the items stored before ownership with no owner (D98). Only the instance owner's scope includes them.
 /// </summary>
-public sealed record OwnerScope(ItemOwner Owner, bool IncludeUnowned);
+public sealed record OwnerScope(ItemOwner Owner, bool IncludeUnowned)
+{
+    /// <summary>
+    /// The scope of a worker path that reads across items (the sweep, the pipeline tag statistics, the knowledge counts): it matches no owner, and items
+    /// with no owner are in it. Until items carry an owner (owner.enforce) that is every item; a worker path that acts on one item by id uses the unscoped
+    /// reads of the store instead. No item has an owner this matches: the ids of an <see cref="ItemOwner"/> are never empty (D35, D99).
+    /// </summary>
+    public static OwnerScope EveryItem { get; } = new(new ItemOwner(string.Empty, string.Empty), IncludeUnowned: true);
+}
 
 /// <summary>
 /// Who the instance owner is (D99): the setting Auth:Owner ("provider:userId"), falling back to

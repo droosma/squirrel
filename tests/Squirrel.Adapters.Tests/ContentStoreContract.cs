@@ -58,7 +58,7 @@ public abstract class ContentStoreContract
         await items.CreateIfAbsentAsync(Item("a"), CancellationToken.None);
         await contents.SaveAsync("a", "n", "text", CancellationToken.None);
 
-        await items.DeleteAsync("a", CancellationToken.None);
+        await items.DeleteAsync(OwnerScope.EveryItem, "a", CancellationToken.None);
 
         Assert.False(await contents.SaveAsync("a", "n", "late write", CancellationToken.None));
         await items.CreateIfAbsentAsync(Item("a"), CancellationToken.None);

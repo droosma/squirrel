@@ -20,7 +20,7 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         {
             if (items.TryGetValue(item.Id, out var existing))
             {
-                return Task.FromResult(new CreateResult(false, existing.Status));
+                return Task.FromResult(new CreateResult(false, existing.Status, existing.Owner));
             }
 
             items[item.Id] = item;
@@ -28,13 +28,14 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         }
     }
 
-    public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
+    public Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken)
     {
         var after = query.ContinuationToken is null ? null : SortKey(KeysetToken.Decode(query, query.ContinuationToken));
         List<CaptureItem> matches;
         lock (gate)
         {
             matches = items.Values
+                .Where(i => InScope(i, scope))
                 .Where(query.Matches)
                 .Where(i => after is null || string.CompareOrdinal(SortKey(i), after) < 0)
                 .OrderByDescending(SortKey, StringComparer.Ordinal)
@@ -47,19 +48,19 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         return Task.FromResult(new CapturePage(page, next));
     }
 
-    public Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken)
+    public Task<CaptureCounts> CountAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken)
     {
         lock (gate)
         {
-            return Task.FromResult(CaptureCounts.From(items.Values, query));
+            return Task.FromResult(CaptureCounts.From(items.Values.Where(i => InScope(i, scope)), query));
         }
     }
 
-    public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
-        Task.FromResult(Update(id, current => current.WithUserFields(change(current))));
+    public Task<CaptureItem?> UpdateAsync(OwnerScope scope, string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
+        Task.FromResult(Update(id, current => InScope(current, scope), current => current.WithUserFields(change(current))));
 
     public Task<CaptureItem?> UpdatePipelineAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
-        Task.FromResult(Update(id, current => current.WithPipelineFields(change(current))));
+        Task.FromResult(Update(id, _ => true, current => current.WithPipelineFields(change(current))));
 
     public Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken)
     {
@@ -69,10 +70,24 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         }
     }
 
-    public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken)
+    public Task<CaptureItem?> GetAsync(OwnerScope scope, string id, CancellationToken cancellationToken)
     {
         lock (gate)
         {
+            var item = items.GetValueOrDefault(id);
+            return Task.FromResult(item is not null && InScope(item, scope) ? item : null);
+        }
+    }
+
+    public Task<bool> DeleteAsync(OwnerScope scope, string id, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            if (!items.TryGetValue(id, out var item) || !InScope(item, scope))
+            {
+                return Task.FromResult(false);
+            }
+
             foreach (var key in contents.Keys.Where(k => k.ItemId == id).ToList())
             {
                 contents.Remove(key);
@@ -81,6 +96,20 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
             steps.Remove(id);
 
             return Task.FromResult(items.Remove(id));
+        }
+    }
+
+    public Task<int> AssignMissingOwnerAsync(ItemOwner owner, int max, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            var missing = items.Values.Where(i => i.Owner is null).Take(max).ToList();
+            foreach (var item in missing)
+            {
+                items[item.Id] = item with { Owner = owner };
+            }
+
+            return Task.FromResult(missing.Count);
         }
     }
 
@@ -153,20 +182,20 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         }
     }
 
-    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken)
+    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken)
     {
         lock (gate)
         {
-            return Task.FromResult(TagStatistics.Summarize(items.Values.Select(i => (i.Tags, i.Url, i.UpdatedAt))));
+            return Task.FromResult(TagStatistics.Summarize(items.Values.Where(i => InScope(i, scope)).Select(i => (i.Tags, i.Url, i.UpdatedAt))));
         }
     }
 
-    /// <summary>Reads, changes and stores the item in one step under the lock. Null when no item has this id.</summary>
-    private CaptureItem? Update(string id, Func<CaptureItem, CaptureItem> change)
+    /// <summary>Reads, changes and stores the item in one step under the lock. Null when no item has this id or <paramref name="inScope"/> refuses it.</summary>
+    private CaptureItem? Update(string id, Func<CaptureItem, bool> inScope, Func<CaptureItem, CaptureItem> change)
     {
         lock (gate)
         {
-            if (!items.TryGetValue(id, out var current))
+            if (!items.TryGetValue(id, out var current) || !inScope(current))
             {
                 return null;
             }
@@ -176,6 +205,12 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
             return stored;
         }
     }
+
+    /// <summary>
+    /// The read-time rule (D97, D98): the items of the scope's owner, and, when the scope includes them, the items stored before ownership with no owner.
+    /// </summary>
+    private static bool InScope(CaptureItem item, OwnerScope scope) =>
+        (item.Owner is { } owner && owner == scope.Owner) || (scope.IncludeUnowned && item.Owner is null);
 
     // capturedAt is fixed-width UTC, so ordinal order is time order. The id breaks ties.
     private static string SortKey(CaptureItem item) => item.CapturedAt + "|" + item.Id;

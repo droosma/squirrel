@@ -44,15 +44,15 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         return new CaptureResult(CaptureOutcome.Created, new CaptureResponse(item.Id, CaptureStatus.Captured), null);
     }
 
-    public async Task<CaptureListResponse> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
+    public async Task<CaptureListResponse> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken)
     {
-        var page = await store.ListAsync(query, cancellationToken);
+        var page = await store.ListAsync(scope, query, cancellationToken);
         var items = await WithProblemsAsync(await WithSuggestionsAsync(page.Items, cancellationToken), cancellationToken);
 
         return new CaptureListResponse(items, page.ContinuationToken);
     }
 
-    public Task<CaptureCounts> CountsAsync(CaptureQuery query, CancellationToken cancellationToken) => store.CountAsync(query, cancellationToken);
+    public Task<CaptureCounts> CountsAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) => store.CountAsync(scope, query, cancellationToken);
 
     /// <summary>Adds the summary step's suggested tags (contract v3), with one step-store call for all items. Only an item with a summary can have them; the Azure host has no step store.</summary>
     private async Task<IReadOnlyList<CaptureListItem>> WithSuggestionsAsync(IReadOnlyList<CaptureListItem> items, CancellationToken cancellationToken)
@@ -85,15 +85,15 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
     }
 
     /// <summary>Applies the patch. Does not enqueue and does not change the pipeline fields. Null when no item has this id.</summary>
-    public async Task<CaptureListItem?> UpdateAsync(string id, CapturePatch patch, CancellationToken cancellationToken) =>
-        await store.UpdateAsync(id, item => patch.Apply(item, time.GetUtcNow()), cancellationToken) is { } item
+    public async Task<CaptureListItem?> UpdateAsync(OwnerScope scope, string id, CapturePatch patch, CancellationToken cancellationToken) =>
+        await store.UpdateAsync(scope, id, item => patch.Apply(item, time.GetUtcNow()), cancellationToken) is { } item
             ? (await WithProblemsAsync(await WithSuggestionsAsync([CaptureListItem.From(item)], cancellationToken), cancellationToken))[0]
             : null;
 
     /// <summary>The full item with the latest step result per step name (contract v3). Null when no item has this id.</summary>
-    public async Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken)
+    public async Task<CaptureItem?> GetAsync(OwnerScope scope, string id, CancellationToken cancellationToken)
     {
-        if (await store.GetAsync(id, cancellationToken) is not { } item)
+        if (await store.GetAsync(scope, id, cancellationToken) is not { } item)
         {
             return null;
         }
@@ -105,12 +105,12 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
     }
 
     /// <summary>Hard delete. Queued jobs stay: the worker completes a job whose item does not exist.</summary>
-    public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken) => store.DeleteAsync(id, cancellationToken);
+    public Task<bool> DeleteAsync(OwnerScope scope, string id, CancellationToken cancellationToken) => store.DeleteAsync(scope, id, cancellationToken);
 
     /// <summary>Queues the item for the pipeline again (reason reprocess). Does not change the item. Null when no item has this id.</summary>
-    public async Task<CaptureResponse?> ReprocessAsync(string id, string? fromStep, CancellationToken cancellationToken)
+    public async Task<CaptureResponse?> ReprocessAsync(OwnerScope scope, string id, string? fromStep, CancellationToken cancellationToken)
     {
-        if (await store.GetAsync(id, cancellationToken) is not { } item)
+        if (await store.GetAsync(scope, id, cancellationToken) is not { } item)
         {
             return null;
         }
@@ -119,6 +119,6 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         return new CaptureResponse(id, item.Status);
     }
 
-    public async Task<TagListResponse> ListTagsAsync(CancellationToken cancellationToken) =>
-        new(await store.ListTagsAsync(cancellationToken));
+    public async Task<TagListResponse> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken) =>
+        new(await store.ListTagsAsync(scope, cancellationToken));
 }

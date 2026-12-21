@@ -75,7 +75,7 @@ public class WorkerHostTests
             Assert.Equal(CaptureOutcome.Created, (await capture.CaptureAsync(new CaptureRequest(2, id, url, null, null, null, "2026-11-29T10:00:00Z", "test/1"), CancellationToken.None)).Outcome);
         }
 
-        await capture.DeleteAsync(goneId, CancellationToken.None);
+        await capture.DeleteAsync(OwnerScope.EveryItem, goneId, CancellationToken.None);
 
         await host.StartAsync();
         var article = await WaitForFinalStatus(store, articleId);

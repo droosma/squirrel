@@ -163,7 +163,8 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         var query = new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
         do
         {
-            var page = await items.ListAsync(query, cancellationToken);
+            // A knowledge-path read across items (D97): the worker scope, until the knowledge path is item-scoped.
+            var page = await items.ListAsync(OwnerScope.EveryItem, query, cancellationToken);
             count += page.Items.Count(i => i.Summary is not null && !linked.Contains(i.Id));
             query = query with { ContinuationToken = page.ContinuationToken };
         }

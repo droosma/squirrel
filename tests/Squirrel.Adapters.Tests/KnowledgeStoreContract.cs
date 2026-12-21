@@ -343,7 +343,7 @@ public abstract class KnowledgeStoreContract
         await k.AddClaimAsync(Me, "a", "x", null, null, Ct);
         await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "b", topic.Id, "model", SourceItemId: "a"), Ct);
         Assert.Single(await k.NeighboursAsync(Me, "topic", topic.Id, 1, Ct));
-        Assert.True(await items.DeleteAsync("a", Ct));
+        Assert.True(await items.DeleteAsync(OwnerScope.EveryItem, "a", Ct));
 
         Assert.Empty(await k.ListClaimsAsync(Me, "a", Ct));
         Assert.Empty(await k.NeighboursAsync(Me, "topic", topic.Id, 1, Ct));

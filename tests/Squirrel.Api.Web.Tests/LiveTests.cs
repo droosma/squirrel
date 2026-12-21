@@ -34,7 +34,7 @@ public sealed class LiveTests : IDisposable
         public int Calls => Volatile.Read(ref calls);
         public List<CaptureListItem> Items { get; } = [];
 
-        public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
+        public Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken)
         {
             if (query.Statuses.Count > 0)
             {
@@ -47,13 +47,15 @@ public sealed class LiveTests : IDisposable
             }
         }
 
-        public Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<CaptureCounts> CountAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<CreateResult> CreateIfAbsentAsync(CaptureItem item, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<CaptureItem?> UpdateAsync(OwnerScope scope, string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<CaptureItem?> GetAsync(OwnerScope scope, string id, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<CaptureItem?> UpdatePipelineAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<bool> DeleteAsync(OwnerScope scope, string id, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<int> AssignMissingOwnerAsync(ItemOwner owner, int max, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private static CaptureListItem Item(string id, string status, RunProgress? progress) =>
