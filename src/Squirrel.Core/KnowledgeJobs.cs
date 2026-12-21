@@ -2,7 +2,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Squirrel.Core;
 
-/// <summary>The values of <see cref="ProcessingMessage.Kind"/> besides the pipeline run (null). Both run in lane <see cref="QueueLanes.Knowledge"/> (D93, D94).</summary>
+/// <summary>The values of <see cref="ProcessingMessage.Kind"/> besides the pipeline run (null). Topic digest and distil backfill run in lane <see cref="QueueLanes.Knowledge"/> (D93, D94); owner backfill runs in the default lane (D98).</summary>
 public static class JobKinds
 {
     /// <summary><c>ItemId</c> is the digest run id.</summary>
@@ -10,6 +10,9 @@ public static class JobKinds
 
     /// <summary><c>ItemId</c> is this same literal: the job is not about one item.</summary>
     public const string DistilBackfill = "distil-backfill";
+
+    /// <summary><c>ItemId</c> is this same literal: the job is not about one item. It runs in the default lane (docs/pipeline-contract.md "Owner backfill").</summary>
+    public const string OwnerBackfill = "owner-backfill";
 }
 
 /// <summary>Settings of the knowledge jobs (configuration section Knowledge, plus the owner).</summary>

@@ -114,6 +114,12 @@ public static class WorkerSetup
         services.AddSingleton<PipelineRunner>();
         services.AddSingleton<JobProcessor>();
         services.AddSingleton<Sweeper>();
+        // D98, D99: the owner-backfill job fills the owner of the items stored before ownership. The instance owner is one rule for the
+        // worker too (Auth:Owner, falling back to Knowledge:Owner). The job is registered even without an instance owner: a queued job then
+        // completes with a warning instead of being poisoned as an unknown kind.
+        services.AddSingleton(OwnerPolicy.FromConfiguration(config["Auth:Owner"], config["Knowledge:Owner"]));
+        services.AddSingleton<IKindJob, OwnerBackfillJob>();
+        services.AddHostedService<OwnerBackfillStarter>();
         services.AddHostedService<PipelineWorker>();
         services.AddHostedService<HeartbeatWriter>();
     }
@@ -245,4 +251,52 @@ public sealed class LegacyMediaKeysNotice(IReadOnlyList<string> keys, ILogger<Le
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>
+/// Queues one owner-backfill job at start when the instance owner is set, the worker serves the default lane and items with no owner exist
+/// (docs/pipeline-contract.md "Owner backfill"). The queue port cannot return or look up a job (D50), so a restart before the job runs can queue
+/// a second one; the job is idempotent and every job queues at most one successor, so duplicates stay bounded. A failed check or enqueue is logged
+/// and the worker starts anyway: the read-time rule (D98) covers the unowned items until the job runs.
+/// </summary>
+public sealed class OwnerBackfillStarter(ICaptureStore store, OwnerPolicy policy, IProcessingQueue queue, WorkerOptions options, ILogger<OwnerBackfillStarter> logger) : IHostedService
+{
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (policy.InstanceOwner is not { } owner || !QueueLanes.Parse(options.Lanes).Contains(null))
+        {
+            return;
+        }
+
+        try
+        {
+            if (!await HasUnownedAsync(owner, cancellationToken))
+            {
+                return;
+            }
+
+            await queue.EnqueueAsync(new ProcessingMessage(JobKinds.OwnerBackfill, ProcessingReason.Sweep, Kind: JobKinds.OwnerBackfill), cancellationToken);
+            logger.LogInformation("Items stored before ownership have no owner; queued one owner-backfill job.");
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "The owner-backfill job could not be queued at start; the read-time rule (D98) covers the items without an owner until it runs.");
+        }
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
+    /// True when at least one item has no owner. The store port has no count of the unowned rows: the instance owner's scope counts its own items
+    /// and, with <see cref="OwnerScope.IncludeUnowned"/>, also the unowned ones (D98). The difference of the two counts, one query each, is the number
+    /// of unowned rows.
+    /// </summary>
+    private async Task<bool> HasUnownedAsync(ItemOwner owner, CancellationToken cancellationToken)
+    {
+        var query = new CaptureQuery([], [], null, CaptureQuery.DefaultPageSize) { Archived = ArchivedFilter.All };
+        var scope = new OwnerScope(owner, IncludeUnowned: true);
+        var withUnowned = await store.CountAsync(scope, query, cancellationToken);
+        var owned = await store.CountAsync(scope with { IncludeUnowned = false }, query, cancellationToken);
+        return withUnowned.Total > owned.Total;
+    }
 }
