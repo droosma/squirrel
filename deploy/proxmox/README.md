@@ -116,6 +116,8 @@ The script asks these questions on the host. An environment variable with the sa
 
 The answers go into the container in a file with mode 0600. The installer reads the file and deletes it.
 
+The installer does not ask for the instance owner (`Auth:Owner`, D99). When you upgrade from a release before item ownership (capture contract v8), the items stored before the upgrade have no owner: only the instance owner sees them, and with no instance owner set they are visible to nobody. To see them, add `Auth__Owner=<provider>:<userId>` to `squirrel.env` (README.md, "Web host configuration"); the one-time `owner-backfill` worker job then fills their owner for real (docs/pipeline-contract.md). The worker takes its instance owner from `Knowledge__Owner`, which the installer writes from the first allow-listed user.
+
 ## What the installer does
 
 - Packages (`apt`, from the Ubuntu archive only; no PPA): the .NET runtime `aspnetcore-runtime-10.0` (through `squirrel.sh runtime`, the one place that names it), `postgresql`, `postgresql-client`, `nftables`, `ca-certificates`, `tzdata`, `curl`, `cron`, `logrotate`, `jq`, `ffmpeg`, `gnupg` and `doas`.

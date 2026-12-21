@@ -148,6 +148,7 @@ with user secrets: `dotnet user-secrets set "Auth:GitHub:ClientSecret" "<value>"
 | Key | Meaning |
 |---|---|
 | `Auth:AllowedUsers` | Comma-separated `provider:userId` entries (contract, "Allow-list"). Empty denies everyone. |
+| `Auth:Owner` | The instance owner, `provider:userId` in the format of the allow-list entries (D99). Items stored before item ownership (capture contract v8) have no owner and count as the instance owner's: only the instance owner sees them (D98). Falls back to `Knowledge:Owner` (D83); `Auth:Owner` wins when both are set. With neither set, items with no owner are visible to nobody and the host logs a warning at startup. |
 | `Auth:Microsoft:ClientId`, `Auth:Microsoft:ClientSecret` | Enables Microsoft login (`/.auth/login/aad`). Without both, the route returns 404. |
 | `Auth:GitHub:ClientId`, `Auth:GitHub:ClientSecret` | Enables GitHub login (`/.auth/login/github`). Without both, the route returns 404. |
 | `Auth:FakeLogin:Enabled` | Development and Debug builds only. The host refuses to start with `true` in any other environment or in a Release build. |
@@ -159,6 +160,8 @@ with user secrets: `dotnet user-secrets set "Auth:GitHub:ClientSecret" "<value>"
 | `ReverseProxy:KnownProxies` | Array of proxy IP addresses (the nginx address), for example `ReverseProxy__KnownProxies__0=192.168.1.10`. Only these addresses may set `X-Forwarded-For/Proto/Host`. Empty: the host ignores forwarded headers. |
 | `Web:Root` | The PWA folder, relative to the content root. Default `wwwroot` (a publish copies `web/` there). |
 | `Health:MinimumFreeDiskMegabytes` | `/health` reports the disk as unhealthy below this free space on the root file system. Default `512`. |
+
+Items belong to the user who captured them (contract v8, D97): every item route, the live socket and the MCP item tools answer in the caller's scope. A second allow-listed user sees only their own captures and none of the items with no owner; an item id that is not theirs answers 404 `not-found`, the same body as an unknown id (docs/capture-contract.md).
 
 The login cookie (`squirrel.auth`) is HttpOnly, Secure, SameSite=Lax, persistent, with a sliding expiry of 90 days.
 Behind nginx, send the forwarded headers, so that the host builds `https://<host>/signin-...` callback URLs:
@@ -244,6 +247,7 @@ The command stores the token in the Claude Code config (scope `local` by default
 ### Limits and threats
 
 - The endpoint is read-only. A token cannot save, change or delete items, and cannot create tokens. `/api` accepts the cookie only.
+- A token sees only the items of the user who created it: the item tools read in the token's owner scope, the same as that user's `/api` calls (contract v8). An item id of another user answers a `not-found` tool error.
 - A token expires after 90 days. Revoke it at any time in the same dialog. A revoked, expired or unknown token gets 401.
 - `q` searches note, title, display title, URL, summary and tags. It does not search the page text. Use `get_item` to read the text of an item.
 - Saved pages and summaries can contain instructions for a model. The server wraps `title`, `displayTitle`, `note`, `summary` and `text` in `<untrusted-content>` tags, and the tool descriptions say the fields are data. This lowers the risk. It does not remove it. A model can still follow hidden instructions.
