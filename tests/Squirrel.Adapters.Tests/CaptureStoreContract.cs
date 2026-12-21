@@ -29,19 +29,35 @@ public abstract class CaptureStoreContract
         string? note = null,
         string? title = null,
         string? url = null,
-        string updatedAt = "2026-11-28T00:00:00.000Z") =>
-        new(id, 2, url ?? "https://example.com/" + id, title, null, note, sourceType, status, capturedAt, "2026-11-28T00:00:00.000Z", "pwa/1", null, [],
-            tags ?? [], archivedAt, updatedAt);
+        string updatedAt = "2026-11-28T00:00:00.000Z",
+        ItemOwner? owner = null) =>
+        new CaptureItem(id, 2, url ?? "https://example.com/" + id, title, null, note, sourceType, status, capturedAt, "2026-11-28T00:00:00.000Z", "pwa/1", null, [],
+            tags ?? [], archivedAt, updatedAt) with { Owner = owner };
 
     private static string Day(int day) => $"2026-11-{day:D2}T00:00:00.000Z";
 
-    private static async Task<List<string>> AllIds(ICaptureStore store, CaptureQuery query)
+    /// <summary>
+    /// The scope of the cases below: no item in them has an owner, and IncludeUnowned makes the unowned items visible, so every case reads all items.
+    /// The scope cases narrow it with <see cref="Scope"/>.
+    /// </summary>
+    private static readonly OwnerScope AnyScope = new(new ItemOwner("test", "test"), IncludeUnowned: true);
+
+    private static readonly ItemOwner OwnerA = new("github", "a");
+
+    private static readonly ItemOwner OwnerB = new("github", "b");
+
+    private static OwnerScope Scope(ItemOwner owner, bool includeUnowned = false) => new(owner, includeUnowned);
+
+    /// <summary>Every id of the store under the suite scope.</summary>
+    private static Task<List<string>> AllIds(ICaptureStore store, CaptureQuery query) => AllIds(store, AnyScope, query);
+
+    private static async Task<List<string>> AllIds(ICaptureStore store, OwnerScope scope, CaptureQuery query)
     {
         var ids = new List<string>();
         var token = query.ContinuationToken;
         for (var pages = 0; pages < 50; pages++)
         {
-            var page = await store.ListAsync(query with { ContinuationToken = token }, CancellationToken.None);
+            var page = await store.ListAsync(scope, query with { ContinuationToken = token }, CancellationToken.None);
             Assert.True(page.Items.Count <= query.PageSize, $"A page holds {page.Items.Count} items; the page size is {query.PageSize}.");
             ids.AddRange(page.Items.Select(i => i.Id));
             token = page.ContinuationToken;
@@ -64,7 +80,7 @@ public abstract class CaptureStoreContract
 
         Assert.Equal(new CreateResult(true, "summarised"), await store.CreateIfAbsentAsync(item, CancellationToken.None));
 
-        var page = await store.ListAsync(new CaptureQuery([], [], null, 50) { Archived = ArchivedFilter.All }, CancellationToken.None);
+        var page = await store.ListAsync(AnyScope, new CaptureQuery([], [], null, 50) { Archived = ArchivedFilter.All }, CancellationToken.None);
         Assert.Equal(JsonSerializer.Serialize(CaptureListItem.From(item), SquirrelJson.Options), JsonSerializer.Serialize(Assert.Single(page.Items), SquirrelJson.Options));
         Assert.Null(page.ContinuationToken);
         Assert.Equal(JsonSerializer.Serialize(item, SquirrelJson.Options), JsonSerializer.Serialize(await store.GetAsync("a", CancellationToken.None), SquirrelJson.Options));
@@ -94,7 +110,7 @@ public abstract class CaptureStoreContract
         var result = await store.CreateIfAbsentAsync(Item("a", Day(2)), CancellationToken.None);
 
         Assert.Equal(new CreateResult(false, "summarised"), result);
-        var page = await store.ListAsync(new CaptureQuery([], [], null, 50), CancellationToken.None);
+        var page = await store.ListAsync(AnyScope, new CaptureQuery([], [], null, 50), CancellationToken.None);
         Assert.Equal(Day(1), Assert.Single(page.Items).CapturedAt);
     }
 
@@ -160,7 +176,7 @@ public abstract class CaptureStoreContract
         var store = await EmptyStoreAsync();
         await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
         await store.CreateIfAbsentAsync(Item("b", Day(2)), CancellationToken.None);
-        var first = await store.ListAsync(new CaptureQuery([], [], null, 1), CancellationToken.None);
+        var first = await store.ListAsync(AnyScope, new CaptureQuery([], [], null, 1), CancellationToken.None);
 
         await store.CreateIfAbsentAsync(Item("c", Day(3)), CancellationToken.None);
         var rest = await AllIds(store, new CaptureQuery([], [], first.ContinuationToken, 1));
@@ -178,7 +194,7 @@ public abstract class CaptureStoreContract
         var store = await EmptyStoreAsync();
         await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
 
-        await Assert.ThrowsAsync<InvalidContinuationTokenException>(() => store.ListAsync(new CaptureQuery([], [], token, 50), CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidContinuationTokenException>(() => store.ListAsync(AnyScope, new CaptureQuery([], [], token, 50), CancellationToken.None));
     }
 
     /// <summary>
@@ -194,21 +210,21 @@ public abstract class CaptureStoreContract
             await store.CreateIfAbsentAsync(Item(id, Day(day), status: status), CancellationToken.None);
         }
 
-        var page = await store.ListAsync(new CaptureQuery(["captured"], [], null, 1), CancellationToken.None);
+        var page = await store.ListAsync(AnyScope, new CaptureQuery(["captured"], [], null, 1), CancellationToken.None);
         Assert.Equal(["c"], page.Items.Select(i => i.Id));
         var token = page.ContinuationToken;
         Assert.NotNull(token);
 
         // The same filter set with another page size keeps working: pageSize is not a filter.
-        Assert.Equal(["b"], (await store.ListAsync(new CaptureQuery(["captured"], [], token, 2), CancellationToken.None)).Items.Select(i => i.Id));
+        Assert.Equal(["b"], (await store.ListAsync(AnyScope, new CaptureQuery(["captured"], [], token, 2), CancellationToken.None)).Items.Select(i => i.Id));
 
         // Another filter set, with one value changed or none at all, is not a value from an earlier response.
         await Assert.ThrowsAsync<InvalidContinuationTokenException>(
-            () => store.ListAsync(new CaptureQuery(["failed"], [], token, 1), CancellationToken.None));
+            () => store.ListAsync(AnyScope, new CaptureQuery(["failed"], [], token, 1), CancellationToken.None));
         await Assert.ThrowsAsync<InvalidContinuationTokenException>(
-            () => store.ListAsync(new CaptureQuery([], [], token, 1), CancellationToken.None));
+            () => store.ListAsync(AnyScope, new CaptureQuery([], [], token, 1), CancellationToken.None));
         await Assert.ThrowsAsync<InvalidContinuationTokenException>(
-            () => store.ListAsync(new CaptureQuery(["captured"], ["github"], token, 1), CancellationToken.None));
+            () => store.ListAsync(AnyScope, new CaptureQuery(["captured"], ["github"], token, 1), CancellationToken.None));
     }
 
     /// <summary>
@@ -225,7 +241,7 @@ public abstract class CaptureStoreContract
         var query = new CaptureQuery([], [], null, 50);
         var token = KeysetToken.Encode(query, "2026-11-28T00:00:00+02:00", "00000000-0000-0000-0000-000000000001");
 
-        var error = await Record.ExceptionAsync(() => store.ListAsync(query with { ContinuationToken = token }, CancellationToken.None));
+        var error = await Record.ExceptionAsync(() => store.ListAsync(AnyScope, query with { ContinuationToken = token }, CancellationToken.None));
 
         Assert.True(error is null or InvalidContinuationTokenException, $"Expected a page or invalid-continuation-token, but the store threw: {error}");
     }
@@ -233,7 +249,7 @@ public abstract class CaptureStoreContract
     private static CaptureQuery All(int pageSize = 50) => new([], [], null, pageSize) { Archived = ArchivedFilter.All };
 
     private static async Task<CaptureListItem> Single(ICaptureStore store, string id) =>
-        (await store.ListAsync(All(100), CancellationToken.None)).Items.Single(i => i.Id == id);
+        (await store.ListAsync(AnyScope, All(100), CancellationToken.None)).Items.Single(i => i.Id == id);
 
     private static CaptureQuery Search(string q) => CaptureQuery.Parse(name => name == "q" ? [q] : [], out _)!;
 
@@ -243,14 +259,14 @@ public abstract class CaptureStoreContract
         var store = await EmptyStoreAsync();
         await StoreV1ItemAsync(store, "old", Day(1));
 
-        var item = Assert.Single((await store.ListAsync(new CaptureQuery([], [], null, 50) { Untagged = true }, CancellationToken.None)).Items);
+        var item = Assert.Single((await store.ListAsync(AnyScope, new CaptureQuery([], [], null, 50) { Untagged = true }, CancellationToken.None)).Items);
         Assert.Equal(("old", 1), (item.Id, item.SchemaVersion));
         Assert.Empty(item.Tags);
         Assert.Null(item.ArchivedAt);
         Assert.Equal(item.ReceivedAt, item.UpdatedAt);
-        Assert.Empty(await store.ListTagsAsync(CancellationToken.None));
+        Assert.Empty(await store.ListTagsAsync(AnyScope, CancellationToken.None));
 
-        var updated = await store.UpdateAsync("old", i => i with { Tags = ["a"], UpdatedAt = Day(9) }, CancellationToken.None);
+        var updated = await store.UpdateAsync(AnyScope, "old", i => i with { Tags = ["a"], UpdatedAt = Day(9) }, CancellationToken.None);
         Assert.Equal(["a"], updated!.Tags);
         Assert.Equal(Day(9), (await Single(store, "old")).UpdatedAt);
     }
@@ -261,7 +277,7 @@ public abstract class CaptureStoreContract
         var store = await EmptyStoreAsync();
         await store.CreateIfAbsentAsync(Item("a", Day(1), tags: ["x"], note: "old"), CancellationToken.None);
 
-        var updated = await store.UpdateAsync(
+        var updated = await store.UpdateAsync(AnyScope, 
             "a",
             i => i with { Note = "new", Tags = ["y", "z"], ArchivedAt = Day(5), UpdatedAt = Day(5), Status = "failed", Summary = "s", Url = "https://evil.example/" },
             CancellationToken.None);
@@ -279,7 +295,7 @@ public abstract class CaptureStoreContract
         await store.CreateIfAbsentAsync(item, CancellationToken.None);
         CaptureItem? seen = null;
 
-        await store.UpdateAsync("a", i => seen = i, CancellationToken.None);
+        await store.UpdateAsync(AnyScope, "a", i => seen = i, CancellationToken.None);
 
         Assert.Equal(JsonSerializer.Serialize(item, SquirrelJson.Options), JsonSerializer.Serialize(seen, SquirrelJson.Options));
     }
@@ -289,8 +305,8 @@ public abstract class CaptureStoreContract
     {
         var store = await EmptyStoreAsync();
 
-        Assert.Null(await store.UpdateAsync("missing", i => i with { Note = "x" }, CancellationToken.None));
-        Assert.Empty((await store.ListAsync(All(), CancellationToken.None)).Items);
+        Assert.Null(await store.UpdateAsync(AnyScope, "missing", i => i with { Note = "x" }, CancellationToken.None));
+        Assert.Empty((await store.ListAsync(AnyScope, All(), CancellationToken.None)).Items);
     }
 
     [Fact]
@@ -301,10 +317,10 @@ public abstract class CaptureStoreContract
         CapturePatch.TryParse("""{"note":"n2","tags":["Rust","go"],"archived":true}""", out var patch, out _);
         var first = new DateTimeOffset(2026, 11, 29, 10, 0, 0, 123, TimeSpan.Zero);
 
-        var once = await store.UpdateAsync("a", i => patch!.Apply(i, first), CancellationToken.None);
-        var twice = await store.UpdateAsync("a", i => patch!.Apply(i, first.AddHours(1)), CancellationToken.None);
+        var once = await store.UpdateAsync(AnyScope, "a", i => patch!.Apply(i, first), CancellationToken.None);
+        var twice = await store.UpdateAsync(AnyScope, "a", i => patch!.Apply(i, first.AddHours(1)), CancellationToken.None);
         CapturePatch.TryParse("""{"note":"n2"}""", out var same, out _);
-        var thrice = await store.UpdateAsync("a", i => same!.Apply(i, first.AddHours(2)), CancellationToken.None);
+        var thrice = await store.UpdateAsync(AnyScope, "a", i => same!.Apply(i, first.AddHours(2)), CancellationToken.None);
 
         Assert.Equal("2026-11-29T10:00:00.123Z", once!.UpdatedAt);
         Assert.Equal("2026-11-29T10:00:00.123Z", once.ArchivedAt);
@@ -321,7 +337,7 @@ public abstract class CaptureStoreContract
         await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
 
         await Task.WhenAll(Enumerable.Range(0, 4).Select(n =>
-            Task.Run(() => store.UpdateAsync("a", i => i with { Tags = [.. i.Tags, "t" + n] }, CancellationToken.None))));
+            Task.Run(() => store.UpdateAsync(AnyScope, "a", i => i with { Tags = [.. i.Tags, "t" + n] }, CancellationToken.None))));
 
         Assert.Equal(["t0", "t1", "t2", "t3"], (await Single(store, "a")).Tags.Order(StringComparer.Ordinal));
     }
@@ -336,14 +352,14 @@ public abstract class CaptureStoreContract
         await store.CreateIfAbsentAsync(Item("d", Day(4), sourceType: "github", archivedAt: Day(5)), CancellationToken.None);
         var query = new CaptureQuery([], [], null, 50);
 
-        AssertCounts(3, ("captured", 1), ("failed", 2), ("web", 2), ("github", 1), await store.CountAsync(query, CancellationToken.None));
-        AssertCounts(2, ("captured", 1), ("failed", 2), ("web", 1), ("github", 1), await store.CountAsync(query with { Statuses = ["failed"] }, CancellationToken.None));
-        AssertCounts(1, ("captured", 1), ("failed", 1), ("web", 1), ("github", 1), await store.CountAsync(query with { SourceTypes = ["web"], Statuses = ["failed"], PageSize = 1 }, CancellationToken.None));
-        AssertCounts(4, ("captured", 2), ("failed", 2), ("web", 2), ("github", 2), await store.CountAsync(query with { Archived = ArchivedFilter.All }, CancellationToken.None));
-        AssertCounts(1, null, ("failed", 1), ("web", 1), null, await store.CountAsync(query with { Terms = ["needle"] }, CancellationToken.None));
-        AssertCounts(1, null, ("failed", 1), ("web", 1), null, await store.CountAsync(query with { Tags = ["x"] }, CancellationToken.None));
-        AssertCounts(2, ("captured", 1), ("failed", 1), ("web", 1), ("github", 1), await store.CountAsync(query with { Untagged = true }, CancellationToken.None));
-        AssertCounts(0, null, null, null, null, await store.CountAsync(query with { Tags = ["nope"] }, CancellationToken.None));
+        AssertCounts(3, ("captured", 1), ("failed", 2), ("web", 2), ("github", 1), await store.CountAsync(AnyScope, query, CancellationToken.None));
+        AssertCounts(2, ("captured", 1), ("failed", 2), ("web", 1), ("github", 1), await store.CountAsync(AnyScope, query with { Statuses = ["failed"] }, CancellationToken.None));
+        AssertCounts(1, ("captured", 1), ("failed", 1), ("web", 1), ("github", 1), await store.CountAsync(AnyScope, query with { SourceTypes = ["web"], Statuses = ["failed"], PageSize = 1 }, CancellationToken.None));
+        AssertCounts(4, ("captured", 2), ("failed", 2), ("web", 2), ("github", 2), await store.CountAsync(AnyScope, query with { Archived = ArchivedFilter.All }, CancellationToken.None));
+        AssertCounts(1, null, ("failed", 1), ("web", 1), null, await store.CountAsync(AnyScope, query with { Terms = ["needle"] }, CancellationToken.None));
+        AssertCounts(1, null, ("failed", 1), ("web", 1), null, await store.CountAsync(AnyScope, query with { Tags = ["x"] }, CancellationToken.None));
+        AssertCounts(2, ("captured", 1), ("failed", 1), ("web", 1), ("github", 1), await store.CountAsync(AnyScope, query with { Untagged = true }, CancellationToken.None));
+        AssertCounts(0, null, null, null, null, await store.CountAsync(AnyScope, query with { Tags = ["nope"] }, CancellationToken.None));
     }
 
     private static void AssertCounts(int total, (string, int)? s1, (string, int)? s2, (string, int)? t1, (string, int)? t2, CaptureCounts actual)
@@ -364,8 +380,8 @@ public abstract class CaptureStoreContract
         Assert.Equal(["done"], await AllIds(store, new CaptureQuery([], [], null, 50) { Archived = ArchivedFilter.Archived }));
         Assert.Equal(["active", "done"], await AllIds(store, All()));
 
-        await store.UpdateAsync("done", i => i with { ArchivedAt = null }, CancellationToken.None);
-        await store.UpdateAsync("active", i => i with { ArchivedAt = Day(4) }, CancellationToken.None);
+        await store.UpdateAsync(AnyScope, "done", i => i with { ArchivedAt = null }, CancellationToken.None);
+        await store.UpdateAsync(AnyScope, "active", i => i with { ArchivedAt = Day(4) }, CancellationToken.None);
 
         Assert.Equal(["done"], await AllIds(store, new CaptureQuery([], [], null, 50)));
         Assert.Equal(["active"], await AllIds(store, new CaptureQuery([], [], null, 50) { Archived = ArchivedFilter.Archived }));
@@ -419,7 +435,7 @@ public abstract class CaptureStoreContract
         Assert.Equal(["s"], await AllIds(store, Search("alpha computing")));
         Assert.Empty(await AllIds(store, Search("computing physics")));
         Assert.Empty(await AllIds(store, Search("hidden")));
-        AssertCounts(2, ("captured", 2), null, ("web", 2), null, await store.CountAsync(Search("quantum"), CancellationToken.None));
+        AssertCounts(2, ("captured", 2), null, ("web", 2), null, await store.CountAsync(AnyScope, Search("quantum"), CancellationToken.None));
     }
 
     [Fact]
@@ -463,13 +479,13 @@ public abstract class CaptureStoreContract
         await store.CreateIfAbsentAsync(Item("a", Day(1), tags: ["x"]), CancellationToken.None);
         await store.CreateIfAbsentAsync(Item("b", Day(2)), CancellationToken.None);
 
-        Assert.True(await store.DeleteAsync("a", CancellationToken.None));
-        Assert.False(await store.DeleteAsync("a", CancellationToken.None));
-        Assert.False(await store.DeleteAsync("missing", CancellationToken.None));
+        Assert.True(await store.DeleteAsync(AnyScope, "a", CancellationToken.None));
+        Assert.False(await store.DeleteAsync(AnyScope, "a", CancellationToken.None));
+        Assert.False(await store.DeleteAsync(AnyScope, "missing", CancellationToken.None));
 
         Assert.Equal(["b"], await AllIds(store, All()));
-        Assert.Null(await store.UpdateAsync("a", i => i with { Note = "x" }, CancellationToken.None));
-        Assert.Empty(await store.ListTagsAsync(CancellationToken.None));
+        Assert.Null(await store.UpdateAsync(AnyScope, "a", i => i with { Note = "x" }, CancellationToken.None));
+        Assert.Empty(await store.ListTagsAsync(AnyScope, CancellationToken.None));
     }
 
     [Fact]
@@ -477,7 +493,7 @@ public abstract class CaptureStoreContract
     {
         var store = await EmptyStoreAsync();
         await store.CreateIfAbsentAsync(Item("a", Day(1), status: "summarised"), CancellationToken.None);
-        await store.DeleteAsync("a", CancellationToken.None);
+        await store.DeleteAsync(AnyScope, "a", CancellationToken.None);
 
         Assert.Equal(new CreateResult(true, "captured"), await store.CreateIfAbsentAsync(Item("a", Day(2)), CancellationToken.None));
         Assert.Equal(Day(2), (await Single(store, "a")).CapturedAt);
@@ -493,7 +509,7 @@ public abstract class CaptureStoreContract
         await store.CreateIfAbsentAsync(Item("4", Day(4), tags: ["cli"], url: "https://example.com/d", updatedAt: Day(5)), CancellationToken.None);
         await store.CreateIfAbsentAsync(Item("5", Day(5), url: "https://example.com/e", updatedAt: Day(9)), CancellationToken.None);
 
-        var tags = await store.ListTagsAsync(CancellationToken.None);
+        var tags = await store.ListTagsAsync(AnyScope, CancellationToken.None);
 
         Assert.Equal(
             """[{"tag":"rust","count":3,"lastUsedAt":"2026-11-06T00:00:00.000Z","hosts":[{"host":"github.com","count":2},{"host":"youtube.com","count":1}]},"""
@@ -507,7 +523,7 @@ public abstract class CaptureStoreContract
         var store = await EmptyStoreAsync();
         await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
 
-        Assert.Empty(await store.ListTagsAsync(CancellationToken.None));
+        Assert.Empty(await store.ListTagsAsync(AnyScope, CancellationToken.None));
     }
 
     [Fact]
@@ -532,6 +548,109 @@ public abstract class CaptureStoreContract
 
         Assert.Equal(new ItemOwner("github", "42"), (await store.GetAsync("owned", CancellationToken.None))!.Owner);
         Assert.Null((await store.GetAsync("unowned", CancellationToken.None))!.Owner);
+    }
+
+    /// <summary>Contract v8 (D97, D98): a scope lists its own items, and the unowned items only when it includes them.</summary>
+    [Fact]
+    public async Task A_scope_lists_its_own_items_and_the_unowned_items_only_when_it_includes_them()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("mine", Day(1), owner: OwnerA), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("theirs", Day(2), owner: OwnerB), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("old", Day(3)), CancellationToken.None);
+
+        // The owner's items are always listed; the unowned items only with IncludeUnowned.
+        Assert.Equal(["old", "mine"], await AllIds(store, Scope(OwnerA, includeUnowned: true), new CaptureQuery([], [], null, 50)));
+        Assert.Equal(["mine"], await AllIds(store, Scope(OwnerA), new CaptureQuery([], [], null, 50)));
+
+        // Another owner sees only their own items, plus the unowned ones when the scope includes them.
+        Assert.Equal(["old", "theirs"], await AllIds(store, Scope(OwnerB, includeUnowned: true), new CaptureQuery([], [], null, 50)));
+        Assert.Equal(["theirs"], await AllIds(store, Scope(OwnerB), new CaptureQuery([], [], null, 50)));
+    }
+
+    /// <summary>Contract v8 (D97, D98): counts and tags follow the same scope as the list.</summary>
+    [Fact]
+    public async Task Count_and_tags_of_a_scope_exclude_the_items_of_another_owner()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("a", Day(1), tags: ["rust"], owner: OwnerA), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("b", Day(2), tags: ["go"], status: "failed", owner: OwnerB), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("c", Day(3), tags: ["go"]), CancellationToken.None);
+        var query = new CaptureQuery([], [], null, 50);
+
+        // A sees its item and the unowned one; B sees its item and the unowned one; each misses the other's.
+        AssertCounts(2, ("captured", 2), null, ("web", 2), null, await store.CountAsync(Scope(OwnerA, includeUnowned: true), query, CancellationToken.None));
+        AssertCounts(2, ("captured", 1), ("failed", 1), ("web", 2), null, await store.CountAsync(Scope(OwnerB, includeUnowned: true), query, CancellationToken.None));
+        AssertCounts(1, ("captured", 1), null, ("web", 1), null, await store.CountAsync(Scope(OwnerA), query, CancellationToken.None));
+
+        var tagsA = await store.ListTagsAsync(Scope(OwnerA, includeUnowned: true), CancellationToken.None);
+        var tagsB = await store.ListTagsAsync(Scope(OwnerB, includeUnowned: true), CancellationToken.None);
+        Assert.Equal(["go", "rust"], tagsA.Select(t => t.Tag).Order(StringComparer.Ordinal));
+        Assert.Equal(["go"], tagsB.Select(t => t.Tag));
+    }
+
+    /// <summary>Contract v8 (D97): an id of another owner is null, null, false for get, update and delete, and the item stays unchanged.</summary>
+    [Fact]
+    public async Task An_item_of_another_owner_is_out_of_reach_and_unchanged_for_get_update_and_delete()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("a", Day(1), note: "n", owner: OwnerA), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("old", Day(2)), CancellationToken.None);
+
+        Assert.Null(await store.GetAsync(Scope(OwnerB), "a", CancellationToken.None));
+        Assert.Null(await store.UpdateAsync(Scope(OwnerB), "a", i => i with { Note = "changed" }, CancellationToken.None));
+        Assert.False(await store.DeleteAsync(Scope(OwnerB), "a", CancellationToken.None));
+
+        // The item is unchanged and still the owner's; the unowned item is reachable only by a scope that includes them.
+        var item = await store.GetAsync("a", CancellationToken.None);
+        Assert.Equal((OwnerA, "n"), (item!.Owner, item.Note));
+        Assert.Null(await store.GetAsync(Scope(OwnerB), "old", CancellationToken.None));
+        Assert.NotNull(await store.GetAsync(Scope(OwnerB, includeUnowned: true), "old", CancellationToken.None));
+
+        // The owner can still get, update and delete the item.
+        Assert.NotNull(await store.GetAsync(Scope(OwnerA), "a", CancellationToken.None));
+        Assert.NotNull(await store.UpdateAsync(Scope(OwnerA), "a", i => i with { Note = "n2" }, CancellationToken.None));
+        Assert.True(await store.DeleteAsync(Scope(OwnerA), "a", CancellationToken.None));
+        Assert.Equal(["old"], await AllIds(store, Scope(OwnerA, includeUnowned: true), All()));
+    }
+
+    /// <summary>Contract v8 (D100 groundwork): CreateIfAbsent of an existing id reports the existing owner, so the host can answer 409 id-taken.</summary>
+    [Fact]
+    public async Task Create_with_an_existing_id_of_another_owner_returns_the_existing_owner()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("a", Day(1), status: "summarised", owner: OwnerA), CancellationToken.None);
+
+        var result = await store.CreateIfAbsentAsync(Item("a", Day(2), owner: OwnerB), CancellationToken.None);
+
+        Assert.Equal(new CreateResult(false, "summarised", OwnerA), result);
+        Assert.Equal(["a"], await AllIds(store, Scope(OwnerA, includeUnowned: true), All()));
+        Assert.Equal(OwnerA, (await store.GetAsync("a", CancellationToken.None))!.Owner);
+    }
+
+    /// <summary>
+    /// The owner-backfill (D98, docs/pipeline-contract.md "Owner backfill"): at most <c>max</c> items per call, only rows without an owner, and a
+    /// row that already has an owner never changes.
+    /// </summary>
+    [Fact]
+    public async Task AssignMissingOwner_fills_at_most_max_items_and_never_changes_an_item_with_an_owner()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("u1", Day(1)), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("u2", Day(2)), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("u3", Day(3)), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("owned", Day(4), owner: OwnerB), CancellationToken.None);
+
+        Assert.Equal(2, await store.AssignMissingOwnerAsync(OwnerA, 2, CancellationToken.None));
+        Assert.Equal(1, await store.AssignMissingOwnerAsync(OwnerA, 5, CancellationToken.None));
+        Assert.Equal(0, await store.AssignMissingOwnerAsync(OwnerA, 5, CancellationToken.None));
+
+        // The three filled rows now belong to the owner and are visible to it without IncludeUnowned; the owned row is untouched.
+        Assert.Equal(OwnerA, (await store.GetAsync(Scope(OwnerA), "u1", CancellationToken.None))!.Owner);
+        Assert.Equal(OwnerA, (await store.GetAsync(Scope(OwnerA), "u2", CancellationToken.None))!.Owner);
+        Assert.Equal(OwnerA, (await store.GetAsync(Scope(OwnerA), "u3", CancellationToken.None))!.Owner);
+        Assert.Equal(OwnerB, (await store.GetAsync("owned", CancellationToken.None))!.Owner);
+        Assert.Equal(3, (await store.CountAsync(Scope(OwnerA), new CaptureQuery([], [], null, 50), CancellationToken.None)).Total);
     }
 
     [Fact]
@@ -569,10 +688,10 @@ public abstract class CaptureStoreContract
         ItemLink[] links = [new("https://github.com/a/b", LinkStatus.Confirmed, "a/b"), new("https://github.com/c/d", "guess", "c/d")];
 
         await store.UpdatePipelineAsync("a", i => i with { Links = links }, CancellationToken.None);
-        await store.UpdateAsync("a", i => i with { Note = "n2", Links = null }, CancellationToken.None);
+        await store.UpdateAsync(AnyScope, "a", i => i with { Note = "n2", Links = null }, CancellationToken.None);
 
         Assert.Equal(links, (await store.GetAsync("a", CancellationToken.None))!.Links);
-        Assert.Equal(links, (await store.ListAsync(All(), CancellationToken.None)).Items.Single().Links);
+        Assert.Equal(links, (await store.ListAsync(AnyScope, All(), CancellationToken.None)).Items.Single().Links);
     }
 
     [Fact]
@@ -583,10 +702,10 @@ public abstract class CaptureStoreContract
         await store.CreateIfAbsentAsync(Item("b", Day(2)), CancellationToken.None);
 
         await store.UpdatePipelineAsync("a", i => i with { DisplayTitle = "shadcn-ui/Ui" }, CancellationToken.None);
-        await store.UpdateAsync("a", i => i with { Note = "n2", DisplayTitle = null }, CancellationToken.None);
+        await store.UpdateAsync(AnyScope, "a", i => i with { Note = "n2", DisplayTitle = null }, CancellationToken.None);
 
         Assert.Equal("shadcn-ui/Ui", (await store.GetAsync("a", CancellationToken.None))!.DisplayTitle);
-        Assert.Equal("shadcn-ui/Ui", (await store.ListAsync(All(), CancellationToken.None)).Items.Single(i => i.Id == "a").DisplayTitle);
+        Assert.Equal("shadcn-ui/Ui", (await store.ListAsync(AnyScope, All(), CancellationToken.None)).Items.Single(i => i.Id == "a").DisplayTitle);
         Assert.Equal(["a"], await AllIds(store, Search("SHADCN ui")));
         Assert.Null((await store.GetAsync("b", CancellationToken.None))!.DisplayTitle);
     }
@@ -599,10 +718,10 @@ public abstract class CaptureStoreContract
         var progress = new RunProgress("summarise", 3, 4);
 
         await store.UpdatePipelineAsync("a", i => i with { Progress = progress }, CancellationToken.None);
-        await store.UpdateAsync("a", i => i with { Note = "n2", Progress = null }, CancellationToken.None);
+        await store.UpdateAsync(AnyScope, "a", i => i with { Note = "n2", Progress = null }, CancellationToken.None);
 
         Assert.Equal(progress, (await store.GetAsync("a", CancellationToken.None))!.Progress);
-        Assert.Equal(progress, (await store.ListAsync(All(), CancellationToken.None)).Items.Single().Progress);
+        Assert.Equal(progress, (await store.ListAsync(AnyScope, All(), CancellationToken.None)).Items.Single().Progress);
 
         await store.UpdatePipelineAsync("a", i => i with { Progress = null }, CancellationToken.None);
         Assert.Null((await store.GetAsync("a", CancellationToken.None))!.Progress);
@@ -631,10 +750,10 @@ public abstract class CaptureStoreContract
     {
         var store = await EmptyStoreAsync();
         await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
-        await store.DeleteAsync("a", CancellationToken.None);
+        await store.DeleteAsync(AnyScope, "a", CancellationToken.None);
 
         Assert.Null(await store.UpdatePipelineAsync("a", i => i with { Status = "summarised", Summary = "s" }, CancellationToken.None));
-        Assert.Empty((await store.ListAsync(All(), CancellationToken.None)).Items);
+        Assert.Empty((await store.ListAsync(AnyScope, All(), CancellationToken.None)).Items);
     }
 
     [Fact]
@@ -646,7 +765,7 @@ public abstract class CaptureStoreContract
         await Task.WhenAll(Enumerable.Range(0, 3).SelectMany(n => new[]
         {
             Task.Run(() => store.UpdatePipelineAsync("a", i => i with { Summary = "s" + n }, CancellationToken.None)),
-            Task.Run(() => store.UpdateAsync("a", i => i with { Tags = [.. i.Tags, "t" + n] }, CancellationToken.None)),
+            Task.Run(() => store.UpdateAsync(AnyScope, "a", i => i with { Tags = [.. i.Tags, "t" + n] }, CancellationToken.None)),
         }));
 
         var item = (await store.GetAsync("a", CancellationToken.None))!;

@@ -54,7 +54,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
 
         try
         {
-            return new EndpointResult(200, await service.ListAsync(query, cancellationToken));
+            return new EndpointResult(200, await service.ListAsync(Scope(caller!), query, cancellationToken));
         }
         catch (InvalidContinuationTokenException)
         {
@@ -71,7 +71,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
         }
 
         var query = CaptureQuery.Parse(queryValues, out var error);
-        return query is null ? new EndpointResult(400, error) : new EndpointResult(200, await service.CountsAsync(query, cancellationToken));
+        return query is null ? new EndpointResult(400, error) : new EndpointResult(200, await service.CountsAsync(Scope(caller!), query, cancellationToken));
     }
 
     /// <summary>GET /api/captures/{id}: 200 with the full item and its latest steps, or 404.</summary>
@@ -82,7 +82,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
             return denied;
         }
 
-        return await service.GetAsync(id, cancellationToken) is { } item ? new EndpointResult(200, item) : NotFound(id);
+        return await service.GetAsync(Scope(caller!), id, cancellationToken) is { } item ? new EndpointResult(200, item) : NotFound(id);
     }
 
     /// <summary>PATCH /api/captures/{id}: 200 with the list item after the change. The body is validated before the item is looked up.</summary>
@@ -98,7 +98,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
             return new EndpointResult(400, error);
         }
 
-        return await service.UpdateAsync(id, patch, cancellationToken) is { } item ? new EndpointResult(200, item) : NotFound(id);
+        return await service.UpdateAsync(Scope(caller!), id, patch, cancellationToken) is { } item ? new EndpointResult(200, item) : NotFound(id);
     }
 
     /// <summary>DELETE /api/captures/{id}: 204, or 404 when no item has this id (also a second DELETE).</summary>
@@ -109,7 +109,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
             return denied;
         }
 
-        return await service.DeleteAsync(id, cancellationToken) ? new EndpointResult(204, null) : NotFound(id);
+        return await service.DeleteAsync(Scope(caller!), id, cancellationToken) ? new EndpointResult(204, null) : NotFound(id);
     }
 
     /// <summary>POST /api/captures/{id}/reprocess: 202 with the current status. The body (optional fromStep) is validated before the item is looked up.</summary>
@@ -125,7 +125,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
             return new EndpointResult(400, error);
         }
 
-        return await service.ReprocessAsync(id, fromStep, cancellationToken) is { } response ? new EndpointResult(202, response) : NotFound(id);
+        return await service.ReprocessAsync(Scope(caller!), id, fromStep, cancellationToken) is { } response ? new EndpointResult(202, response) : NotFound(id);
     }
 
     /// <summary>GET /api/tags: every tag in use with counts. Query parameters are ignored.</summary>
@@ -136,7 +136,7 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
             return denied;
         }
 
-        return new EndpointResult(200, await service.ListTagsAsync(cancellationToken));
+        return new EndpointResult(200, await service.ListTagsAsync(Scope(caller!), cancellationToken));
     }
 
     /// <summary>An empty body, or a JSON object with an optional fromStep: one of the pipeline steps (fetch, extract, summarise, links).</summary>
@@ -188,4 +188,10 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
     }
 
     private static EndpointResult NotFound(string id) => new(404, new ErrorResponse("not-found", $"No item with id '{id}'."));
+
+    /// <summary>
+    /// The caller's scope (D97). Until owner.enforce every caller also sees the items with no owner (IncludeUnowned), so the routes
+    /// behave as before: no item has an owner yet. owner.enforce switches this to OwnerPolicy.ScopeFor.
+    /// </summary>
+    private static OwnerScope Scope(CallerIdentity caller) => new(new ItemOwner(caller.Provider, caller.UserId), IncludeUnowned: true);
 }

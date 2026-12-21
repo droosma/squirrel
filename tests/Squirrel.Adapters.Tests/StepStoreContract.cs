@@ -113,7 +113,7 @@ public abstract class StepStoreContract
         await items.CreateIfAbsentAsync(Item("a"), CancellationToken.None);
         await steps.AddAsync("a", Step("fetch", "done"), CancellationToken.None);
 
-        await items.DeleteAsync("a", CancellationToken.None);
+        await items.DeleteAsync(OwnerScope.EveryItem, "a", CancellationToken.None);
         await items.CreateIfAbsentAsync(Item("a"), CancellationToken.None);
 
         Assert.Empty(await steps.ListAsync("a", CancellationToken.None));

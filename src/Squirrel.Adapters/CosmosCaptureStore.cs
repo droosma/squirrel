@@ -33,14 +33,14 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
         {
             var existing = await container.ReadItemAsync<CaptureItem>(item.Id, new PartitionKey(item.Id), cancellationToken: cancellationToken);
-            return new CreateResult(false, existing.Resource.Status);
+            return new CreateResult(false, existing.Resource.Status, existing.Resource.Owner);
         }
     }
 
-    public async Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
+    public async Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken)
     {
         using var iterator = container.GetItemQueryIterator<CaptureItem>(
-            BuildQuery(query),
+            BuildQuery(scope, query),
             query.ContinuationToken,
             new QueryRequestOptions { MaxItemCount = query.PageSize });
         if (!iterator.HasMoreResults)
@@ -60,13 +60,13 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         }
     }
 
-    public async Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken) => new(
-        (await ReadAllAsync<int>(BuildQuery(query, "SELECT VALUE COUNT(1) FROM c", ""), cancellationToken)).Sum(),
-        await GroupAsync("status", query with { Statuses = [] }, cancellationToken),
-        await GroupAsync("sourceType", query with { SourceTypes = [] }, cancellationToken));
+    public async Task<CaptureCounts> CountAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) => new(
+        (await ReadAllAsync<int>(BuildQuery(scope, query, "SELECT VALUE COUNT(1) FROM c", ""), cancellationToken)).Sum(),
+        await GroupAsync(scope, "status", query with { Statuses = [] }, cancellationToken),
+        await GroupAsync(scope, "sourceType", query with { SourceTypes = [] }, cancellationToken));
 
-    private async Task<Dictionary<string, int>> GroupAsync(string field, CaptureQuery query, CancellationToken cancellationToken) =>
-        (await ReadAllAsync<CountRow>(BuildQuery(query, $"SELECT c.{field} AS k, COUNT(1) AS n FROM c", $" GROUP BY c.{field}"), cancellationToken))
+    private async Task<Dictionary<string, int>> GroupAsync(OwnerScope scope, string field, CaptureQuery query, CancellationToken cancellationToken) =>
+        (await ReadAllAsync<CountRow>(BuildQuery(scope, query, $"SELECT c.{field} AS k, COUNT(1) AS n FROM c", $" GROUP BY c.{field}"), cancellationToken))
         .ToDictionary(x => x.K!, x => x.N);
 
     private async Task<List<T>> ReadAllAsync<T>(QueryDefinition definition, CancellationToken cancellationToken)
@@ -81,8 +81,8 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         return rows;
     }
 
-    public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
-        ReplaceAsync(id, current => current.WithUserFields(change(current)), cancellationToken);
+    public Task<CaptureItem?> UpdateAsync(OwnerScope scope, string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
+        ReplaceAsync(id, current => InScope(current, scope) ? current.WithUserFields(change(current)) : null, cancellationToken);
 
     public Task<CaptureItem?> UpdatePipelineAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
         ReplaceAsync(id, current => current.WithPipelineFields(change(current)), cancellationToken);
@@ -99,11 +99,18 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         }
     }
 
+    public async Task<CaptureItem?> GetAsync(OwnerScope scope, string id, CancellationToken cancellationToken)
+    {
+        var item = await GetAsync(id, cancellationToken);
+        return item is not null && InScope(item, scope) ? item : null;
+    }
+
     /// <summary>
     /// Read, change, then replace with the read ETag. When another write came in between, read again.
-    /// A replace never creates the item, so an item deleted in between stays deleted.
+    /// A replace never creates the item, so an item deleted in between stays deleted. A null from <paramref name="change"/>
+    /// (the item is out of scope) stores nothing.
     /// </summary>
-    private async Task<CaptureItem?> ReplaceAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken)
+    private async Task<CaptureItem?> ReplaceAsync(string id, Func<CaptureItem, CaptureItem?> change, CancellationToken cancellationToken)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -118,6 +125,11 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
             }
 
             var stored = change(read.Resource.WithV2Defaults());
+            if (stored is null)
+            {
+                return null;
+            }
+
             try
             {
                 await container.ReplaceItemAsync(stored, id, new PartitionKey(id), new ItemRequestOptions { IfMatchEtag = read.ETag }, cancellationToken);
@@ -135,8 +147,14 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         }
     }
 
-    public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken)
+    public async Task<bool> DeleteAsync(OwnerScope scope, string id, CancellationToken cancellationToken)
     {
+        // Read first: a delete removes only the items of the scope, so another owner's item stays.
+        if (await GetAsync(id, cancellationToken) is not { } item || !InScope(item, scope))
+        {
+            return false;
+        }
+
         using var response = await container.DeleteItemStreamAsync(id, new PartitionKey(id), cancellationToken: cancellationToken);
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
@@ -148,14 +166,55 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
     }
 
     /// <summary>
-    /// Reads tags, url and updatedAt of the tagged items and counts them in process: Cosmos cannot group by an array element and the host rule is .NET code.
+    /// The owner-backfill (D98). Azure runs no backfill (D101), but the port is the same: at most <paramref name="max"/> items without an
+    /// owner get it. Each assign reads the item again and replaces it only while it still has no owner, so two backfills cannot overwrite
+    /// each other's work.
+    /// </summary>
+    public async Task<int> AssignMissingOwnerAsync(ItemOwner owner, int max, CancellationToken cancellationToken)
+    {
+        var assigned = 0;
+        using var iterator = container.GetItemQueryIterator<CaptureItem>(
+            new QueryDefinition($"SELECT {ListFields} FROM c WHERE NOT IS_DEFINED(c.ownerProvider) OR IS_NULL(c.ownerProvider)"),
+            requestOptions: new QueryRequestOptions { MaxItemCount = Math.Max(max, 1) });
+        while (assigned < max && iterator.HasMoreResults)
+        {
+            foreach (var item in await iterator.ReadNextAsync(cancellationToken))
+            {
+                if (assigned >= max)
+                {
+                    break;
+                }
+
+                try
+                {
+                    var read = await container.ReadItemAsync<CaptureItem>(item.Id, new PartitionKey(item.Id), cancellationToken: cancellationToken);
+                    if (read.Resource.Owner is not null)
+                    {
+                        continue; // another backfill filled it in between
+                    }
+
+                    await container.ReplaceItemAsync(read.Resource with { Owner = owner }, item.Id, new PartitionKey(item.Id), new ItemRequestOptions { IfMatchEtag = read.ETag }, cancellationToken);
+                    assigned++;
+                }
+                catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.PreconditionFailed)
+                {
+                    // The item is gone or changed in between: not this job's to assign.
+                }
+            }
+        }
+
+        return assigned;
+    }
+
+    /// <summary>
+    /// Reads tags, url and updatedAt of the tagged items in the scope and counts them in process: Cosmos cannot group by an array element and the host rule is .NET code.
     /// Fine for one user's items.
     /// </summary>
-    public async Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken)
     {
         var tagged = new List<(IReadOnlyList<string>, string, string)>();
         using var iterator = container.GetItemQueryIterator<TaggedItem>(
-            "SELECT c.tags, c.url, c.updatedAt, c.receivedAt FROM c WHERE ARRAY_LENGTH(c.tags) > 0");
+            WithOwnerParameters(new QueryDefinition($"SELECT c.tags, c.url, c.updatedAt, c.receivedAt FROM c WHERE ARRAY_LENGTH(c.tags) > 0 AND {OwnerClause}"), scope));
         while (iterator.HasMoreResults)
         {
             foreach (var item in await iterator.ReadNextAsync(cancellationToken))
@@ -171,9 +230,22 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
     public const string ListFields =
         "c.id, c.schemaVersion, c.url, c.title, c.note, c.sourceType, c.status, c.capturedAt, c.receivedAt, c.client, c.summary, c.tags, c.archivedAt, c.updatedAt, c.links, c.displayTitle, c.progress";
 
-    public static QueryDefinition BuildQuery(CaptureQuery query, string? select = null, string orderBy = " ORDER BY c.capturedAt DESC")
+    /// <summary>
+    /// The owner filter (D97, D98) as Cosmos SQL: the items of the scope's owner, and, when the scope includes them, the items stored before
+    /// ownership with no owner. Items stored before v8 have neither owner field. Its three parameters go in with <see cref="WithOwnerParameters"/>.
+    /// </summary>
+    public const string OwnerClause =
+        "(c.ownerProvider = @ownerProvider AND c.ownerUserId = @ownerUserId) OR (@includeUnowned AND (NOT IS_DEFINED(c.ownerProvider) OR IS_NULL(c.ownerProvider)))";
+
+    /// <summary>Adds the three parameters of <see cref="OwnerClause"/> to a query definition.</summary>
+    public static QueryDefinition WithOwnerParameters(QueryDefinition definition, OwnerScope scope) => definition
+        .WithParameter("@ownerProvider", scope.Owner.Provider)
+        .WithParameter("@ownerUserId", scope.Owner.UserId)
+        .WithParameter("@includeUnowned", scope.IncludeUnowned);
+
+    public static QueryDefinition BuildQuery(OwnerScope scope, CaptureQuery query, string? select = null, string orderBy = " ORDER BY c.capturedAt DESC")
     {
-        var filters = new List<string>();
+        var filters = new List<string> { OwnerClause };
         var parameters = new List<(string Name, object Value)>();
         if (query.Statuses.Count > 0)
         {
@@ -217,10 +289,16 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         }
 
         var where = filters.Count == 0 ? "" : " WHERE " + string.Join(" AND ", filters);
-        return parameters.Aggregate(
+        return WithOwnerParameters(parameters.Aggregate(
             new QueryDefinition($"{select ?? $"SELECT {ListFields} FROM c"}{where}{orderBy}"),
-            (definition, parameter) => definition.WithParameter(parameter.Name, parameter.Value));
+            (definition, parameter) => definition.WithParameter(parameter.Name, parameter.Value)), scope);
     }
+
+    /// <summary>
+    /// The read-time rule (D97, D98): the items of the scope's owner, and, when the scope includes them, the items stored before ownership with no owner.
+    /// </summary>
+    private static bool InScope(CaptureItem item, OwnerScope scope) =>
+        (item.Owner is { } owner && owner == scope.Owner) || (scope.IncludeUnowned && item.Owner is null);
 
     private sealed record CountRow(string? K, int N);
 

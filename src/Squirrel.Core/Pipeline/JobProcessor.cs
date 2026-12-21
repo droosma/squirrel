@@ -359,7 +359,8 @@ public sealed class Sweeper(ICaptureStore store, IProcessingQueue queue, TimePro
         var count = 0;
         do
         {
-            var page = await store.ListAsync(query, cancellationToken);
+            // The sweep is a worker path: it reads across items, so it uses the worker scope (OwnerScope.EveryItem).
+            var page = await store.ListAsync(OwnerScope.EveryItem, query, cancellationToken);
             foreach (var item in page.Items.Where(i => CaptureValidator.ParseTimestamp(i.ReceivedAt) < cutoff && lanes.Contains(QueueLanes.For(i.SourceType, i.Url))))
             {
                 await queue.EnqueueAsync(new ProcessingMessage(item.Id, ProcessingReason.Sweep, Lane: QueueLanes.For(item.SourceType, item.Url)), cancellationToken);

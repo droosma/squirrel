@@ -7,6 +7,9 @@ public class CaptureServiceTests
 {
     private readonly InMemoryCaptureStore store = new();
     private readonly FakeProcessingQueue queue = new();
+
+    /// <summary>The caller's scope. Until owner.enforce every item is unowned, so IncludeUnowned sees them all.</summary>
+    private static readonly OwnerScope Scope = new(new ItemOwner("test", "test"), IncludeUnowned: true);
     private readonly ListLogger<CaptureService> logger = new();
     private readonly CaptureService service;
 
@@ -36,7 +39,7 @@ public class CaptureServiceTests
     public async Task Capture_and_reprocess_queue_youtube_items_in_lane_media_and_others_in_the_default_lane(string url, string? lane)
     {
         await service.CaptureAsync(CaptureValidatorTests.Valid() with { Text = url }, CancellationToken.None);
-        await service.ReprocessAsync(CaptureValidatorTests.Id, null, CancellationToken.None);
+        await service.ReprocessAsync(Scope, CaptureValidatorTests.Id, null, CancellationToken.None);
 
         Assert.All(queue.Messages, m => Assert.Equal(lane, m.Lane));
         Assert.Equal(2, queue.Messages.Count);
@@ -48,7 +51,7 @@ public class CaptureServiceTests
         await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
         queue.Messages.Clear();
 
-        await service.ReprocessAsync(CaptureValidatorTests.Id, PipelineSteps.Distil, CancellationToken.None);
+        await service.ReprocessAsync(Scope, CaptureValidatorTests.Id, PipelineSteps.Distil, CancellationToken.None);
 
         Assert.Equal([new ProcessingMessage(CaptureValidatorTests.Id, ProcessingReason.Reprocess, PipelineSteps.Distil, Lane: QueueLanes.Knowledge)], queue.Messages);
     }
@@ -63,7 +66,7 @@ public class CaptureServiceTests
             """{"suggestedTags":[{"tag":"Rust!","kind":"new"},"old-style",{"tag":"rust","kind":"bogus"},{"tag":"","kind":"new"}]}""").RootElement.Clone();
         store.History.Add((CaptureValidatorTests.Id, new CaptureStep("summarise", "ClaudeCodeHeadless", "1", "done", null, null, result, null)));
 
-        var list = await withSteps.ListAsync(new CaptureQuery([], [], null, 10), CancellationToken.None);
+        var list = await withSteps.ListAsync(Scope, new CaptureQuery([], [], null, 10), CancellationToken.None);
 
         Assert.Equal(
             [new SuggestedTag("rust", "new"), new SuggestedTag("old-style", "existing")],
@@ -85,7 +88,7 @@ public class CaptureServiceTests
         store.History.Add(("b", new CaptureStep("summarise", "H", "1", "failed", null, null, null, "why")));
         store.History.Add(("c", new CaptureStep("summarise", "H", "1", "done", null, null, tags, null)));
 
-        var list = await withSteps.ListAsync(new CaptureQuery([], [], null, 10), CancellationToken.None);
+        var list = await withSteps.ListAsync(Scope, new CaptureQuery([], [], null, 10), CancellationToken.None);
 
         Assert.Equal(1, store.LatestStepsCalls);
         Assert.Equal([new SuggestedTag("rust", "new")], list.Items.Single(i => i.Id == "a").SuggestedTags);
@@ -109,7 +112,7 @@ public class CaptureServiceTests
     [Fact]
     public async Task List_problem_items_carry_the_latest_failed_step_with_a_message_cut_to_200_characters_in_one_step_store_call()
     {
-        var list = await ServiceWithProblems().ListAsync(new CaptureQuery([], [], null, 10), CancellationToken.None);
+        var list = await ServiceWithProblems().ListAsync(Scope, new CaptureQuery([], [], null, 10), CancellationToken.None);
 
         Assert.Equal(new ProblemInfo("fetch", "the page answered 403"), list.Items.Single(i => i.Id == "f").Problem);
         var cut = list.Items.Single(i => i.Id == "n").Problem!;
@@ -125,8 +128,8 @@ public class CaptureServiceTests
     {
         var withSteps = ServiceWithProblems();
 
-        Assert.Equal(new ProblemInfo("fetch", "the page answered 403"), (await withSteps.GetAsync("f", CancellationToken.None))!.Problem);
-        Assert.Null((await withSteps.GetAsync("s", CancellationToken.None))!.Problem);
+        Assert.Equal(new ProblemInfo("fetch", "the page answered 403"), (await withSteps.GetAsync(Scope, "f", CancellationToken.None))!.Problem);
+        Assert.Null((await withSteps.GetAsync(Scope, "s", CancellationToken.None))!.Problem);
     }
 
     [Fact]
@@ -134,7 +137,7 @@ public class CaptureServiceTests
     {
         await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
 
-        Assert.Null(Assert.Single((await service.ListAsync(new CaptureQuery([], [], null, 10), CancellationToken.None)).Items).SuggestedTags);
+        Assert.Null(Assert.Single((await service.ListAsync(Scope, new CaptureQuery([], [], null, 10), CancellationToken.None)).Items).SuggestedTags);
     }
 
     [Fact]
@@ -189,11 +192,11 @@ public class CaptureServiceTests
             await service.CaptureAsync(CaptureValidatorTests.Valid() with { Id = id, CapturedAt = at }, CancellationToken.None);
         }
 
-        var first = await service.ListAsync(new CaptureQuery([], [], null, 2), CancellationToken.None);
+        var first = await service.ListAsync(Scope, new CaptureQuery([], [], null, 2), CancellationToken.None);
         Assert.Equal(["00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003"], first.Items.Select(i => i.Id));
         Assert.NotNull(first.ContinuationToken);
 
-        var second = await service.ListAsync(new CaptureQuery([], [], first.ContinuationToken, 2), CancellationToken.None);
+        var second = await service.ListAsync(Scope, new CaptureQuery([], [], first.ContinuationToken, 2), CancellationToken.None);
         Assert.Equal(["00000000-0000-0000-0000-000000000001"], second.Items.Select(i => i.Id));
         Assert.Null(second.ContinuationToken);
     }
@@ -211,10 +214,10 @@ public class CaptureServiceTests
             await store.CreateIfAbsentAsync(new CaptureItem(id, 2, "https://example.com/" + id, null, null, null, "web", "captured", at, at, "pwa/1", null, [], [], null, at), CancellationToken.None);
         }
 
-        var token = (await store.ListAsync(new CaptureQuery(["captured"], [], null, 1), CancellationToken.None)).ContinuationToken;
+        var token = (await store.ListAsync(Scope, new CaptureQuery(["captured"], [], null, 1), CancellationToken.None)).ContinuationToken;
         Assert.NotNull(token);
 
         await Assert.ThrowsAsync<InvalidContinuationTokenException>(
-            () => store.ListAsync(new CaptureQuery([], ["captured"], token, 1), CancellationToken.None));
+            () => store.ListAsync(Scope, new CaptureQuery([], ["captured"], token, 1), CancellationToken.None));
     }
 }

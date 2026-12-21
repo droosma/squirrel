@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Query;
@@ -28,11 +29,11 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
         }
 
         // A new statement sees the committed row of the other insert.
-        var status = await db.Captures.Where(c => c.Id == item.Id).Select(c => c.Status).SingleAsync(cancellationToken);
-        return new CreateResult(false, status);
+        var existing = await db.Captures.Where(c => c.Id == item.Id).Select(c => new { c.Status, c.OwnerProvider, c.OwnerUserId }).SingleAsync(cancellationToken);
+        return new CreateResult(false, existing.Status, existing.OwnerProvider is { } provider && existing.OwnerUserId is { } userId ? new ItemOwner(provider, userId) : null);
     }
 
-    public async Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken)
+    public async Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
         var after = query.ContinuationToken is null ? null : KeysetToken.Decode(query, query.ContinuationToken);
@@ -41,9 +42,9 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
             ? db.Captures
             : db.Captures.FromSqlInterpolated($"SELECT * FROM captures WHERE (captured_at, id) < ({after.CapturedAt}, {after.Id})")).AsNoTracking();
 
-        captures = Filter(captures, query);
+        captures = Filter(captures, scope, query);
 
-        // The list projection (contract v3, BUG-9): text and steps are not read.
+        // The list projection (contract v3, BUG-9): text and steps are not read. The owner is stored, never returned (contract v8).
         var matches = await captures.OrderByDescending(c => c.CapturedAt).ThenByDescending(c => c.Id).Take(query.PageSize + 1)
             .Select(c => new
             {
@@ -59,19 +60,32 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
         return new CapturePage(page, matches.Count > query.PageSize ? KeysetToken.Encode(query, page[^1].CapturedAt, page[^1].Id) : null);
     }
 
-    public async Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken)
+    public async Task<CaptureCounts> CountAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        var total = await Filter(db.Captures.AsNoTracking(), query).CountAsync(cancellationToken);
-        var status = await Filter(db.Captures.AsNoTracking(), query with { Statuses = [] })
+        var total = await Filter(db.Captures.AsNoTracking(), scope, query).CountAsync(cancellationToken);
+        var status = await Filter(db.Captures.AsNoTracking(), scope, query with { Statuses = [] })
             .GroupBy(c => c.Status).Select(g => new { Key = g.Key, Count = g.Count() }).ToListAsync(cancellationToken);
-        var sourceType = await Filter(db.Captures.AsNoTracking(), query with { SourceTypes = [] })
+        var sourceType = await Filter(db.Captures.AsNoTracking(), scope, query with { SourceTypes = [] })
             .GroupBy(c => c.SourceType).Select(g => new { Key = g.Key, Count = g.Count() }).ToListAsync(cancellationToken);
         return new CaptureCounts(total, status.ToDictionary(x => x.Key, x => x.Count), sourceType.ToDictionary(x => x.Key, x => x.Count));
     }
 
-    private static IQueryable<CaptureItem> Filter(IQueryable<CaptureItem> captures, CaptureQuery query)
+    /// <summary>
+    /// The owner filter (D97, D98): the items of the scope's owner, and, when the scope includes them, the items stored before ownership with no owner.
+    /// The captured values go in as parameters, like every other filter value.
+    /// </summary>
+    private static Expression<Func<CaptureItem, bool>> ScopeFilter(OwnerScope scope)
     {
+        var (provider, userId) = (scope.Owner.Provider, scope.Owner.UserId);
+        var includeUnowned = scope.IncludeUnowned;
+        return c => (c.OwnerProvider == provider && c.OwnerUserId == userId) || (includeUnowned && c.OwnerProvider == null);
+    }
+
+    private static IQueryable<CaptureItem> Filter(IQueryable<CaptureItem> captures, OwnerScope scope, CaptureQuery query)
+    {
+        captures = captures.Where(ScopeFilter(scope));
+
         if (query.Statuses.Count > 0)
         {
             captures = captures.Where(c => query.Statuses.Contains(c.Status));
@@ -112,15 +126,15 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
         return captures;
     }
 
-    public Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
-        UpdateRowAsync(id, current => current.WithUserFields(change(current)), stored => set => set
+    public Task<CaptureItem?> UpdateAsync(OwnerScope scope, string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
+        UpdateRowAsync(id, scope, current => current.WithUserFields(change(current)), stored => set => set
             .SetProperty(c => c.Note, stored.Note)
             .SetProperty(c => c.Tags, stored.Tags)
             .SetProperty(c => c.ArchivedAt, stored.ArchivedAt)
             .SetProperty(c => c.UpdatedAt, stored.UpdatedAt), cancellationToken);
 
     public Task<CaptureItem?> UpdatePipelineAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) =>
-        UpdateRowAsync(id, current => current.WithPipelineFields(change(current)), stored => set => set
+        UpdateRowAsync(id, null, current => current.WithPipelineFields(change(current)), stored => set => set
             .SetProperty(c => c.Status, stored.Status)
             .SetProperty(c => c.Summary, stored.Summary)
             .SetProperty(c => c.Links, stored.Links)
@@ -134,20 +148,42 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
         return row?.WithV2Defaults();
     }
 
-    public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken)
+    public async Task<CaptureItem?> GetAsync(OwnerScope scope, string id, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        return await db.Captures.Where(c => c.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
+        var row = await db.Captures.AsNoTracking().Where(ScopeFilter(scope)).SingleOrDefaultAsync(c => c.Id == id, cancellationToken);
+        return row?.WithV2Defaults();
+    }
+
+    public async Task<bool> DeleteAsync(OwnerScope scope, string id, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        return await db.Captures.Where(ScopeFilter(scope)).Where(c => c.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
     }
 
     /// <summary>
-    /// Reads tags, url and updatedAt of the tagged items and counts them in process, because the host rule (punycode, www.) is .NET code.
-    /// Fine for one user's items.
+    /// The owner-backfill (D98, docs/pipeline-contract.md "Owner backfill"): assigns the owner to items stored before ownership, at most <paramref name="max"/> per call.
+    /// One statement: the update only touches rows that still have no owner, so two backfills cannot overwrite each other's work.
     /// </summary>
-    public async Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken)
+    public async Task<int> AssignMissingOwnerAsync(ItemOwner owner, int max, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        var tagged = await db.Captures.Where(c => c.Tags.Count > 0)
+        var assigned = await db.Database.SqlQuery<string>($"""
+            UPDATE captures SET owner_provider = {owner.Provider}, owner_user_id = {owner.UserId}
+            WHERE id IN (SELECT id FROM captures WHERE owner_provider IS NULL LIMIT {max})
+            RETURNING id AS "Value"
+            """).ToListAsync(cancellationToken);
+        return assigned.Count;
+    }
+
+    /// <summary>
+    /// Reads tags, url and updatedAt of the tagged items in the scope and counts them in process, because the host rule (punycode, www.) is .NET code.
+    /// Fine for one user's items.
+    /// </summary>
+    public async Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var tagged = await db.Captures.Where(ScopeFilter(scope)).Where(c => c.Tags.Count > 0)
             .Select(c => new { c.Tags, c.Url, c.UpdatedAt, c.ReceivedAt })
             .ToListAsync(cancellationToken);
         return TagStatistics.Summarize(tagged.Select(c => (c.Tags, c.Url, c.UpdatedAt ?? c.ReceivedAt)));
@@ -155,17 +191,22 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
 
     /// <summary>
     /// Reads the row with a row lock, changes it and writes the columns that <paramref name="setters"/> names, in one transaction:
-    /// a concurrent update waits for the commit. Null when no row has this id.
+    /// a concurrent update waits for the commit. Null when no row has this id or the row is out of <paramref name="scope"/> (null: the worker path, unscoped).
     /// </summary>
     private async Task<CaptureItem?> UpdateRowAsync(
         string id,
+        OwnerScope? scope,
         Func<CaptureItem, CaptureItem> change,
         Func<CaptureItem, Action<UpdateSettersBuilder<CaptureItem>>> setters,
         CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var rows = await db.Captures.FromSql($"SELECT * FROM captures WHERE id = {id} FOR UPDATE").AsNoTracking().ToListAsync(cancellationToken);
+        // The owner filter stays inside the interpolated string, so every value goes in as a parameter (the scoped user write; null: the worker path).
+        var locked = scope is { }
+            ? db.Captures.FromSql($"SELECT * FROM captures WHERE id = {id} AND ((owner_provider = {scope.Owner.Provider} AND owner_user_id = {scope.Owner.UserId}) OR ({scope.IncludeUnowned} AND owner_provider IS NULL)) FOR UPDATE")
+            : db.Captures.FromSql($"SELECT * FROM captures WHERE id = {id} FOR UPDATE");
+        var rows = await locked.AsNoTracking().ToListAsync(cancellationToken);
         if (rows is not [var row])
         {
             return null;

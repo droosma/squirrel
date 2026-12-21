@@ -884,7 +884,7 @@ public class PipelineRunnerTests
         var item = Stored;
         var fetch = Fetch(c =>
         {
-            _ = store.DeleteAsync(Id, CancellationToken.None);
+            _ = store.DeleteAsync(OwnerScope.EveryItem, Id, CancellationToken.None);
             c.Page = new FetchedPage(new Uri(c.Item.Url), "text/html", "x");
             return StepOutcome.Done([]);
         });

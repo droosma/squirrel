@@ -9,37 +9,52 @@ public interface ICaptureStore
     Task<CreateResult> CreateIfAbsentAsync(CaptureItem item, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Returns one page of items that match the filters, newest capturedAt first, as list items (no text, no steps).
+    /// Returns one page of items in <paramref name="scope"/> that match the filters, newest capturedAt first, as list items (no text, no steps).
     /// Throws <see cref="InvalidContinuationTokenException"/> when the store cannot read the continuation token.
     /// </summary>
-    Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken);
+    Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Counts the items for GET /api/captures/counts: Total uses every filter; Status ignores query.Statuses; SourceType ignores query.SourceTypes.
+    /// Counts the items in <paramref name="scope"/> for GET /api/captures/counts: Total uses every filter; Status ignores query.Statuses; SourceType ignores query.SourceTypes.
     /// Paging is ignored. A value with count 0 is absent.
     /// </summary>
-    Task<CaptureCounts> CountAsync(CaptureQuery query, CancellationToken cancellationToken);
+    Task<CaptureCounts> CountAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Reads the item, passes it to <paramref name="change"/> and stores the user fields of the result (note, tags, archivedAt, updatedAt)
-    /// in one atomic step. Other fields stay as stored. Returns the stored item after the change, or null when no item has this id.
+    /// Reads the item when it is in <paramref name="scope"/>, passes it to <paramref name="change"/> and stores the user fields of the result (note, tags, archivedAt, updatedAt)
+    /// in one atomic step. Other fields stay as stored. Returns the stored item after the change, or null when no item has this id or the item is out of scope.
     /// </summary>
-    Task<CaptureItem?> UpdateAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken);
+    Task<CaptureItem?> UpdateAsync(OwnerScope scope, string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken);
 
-    /// <summary>The item, or null when no item has this id.</summary>
+    /// <summary>The item, or null when no item has this id. Worker path: unscoped, the worker acts on an item whatever its owner.</summary>
     Task<CaptureItem?> GetAsync(string id, CancellationToken cancellationToken);
+
+    /// <summary>The item, or null when no item has this id or the item is not in <paramref name="scope"/>.</summary>
+    Task<CaptureItem?> GetAsync(OwnerScope scope, string id, CancellationToken cancellationToken);
 
     /// <summary>
     /// Like <see cref="UpdateAsync"/>, but stores the pipeline fields of the result (status, summary, steps). Other fields stay as stored.
-    /// Returns null when no item has this id: a deleted item is never created again.
+    /// Returns null when no item has this id: a deleted item is never created again. Worker path: unscoped.
     /// </summary>
     Task<CaptureItem?> UpdatePipelineAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken);
 
-    /// <summary>Deletes the item and everything stored for it (also its content, see <see cref="IContentStore"/>). False when no item has this id.</summary>
-    Task<bool> DeleteAsync(string id, CancellationToken cancellationToken);
+    /// <summary>
+    /// Deletes the item in <paramref name="scope"/> and everything stored for it (also its content, see <see cref="IContentStore"/>).
+    /// False when no item has this id or the item is out of scope.
+    /// </summary>
+    Task<bool> DeleteAsync(OwnerScope scope, string id, CancellationToken cancellationToken);
 
-    /// <summary>Every tag in use with its counts (GET /api/tags), archived items included. Stores build it with <see cref="TagStatistics.Summarize"/>.</summary>
-    Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken);
+    /// <summary>
+    /// Every tag in use with its counts (GET /api/tags), archived items included, of the items in <paramref name="scope"/> only.
+    /// Stores build it with <see cref="TagStatistics.Summarize"/>.
+    /// </summary>
+    Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Assigns <paramref name="owner"/> to items that have no owner (the owner-backfill job, docs/pipeline-contract.md), at most <paramref name="max"/> of them.
+    /// Every update is conditioned on the row still having no owner, so two backfills cannot overwrite each other's work. Returns the number of items assigned.
+    /// </summary>
+    Task<int> AssignMissingOwnerAsync(ItemOwner owner, int max, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -145,7 +160,8 @@ public sealed record QueueJob(string Id, ProcessingMessage Message, int Attempts
 public sealed class InvalidContinuationTokenException(Exception? inner = null)
     : Exception("The continuation token is not valid.", inner);
 
-public sealed record CreateResult(bool Created, string Status);
+/// <summary>The result of CreateIfAbsentAsync. When the item already existed, ExistingOwner names its owner; null for an item stored before v8, which has no owner (D98).</summary>
+public sealed record CreateResult(bool Created, string Status, ItemOwner? ExistingOwner = null);
 
 public sealed record CapturePage(IReadOnlyList<CaptureListItem> Items, string? ContinuationToken);
 
