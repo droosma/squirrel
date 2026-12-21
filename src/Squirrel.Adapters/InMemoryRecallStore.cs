@@ -453,6 +453,10 @@ internal sealed record RecallTerm(string Text, bool Phrase)
     /// <summary>The words to match: the tokens of a phrase, the term itself for a word.</summary>
     public IReadOnlyList<string> Words => Phrase ? [.. RecallTerms.Tokenize(Text).Select(token => token.Word)] : [Text];
 
+    /// <summary>The query text of the term for websearch_to_tsquery: a phrase quoted, so it parses as a phrase;
+    /// a word as it is. The PostgreSQL adapter collects its GIN candidates one term at a time with it.</summary>
+    public string CandidateText => Phrase ? $"\"{Text}\"" : Text;
+
     /// <summary>
     /// Where the term first matches in the tokens: the start and end offsets (exclusive) in the text, or null when
     /// it does not match.
