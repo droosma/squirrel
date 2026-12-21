@@ -108,8 +108,8 @@ public class ProgramWiringTests
     public async Task With_no_instance_owner_the_host_warns_and_unowned_rows_stay_hidden()
     {
         var logs = new LogCollector();
-        using var factory = new WebHostFactory("Development", true)
-            .WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton<ILoggerProvider>(logs)));
+        using var baseFactory = new WebHostFactory("Development", true);
+        using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton<ILoggerProvider>(logs)));
 
         // An item stored before the owner slice has no owner (D98).
         var id = Guid.NewGuid().ToString();
@@ -127,8 +127,8 @@ public class ProgramWiringTests
     public async Task With_an_instance_owner_set_the_host_does_not_warn_about_one()
     {
         var logs = new LogCollector();
-        using var factory = new WebHostFactory("Development", true, ("Auth:Owner", "github:42"))
-            .WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton<ILoggerProvider>(logs)));
+        using var baseFactory = new WebHostFactory("Development", true, ("Auth:Owner", "github:42"));
+        using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton<ILoggerProvider>(logs)));
 
         await Send(factory, HttpMethod.Get, "/api/captures");
 

@@ -47,9 +47,10 @@ public static class LiveEndpoints
 }
 
 /// <summary>
-/// One shared loop for all open sockets. It runs only while a socket is open. Once per second it reads, for each open socket, the items in status processing
-/// and the newest page of items in the scope of that socket's caller, compares them with the last result of that socket and sends the changes only to that socket
-/// (progress, settled, created): a socket never learns of another caller's items (contract v8, D97). A socket whose user left the allow-list closes with 1008.
+/// One shared loop for all open sockets. It runs only while a socket is open. Once per second it reads, for each distinct caller scope, the items in status
+/// processing and the newest page of items, compares them with the last result of every socket of that scope and sends the changes to those sockets
+/// (progress, settled, created): a socket never learns of another caller's items (contract v8, D97), and several sockets of one scope share the read. A socket
+/// whose user left the allow-list closes with 1008.
 /// </summary>
 public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, Func<AllowList> allowList, OwnerPolicy owners, ILogger<LiveProgressHub> logger)
 {
@@ -65,7 +66,7 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
         public WebSocket Socket { get; } = socket;
         public CallerIdentity Caller { get; } = caller;
 
-        /// <summary>The caller's scope (D97): the pages the loop reads for this socket carry only these items.</summary>
+        /// <summary>The caller's scope (D97): the pages the loop reads for this socket carry only these items. Sockets of one scope share the read.</summary>
         public OwnerScope Scope { get; } = scope;
 
         public TaskCompletionSource Done { get; } = done;
@@ -76,6 +77,9 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
         /// <summary>Ids of the newest page at the last tick; null until the first tick, which only fills the set.</summary>
         public HashSet<string>? Seen { get; set; }
     }
+
+    /// <summary>The pages one tick read for one scope: the ids of the newest page and the progress of the processing items.</summary>
+    private sealed record ScopePage(List<string> Newest, Dictionary<string, RunProgress?> Processing);
 
     /// <summary>Returns when the socket closes or its user leaves the allow-list.</summary>
     public async Task RunSocketAsync(WebSocket socket, CallerIdentity caller, CancellationToken ct)
@@ -162,21 +166,20 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
             return;
         }
 
-        // One read pair per socket, in the scope of its caller: the pages carry only the caller's items, so a socket
-        // never learns of another caller's items (contract v8). Each socket keeps its own last result and seen set.
-        foreach (var client in open)
+        // One read pair per distinct scope, not per socket: the pages of one scope carry the same items for every
+        // socket of that scope, so several tabs of one user cost one read pair, not one per tab. Each socket still
+        // keeps its own last result and seen set, and a socket never learns of another caller's items (contract v8).
+        var pages = new Dictionary<OwnerScope, ScopePage>();
+        foreach (var scope in open.Select(c => c.Scope).Distinct())
         {
-            Dictionary<string, RunProgress?> now = [];
-            List<string> newest;
             try
             {
-                var first = await captures.ListAsync(client.Scope, new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All }, stop);
-                newest = [.. first.Items.Select(i => i.Id)];
-
+                var first = await captures.ListAsync(scope, new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All }, stop);
+                var now = new Dictionary<string, RunProgress?>();
                 var query = new CaptureQuery(["processing"], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
                 do
                 {
-                    var page = await captures.ListAsync(client.Scope, query, stop);
+                    var page = await captures.ListAsync(scope, query, stop);
                     foreach (var item in page.Items)
                     {
                         now[item.Id] = item.Progress;
@@ -185,11 +188,21 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
                     query = query with { ContinuationToken = page.ContinuationToken };
                 }
                 while (query.ContinuationToken is not null);
+
+                pages[scope] = new ScopePage([.. first.Items.Select(i => i.Id)], now);
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
-                // Keep the last result: a store error must not report every item as settled.
+                // Keep the last result: a store error must not report every item as settled. The sockets of this
+                // scope keep their last result and seen set for this tick.
                 logger.LogWarning(e, "Live progress: reading the store failed.");
+            }
+        }
+
+        foreach (var client in open)
+        {
+            if (!pages.TryGetValue(client.Scope, out var page))
+            {
                 continue;
             }
 
@@ -197,11 +210,11 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
             if (client.Seen is not null)
             {
                 // The page is newest first: send the oldest new item first.
-                messages.AddRange(newest.Where(id => !client.Seen.Contains(id)).Reverse().Select(id => JsonSerializer.Serialize(new { type = "created", id }, SquirrelJson.Options)));
+                messages.AddRange(page.Newest.Where(id => !client.Seen.Contains(id)).Reverse().Select(id => JsonSerializer.Serialize(new { type = "created", id }, SquirrelJson.Options)));
             }
 
-            client.Seen = [.. newest];
-            foreach (var (id, progress) in now)
+            client.Seen = [.. page.Newest];
+            foreach (var (id, progress) in page.Processing)
             {
                 if (!client.Last.TryGetValue(id, out var before) || before != progress)
                 {
@@ -209,8 +222,8 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
                 }
             }
 
-            messages.AddRange(client.Last.Keys.Where(id => !now.ContainsKey(id)).Select(id => JsonSerializer.Serialize(new { type = "settled", id }, SquirrelJson.Options)));
-            client.Last = now;
+            messages.AddRange(client.Last.Keys.Where(id => !page.Processing.ContainsKey(id)).Select(id => JsonSerializer.Serialize(new { type = "settled", id }, SquirrelJson.Options)));
+            client.Last = new Dictionary<string, RunProgress?>(page.Processing);
             foreach (var message in messages)
             {
                 var bytes = System.Text.Encoding.UTF8.GetBytes(message);
