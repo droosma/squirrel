@@ -6,10 +6,13 @@ public enum CaptureOutcome
 {
     Created,
     Existing,
+
+    /// <summary>D100: an item with this id exists for another owner. The endpoint answers 409 id-taken.</summary>
+    IdTaken,
     Invalid,
 }
 
-/// <summary>Result of a capture. Error is set only when Outcome is Invalid. Response is set otherwise.</summary>
+/// <summary>Result of a capture. Error is set when Outcome is Invalid or IdTaken. Response is set otherwise.</summary>
 public sealed record CaptureResult(CaptureOutcome Outcome, CaptureResponse? Response, ErrorResponse? Error);
 
 /// <summary>
@@ -18,9 +21,14 @@ public sealed record CaptureResult(CaptureOutcome Outcome, CaptureResponse? Resp
 /// </summary>
 public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, TimeProvider time, ILogger<CaptureService> logger, IStepStore? steps = null)
 {
-    public async Task<CaptureResult> CaptureAsync(CaptureRequest? request, CancellationToken cancellationToken)
+    /// <summary>
+    /// Captures an item. <paramref name="owner"/> is the caller's (provider, userId): the server sets it on the item
+    /// (contract v8, D97), and the id is the dedup key per owner (D100): a retry by the same owner answers
+    /// <see cref="CaptureOutcome.Existing"/>, an id that exists for another owner answers <see cref="CaptureOutcome.IdTaken"/>.
+    /// </summary>
+    public async Task<CaptureResult> CaptureAsync(CaptureRequest? request, ItemOwner owner, CancellationToken cancellationToken)
     {
-        if (!CaptureValidator.TryBuildItem(request, time.GetUtcNow(), out var item, out var error))
+        if (!CaptureValidator.TryBuildItem(request, time.GetUtcNow(), out var item, out var error, owner))
         {
             return new CaptureResult(CaptureOutcome.Invalid, null, error);
         }
@@ -28,7 +36,12 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         var created = await store.CreateIfAbsentAsync(item, cancellationToken);
         if (!created.Created)
         {
-            return new CaptureResult(CaptureOutcome.Existing, new CaptureResponse(item.Id, created.Status), null);
+            // D100: a retry by the same owner keeps the idempotent 200; another owner's id answers 409 id-taken and
+            // leaks nothing of the other item. An item with no owner (stored before v8, D98) is a clash for every
+            // caller: the service does not know the instance owner, and a 200 would leak the legacy item's status.
+            return created.ExistingOwner == owner
+                ? new CaptureResult(CaptureOutcome.Existing, new CaptureResponse(item.Id, created.Status), null)
+                : new CaptureResult(CaptureOutcome.IdTaken, null, new ErrorResponse("id-taken", IdTakenMessage));
         }
 
         try
@@ -121,4 +134,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
 
     public async Task<TagListResponse> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken) =>
         new(await store.ListTagsAsync(scope, cancellationToken));
+
+    /// <summary>The 409 message (D100): it says the id is taken and names no other user's data.</summary>
+    private const string IdTakenMessage = "An item with this id already exists for another user. Do not resend this id; drop the entry or capture again with a new id.";
 }

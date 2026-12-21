@@ -72,7 +72,7 @@ public class WorkerHostTests
         var (articleId, reelId, goneId) = (Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), Guid.NewGuid().ToString());
         foreach (var (id, url) in new[] { (articleId, "https://example.com/rust"), (reelId, "https://www.instagram.com/reel/abc/"), (goneId, "https://example.com/gone") })
         {
-            Assert.Equal(CaptureOutcome.Created, (await capture.CaptureAsync(new CaptureRequest(2, id, url, null, null, null, "2026-11-29T10:00:00Z", "test/1"), CancellationToken.None)).Outcome);
+            Assert.Equal(CaptureOutcome.Created, (await capture.CaptureAsync(new CaptureRequest(2, id, url, null, null, null, "2026-11-29T10:00:00Z", "test/1"), new ItemOwner("test", "test"), CancellationToken.None)).Outcome);
         }
 
         await capture.DeleteAsync(new OwnerScope(new ItemOwner("test", "test"), IncludeUnowned: true), goneId, CancellationToken.None);

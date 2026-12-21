@@ -21,7 +21,8 @@ public class CaptureFunctionsTests
     public CaptureFunctionsTests()
     {
         var service = new CaptureService(store, queue, new FixedTimeProvider(new DateTimeOffset(2026, 11, 27, 21, 0, 0, TimeSpan.Zero)), new ListLogger<CaptureService>());
-        functions = new CaptureFunctions(new CaptureEndpoints(service, AllowList.Parse("aad:u-allowed"), new ListLogger<CaptureEndpoints>()), ExtensionOrigins.Parse("chrome-extension://abc"));
+        var endpoints = new CaptureEndpoints(service, AllowList.Parse("aad:u-allowed"), OwnerPolicy.FromConfiguration("aad:u-allowed", null), new ListLogger<CaptureEndpoints>());
+        functions = new CaptureFunctions(endpoints, ExtensionOrigins.Parse("chrome-extension://abc"));
     }
 
     private static string Body() =>
