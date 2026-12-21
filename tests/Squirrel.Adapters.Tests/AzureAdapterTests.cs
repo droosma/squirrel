@@ -94,7 +94,7 @@ public class CosmosCaptureStoreQueryTests
     public void Default_query_hides_archived_items_and_orders_by_captured_at_descending()
     {
         var definition = CosmosCaptureStore.BuildQuery(Scope, new CaptureQuery([], [], null, 50));
-        Assert.Equal($"SELECT {CosmosCaptureStore.ListFields} FROM c WHERE {CosmosCaptureStore.OwnerClause} AND {NotArchived} ORDER BY c.capturedAt DESC", definition.QueryText);
+        Assert.Equal($"SELECT {CosmosCaptureStore.ListFields} FROM c WHERE ({CosmosCaptureStore.OwnerClause}) AND {NotArchived} ORDER BY c.capturedAt DESC", definition.QueryText);
         Assert.Equal(OwnerParameters(), Parameters(definition));
     }
 
@@ -102,21 +102,21 @@ public class CosmosCaptureStoreQueryTests
     public void Archived_all_has_no_other_filter()
     {
         var definition = CosmosCaptureStore.BuildQuery(Scope, new CaptureQuery([], [], null, 50) { Archived = ArchivedFilter.All });
-        Assert.Equal($"SELECT {CosmosCaptureStore.ListFields} FROM c WHERE {CosmosCaptureStore.OwnerClause} ORDER BY c.capturedAt DESC", definition.QueryText);
+        Assert.Equal($"SELECT {CosmosCaptureStore.ListFields} FROM c WHERE ({CosmosCaptureStore.OwnerClause}) ORDER BY c.capturedAt DESC", definition.QueryText);
     }
 
     [Fact]
     public void Archived_true_needs_a_string_archived_at()
     {
         var definition = CosmosCaptureStore.BuildQuery(Scope, new CaptureQuery([], [], null, 50) { Archived = ArchivedFilter.Archived });
-        Assert.Equal($"SELECT {CosmosCaptureStore.ListFields} FROM c WHERE {CosmosCaptureStore.OwnerClause} AND IS_STRING(c.archivedAt) ORDER BY c.capturedAt DESC", definition.QueryText);
+        Assert.Equal($"SELECT {CosmosCaptureStore.ListFields} FROM c WHERE ({CosmosCaptureStore.OwnerClause}) AND IS_STRING(c.archivedAt) ORDER BY c.capturedAt DESC", definition.QueryText);
     }
 
     [Fact]
     public void Status_and_source_type_filters_use_parameters_and_combine_with_and()
     {
         var definition = CosmosCaptureStore.BuildQuery(Scope, new CaptureQuery(["failed"], ["web"], null, 50) { Archived = ArchivedFilter.All });
-        Assert.Equal($"SELECT {CosmosCaptureStore.ListFields} FROM c WHERE {CosmosCaptureStore.OwnerClause} AND ARRAY_CONTAINS(@statuses, c.status) AND ARRAY_CONTAINS(@sourceTypes, c.sourceType) ORDER BY c.capturedAt DESC", definition.QueryText);
+        Assert.Equal($"SELECT {CosmosCaptureStore.ListFields} FROM c WHERE ({CosmosCaptureStore.OwnerClause}) AND ARRAY_CONTAINS(@statuses, c.status) AND ARRAY_CONTAINS(@sourceTypes, c.sourceType) ORDER BY c.capturedAt DESC", definition.QueryText);
         Assert.Equal(With(OwnerParameters(), ("@statuses", new[] { "failed" }), ("@sourceTypes", new[] { "web" })), Parameters(definition));
     }
 
@@ -126,7 +126,7 @@ public class CosmosCaptureStoreQueryTests
         var definition = CosmosCaptureStore.BuildQuery(Scope, new CaptureQuery([], [], null, 50) { Terms = ["a", "b"], Tags = ["x", "y"], Untagged = true });
         Assert.Equal(
             $"SELECT {CosmosCaptureStore.ListFields} FROM c WHERE "
-            + CosmosCaptureStore.OwnerClause + " AND "
+            + "(" + CosmosCaptureStore.OwnerClause + ")" + " AND "
             + "(CONTAINS(c.note, @q0, true) OR CONTAINS(c.title, @q0, true) OR CONTAINS(c.displayTitle, @q0, true) OR CONTAINS(c.url, @q0, true) OR CONTAINS(c.summary, @q0, true) OR EXISTS(SELECT VALUE t FROM t IN c.tags WHERE CONTAINS(t, @q0, true))) AND "
             + "(CONTAINS(c.note, @q1, true) OR CONTAINS(c.title, @q1, true) OR CONTAINS(c.displayTitle, @q1, true) OR CONTAINS(c.url, @q1, true) OR CONTAINS(c.summary, @q1, true) OR EXISTS(SELECT VALUE t FROM t IN c.tags WHERE CONTAINS(t, @q1, true))) AND "
             + "ARRAY_CONTAINS(c.tags, @tag0) AND ARRAY_CONTAINS(c.tags, @tag1) AND "
@@ -141,7 +141,7 @@ public class CosmosCaptureStoreQueryTests
     public void The_owner_filter_is_always_in_the_query_and_its_three_values_are_parameters()
     {
         var definition = CosmosCaptureStore.BuildQuery(new OwnerScope(new ItemOwner("github", "1"), IncludeUnowned: false), new CaptureQuery([], [], null, 50) { Archived = ArchivedFilter.All });
-        Assert.Equal($"SELECT {CosmosCaptureStore.ListFields} FROM c WHERE {CosmosCaptureStore.OwnerClause} ORDER BY c.capturedAt DESC", definition.QueryText);
+        Assert.Equal($"SELECT {CosmosCaptureStore.ListFields} FROM c WHERE ({CosmosCaptureStore.OwnerClause}) ORDER BY c.capturedAt DESC", definition.QueryText);
         Assert.Equal(new Dictionary<string, object> { ["@ownerProvider"] = "github", ["@ownerUserId"] = "1", ["@includeUnowned"] = false }, Parameters(definition));
     }
 }

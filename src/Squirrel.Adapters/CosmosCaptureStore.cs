@@ -214,7 +214,7 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
     {
         var tagged = new List<(IReadOnlyList<string>, string, string)>();
         using var iterator = container.GetItemQueryIterator<TaggedItem>(
-            WithOwnerParameters(new QueryDefinition($"SELECT c.tags, c.url, c.updatedAt, c.receivedAt FROM c WHERE ARRAY_LENGTH(c.tags) > 0 AND {OwnerClause}"), scope));
+            WithOwnerParameters(new QueryDefinition($"SELECT c.tags, c.url, c.updatedAt, c.receivedAt FROM c WHERE ARRAY_LENGTH(c.tags) > 0 AND ({OwnerClause})"), scope));
         while (iterator.HasMoreResults)
         {
             foreach (var item in await iterator.ReadNextAsync(cancellationToken))
@@ -233,6 +233,7 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
     /// <summary>
     /// The owner filter (D97, D98) as Cosmos SQL: the items of the scope's owner, and, when the scope includes them, the items stored before
     /// ownership with no owner. Items stored before v8 have neither owner field. Its three parameters go in with <see cref="WithOwnerParameters"/>.
+    /// The clause holds a top-level OR: every embedding puts it in parentheses, because AND binds tighter than OR.
     /// </summary>
     public const string OwnerClause =
         "(c.ownerProvider = @ownerProvider AND c.ownerUserId = @ownerUserId) OR (@includeUnowned AND (NOT IS_DEFINED(c.ownerProvider) OR IS_NULL(c.ownerProvider)))";
@@ -245,7 +246,7 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
 
     public static QueryDefinition BuildQuery(OwnerScope scope, CaptureQuery query, string? select = null, string orderBy = " ORDER BY c.capturedAt DESC")
     {
-        var filters = new List<string> { OwnerClause };
+        var filters = new List<string> { $"({OwnerClause})" };
         var parameters = new List<(string Name, object Value)>();
         if (query.Statuses.Count > 0)
         {
