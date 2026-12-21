@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Squirrel.Core;
 
 namespace Squirrel.Tests;
@@ -6,6 +7,19 @@ namespace Squirrel.Tests;
 /// <summary>#458: the owner types, the instance-owner rule (DESIGN.md D97 to D99) and the stored owner fields (contract v8).</summary>
 public class OwnershipTests
 {
+    [Fact]
+    public void The_instance_owner_notice_warns_only_when_no_instance_owner_is_set()
+    {
+        // D98, contract v8 "Items stored before v8": both hosts log a warning at startup when neither setting is set.
+        var unset = new ListLogger<object>();
+        InstanceOwnerNotice.WarnIfNoInstanceOwner(OwnerPolicy.FromConfiguration(null, null), unset);
+        Assert.Contains(unset.Entries, entry => entry.Level == LogLevel.Warning && entry.Message.Contains("instance owner", StringComparison.Ordinal));
+
+        var set = new ListLogger<object>();
+        InstanceOwnerNotice.WarnIfNoInstanceOwner(OwnerPolicy.FromConfiguration("github:1", null), set);
+        Assert.DoesNotContain(set.Entries, entry => entry.Level == LogLevel.Warning && entry.Message.Contains("instance owner", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Parse_reads_the_provider_and_the_user_id_after_the_first_colon()
     {
