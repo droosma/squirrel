@@ -95,18 +95,25 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
                 continue;
             }
 
+            // The row matches when every required term is in any one of the item's fields, as
+            // websearch_to_tsquery ANDs the terms over the one weighted vector of the row.
+            List<string?> ownFields = [item.Title, item.DisplayTitle, item.Note, item.Summary, row.Text, ..item.Tags];
+            var ownMatch = terms.MatchFields(ownFields).Matched;
+
             var title = MatchTitle(terms, item.Title, item.DisplayTitle);
             var tags = MatchTags(terms, item.Tags);
             var fields = new List<(string Name, double Weight, FieldHit Hit, string? Text)>
             {
                 (RecallFields.Title, WeightA, title.Hit, title.Text),
-                (RecallFields.Note, WeightA, terms.MatchField(item.Note), item.Note),
-                (RecallFields.Summary, WeightB, terms.MatchField(item.Summary), item.Summary),
+                (RecallFields.Note, WeightA, terms.MatchAny(item.Note), item.Note),
+                (RecallFields.Summary, WeightB, terms.MatchAny(item.Summary), item.Summary),
                 (RecallFields.Tags, WeightB, tags.Hit, tags.Tag),
-                (RecallFields.Text, WeightC, terms.MatchField(row.Text), row.Text),
+                (RecallFields.Text, WeightC, terms.MatchAny(row.Text), row.Text),
             };
 
-            var matched = fields.Where(field => field.Hit.Matched).ToList();
+            // Each field that holds a term scores by its weight, but only when the row itself matches.
+            List<(string Name, double Weight, FieldHit Hit, string? Text)> matched =
+                ownMatch ? fields.Where(field => field.Hit.Matched).ToList() : [];
             var score = matched.Sum(field => field.Weight);
             var matchedIn = matched.Select(field => field.Name).ToList();
 
@@ -175,12 +182,12 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
         }
     }
 
-    /// <summary>The title field: the title or the displayTitle, reported as one field. The first that matches feeds the excerpt.</summary>
+    /// <summary>The title field: the title or the displayTitle, reported as one field. The first that holds a term feeds the excerpt.</summary>
     private static (FieldHit Hit, string? Text) MatchTitle(RecallTerms terms, string? title, string? displayTitle)
     {
         foreach (var text in new[] { title, displayTitle })
         {
-            var hit = terms.MatchField(text);
+            var hit = terms.MatchAny(text);
             if (hit.Matched)
             {
                 return (hit, text);
@@ -190,33 +197,19 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
         return (default, null);
     }
 
-    /// <summary>The tags field: every term in any tag, a phrase within one tag. The first tag that matches feeds the excerpt.</summary>
+    /// <summary>The tags field: any term in any tag, a phrase within one tag. The first tag that holds a term feeds the excerpt.</summary>
     private static (FieldHit Hit, string? Tag) MatchTags(RecallTerms terms, IReadOnlyList<string> tags)
     {
-        int? first = null;
-        string? tag = null;
-        foreach (var term in terms.Required)
+        foreach (var candidate in tags)
         {
-            int? termStart = null;
-            foreach (var candidate in tags)
+            var hit = terms.MatchAny(candidate);
+            if (hit.Matched)
             {
-                termStart = term.StartIn(RecallTerms.Tokenize(candidate));
-                if (termStart is not null)
-                {
-                    tag ??= candidate;
-                    break;
-                }
+                return (hit, candidate);
             }
-
-            if (termStart is null)
-            {
-                return (default, null);
-            }
-
-            first ??= termStart;
         }
 
-        return (new FieldHit(true, first), tag);
+        return (default, null);
     }
 
     /// <summary>The excerpt of the first matched field with text, else of the highest claim, around its match and at most 200 characters.</summary>
@@ -226,27 +219,36 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
         {
             if (field.Text is { Length: > 0 } text)
             {
-                return Window(text, field.Hit.Start);
+                return Window(text, field.Hit.Start, field.Hit.End);
             }
         }
 
-        return claims.Count > 0 ? Window(claims[0].Claim.Text, claims[0].Hit.Start) : null;
+        return claims.Count > 0 ? Window(claims[0].Claim.Text, claims[0].Hit.Start, claims[0].Hit.End) : null;
     }
 
-    private static string? Window(string text, int? start)
+    private static string? Window(string text, int? start, int? end)
     {
         var at = Math.Clamp(start ?? 0, 0, Math.Max(0, text.Length - 1));
+        var to = Math.Clamp(end ?? at, at, text.Length);
         var from = Math.Max(0, at - MaxExcerptLength / 2);
         var length = Math.Min(MaxExcerptLength, text.Length - from);
         var window = text.Substring(from, length);
+        var matchEnd = to - from;
         if (from > 0 && window.IndexOf(' ') is >= 0 and < MaxExcerptLength / 2)
         {
-            window = window[(window.IndexOf(' ') + 1)..];
+            var cut = window.IndexOf(' ') + 1;
+            window = window[cut..];
+            matchEnd -= cut;
         }
 
-        if (from + length < text.Length && window.LastIndexOf(' ') >= 0)
+        if (from + length < text.Length)
         {
-            window = window[..window.LastIndexOf(' ')];
+            // Trim the partial word at the end of the window, but never cut into the match.
+            var lastSpace = window.LastIndexOf(' ');
+            if (lastSpace >= matchEnd)
+            {
+                window = window[..lastSpace];
+            }
         }
 
         return window.Trim();
@@ -259,13 +261,14 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
     private sealed record ScoredItem(CaptureListItem Item, double Score, IReadOnlyList<string> MatchedIn, string? Excerpt);
 }
 
-/// <summary>The result of matching one field: whether it matched and where its first match starts.</summary>
-internal readonly record struct FieldHit(bool Matched, int? Start);
+/// <summary>The result of matching one field: whether it matched and where its first match starts and ends (exclusive) in the field text.</summary>
+internal readonly record struct FieldHit(bool Matched, int? Start, int? End);
 
 /// <summary>
 /// A parsed recall query (capture contract v9 "GET /api/recall"): whitespace separates terms, a quoted phrase
-/// matches as a phrase and <c>-term</c> excludes a term. The PostgreSQL adapter gives these rules to
-/// <c>websearch_to_tsquery</c>; this adapter matches the terms in code.
+/// matches as a phrase, <c>-term</c> excludes a term and the parser splits an unquoted word on its punctuation
+/// into one term per token. The PostgreSQL adapter gives these rules to <c>websearch_to_tsquery</c>; this adapter
+/// matches the terms in code.
 /// </summary>
 internal sealed class RecallTerms
 {
@@ -335,10 +338,22 @@ internal sealed class RecallTerms
                 phrase = false;
             }
 
-            var term = new RecallTerm(word, phrase);
-            if (term.Words.Count > 0)
+            if (phrase)
             {
-                (negated ? excluded : required).Add(term);
+                var phraseTerm = new RecallTerm(word, phrase);
+                if (phraseTerm.Words.Count > 0)
+                {
+                    (negated ? excluded : required).Add(phraseTerm);
+                }
+            }
+            else
+            {
+                // The parser splits an unquoted word on its punctuation: one term per token, as
+                // websearch_to_tsquery does. A word without a letter or digit is no term.
+                foreach (var (token, _) in RecallTerms.Tokenize(word))
+                {
+                    (negated ? excluded : required).Add(new RecallTerm(token, false));
+                }
             }
         }
 
@@ -352,39 +367,62 @@ internal sealed class RecallTerms
     public FieldHit MatchField(string? text) => text is null ? default : MatchFields([text]);
 
     /// <summary>
+    /// The field hit for one field holding any required term: a phrase still matches within the one field. The
+    /// start and end are of the first term of the query the field holds.
+    /// </summary>
+    public FieldHit MatchAny(string? text)
+    {
+        if (text is null)
+        {
+            return default;
+        }
+
+        var tokens = Tokenize(text);
+        foreach (var term in Required)
+        {
+            if (term.SpanIn(tokens) is { } span)
+            {
+                return new FieldHit(true, span.Start, span.End);
+            }
+        }
+
+        return default;
+    }
+
+    /// <summary>
     /// The field hit for the fields of one row: every required term in any field, a phrase within one field.
-    /// The start is the first match found, in field order.
+    /// The start and end are of the first match found, in term order.
     /// </summary>
     public FieldHit MatchFields(IReadOnlyList<string?> fields)
     {
         var tokenized = fields.Where(field => field is { Length: > 0 }).Select(field => (field!, Tokenize(field!))).ToList();
-        int? first = null;
+        (int Start, int End)? first = null;
         foreach (var term in Required)
         {
-            int? termStart = null;
+            (int Start, int End)? termSpan = null;
             foreach (var (_, tokens) in tokenized)
             {
-                termStart = term.StartIn(tokens);
-                if (termStart is not null)
+                termSpan = term.SpanIn(tokens);
+                if (termSpan is not null)
                 {
                     break;
                 }
             }
 
-            if (termStart is null)
+            if (termSpan is null)
             {
                 return default;
             }
 
-            first ??= termStart;
+            first ??= termSpan;
         }
 
-        return Required.Count > 0 ? new FieldHit(true, first) : default;
+        return first is { } match ? new FieldHit(true, match.Start, match.End) : default;
     }
 
     /// <summary>True when any excluded term matches any field.</summary>
     public bool IsExcludedIn(IReadOnlyList<string?> fields) =>
-        Excluded.Any(term => fields.Any(field => field is { Length: > 0 } && term.StartIn(Tokenize(field)) is not null));
+        Excluded.Any(term => fields.Any(field => field is { Length: > 0 } && term.SpanIn(Tokenize(field)) is not null));
 
     /// <summary>The words of a text as (word, start offset) pairs: runs of letters and digits, as the simple full-text parser splits.</summary>
     internal static IReadOnlyList<(string Word, int Start)> Tokenize(string text)
@@ -415,8 +453,11 @@ internal sealed record RecallTerm(string Text, bool Phrase)
     /// <summary>The words to match: the tokens of a phrase, the term itself for a word.</summary>
     public IReadOnlyList<string> Words => Phrase ? [.. RecallTerms.Tokenize(Text).Select(token => token.Word)] : [Text];
 
-    /// <summary>Where the term first starts in the tokens, or null when it does not match.</summary>
-    public int? StartIn(IReadOnlyList<(string Word, int Start)> tokens)
+    /// <summary>
+    /// Where the term first matches in the tokens: the start and end offsets (exclusive) in the text, or null when
+    /// it does not match.
+    /// </summary>
+    public (int Start, int End)? SpanIn(IReadOnlyList<(string Word, int Start)> tokens)
     {
         if (Phrase)
         {
@@ -440,7 +481,8 @@ internal sealed record RecallTerm(string Text, bool Phrase)
 
                 if (found)
                 {
-                    return tokens[i].Start;
+                    var last = tokens[i + words.Count - 1];
+                    return (tokens[i].Start, last.Start + last.Word.Length);
                 }
             }
 
@@ -451,7 +493,7 @@ internal sealed record RecallTerm(string Text, bool Phrase)
         {
             if (string.Equals(word, Text, StringComparison.OrdinalIgnoreCase))
             {
-                return start;
+                return (start, start + word.Length);
             }
         }
 
