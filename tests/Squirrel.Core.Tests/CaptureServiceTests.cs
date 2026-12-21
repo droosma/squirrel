@@ -8,7 +8,10 @@ public class CaptureServiceTests
     private readonly InMemoryCaptureStore store = new();
     private readonly FakeProcessingQueue queue = new();
 
-    /// <summary>The caller's scope. Until owner.enforce every item is unowned, so IncludeUnowned sees them all.</summary>
+    /// <summary>The caller's owner: captures store it (contract v8, D97) and the id is the dedup key per owner (D100).</summary>
+    private static readonly ItemOwner Owner = new("test", "test");
+
+    /// <summary>The caller's scope: the caller's items, plus the unowned items (D98 read-time rule).</summary>
     private static readonly OwnerScope Scope = new(new ItemOwner("test", "test"), IncludeUnowned: true);
     private readonly ListLogger<CaptureService> logger = new();
     private readonly CaptureService service;
@@ -21,7 +24,7 @@ public class CaptureServiceTests
     [Fact]
     public async Task New_item_is_stored_then_queued_and_reported_created()
     {
-        var result = await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
+        var result = await service.CaptureAsync(CaptureValidatorTests.Valid(), Owner, CancellationToken.None);
 
         Assert.Equal(CaptureOutcome.Created, result.Outcome);
         Assert.Equal(new CaptureResponse(CaptureValidatorTests.Id, "captured"), result.Response);
@@ -38,7 +41,7 @@ public class CaptureServiceTests
     [InlineData("https://example.com/a", null)]
     public async Task Capture_and_reprocess_queue_youtube_items_in_lane_media_and_others_in_the_default_lane(string url, string? lane)
     {
-        await service.CaptureAsync(CaptureValidatorTests.Valid() with { Text = url }, CancellationToken.None);
+        await service.CaptureAsync(CaptureValidatorTests.Valid() with { Text = url }, Owner, CancellationToken.None);
         await service.ReprocessAsync(Scope, CaptureValidatorTests.Id, null, CancellationToken.None);
 
         Assert.All(queue.Messages, m => Assert.Equal(lane, m.Lane));
@@ -48,7 +51,7 @@ public class CaptureServiceTests
     [Fact]
     public async Task A_reprocess_from_distil_is_queued_in_lane_knowledge_for_any_source_type()
     {
-        await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
+        await service.CaptureAsync(CaptureValidatorTests.Valid(), Owner, CancellationToken.None);
         queue.Messages.Clear();
 
         await service.ReprocessAsync(Scope, CaptureValidatorTests.Id, PipelineSteps.Distil, CancellationToken.None);
@@ -60,7 +63,7 @@ public class CaptureServiceTests
     public async Task List_items_carry_the_suggested_tags_of_the_summarise_result_checked_again()
     {
         var withSteps = new CaptureService(store, queue, new FixedTimeProvider(DateTimeOffset.UnixEpoch), logger, store);
-        await withSteps.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
+        await withSteps.CaptureAsync(CaptureValidatorTests.Valid(), Owner, CancellationToken.None);
         store.Items[CaptureValidatorTests.Id] = store.Items[CaptureValidatorTests.Id] with { Summary = "s", Status = "summarised" };
         var result = System.Text.Json.JsonDocument.Parse(
             """{"suggestedTags":[{"tag":"Rust!","kind":"new"},"old-style",{"tag":"rust","kind":"bogus"},{"tag":"","kind":"new"}]}""").RootElement.Clone();
@@ -135,7 +138,7 @@ public class CaptureServiceTests
     [Fact]
     public async Task List_items_without_a_summary_or_step_store_have_null_suggested_tags()
     {
-        await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
+        await service.CaptureAsync(CaptureValidatorTests.Valid(), Owner, CancellationToken.None);
 
         Assert.Null(Assert.Single((await service.ListAsync(Scope, new CaptureQuery([], [], null, 10), CancellationToken.None)).Items).SuggestedTags);
     }
@@ -143,11 +146,11 @@ public class CaptureServiceTests
     [Fact]
     public async Task Duplicate_id_returns_existing_status_and_does_not_enqueue()
     {
-        await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
+        await service.CaptureAsync(CaptureValidatorTests.Valid(), Owner, CancellationToken.None);
         store.Items[CaptureValidatorTests.Id] = store.Items[CaptureValidatorTests.Id] with { Status = "summarised" };
         queue.Messages.Clear();
 
-        var result = await service.CaptureAsync(CaptureValidatorTests.Valid() with { Note = "changed" }, CancellationToken.None);
+        var result = await service.CaptureAsync(CaptureValidatorTests.Valid() with { Note = "changed" }, Owner, CancellationToken.None);
 
         Assert.Equal(CaptureOutcome.Existing, result.Outcome);
         Assert.Equal(new CaptureResponse(CaptureValidatorTests.Id, "summarised"), result.Response);
@@ -161,7 +164,7 @@ public class CaptureServiceTests
         var failure = new InvalidOperationException("queue down");
         queue.FailWith = failure;
 
-        var result = await service.CaptureAsync(CaptureValidatorTests.Valid(), CancellationToken.None);
+        var result = await service.CaptureAsync(CaptureValidatorTests.Valid(), Owner, CancellationToken.None);
 
         Assert.Equal(CaptureOutcome.Created, result.Outcome);
         Assert.Equal(new CaptureResponse(CaptureValidatorTests.Id, "captured"), result.Response);
@@ -175,7 +178,7 @@ public class CaptureServiceTests
     [Fact]
     public async Task Invalid_request_stores_and_queues_nothing()
     {
-        var result = await service.CaptureAsync(CaptureValidatorTests.Valid() with { SchemaVersion = 3 }, CancellationToken.None);
+        var result = await service.CaptureAsync(CaptureValidatorTests.Valid() with { SchemaVersion = 3 }, Owner, CancellationToken.None);
 
         Assert.Equal(CaptureOutcome.Invalid, result.Outcome);
         Assert.Null(result.Response);
@@ -189,7 +192,7 @@ public class CaptureServiceTests
     {
         foreach (var (id, at) in new[] { ("00000000-0000-0000-0000-000000000001", "2026-11-01T00:00:00Z"), ("00000000-0000-0000-0000-000000000002", "2026-11-03T00:00:00Z"), ("00000000-0000-0000-0000-000000000003", "2026-11-02T00:00:00Z") })
         {
-            await service.CaptureAsync(CaptureValidatorTests.Valid() with { Id = id, CapturedAt = at }, CancellationToken.None);
+            await service.CaptureAsync(CaptureValidatorTests.Valid() with { Id = id, CapturedAt = at }, Owner, CancellationToken.None);
         }
 
         var first = await service.ListAsync(Scope, new CaptureQuery([], [], null, 2), CancellationToken.None);

@@ -19,7 +19,7 @@ public static partial class CaptureValidator
 
     /// <summary>
     /// Builds the item to store. <paramref name="owner"/> is the owner to store on the item (contract v8, D97);
-    /// null until the capture routes set it from the caller (owner.enforce).
+    /// the capture routes pass the caller's owner, and null leaves the item without an owner.
     /// </summary>
     public static bool TryBuildItem(
         CaptureRequest? request,

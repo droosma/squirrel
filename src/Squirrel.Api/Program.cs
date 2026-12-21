@@ -14,6 +14,8 @@ builder.Services.AddSingleton<IProcessingQueue>(sp => AdapterConfiguration.Stora
 builder.Services.AddSingleton<CaptureService>();
 builder.Services.AddSingleton<CaptureEndpoints>();
 builder.Services.AddSingleton(sp => AllowList.Parse(sp.GetRequiredService<IConfiguration>()["Auth:AllowedUsers"]));
+// The instance owner for the read-time rule on items with no owner (D98, D99, D101); the shared endpoint code scopes its reads by it.
+builder.Services.AddSingleton(sp => OwnerPolicy.FromConfiguration(sp.GetRequiredService<IConfiguration>()["Auth:Owner"], sp.GetRequiredService<IConfiguration>()["Knowledge:Owner"]));
 
 builder.Services.AddSingleton(sp => ExtensionOrigins.Parse(sp.GetRequiredService<IConfiguration>()["Auth:ExtensionOrigins"]));
 

@@ -11,6 +11,9 @@ public class CaptureEndpointsTests
     private static readonly CallerIdentity Allowed = new("github", "12345678", "me");
     private static readonly CallerIdentity NotAllowed = new("github", "87654321", "me");
 
+    /// <summary>The instance owner is the allowed user: the tests run as one owner, so every capture belongs to its caller (D97).</summary>
+    private static readonly OwnerPolicy Owners = OwnerPolicy.FromConfiguration("github:12345678", null);
+
     private readonly InMemoryCaptureStore store = new();
     private readonly FakeProcessingQueue queue = new();
     private readonly ListLogger<CaptureEndpoints> logger = new();
@@ -20,7 +23,7 @@ public class CaptureEndpointsTests
     public CaptureEndpointsTests()
     {
         service = new CaptureService(store, queue, new FixedTimeProvider(new DateTimeOffset(2026, 11, 27, 21, 0, 0, TimeSpan.Zero)), new ListLogger<CaptureService>(), store);
-        endpoints = new CaptureEndpoints(service, AllowList.Parse("github:12345678"), logger);
+        endpoints = new CaptureEndpoints(service, AllowList.Parse("github:12345678"), Owners, logger);
     }
 
     private static string Body(string id = Id, string capturedAt = "2026-11-27T20:15:30.000Z", string text = "Look https://github.com/o/r now", string? note = "n") =>
@@ -56,7 +59,7 @@ public class CaptureEndpointsTests
     [Fact]
     public async Task Empty_allow_list_denies_everyone_with_403_and_logs_a_warning()
     {
-        var closed = new CaptureEndpoints(service, AllowList.Parse(""), logger);
+        var closed = new CaptureEndpoints(service, AllowList.Parse(""), Owners, logger);
         var result = await closed.PostAsync(Allowed, Body(), CancellationToken.None);
         Assert.Equal(403, result.StatusCode);
         Assert.Empty(store.Items);
@@ -410,7 +413,7 @@ public class CaptureEndpointsTests
     public async Task Get_one_without_a_step_store_shows_the_stored_steps_like_the_azure_host()
     {
         var withoutSteps = new CaptureEndpoints(
-            new CaptureService(store, queue, new FixedTimeProvider(DateTimeOffset.UnixEpoch), new ListLogger<CaptureService>()), AllowList.Parse("github:12345678"),
+            new CaptureService(store, queue, new FixedTimeProvider(DateTimeOffset.UnixEpoch), new ListLogger<CaptureService>()), AllowList.Parse("github:12345678"), Owners,
             new ListLogger<CaptureEndpoints>());
         await Post(V2Body());
         store.Items[Id] = store.Items[Id] with { Steps = [new CaptureStep("fetch", "H", "1", "done", null, null, null, null)] };
