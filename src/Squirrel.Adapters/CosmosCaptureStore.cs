@@ -37,10 +37,17 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         }
     }
 
-    public async Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken)
+    public Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) =>
+        ListPageAsync(BuildQuery(scope, query), query, cancellationToken);
+
+    /// <summary>Unscoped worker read: every item that matches the filters, whatever its owner (the sweep, the live progress, the knowledge counts).</summary>
+    public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken) =>
+        ListPageAsync(BuildQuery(null, query), query, cancellationToken);
+
+    private async Task<CapturePage> ListPageAsync(QueryDefinition definition, CaptureQuery query, CancellationToken cancellationToken)
     {
         using var iterator = container.GetItemQueryIterator<CaptureItem>(
-            BuildQuery(scope, query),
+            definition,
             query.ContinuationToken,
             new QueryRequestOptions { MaxItemCount = query.PageSize });
         if (!iterator.HasMoreResults)
@@ -150,19 +157,39 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
     public async Task<bool> DeleteAsync(OwnerScope scope, string id, CancellationToken cancellationToken)
     {
         // Read first: a delete removes only the items of the scope, so another owner's item stays.
-        if (await GetAsync(id, cancellationToken) is not { } item || !InScope(item, scope))
+        ItemResponse<CaptureItem> read;
+        try
+        {
+            read = await container.ReadItemAsync<CaptureItem>(id, new PartitionKey(id), cancellationToken: cancellationToken);
+        }
+        catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
             return false;
         }
 
-        using var response = await container.DeleteItemStreamAsync(id, new PartitionKey(id), cancellationToken: cancellationToken);
-        if (response.StatusCode == HttpStatusCode.NotFound)
+        if (!InScope(read.Resource, scope))
         {
             return false;
         }
 
-        response.EnsureSuccessStatusCode();
-        return true;
+        // The ETag of the read makes the delete conditional (the Postgres adapter puts the owner filter in the DELETE itself).
+        // When a write changed the item in between (a backfill, another owner), the delete must not remove the new version:
+        // it answers false, and the caller reads again before it tries once more.
+        try
+        {
+            using var response = await container.DeleteItemStreamAsync(id, new PartitionKey(id), new ItemRequestOptions { IfMatchEtag = read.ETag }, cancellationToken);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                return false;
+            }
+
+            response.EnsureSuccessStatusCode();
+            return true;
+        }
+        catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -210,11 +237,19 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
     /// Reads tags, url and updatedAt of the tagged items in the scope and counts them in process: Cosmos cannot group by an array element and the host rule is .NET code.
     /// Fine for one user's items.
     /// </summary>
-    public async Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken) =>
+        ReadTagsAsync(WithOwnerParameters(new QueryDefinition($"{TagSelect} AND ({OwnerClause})"), scope), cancellationToken);
+
+    /// <summary>Unscoped worker read: every tag in use across every item, whatever its owner (the summary prompt).</summary>
+    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken) =>
+        ReadTagsAsync(new QueryDefinition(TagSelect), cancellationToken);
+
+    private const string TagSelect = "SELECT c.tags, c.url, c.updatedAt, c.receivedAt FROM c WHERE ARRAY_LENGTH(c.tags) > 0";
+
+    private async Task<IReadOnlyList<TagSummary>> ReadTagsAsync(QueryDefinition definition, CancellationToken cancellationToken)
     {
         var tagged = new List<(IReadOnlyList<string>, string, string)>();
-        using var iterator = container.GetItemQueryIterator<TaggedItem>(
-            WithOwnerParameters(new QueryDefinition($"SELECT c.tags, c.url, c.updatedAt, c.receivedAt FROM c WHERE ARRAY_LENGTH(c.tags) > 0 AND ({OwnerClause})"), scope));
+        using var iterator = container.GetItemQueryIterator<TaggedItem>(definition);
         while (iterator.HasMoreResults)
         {
             foreach (var item in await iterator.ReadNextAsync(cancellationToken))
@@ -244,9 +279,14 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         .WithParameter("@ownerUserId", scope.Owner.UserId)
         .WithParameter("@includeUnowned", scope.IncludeUnowned);
 
-    public static QueryDefinition BuildQuery(OwnerScope scope, CaptureQuery query, string? select = null, string orderBy = " ORDER BY c.capturedAt DESC")
+    public static QueryDefinition BuildQuery(OwnerScope? scope, CaptureQuery query, string? select = null, string orderBy = " ORDER BY c.capturedAt DESC")
     {
-        var filters = new List<string> { $"({OwnerClause})" };
+        var filters = new List<string>();
+        if (scope is { })
+        {
+            filters.Add($"({OwnerClause})");
+        }
+
         var parameters = new List<(string Name, object Value)>();
         if (query.Statuses.Count > 0)
         {
@@ -290,9 +330,10 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         }
 
         var where = filters.Count == 0 ? "" : " WHERE " + string.Join(" AND ", filters);
-        return WithOwnerParameters(parameters.Aggregate(
+        var definition = parameters.Aggregate(
             new QueryDefinition($"{select ?? $"SELECT {ListFields} FROM c"}{where}{orderBy}"),
-            (definition, parameter) => definition.WithParameter(parameter.Name, parameter.Value)), scope);
+            (query, parameter) => query.WithParameter(parameter.Name, parameter.Value));
+        return scope is { } owner ? WithOwnerParameters(definition, owner) : definition;
     }
 
     /// <summary>

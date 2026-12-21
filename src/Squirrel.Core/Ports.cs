@@ -15,6 +15,12 @@ public interface ICaptureStore
     Task<CapturePage> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Like <see cref="ListAsync(OwnerScope, CaptureQuery, CancellationToken)"/>, but unscoped: every item that matches the filters, whatever its owner.
+    /// Worker path: the sweep, the live progress and the knowledge counts read across items, so they must not skip an item because it has an owner.
+    /// </summary>
+    Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Counts the items in <paramref name="scope"/> for GET /api/captures/counts: Total uses every filter; Status ignores query.Statuses; SourceType ignores query.SourceTypes.
     /// Paging is ignored. A value with count 0 is absent.
     /// </summary>
@@ -49,6 +55,12 @@ public interface ICaptureStore
     /// Stores build it with <see cref="TagStatistics.Summarize"/>.
     /// </summary>
     Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Like <see cref="ListTagsAsync(OwnerScope, CancellationToken)"/>, but unscoped: every tag in use across every item, whatever its owner.
+    /// Worker path: the summary prompt lists the tags in use across items.
+    /// </summary>
+    Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// Assigns <paramref name="owner"/> to items that have no owner (the owner-backfill job, docs/pipeline-contract.md), at most <paramref name="max"/> of them.

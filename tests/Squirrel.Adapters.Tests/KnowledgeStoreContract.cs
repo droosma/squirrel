@@ -15,6 +15,9 @@ public abstract class KnowledgeStoreContract
     private static readonly KnowledgeOwner Other = new("github", "2");
     private static readonly CancellationToken Ct = CancellationToken.None;
 
+    /// <summary>The items in these cases have no owner; a scope that includes the unowned items reaches them (the read-time rule, D98).</summary>
+    private static readonly OwnerScope UnownedScope = new(new ItemOwner("test", "test"), IncludeUnowned: true);
+
     private ICaptureStore items = null!;
 
     private async Task<IKnowledgeStore> StoreWithItemsAsync(params string[] ids)
@@ -343,7 +346,7 @@ public abstract class KnowledgeStoreContract
         await k.AddClaimAsync(Me, "a", "x", null, null, Ct);
         await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "b", topic.Id, "model", SourceItemId: "a"), Ct);
         Assert.Single(await k.NeighboursAsync(Me, "topic", topic.Id, 1, Ct));
-        Assert.True(await items.DeleteAsync(OwnerScope.EveryItem, "a", Ct));
+        Assert.True(await items.DeleteAsync(UnownedScope, "a", Ct));
 
         Assert.Empty(await k.ListClaimsAsync(Me, "a", Ct));
         Assert.Empty(await k.NeighboursAsync(Me, "topic", topic.Id, 1, Ct));

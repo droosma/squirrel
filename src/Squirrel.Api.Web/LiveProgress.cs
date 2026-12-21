@@ -153,14 +153,14 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
         List<string> newest;
         try
         {
-            // One loop serves every socket, so it reads across items with the worker scope; per-caller scoping is owner.enforce.
-            var first = await captures.ListAsync(OwnerScope.EveryItem, new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All }, stop);
+            // One loop serves every socket, so it reads every item, whatever its owner; per-caller scoping is owner.enforce.
+            var first = await captures.ListAsync(new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All }, stop);
             newest = [.. first.Items.Select(i => i.Id)];
 
             var query = new CaptureQuery(["processing"], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
             do
             {
-                var page = await captures.ListAsync(OwnerScope.EveryItem, query, stop);
+                var page = await captures.ListAsync(query, stop);
                 foreach (var item in page.Items)
                 {
                     now[item.Id] = item.Progress;

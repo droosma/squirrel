@@ -16,6 +16,9 @@ public abstract class StepStoreContract
         new(id, 2, "https://example.com/" + id, null, null, null, "web", "captured", "2026-11-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z", "pwa/1", null, [],
             [], null, "2026-11-01T00:00:00.000Z");
 
+    /// <summary>The items in these cases have no owner; a scope that includes the unowned items reaches them (the read-time rule, D98).</summary>
+    private static readonly OwnerScope UnownedScope = new(new ItemOwner("test", "test"), IncludeUnowned: true);
+
     private static CaptureStep Step(string step, string status, string? runId = "run-1", string? result = null) =>
         new(step, "Handler", "1", status, "2026-11-29T10:00:00.123Z", "2026-11-29T10:00:01.000Z",
             result is null ? null : JsonDocument.Parse(result).RootElement, status == "done" ? null : "why", runId, runId is null ? null : "0123456789abcdef");
@@ -113,7 +116,7 @@ public abstract class StepStoreContract
         await items.CreateIfAbsentAsync(Item("a"), CancellationToken.None);
         await steps.AddAsync("a", Step("fetch", "done"), CancellationToken.None);
 
-        await items.DeleteAsync(OwnerScope.EveryItem, "a", CancellationToken.None);
+        await items.DeleteAsync(UnownedScope, "a", CancellationToken.None);
         await items.CreateIfAbsentAsync(Item("a"), CancellationToken.None);
 
         Assert.Empty(await steps.ListAsync("a", CancellationToken.None));

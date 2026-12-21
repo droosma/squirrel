@@ -724,6 +724,17 @@ public class SweeperTests
     }
 
     [Fact]
+    public async Task Queues_a_stuck_item_of_every_owner()
+    {
+        // The sweep reads unscoped: an owned item that is stuck in captured gets a job again, as an unowned one does (review of #460).
+        await store.CreateIfAbsentAsync(Items.New("owned", receivedAt: "2026-11-28T00:00:00.000Z") with { Owner = new ItemOwner("github", "42") }, CancellationToken.None);
+        await store.CreateIfAbsentAsync(Items.New("unowned", receivedAt: "2026-11-28T00:00:00.000Z"), CancellationToken.None);
+
+        Assert.Equal(2, await Sweeper().SweepAsync(CancellationToken.None));
+        Assert.Equal(["owned", "unowned"], queue.Messages.Select(m => m.ItemId).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task Reads_every_page()
     {
         for (var i = 0; i < 250; i++)

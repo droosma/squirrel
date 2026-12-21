@@ -15,6 +15,9 @@ public abstract class ContentStoreContract
         new(id, 2, "https://example.com/" + id, null, null, null, "web", "captured", "2026-11-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z", "pwa/1", null, [],
             [], null, "2026-11-01T00:00:00.000Z");
 
+    /// <summary>The items in these cases have no owner; a scope that includes the unowned items reaches them (the read-time rule, D98).</summary>
+    private static readonly OwnerScope UnownedScope = new(new ItemOwner("test", "test"), IncludeUnowned: true);
+
     [Fact]
     public async Task Save_stores_the_text_per_item_and_name_and_a_second_save_replaces_it()
     {
@@ -58,7 +61,7 @@ public abstract class ContentStoreContract
         await items.CreateIfAbsentAsync(Item("a"), CancellationToken.None);
         await contents.SaveAsync("a", "n", "text", CancellationToken.None);
 
-        await items.DeleteAsync(OwnerScope.EveryItem, "a", CancellationToken.None);
+        await items.DeleteAsync(UnownedScope, "a", CancellationToken.None);
 
         Assert.False(await contents.SaveAsync("a", "n", "late write", CancellationToken.None));
         await items.CreateIfAbsentAsync(Item("a"), CancellationToken.None);

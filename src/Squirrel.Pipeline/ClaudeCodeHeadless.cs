@@ -69,8 +69,8 @@ public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, Clau
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
         var text = context.Text ?? throw new InvalidOperationException("The summary step needs extracted text.");
-        // The prompt lists the tags in use across items: a worker path, so the worker scope (OwnerScope.EveryItem).
-        var tags = (await store.ListTagsAsync(OwnerScope.EveryItem, cancellationToken)).Select(t => t.Tag).Take(options.MaxTagsInPrompt).ToList();
+        // The prompt lists the tags in use across items of every owner: a worker path, so the read is unscoped.
+        var tags = (await store.ListTagsAsync(cancellationToken)).Select(t => t.Tag).Take(options.MaxTagsInPrompt).ToList();
 
         var input = text;
         if (text.Length > options.MaxInputChars)
