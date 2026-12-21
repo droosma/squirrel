@@ -312,6 +312,38 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         Assert.All(indexes, def => Assert.Contains("(search)", def));
     }
 
+    /// <summary>#469 review: the text artifact is unbounded and to_tsvector fails on a vector over 1048575 bytes,
+    /// so the RecallSearch migration indexes only the first 100 000 characters of the text. One large,
+    /// high-cardinality document must not fail the migration on existing data, nor a later content write.</summary>
+    [Fact]
+    public async Task The_recall_search_migration_bounds_the_indexed_text_and_survives_a_large_document()
+    {
+        await using var db = await TestServers.Contexts(await TestServers.NewPostgresDatabaseAsync()).CreateDbContextAsync();
+        var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261221093907_ItemOwner");
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, owner_provider, owner_user_id)
+            VALUES ('big', 2, 'https://example.com/big', 'web', 'captured', now(), now(), 'pwa/1', 'test', 'a')
+            """);
+        // 300 000 distinct words: the vector over the whole text is over the 1048575-byte limit, and the
+        // migration fails on the unbounded generated column.
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO capture_contents (item_id, name, text, updated_at)
+            SELECT 'big', 'text', string_agg('w' || g, ' '), now() FROM generate_series(1, 300000) g
+            """);
+
+        await db.Database.MigrateAsync();
+
+        // The head of the text is indexed and searchable.
+        var contexts = TestServers.Contexts(db.Database.GetConnectionString()!);
+        var result = await new PostgresRecallStore(contexts).SearchAsync(
+            new OwnerScope(new ItemOwner("test", "a"), IncludeUnowned: false), new RecallQuery("w1", 20), CancellationToken.None);
+        Assert.Equal("big", Assert.Single(result.Items).Id);
+
+        // The previous release still writes the content on the new schema.
+        Assert.True(await new PostgresContentStore(contexts).SaveAsync("big", "text", "w1 replaced", CancellationToken.None));
+    }
+
     /// <summary>#469: the item query uses the GIN index on captures.search: on a seeded table of 5 000 rows the plan
     /// of the item-fields query is a bitmap scan over the index, not a sequential scan of the table.</summary>
     [Fact]

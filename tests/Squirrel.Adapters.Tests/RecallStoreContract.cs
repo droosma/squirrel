@@ -87,6 +87,21 @@ public abstract class RecallStoreContract
     }
 
     [Fact]
+    public async Task Terms_split_between_the_title_and_the_text_artifact_match_together()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("split", title: "Martin Kleppmann"), text: "A book about replication.");
+
+        // One term of the query sits in the title, the other in the text artifact: the row matches when the terms
+        // match the combined item, the vector the rank runs over, and not one stored vector at a time.
+        var result = await SearchAsync(stores, "kleppmann replication");
+
+        var hit = Assert.Single(result.Items);
+        Assert.Equal("split", hit.Id);
+        Assert.Equal(["title", "text"], hit.MatchedIn);
+    }
+
+    [Fact]
     public async Task A_punctuated_word_is_split_into_its_tokens()
     {
         var stores = await EmptyStoresAsync();
@@ -117,6 +132,28 @@ public abstract class RecallStoreContract
         Assert.Equal("item-x", item.Id);
         Assert.Contains("claim", item.MatchedIn);
         Assert.Equal(claimHit.Score, item.Score);
+    }
+
+    [Fact]
+    public async Task An_item_the_claim_found_outside_the_item_limit_keeps_its_own_fields()
+    {
+        var stores = await EmptyStoresAsync();
+        // The limit leaves the claim item out of the item queries: two tag matches fill the item-fields query and
+        // two dense text matches fill the text query, and the claim item ranks below them in both.
+        await SeedAsync(stores, Item("b1", title: "Report", tags: ["wachtrij"], capturedAt: "2026-12-01T00:00:00.000Z"));
+        await SeedAsync(stores, Item("b2", title: "Report", tags: ["wachtrij"], capturedAt: "2026-12-01T00:00:00.000Z"));
+        await SeedAsync(stores, Item("t1", capturedAt: "2026-12-02T00:00:00.000Z"), text: "wachtrij wachtrij page text");
+        await SeedAsync(stores, Item("t2", capturedAt: "2026-12-02T00:00:00.000Z"), text: "wachtrij wachtrij page text");
+        await SeedAsync(stores, Item("graph-hit", capturedAt: "2026-12-03T00:00:00.000Z"), text: "wachtrij deep");
+        await stores.Knowledge.AddClaimAsync(KnowledgeA, "graph-hit", "wachtrij", null, null, Ct);
+
+        var result = await SearchAsync(stores, "wachtrij", limit: 2);
+
+        // The claim item keeps the field its own text matches and the claim, with an excerpt of its own text.
+        Assert.Equal(2, result.Items.Count);
+        var hit = result.Items.Single(item => item.Id == "graph-hit");
+        Assert.Equal(["text", "claim"], hit.MatchedIn);
+        Assert.Contains("wachtrij", hit.Excerpt, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -247,6 +284,19 @@ public abstract class RecallStoreContract
     }
 
     [Fact]
+    public async Task A_phrase_does_not_match_across_two_fields()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("boundary", title: "Distributed systems", note: "design notes"));
+
+        // The quoted phrase matches within one field: 'systems' ends the title and 'design' starts the note, and
+        // the concatenated vector of the captures row would otherwise let the phrase match across the boundary.
+        var result = await SearchAsync(stores, "\"systems design\"");
+
+        Assert.Empty(result.Items);
+    }
+
+    [Fact]
     public async Task An_exact_phrase_with_an_excluded_term_follows_the_websearch_rules()
     {
         var stores = await EmptyStoresAsync();
@@ -256,6 +306,21 @@ public abstract class RecallStoreContract
 
         // "exact phrase" matches as a phrase and -noise excludes every row that holds the term, as
         // websearch_to_tsquery builds the query and the code adapters parse it.
+        var result = await SearchAsync(stores, "\"exact phrase\" -noise");
+
+        Assert.Equal(["quiet"], result.Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task An_excluded_term_in_another_field_still_excludes_the_row()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("noisy-note", note: "The report holds an exact phrase only."), text: "The text holds noise.");
+        await SeedAsync(stores, Item("noisy-title", title: "noise", note: "The report holds an exact phrase only."));
+        await SeedAsync(stores, Item("quiet", note: "The report holds an exact phrase only."));
+
+        // The exclusion holds across the fields of the row: the phrase in one field and the excluded term in
+        // another excludes the row, as the combined vector of the row does.
         var result = await SearchAsync(stores, "\"exact phrase\" -noise");
 
         Assert.Equal(["quiet"], result.Items.Select(item => item.Id));

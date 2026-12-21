@@ -14,6 +14,16 @@ namespace Squirrel.Adapters.Postgres.Migrations
     /// </summary>
     public partial class RecallSearch : Migration
     {
+        /// <summary>
+        /// The most characters of the text artifact the search column indexes. The text is unbounded and to_tsvector
+        /// fails with "string is too long for tsvector" above 1048575 bytes of vector, so the vector indexes a
+        /// prefix only: one large, high-cardinality document cannot fail this migration on existing data, nor a
+        /// later content write, including writes of the previous release. A high-cardinality text of this size
+        /// yields at most about 220 000 bytes of vector, well under the limit. The recall adapter rechecks a
+        /// quoted phrase against the same bounded prefix.
+        /// </summary>
+        internal const int MaxIndexedTextChars = 100_000;
+
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
@@ -35,9 +45,12 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     || recall_tags_to_tsvector(tags)
                 ) STORED
                 """);
-            migrationBuilder.Sql("""
+            // The text artifact is unbounded and to_tsvector fails on a vector over 1048575 bytes, so the indexed
+            // text is cut at MaxIndexedTextChars characters: one large, high-cardinality document must not fail this
+            // migration on existing data, nor a later content write, including writes of the previous release.
+            migrationBuilder.Sql($"""
                 ALTER TABLE capture_contents ADD COLUMN search tsvector GENERATED ALWAYS AS (
-                    CASE WHEN name = 'text' THEN setweight(to_tsvector('simple', coalesce(text, '')), 'C') ELSE ''::tsvector END
+                    CASE WHEN name = 'text' THEN setweight(to_tsvector('simple', left(coalesce(text, ''), {MaxIndexedTextChars})), 'C') ELSE ''::tsvector END
                 ) STORED
                 """);
             migrationBuilder.Sql("""
