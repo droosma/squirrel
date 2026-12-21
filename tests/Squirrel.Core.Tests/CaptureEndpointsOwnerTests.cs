@@ -154,6 +154,26 @@ public class CaptureEndpointsOwnerTests
     }
 
     [Fact]
+    public async Task A_post_of_an_id_stored_before_v8_is_409_for_every_caller_until_the_backfill_fills_it()
+    {
+        // An unowned item counts as the instance owner's at read time (D98), but the capture service does not resolve the
+        // instance owner: a clash with an unowned item answers 409 for every caller, the instance owner included. The
+        // item is stored, so a dropped retry loses nothing (contract v8, "POST /api/captures: 409 id-taken").
+        store.Items[LegacyId] = new CaptureItem(LegacyId, 2, "https://example.com/legacy", null, null, null, "web", "captured",
+            "2026-11-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z");
+
+        foreach (var caller in new[] { A, B })
+        {
+            var clash = await Post(caller, LegacyId);
+            Assert.Equal(409, clash.StatusCode);
+            Assert.Equal("id-taken", Json(clash).GetProperty("error").GetString());
+        }
+
+        Assert.Null(store.Items[LegacyId].Owner);
+        Assert.Equal("2026-11-01T00:00:00.000Z", store.Items[LegacyId].CapturedAt);
+    }
+
+    [Fact]
     public async Task Counts_and_tags_are_scoped_to_the_caller()
     {
         await endpoints.PostAsync(A, $$"""{"schemaVersion":2,"id":"{{IdA}}","text":"https://example.com/x","capturedAt":"2026-11-27T20:15:30.000Z","client":"pwa/1","tags":["rust"]}""", CancellationToken.None);

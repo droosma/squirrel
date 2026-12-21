@@ -185,7 +185,7 @@ public sealed class DistilBackfillJob(ICaptureStore captures, IStepStore steps, 
         var query = new CaptureQuery([CaptureStatus.Summarised, CaptureStatus.Processed], [], null, CaptureQuery.MaxPageSize);
         do
         {
-            // The backfill queues the knowledge owner's items (docs/pipeline-contract.md "Distil backfill"); until owner.enforce every item is unowned.
+            // The backfill queues the knowledge owner's items and the items with no owner (docs/pipeline-contract.md "Distil backfill"). The knowledge path is not item-scoped (DESIGN.md D97): items of other owners stay out until a reprocess asks for them.
             var page = await captures.ListAsync(new OwnerScope(new ItemOwner(options.Owner.Provider, options.Owner.UserId), IncludeUnowned: true), query, cancellationToken);
             var ids = page.Items.Where(i => i.Summary is not null && !skip.Contains(i.Id)).Select(i => i.Id).ToList();
             var latest = await steps.LatestStepsAsync(ids, PipelineSteps.Distil, cancellationToken);

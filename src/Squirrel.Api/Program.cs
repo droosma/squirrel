@@ -2,6 +2,7 @@ using Microsoft.Azure.Functions.Worker.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Squirrel.Adapters;
 using Squirrel.Core;
 
@@ -19,4 +20,10 @@ builder.Services.AddSingleton(sp => OwnerPolicy.FromConfiguration(sp.GetRequired
 
 builder.Services.AddSingleton(sp => ExtensionOrigins.Parse(sp.GetRequiredService<IConfiguration>()["Auth:ExtensionOrigins"]));
 
-builder.Build().Run();
+var app = builder.Build();
+
+// D98, D101: with neither instance-owner setting, items stored without an owner are visible to nobody. The operator must notice (contract v8, "Items stored before v8").
+InstanceOwnerNotice.WarnIfNoInstanceOwner(app.Services.GetRequiredService<OwnerPolicy>(),
+    app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Squirrel.Api"));
+
+app.Run();
