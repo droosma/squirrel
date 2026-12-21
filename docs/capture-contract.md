@@ -1,10 +1,59 @@
-# Capture contract v8
+# Capture contract v9
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v9
+
+v9 adds the recall search (DESIGN.md D102, D103): one ranked search over the caller's captures, summaries, tags, page text and knowledge graph, behind the new endpoint `GET /api/recall` and the MCP tool `recall`. It is additive: no existing route, request body or response changes, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only: the Functions host maps no recall route and there is no Cosmos adapter for the recall store (D47).
+
+### GET /api/recall (v9)
+
+Ranked evidence for "what do I know about X". The PWA Ask view, the MCP tool `recall` and the asks job all use this one response shape. The search is PostgreSQL full-text search over the caller's data (`docs/pipeline-contract.md` "Recall store"): it covers the item `title`, `displayTitle`, `note`, `summary`, `tags` and the page `text` artifact, and the knowledge rows: claims, entities (with their aliases) and topics.
+
+Query parameters:
+
+| Parameter | Values | Meaning |
+|---|---|---|
+| `q` | text, 1 to 200 characters, required | The question or the words to remember. The query follows the full-text search rules of the store: whitespace separates terms, a quoted phrase matches as a phrase and `-word` excludes a term. |
+| `limit` | number, optional | The most hits per group. Default 20, at most 50: a value above 50 is capped at 50. |
+
+The search is scoped to the caller: the caller's items (the v8 owner rule, including the read-time rule for items stored before v8) and the caller's knowledge rows. Archived items are included and flagged with `archived`.
+
+Response 200:
+
+```json
+{
+  "query": "kleppmann retries",
+  "items":    [ { "id": "…", "title": "…", "sourceType": "web", "capturedAt": "…", "archived": false,
+                  "score": 0.82, "matchedIn": ["text", "note"], "excerpt": "…" } ],
+  "claims":   [ { "itemId": "…", "text": "…", "score": 0.6 } ],
+  "entities": [ { "id": "…", "name": "Martin Kleppmann", "type": "person", "itemIds": ["…"], "score": 0.5 } ],
+  "topics":   [ { "id": "…", "name": "Distributed systems", "itemCount": 12, "score": 0.4 } ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `query` | The `q` as sent. |
+| `items` | The matching items, highest `score` first. `matchedIn` lists the fields that matched, each of `title`, `note`, `summary`, `tags`, `text`, `claim`, `entity` or `topic`. `excerpt` shows the match in context and holds at most 200 characters. An item that only the graph found (an entity or topic match) carries half the score of that hit. A group holds at most `limit` items. |
+| `claims` | The matching claims, highest `score` first, each with the `itemId` of its source item. |
+| `entities` | The matching entities, highest `score` first, with the ids of the items that name them. |
+| `topics` | The matching topics, highest `score` first, with the number of items they hold. |
+
+| Status | When | Body |
+|---|---|---|
+| 200 | Always, unless a row below applies | the shape above; a group with no match is `[]` |
+| 400 | `q` is missing, empty or longer than 200 characters, or `limit` is not a number or is below 1 | `{ "error": "invalid-query", "message": "<text>" }` |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list | none |
+
+### MCP tool `recall` (v9)
+
+The `recall` tool (Tools table, marked **(v9)**) returns this same shape for the token's caller. Its parameters are `query` (the `q`) and `limit`. Every title, excerpt, claim text and entity or topic name is wrapped in the untrusted-content envelope ("Untrusted-content envelope"); the ids, `sourceType`, `capturedAt`, `archived`, `matchedIn`, `itemId`, `itemIds`, `itemCount` and `score` stay outside the wrapper.
 
 ## What is new in v8
 
@@ -82,7 +131,7 @@ The server stores only the SHA-256 hash of the secret. Azure maps no token route
 
 ### Tools
 
-All five tools are read-only and call the same code as the matching `/api` route, so access rules, limits and errors are the same. A contract error (`invalid-filter`, `invalid-continuation-token`, not found) comes back as an MCP tool error that carries the contract `message`. Parameter names are the query parameter names of `GET /api/captures` (singular, as in the code). A client sends `tag`, `status` and `sourceType`; the server ignores an unknown name, so `tags` would give an unfiltered result.
+All tools are read-only and call the same code as the matching `/api` route, so access rules, limits and errors are the same. **(v9)** adds the sixth tool, `recall`. A contract error (`invalid-filter`, `invalid-continuation-token`, not found) comes back as an MCP tool error that carries the contract `message`. Parameter names are the query parameter names of `GET /api/captures` (singular, as in the code). A client sends `tag`, `status` and `sourceType`; the server ignores an unknown name, so `tags` would give an unfiltered result.
 
 | Tool | Parameters | Result |
 |---|---|---|
@@ -91,6 +140,7 @@ All five tools are read-only and call the same code as the matching `/api` route
 | `list_tags` | none | The tags as `GET /api/tags`. |
 | `list_topics` | `state` (`proposed`, `active` or `archived`; omitted: all states, as `GET /api/topics`) | The topics with item counts and a digest preview, as `GET /api/topics`. |
 | `get_topic` | `id` | The topic with its digest, items, and entities grouped by type (book, skill, project and others) with `status`, as `GET /api/topics/{id}`. |
+| `recall` | **(v9)** `query`, `limit` (number, optional; default 20, max 50) | The ranked recall evidence as `GET /api/recall`: items, claims, entities and topics with scores, `matchedIn` and excerpts, one response shape for the PWA, this tool and the asks job. Titles, excerpts, claim text and entity and topic names are wrapped in the untrusted-content envelope. |
 
 `q` covers `note`, `title`, `displayTitle`, `url`, `summary` and `tags`. It does **not** cover `text`. The tool description says so.
 
