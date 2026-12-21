@@ -17,11 +17,16 @@ public static partial class CaptureValidator
     /// <summary>The fixed-width UTC format of capturedAt and receivedAt. Fixed width keeps string order equal to time order in Cosmos.</summary>
     public const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss.fff'Z'";
 
+    /// <summary>
+    /// Builds the item to store. <paramref name="owner"/> is the owner to store on the item (contract v8, D97);
+    /// null until the capture routes set it from the caller (owner.enforce).
+    /// </summary>
     public static bool TryBuildItem(
         CaptureRequest? request,
         DateTimeOffset receivedAt,
         [NotNullWhen(true)] out CaptureItem? item,
-        [NotNullWhen(false)] out ErrorResponse? error)
+        [NotNullWhen(false)] out ErrorResponse? error,
+        ItemOwner? owner = null)
     {
         item = null;
         request = WithoutNul(request);
@@ -64,7 +69,10 @@ public static partial class CaptureValidator
             Steps: [],
             Tags: tags,
             ArchivedAt: null,
-            UpdatedAt: FormatTimestamp(receivedAt));
+            UpdatedAt: FormatTimestamp(receivedAt))
+        {
+            Owner = owner,
+        };
         return true;
     }
 

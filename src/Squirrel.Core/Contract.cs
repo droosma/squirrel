@@ -149,6 +149,29 @@ public sealed record CaptureItem(
     /// <summary>Contract v5 (D65): read when the item is returned, never stored. An init property, not a constructor parameter, so stores bind the record without it.</summary>
     public ProblemInfo? Problem { get; init; }
 
+    /// <summary>
+    /// The owner of the item (contract v8, D97): the (provider, userId) of the user who captured it, set by the server
+    /// from the caller. Stored as the two JSON fields <see cref="OwnerProvider"/> and <see cref="OwnerUserId"/> and never
+    /// returned to clients. Null for items stored before v8, until the owner-backfill job fills them (D98). An init
+    /// property, not a constructor parameter, so stores bind the record without it.
+    /// </summary>
+    [JsonIgnore]
+    public ItemOwner? Owner
+    {
+        get => OwnerProvider is { } provider && OwnerUserId is { } userId ? new ItemOwner(provider, userId) : null;
+        init => (OwnerProvider, OwnerUserId) = (value?.Provider, value?.UserId);
+    }
+
+    /// <summary>The provider part of <see cref="Owner"/>, stored as its own JSON field. Written only when the owner is not null.</summary>
+    [JsonPropertyName("ownerProvider")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OwnerProvider { get; init; }
+
+    /// <summary>The user id part of <see cref="Owner"/>, stored as its own JSON field. Written only when the owner is not null.</summary>
+    [JsonPropertyName("ownerUserId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OwnerUserId { get; init; }
+
     /// <summary>For the PostgreSQL EF model, which does not map <see cref="Steps"/> (#23 step 4a): the step store fills it. Never used in code.</summary>
     private CaptureItem(string id, int schemaVersion, string url, string? title, string? text, string? note, string sourceType, string status,
         string capturedAt, string receivedAt, string client, string? summary, IReadOnlyList<string> tags, string? archivedAt, string updatedAt,
