@@ -803,4 +803,26 @@ public abstract class CaptureStoreContract
         Assert.StartsWith("s", item.Summary);
         Assert.Equal(["t0", "t1", "t2"], item.Tags.Order(StringComparer.Ordinal));
     }
+
+    /// <summary>
+    /// Review of #460: the pipeline keeps writing to an item while it runs, so a write can land between the read and the
+    /// delete of DeleteAsync. A DELETE of an item that is still processing must not answer as if the item were not there:
+    /// every adapter deletes it even when writes land in between, and the writes that landed do not create it again.
+    /// </summary>
+    [Fact]
+    public async Task A_delete_of_an_item_the_pipeline_is_writing_removes_it_and_the_writes_do_not_create_it_again()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
+
+        var writers = Enumerable.Range(0, 4).Select(_ =>
+            Task.Run(() => store.UpdatePipelineAsync("a", i => i with { Status = "processing" }, CancellationToken.None)));
+        var deleted = Task.Run(() => store.DeleteAsync(AnyScope, "a", CancellationToken.None));
+
+        Assert.True(await deleted);
+        await Task.WhenAll(writers);
+
+        Assert.Null(await store.GetAsync("a", CancellationToken.None));
+        Assert.Empty((await store.ListAsync(AnyScope, All(), CancellationToken.None)).Items);
+    }
 }

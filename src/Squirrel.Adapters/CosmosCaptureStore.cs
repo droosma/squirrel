@@ -11,10 +11,10 @@ namespace Squirrel.Adapters;
 public sealed class CosmosCaptureStore(Container container) : ICaptureStore
 {
     /// <summary>
-    /// How often an update reads again after another write changed the item between its read and its write.
+    /// How often a read tries again after another write changed the item between the read and its write or delete.
     /// The pipeline worker and the user can write the same item at the same time, so allow more than a few rounds.
     /// </summary>
-    private const int UpdateAttempts = 10;
+    private const int ConflictAttempts = 10;
 
     /// <summary>Direct mode unless <paramref name="connectionMode"/> is set. The Linux (vNext) emulator supports only "Gateway".</summary>
     public static CosmosClientOptions ClientOptions(string? connectionMode) => new()
@@ -142,7 +142,7 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
                 await container.ReplaceItemAsync(stored, id, new PartitionKey(id), new ItemRequestOptions { IfMatchEtag = read.ETag }, cancellationToken);
                 return stored;
             }
-            catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed && attempt < UpdateAttempts)
+            catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed && attempt < ConflictAttempts)
             {
                 // Another write changed the item after the read: wait a short random time, then read it again.
                 await Task.Delay(Random.Shared.Next(5, 20 * attempt), cancellationToken);
@@ -154,41 +154,54 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
         }
     }
 
+    /// <summary>
+    /// Read, then delete with the read ETag. The pipeline keeps writing to an item while it runs, so a write can land between
+    /// the read and the delete: on a 412 the store reads again, checks the scope again and retries the conditional delete,
+    /// in a bounded loop like <see cref="ReplaceAsync"/>. A delete never removes a version it never read, and a write in
+    /// between never turns the delete into a false (a 404 while the item is still there).
+    /// </summary>
     public async Task<bool> DeleteAsync(OwnerScope scope, string id, CancellationToken cancellationToken)
     {
-        // Read first: a delete removes only the items of the scope, so another owner's item stays.
-        ItemResponse<CaptureItem> read;
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            read = await container.ReadItemAsync<CaptureItem>(id, new PartitionKey(id), cancellationToken: cancellationToken);
-        }
-        catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
-        {
-            return false;
-        }
-
-        if (!InScope(read.Resource, scope))
-        {
-            return false;
-        }
-
-        // The ETag of the read makes the delete conditional (the Postgres adapter puts the owner filter in the DELETE itself).
-        // When a write changed the item in between (a backfill, another owner), the delete must not remove the new version:
-        // it answers false, and the caller reads again before it tries once more.
-        try
-        {
-            using var response = await container.DeleteItemStreamAsync(id, new PartitionKey(id), new ItemRequestOptions { IfMatchEtag = read.ETag }, cancellationToken);
-            if (response.StatusCode == HttpStatusCode.NotFound)
+            // Read first: a delete removes only the items of the scope, so another owner's item stays.
+            ItemResponse<CaptureItem> read;
+            try
+            {
+                read = await container.ReadItemAsync<CaptureItem>(id, new PartitionKey(id), cancellationToken: cancellationToken);
+            }
+            catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
             {
                 return false;
             }
 
-            response.EnsureSuccessStatusCode();
-            return true;
-        }
-        catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed)
-        {
-            return false;
+            if (!InScope(read.Resource, scope))
+            {
+                return false;
+            }
+
+            // The ETag of the read makes the delete conditional (the Postgres adapter puts the owner filter in the DELETE itself).
+            try
+            {
+                using var response = await container.DeleteItemStreamAsync(id, new PartitionKey(id), new ItemRequestOptions { IfMatchEtag = read.ETag }, cancellationToken);
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                {
+                    return false;
+                }
+
+                response.EnsureSuccessStatusCode();
+                return true;
+            }
+            catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed && attempt < ConflictAttempts)
+            {
+                // A write changed the item after the read (a pipeline progress update, a backfill, another owner):
+                // wait a short random time, read again, check the scope again and retry, like ReplaceAsync.
+                await Task.Delay(Random.Shared.Next(5, 20 * attempt), cancellationToken);
+            }
+            catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+            {
+                return false;
+            }
         }
     }
 
