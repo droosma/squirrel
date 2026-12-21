@@ -247,6 +247,21 @@ public abstract class RecallStoreContract
     }
 
     [Fact]
+    public async Task An_exact_phrase_with_an_excluded_term_follows_the_websearch_rules()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("quiet", note: "The report holds an exact phrase only."));
+        await SeedAsync(stores, Item("noisy", note: "The report holds an exact phrase and noise."));
+        await SeedAsync(stores, Item("other", note: "The report holds an exact wording only."));
+
+        // "exact phrase" matches as a phrase and -noise excludes every row that holds the term, as
+        // websearch_to_tsquery builds the query and the code adapters parse it.
+        var result = await SearchAsync(stores, "\"exact phrase\" -noise");
+
+        Assert.Equal(["quiet"], result.Items.Select(item => item.Id));
+    }
+
+    [Fact]
     public async Task A_word_in_a_tag_is_found_and_reported_in_matchedIn()
     {
         var stores = await EmptyStoresAsync();

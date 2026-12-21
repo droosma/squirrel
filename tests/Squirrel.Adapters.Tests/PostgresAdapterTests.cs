@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Squirrel.Adapters.Postgres;
 using Squirrel.Core;
+using Xunit.Abstractions;
 
 namespace Squirrel.Tests;
 
@@ -112,6 +113,20 @@ public class PostgresKnowledgeStoreTests(PostgresDatabase database) : KnowledgeS
 }
 
 [Trait("Backend", "Postgres")]
+public class PostgresRecallStoreTests(PostgresDatabase database) : RecallStoreContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<RecallStores> EmptyStoresAsync()
+    {
+        await database.TruncateAsync();
+        return new RecallStores(
+            new PostgresCaptureStore(database.Contexts),
+            new PostgresContentStore(database.Contexts),
+            new PostgresKnowledgeStore(database.Contexts),
+            new PostgresRecallStore(database.Contexts));
+    }
+}
+
+[Trait("Backend", "Postgres")]
 public class PostgresHeartbeatStoreTests(PostgresDatabase database) : HeartbeatStoreContract, IClassFixture<PostgresDatabase>
 {
     protected override async Task<IHeartbeatStore> EmptyStoreAsync()
@@ -148,7 +163,7 @@ public class PostgresProcessingQueueTests(PostgresDatabase database) : Processin
 }
 
 [Trait("Backend", "Postgres")]
-public class PostgresSchemaTests
+public class PostgresSchemaTests(ITestOutputHelper output)
 {
     [Fact]
     public async Task All_migrations_apply_to_an_empty_database_and_match_the_model()
@@ -209,6 +224,12 @@ public class PostgresSchemaTests
         var added = after.Except(before).ToList();
         added.Remove("captures.owner_provider"); // added by ItemOwner, a later migration
         added.Remove("captures.owner_user_id"); // added by ItemOwner, a later migration
+        added.Remove("capture_contents.search"); // added by RecallSearch, a later migration
+        added.Remove("captures.search"); // added by RecallSearch, a later migration
+        added.Remove("claims.search"); // added by RecallSearch, a later migration
+        added.Remove("entities.search"); // added by RecallSearch, a later migration
+        added.Remove("entity_aliases.search"); // added by RecallSearch, a later migration
+        added.Remove("topics.search"); // added by RecallSearch, a later migration
         Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs" }));
         var store = new PostgresKnowledgeStore(TestServers.Contexts(db.Database.GetConnectionString()!));
         await store.AddClaimAsync(new KnowledgeOwner("github", "1"), "a", "x", null, null, CancellationToken.None);
@@ -250,6 +271,67 @@ public class PostgresSchemaTests
         Assert.Equal("captures", index.Table);
         Assert.Equal(["owner_provider", "owner_user_id", "captured_at"], index.Columns);
         Assert.Equal(new[] { false, false, true }, index.IsDescending);
+    }
+
+    /// <summary>#469 (expand release, CLAUDE.md): the RecallSearch migration adds one generated search column per
+    /// searchable table, the IMMUTABLE tags helper and six GIN indexes, and nothing else, so the queries of the
+    /// previous release run on the new schema and the search columns hold the weighted vectors.</summary>
+    [Fact]
+    public async Task The_recall_search_migration_adds_columns_a_function_and_indexes_only()
+    {
+        await using var db = await TestServers.Contexts(await TestServers.NewPostgresDatabaseAsync()).CreateDbContextAsync();
+        var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261221093907_ItemOwner");
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, title, note, tags)
+            VALUES ('a', 2, 'https://example.com/a', 'web', 'captured', now(), now(), 'pwa/1', 'Distributed systems', 'Notes on Martin Kleppmann', ARRAY['wachtrij'])
+            """);
+        var before = await db.Database.SqlQuery<string>($"SELECT table_name || '.' || column_name AS \"Value\" FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1").ToListAsync();
+
+        await db.Database.MigrateAsync();
+
+        var after = await db.Database.SqlQuery<string>($"SELECT table_name || '.' || column_name AS \"Value\" FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1").ToListAsync();
+        Assert.Empty(before.Except(after)); // no column of the previous release is dropped
+        Assert.Equal(
+            ["capture_contents.search", "captures.search", "claims.search", "entities.search", "entity_aliases.search", "topics.search"],
+            after.Except(before).Order(StringComparer.Ordinal));
+
+        // The previous release still reads and writes items on the new schema.
+        var store = new PostgresCaptureStore(TestServers.Contexts(db.Database.GetConnectionString()!));
+        Assert.Equal("Distributed systems", (await store.GetAsync("a", CancellationToken.None))!.Title);
+        await store.CreateIfAbsentAsync(new CaptureItem("b", 2, "https://example.com/b", null, null, null, "web", "captured", "2026-12-22T00:00:00.000Z",
+            "2026-12-22T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-12-22T00:00:00.000Z"), CancellationToken.None);
+
+        // The tags helper is IMMUTABLE, the search column holds the weighted vector and every search column has a GIN index.
+        Assert.Equal("i", await db.Database.SqlQuery<string>($"SELECT provolatile::text AS \"Value\" FROM pg_proc WHERE proname = 'recall_tags_to_tsvector'").SingleAsync());
+        var search = await db.Database.SqlQuery<string>($"SELECT search::text AS \"Value\" FROM captures WHERE id = 'a'").SingleAsync();
+        Assert.Contains("distributed", search);
+        Assert.Contains("wachtrij", search);
+        var indexes = await db.Database.SqlQuery<string>($"SELECT indexdef AS \"Value\" FROM pg_indexes WHERE indexdef LIKE '%USING gin%' AND indexname LIKE 'ix_%search' ORDER BY 1").ToListAsync();
+        Assert.Equal(6, indexes.Count);
+        Assert.All(indexes, def => Assert.Contains("(search)", def));
+    }
+
+    /// <summary>#469: the item query uses the GIN index on captures.search: on a seeded table of 5 000 rows the plan
+    /// of the item-fields query is a bitmap scan over the index, not a sequential scan of the table.</summary>
+    [Fact]
+    public async Task The_item_query_uses_a_gin_index_on_a_seeded_table()
+    {
+        await using var db = await TestServers.Contexts(await TestServers.NewPostgresDatabaseAsync()).CreateDbContextAsync();
+        await db.Database.MigrateAsync();
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, title, owner_provider, owner_user_id)
+            SELECT 'bulk-' || g, 2, 'https://example.com/bulk/' || g, 'web', 'captured', now() - (g || ' minutes')::interval, now(), 'pwa/1', 'bulk row ' || g, 'test', 'a'
+            FROM generate_series(1, 5000) g
+            """);
+        await db.Database.ExecuteSqlAsync($"ANALYZE captures");
+
+        var store = new PostgresRecallStore(TestServers.Contexts(db.Database.GetConnectionString()!));
+        var plan = string.Join("\n", await store.ExplainItemQueryAsync(new OwnerScope(new ItemOwner("test", "a"), IncludeUnowned: false), new RecallQuery("quantum", 20), CancellationToken.None));
+        output.WriteLine(plan);
+
+        Assert.True(plan.Contains("Bitmap Index Scan on ix_captures_search", StringComparison.Ordinal), plan);
+        Assert.DoesNotContain("Seq Scan on captures", plan, StringComparison.Ordinal);
     }
 
     /// <summary>Runs the Up() of one migration and reads the operations it builds, so a test can assert what the migration does.</summary>

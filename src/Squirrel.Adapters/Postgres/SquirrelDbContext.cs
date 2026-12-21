@@ -11,6 +11,9 @@ namespace Squirrel.Adapters.Postgres;
 /// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, the old steps jsonb column is dropped, #23),
 /// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51),
 /// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
+/// The recall search columns (D102): captures, capture_contents, claims, entities, entity_aliases and topics carry a
+/// generated <c>search</c> tsvector column with a GIN index (migration RecallSearch). The columns are not mapped
+/// here; the recall adapter reads and writes them with raw SQL, so the previous release never sees them.
 /// </summary>
 public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> options) : DbContext(options), IDataProtectionKeyContext
 {
