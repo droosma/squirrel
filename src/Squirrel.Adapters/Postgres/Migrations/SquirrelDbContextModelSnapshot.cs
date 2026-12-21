@@ -669,6 +669,16 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasColumnType("text")
                         .HasColumnName("note");
 
+                    b.Property<string>("OwnerProvider")
+                        .HasColumnType("text")
+                        .HasColumnName("owner_provider")
+                        .HasJsonPropertyName("ownerProvider");
+
+                    b.Property<string>("OwnerUserId")
+                        .HasColumnType("text")
+                        .HasColumnName("owner_user_id")
+                        .HasJsonPropertyName("ownerUserId");
+
                     b.Property<string>("Progress")
                         .HasColumnType("jsonb")
                         .HasColumnName("progress");
@@ -729,6 +739,10 @@ namespace Squirrel.Adapters.Postgres.Migrations
 
                     b.HasIndex("CapturedAt", "Id")
                         .HasDatabaseName("ix_captures_captured_at_id");
+
+                    b.HasIndex("OwnerProvider", "OwnerUserId", "CapturedAt")
+                        .IsDescending(false, false, true)
+                        .HasDatabaseName("ix_captures_owner_provider_owner_user_id_captured_at");
 
                     b.HasIndex("SourceType", "CapturedAt", "Id")
                         .HasDatabaseName("ix_captures_source_type_captured_at_id");

@@ -1,6 +1,9 @@
+using System.Reflection;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Squirrel.Adapters.Postgres;
 using Squirrel.Core;
@@ -177,7 +180,10 @@ public class PostgresSchemaTests
 
         var after = await db.Database.SqlQuery<string>($"SELECT table_name || '.' || column_name AS \"Value\" FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1").ToListAsync();
         Assert.Empty(before.Except(after));
-        Assert.All(after.Except(before), c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs" }));
+        var added = after.Except(before).ToList();
+        added.Remove("captures.owner_provider"); // added by ItemOwner, a later migration
+        added.Remove("captures.owner_user_id"); // added by ItemOwner, a later migration
+        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs" }));
         var store = new PostgresKnowledgeStore(TestServers.Contexts(db.Database.GetConnectionString()!));
         await store.AddClaimAsync(new KnowledgeOwner("github", "1"), "a", "x", null, null, CancellationToken.None);
         // The previous release deletes an item with a plain DELETE.
@@ -202,6 +208,32 @@ public class PostgresSchemaTests
         var store = new PostgresCaptureStore(TestServers.Contexts(db.Database.GetConnectionString()!));
         Assert.Empty((await store.GetAsync("a", CancellationToken.None))!.Steps);
         Assert.Equal(0, await db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM information_schema.columns WHERE table_name = 'captures' AND column_name = 'steps'").SingleAsync());
+    }
+
+    /// <summary>#459 (expand release, CLAUDE.md): the ItemOwner migration adds two nullable columns and one index, and nothing else, so the queries of the previous release run on the new schema.</summary>
+    [Fact]
+    public void The_item_owner_migration_adds_nullable_columns_and_an_index_only()
+    {
+        var operations = UpOperationsOf("ItemOwner");
+
+        Assert.All(operations, op => Assert.True(op is AddColumnOperation or CreateIndexOperation, $"The ItemOwner migration holds {op.GetType().Name}; it may add columns and an index only."));
+        var columns = operations.OfType<AddColumnOperation>().ToList();
+        Assert.Equal(["owner_provider", "owner_user_id"], columns.Select(c => c.Name).Order(StringComparer.Ordinal));
+        Assert.All(columns, c => Assert.True(c.IsNullable));
+        var index = Assert.Single(operations.OfType<CreateIndexOperation>());
+        Assert.Equal("captures", index.Table);
+        Assert.Equal(["owner_provider", "owner_user_id", "captured_at"], index.Columns);
+        Assert.Equal(new[] { false, false, true }, index.IsDescending);
+    }
+
+    /// <summary>Runs the Up() of one migration and reads the operations it builds, so a test can assert what the migration does.</summary>
+    private static IReadOnlyList<MigrationOperation> UpOperationsOf(string migrationName)
+    {
+        var type = typeof(SquirrelDbContext).Assembly.GetTypes().Single(t => t.Name == migrationName);
+        var migration = (Migration)Activator.CreateInstance(type, nonPublic: true)!;
+        var builder = new MigrationBuilder("Npgsql");
+        type.GetMethod("Up", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(migration, [builder]);
+        return builder.Operations;
     }
 
     [Fact]

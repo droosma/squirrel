@@ -59,10 +59,10 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             capture.Property(c => c.UpdatedAt).IsRequired(false).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
             // Steps live in capture_steps (D51); the item's Steps list is filled at read time. The old captures.steps column is dropped (#23 step 4b).
             capture.Ignore(c => c.Steps);
-            // v8 owner fields (D97): not stored yet; the owner.migration task adds the columns. Cosmos stores them as document properties.
-            capture.Ignore(c => c.Owner);
-            capture.Ignore(c => c.OwnerProvider);
-            capture.Ignore(c => c.OwnerUserId);
+            // v8 owner columns (D97, expand only): null for every row of the previous release, until the owner-backfill job fills them (D98).
+            capture.Ignore(c => c.Owner); // the computed view of the two columns below
+            capture.Property(c => c.OwnerProvider).HasColumnName("owner_provider");
+            capture.Property(c => c.OwnerUserId).HasColumnName("owner_user_id");
             // v3 column (expand only): null for every row of the previous release.
             capture.Property(c => c.Links).HasColumnType("jsonb").HasConversion(
                 v => v == null ? null : JsonSerializer.Serialize(v, SquirrelJson.Options),
@@ -74,6 +74,8 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             capture.Property(c => c.Progress).HasColumnType("jsonb").HasConversion(
                 v => v == null ? null : JsonSerializer.Serialize(v, SquirrelJson.Options),
                 v => v == null ? null : JsonSerializer.Deserialize<RunProgress>(v, SquirrelJson.Options));
+            // The owner filter (D97): the caller's items, newest first.
+            capture.HasIndex(c => new { c.OwnerProvider, c.OwnerUserId, c.CapturedAt }).IsDescending(false, false, true);
             // The list query: newest first, optionally filtered on one or both columns (keyset on captured_at, id).
             capture.HasIndex(c => new { c.CapturedAt, c.Id });
             capture.HasIndex(c => new { c.Status, c.CapturedAt, c.Id });

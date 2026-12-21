@@ -522,6 +522,18 @@ public abstract class CaptureStoreContract
         Assert.Null(await store.GetAsync("A", CancellationToken.None));
     }
 
+    /// <summary>Contract v8 (D97): the owner round-trips through the store; an item stored before v8 has no owner.</summary>
+    [Fact]
+    public async Task Owner_round_trips()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("owned", Day(1)) with { Owner = new ItemOwner("github", "42") }, CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("unowned", Day(2)), CancellationToken.None);
+
+        Assert.Equal(new ItemOwner("github", "42"), (await store.GetAsync("owned", CancellationToken.None))!.Owner);
+        Assert.Null((await store.GetAsync("unowned", CancellationToken.None))!.Owner);
+    }
+
     [Fact]
     public async Task Get_of_an_item_stored_before_v2_has_the_v2_defaults()
     {
