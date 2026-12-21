@@ -73,6 +73,34 @@ public abstract class RecallStoreContract
     }
 
     [Fact]
+    public async Task A_multi_term_query_finds_the_terms_across_the_fields_of_one_item()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("cross-field", title: "Distributed systems", note: "Notes on Martin Kleppmann"));
+
+        var result = await SearchAsync(stores, "distributed kleppmann");
+
+        // The terms in different fields match the row together, as websearch_to_tsquery ANDs them over one vector.
+        var hit = Assert.Single(result.Items);
+        Assert.Equal("cross-field", hit.Id);
+        Assert.Equal(["title", "note"], hit.MatchedIn);
+    }
+
+    [Fact]
+    public async Task A_punctuated_word_is_split_into_its_tokens()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("hyphen", title: "Designing data-intensive applications"));
+
+        // The parser splits the word on its punctuation into the terms data and intensive; "#!" holds no token.
+        var result = await SearchAsync(stores, "data-intensive #!");
+
+        var hit = Assert.Single(result.Items);
+        Assert.Equal("hyphen", hit.Id);
+        Assert.Equal(["title"], hit.MatchedIn);
+    }
+
+    [Fact]
     public async Task A_claim_match_returns_the_claim_and_its_item()
     {
         var stores = await EmptyStoresAsync();
