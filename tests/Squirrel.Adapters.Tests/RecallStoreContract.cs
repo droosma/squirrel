@@ -387,4 +387,106 @@ public abstract class RecallStoreContract
         Assert.True(hit.Excerpt.Length <= 200);
         Assert.Contains("quantum", hit.Excerpt, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task A_phrase_joined_with_or_is_one_alternative()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("word", note: "A note about kafka."));
+        await SeedAsync(stores, Item("phrase", note: "The report holds an exact phrase."));
+        await SeedAsync(stores, Item("boundary", title: "An exact", note: "phrase here"));
+
+        var result = await SearchAsync(stores, "\"exact phrase\" OR kafka");
+
+        Assert.Equal(["phrase", "word"], result.Items.Select(item => item.Id).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_exclusion_belongs_to_its_own_alternative()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("both", note: "kafka with noise"));
+        await SeedAsync(stores, Item("noisy", note: "replication with noise"));
+
+        var result = await SearchAsync(stores, "replication -noise or kafka");
+
+        Assert.Equal(["both"], result.Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task An_excluded_phrase_does_not_match_across_two_fields()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("boundary", title: "Distributed systems", note: "design notes"));
+        await SeedAsync(stores, Item("within", title: "Distributed systems design"));
+
+        var result = await SearchAsync(stores, "distributed -\"systems design\"");
+
+        Assert.Equal(["boundary"], result.Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task A_topic_phrase_does_not_match_across_two_fields()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("item-x"));
+        var topic = (await stores.Knowledge.CreateTopicAsync(KnowledgeA, "Distributed systems", "topic", "active", "design notes", null, Ct))!;
+        Assert.True(await stores.Knowledge.AddLinkAsync(KnowledgeA, new KnowledgeLink("item-topic", "item-x", topic.Id, "owner"), Ct));
+
+        var result = await SearchAsync(stores, "\"systems design\"");
+
+        Assert.Empty(result.Topics);
+        Assert.Empty(result.Items);
+    }
+
+    [Fact]
+    public async Task An_excluded_term_in_the_name_drops_the_entity_an_alias_matches()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("item-x"));
+        var entity = await stores.Knowledge.UpsertEntityAsync(KnowledgeA, "person", "Martin Kleppmann", ["Martin"], Ct);
+        Assert.True(await stores.Knowledge.AddLinkAsync(KnowledgeA, new KnowledgeLink("item-entity", "item-x", entity.Id, "owner"), Ct));
+
+        var result = await SearchAsync(stores, "martin -kleppmann");
+
+        Assert.Empty(result.Entities);
+        Assert.Empty(result.Items);
+    }
+
+    [Fact]
+    public async Task Terms_split_between_an_entity_name_and_an_alias_match_together()
+    {
+        var stores = await EmptyStoresAsync();
+        await stores.Knowledge.UpsertEntityAsync(KnowledgeA, "person", "Martin Kleppmann", ["DDIA author"], Ct);
+
+        var result = await SearchAsync(stores, "kleppmann author");
+
+        Assert.Equal("Martin Kleppmann", Assert.Single(result.Entities).Name);
+    }
+
+    [Fact]
+    public async Task An_item_only_a_claim_found_takes_the_claims_excerpt()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("item-x", title: "Designing data-intensive applications"));
+        await stores.Knowledge.AddClaimAsync(KnowledgeA, "item-x", "The service uses event sourcing", null, null, Ct);
+
+        var result = await SearchAsync(stores, "sourcing");
+
+        var hit = Assert.Single(result.Items);
+        Assert.Equal(["claim"], hit.MatchedIn);
+        Assert.Contains("event sourcing", hit.Excerpt);
+    }
+
+    [Fact]
+    public async Task A_claim_does_not_bring_back_an_excluded_item()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("item-x", title: "noise"));
+        await stores.Knowledge.AddClaimAsync(KnowledgeA, "item-x", "The service uses event sourcing", null, null, Ct);
+
+        var result = await SearchAsync(stores, "sourcing -noise");
+
+        Assert.Empty(result.Items);
+    }
 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Squirrel.Adapters.Postgres.Migrations;
@@ -15,10 +16,11 @@ namespace Squirrel.Adapters.Postgres;
 /// capturedAt descending, then id ascending) match the in-memory adapter, so every adapter passes the shared suite.
 /// </summary>
 /// <remarks>
-/// The item query collects candidates through the GIN indexes (the full query per vector, plus one predicate per
-/// required term, so terms split between the item fields and the text artifact still become candidates), then
-/// rechecks the full query against the combined vector the rank uses: an excluded term in either vector excludes
-/// the item, and a quoted phrase is rechecked per field so it cannot match across a field boundary.
+/// Every query has the same shape. Candidates come from the GIN indexes, one predicate per term to match. The match
+/// is then the parsed query of <see cref="RecallTerms"/> (the clauses the in-memory adapter evaluates): a word is
+/// matched against the combined vector of the row, so terms split between fields or tables match; a quoted phrase
+/// and an excluded term are matched field by field, so neither can match across a field boundary. The full-text
+/// query of the terms to match only ranks and excerpts.
 /// </remarks>
 public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> contexts) : IRecallStore
 {
@@ -106,7 +108,9 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
                 continue; // the item is out of the scope (a claim or link of another owner's item)
             }
 
-            var matchedIn = OwnFields(terms, row);
+            // Only a row that matches by itself reports its own fields and an excerpt of them.
+            var matchedIn = row.OwnMatch ? OwnFields(terms, row) : [];
+            var itemExcerpt = matchedIn.Count > 0 ? row.Excerpt : claimExcerpt.GetValueOrDefault(id);
             if (claimScore.ContainsKey(id))
             {
                 matchedIn.Add(RecallFields.Claim);
@@ -144,7 +148,7 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
             }
 
             hits.Add(new RecallItemHit(row.Id, row.Title, row.SourceType, CaptureValidator.FormatTimestamp(row.CapturedAt),
-                row.ArchivedAt is not null, score, matchedIn, ClipExcerpt(row.Excerpt) ?? (claimExcerpt.TryGetValue(id, out var excerpt) ? ClipExcerpt(excerpt) : null)));
+                row.ArchivedAt is not null, score, matchedIn, ClipExcerpt(itemExcerpt)));
         }
 
         return new RecallResult(
@@ -185,8 +189,8 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
     }
 
     /// <summary>A <see cref="FormattableString"/> built from a SQL format string with {0}, {1}, ... placeholders
-    /// and the values of the placeholders: the item and entity queries carry one tsquery parameter per required
-    /// term of the query, a count one interpolated string cannot express.</summary>
+    /// and the values of the placeholders: the recall queries carry one tsquery parameter per term of the
+    /// query, a count one interpolated string cannot express.</summary>
     private sealed class ParameterizedQuery(string format, object?[] arguments) : FormattableString
     {
         public override string Format => format;
@@ -271,93 +275,178 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
         return text.Length <= MaxExcerptLength ? text : text[..MaxExcerptLength].Trim();
     }
 
+    /// <summary>The fields of one item, each matched alone. The text artifact holds the same bounded prefix the
+    /// search column indexes.</summary>
+    private static readonly string ItemFields =
+        "SELECT unnest(ARRAY[c.title, c.display_title, c.note, c.summary, left(cc.text, "
+        + RecallSearch.MaxIndexedTextChars.ToString(CultureInfo.InvariantCulture) + ")]::text[] || c.tags)";
+
+    private const string ItemVector = "(c.search || COALESCE(cc.search, ''::tsvector))";
+
+    private const string EntityFields = "SELECT e.name UNION ALL SELECT a.alias FROM entity_aliases a WHERE a.entity_id = e.id";
+
+    private const string EntityVector =
+        "(e.search || setweight(to_tsvector('simple', COALESCE((SELECT string_agg(a.alias, ' ') FROM entity_aliases a WHERE a.entity_id = e.id), '')), 'A'))";
+
+    /// <summary>The full-text query that ranks and excerpts: the terms to match of every clause. The exclusions are
+    /// left to the match predicate, which applies them field by field.</summary>
+    private static string RankText(RecallTerms terms) => string.Join(
+        " or ",
+        terms.Clauses.Select(clause => string.Join(' ', clause.Literals.Where(literal => !literal.Negated).Select(literal => literal.Query))));
+
+    private static void AddTsQuery(QueryBuilder sql, string text)
+    {
+        sql.Append("websearch_to_tsquery('simple', ");
+        sql.Add(text);
+        sql.Append(")");
+    }
+
+    /// <summary>The <c>q.tsq</c> join of a query: the rank query of the terms.</summary>
+    private static void AddRankJoin(QueryBuilder sql, RecallTerms terms)
+    {
+        sql.Append(" CROSS JOIN LATERAL (SELECT ");
+        AddTsQuery(sql, RankText(terms));
+        sql.Append(" AS tsq) q ");
+    }
+
+    /// <summary>The candidate predicates of one stored vector, one per term to match, each served by the GIN index
+    /// of the column. Every row that matches holds at least one of them in one of its vectors.</summary>
+    private static void AddCandidates(QueryBuilder sql, RecallTerms terms, string column)
+    {
+        var separator = "(";
+        foreach (var literal in terms.Clauses.SelectMany(clause => clause.Literals).Where(literal => !literal.Negated))
+        {
+            sql.Append(separator).Append(column).Append(" @@ ");
+            AddTsQuery(sql, literal.Query);
+            separator = " OR ";
+        }
+
+        sql.Append(")");
+    }
+
     /// <summary>
-    /// The item query: one candidate pass per searchable vector, then the rechecks over the joined row. The
-    /// candidates hold every item whose captures vector or text vector serves the full query or one required term
-    /// (the GIN indexes on captures.search and capture_contents.search serve the predicates), so terms split
-    /// between the two vectors still become candidates. The rank and the recheck run over the combined vector of
-    /// the captures row and its text artifact: an excluded term in either vector puts the item out, as the
-    /// websearch rules do. Each quoted phrase is rechecked against the fields one by one, because the combined
-    /// vector places the fields side by side and a phrase could match across a field boundary there.
+    /// The match predicate of one row: some clause holds. <paramref name="vector"/> is the combined vector of the
+    /// row, <paramref name="fields"/> selects its fields one by one for the phrases and the exclusions.
     /// </summary>
+    private static void AddMatch(QueryBuilder sql, RecallTerms terms, string vector, string fields)
+    {
+        var or = "(";
+        foreach (var clause in terms.Clauses)
+        {
+            sql.Append(or).Append("(");
+            var and = "";
+            foreach (var literal in clause.Literals)
+            {
+                sql.Append(and);
+                if (literal.Negated)
+                {
+                    sql.Append("NOT ");
+                    AddInAnyField(sql, literal, fields);
+                }
+                else if (literal.Phrase)
+                {
+                    AddInAnyField(sql, literal, fields);
+                }
+                else
+                {
+                    sql.Append(vector).Append(" @@ ");
+                    AddTsQuery(sql, literal.Query);
+                }
+
+                and = " AND ";
+            }
+
+            sql.Append(")");
+            or = " OR ";
+        }
+
+        sql.Append(")");
+    }
+
+    /// <summary>True for a row that some clause does not exclude (<see cref="RecallTerms.IsExcludedIn"/>): the
+    /// filter of the items a claim, an entity or a topic found.</summary>
+    private static void AddNotExcluded(QueryBuilder sql, RecallTerms terms, string fields)
+    {
+        sql.Append("(FALSE");
+        foreach (var clause in terms.Clauses)
+        {
+            sql.Append(" OR (TRUE");
+            foreach (var literal in clause.Literals.Where(literal => literal.Negated))
+            {
+                sql.Append(" AND NOT ");
+                AddInAnyField(sql, literal, fields);
+            }
+
+            sql.Append(")");
+        }
+
+        sql.Append(")");
+    }
+
+    private static void AddInAnyField(QueryBuilder sql, RecallLiteral literal, string fields)
+    {
+        sql.Append("EXISTS (SELECT 1 FROM (").Append(fields).Append(") AS f(value) WHERE to_tsvector('simple', f.value) @@ ");
+        AddTsQuery(sql, literal.Query);
+        sql.Append(")");
+    }
+
+    /// <summary>The columns of an item row, up to the own-match flag.</summary>
+    private static void AddItemColumns(QueryBuilder sql, string score)
+    {
+        sql.Append("c.id AS id, c.title AS title, c.display_title AS display_title, c.note AS note, c.summary AS summary, ");
+        sql.Append("c.tags AS tags, c.source_type AS source_type, c.captured_at AS captured_at, c.archived_at AS archived_at, ");
+        sql.Append("cc.text AS text, ").Append(score).Append(" AS score, ");
+        sql.Append("ts_headline('simple', COALESCE(c.title, '') || ' ' || COALESCE(c.display_title, '') || ' ' || COALESCE(c.note, '') || ' ' ");
+        sql.Append("|| COALESCE(c.summary, '') || ' ' || array_to_string(c.tags, ' ') || ' ' || COALESCE(cc.text, ''), q.tsq, ");
+        sql.Add(HeadlineOptions);
+        sql.Append(") AS excerpt, ");
+    }
+
+    /// <summary>The item query: the candidates of the captures vector and of the text vector, then the match and
+    /// the rank over the captures row joined with its text artifact.</summary>
     private static FormattableString ItemQuery(OwnerScope scope, RecallQuery query)
     {
         var terms = RecallTerms.Parse(query.Text);
         var sql = new QueryBuilder();
         sql.Append("WITH cand(item_id) AS (SELECT c.id FROM captures c WHERE ");
         AddOwner(sql, scope);
-        sql.Append(" AND (");
-        AddTermDisjunction(sql, terms, "c.search", query);
-        sql.Append(") UNION SELECT cc.item_id FROM capture_contents cc JOIN captures c ON c.id = cc.item_id WHERE cc.name = 'text' AND ");
+        sql.Append(" AND ");
+        AddCandidates(sql, terms, "c.search");
+        sql.Append(" UNION SELECT cc.item_id FROM capture_contents cc JOIN captures c ON c.id = cc.item_id WHERE cc.name = 'text' AND ");
         AddOwner(sql, scope);
-        sql.Append(" AND (");
-        AddTermDisjunction(sql, terms, "cc.search", query);
-        sql.Append(")) SELECT c.id AS id, c.title AS title, c.display_title AS display_title, c.note AS note, c.summary AS summary, ");
-        sql.Append("c.tags AS tags, c.source_type AS source_type, c.captured_at AS captured_at, c.archived_at AS archived_at, ");
-        sql.Append("cc.text AS text, ts_rank_cd(c.search || COALESCE(cc.search, ''::tsvector), q.tsq) AS score, ");
-        sql.Append("ts_headline('simple', COALESCE(c.title, '') || ' ' || COALESCE(c.display_title, '') || ' ' || COALESCE(c.note, '') || ' ' ");
-        sql.Append("|| COALESCE(c.summary, '') || ' ' || array_to_string(c.tags, ' ') || ' ' || COALESCE(cc.text, ''), q.tsq, ");
-        sql.Add(HeadlineOptions);
-        sql.Append(") AS excerpt FROM cand JOIN captures c ON c.id = cand.item_id ");
-        sql.Append("LEFT JOIN capture_contents cc ON cc.item_id = c.id AND cc.name = 'text' ");
-        sql.Append("CROSS JOIN LATERAL (SELECT websearch_to_tsquery('simple', ");
-        sql.Add(query.Text);
-        sql.Append(") AS tsq) q WHERE (c.search || COALESCE(cc.search, ''::tsvector)) @@ q.tsq");
-        AddPhraseFieldRechecks(sql, terms);
+        sql.Append(" AND ");
+        AddCandidates(sql, terms, "cc.search");
+        sql.Append(") SELECT ");
+        AddItemColumns(sql, "ts_rank_cd(" + ItemVector + ", q.tsq)");
+        sql.Append("TRUE AS own_match FROM cand JOIN captures c ON c.id = cand.item_id ");
+        sql.Append("LEFT JOIN capture_contents cc ON cc.item_id = c.id AND cc.name = 'text'");
+        AddRankJoin(sql, terms);
+        sql.Append("WHERE ");
+        AddMatch(sql, terms, ItemVector, ItemFields);
         sql.Append(" ORDER BY score DESC, c.captured_at DESC, c.id COLLATE \"C\" ASC LIMIT ");
         sql.Add(query.Limit);
         return sql.Build();
     }
 
-    /// <summary>The candidate predicates of one vector: the full websearch query (which also serves the forms the
-    /// term parser flattens, a prefix term or an OR term) and one predicate per required term (which serves the
-    /// terms split between the two vectors), each over the GIN index of the vector. A quoted term goes to
-    /// websearch_to_tsquery quoted, so it parses as the same phrase the full query parses.</summary>
-    private static void AddTermDisjunction(QueryBuilder sql, RecallTerms terms, string column, RecallQuery query)
+    /// <summary>The rows of the items a claim, an entity or a topic found but the item query did not return, unless
+    /// an excluded term puts them out. The own-match flag says whether the item matches by itself (the item query's
+    /// limit can leave such a row out). The score is zero: the hit takes the score of what found it.</summary>
+    private static FormattableString GraphItemQuery(OwnerScope scope, RecallQuery query, string[] ids)
     {
-        sql.Append(column).Append(" @@ websearch_to_tsquery('simple', ");
-        sql.Add(query.Text);
-        sql.Append(")");
-        foreach (var term in terms.Required)
-        {
-            sql.Append(" OR ").Append(column).Append(" @@ websearch_to_tsquery('simple', ");
-            sql.Add(term.CandidateText);
-            sql.Append(")");
-        }
-    }
-
-    /// <summary>One AND per quoted phrase: the phrase must hold within a single field (the title, the
-    /// displayTitle, the note, the summary, one tag or the text artifact), as the code adapter matches a phrase
-    /// and as the adapter documents. The text artifact holds the same bounded prefix the search column indexes.</summary>
-    private static void AddPhraseFieldRechecks(QueryBuilder sql, RecallTerms terms)
-    {
-        foreach (var term in terms.Required.Where(term => term.Phrase))
-        {
-            sql.Append(" AND (to_tsvector('simple', coalesce(c.title, '')) @@ ");
-            AddPhraseQuery(sql, term);
-            sql.Append(" OR to_tsvector('simple', coalesce(c.display_title, '')) @@ ");
-            AddPhraseQuery(sql, term);
-            sql.Append(" OR to_tsvector('simple', coalesce(c.note, '')) @@ ");
-            AddPhraseQuery(sql, term);
-            sql.Append(" OR to_tsvector('simple', coalesce(c.summary, '')) @@ ");
-            AddPhraseQuery(sql, term);
-            sql.Append(" OR EXISTS (SELECT 1 FROM unnest(c.tags) AS tag WHERE to_tsvector('simple', tag) @@ ");
-            AddPhraseQuery(sql, term);
-            sql.Append(") OR to_tsvector('simple', left(coalesce(cc.text, ''), ");
-            sql.Append(RecallSearch.MaxIndexedTextChars.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            sql.Append(")) @@ "); // the left() prefix and the to_tsvector of the field, before the @@ match
-            AddPhraseQuery(sql, term);
-            sql.Append(")"); // the AND of this phrase recheck
-        }
-    }
-
-    /// <summary>The tsquery of one quoted term: the websearch query of the term quoted, the phrase the full query
-    /// builds for it.</summary>
-    private static void AddPhraseQuery(QueryBuilder sql, RecallTerm term)
-    {
-        sql.Append("websearch_to_tsquery('simple', ");
-        sql.Add(term.CandidateText);
-        sql.Append(")");
+        var terms = RecallTerms.Parse(query.Text);
+        var sql = new QueryBuilder();
+        sql.Append("SELECT ");
+        AddItemColumns(sql, "0::double precision");
+        AddMatch(sql, terms, ItemVector, ItemFields);
+        sql.Append(" AS own_match FROM captures c LEFT JOIN capture_contents cc ON cc.item_id = c.id AND cc.name = 'text'");
+        AddRankJoin(sql, terms);
+        sql.Append("WHERE ");
+        AddOwner(sql, scope);
+        sql.Append(" AND c.id = ANY(");
+        sql.Add(ids);
+        sql.Append(") AND ");
+        AddNotExcluded(sql, terms, ItemFields);
+        return sql.Build();
     }
 
     /// <summary>The owner filter of the captures row alias <c>c</c>: the caller's rows, and the unowned rows when
@@ -373,108 +462,92 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
         sql.Append(" AND c.owner_provider IS NULL))");
     }
 
+    /// <summary>The <c>provider</c> and <c>user_id</c> filter of a knowledge row.</summary>
+    private static void AddKnowledgeOwner(QueryBuilder sql, OwnerScope scope, string alias)
+    {
+        sql.Append(alias).Append(".provider = ");
+        sql.Add(scope.Owner.Provider);
+        sql.Append(" AND ").Append(alias).Append(".user_id = ");
+        sql.Add(scope.Owner.UserId);
+    }
+
+    /// <summary>The ids of the scope's items linked to a graph row, as the <c>lnk</c> join.</summary>
+    private static void AddLinkedItems(QueryBuilder sql, OwnerScope scope, string kind, string node)
+    {
+        sql.Append("LEFT JOIN LATERAL (SELECT array_agg(c.id ORDER BY c.id COLLATE \"C\") AS item_ids FROM links l JOIN captures c ON c.id = l.from_id WHERE ");
+        AddKnowledgeOwner(sql, scope, "l");
+        sql.Append(" AND l.kind = '").Append(kind).Append("' AND l.to_id = ").Append(node).Append(" AND ");
+        AddOwner(sql, scope);
+        sql.Append(") lnk ON TRUE ");
+    }
+
     /// <summary>The claim query: the claim text is one group B field. The excerpt of a claim-only item comes from here.</summary>
-    private static FormattableString ClaimsQuery(OwnerScope scope, RecallQuery query) =>
-        $"""
-        SELECT cl.item_id AS item_id, cl.text AS text,
-               ts_rank_cd(cl.search, q.tsq) AS score,
-               ts_headline('simple', cl.text, q.tsq, {HeadlineOptions}) AS excerpt
-        FROM claims cl
-        CROSS JOIN LATERAL (SELECT websearch_to_tsquery('simple', {query.Text}) AS tsq) q
-        WHERE cl.provider = {scope.Owner.Provider} AND cl.user_id = {scope.Owner.UserId}
-          AND cl.search @@ q.tsq
-        ORDER BY score DESC, cl.id COLLATE "C" ASC
-        LIMIT {query.Limit}
-        """;
+    private static FormattableString ClaimsQuery(OwnerScope scope, RecallQuery query)
+    {
+        var terms = RecallTerms.Parse(query.Text);
+        var sql = new QueryBuilder();
+        sql.Append("SELECT cl.item_id AS item_id, cl.text AS text, ts_rank_cd(cl.search, q.tsq) AS score, ts_headline('simple', cl.text, q.tsq, ");
+        sql.Add(HeadlineOptions);
+        sql.Append(") AS excerpt FROM claims cl");
+        AddRankJoin(sql, terms);
+        sql.Append("WHERE ");
+        AddKnowledgeOwner(sql, scope, "cl");
+        sql.Append(" AND ");
+        AddCandidates(sql, terms, "cl.search");
+        sql.Append(" AND ");
+        AddMatch(sql, terms, "cl.search", "VALUES (cl.text)");
+        sql.Append(" ORDER BY score DESC, cl.id COLLATE \"C\" ASC LIMIT ");
+        sql.Add(query.Limit);
+        return sql.Build();
+    }
 
     /// <summary>
-    /// The entity query: the name is group A, the aliases are group A too (the combined vector ranks them
-    /// together). The candidates come from the two GIN indexes, the one on entities.search and the one on
-    /// entity_aliases.search, so the query serves a match through the name or through any alias, and only the
-    /// candidates are ranked. A merged entity answers through its target: the merged name is an alias of it and
-    /// the links moved to it.
+    /// The entity query: the name and the aliases are one group A field set. The candidates come from the two GIN
+    /// indexes, on entities.search and on entity_aliases.search, and the match runs over the name and every alias
+    /// together. A merged entity answers through its target: the merged name is an alias of it and the links moved
+    /// to it.
     /// </summary>
     private static FormattableString EntitiesQuery(OwnerScope scope, RecallQuery query)
     {
+        var terms = RecallTerms.Parse(query.Text);
         var sql = new QueryBuilder();
-        sql.Append("WITH cand(entity_id) AS (SELECT e.id FROM entities e CROSS JOIN LATERAL (SELECT websearch_to_tsquery('simple', ");
-        sql.Add(query.Text);
-        sql.Append(") AS tsq) q WHERE e.provider = ");
-        sql.Add(scope.Owner.Provider);
-        sql.Append(" AND e.user_id = ");
-        sql.Add(scope.Owner.UserId);
-        sql.Append(" AND e.merged_into IS NULL AND e.search @@ q.tsq UNION SELECT a.entity_id FROM entity_aliases a JOIN entities e ON e.id = a.entity_id ");
-        sql.Append("CROSS JOIN LATERAL (SELECT websearch_to_tsquery('simple', ");
-        sql.Add(query.Text);
-        sql.Append(") AS tsq) q WHERE e.provider = ");
-        sql.Add(scope.Owner.Provider);
-        sql.Append(" AND e.user_id = ");
-        sql.Add(scope.Owner.UserId);
-        sql.Append(" AND e.merged_into IS NULL AND a.search @@ q.tsq) ");
-        sql.Append("SELECT e.id AS id, e.name AS name, e.type AS type, ts_rank_cd(e.search || setweight(COALESCE(al.\"AliasVec\", ''::tsvector), 'A'), q.tsq) AS score, ");
-        sql.Append("COALESCE(lnk.item_ids, ARRAY[]::text[]) AS item_ids FROM cand JOIN entities e ON e.id = cand.entity_id ");
-        sql.Append("CROSS JOIN LATERAL (SELECT websearch_to_tsquery('simple', ");
-        sql.Add(query.Text);
-        sql.Append(") AS tsq) q ");
-        sql.Append("LEFT JOIN LATERAL (SELECT to_tsvector('simple', string_agg(a.alias, ' ')) AS \"AliasVec\" FROM entity_aliases a WHERE a.entity_id = e.id) al ON TRUE ");
-        sql.Append("LEFT JOIN LATERAL (SELECT array_agg(c.id ORDER BY c.id COLLATE \"C\") AS item_ids FROM links l JOIN captures c ON c.id = l.from_id ");
-        sql.Append("WHERE l.provider = ");
-        sql.Add(scope.Owner.Provider);
-        sql.Append(" AND l.user_id = ");
-        sql.Add(scope.Owner.UserId);
-        sql.Append(" AND l.kind = 'item-entity' AND l.to_id = e.id AND ((c.owner_provider = ");
-        sql.Add(scope.Owner.Provider);
-        sql.Append(" AND c.owner_user_id = ");
-        sql.Add(scope.Owner.UserId);
-        sql.Append(") OR (");
-        sql.Add(scope.IncludeUnowned);
-        sql.Append(" AND c.owner_provider IS NULL)) ) lnk ON TRUE ");
-        sql.Append("ORDER BY score DESC, e.id COLLATE \"C\" ASC LIMIT ");
+        sql.Append("WITH cand(entity_id) AS (SELECT e.id FROM entities e WHERE ");
+        AddKnowledgeOwner(sql, scope, "e");
+        sql.Append(" AND ");
+        AddCandidates(sql, terms, "e.search");
+        sql.Append(" UNION SELECT a.entity_id FROM entity_aliases a JOIN entities e ON e.id = a.entity_id WHERE ");
+        AddKnowledgeOwner(sql, scope, "e");
+        sql.Append(" AND ");
+        AddCandidates(sql, terms, "a.search");
+        sql.Append(") SELECT e.id AS id, e.name AS name, e.type AS type, ts_rank_cd(").Append(EntityVector).Append(", q.tsq) AS score, ");
+        sql.Append("COALESCE(lnk.item_ids, ARRAY[]::text[]) AS item_ids FROM cand JOIN entities e ON e.id = cand.entity_id");
+        AddRankJoin(sql, terms);
+        AddLinkedItems(sql, scope, "item-entity", "e.id");
+        sql.Append("WHERE e.merged_into IS NULL AND ");
+        AddMatch(sql, terms, EntityVector, EntityFields);
+        sql.Append(" ORDER BY score DESC, e.id COLLATE \"C\" ASC LIMIT ");
         sql.Add(query.Limit);
         return sql.Build();
     }
 
     /// <summary>The topic query: the name is group A, the description and the digest are group B, in one vector.</summary>
-    private static FormattableString TopicsQuery(OwnerScope scope, RecallQuery query) =>
-        $"""
-        SELECT t.id AS id, t.name AS name,
-               COALESCE(lnk.item_ids, ARRAY[]::text[]) AS item_ids,
-               ts_rank_cd(t.search, q.tsq) AS score
-        FROM topics t
-        CROSS JOIN LATERAL (SELECT websearch_to_tsquery('simple', {query.Text}) AS tsq) q
-        LEFT JOIN LATERAL (
-            SELECT array_agg(c.id ORDER BY c.id COLLATE "C") AS item_ids
-            FROM links l
-            JOIN captures c ON c.id = l.from_id
-            WHERE l.provider = {scope.Owner.Provider} AND l.user_id = {scope.Owner.UserId}
-              AND l.kind = 'item-topic' AND l.to_id = t.id
-              AND ((c.owner_provider = {scope.Owner.Provider} AND c.owner_user_id = {scope.Owner.UserId}) OR ({scope.IncludeUnowned} AND c.owner_provider IS NULL))
-        ) lnk ON TRUE
-        WHERE t.provider = {scope.Owner.Provider} AND t.user_id = {scope.Owner.UserId}
-          AND t.search @@ q.tsq
-        ORDER BY score DESC, t.id COLLATE "C" ASC
-        LIMIT {query.Limit}
-        """;
-
-    /// <summary>The rows of the items a claim, an entity or a topic found but the item query did not return: the
-    /// fields the item holds itself and the excerpt of those fields, so the hit reports its own fields and keeps
-    /// its excerpt even when the item query's limit left it out. The score is zero: the hit takes the score of the
-    /// claim, entity or topic that found it.</summary>
-    private static FormattableString GraphItemQuery(OwnerScope scope, RecallQuery query, string[] ids) =>
-        $"""
-        SELECT c.id AS id, c.title AS title, c.display_title AS display_title, c.note AS note, c.summary AS summary,
-               c.tags AS tags, c.source_type AS source_type, c.captured_at AS captured_at, c.archived_at AS archived_at,
-               cc.text AS text, 0::double precision AS score,
-               ts_headline('simple',
-                           COALESCE(c.title, '') || ' ' || COALESCE(c.display_title, '') || ' ' || COALESCE(c.note, '') || ' '
-                           || COALESCE(c.summary, '') || ' ' || array_to_string(c.tags, ' ') || ' ' || COALESCE(cc.text, ''),
-                           q.tsq, {HeadlineOptions}) AS excerpt
-        FROM captures c
-        LEFT JOIN capture_contents cc ON cc.item_id = c.id AND cc.name = 'text'
-        CROSS JOIN LATERAL (SELECT websearch_to_tsquery('simple', {query.Text}) AS tsq) q
-        WHERE ((c.owner_provider = {scope.Owner.Provider} AND c.owner_user_id = {scope.Owner.UserId}) OR ({scope.IncludeUnowned} AND c.owner_provider IS NULL))
-          AND c.id = ANY({ids})
-        """;
+    private static FormattableString TopicsQuery(OwnerScope scope, RecallQuery query)
+    {
+        var terms = RecallTerms.Parse(query.Text);
+        var sql = new QueryBuilder();
+        sql.Append("SELECT t.id AS id, t.name AS name, COALESCE(lnk.item_ids, ARRAY[]::text[]) AS item_ids, ts_rank_cd(t.search, q.tsq) AS score FROM topics t");
+        AddRankJoin(sql, terms);
+        AddLinkedItems(sql, scope, "item-topic", "t.id");
+        sql.Append("WHERE ");
+        AddKnowledgeOwner(sql, scope, "t");
+        sql.Append(" AND ");
+        AddCandidates(sql, terms, "t.search");
+        sql.Append(" AND ");
+        AddMatch(sql, terms, "t.search", "VALUES (t.name), (t.description), (t.digest)");
+        sql.Append(" ORDER BY score DESC, t.id COLLATE \"C\" ASC LIMIT ");
+        sql.Add(query.Limit);
+        return sql.Build();
+    }
 }
 
 /// <summary>One item row of the recall item queries (raw SQL result shape, not a store row).</summary>
@@ -492,6 +565,7 @@ public sealed class RecallItemRow
     public string? Text { get; set; }
     public double Score { get; set; }
     public string? Excerpt { get; set; }
+    public bool OwnMatch { get; set; }
 }
 
 /// <summary>One claim row of the recall claim query.</summary>
