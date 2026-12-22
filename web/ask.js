@@ -9,7 +9,18 @@ const input = $('ask-form').elements.q;
 let view = 0; // counts submits, reruns and page loads: a late response of an older one is dropped
 let shown = null; // the ask on screen
 
-const follower = followAsks({ onAsk: show, onError: fail, hidden: () => document.hidden });
+let listRead = 0; // only the newest read of the recent asks is shown
+
+// A new version of the ask on screen can come from a poll, so the list is read again also without a live message.
+const follower = followAsks({
+  onAsk: (ask) => {
+    const changed = ask.status !== shown?.status;
+    show(ask);
+    if (changed) refreshRecent();
+  },
+  onError: fail,
+  hidden: () => document.hidden,
+});
 
 startServiceWorker();
 renderAuthLink($('auth-link'));
@@ -17,7 +28,10 @@ $('ask-form').addEventListener('submit', submit);
 $('ask-again').addEventListener('click', again);
 window.addEventListener('popstate', load);
 connectLive({
-  onState: (open) => follower.setLive(open),
+  onState: (open) => {
+    follower.setLive(open);
+    if (open) refreshRecent(); // a socket that reconnects may have missed messages
+  },
   onAsk: (message) => { follower.notify(message); refreshRecent(); },
 });
 load();
@@ -124,8 +138,10 @@ async function fail(error) {
 }
 
 async function refreshRecent() {
+  const read = ++listRead;
   try {
     const asks = await listAsks();
+    if (read !== listRead) return;
     renderRecentAsks($('recent-asks'), asks);
     $('recent').hidden = asks.length === 0;
   } catch {
