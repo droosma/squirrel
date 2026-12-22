@@ -9,7 +9,7 @@ using Squirrel.Core;
 
 namespace Squirrel.Tests;
 
-/// <summary>GET /api/live: handshake checks, the message sequence, the per-caller scoping, the idle loop and allow-list removal.</summary>
+/// <summary>GET /api/live: handshake checks, the message sequence (items and asks), the per-caller scoping, the idle loop and allow-list removal.</summary>
 public sealed class LiveTests : IDisposable
 {
     private readonly FakeTimeProvider time = new();
@@ -288,5 +288,57 @@ public sealed class LiveTests : IDisposable
         await Tick(calls + 3);
         Assert.Equal("""{"type":"created","id":"a1"}""", await Receive(socketA));
         Assert.Equal("""{"type":"created","id":"a1"}""", await Receive(socketB));
+    }
+
+    private IAskStore Asks => host.Factory.Services.GetRequiredService<IAskStore>();
+
+    private static string AskMessage(string id, string status) => $$"""{"type":"ask","id":"{{id}}","status":"{{status}}"}""";
+
+    [Fact]
+    public async Task An_ask_status_change_reaches_only_the_asking_user()
+    {
+        var scopeA = new OwnerScope(new("github", "42"), true);
+        var scopeB = new OwnerScope(new("github", "43"), false);
+        allowList = AllowList.Parse("github:42,github:43");
+        using var socketA = await Connect("github:42");
+        await WaitForCalls(1);
+        using var socketB = await Connect("github:43");
+        await AdvanceUntil(() => store.ReadsOf(scopeB) >= 1);
+
+        var ask = await Asks.CreateAsync(scopeA.Owner, "What do I know?", default);
+        var before = store.ReadsOf(scopeA);
+        await AdvanceUntil(() => store.ReadsOf(scopeA) > before);
+        Assert.Equal(AskMessage(ask.Id, "pending"), await Receive(socketA));
+
+        await Asks.CompleteAsync(ask.Id, "Nothing.", [], "{}", default);
+        before = store.ReadsOf(scopeA);
+        await AdvanceUntil(() => store.ReadsOf(scopeA) > before);
+        Assert.Equal(AskMessage(ask.Id, "answered"), await Receive(socketA));
+        Assert.Null(await Receive(socketB, 200));
+    }
+
+    [Fact]
+    public async Task The_first_read_reports_only_open_asks_and_an_unchanged_status_sends_nothing()
+    {
+        var owner = new ItemOwner("github", "42");
+        var ids = new Dictionary<string, string>();
+        foreach (var status in new[] { "pending", "answering", "waiting-quota", "answered", "failed" })
+        {
+            var ask = await Asks.CreateAsync(owner, status, default);
+            await Asks.SetStatusAsync(ask.Id, status, null, default);
+            ids[ask.Id] = status;
+            time.Advance(TimeSpan.FromSeconds(1)); // distinct createdAt: the messages come oldest first
+        }
+
+        using var socket = await Connect();
+        foreach (var (id, status) in ids.Take(3))
+        {
+            Assert.Equal(AskMessage(id, status), await Receive(socket));
+        }
+
+        var calls = store.Calls;
+        await Tick(calls + 1);
+        await Tick(calls + 2);
+        Assert.Null(await Receive(socket, 200));
     }
 }
