@@ -21,8 +21,8 @@ The pipeline worker, the content store and later graph or vector stores run only
 
 ## Capture path: order of writes
 
-1. Store the item (create; on conflict return 200 with the existing status, and do not enqueue again).
-2. On a host with a reading queue store, unless the body has `queue: false`: add the caller's queue entry ("Reading queue"). It comes before the enqueue, so the entry exists when the run settles. If it fails, log the error and go on.
+1. Store the item (create; on conflict return 200 with the existing status, and do not enqueue again). On a host with a reading queue store, a conflict with the caller's own item first adds the queue entry when none exists, unless the body has `queue: false`.
+2. On a host with a reading queue store, unless the body has `queue: false`: add the caller's queue entry ("Reading queue"). It comes before the enqueue, so the entry exists when the run settles. The item is stored, so a client disconnect does not cancel this write. If it fails, log the error and go on: a retry of the capture repairs it (step 1).
 3. Enqueue the message.
 4. If step 3 fails, return 201 anyway and log the error. The sweep (D19) re-enqueues items that stay in `captured`.
 
@@ -437,6 +437,7 @@ Primary key `(owner_provider, owner_user_id, item_id)`. Index `(owner_provider, 
 | Operation | Effect |
 |---|---|
 | `AddAsync(owner, itemId)` | Inserts an unread entry, or clears `done_at` of the existing one (`queued_at` and the estimate stay). False when the item does not exist. The store does not check who owns the item: the endpoint does, before the call (D97, D98) |
+| `AddIfMissingAsync(owner, itemId)` | Inserts an unread entry when the owner has none for the item. An existing entry, unread or done, stays unchanged. True only when it inserted |
 | `MarkDoneAsync(owner, itemId)` | Sets `done_at` on the owner's unread entry. False when there is none |
 | `ListAsync(owner, query)` | One page of the owner's entries with `done_at` null whose item is settled (status not `captured` or `processing`), joined with the item. `query`: sort (`newest` or `oldest` by `queued_at`, ties by item id ascending, ordinal), topic id (the owner's `item-topic` links), tag, continuation token, page size. A token the store cannot read, or of another sort, topic or tag, throws `InvalidContinuationTokenException` |
 | `SetEstimateAsync(itemId, estimate)` | Writes the estimate to every entry of the item, of every owner, done entries included. Returns the number of entries |

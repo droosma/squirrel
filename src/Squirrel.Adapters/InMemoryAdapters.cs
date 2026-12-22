@@ -280,6 +280,19 @@ public sealed class InMemoryReadingQueueStore : IReadingQueueStore
             }
         }));
 
+    public Task<bool> AddIfMissingAsync(ItemOwner owner, string itemId, CancellationToken ct)
+    {
+        var added = false;
+        items.WithItem(itemId, () =>
+        {
+            lock (gate)
+            {
+                added = entries.TryAdd((owner, itemId), new Entry(CaptureValidator.FormatTimestamp(time.GetUtcNow()), false, null));
+            }
+        });
+        return Task.FromResult(added);
+    }
+
     public Task<bool> MarkDoneAsync(ItemOwner owner, string itemId, CancellationToken ct)
     {
         lock (gate)

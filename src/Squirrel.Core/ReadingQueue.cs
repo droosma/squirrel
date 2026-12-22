@@ -31,6 +31,12 @@ public interface IReadingQueueStore
     /// </summary>
     Task<bool> AddAsync(ItemOwner owner, string itemId, CancellationToken ct);
 
+    /// <summary>
+    /// Inserts an unread entry when the owner has none for this item. An existing entry, unread or done, stays unchanged.
+    /// True only when it inserted. The store does not check who owns the item: the caller does.
+    /// </summary>
+    Task<bool> AddIfMissingAsync(ItemOwner owner, string itemId, CancellationToken ct);
+
     /// <summary>Marks the owner's unread entry done. False when there is none.</summary>
     Task<bool> MarkDoneAsync(ItemOwner owner, string itemId, CancellationToken ct);
 

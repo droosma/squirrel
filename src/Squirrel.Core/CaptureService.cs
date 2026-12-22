@@ -41,24 +41,19 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
             // D100: a retry by the same owner keeps the idempotent 200; another owner's id answers 409 id-taken and
             // leaks nothing of the other item. An item with no owner (stored before v8, D98) is a clash for every
             // caller: the service does not know the instance owner, and a 200 would leak the legacy item's status.
-            return created.ExistingOwner == owner
-                ? new CaptureResult(CaptureOutcome.Existing, new CaptureResponse(item.Id, created.Status), null)
-                : new CaptureResult(CaptureOutcome.IdTaken, null, new ErrorResponse("id-taken", IdTakenMessage));
+            if (created.ExistingOwner != owner)
+            {
+                return new CaptureResult(CaptureOutcome.IdTaken, null, new ErrorResponse("id-taken", IdTakenMessage));
+            }
+
+            // Repairs a queue add that failed on the first attempt. A done entry stays done.
+            await QueueNewCaptureAsync(request!, item.Id, queue => queue.AddIfMissingAsync(owner, item.Id, CancellationToken.None));
+            return new CaptureResult(CaptureOutcome.Existing, new CaptureResponse(item.Id, created.Status), null);
         }
 
         // Before the enqueue, so the entry exists when the run settles (pipeline contract, "Order of writes").
-        if (readingQueue is not null && request!.Queue != false)
-        {
-            try
-            {
-                await readingQueue.AddAsync(owner, item.Id, cancellationToken);
-            }
-            catch (Exception ex)
-            {
-                // The item is stored. POST /api/captures/{id}/queue adds it later.
-                logger.LogError(ex, "Adding capture {ItemId} to the reading queue failed. The item is stored.", item.Id);
-            }
-        }
+        // Not cancellable: the item is stored, so a client disconnect must not leave it out of the queue.
+        await QueueNewCaptureAsync(request!, item.Id, queue => queue.AddAsync(owner, item.Id, CancellationToken.None));
 
         try
         {
@@ -71,6 +66,25 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         }
 
         return new CaptureResult(CaptureOutcome.Created, new CaptureResponse(item.Id, CaptureStatus.Captured), null);
+    }
+
+    /// <summary>Writes the queue entry of a stored capture, unless the host has no reading queue or the body has <c>queue: false</c>. A failure does not fail the capture.</summary>
+    private async Task QueueNewCaptureAsync(CaptureRequest request, string itemId, Func<IReadingQueueStore, Task> add)
+    {
+        if (readingQueue is null || request.Queue == false)
+        {
+            return;
+        }
+
+        try
+        {
+            await add(readingQueue);
+        }
+        catch (Exception ex)
+        {
+            // The item is stored. A retry of the capture, or POST /api/captures/{id}/queue, adds it later.
+            logger.LogError(ex, "Adding capture {ItemId} to the reading queue failed. The item is stored.", itemId);
+        }
     }
 
     public async Task<CaptureListResponse> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken)

@@ -44,6 +44,7 @@ public class QueueEndpointsTests
         public Task<bool> AddAsync(ItemOwner owner, string itemId, CancellationToken ct)
         {
             MessagesAtAdd.Add(processing.Messages.Count);
+            ct.ThrowIfCancellationRequested();
             if (FailAddWith is not null)
             {
                 throw FailAddWith;
@@ -57,6 +58,9 @@ public class QueueEndpointsTests
             Entries[(owner, itemId)] = false;
             return Task.FromResult(true);
         }
+
+        public Task<bool> AddIfMissingAsync(ItemOwner owner, string itemId, CancellationToken ct) =>
+            FailAddWith is not null ? throw FailAddWith : Task.FromResult(items.Items.ContainsKey(itemId) && Entries.TryAdd((owner, itemId), false));
 
         public Task<bool> MarkDoneAsync(ItemOwner owner, string itemId, CancellationToken ct)
         {
@@ -158,6 +162,52 @@ public class QueueEndpointsTests
 
         Assert.Single(processing.Messages);
         Assert.Equal(LogLevel.Error, Assert.Single(logger.Entries).Level);
+    }
+
+    [Fact]
+    public async Task A_retry_after_a_failed_queue_write_adds_the_entry()
+    {
+        var id = Guid.NewGuid().ToString();
+        queue.FailAddWith = new InvalidOperationException("down");
+        Assert.Equal(201, (await captures.PostAsync(A, Body(id), default)).StatusCode);
+        Assert.Empty(await Ids(A));
+        queue.FailAddWith = null;
+
+        Assert.Equal(200, (await captures.PostAsync(A, Body(id), default)).StatusCode);
+
+        Assert.Equal([id], await Ids(A));
+    }
+
+    [Fact]
+    public async Task A_failed_queue_write_on_a_retry_is_logged_and_still_gives_200()
+    {
+        var id = await Capture(A);
+        queue.FailAddWith = new InvalidOperationException("down");
+
+        Assert.Equal(200, (await captures.PostAsync(A, Body(id), default)).StatusCode);
+
+        Assert.Equal(LogLevel.Error, Assert.Single(logger.Entries).Level);
+    }
+
+    [Fact]
+    public async Task A_retry_with_queue_false_adds_no_entry()
+    {
+        var id = Guid.NewGuid().ToString();
+        await captures.PostAsync(A, Body(id, ""","queue":false"""), default);
+
+        await captures.PostAsync(A, Body(id, ""","queue":false"""), default);
+
+        Assert.Empty(await Ids(A));
+    }
+
+    [Fact]
+    public async Task A_client_that_disconnects_after_the_item_is_stored_still_gets_the_entry()
+    {
+        var id = Guid.NewGuid().ToString();
+
+        await captures.PostAsync(A, Body(id), new CancellationToken(canceled: true));
+
+        Assert.Equal([id], await Ids(A));
     }
 
     [Fact]

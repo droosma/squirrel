@@ -19,6 +19,17 @@ public sealed class PostgresReadingQueueStore(IDbContextFactory<SquirrelDbContex
             """, ct) == 1;
     }
 
+    public async Task<bool> AddIfMissingAsync(ItemOwner owner, string itemId, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var now = SquirrelDbContext.ToTimestamp(CaptureValidator.FormatTimestamp(time.GetUtcNow()));
+        return await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO reading_queue (owner_provider, owner_user_id, item_id, queued_at)
+            SELECT {owner.Provider}, {owner.UserId}, id, {now} FROM captures WHERE id = {itemId} FOR KEY SHARE
+            ON CONFLICT (owner_provider, owner_user_id, item_id) DO NOTHING
+            """, ct) == 1;
+    }
+
     public async Task<bool> MarkDoneAsync(ItemOwner owner, string itemId, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
