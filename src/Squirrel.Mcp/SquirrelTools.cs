@@ -17,7 +17,7 @@ public delegate CallerIdentity? CallerResolver(ClaimsPrincipal user);
 /// There is no write tool.
 /// </summary>
 [McpServerToolType]
-public sealed class SquirrelTools(CaptureEndpoints endpoints, TopicEndpoints topics, RecallEndpoints recall, QueueEndpoints queue, IHttpContextAccessor http, CallerResolver resolve)
+public sealed class SquirrelTools(CaptureEndpoints endpoints, TopicEndpoints topics, RecallEndpoints recall, QueueEndpoints queue, AskEndpoints asks, IHttpContextAccessor http, CallerResolver resolve)
 {
     private CallerIdentity? Caller => http.HttpContext is { } context ? resolve(context.User) : null;
 
@@ -94,6 +94,14 @@ public sealed class SquirrelTools(CaptureEndpoints endpoints, TopicEndpoints top
         };
         return Output(await queue.ListAsync(Caller, name => values.GetValueOrDefault(name) ?? [], cancellationToken));
     }
+
+    [McpServerTool(Name = "list_asks", ReadOnly = true), Description("List the owner's kept questions and answers, newest first. " + UntrustedContent.Rule)]
+    public async Task<string> ListAsks([Description("Value from an earlier result.")] string? continuationToken = null, CancellationToken cancellationToken = default) =>
+        Output(await asks.ListAsync(Caller, name => name == "continuationToken" && continuationToken is not null ? [continuationToken] : [], cancellationToken));
+
+    [McpServerTool(Name = "get_ask", ReadOnly = true), Description("Get one kept question with its answer, citations and evidence. " + UntrustedContent.Rule)]
+    public async Task<string> GetAsk([Description("The ask id.")] string id, CancellationToken cancellationToken = default) =>
+        Output(await asks.GetAsync(Caller, id, cancellationToken));
 
     /// <summary>The one place that turns an endpoint result into tool output. A non-200 result becomes a tool error with its message.</summary>
     private static string Output(EndpointResult result) =>

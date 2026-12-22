@@ -259,13 +259,15 @@ The web host serves a read-only MCP endpoint at `/mcp` (Streamable HTTP). The Az
      --header "Authorization: Bearer <token>"
    ```
 
-3. Run `claude mcp list` and check that `squirrel` shows `Connected`. In a session, `/mcp` shows the seven tools: `search_items`, `get_item`, `list_tags`, `list_topics`, `get_topic`, `recall` and `list_queue`.
+3. Run `claude mcp list` and check that `squirrel` shows `Connected`. In a session, `/mcp` shows the nine tools: `search_items`, `get_item`, `list_tags`, `list_topics`, `get_topic`, `recall`, `list_queue`, `list_asks` and `get_ask`.
 4. Ask Claude Code what you saved, for example "What do I know about retries? Use squirrel recall and cite the item ids."
 
 The `recall` tool takes `q` (the search words, 1 to 200 characters) and `limit` (the most results per group: default 20, max 50).
 It returns the same ranked items, claims, entities and topics as the Ask view, with excerpts and scores.
 
 The `list_queue` tool returns your unread reading queue with summaries and time estimates. It takes `topic` (a topic id), `tag`, `sort` (`newest` or `oldest`) and `continuationToken`. It cannot add an item or mark one done.
+
+The `list_asks` tool returns your kept questions and answers, newest first, and takes `continuationToken`. The `get_ask` tool takes the `id` of one ask and returns its answer, citations and evidence. No tool starts or reruns an ask.
 
 The command stores the token in the Claude Code config (scope `local` by default). Do not use `--scope project`: that writes the token to `.mcp.json`, which people commit.
 

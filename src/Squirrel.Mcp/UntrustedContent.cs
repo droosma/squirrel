@@ -28,6 +28,8 @@ public static partial class UntrustedContent
         ["description"] = "model-generated",
         ["digest"] = "model-generated",
         ["digestPreview"] = "model-generated",
+        ["question"] = "owner-question",
+        ["answer"] = "model-generated",
     };
 
     private const string ModelGenerated = "model-generated";
