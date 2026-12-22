@@ -37,6 +37,14 @@ if (hasKnowledge)
     builder.Services.AddSingleton<TopicEndpoints>();
 }
 
+// Recall needs a recall store. Cosmos has none (D47), so the route does not exist there.
+var hasRecall = builder.Services.Any(d => d.ServiceType == typeof(IRecallStore));
+if (hasRecall)
+{
+    builder.Services.AddSingleton<RecallService>();
+    builder.Services.AddSingleton<RecallEndpoints>();
+}
+
 var app = builder.Build();
 
 // D98: with neither instance-owner setting, items stored without an owner are visible to nobody. The operator must notice.
@@ -107,6 +115,12 @@ if (hasKnowledge)
         ToResult(await endpoints.GetAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
     api.MapPost("/topics/digest", async (HttpContext context, DigestEndpoints endpoints) =>
         ToResult(await endpoints.PostAsync(SquirrelAuth.Caller(context.User), context.RequestAborted)));
+}
+
+if (hasRecall)
+{
+    api.MapGet("/recall", async (HttpContext context, RecallEndpoints endpoints) =>
+        ToResult(await endpoints.SearchAsync(SquirrelAuth.Caller(context.User), name => context.Request.Query[name].ToArray()!, context.RequestAborted)));
 }
 
 // Without an active service worker, a share cannot be saved. Same rule as staticwebapp.config.json.

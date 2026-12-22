@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Added
+
+- `GET /api/recall?q=...&limit=...` on the self-hosted host: one ranked search over the caller's items, claims, entities and topics (capture contract v9). A missing, empty or too long `q`, or an invalid `limit`, answers 400 `invalid-query` (#470).
+
 ### Fixed
 
 - `GET /api/captures` on the self-hosted store answers 400 `invalid-continuation-token` for every continuation token it cannot use, never a 500: the token binds the filter set it came from, so a token from a different filter set is rejected instead of returning a wrong page, and its timestamp is normalised to UTC, so a crafted token with a time-zone offset pages correctly instead of causing a 500. The Azure (Cosmos) store keeps the service's native continuation token (#447, #450).
