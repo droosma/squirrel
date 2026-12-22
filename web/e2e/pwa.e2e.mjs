@@ -1859,6 +1859,7 @@ test('ask: the answer arrives live with two links; a recent ask reopens and is a
     assert.equal(await p.evaluate(`!!(document.getElementById('answer').compareDocumentPosition(document.getElementById('evidence')) & Node.DOCUMENT_POSITION_FOLLOWING)`), true);
     await p.waitFor(`document.querySelectorAll('#recent-asks > li').length === 2 && document.querySelector('#recent-asks .badge').textContent === 'answered'`, { what: 'recent asks' });
     await shot('answer', 360);
+    await viewport(360, 800);
     assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 360`), true, 'no sideways scroll');
     await shot('answer', 1280);
 
@@ -1879,6 +1880,7 @@ test('ask: the answer arrives live with two links; a recent ask reopens and is a
     assert.equal(requests('POST', '/api/asks/old/rerun').length, 1);
     mock.answerAsk('a3');
     await p.waitFor(`document.querySelectorAll('#answer-body a').length === 2`, { what: 'the poll reads the answer', timeout: 15000 });
+    await p.waitFor(`document.querySelector('#recent-asks .badge').textContent === 'answered'`, { what: 'the list follows a polled answer' });
   } finally {
     await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
     mock.state.live = false;
