@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Added
 
+- Reading queue on the self-hosted host (capture contract v10): a new capture enters the caller's queue unless its body has `"queue": false`, also from a v1 body. `GET /api/queue` lists the unread items that are settled, `POST /api/captures/{id}/queue` adds an item and `POST /api/captures/{id}/done` marks it done. A `PATCH` with `"archived": true` also marks it done (#479).
 - `GET /api/recall?q=...&limit=...` on the self-hosted host: one ranked search over the caller's items, claims, entities and topics (capture contract v9). A missing, empty or too long `q`, or an invalid `limit`, answers 400 `invalid-query` (#470).
 - MCP tool `recall` (`q`, `limit`): the same ranked evidence as `GET /api/recall` for the token's user, with titles, excerpts, claim text and names marked as untrusted data (#472).
 - Ask view in the PWA (`/ask.html`): a search box over `GET /api/recall` with four groups of results (Items, Claims, People and things, Topics). A result opens the item on its own page (`/index.html?item=<id>`) (#471).
