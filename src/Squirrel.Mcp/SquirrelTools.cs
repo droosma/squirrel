@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
@@ -12,11 +13,11 @@ namespace Squirrel.Mcp;
 public delegate CallerIdentity? CallerResolver(ClaimsPrincipal user);
 
 /// <summary>
-/// The read-only MCP tools. Each one calls <see cref="CaptureEndpoints"/> with the caller from the request, so it returns what the matching /api call returns.
+/// The read-only MCP tools. Each one calls the endpoint class of its /api route with the caller from the request, so it returns what the matching /api call returns.
 /// There is no write tool.
 /// </summary>
 [McpServerToolType]
-public sealed class SquirrelTools(CaptureEndpoints endpoints, TopicEndpoints topics, IHttpContextAccessor http, CallerResolver resolve)
+public sealed class SquirrelTools(CaptureEndpoints endpoints, TopicEndpoints topics, RecallEndpoints recall, IHttpContextAccessor http, CallerResolver resolve)
 {
     private CallerIdentity? Caller => http.HttpContext is { } context ? resolve(context.User) : null;
 
@@ -61,6 +62,20 @@ public sealed class SquirrelTools(CaptureEndpoints endpoints, TopicEndpoints top
     [McpServerTool(Name = "get_topic", ReadOnly = true), Description("Get one topic with its digest, items, and entities grouped by type (books, skills, repos and projects) with confirm status. " + UntrustedContent.Rule)]
     public async Task<string> GetTopic([Description("The topic id.")] string id, CancellationToken cancellationToken = default) =>
         Output(await topics.GetAsync(Caller, id, cancellationToken));
+
+    [McpServerTool(Name = "recall", ReadOnly = true), Description("Find what the owner saved about a subject: ranked items, claims, entities and topics with excerpts. Same parameters as GET /api/recall. Cite item ids. " + UntrustedContent.Rule)]
+    public async Task<string> Recall(
+        [Description("Search words, 1 to 200 characters.")] string q,
+        [Description("Most results per group; default 20, max 50.")] int? limit = null,
+        CancellationToken cancellationToken = default)
+    {
+        var values = new Dictionary<string, string[]>
+        {
+            ["q"] = [q],
+            ["limit"] = limit is { } number ? [number.ToString(CultureInfo.InvariantCulture)] : [],
+        };
+        return Output(await recall.SearchAsync(Caller, name => values.GetValueOrDefault(name) ?? [], cancellationToken));
+    }
 
     /// <summary>The one place that turns an endpoint result into tool output. A non-200 result becomes a tool error with its message.</summary>
     private static string Output(EndpointResult result) =>
