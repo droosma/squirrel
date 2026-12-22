@@ -1549,6 +1549,18 @@ test('list: a created message pops the new row in at the top, once, only when it
   mock.state.live = true;
   mock.seed([{ id: 'n0', url: 'https://example.com/n0', title: 'Popin old', capturedAt: '2026-11-30T10:00:00.000Z', status: 'summarised' }]);
   try {
+    // A share left by an earlier test would sync during this one, and that list reload adds n1 before this page's
+    // own socket is up. Empty the outbox first, so only the socket can add the new row.
+    await p.goto(`${base}/__mock/blank`);
+    await p.evaluate(`new Promise((resolve, reject) => {
+      const r = indexedDB.open('squirrel');
+      r.onsuccess = () => {
+        const tx = r.result.transaction('captures', 'readwrite');
+        tx.objectStore('captures').clear();
+        tx.oncomplete = () => { r.result.close(); resolve(true); };
+      };
+      r.onerror = () => reject(r.error);
+    })`);
     await p.goto(`${base}/index.html?q=Popin`);
     await p.waitFor(`${rowText}.includes('Popin old')`, { what: 'first page' });
     await until(() => mock.liveClients() > 0, 'socket open without a watched item');
@@ -1667,5 +1679,49 @@ test('topics: Build digest shows a busy state, then the topic page shows the dig
     mock.state.items.delete('tp1');
     mock.state.items.delete('tp2');
     mock.state.digestRun = null;
+  }
+});
+
+test('ask: type a query, see four groups; tap an item and land on it; a 400 shows an inline message (#471)', async () => {
+  mock.seed([{ id: 'r1', url: 'https://example.com/ddia', title: 'Designing Data-Intensive Applications', status: 'summarised' }]);
+  const headings = `[...document.querySelectorAll('#evidence h2')].map((h) => h.textContent)`;
+  const columns = `new Set([...document.querySelectorAll('#evidence > section')].map((s) => s.offsetLeft)).size`;
+  const viewport = (width, height) => browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 }, p.sessionId);
+  // SHOT=<prefix> saves the Ask view at 360 px and 1280 px as PR proof.
+  const shot = async (width) => {
+    if (!process.env.SHOT) return;
+    const height = await p.evaluate(`document.documentElement.scrollHeight`);
+    await viewport(width, height);
+    const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+    await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-ask-${width}.png`, Buffer.from(data.data, 'base64'));
+  };
+  try {
+    await viewport(360, 800);
+    await p.goto(`${base}/index.html`);
+    await p.evaluate(`document.querySelector('header .site-nav a[href="/ask.html"]').click()`);
+    await p.waitFor(`location.pathname === '/ask.html' && document.readyState === 'complete'`, { what: 'ask page' });
+    await p.type('#ask-form input', 'kleppmann');
+    await p.press('Enter');
+    await p.waitFor(`document.querySelectorAll('#evidence > section').length === 4`, { what: 'four groups' });
+    assert.deepEqual(await p.evaluate(headings), ['Items', 'Claims', 'People and things', 'Topics']);
+    assert.equal(await p.evaluate(`window.pwned`), undefined, 'the excerpt is text, not markup');
+    assert.equal(await p.evaluate(columns), 1);
+    assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 360`), true, 'no sideways scroll');
+    await shot(360);
+
+    await viewport(1280, 800);
+    assert.equal(await p.evaluate(columns), 4);
+    await shot(1280);
+
+    await p.evaluate(`document.querySelector('#evidence h3 a').click()`);
+    await p.waitFor(`location.search === '?item=r1' && document.querySelectorAll('#server-list > li').length === 1`, { what: 'item view' });
+    assert.deepEqual(await serverTitles(), ['Designing Data-Intensive Applications']);
+    assert.equal(await p.evaluate(`document.getElementById('filters').hidden`), true);
+
+    await p.goto(`${base}/ask.html?q=${'x'.repeat(201)}`);
+    await p.waitFor(`document.getElementById('ask-status').textContent === 'q must be 1 to 200 characters.'`, { what: 'inline message' });
+  } finally {
+    await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
+    mock.state.items.delete('r1');
   }
 });

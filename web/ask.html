@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#6b4423">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1c1610">
+  <title>Squirrel: ask</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/squirrel.css">
+  <script type="module" src="/ask.js"></script>
+</head>
+<body class="ask">
+  <header>
+    <a class="brand" href="/index.html"><img src="/icons/icon.svg" alt="" width="28" height="28">Squirrel</a>
+    <nav class="site-nav" aria-label="Pages">
+      <a href="/topics.html">Topics</a>
+      <a href="/ask.html" aria-current="page">Ask</a>
+    </nav>
+    <span id="auth-link"></span>
+  </header>
+  <main>
+    <p id="banner" class="banner" hidden></p>
+    <h1>Ask</h1>
+    <form id="ask-form" class="search-row" method="get" action="/ask.html" role="search">
+      <input type="search" name="q" maxlength="200" required placeholder="What do I know about..." aria-label="Ask">
+      <button type="submit">Search</button>
+    </form>
+    <p id="ask-status" class="status" role="status"></p>
+    <!-- Reserved for the answer panel (asks slice). -->
+    <section id="answer" hidden></section>
+    <div id="evidence" class="evidence"></div>
+  </main>
+</body>
+</html>
