@@ -115,6 +115,7 @@ Each step result goes into the step history (`docs/pipeline-contract.md`); `GET 
 
 | Key | Meaning |
 |---|---|
+| `Worker:Lanes` | The lanes the worker claims from, comma-separated, in priority order. Default `ask,default,media,knowledge`: `ask` answers questions (see "Ask"), `default` is the pipeline run of most items, `media` of videos, podcasts and reels, `knowledge` the knowledge jobs. Exactly the previous default `default,media,knowledge` is read as the new one. |
 | `Worker:Lease`, `Worker:MaxAttempts` | Job lease (default 10 min) and runs per job (default 5). Then the job is poisoned and the item is `failed`. |
 | `Worker:RetryBaseDelay`, `Worker:RetryMaxDelay` | Back-off after a transient error: 30 s, doubled per attempt, at most 30 min. |
 | `Worker:PollInterval`, `Worker:SweepInterval`, `Worker:StuckAfter` | Empty-queue wait (5 s); the sweep (every 10 min) queues items that stay in `captured` longer than 10 min. |
@@ -242,10 +243,16 @@ The routes are in [docs/capture-contract.md](docs/capture-contract.md). Claude C
 
 ## Ask
 
-The **Ask** link in the PWA header opens `/ask.html`: search for "what do I know about X" in your own store (self-hosted target only).
-The results come in four groups: **Items**, **Claims**, **People and things** and **Topics**. An item or a claim opens the item on its own page.
+The **Ask** link in the PWA header opens `/ask.html`: ask "what do I know about X" about your own store (self-hosted target only).
+A submit searches at once and also starts an ask, which the pipeline worker answers.
+
+- The written answer shows above the search results. Each `[n]` cites a saved item. When the worker finds no matching items or claims, the answer says that nothing in your collection answers the question, without a model call.
+- An answer needs a running worker that serves the lane `ask` (`Worker:Lanes`). Until then the ask stays pending. After a Claude usage limit, the worker tries again later.
+- Each user sees only their own asks. **Recent asks** reopens a kept one. **Ask again** makes a new ask on the collection as it is now.
+
+The search results come in four groups: **Items**, **Claims**, **People and things** and **Topics**. An item or a claim opens the item on its own page.
 The search covers titles, notes, summaries, tags, page text, claims, entities and topics, and includes archived items.
-It ranks what matches your words; it does not write an answer. Type 1 to 200 characters. A quoted phrase matches as a phrase, `-word` excludes a word and `or` separates alternatives.
+The search ranks what matches your words. Type 1 to 200 characters. A quoted phrase matches as a phrase, `-word` excludes a word and `or` separates alternatives.
 
 ## Connect Claude Code (MCP)
 
