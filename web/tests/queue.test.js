@@ -1,3 +1,4 @@
+import { queueItem } from '../lib/list-api.js';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMockApi } from '../e2e/mock-api.mjs';
@@ -73,4 +74,12 @@ test('mock queue: settled entries only, paging, tag filter, done and archive', a
   assert.equal((await markDone('b', call)).ok, true);
   await call('/api/captures/a', { method: 'PATCH', body: JSON.stringify({ archived: true }) });
   assert.deepEqual((await loadQueue({}, call)).items, []);
+});
+
+test('queueItem posts to the queue route: ok on 204, a failure keeps its status', async () => {
+  const calls = [];
+  const answer = (status) => async (url, init) => { calls.push([init.method, url]); return { status, ok: status === 204, type: 'basic', json: async () => null }; };
+  assert.deepEqual(await queueItem('a/b', answer(204)), { ok: true });
+  assert.deepEqual(calls, [['POST', '/api/captures/a%2Fb/queue']]);
+  assert.deepEqual(await queueItem('a', answer(404)), { status: 404, error: null });
 });

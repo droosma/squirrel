@@ -1,14 +1,14 @@
 // Note page: the service worker sends the user here after a share (note.html?id=<id>&from=share).
 // The list links here too (note.html?id=<id>) for a pending item. After a save, a share closes the page, so Android
 // returns to the app the user shared from. From the list, the page goes back to the list (lib/after-save.js).
-// The share is already saved on the device (D11). This page only adds tags and a note.
+// The share is already saved on the device (D11). This page only adds tags, a note and the reading queue switch.
 // The preview uses only what the share gives (D41): no network fetch for page metadata.
 // Typed input is kept as a draft (D44), so a reload (for example an app update) does not lose it.
 import { afterSaveAction, leaveAfterSave, LIST_URL } from './lib/after-save.js';
-import { NOTE_MAX, normalizeNote, resolveUrl, SCHEMA_VERSION, STATE } from './lib/capture.js';
+import { captureBody, NOTE_MAX, normalizeNote, resolveUrl, SCHEMA_VERSION, STATE } from './lib/capture.js';
 import { getRecord, putRecord } from './lib/db.js';
 import { createDraft } from './lib/draft.js';
-import { failureMessage, patchCapture } from './lib/list-api.js';
+import { failureMessage, markDone, patchCapture, queueItem } from './lib/list-api.js';
 import { link, onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem, startServiceWorker, text } from './lib/page.js';
 import { noteDraftKey } from './lib/sync.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
@@ -20,6 +20,7 @@ const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get('id');
 let saved = false;
 let editor = null;
+let queueChanged = false;
 const draft = createDraft(noteDraftKey(id));
 
 startServiceWorker();
@@ -69,6 +70,7 @@ async function show() {
   const restored = await draft.load();
   $('note').value = restored?.note ?? record.note ?? '';
   updateCount();
+  $('queue').checked = record.queue !== false;
 
   // Cached suggestions first, so the chips show at once, also offline. Then refresh in the background.
   editor = createTagEditor({
@@ -90,6 +92,7 @@ function saveDraft() {
 }
 
 async function save(noteValue, tags) {
+  const queue = $('queue').checked;
   const { note, error } = normalizeNote(noteValue);
   $('note-error').hidden = !error;
   $('note-error').textContent = error ?? '';
@@ -97,12 +100,13 @@ async function save(noteValue, tags) {
 
   const record = await getRecord(id);
   if (!record) {
-    await saveSynced(note, tags);
+    await saveSynced(note, tags, queue);
     return;
   }
   // A v1 record from an older service worker becomes v2 here, because it now has tags.
   await putRecord({
-    ...record, schemaVersion: SCHEMA_VERSION, note, tags, seen: true, state: STATE.pendingSync, error: undefined, updatedAt: new Date().toISOString(),
+    ...record, ...captureBody({ url: record.url, note, tags, queue }),
+    schemaVersion: SCHEMA_VERSION, seen: true, state: STATE.pendingSync, error: undefined, updatedAt: new Date().toISOString(),
   });
   // putRecord resolved on the transaction's complete event: the record is committed, so closing the page cannot lose it.
   saved = true;
@@ -113,11 +117,14 @@ async function save(noteValue, tags) {
   await leaveAfterSave(afterSaveAction(location.search), { win: window, showConfirmation });
 }
 
-// BUG-1: the share synced while the user typed (lib/sync.js promotes it after 10 minutes). Send the note and tags as PATCH.
+// BUG-1: the share synced while the user typed (lib/sync.js promotes it after 10 minutes). Send the note and tags as PATCH,
+// and the reading queue switch with its own route.
 // If that fails (offline, not logged in), the form and the draft stay, so the user can save again.
-async function saveSynced(note, tags) {
+async function saveSynced(note, tags, queue) {
   $('status').textContent = 'Saving...';
-  const result = await patchCapture(id, { note, tags });
+  let result = await patchCapture(id, { note, tags });
+  if (result.ok && !queue) result = await markDone(id);
+  else if (result.ok && queueChanged) result = await queueItem(id);
   if (!result.ok) {
     await draft.flush();
     $('status').textContent = failureMessage(result);
@@ -143,6 +150,12 @@ async function stillLocal() {
 $('note').addEventListener('input', () => {
   updateCount();
   saveDraft();
+});
+// Kept on the record at once, so a reload, the 10 minute promotion and Save on the list all send it.
+$('queue').addEventListener('change', async () => {
+  queueChanged = true;
+  const record = id ? await getRecord(id) : undefined;
+  if (record) await putRecord({ ...record, queue: $('queue').checked, updatedAt: new Date().toISOString() });
 });
 $('note-form').addEventListener('submit', (event) => {
   event.preventDefault();

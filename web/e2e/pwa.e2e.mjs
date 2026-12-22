@@ -189,7 +189,7 @@ test('share -> note page: tap two suggestions, add one new tag, save; the POST b
 
   const post = await until(() => requests('POST', '/api/captures').find((r) => r.body.title === 'Cool repo'), 'POST');
   const body = post.body;
-  assert.deepEqual(Object.keys(body).sort(), ['capturedAt', 'client', 'id', 'note', 'schemaVersion', 'tags', 'text', 'title', 'url']);
+  assert.deepEqual(Object.keys(body).sort(), ['capturedAt', 'client', 'id', 'note', 'queue', 'schemaVersion', 'tags', 'text', 'title', 'url']);
   assert.equal(body.schemaVersion, 2);
   assert.match(body.id, UUID);
   assert.equal(body.url, null);
@@ -1799,4 +1799,30 @@ test('ask: a query of only spaces shows a message and does not search (#471)', a
   await p.goto(`${base}/ask.html?q=%20%20`);
   await statusIs('ask-status', 'Type a word to search for.');
   assert.equal(requests('GET', '/api/recall').length, before);
+});
+
+test('reading queue: the switch off sends queue false, also offline, and "Queue this" adds the item', async () => {
+  await share({ title: 'Read already', text: 'https://read.example/a', url: '' });
+  assert.equal(await p.evaluate(`document.getElementById('queue').checked`), true);
+  mock.state.offline = true;
+  await p.evaluate(`document.getElementById('queue').click()`);
+  await pageShots('queue-switch', 980);
+  await stubClose();
+  await p.evaluate(`document.getElementById('save').click()`);
+  await p.waitFor(`window.__log.includes('close')`, { what: 'saved offline' });
+  mock.state.offline = false;
+  await p.goto(`${base}/index.html`);
+  const post = await until(() => requests('POST', '/api/captures').find((r) => r.body.title === 'Read already'), 'POST after reconnect');
+  assert.equal(post.body.queue, false);
+
+  const row = `document.querySelector('#server-list li[data-id="${post.body.id}"]')`;
+  const queueButton = `[...${row}.querySelectorAll('button')].find((b) => b.textContent === 'Queue this')`;
+  await p.waitFor(`!!${row} && !!${queueButton}`, { what: 'Queue this' });
+  await p.evaluate(`(() => { const li = ${row}; li.scrollIntoView(); li.querySelector('details.row-menu').open = true; })()`);
+  await tokenShots('queue-this');
+  await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
+  await p.evaluate(`${queueButton}.click()`);
+  await p.waitFor(`!${queueButton} && ${row}.querySelector('p.status').textContent === 'Added to the queue.'`, { what: 'action hidden' });
+  assert.equal(requests('POST', `/api/captures/${post.body.id}/queue`).length, 1);
+  assert.equal(mock.state.queue.get(post.body.id).done, false);
 });

@@ -809,7 +809,7 @@ Each entry in `steps`:
 - Cache the `GET /api/tags` response in IndexedDB. Refresh it when the app opens online and after each successful sync. Tag suggestions use the cache, so they work offline.
 - Edits and deletes need the network (decided 2026-11-29). Offline, the client says so and keeps the user's input on screen; it does not queue them. Queuing edits offline may come later (then: on 404 drop a pending PATCH or DELETE, on 400 keep it and show the error, on 401 or 403 keep it and ask the user to log in).
 - After a PATCH, replace the local copy with the item in the 200 response. **(v3)** It is a list item, like the items of `GET /api/captures`.
-- **(v10)** The note page has an "Add to reading queue" switch, on by default, sent as `queue`. A share that waits offline keeps the value until it syncs.
+- **(v10)** The note page has an "Add to reading queue" switch, on by default, sent as `queue`. A share that waits offline keeps the value until it syncs. When the server may already hold the item with another queue value (the POST answered 200, or the switch changed after the body was sent), the PWA corrects it with the queue or done route.
 - **(v10)** "Queue this" on an item calls `POST /api/captures/{id}/queue`. The Queue view uses `GET /api/queue` and the done route, and archives with the PATCH.
 
 ### Browser extension

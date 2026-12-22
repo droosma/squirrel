@@ -180,6 +180,13 @@ export function createMockApi() {
       return send(res, 200, { query: q, ...(hit ? state.recall : { items: [], claims: [], entities: [], topics: [] }) });
     }
     if (req.method === 'GET' && url.pathname === '/api/queue') return queuePage(res, url.searchParams);
+    if (req.method === 'POST' && id && url.pathname.endsWith('/queue')) {
+      if (!state.items.has(id)) return send(res, 404, { error: 'not-found', message: 'No such item.' });
+      const entry = state.queue.get(id);
+      if (entry) entry.done = false;
+      else seedQueue([{ id }]);
+      return send(res, 204);
+    }
     if (req.method === 'POST' && id && url.pathname.endsWith('/done')) {
       if (state.queueFailures > 0) { state.queueFailures--; return send(res, 500, { error: 'server-error', message: 'Test failure.' }); }
       const entry = state.queue.get(id);
@@ -215,7 +222,9 @@ export function createMockApi() {
     if (req.method === 'POST' && url.pathname === '/api/captures') {
       if (state.items.has(body.id)) return send(res, 200, { id: body.id, status: 'captured' });
       const at = now();
-      seed([{ ...body, url: body.url ?? /https?:\/\/\S+/.exec(`${body.text} ${body.title}`)?.[0], tags: body.schemaVersion === 2 ? body.tags ?? [] : [], receivedAt: at, updatedAt: at, capturedAt: body.capturedAt }]);
+      if (body.queue !== false) state.queue.set(body.id, { queuedAt: at, estimate: null, done: false });
+      const { queue, ...fields } = body;
+      seed([{ ...fields, url: body.url ?? /https?:\/\/\S+/.exec(`${body.text} ${body.title}`)?.[0], tags: body.schemaVersion === 2 ? body.tags ?? [] : [], receivedAt: at, updatedAt: at, capturedAt: body.capturedAt }]);
       return send(res, 201, { id: body.id, status: 'captured' });
     }
     const item = state.items.get(id);

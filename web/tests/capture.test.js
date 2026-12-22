@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildCapture, findFirstHttpUrl, isHttpUrl, linksOf, normalizeNote, NOTE_MAX, resolveUrl, summaryOf, toRequestBody, validateAddUrl,
+  buildCapture, captureBody, findFirstHttpUrl, isHttpUrl, linksOf, normalizeNote, NOTE_MAX, resolveUrl, summaryOf, toRequestBody, validateAddUrl,
 } from '../lib/capture.js';
 
 test('resolveUrl step 1: uses url when it is an absolute http(s) URL', () => {
@@ -152,4 +152,13 @@ test('validateAddUrl: trims, requires http or https, gives an error otherwise', 
     assert.equal(out.url, null, String(bad));
     assert.ok(out.error, String(bad));
   }
+});
+
+test('the reading queue switch: on sends queue true, off sends queue false, a record without it sends none', () => {
+  const record = buildCapture({ url: 'https://a.com/x' });
+  for (const queue of [true, false]) {
+    const saved = { ...record, ...captureBody({ url: record.url, note: null, tags: [], queue }) };
+    assert.equal(toRequestBody(saved).queue, queue);
+  }
+  assert.equal('queue' in toRequestBody(record), false);
 });
