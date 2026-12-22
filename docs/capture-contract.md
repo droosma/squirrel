@@ -831,7 +831,7 @@ Rename and merge of tags are not in v2.
   **(v8)** The host reads the page with the scope of the socket's caller: `progress`, `settled` and `created` carry only items the caller can see, so a capture by another user sends nothing to this socket.
   An item whose `capturedAt` is older than the whole newest page is not seen. The client reads the item with `GET /api/captures/{id}`.
   A client that reconnects reads the first page of `GET /api/captures` again, because it may have missed messages while it was disconnected.
-- **(v11)** `ask` reports the status of one of the caller's asks. The once-per-second loop reads the newest page of the caller's asks and sends a message when a status is new or changed. The first read for a socket reports only the asks that are not final (`pending`, `answering`, `waiting-quota`). A status that lasts less than a loop can be skipped. A client that reconnects reads its open asks again.
+- **(v11)** `ask` reports the status of one of the caller's asks. The once-per-second loop reads the newest page of the caller's asks and sends a message when a status is new or changed. The newest page holds 50 asks: a status change of an older ask sends no message, and the client reads that ask with `GET /api/asks/{id}`. The first read for a socket reports only the asks that are not final (`pending`, `answering`, `waiting-quota`). A status that lasts less than a loop can be skipped. A client that reconnects reads its open asks again.
 - The host checks the allow-list for each open socket once per second. A user who leaves the allow-list gets close code 1008.
 - The server sends a WebSocket ping every 30 seconds (the Cloudflare idle limit is 100 seconds).
 

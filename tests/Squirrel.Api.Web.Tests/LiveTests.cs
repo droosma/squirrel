@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Squirrel.Adapters;
 using Squirrel.Api.Web;
 using Squirrel.Core;
 
@@ -14,6 +15,7 @@ public sealed class LiveTests : IDisposable
 {
     private readonly FakeTimeProvider time = new();
     private readonly FakeStore store = new();
+    private readonly FakeAskStore askStore;
     private AllowList allowList = AllowList.Parse("github:42");
 
     // github:42 is the instance owner (Auth:Owner), so the items of the tests that carry no owner (stored before
@@ -21,12 +23,17 @@ public sealed class LiveTests : IDisposable
     private readonly WebHostFactory factory = new("Development", true, ("Auth:AllowedUsers", "github:42,github:43"), ("Auth:Owner", "github:42"));
     private readonly WebApplicationFactoryHolder host;
 
-    public LiveTests() => host = new(factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+    public LiveTests()
     {
-        services.AddSingleton<TimeProvider>(time);
-        services.AddSingleton<ICaptureStore>(store);
-        services.AddSingleton<Func<AllowList>>(_ => () => allowList);
-    })));
+        askStore = new(new InMemoryAskStore(time));
+        host = new(factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<TimeProvider>(time);
+            services.AddSingleton<ICaptureStore>(store);
+            services.AddSingleton<IAskStore>(askStore);
+            services.AddSingleton<Func<AllowList>>(_ => () => allowList);
+        })));
+    }
 
     public void Dispose() => factory.Dispose();
 
@@ -36,6 +43,9 @@ public sealed class LiveTests : IDisposable
     {
         private int calls;
         public int Calls => Volatile.Read(ref calls);
+
+        /// <summary>Makes every scoped read throw.</summary>
+        public bool FailReads { get; set; }
 
         /// <summary>Every item with its owner, as the real store stores it (D97). A null owner: stored before ownership (D98).</summary>
         public List<(ItemOwner? Owner, CaptureListItem Item)> Items { get; } = [];
@@ -52,6 +62,11 @@ public sealed class LiveTests : IDisposable
 
         private Task<CapturePage> ListPage(OwnerScope scope, CaptureQuery query)
         {
+            if (FailReads)
+            {
+                throw new InvalidOperationException("capture store down");
+            }
+
             if (query.Statuses.Count > 0)
             {
                 Interlocked.Increment(ref calls); // one tick = one processing read
@@ -79,6 +94,22 @@ public sealed class LiveTests : IDisposable
         public Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<int> AssignMissingOwnerAsync(ItemOwner owner, int max, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    /// <summary>The in-memory ask store, with a switch that makes the page read throw.</summary>
+    private sealed class FakeAskStore(IAskStore inner) : IAskStore
+    {
+        public bool FailReads { get; set; }
+
+        public Task<AskPage> ListAsync(ItemOwner owner, string? continuationToken, int pageSize, CancellationToken ct) =>
+            FailReads ? throw new InvalidOperationException("ask store down") : inner.ListAsync(owner, continuationToken, pageSize, ct);
+
+        public Task<Ask> CreateAsync(ItemOwner owner, string question, CancellationToken ct) => inner.CreateAsync(owner, question, ct);
+        public Task<Ask?> GetAsync(ItemOwner owner, string id, CancellationToken ct) => inner.GetAsync(owner, id, ct);
+        public Task<Ask?> GetForWorkerAsync(string id, CancellationToken ct) => inner.GetForWorkerAsync(id, ct);
+        public Task<bool> SetStatusAsync(string id, string status, string? error, CancellationToken ct) => inner.SetStatusAsync(id, status, error, ct);
+        public Task<bool> CompleteAsync(string id, string answer, IReadOnlyList<string> citations, string evidenceJson, CancellationToken ct) =>
+            inner.CompleteAsync(id, answer, citations, evidenceJson, ct);
     }
 
     private static (ItemOwner? Owner, CaptureListItem Item) Item(string id, string status, RunProgress? progress, ItemOwner? owner = null) =>
@@ -340,5 +371,27 @@ public sealed class LiveTests : IDisposable
         await Tick(calls + 1);
         await Tick(calls + 2);
         Assert.Null(await Receive(socket, 200));
+    }
+
+    [Fact]
+    public async Task A_failing_ask_store_does_not_stop_the_item_messages()
+    {
+        askStore.FailReads = true;
+        SetItems(Item("a", "processing", new("summarise", 1, 2)));
+        using var socket = await Connect();
+        Assert.Equal("""{"type":"progress","id":"a","status":"processing","progress":{"step":"summarise","index":1,"total":2}}""", await Receive(socket));
+
+        SetItems(Item("new", "captured", null), Item("a", "processing", new("summarise", 1, 2)));
+        await Tick(2);
+        Assert.Equal("""{"type":"created","id":"new"}""", await Receive(socket));
+    }
+
+    [Fact]
+    public async Task A_failing_capture_store_does_not_stop_the_ask_messages()
+    {
+        store.FailReads = true;
+        var ask = await Asks.CreateAsync(new("github", "42"), "What do I know?", default);
+        using var socket = await Connect();
+        Assert.Equal(AskMessage(ask.Id, "pending"), await Receive(socket));
     }
 }
