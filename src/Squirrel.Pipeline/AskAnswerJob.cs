@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -33,18 +32,14 @@ public sealed partial class AskAnswerJob(IAskStore asks, IRecallStore recall, Ow
 
     public async Task<KindJobResult> RunAsync(ProcessingMessage message, bool finalAttempt, CancellationToken ct)
     {
-        if (await OpenAskAsync(message.ItemId, ct) is not { } ask)
-        {
-            return KindJobResult.Done; // gone or finished: a duplicate job
-        }
-
         try
         {
-            return await AnswerAsync(ask, ct);
+            // Gone or finished: a duplicate job.
+            return await OpenAskAsync(message.ItemId, ct) is { } ask ? await AnswerAsync(ask, ct) : KindJobResult.Done;
         }
         catch (Exception ex) when (finalAttempt && !ct.IsCancellationRequested)
         {
-            await FailAsync(ask.Id, ex.Message, CancellationToken.None);
+            await FailAsync(message.ItemId, ex.Message, CancellationToken.None);
             throw;
         }
     }
@@ -86,7 +81,11 @@ public sealed partial class AskAnswerJob(IAskStore asks, IRecallStore recall, Ow
 
     private async Task<KindJobResult> AnswerAsync(Ask ask, CancellationToken ct)
     {
-        await asks.SetStatusAsync(ask.Id, AskStatus.Answering, null, ct);
+        if (!await asks.SetStatusAsync(ask.Id, AskStatus.Answering, null, ct))
+        {
+            return KindJobResult.Done; // finished meanwhile: no call
+        }
+
         var query = SearchText(ask.Question);
         var scope = owners.ScopeFor(new CallerIdentity(ask.Owner.Provider, ask.Owner.UserId, null));
         var evidence = query.Length == 0
@@ -100,7 +99,7 @@ public sealed partial class AskAnswerJob(IAskStore asks, IRecallStore recall, Ow
 
         var output = await cli.RunAsync(
             SummaryPrompt.Arguments(claude.Model, AskPrompt.Request, AskPrompt.Schema, AskPrompt.SystemPrompt),
-            AskPrompt.Input(ask.Question, evidence, Convert.ToHexString(RandomNumberGenerator.GetBytes(6))), claude.Timeout, ct);
+            AskPrompt.Input(ask.Question, evidence, SummaryPrompt.NewNonce()), claude.Timeout, ct);
         var envelope = ClaudeOutput.ParseEnvelope(output);
         switch (envelope.Kind)
         {

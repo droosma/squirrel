@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -91,7 +90,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
         var text = context.Text ?? throw new InvalidOperationException("The distil step needs extracted text.");
         var summary = context.Summary ?? item.Summary ?? throw new InvalidOperationException("The distil step needs a summary.");
         var topics = await knowledge.ListTopicsAsync(owner, null, cancellationToken);
-        var nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(6));
+        var nonce = SummaryPrompt.NewNonce();
         var usage = new Usage();
 
         var extractInput = $"<<<SUMMARY-{nonce} START>>>\n{summary}\n<<<SUMMARY-{nonce} END>>>\n"

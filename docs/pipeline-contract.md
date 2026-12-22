@@ -475,7 +475,7 @@ The job is a kind job: it has no item, no step history and no follow-up. The def
 A run does this:
 
 1. Load the ask. When it is gone, `answered` or `failed`, complete the job and do no work. Else, when the claim has more attempts than `Worker:MaxAttempts` (a killed worker or a lost lease used the last one), set the ask to `failed` with an `error`, poison the job and do no work.
-2. Set the status `answering`.
+2. Set the status `answering`. When the store refuses (the ask became final or is gone meanwhile), complete the job and do no work.
 3. Search with `IRecallStore.SearchAsync`: the scope of the ask's owner (`OwnerPolicy.ScopeFor`), the recall query below and `limit` 20.
 4. Apply the no-evidence rule, or make the Claude Code call and apply the citation check.
 5. `CompleteAsync` with the answer, the citations and the recall result as evidence.
@@ -531,8 +531,8 @@ Index `(owner_provider, owner_user_id, created_at desc)`. No foreign key to `cap
 | `GetAsync(owner, id)` | The ask, or null when the id is unknown or another owner's |
 | `GetForWorkerAsync(id)` | The ask of any owner, or null. Only the worker calls it |
 | `ListAsync(owner, continuationToken, pageSize)` | One page of the owner's asks, `created_at` descending, ties by id ascending (ordinal). A token the store cannot read throws `InvalidContinuationTokenException` |
-| `SetStatusAsync(id, status, error)` | Writes status and error. False when the ask does not exist |
-| `CompleteAsync(id, answer, citations, evidence)` | Sets `answered`, `answered_at`, the answer, citations and evidence, and clears `error`. False when the ask does not exist |
+| `SetStatusAsync(id, status, error)` | Writes status and error. False, and nothing changes, when the ask does not exist or is final (`answered` or `failed`) |
+| `CompleteAsync(id, answer, citations, evidence)` | Sets `answered`, `answered_at`, the answer, citations and evidence, and clears `error`. False, and nothing changes, when the ask does not exist or is final |
 
 ## Worker heartbeat (D37, BUG-8)
 

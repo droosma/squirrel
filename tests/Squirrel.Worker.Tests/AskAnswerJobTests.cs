@@ -40,6 +40,36 @@ public class AskAnswerJobTests
     private static ClaudeCliResult Answer(string answer, params string[] citations) =>
         new(0, JsonSerializer.Serialize(new { type = "result", is_error = false, result = "", structured_output = new { answer, citations } }), "");
 
+    private static ProcessingMessage Message(string id) => new(id, ProcessingReason.Ask, Kind: JobKinds.Ask, Lane: QueueLanes.Ask);
+
+    private AskAnswerJob Job(IAskStore store_) => new(store_, new InMemoryRecallStore(store, new InMemoryKnowledgeStore(store)), new OwnerPolicy(null), cli,
+        new ClaudeOptions(), NullLogger<AskAnswerJob>.Instance);
+
+    /// <summary>The in-memory store with a hook after each worker read, for a second worker or a store error.</summary>
+    private sealed class FlakyAskStore(IAskStore inner) : IAskStore
+    {
+        public required Func<Task> AfterRead { get; init; }
+
+        public async Task<Ask?> GetForWorkerAsync(string id, CancellationToken ct)
+        {
+            var ask = await inner.GetForWorkerAsync(id, ct);
+            await AfterRead();
+            return ask;
+        }
+
+        public Task<Ask> CreateAsync(ItemOwner owner, string question, CancellationToken ct) => inner.CreateAsync(owner, question, ct);
+
+        public Task<Ask?> GetAsync(ItemOwner owner, string id, CancellationToken ct) => inner.GetAsync(owner, id, ct);
+
+        public Task<AskPage> ListAsync(ItemOwner owner, string? continuationToken, int pageSize, CancellationToken ct) =>
+            inner.ListAsync(owner, continuationToken, pageSize, ct);
+
+        public Task<bool> SetStatusAsync(string id, string status, string? error, CancellationToken ct) => inner.SetStatusAsync(id, status, error, ct);
+
+        public Task<bool> CompleteAsync(string id, string answer, IReadOnlyList<string> citations, string evidenceJson, CancellationToken ct) =>
+            inner.CompleteAsync(id, answer, citations, evidenceJson, ct);
+    }
+
     private static ClaudeCliResult Failure(string result, int status) =>
         new(1, JsonSerializer.Serialize(new { type = "result", is_error = true, result, api_error_status = status }), "");
 
@@ -228,6 +258,32 @@ public class AskAnswerJobTests
         Assert.Equal(status, (await RunAsync(ask.Id)).Status);
         Assert.Empty(cli.Calls);
         Assert.Empty(queue.Messages);
+    }
+
+    [Fact]
+    public async Task AskAnswer_makes_no_call_when_the_ask_finishes_before_the_run_marks_it()
+    {
+        await AddItemAsync("a", "Kafka is a distributed log.");
+        var ask = await AskAsync();
+        var racing = new FlakyAskStore(asks) { AfterRead = () => asks.SetStatusAsync(ask.Id, AskStatus.Failed, "other worker", Ct) };
+
+        var result = await Job(racing).RunAsync(Message(ask.Id), finalAttempt: false, Ct);
+
+        Assert.Equal(KindJobResult.Done, result);
+        Assert.Empty(cli.Calls);
+        Assert.Equal("other worker", (await asks.GetForWorkerAsync(ask.Id, Ct))!.Error);
+    }
+
+    [Fact]
+    public async Task AskAnswer_fails_the_ask_when_it_cannot_be_read_at_the_last_attempt()
+    {
+        var ask = await AskAsync();
+        var broken = new FlakyAskStore(asks) { AfterRead = () => throw new InvalidOperationException("store down") };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Job(broken).RunAsync(Message(ask.Id), finalAttempt: true, Ct));
+
+        var done = (await asks.GetForWorkerAsync(ask.Id, Ct))!;
+        Assert.Equal((AskStatus.Failed, "store down"), (done.Status, done.Error));
     }
 
     [Fact]

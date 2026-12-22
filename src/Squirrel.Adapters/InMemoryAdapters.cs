@@ -470,7 +470,7 @@ public sealed class InMemoryAskStore(TimeProvider time) : IAskStore
     {
         lock (gate)
         {
-            if (!asks.TryGetValue(id, out var current))
+            if (!asks.TryGetValue(id, out var current) || current.Status is AskStatus.Answered or AskStatus.Failed)
             {
                 return false;
             }

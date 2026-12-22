@@ -213,10 +213,16 @@ public static class SummaryPrompt
     /// <summary>Tags stay readable (no \u escapes): the text is a CLI argument, not HTML.</summary>
     private static readonly JsonSerializerOptions TagListJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
+    /// <summary>The random value of the block markers of one call. The data in a block cannot guess it, so it cannot close the block.</summary>
+    public static string NewNonce() => Convert.ToHexString(RandomNumberGenerator.GetBytes(6));
+
+    /// <summary>Model output as plain text: control characters except line breaks removed.</summary>
+    public static string WithoutControlCharacters(string value) => new(value.Where(c => !char.IsControl(c) || c == '\n').ToArray());
+
     /// <summary>The standard input: URL, then title and text between per-run random markers, text cut to <paramref name="maxChars"/>. A non-blank note follows in its own NOTE block with the same nonce (D79); no note gives no block. The page cannot guess the nonce, so it cannot close the block.</summary>
     public static string Input(string url, string? title, string text, int maxChars, string? nonce = null, string? note = null)
     {
-        nonce ??= Convert.ToHexString(RandomNumberGenerator.GetBytes(6));
+        nonce ??= NewNonce();
         var body = text.Length > maxChars ? text[..maxChars] + "\n[text cut]" : text;
         var noteBlock = string.IsNullOrWhiteSpace(note) ? "" : $"<<<NOTE-{nonce} START>>>\n{note}\n<<<NOTE-{nonce} END>>>\n";
         return $"URL: {url}\n<<<PAGE-{nonce} START>>>\nTitle: {title}\n{body}\n<<<PAGE-{nonce} END>>>\n{noteBlock}";
@@ -235,7 +241,7 @@ public static class SummaryPrompt
     /// <summary>The summary as plain text: control characters except line breaks removed, trimmed, at most 2000 characters.</summary>
     public static string CleanSummary(string summary)
     {
-        var text = new string(summary.Where(c => !char.IsControl(c) || c == '\n').ToArray()).Trim();
+        var text = WithoutControlCharacters(summary).Trim();
         return CaptureValidator.Truncate(text, ClaudeCodeHeadless.MaxSummaryLength)!;
     }
 

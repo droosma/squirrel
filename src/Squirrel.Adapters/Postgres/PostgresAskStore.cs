@@ -56,7 +56,7 @@ public sealed class PostgresAskStore(IDbContextFactory<SquirrelDbContext> contex
     public async Task<bool> SetStatusAsync(string id, string status, string? error, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
-        return await db.Asks.Where(a => a.Id == id)
+        return await Open(db, id)
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.Status, status).SetProperty(a => a.Error, error), ct) == 1;
     }
 
@@ -65,7 +65,7 @@ public sealed class PostgresAskStore(IDbContextFactory<SquirrelDbContext> contex
         var cited = JsonSerializer.Serialize(citations);
         DateTimeOffset? now = Now();
         await using var db = await contexts.CreateDbContextAsync(ct);
-        return await db.Asks.Where(a => a.Id == id)
+        return await Open(db, id)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(a => a.Status, AskStatus.Answered)
                 .SetProperty(a => a.Answer, answer)
@@ -74,6 +74,10 @@ public sealed class PostgresAskStore(IDbContextFactory<SquirrelDbContext> contex
                 .SetProperty(a => a.AnsweredAt, now)
                 .SetProperty(a => a.Error, (string?)null), ct) == 1;
     }
+
+    // The ask while it is not final: answered and failed never change. The condition is part of the update, so two workers cannot race past it.
+    private static IQueryable<AskRow> Open(SquirrelDbContext db, string id) =>
+        db.Asks.Where(a => a.Id == id && a.Status != AskStatus.Answered && a.Status != AskStatus.Failed);
 
     // Millisecond precision, like the contract format, so a continuation token names the stored instant exactly.
     private DateTimeOffset Now() => SquirrelDbContext.ToTimestamp(CaptureValidator.FormatTimestamp(time.GetUtcNow()));
