@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using Squirrel.Core;
 
@@ -105,7 +104,7 @@ public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude,
 
     private async Task<string> InputAsync(KnowledgeOwner owner, KnowledgeTopic topic, IReadOnlyList<CaptureItem> added, CancellationToken cancellationToken)
     {
-        var nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(6));
+        var nonce = SummaryPrompt.NewNonce();
         var text = new StringBuilder();
         text.Append($"Topic: {topic.Name}\n<<<DESCRIPTION-{nonce} START>>>\n{topic.Description}\n<<<DESCRIPTION-{nonce} END>>>\n");
         text.Append($"<<<DIGEST-{nonce} START>>>\n{topic.Digest}\n<<<DIGEST-{nonce} END>>>\n");

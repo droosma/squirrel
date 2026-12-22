@@ -129,13 +129,36 @@ public abstract class AskStoreContract
         var store = await EmptyStoreAsync(clock);
         var ask = await store.CreateAsync(Owner, "q", CancellationToken.None);
 
-        Assert.True(await store.SetStatusAsync(ask.Id, AskStatus.Failed, "boom", CancellationToken.None));
-        var failed = (await store.GetAsync(Owner, ask.Id, CancellationToken.None))!;
-        Assert.Equal(("failed", "boom"), (failed.Status, failed.Error));
+        Assert.True(await store.SetStatusAsync(ask.Id, AskStatus.WaitingQuota, "boom", CancellationToken.None));
+        var waiting = (await store.GetAsync(Owner, ask.Id, CancellationToken.None))!;
+        Assert.Equal(("waiting-quota", "boom"), (waiting.Status, waiting.Error));
 
         Assert.True(await store.SetStatusAsync(ask.Id, AskStatus.Answering, null, CancellationToken.None));
         var answering = (await store.GetAsync(Owner, ask.Id, CancellationToken.None))!;
         Assert.Equal(("answering", (string?)null, (string?)null), (answering.Status, answering.Error, answering.AnsweredAt));
+    }
+
+    [Theory]
+    [InlineData(AskStatus.Answered)]
+    [InlineData(AskStatus.Failed)]
+    public async Task A_final_ask_does_not_change(string final)
+    {
+        var store = await EmptyStoreAsync(clock);
+        var ask = await store.CreateAsync(Owner, "q", CancellationToken.None);
+        Assert.True(final == AskStatus.Answered
+            ? await store.CompleteAsync(ask.Id, "first", ["item-a"], Evidence, CancellationToken.None)
+            : await store.SetStatusAsync(ask.Id, AskStatus.Failed, "boom", CancellationToken.None));
+        var before = (await store.GetAsync(Owner, ask.Id, CancellationToken.None))!;
+        clock.Now += TimeSpan.FromSeconds(30);
+
+        Assert.False(await store.SetStatusAsync(ask.Id, AskStatus.Answering, null, CancellationToken.None));
+        Assert.False(await store.CompleteAsync(ask.Id, "second", ["item-b"], Evidence, CancellationToken.None));
+
+        var after = (await store.GetAsync(Owner, ask.Id, CancellationToken.None))!;
+        Assert.Equal(
+            (final, before.Answer, before.AnsweredAt, before.Error, before.EvidenceJson),
+            (after.Status, after.Answer, after.AnsweredAt, after.Error, after.EvidenceJson));
+        Assert.Equal(before.Citations, after.Citations);
     }
 
     [Fact]

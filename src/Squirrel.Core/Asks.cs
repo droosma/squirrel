@@ -41,12 +41,12 @@ public interface IAskStore
     /// </summary>
     Task<AskPage> ListAsync(ItemOwner owner, string? continuationToken, int pageSize, CancellationToken ct);
 
-    /// <summary>Writes status and error. False when the ask does not exist.</summary>
+    /// <summary>Writes status and error. False, and nothing changes, when the ask does not exist or is answered or failed.</summary>
     Task<bool> SetStatusAsync(string id, string status, string? error, CancellationToken ct);
 
     /// <summary>
     /// Sets <see cref="AskStatus.Answered"/>, answeredAt, the answer, citations and evidence, and clears the error.
-    /// False when the ask does not exist.
+    /// False, and nothing changes, when the ask does not exist or is answered or failed.
     /// </summary>
     Task<bool> CompleteAsync(string id, string answer, IReadOnlyList<string> citations, string evidenceJson, CancellationToken ct);
 }
