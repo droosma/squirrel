@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,10 +18,10 @@ public class ProgramWiringTests
 {
     private const string User = "github:42";
 
-    private static async Task<HttpResponseMessage> Send(WebApplicationFactory<Program> factory, HttpMethod method, string path, string? json = null, string? origin = null)
+    private static async Task<HttpResponseMessage> Send(WebApplicationFactory<Program> factory, HttpMethod method, string path, string? json = null, string? origin = null, string user = User)
     {
         var request = new HttpRequestMessage(method, path) { Content = json is null ? null : new StringContent(json, Encoding.UTF8, "application/json") };
-        request.Headers.Add(WebHostFactory.TestUserHeader, User);
+        request.Headers.Add(WebHostFactory.TestUserHeader, user);
         if (origin is not null)
         {
             request.Headers.Add("Origin", origin);
@@ -47,6 +48,20 @@ public class ProgramWiringTests
         var (factory, id) = await Seeded();
         using var _ = factory;
         Assert.Equal(HttpStatusCode.OK, (await Send(factory, HttpMethod.Get, "/api/captures/" + id)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Recall_route_is_mapped_and_answers_only_the_callers_items()
+    {
+        using var factory = new WebHostFactory("Development", true, ("Auth:AllowedUsers", "github:42,github:43"));
+        var id = Guid.NewGuid().ToString();
+        Assert.Equal(HttpStatusCode.Created, (await Send(factory, HttpMethod.Post, "/api/captures", Capture(id))).StatusCode);
+
+        await Send(factory, HttpMethod.Patch, "/api/captures/" + id, """{"note":"kleppmann"}""");
+        var found = await (await Send(factory, HttpMethod.Get, "/api/recall?q=kleppmann")).Content.ReadAsStringAsync();
+        Assert.Equal(id, JsonDocument.Parse(found).RootElement.GetProperty("items")[0].GetProperty("id").GetString());
+        var other = await (await Send(factory, HttpMethod.Get, "/api/recall?q=kleppmann", user: "github:43")).Content.ReadAsStringAsync();
+        Assert.Equal("""{"query":"kleppmann","items":[],"claims":[],"entities":[],"topics":[]}""", other);
     }
 
     [Fact]
