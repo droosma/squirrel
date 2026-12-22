@@ -4,7 +4,7 @@ using Squirrel.Core;
 
 namespace Squirrel.Api.Web;
 
-/// <summary>GET /api/live (docs/capture-contract.md, "Live updates"): a WebSocket that pushes the progress of running items and new captures.</summary>
+/// <summary>GET /api/live (docs/capture-contract.md, "Live updates"): a WebSocket that pushes the progress of running items, new captures and ask status changes.</summary>
 public static class LiveEndpoints
 {
     public static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(30);
@@ -46,13 +46,19 @@ public static class LiveEndpoints
     }
 }
 
+/// <summary>The live message for a new or changed ask status (capture contract v11, "Live updates").</summary>
+public sealed record AskLiveMessage(string Type, string Id, string Status);
+
 /// <summary>
 /// One shared loop for all open sockets. It runs only while a socket is open. Once per second it reads, for each distinct caller scope, the items in status
 /// processing and the newest page of items, compares them with the last result of every socket of that scope and sends the changes to those sockets
 /// (progress, settled, created): a socket never learns of another caller's items (contract v8, D97), and several sockets of one scope share the read. A socket
-/// whose user left the allow-list closes with 1008.
+/// whose user left the allow-list closes with 1008. With an ask store, the loop also reads the newest page of the caller's asks and sends each new or
+/// changed status (ask, contract v11).
 /// </summary>
-public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, Func<AllowList> allowList, OwnerPolicy owners, ILogger<LiveProgressHub> logger)
+/// <param name="asks">Null on a store with no asks (Cosmos, D47): no ask messages.</param>
+public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, Func<AllowList> allowList, OwnerPolicy owners, ILogger<LiveProgressHub> logger,
+    IAskStore? asks = null)
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
 
@@ -76,6 +82,9 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
 
         /// <summary>Ids of the newest page at the last tick; null until the first tick, which only fills the set.</summary>
         public HashSet<string>? Seen { get; set; }
+
+        /// <summary>The status of each ask of the newest page at the last tick; null until the first tick, which reports only the open asks.</summary>
+        public Dictionary<string, string>? Asks { get; set; }
     }
 
     /// <summary>The pages one tick read for one scope: the ids of the newest page and the progress of the processing items.</summary>
@@ -170,8 +179,22 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
         // socket of that scope, so several tabs of one user cost one read pair, not one per tab. Each socket still
         // keeps its own last result and seen set, and a socket never learns of another caller's items (contract v8).
         var pages = new Dictionary<OwnerScope, ScopePage>();
+        var askPages = new Dictionary<OwnerScope, IReadOnlyList<Ask>>();
         foreach (var scope in open.Select(c => c.Scope).Distinct())
         {
+            // Its own try: a failing ask store must not stop the item messages, and the other way round.
+            if (asks is not null)
+            {
+                try
+                {
+                    askPages[scope] = (await asks.ListAsync(scope.Owner, null, AskEndpoints.MaxPageSize, stop)).Items;
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    logger.LogWarning(e, "Live progress: reading the ask store failed.");
+                }
+            }
+
             try
             {
                 var first = await captures.ListAsync(scope, new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All }, stop);
@@ -201,35 +224,61 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
 
         foreach (var client in open)
         {
-            if (!pages.TryGetValue(client.Scope, out var page))
-            {
-                continue;
-            }
-
             var messages = new List<string>();
-            if (client.Seen is not null)
+            if (pages.TryGetValue(client.Scope, out var page))
             {
-                // The page is newest first: send the oldest new item first.
-                messages.AddRange(page.Newest.Where(id => !client.Seen.Contains(id)).Reverse().Select(id => JsonSerializer.Serialize(new { type = "created", id }, SquirrelJson.Options)));
+                AddItemMessages(client, page, messages);
             }
 
-            client.Seen = [.. page.Newest];
-            foreach (var (id, progress) in page.Processing)
+            if (askPages.TryGetValue(client.Scope, out var newestAsks))
             {
-                if (!client.Last.TryGetValue(id, out var before) || before != progress)
-                {
-                    messages.Add(JsonSerializer.Serialize(new { type = "progress", id, status = "processing", progress }, SquirrelJson.Options));
-                }
+                AddAskMessages(client, newestAsks, messages);
             }
 
-            messages.AddRange(client.Last.Keys.Where(id => !page.Processing.ContainsKey(id)).Select(id => JsonSerializer.Serialize(new { type = "settled", id }, SquirrelJson.Options)));
-            client.Last = new Dictionary<string, RunProgress?>(page.Processing);
             foreach (var message in messages)
             {
                 var bytes = System.Text.Encoding.UTF8.GetBytes(message);
                 await TryAsync(() => client.Socket.SendAsync(bytes, WebSocketMessageType.Text, true, stop));
             }
         }
+    }
+
+    private static void AddItemMessages(Client client, ScopePage page, List<string> messages)
+    {
+        if (client.Seen is not null)
+        {
+            // The page is newest first: send the oldest new item first.
+            messages.AddRange(page.Newest.Where(id => !client.Seen.Contains(id)).Reverse().Select(id => JsonSerializer.Serialize(new { type = "created", id }, SquirrelJson.Options)));
+        }
+
+        client.Seen = [.. page.Newest];
+        foreach (var (id, progress) in page.Processing)
+        {
+            if (!client.Last.TryGetValue(id, out var before) || before != progress)
+            {
+                messages.Add(JsonSerializer.Serialize(new { type = "progress", id, status = "processing", progress }, SquirrelJson.Options));
+            }
+        }
+
+        messages.AddRange(client.Last.Keys.Where(id => !page.Processing.ContainsKey(id)).Select(id => JsonSerializer.Serialize(new { type = "settled", id }, SquirrelJson.Options)));
+        client.Last = new Dictionary<string, RunProgress?>(page.Processing);
+    }
+
+    private static void AddAskMessages(Client client, IReadOnlyList<Ask> newest, List<string> messages)
+    {
+        // The page is newest first: send the oldest ask first.
+        foreach (var ask in newest.Reverse())
+        {
+            var changed = client.Asks is null
+                ? ask.Status is AskStatus.Pending or AskStatus.Answering or AskStatus.WaitingQuota
+                : !client.Asks.TryGetValue(ask.Id, out var before) || before != ask.Status;
+            if (changed)
+            {
+                messages.Add(JsonSerializer.Serialize(new AskLiveMessage("ask", ask.Id, ask.Status), SquirrelJson.Options));
+            }
+        }
+
+        client.Asks = newest.ToDictionary(a => a.Id, a => a.Status);
     }
 
     private static async Task TryAsync(Func<Task> action)
