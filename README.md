@@ -227,6 +227,19 @@ A GitHub OAuth app has one callback host. To test real GitHub login on your PC, 
 One command on the Proxmox host creates an Ubuntu 24.04 LXC and installs Squirrel in it: see [deploy/proxmox/README.md](deploy/proxmox/README.md).
 The `release` workflow builds the release tarball (a tag `v*` publishes a GitHub release, see "Releases").
 
+## Reading queue
+
+The reading queue holds your new items until you mark them done (self-hosted target only). Each user has their own queue.
+
+- A new capture enters your queue. On the note page, turn off **Add to reading queue** to keep it out; a share that waits offline keeps your choice. The browser extension has no switch, so its captures always enter the queue.
+- Items saved before the queue existed are not added. **Queue this** on an item in the list adds any of your items.
+- The **Queue** link in the PWA header opens `/queue.html`. An item shows there when its processing has ended, also when it ended with a problem status.
+- Sort by newest or oldest first, and filter by topic or tag. On a wide screen, a click on a title shows the item next to the list.
+- **Done** takes the item out of the queue and keeps the item. **Archive** archives the item and takes it out too; **Unarchive** does not put it back.
+- An item can show a time estimate: the video or episode length, else the reading time of the page text. The worker sets it when processing ends, so an old item that you add has none until it is processed again.
+
+The routes are in [docs/capture-contract.md](docs/capture-contract.md). Claude Code can read the queue with the MCP tool `list_queue` (below).
+
 ## Ask
 
 The **Ask** link in the PWA header opens `/ask.html`: search for "what do I know about X" in your own store (self-hosted target only).
