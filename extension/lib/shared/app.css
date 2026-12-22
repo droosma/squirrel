@@ -383,3 +383,18 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
 }
 a.chip { display: inline-flex; align-items: center; min-height: 0; padding: 0.1rem 0.6rem; font-size: 0.85rem; text-decoration: none; }
 .digest { white-space: pre-wrap; }
+
+/* Ask view (D102). */
+.site-nav { display: flex; gap: 0.25rem; }
+.site-nav a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
+.site-nav a[aria-current] { font-weight: 600; }
+#ask-form input { flex: 1; min-height: 44px; }
+.evidence { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 1rem; align-items: start; }
+.evidence > .status { grid-column: 1 / -1; }
+.evidence .items { grid-template-columns: minmax(0, 1fr); }
+.evidence .item { overflow-wrap: anywhere; }
+.evidence .meta { padding-right: 0; }
+@media (min-width: 1024px) {
+  body.ask main { max-width: 90rem; margin: 0 auto; }
+  .evidence { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
