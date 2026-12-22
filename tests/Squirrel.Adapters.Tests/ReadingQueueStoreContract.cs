@@ -58,6 +58,30 @@ public abstract class ReadingQueueStoreContract
     }
 
     [Fact]
+    public async Task Adding_if_missing_inserts_once_and_leaves_an_existing_entry_as_it_is()
+    {
+        var stores = await StoresAsync();
+        await stores.Items.CreateIfAbsentAsync(Item("one"), Ct);
+
+        Assert.True(await stores.Queue.AddIfMissingAsync(OwnerA, "one", Ct));
+        clock.Now += TimeSpan.FromMinutes(1);
+        Assert.False(await stores.Queue.AddIfMissingAsync(OwnerA, "one", Ct));
+        Assert.Equal("2026-12-02T12:00:00.000Z", Assert.Single((await stores.Queue.ListAsync(OwnerA, Query(), Ct)).Items).QueuedAt);
+
+        await stores.Queue.MarkDoneAsync(OwnerA, "one", Ct);
+        Assert.False(await stores.Queue.AddIfMissingAsync(OwnerA, "one", Ct));
+        Assert.Empty(await IdsAsync(stores));
+    }
+
+    [Fact]
+    public async Task Adding_if_missing_an_item_that_does_not_exist_returns_false()
+    {
+        var stores = await StoresAsync();
+
+        Assert.False(await stores.Queue.AddIfMissingAsync(OwnerA, "missing", Ct));
+    }
+
+    [Fact]
     public async Task Adding_an_item_that_does_not_exist_returns_false()
     {
         var stores = await StoresAsync();

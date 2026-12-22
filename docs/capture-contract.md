@@ -15,7 +15,7 @@ v10 adds the reading queue (DESIGN.md D104 to D107): each user's list of new ite
 The queue is per user: an entry belongs to one `(provider, userId)` and one item, and is unread or done.
 
 - A new capture enters the caller's queue unless its body has `"queue": false` (see "POST /api/captures").
-- Items stored before v10 are not queued. `POST /api/captures/{id}/queue` adds any of the caller's items.
+- Items stored before v10 are not queued, unless a client retries their capture (see "POST /api/captures"). `POST /api/captures/{id}/queue` adds any of the caller's items.
 - Done (`POST /api/captures/{id}/done`) takes the item out of the queue.
 - Archive takes it out too: a `PATCH` with `"archived": true` marks the caller's entry done, also when the item was already archived. `"archived": false` does not put it back.
 - `DELETE /api/captures/{id}` removes the entry with the item.
@@ -428,7 +428,7 @@ The server stores `capturedAt` as fixed-width UTC (`yyyy-MM-ddTHH:mm:ss.fffZ`), 
 
 **(v2)** On 200 (the item exists) the server changes nothing. It ignores the `tags` and `note` of the retry. Use PATCH to change an existing item.
 
-**(v10)** A 200 also ignores `queue`: a retry never adds an entry, and never makes a done entry unread. When the server cannot write the queue entry of a new item, it logs the error and still answers 201; `POST /api/captures/{id}/queue` adds the item later.
+**(v10)** When the server cannot write the queue entry of a new item, it logs the error and still answers 201. A retry repairs this: on 200, unless its body has `"queue": false`, the server adds an unread entry when the caller has none for the item. It never changes an existing entry, so a done entry stays done. `POST /api/captures/{id}/queue` also adds the item.
 
 The SWA route rule can answer 401 before the Function runs, also for a logged-in user without the role.
 Clients treat 401 and 403 the same: keep the item pending and ask the user to log in with the right account.
