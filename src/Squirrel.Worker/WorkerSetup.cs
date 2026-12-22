@@ -119,6 +119,7 @@ public static class WorkerSetup
         // completes with a warning instead of being poisoned as an unknown kind.
         services.AddSingleton(OwnerPolicy.FromConfiguration(config["Auth:Owner"], config["Knowledge:Owner"]));
         services.AddSingleton<IKindJob, OwnerBackfillJob>();
+        services.AddSingleton<IKindJob, AskAnswerJob>();
         services.AddHostedService<OwnerBackfillStarter>();
         services.AddHostedService<PipelineWorker>();
         services.AddHostedService<HeartbeatWriter>();

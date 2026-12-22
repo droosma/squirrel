@@ -42,11 +42,19 @@ public class QueueLanesTests
     public void Only_instagram_reel_urls_get_lane_media(string sourceType, string url, string? lane) => Assert.Equal(lane, QueueLanes.For(sourceType, url));
 
     [Fact]
-    public void The_worker_polls_default_then_media_unless_configured()
+    public void The_worker_polls_ask_then_default_then_media_unless_configured()
     {
-        Assert.Equal("default,media,knowledge", new WorkerOptions().Lanes);
-        Assert.Equal([null, "media", "knowledge"], QueueLanes.Parse(new WorkerOptions().Lanes));
+        Assert.Equal("ask,default,media,knowledge", new WorkerOptions().Lanes);
+        Assert.Equal(["ask", null, "media", "knowledge"], QueueLanes.Parse(new WorkerOptions().Lanes));
     }
+
+    [Theory]
+    [InlineData("default,media,knowledge", "ask,default,media,knowledge")]
+    [InlineData("default,media", "default,media")]
+    [InlineData("default, media, knowledge", "default, media, knowledge")]
+    [InlineData("default", "default")]
+    public void Only_exactly_the_previous_default_is_read_as_the_new_default(string configured, string read) =>
+        Assert.Equal(read, new WorkerOptions { Lanes = configured }.Lanes);
 
     [Fact]
     public void The_setting_lists_lanes_in_priority_order_with_default_as_null()

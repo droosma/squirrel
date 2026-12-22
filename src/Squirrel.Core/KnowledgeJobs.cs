@@ -13,6 +13,9 @@ public static class JobKinds
 
     /// <summary><c>ItemId</c> is this same literal: the job is not about one item. It runs in the default lane (docs/pipeline-contract.md "Owner backfill").</summary>
     public const string OwnerBackfill = "owner-backfill";
+
+    /// <summary><c>ItemId</c> is the ask id. It runs in lane <c>ask</c> (docs/pipeline-contract.md "Asks").</summary>
+    public const string Ask = "ask";
 }
 
 /// <summary>Settings of the knowledge jobs (configuration section Knowledge, plus the owner).</summary>
@@ -60,6 +63,12 @@ public interface IKindJob
     string Kind { get; }
 
     Task<KindJobResult> RunAsync(ProcessingMessage message, bool finalAttempt, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Called before <see cref="RunAsync"/> when the claim has more attempts than <see cref="WorkerOptions.MaxAttempts"/> (a killed worker or a lost
+    /// lease used the last one). True: the job recorded its failure and the worker poisons it without work. False (the default): the job runs.
+    /// </summary>
+    Task<bool> GiveUpAsync(ProcessingMessage message, CancellationToken cancellationToken) => Task.FromResult(false);
 }
 
 /// <summary>Body of the 202 of POST /api/topics/digest.</summary>
