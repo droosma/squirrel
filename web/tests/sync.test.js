@@ -287,6 +287,59 @@ test('the switch turned on while the POST runs adds the item to the queue', asyn
   assert.ok(urls.includes(`${CAPTURES_ENDPOINT}/a/queue`));
 });
 
+// Two syncs of one record: the first ends with a failure, the second gets 200. Returns the requests of the second.
+async function syncTwice(fields, { first, between }) {
+  const store = memoryStore([{ ...record('a', 1), ...fields }]);
+  const urls = [];
+  let run = 1;
+  const fetchFn = async (url) => {
+    if (run === 2) urls.push(url);
+    if (run === 1) return first(url, store);
+    return url === CAPTURES_ENDPOINT ? respond(200) : { status: 204, ok: true, type: 'basic', json: async () => null };
+  };
+  await syncPending({ store, fetchFn });
+  assert.equal(store.map.size, 1);
+  between?.(store);
+  run = 2;
+  await syncPending({ store, fetchFn });
+  assert.equal(store.map.size, 0);
+  return urls;
+}
+
+const turnSwitch = (store, queue) => store.map.set('a', { ...store.map.get('a'), queue, updatedAt: `2030-01-0${queue ? 2 : 1}T00:00:00.000Z` });
+const unavailable = { status: 503, ok: false, type: 'basic', json: async () => null };
+
+test('queue turned on during the POST and /queue fails: the next sync (200) adds the item', async () => {
+  const urls = await syncTwice({ queue: false }, {
+    first: (url, store) => {
+      if (url !== CAPTURES_ENDPOINT) return unavailable;
+      turnSwitch(store, true);
+      return respond(201);
+    },
+  });
+  assert.deepEqual(urls, [CAPTURES_ENDPOINT, `${CAPTURES_ENDPOINT}/a/queue`]);
+});
+
+test('the response to a queue false POST is lost, then the switch is turned on: the next sync (200) adds the item', async () => {
+  const urls = await syncTwice({ queue: false }, {
+    first: () => { throw new TypeError('offline'); },
+    between: (store) => turnSwitch(store, true),
+  });
+  assert.deepEqual(urls, [CAPTURES_ENDPOINT, `${CAPTURES_ENDPOINT}/a/queue`]);
+});
+
+test('marked done, then turned on again while /queue fails: the next sync (200) adds the item', async () => {
+  const urls = await syncTwice({ queue: true }, {
+    first: (url, store) => {
+      if (url === CAPTURES_ENDPOINT) { turnSwitch(store, false); return respond(201); }
+      if (url.endsWith('/queue')) return unavailable;
+      if (url.endsWith('/done')) turnSwitch(store, true);
+      return { status: 204, ok: true, type: 'basic', json: async () => null };
+    },
+  });
+  assert.deepEqual(urls, [CAPTURES_ENDPOINT, `${CAPTURES_ENDPOINT}/a/queue`]);
+});
+
 test('a failed queue correction keeps the record for the next sync', async () => {
   const { store, result } = await syncQueue({ queue: false }, { status: 200, routeStatus: 503 });
   assert.equal(store.map.size, 1);

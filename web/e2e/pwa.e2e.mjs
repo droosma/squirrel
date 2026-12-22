@@ -910,6 +910,30 @@ test('BUG-1: offline, the save of a synced share keeps the draft and says so; on
   await p.waitFor(`document.getElementById('status').textContent === 'Saved and synced.'`, { what: 'saved' });
 });
 
+test('the share synced while the page was open: Save applies the changed queue switch with its route', async () => {
+  const clickSwitch = () => p.evaluate(`document.getElementById('queue').click()`);
+  const save = async () => {
+    await stubClose();
+    await p.evaluate(`document.getElementById('save').click()`);
+    await p.waitFor(`window.__log.includes('close')`, { what: 'window.close()' });
+  };
+
+  const off = await shareAndType('Synced then off', 'n');
+  assert.notEqual((await promoteAndSync(off)).body.queue, false);
+  await clickSwitch();
+  await save();
+  assert.equal(requests('POST', `/api/captures/${off}/done`).length, 1);
+  assert.equal(requests('POST', `/api/captures/${off}/queue`).length, 0);
+
+  const on = await shareAndType('Synced then on', 'n');
+  await clickSwitch();
+  await p.waitFor(`${idbValue('captures', on)}.then((r) => r.queue === false)`, { what: 'switch off on the record' });
+  assert.equal((await promoteAndSync(on)).body.queue, false);
+  await clickSwitch();
+  await save();
+  assert.equal(requests('POST', `/api/captures/${on}/queue`).length, 1);
+});
+
 test('CQ-1: a note saved while the sync POST is slow reaches the server and shows on the item', async () => {
   const id = await shareAndType('Slow post', 'first words');
   mock.state.postDelay = 2000;

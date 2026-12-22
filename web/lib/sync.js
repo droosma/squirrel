@@ -18,6 +18,8 @@ export const noteDraftKey = (id) => `draft:note:${id}`;
  *   POST (Save on the note page), or the answer is 200 (the server ignored the body), send the note and tags with PATCH
  *   first and keep the record until the PATCH works. The same holds for the reading queue switch: when the server may
  *   not have the record's latest `queue` value, add the item to the queue or mark it done before the record goes.
+ *   `queueOff` on the record says that this device told the server to keep the item out of the queue. It is stored
+ *   before the request, so it survives a lost response or a failed correction.
  * - 400, 413, 415: set state rejected and keep the error body, so the user sees why.
  * - 401, 403 or a redirect: keep pending, stop, and report `auth`.
  * - network error or 5xx: keep pending and report `retry` (Background Sync tries again).
@@ -33,6 +35,8 @@ export async function syncPending({ store, fetchFn, now = () => new Date() }) {
   const result = { synced: 0, rejected: 0, pending: 0, auth: null, retry: false };
 
   for (const record of records) {
+    if (record.queue === false) await rememberQueueOff(store, record.id);
+    const sent = record.queue === false ? { ...record, queueOff: true } : record;
     let res;
     try {
       res = await fetchFn(CAPTURES_ENDPOINT, {
@@ -48,7 +52,7 @@ export async function syncPending({ store, fetchFn, now = () => new Date() }) {
     }
 
     if (res.status === 200 || res.status === 201) {
-      const patched = await patchLatest(store, record, res.status === 200, fetchFn);
+      const patched = await patchLatest(store, sent, res.status === 200, fetchFn);
       if (patched === 'done') {
         result.synced++;
       } else if (patched === 'auth') {
@@ -74,10 +78,12 @@ export async function syncPending({ store, fetchFn, now = () => new Date() }) {
 
 // Removes the record once the server has its latest note, tags and queue value. Returns 'done', 'auth' or 'retry'.
 // shortcut: a Save between the last get() and remove() is still lost (IndexedDB has no compare-and-delete), narrow window.
-// existed: the POST answered 200, so the server ignored the body, and the item can be in the queue already.
+// existed: the POST answered 200, so the server ignored the body. `queued` is then true (the server adds a missing
+// entry), but null (unknown) when this device sent "off" before: the route for the wanted value is called.
 async function patchLatest(store, sent, existed, fetchFn) {
   let current = sent;
-  let queued = existed || sent.queue !== false;
+  let queued = sent.queue !== false;
+  if (existed) queued = sent.queueOff ? null : true;
   for (let force = existed && Boolean(sent.note || sent.tags?.length); ; force = false) {
     const latest = await store.get(sent.id);
     if (!latest) return 'done';
@@ -87,6 +93,7 @@ async function patchLatest(store, sent, existed, fetchFn) {
         await store.remove(sent.id);
         return 'done';
       }
+      if (!wanted) await rememberQueueOff(store, sent.id);
       const out = await (wanted ? queueItem : markDone)(sent.id, fetchFn);
       if (!out.ok) return failed(out);
       queued = wanted;
@@ -98,6 +105,12 @@ async function patchLatest(store, sent, existed, fetchFn) {
     if (!out.ok) return failed(out);
     current = latest;
   }
+}
+
+// Keeps updatedAt: the flag is not a user change, so it needs no PATCH.
+async function rememberQueueOff(store, id) {
+  const latest = await store.get(id);
+  if (latest && !latest.queueOff) await store.put({ ...latest, queueOff: true });
 }
 
 const failed = (out) => (out.status === 401 || out.status === 403 ? 'auth' : 'retry');
