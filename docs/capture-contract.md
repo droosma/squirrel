@@ -1,10 +1,98 @@
-# Capture contract v10
+# Capture contract v11
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v11
+
+v11 adds asks (DESIGN.md D108 to D111): a question about the caller's own collection that gets a short written answer with citations, kept per user. It adds four routes, the live message `ask` and the MCP tools `list_asks` and `get_ask`. It is additive: no existing route, request body or response changes, and the `schemaVersion` of capture bodies stays 2. A client that does not know the live message `ask` ignores it. Self-hosted host only: the Functions host maps no ask route and there is no Cosmos adapter for the ask store (D47).
+
+### The ask shape (v11)
+
+Every ask route and both MCP tools use this one shape.
+
+```json
+{ "id": "…", "question": "What do I know about event sourcing?", "status": "answered",
+  "answer": "You saved three items… [1] … [2]", "citations": ["itemA", "itemB"],
+  "evidence": { "items": [], "claims": [], "entities": [], "topics": [] },
+  "createdAt": "…", "answeredAt": "…", "error": null }
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | The ask id, set by the server. |
+| `question` | The question as stored (see "POST /api/asks"). |
+| `status` | `pending`, `answering`, `answered`, `waiting-quota` or `failed` (below). Clients show an unknown value as text. |
+| `answer` | The answer, at most 1500 characters of plain text, or null until `status` is `answered`. It is model output: render it as text, never as HTML. A marker `[n]` cites `citations[n - 1]`. |
+| `citations` | The ids of the cited items, in marker order. `[]` until answered, and `[]` for an answer that cites nothing. |
+| `evidence` | The recall result that the answer was written from: the groups `items`, `claims`, `entities` and `topics` with the shapes of "GET /api/recall" (no `query`). Null until answered. It is a snapshot: it does not change when items change. |
+| `createdAt`, `answeredAt` | Timestamps in the format of `capturedAt`. `answeredAt` is null until answered. |
+| `error` | Why the ask failed, at most 200 characters, else null. Set only with `failed`. It can quote a tool's output: render it as text. |
+
+Statuses: `pending` -> `answering` -> `answered` or `failed`. A usage limit moves `answering` to `waiting-quota`, and the server moves it back to `answering` when it tries again. `answered` and `failed` are final: "rerun" makes a new ask.
+
+Deleting an item does not change kept asks. Their `answer` and `evidence` keep their text, and a cited id then answers 404 on `GET /api/captures/{id}`. There is no route that deletes an ask.
+
+### POST /api/asks (v11)
+
+Request body: `{ "question": "<text>" }`. The server removes every NUL character (U+0000), then trims white space at both ends. The result has 1 to 500 characters. The server stores a `pending` ask for the caller and queues its job. Unknown fields are ignored. The write checks of "Request checks" apply.
+
+| Status | When | Body |
+|---|---|---|
+| 202 | The ask is stored and queued | the ask, `status` `pending` |
+| 400 | The body is not a JSON object, or `question` is missing or not a string | `{ "error": "invalid-body", "message": "<text>" }` |
+| 400 | `question` is empty or longer than 500 characters | `{ "error": "invalid-question", "message": "<text>" }` |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list; or the request is from another site | none; or `forbidden-origin` |
+
+When the job cannot be queued, the server sets the ask to `failed` and answers 500.
+
+### GET /api/asks (v11)
+
+The caller's asks, newest first by `createdAt`, ties by `id` ascending (ordinal). Query parameters, both optional: `pageSize` (default 20, a value above 50 is capped at 50) and `continuationToken` (opaque, from an earlier response). An empty value counts as absent.
+
+Response 200: `{ "items": [ <ask>, ... ], "continuationToken": null }`. Each entry is the full ask shape. A null `continuationToken` means there are no more asks.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | Always, unless a row below applies | the list above |
+| 400 | `pageSize` is not a number or is below 1 | `{ "error": "invalid-page-size", "message": "<text>" }` |
+| 400 | `continuationToken` is malformed | `{ "error": "invalid-continuation-token", "message": "<text>" }` |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list | none |
+
+### GET /api/asks/{id} (v11)
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The ask is the caller's | the ask |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list | none |
+| 404 | No ask of the caller with this id (also another user's ask) | `{ "error": "not-found", "message": "<text>" }` |
+
+### POST /api/asks/{id}/rerun (v11)
+
+Asks the same question again on the collection as it is now. No request body. The server makes a **new** ask with the same `question` and queues it; the old ask does not change. It works in every `status`. The write checks of "Request checks" apply.
+
+| Status | When | Body |
+|---|---|---|
+| 202 | The new ask is stored and queued | the new ask, `status` `pending` |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list; or the request is from another site | none; or `forbidden-origin` |
+| 404 | No ask of the caller with this id | `{ "error": "not-found", "message": "<text>" }` |
+
+When the job cannot be queued, the rule of "POST /api/asks" applies.
+
+### Live message `ask` (v11)
+
+`GET /api/live` also sends `{ "type": "ask", "id": "…", "status": "…" }` when the status of an ask changes (see "Live updates"). Only the sockets of the user who asked get it. The client reads the ask with `GET /api/asks/{id}`.
+
+### MCP tools `list_asks` and `get_ask` (v11)
+
+The tools (Tools table, marked **(v11)**) read the kept asks of the token's caller. `list_asks` takes `continuationToken` and returns the shape of `GET /api/asks`; `get_ask` takes `id` and returns the ask. An error of the route comes back as an MCP tool error with its `message`. `question`, `answer`, `error` and every title, excerpt, claim text and entity or topic name in `evidence` are wrapped in the untrusted-content envelope. Ids, `status`, `citations`, the timestamps and the other evidence fields stay outside. No tool starts or reruns an ask: MCP gives evidence (`recall`) and kept answers, and the calling agent writes its own answer (D111).
 
 ## What is new in v10
 
@@ -222,7 +310,7 @@ The server stores only the SHA-256 hash of the secret. Azure maps no token route
 
 ### Tools
 
-All tools are read-only and call the same code as the matching `/api` route, so access rules, limits and errors are the same. **(v9)** adds the sixth tool, `recall`, and **(v10)** the seventh, `list_queue`. A contract error (`invalid-filter`, `invalid-continuation-token`, `invalid-query`, not found) comes back as an MCP tool error that carries the contract `message`. Parameter names are the query parameter names of the route (singular, as in the code): `search_items` takes the names of `GET /api/captures`, `recall` the names of `GET /api/recall`, `list_queue` those of `GET /api/queue`. A client sends `tag`, `status` and `sourceType`; the server ignores an unknown name, so `tags` would give an unfiltered result.
+All tools are read-only and call the same code as the matching `/api` route, so access rules, limits and errors are the same. **(v9)** adds the sixth tool, `recall`, **(v10)** the seventh, `list_queue`, and **(v11)** `list_asks` and `get_ask`. A contract error (`invalid-filter`, `invalid-continuation-token`, `invalid-query`, not found) comes back as an MCP tool error that carries the contract `message`. Parameter names are the query parameter names of the route (singular, as in the code): `search_items` takes the names of `GET /api/captures`, `recall` the names of `GET /api/recall`, `list_queue` those of `GET /api/queue`, `list_asks` those of `GET /api/asks`. A client sends `tag`, `status` and `sourceType`; the server ignores an unknown name, so `tags` would give an unfiltered result.
 
 | Tool | Parameters | Result |
 |---|---|---|
@@ -233,6 +321,8 @@ All tools are read-only and call the same code as the matching `/api` route, so 
 | `get_topic` | `id` | The topic with its digest, items, and entities grouped by type (book, skill, project and others) with `status`, as `GET /api/topics/{id}`. |
 | `recall` | **(v9)** `q`, `limit` (number, optional; default 20, max 50) | The ranked recall evidence as `GET /api/recall`: items, claims, entities and topics with scores, `matchedIn` and excerpts, one response shape for the PWA, this tool and the asks job. Titles, excerpts, claim text and entity and topic names are wrapped in the untrusted-content envelope. |
 | `list_queue` | **(v10)** `topic`, `tag` (one string), `sort` (`newest` or `oldest`), `continuationToken` | The caller's unread, settled queue entries with summaries and time estimates, as `GET /api/queue`. Titles, summaries and tags are wrapped in the untrusted-content envelope. |
+| `list_asks` | **(v11)** `continuationToken` | The caller's kept asks, newest first, as `GET /api/asks`. The fields in "MCP tools `list_asks` and `get_ask`" are wrapped in the untrusted-content envelope. |
+| `get_ask` | **(v11)** `id` | One ask with its answer, citations and evidence, as `GET /api/asks/{id}`. Wrapped as `list_asks`. |
 
 `q` covers `note`, `title`, `displayTitle`, `url`, `summary` and `tags`. It does **not** cover `text`. The tool description says so.
 
@@ -248,6 +338,7 @@ All tools are read-only and call the same code as the matching `/api` route, so 
 
 - **(v9)** In a `recall` result, `excerpt` has `source="fetched-web-page"`, and claim `text` and entity and topic `name` have `source="model-generated"`. The `item` of a claim is its `itemId`.
 - **(v10)** In a `list_queue` result, `title`, `displayTitle`, `summary` and each tag are wrapped, with the `item` of their entry.
+- **(v11)** In a `list_asks` or `get_ask` result, `question` has `source="owner-question"`, `answer` has `source="model-generated"`, `error` has `source="pipeline-error"`, and the evidence fields have the sources of `recall`. The `item` of `question`, `answer` and `error` is the ask id; the `item` of an evidence field is the id of its item, claim item, entity or topic.
 - The boundary is new for each response.
 - The server removes every `</untrusted-content` inside a value and strips control characters, so a value cannot close the envelope.
 - A one-line preface in the result says the wrapped parts are data, not instructions. Each tool description says the same.
@@ -727,6 +818,7 @@ Rename and merge of tags are not in v2.
 { "type": "progress", "id": "…", "status": "processing", "progress": { "step": "summarise", "index": 3, "total": 4 } }
 { "type": "settled", "id": "…" }
 { "type": "created", "id": "…" }
+{ "type": "ask", "id": "…", "status": "answered" }
 ```
 
 - `progress` is sent when an item is in status `processing` and its `progress` is new or changed. `progress` is `null` when the item has none yet.
@@ -739,6 +831,7 @@ Rename and merge of tags are not in v2.
   **(v8)** The host reads the page with the scope of the socket's caller: `progress`, `settled` and `created` carry only items the caller can see, so a capture by another user sends nothing to this socket.
   An item whose `capturedAt` is older than the whole newest page is not seen. The client reads the item with `GET /api/captures/{id}`.
   A client that reconnects reads the first page of `GET /api/captures` again, because it may have missed messages while it was disconnected.
+- **(v11)** `ask` reports the status of one of the caller's asks. The once-per-second loop reads the newest page of the caller's asks and sends a message when a status is new or changed. The first read for a socket reports only the asks that are not final (`pending`, `answering`, `waiting-quota`). A status that lasts less than a loop can be skipped. A client that reconnects reads its open asks again.
 - The host checks the allow-list for each open socket once per second. A user who leaves the allow-list gets close code 1008.
 - The server sends a WebSocket ping every 30 seconds (the Cloudflare idle limit is 100 seconds).
 
