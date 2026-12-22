@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Added
 
+- The Ask view shows a written answer with citation links above the evidence, updated live (or every 3 seconds without the socket), and a **Recent asks** list to reopen an ask and ask it again (#493).
 - `GET /api/live` sends `{ "type": "ask", "id", "status" }` when the status of one of your asks changes, only to your own sockets (capture contract v11, #492).
 - Asks routes on the self-hosted target: start a question (`POST /api/asks`), list and read your asks, and ask one again (`POST /api/asks/{id}/rerun`). Each user sees only their own asks (#491).
 - Ask jobs in the worker: a question is answered from recall evidence with one Claude Code call without tools, and only citations of that evidence are kept. Without evidence there is no call. The default `Worker:Lanes` is now `ask,default,media,knowledge`, and the worker reads the previous default `default,media,knowledge` as the new one (#490).

@@ -3,7 +3,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { launch } from './browser.mjs';
-import { createMockApi } from './mock-api.mjs';
+import { ASK_FIXTURE, createMockApi } from './mock-api.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1823,6 +1823,66 @@ test('ask: a query of only spaces shows a message and does not search (#471)', a
   await p.goto(`${base}/ask.html?q=%20%20`);
   await statusIs('ask-status', 'Type a word to search for.');
   assert.equal(requests('GET', '/api/recall').length, before);
+});
+
+const textOf = (selector) => `document.querySelector(${js(selector)})?.textContent`;
+const panel = textOf('#answer-body');
+const citations = `[...document.querySelectorAll('#answer-body a')].map((a) => a.getAttribute('href'))`;
+
+test('ask: the answer arrives live with two links; a recent ask reopens and is asked again; without the socket it polls (#493)', async () => {
+  const viewport = (width, height) => browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 }, p.sessionId);
+  // SHOT=<prefix> saves the answered ask at 360 px and 1280 px as PR proof.
+  const shot = async (name, width) => {
+    if (!process.env.SHOT) return;
+    await viewport(width, 800);
+    await viewport(width, await p.evaluate(`document.documentElement.scrollHeight`));
+    const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+    await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-${name}-${width}.png`, Buffer.from(data.data, 'base64'));
+  };
+  const posts = () => requests('POST', '/api/asks').length;
+  mock.state.asks = [{ ...ASK_FIXTURE, id: 'old', question: 'Who is Martin?', answer: 'An author [1].', citations: ['r1'] }];
+  mock.state.live = true;
+  try {
+    await p.goto(`${base}/ask.html`);
+    await until(() => mock.liveClients() > 0, 'live socket');
+    await p.type('#ask-form input', ASK_FIXTURE.question);
+    await p.press('Enter');
+    await p.waitFor(`${panel} === 'Writing an answer…' && document.querySelectorAll('#evidence > section').length === 4`, { what: 'pending ask with evidence' });
+    assert.equal(await p.evaluate(`location.search`), '?ask=a2');
+    assert.equal(posts(), 1);
+
+    mock.answerAsk('a2');
+    mock.push({ type: 'ask', id: 'a2', status: 'answered' });
+    await p.waitFor(`document.querySelectorAll('#answer-body a').length === 2`, { what: 'answer with links' });
+    assert.deepEqual(await p.evaluate(citations), ['/index.html?item=r2', '/index.html?item=r1']);
+    assert.equal(await p.evaluate(`!!(document.getElementById('answer').compareDocumentPosition(document.getElementById('evidence')) & Node.DOCUMENT_POSITION_FOLLOWING)`), true);
+    await p.waitFor(`document.querySelectorAll('#recent-asks > li').length === 2 && document.querySelector('#recent-asks .badge').textContent === 'answered'`, { what: 'recent asks' });
+    await shot('answer', 360);
+    assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 360`), true, 'no sideways scroll');
+    await shot('answer', 1280);
+
+    // A reload of the submitted question opens the stored ask; it does not ask again.
+    await p.goto(`${base}/ask.html?ask=a2`);
+    await p.waitFor(`document.querySelectorAll('#answer-body a').length === 2`, { what: 'stored answer' });
+    assert.equal(posts(), 1);
+
+    await p.waitFor(`document.querySelectorAll('#recent-asks > li').length === 2`, { what: 'recent asks' });
+    await p.evaluate(`[...document.querySelectorAll('#recent-asks a')].find((a) => a.textContent === 'Who is Martin?').click()`);
+    await p.waitFor(`location.search === '?ask=old' && ${panel} === 'An author [1].' && document.querySelectorAll('#evidence > section').length === 4`, { what: 'old ask with its evidence' });
+
+    mock.state.live = false;
+    await p.goto(`${base}/ask.html?ask=old`);
+    await p.waitFor(`${panel} === 'An author [1].'`, { what: 'old ask' });
+    await p.evaluate(`document.getElementById('ask-again').click()`);
+    await p.waitFor(`location.search === '?ask=a3' && ${panel} === 'Writing an answer…'`, { what: 'new pending ask' });
+    assert.equal(requests('POST', '/api/asks/old/rerun').length, 1);
+    mock.answerAsk('a3');
+    await p.waitFor(`document.querySelectorAll('#answer-body a').length === 2`, { what: 'the poll reads the answer', timeout: 15000 });
+  } finally {
+    await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
+    mock.state.live = false;
+    mock.state.asks = [];
+  }
 });
 
 test('reading queue: the switch off sends queue false, also offline, and "Queue this" adds the item', async () => {

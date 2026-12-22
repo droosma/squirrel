@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { recall, renderEvidence } from '../lib/ask.js';
+import { followAsks, linkCitations, recall, renderAnswer, renderEvidence, startAsk } from '../lib/ask.js';
 
 // A tiny DOM: enough for renderEvidence. It has no innerHTML, so markup can only reach the page as text.
 class El {
@@ -56,4 +56,93 @@ test('recall sends q and limit; a 400 returns the server message; offline says s
   assert.deepEqual(bad, { error: { status: 400, message: 'q is too long.' } });
   const offline = await recall('x', { fetchImpl: async () => { throw new Error('offline'); } });
   assert.equal(offline.error.status, 0);
+});
+
+test('linkCitations maps [n] to the n-th citation and leaves other markers and HTML as text', () => {
+  assert.deepEqual(linkCitations('<b>A</b> [1], B [2][3] and [0].', ['x', 'y']), [
+    { text: '<b>A</b> ' }, { text: '[1]', itemId: 'x' }, { text: ', B ' }, { text: '[2]', itemId: 'y' }, { text: '[3] and [0].' },
+  ]);
+  assert.deepEqual(linkCitations('No sources [1].', []), [{ text: 'No sources [1].' }]);
+  assert.deepEqual(linkCitations(null, []), []);
+});
+
+test('renderAnswer: a text for each status', () => {
+  const root = new El('div');
+  for (const [ask, expected] of [
+    [{ status: 'pending' }, 'Writing an answer…'],
+    [{ status: 'answering' }, 'Writing an answer…'],
+    [{ status: 'waiting-quota' }, 'Waiting for quota'],
+    [{ status: 'failed', error: '<i>boom</i>' }, 'Could not answer: <i>boom</i>'],
+    [{ status: 'later-status' }, 'later-status'],
+  ]) {
+    renderAnswer(root, ask);
+    assert.equal(root.textContent, expected);
+    assert.equal(root.all('i').length, 0);
+  }
+});
+
+test('renderAnswer: an answer is text with citation links', () => {
+  const root = new El('div');
+  renderAnswer(root, { status: 'answered', answer: '<img src=x> one [1] two [2]', citations: ['a/1', 'b'] });
+  assert.equal(root.textContent, '<img src=x> one [1] two [2]');
+  assert.equal(root.all('img').length, 0);
+  assert.deepEqual(root.all('a').map((a) => [a.textContent, a.href]), [['[1]', '/index.html?item=a%2F1'], ['[2]', '/index.html?item=b']]);
+});
+
+test('startAsk posts the question and returns the ask; an error carries the status and the server message', async () => {
+  let call;
+  const ask = { id: 'a1', status: 'pending' };
+  assert.deepEqual(await startAsk('why?', { fetchImpl: async (url, init) => { call = [url, init.method, init.body]; return { ok: true, status: 202, json: async () => ask }; } }), ask);
+  assert.deepEqual(call, ['/api/asks', 'POST', '{"question":"why?"}']);
+  await assert.rejects(startAsk('', { fetchImpl: async () => ({ ok: false, status: 400, json: async () => ({ message: 'question is empty.' }) }) }), { status: 400, message: 'question is empty.' });
+  await assert.rejects(startAsk('x', { fetchImpl: async () => { throw new Error('offline'); } }), { status: 0 });
+});
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('followAsks polls every 3 s while the socket is down and stops when the ask is final', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const answers = [{ id: 'a', status: 'answering' }, { id: 'a', status: 'answered' }];
+  let reads = 0;
+  const seen = [];
+  const follower = followAsks({ read: async () => answers[reads++], onAsk: (ask) => seen.push(ask.status) });
+  follower.follow({ id: 'a', status: 'pending' });
+  t.mock.timers.tick(2999);
+  assert.equal(reads, 0);
+  t.mock.timers.tick(1);
+  await settle();
+  t.mock.timers.tick(3000);
+  await settle();
+  t.mock.timers.tick(30000);
+  assert.deepEqual(seen, ['answering', 'answered']);
+  assert.equal(reads, 2);
+});
+
+test('followAsks with an open socket reads only on open and on its own ask message', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let reads = 0;
+  const follower = followAsks({ read: async () => { reads++; return { id: 'a', status: 'pending' }; }, onAsk: () => {} });
+  follower.follow({ id: 'a', status: 'pending' });
+  follower.setLive(true);
+  await settle();
+  t.mock.timers.tick(30000);
+  follower.notify({ id: 'other' });
+  assert.equal(reads, 1);
+  follower.notify({ id: 'a' });
+  await settle();
+  assert.equal(reads, 2);
+});
+
+test('followAsks retries a failed read, and ends on a 404', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const failures = [500, 404];
+  const errors = [];
+  const follower = followAsks({ read: async () => { throw Object.assign(new Error('no'), { status: failures.shift() }); }, onAsk: () => {}, onError: (e) => errors.push(e.status) });
+  follower.follow({ id: 'a', status: 'pending' });
+  for (let i = 0; i < 3; i++) {
+    t.mock.timers.tick(3000);
+    await settle();
+  }
+  assert.deepEqual(errors, [404]);
+  assert.deepEqual(failures, []);
 });

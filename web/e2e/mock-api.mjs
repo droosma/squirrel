@@ -25,10 +25,17 @@ export const RECALL_FIXTURE = {
   topics: [{ id: 't1', name: 'Distributed systems', itemCount: 2, score: 0.4 }],
 };
 
+/** A kept ask (contract v11): answered from RECALL_FIXTURE, with two citations. */
+export const ASK_FIXTURE = {
+  id: 'a1', question: 'What did kleppmann write about locks?', status: 'answered',
+  answer: 'A lock with a timeout needs a fencing token [1]. Retries need idempotence [2].', citations: ['r2', 'r1'],
+  evidence: RECALL_FIXTURE, createdAt: '2026-11-28T10:00:00.000Z', answeredAt: '2026-11-28T10:00:20.000Z', error: null,
+};
+
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, queue: new Map(), queueFailures: 0 };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0 };
   const now = () => new Date(state.clock += 1000).toISOString();
 
   function seed(items) {
@@ -129,6 +136,33 @@ export function createMockApi() {
       .sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : 1));
   }
 
+  // Contract v11 asks, newest first. A new ask stays pending until a test changes it with `answerAsk`.
+  function newAsk(res, question) {
+    const ask = { id: `a${state.asks.length + 1}`, question, status: 'pending', answer: null, citations: [], evidence: null, createdAt: now(), answeredAt: null, error: null };
+    state.asks.unshift(ask);
+    return send(res, 202, ask);
+  }
+
+  function asksApi(req, res, url, body) {
+    const [, , , id, action] = url.pathname.split('/');
+    const ask = state.asks.find((a) => a.id === id);
+    if (req.method === 'GET' && !id) return send(res, 200, { items: state.asks.slice(0, 20), continuationToken: null });
+    if (req.method === 'POST' && !id) {
+      const question = typeof body?.question === 'string' ? body.question.trim() : '';
+      if (!question || question.length > 500) return send(res, 400, { error: 'invalid-question', message: 'question must be 1 to 500 characters.' });
+      return newAsk(res, question);
+    }
+    if (!ask) return send(res, 404, { error: 'not-found', message: 'No such ask.' });
+    if (req.method === 'GET' && !action) return send(res, 200, ask);
+    if (req.method === 'POST' && action === 'rerun') return newAsk(res, ask.question);
+    return send(res, 404, { error: 'not-found', message: 'No route.' });
+  }
+
+  /** Answers an ask of `state.asks`; `push` the `ask` message to tell the page. */
+  function answerAsk(id, { answer, citations } = ASK_FIXTURE) {
+    Object.assign(state.asks.find((a) => a.id === id), { status: 'answered', answer, citations, evidence: state.recall, answeredAt: now() });
+  }
+
   async function api(req, res, url, body) {
     if (state.forbidden) return send(res, 403);
     if (!state.auth || (state.requireCookie && !hasLoginCookie(req))) return send(res, 401);
@@ -179,6 +213,7 @@ export function createMockApi() {
       const hit = q.toLowerCase().includes('kleppmann');
       return send(res, 200, { query: q, ...(hit ? state.recall : { items: [], claims: [], entities: [], topics: [] }) });
     }
+    if (url.pathname === '/api/asks' || url.pathname.startsWith('/api/asks/')) return asksApi(req, res, url, body);
     if (req.method === 'GET' && url.pathname === '/api/queue') return queuePage(res, url.searchParams);
     if (req.method === 'POST' && id && url.pathname.endsWith('/queue')) {
       if (!state.items.has(id)) return send(res, 404, { error: 'not-found', message: 'No such item.' });
@@ -323,6 +358,7 @@ export function createMockApi() {
     state,
     seed,
     seedQueue,
+    answerAsk,
     push,
     liveClients: () => sockets.size,
     async listen() {
