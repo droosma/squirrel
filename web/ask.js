@@ -9,6 +9,7 @@ startServiceWorker();
 renderAuthLink($('auth-link'));
 $('ask-form').elements.q.value = q;
 if (q.trim()) search();
+else if (q) $('ask-status').textContent = 'Type a word to search for.';
 
 async function search() {
   $('ask-status').textContent = 'Searching...';
