@@ -250,3 +250,45 @@ test('CQ-1: a failed PATCH keeps the record; the next sync (POST answers 200) se
   assert.deepEqual(methods, ['POST', 'PATCH', 'POST', 'PATCH']);
   assert.equal(store.map.size, 0);
 });
+
+// Runs one sync of a record and returns the requests. `during` changes the record while the POST runs.
+async function syncQueue(fields, { status = 201, during, routeStatus = 204 } = {}) {
+  const store = memoryStore([{ ...record('a', 1), ...fields }]);
+  const calls = [];
+  const result = await syncPending({
+    store,
+    fetchFn: async (url, init) => {
+      calls.push({ url, body: init.body && JSON.parse(init.body) });
+      if (url !== CAPTURES_ENDPOINT) return { status: routeStatus, ok: routeStatus === 204, type: 'basic', json: async () => null };
+      if (during) store.map.set('a', { ...store.map.get('a'), ...during, updatedAt: '2030-01-01T00:00:00.000Z' });
+      return respond(status);
+    },
+  });
+  return { store, calls, result, urls: calls.map((c) => c.url) };
+}
+
+test('an offline share with the queue switch off syncs with queue false and no other request', async () => {
+  const { calls, store } = await syncQueue({ queue: false });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.queue, false);
+  assert.equal(store.map.size, 0);
+});
+
+test('the switch turned off while the POST runs, or on a 200 retry, marks the item done', async () => {
+  const during = await syncQueue({ queue: true }, { during: { queue: false } });
+  assert.deepEqual(during.urls.filter((u) => u.endsWith('/done')), [`${CAPTURES_ENDPOINT}/a/done`]);
+  assert.equal(during.store.map.size, 0);
+  const retry = await syncQueue({ queue: false }, { status: 200 });
+  assert.deepEqual(retry.urls, [CAPTURES_ENDPOINT, `${CAPTURES_ENDPOINT}/a/done`]);
+});
+
+test('the switch turned on while the POST runs adds the item to the queue', async () => {
+  const { urls } = await syncQueue({ queue: false }, { during: { queue: true } });
+  assert.ok(urls.includes(`${CAPTURES_ENDPOINT}/a/queue`));
+});
+
+test('a failed queue correction keeps the record for the next sync', async () => {
+  const { store, result } = await syncQueue({ queue: false }, { status: 200, routeStatus: 503 });
+  assert.equal(store.map.size, 1);
+  assert.equal(result.retry, true);
+});

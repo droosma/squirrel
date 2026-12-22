@@ -1,7 +1,7 @@
 // Sync logic for the service worker. The store and fetch are injected, so node --test can run it.
 import { normalizeNote, SCHEMA_VERSION, STATE, toRequestBody } from './capture.js';
 import { normalizeTags } from './tags.js';
-import { patchCapture } from './list-api.js';
+import { markDone, patchCapture, queueItem } from './list-api.js';
 
 export const SYNC_TAG = 'squirrel-sync';
 export const CAPTURES_ENDPOINT = '/api/captures';
@@ -16,7 +16,8 @@ export const noteDraftKey = (id) => `draft:note:${id}`;
  *
  * - 200/201: delete the local record. The server list shows it from then on. CQ-1: when the record changed during the
  *   POST (Save on the note page), or the answer is 200 (the server ignored the body), send the note and tags with PATCH
- *   first and keep the record until the PATCH works.
+ *   first and keep the record until the PATCH works. The same holds for the reading queue switch: when the server may
+ *   not have the record's latest `queue` value, add the item to the queue or mark it done before the record goes.
  * - 400, 413, 415: set state rejected and keep the error body, so the user sees why.
  * - 401, 403 or a redirect: keep pending, stop, and report `auth`.
  * - network error or 5xx: keep pending and report `retry` (Background Sync tries again).
@@ -47,7 +48,7 @@ export async function syncPending({ store, fetchFn, now = () => new Date() }) {
     }
 
     if (res.status === 200 || res.status === 201) {
-      const patched = await patchLatest(store, record, res.status === 200 && Boolean(record.note || record.tags?.length), fetchFn);
+      const patched = await patchLatest(store, record, res.status === 200, fetchFn);
       if (patched === 'done') {
         result.synced++;
       } else if (patched === 'auth') {
@@ -71,24 +72,35 @@ export async function syncPending({ store, fetchFn, now = () => new Date() }) {
   return result;
 }
 
-// Removes the record once the server has its latest note and tags. Returns 'done', 'auth' or 'retry'.
+// Removes the record once the server has its latest note, tags and queue value. Returns 'done', 'auth' or 'retry'.
 // shortcut: a Save between the last get() and remove() is still lost (IndexedDB has no compare-and-delete), narrow window.
-async function patchLatest(store, sent, forcePatch, fetchFn) {
+// existed: the POST answered 200, so the server ignored the body, and the item can be in the queue already.
+async function patchLatest(store, sent, existed, fetchFn) {
   let current = sent;
-  for (let force = forcePatch; ; force = false) {
+  let queued = existed || sent.queue !== false;
+  for (let force = existed && Boolean(sent.note || sent.tags?.length); ; force = false) {
     const latest = await store.get(sent.id);
     if (!latest) return 'done';
     if (!force && latest.updatedAt === current.updatedAt) {
-      await store.remove(sent.id);
-      return 'done';
+      const wanted = latest.queue !== false;
+      if (wanted === queued) {
+        await store.remove(sent.id);
+        return 'done';
+      }
+      const out = await (wanted ? queueItem : markDone)(sent.id, fetchFn);
+      if (!out.ok) return failed(out);
+      queued = wanted;
+      continue; // read the record again: it can have changed during the request
     }
     const body = { note: latest.note };
     if (latest.schemaVersion === SCHEMA_VERSION) body.tags = normalizeTags(latest.tags);
     const out = await patchCapture(sent.id, body, fetchFn);
-    if (!out.ok) return out.status === 401 || out.status === 403 ? 'auth' : 'retry';
+    if (!out.ok) return failed(out);
     current = latest;
   }
 }
+
+const failed = (out) => (out.status === 401 || out.status === 403 ? 'auth' : 'retry');
 
 /**
  * D11: a share must not stay on the device forever. A pending-note record older than

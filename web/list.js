@@ -6,7 +6,7 @@
 import { isHttpUrl, normalizeNote, resolveUrl, STATE, linksOf, summaryOf } from './lib/capture.js';
 import { deleteRecord, listAll, putRecord } from './lib/db.js';
 import { createDraft, draftKeys } from './lib/draft.js';
-import { buildQuery, editBody, failureMessage, fetchCounts, FROM_STEPS, hasFilters, linkCountLabel, matchesFilters, parseFilters, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
+import { buildQuery, editBody, failureMessage, fetchCounts, FROM_STEPS, hasFilters, linkCountLabel, matchesFilters, parseFilters, queueItem, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
 import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
 import { activeFilterCount, archiveOutcome, groupCount, isProblem, problemLine, rowHeading, showsRetry, STATUS_GROUPS, statusBox, suggestionPatch, toneFor } from './lib/row-rules.js';
@@ -34,6 +34,7 @@ let loadSeq = 0; // the latest loadServer call; an older answer is ignored
 let listLoaded = false;
 let itemLoaded = false; // item view: the one row is on the page
 const editOpeners = new Map(); // item id -> opens its edit form (for drafts restored after a reload)
+const queuedIds = new Set(); // added with "Queue this" on this page. Items carry no queue state (contract v10).
 
 const LOCAL_LABEL = {
   [STATE.pendingNote]: 'waiting for a note',
@@ -807,12 +808,29 @@ function itemActions(item, li) {
   const archive = button(archived ? 'Unarchive' : 'Archive', 'secondary', async () => {
     const result = await callApi('PATCH', item.id, { archived: !archived }, message);
     if (!result) return;
+    if (!archived) queuedIds.delete(item.id); // archive marks the entry done
     refreshQueueCount();
     // An item that still matches the "Show" filter (for example "All") is updated in place. Otherwise it leaves the list.
     if (archiveOutcome(itemId === null ? filters.archived : 'all', !archived) === 'replace') li.replaceWith(serverItem(result.body));
     else removeWithStatus(li, archived ? 'Restored.' : 'Archived.');
   });
-  const restore = () => actions.replaceChildren(edit, details, reprocess, archive, remove);
+  const restore = () => actions.replaceChildren(...[edit, queuedIds.has(item.id) ? null : queue, details, reprocess, archive, remove].filter(Boolean));
+  const queue = button('Queue this', 'secondary', async () => {
+    queue.disabled = true;
+    message.textContent = 'Queueing...';
+    const result = await queueItem(item.id);
+    queue.disabled = false;
+    if (!result.ok) {
+      message.textContent = failureMessage(result, 'Not queued');
+      if (result.status === 401 || result.status === 403) await showAuthProblem($('banner'));
+      return;
+    }
+    queuedIds.add(item.id);
+    queue.remove();
+    closeMenu(true);
+    message.textContent = 'Added to the queue.';
+    refreshQueueCount();
+  });
   const remove = button('Delete', 'secondary danger', () => {
     const cancel = button('Cancel', 'secondary', () => { restore(); remove.focus(); });
     actions.replaceChildren(
@@ -856,7 +874,7 @@ function itemActions(item, li) {
     details.setAttribute('aria-expanded', 'true');
   });
   details.setAttribute('aria-expanded', 'false');
-  actions.append(edit, details, reprocess, archive, remove);
+  restore();
   box.append(panel, message);
   return box;
 }

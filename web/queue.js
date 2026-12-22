@@ -3,7 +3,7 @@
 // Sort and filters are in the page URL. Every value from the API is set with textContent (D21).
 // list.js imports unreadCount from here, so the page code only runs on queue.html.
 import { isHttpUrl, summaryOf } from './lib/capture.js';
-import { failureMessage, patchCapture } from './lib/list-api.js';
+import { failureMessage, markDone, patchCapture } from './lib/list-api.js';
 import { renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { focusTarget } from './lib/remove-item.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
@@ -13,6 +13,8 @@ import { listTopics } from './lib/topics.js';
 
 const REQUEST = { credentials: 'same-origin', redirect: 'manual' };
 const statusOf = (res) => (res.type === 'opaqueredirect' ? 401 : res.status);
+
+export { markDone };
 
 /** GET /api/queue. Returns { items, continuationToken }, or { error } for failureMessage() (lib/list-api.js). */
 export async function loadQueue({ sort = 'newest', topic, tag, token, pageSize } = {}, fetchImpl = fetch) {
@@ -30,19 +32,6 @@ export async function loadQueue({ sort = 'newest', topic, tag, token, pageSize }
   const body = await res.json().catch(() => null);
   if (!res.ok || !Array.isArray(body?.items)) return { error: { status: statusOf(res), error: body } };
   return { items: body.items, continuationToken: body.continuationToken ?? null };
-}
-
-/** POST /api/captures/{id}/done. { ok: true } on 204, and on 404: the contract says a client treats it as done. */
-export async function markDone(id, fetchImpl = fetch) {
-  let res;
-  try {
-    // keepalive: the request also finishes when a filter change leaves the page.
-    res = await fetchImpl(`/api/captures/${encodeURIComponent(id)}/done`, { ...REQUEST, method: 'POST', keepalive: true });
-  } catch {
-    return { offline: true };
-  }
-  if (res.ok || res.status === 404) return { ok: true };
-  return { status: statusOf(res), error: await res.json().catch(() => null) };
 }
 
 const VERBS = { read: 'read', listen: 'listen', watch: 'watch' };

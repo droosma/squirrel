@@ -104,6 +104,30 @@ export async function patchCapture(id, body, fetchFn = fetch) {
   return { status: res.type === 'opaqueredirect' ? 401 : res.status, error: json };
 }
 
+// POST /api/captures/{id}/<route> without a body (reading queue, contract v10).
+async function postQueueRoute(id, route, fetchFn) {
+  let res;
+  try {
+    // keepalive: the request also finishes when the page is left.
+    res = await fetchFn(`/api/captures/${encodeURIComponent(id)}/${route}`, { method: 'POST', credentials: 'same-origin', redirect: 'manual', keepalive: true });
+  } catch {
+    return { offline: true };
+  }
+  if (res.ok) return { ok: true };
+  return { status: res.type === 'opaqueredirect' ? 401 : res.status, error: await res.json().catch(() => null) };
+}
+
+/** POST /api/captures/{id}/queue. { ok: true } on 204, else a result for failureMessage(). */
+export async function queueItem(id, fetchFn = fetch) {
+  return postQueueRoute(id, 'queue', fetchFn);
+}
+
+/** POST /api/captures/{id}/done. { ok: true } on 204, and on 404: the contract says a client treats it as done. */
+export async function markDone(id, fetchFn = fetch) {
+  const result = await postQueueRoute(id, 'done', fetchFn);
+  return result.status === 404 ? { ok: true } : result;
+}
+
 /** The text for a PATCH or DELETE that did not work. result: { offline } or { status, error }. */
 export function failureMessage(result, failed = 'Not saved') {
   if (result.offline) return 'You are offline. Nothing was changed. Try again when you are online.';

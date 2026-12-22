@@ -107,6 +107,11 @@ export function buildCapture({ url, title, text, note = null, tags = [] } = {}, 
   };
 }
 
+/** The fields a save on the note page puts on the record. `queue` is the reading queue switch (contract v10). */
+export function captureBody({ url, note, tags, queue }) {
+  return { url, note, tags, queue: queue !== false };
+}
+
 /**
  * Strips local fields (state, error, updatedAt) so only contract fields go to the API.
  * A v1 record (saved by an older service worker) posts as v1, without tags (D43).
@@ -115,6 +120,8 @@ export function toRequestBody(record) {
   const { schemaVersion, id, url, title, text, note, capturedAt, client } = record;
   const body = { schemaVersion, id, url, title, text, note, capturedAt, client };
   if (schemaVersion === 2) body.tags = normalizeTags(record.tags);
+  // Absent means true on the server, so a record without the switch value sends nothing.
+  if (typeof record.queue === 'boolean') body.queue = record.queue;
   return body;
 }
 
