@@ -105,6 +105,32 @@ public class WorkerHostTests
     }
 
     [Fact]
+    public async Task A_settled_run_on_a_queued_item_sets_the_estimate()
+    {
+        using var host = Build(new FakeClaudeCli(() => FakeClaudeCli.Success("A page about Rust ownership.")));
+        var store = host.Services.GetRequiredService<ICaptureStore>();
+        var readingQueue = host.Services.GetRequiredService<IReadingQueueStore>();
+        var owner = new ItemOwner("test", "test");
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await readingQueue.AddAsync(owner, "a", CancellationToken.None);
+        await host.Services.GetRequiredService<IProcessingQueue>().EnqueueAsync(new ProcessingMessage("a", ProcessingReason.Captured), CancellationToken.None);
+
+        await host.StartAsync();
+        await WaitForFinalStatus(store, "a");
+        async Task<QueueEntryView> Entry() =>
+            Assert.Single((await readingQueue.ListAsync(owner, new QueueQuery(QueueQuery.Newest, null, null, null, 10), CancellationToken.None)).Items);
+        for (var i = 0; i < 100 && (await Entry()).Estimate is null; i++)
+        {
+            await Task.Delay(50);
+        }
+
+        await host.StopAsync();
+
+        var text = await host.Services.GetRequiredService<IContentStore>().ReadAsync("a", Artifacts.Text, CancellationToken.None);
+        Assert.Equal(ReadingEstimates.From(SourceTypes.Web, null, null, text!.Length), (await Entry()).Estimate);
+    }
+
+    [Fact]
     public void The_worker_refuses_the_cosmos_store_because_it_has_no_content_store()
     {
         var services = new ServiceCollection();
