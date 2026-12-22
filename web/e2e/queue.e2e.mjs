@@ -13,7 +13,7 @@ let p;
 
 const ITEMS = [
   { id: 'q-web', url: 'https://example.com/event-sourcing', title: 'Event sourcing without the pain', sourceType: 'web', tags: ['architecture'], status: 'summarised', summary: 'Keep events small and versioned, and rebuild read models from them.' },
-  { id: 'q-yt', url: 'https://www.youtube.com/watch?v=abc', title: 'A talk on <b>local-first</b> software', sourceType: 'youtube', tags: ['video', 'sync'], status: 'summarised', summary: 'Why the device should own the data, and what sync then has to solve.' },
+  { id: 'q-yt', url: 'https://www.youtube.com/watch?v=abc', title: 'A talk on <b>local-first</b> software', sourceType: 'youtube', tags: ['video', 'sync'], status: 'summarised', summary: 'Why the device should own the data, and what <img src=x onerror="window.pwned=1"> sync has to solve.' },
   { id: 'q-pod', url: 'https://podcasts.example.com/42', title: 'The podcast episode on queues', sourceType: 'podcast', tags: ['architecture'], status: 'summarised', summary: 'Back pressure, leases and poison messages in plain words.' },
 ];
 const ENTRIES = [
@@ -67,6 +67,8 @@ test('cards show source, estimate, summary and tags as text; one column at 360 p
   await shows(['q-pod', 'q-yt', 'q-web']);
   const text = await p.evaluate(`document.querySelector('[data-id="q-yt"]').textContent`);
   for (const part of ['youtube', '42 min watch', '<b>local-first</b>', 'Why the device', 'video', 'sync']) assert.ok(text.includes(part), part);
+  assert.ok(text.includes('<img src=x onerror="window.pwned=1">'), 'summary markup as text');
+  assert.equal(await p.evaluate(`document.querySelectorAll('#queue-list img, #queue-list b').length`), 0);
   assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 360`), true);
   assert.equal(await p.evaluate(`getComputedStyle(document.getElementById('queue-detail')).display`), 'none');
 });
@@ -201,6 +203,9 @@ test('at 1280 px a title opens the item beside the list; Done clears it', async 
   await p.waitFor(`document.getElementById('queue-detail').textContent.includes('youtube.com/watch')`, { what: 'detail' });
   const [list, pane] = await p.evaluate(`['queue-list', 'queue-detail'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return { left: r.left, right: r.right }; })`);
   assert.ok(pane.left >= list.right);
+  const detail = `document.getElementById('queue-detail')`;
+  assert.ok((await p.evaluate(`${detail}.textContent`)).includes('<img src=x onerror="window.pwned=1">'), 'summary markup as text');
+  assert.equal(await p.evaluate(`${detail}.querySelectorAll('img').length`), 0);
   await press('q-yt', 'Done');
   await p.waitFor(`document.getElementById('queue-detail').textContent.startsWith('Select')`, { what: 'detail cleared' });
 });

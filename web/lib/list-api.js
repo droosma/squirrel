@@ -95,6 +95,7 @@ export async function patchCapture(id, body, fetchFn = fetch) {
       body: JSON.stringify(body),
       credentials: 'same-origin',
       redirect: 'manual',
+      keepalive: true, // an edit or an Archive also finishes when the page is left
     });
   } catch {
     return { offline: true };

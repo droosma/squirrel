@@ -140,7 +140,8 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
 
         if (readingQueue is not null && patch.Archived == true)
         {
-            await readingQueue.MarkDoneAsync(scope.Owner, id, cancellationToken);
+            // Not cancellable: the item is archived, so a client disconnect must not leave it unread.
+            await readingQueue.MarkDoneAsync(scope.Owner, id, CancellationToken.None);
         }
 
         return (await WithProblemsAsync(await WithSuggestionsAsync([CaptureListItem.From(item)], cancellationToken), cancellationToken))[0];
