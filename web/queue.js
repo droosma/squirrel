@@ -89,6 +89,7 @@ function startPage() {
   const wide = matchMedia('(min-width: 1024px)');
   const entries = new WeakMap(); // card -> queue entry, to put a card back in order
   let continuationToken = null;
+  let loading = false; // one page request at a time, so a page is not appended twice
   let selected = null; // the id shown in the detail pane
 
   const el = (tag, className, value) => {
@@ -115,9 +116,12 @@ function startPage() {
   }
 
   async function load(token = null) {
+    if (loading) return; // the running load calls showEmpty() when it ends
+    loading = true;
     $('more').hidden = true;
     $('queue-status').textContent = 'Loading...';
     const result = await loadQueue({ ...filters, token });
+    loading = false;
     if (result.error) {
       $('more').hidden = continuationToken === null;
       const { status } = result.error;
@@ -134,7 +138,8 @@ function startPage() {
     list.append(...result.items.map(card));
     continuationToken = result.continuationToken;
     $('more').hidden = continuationToken === null;
-    $('queue-status').textContent = '';
+    // A failed Done or Archive can have written its message while this page loaded: keep it.
+    if ($('queue-status').textContent === 'Loading...') $('queue-status').textContent = '';
     showEmpty();
   }
 
@@ -245,16 +250,25 @@ function startPage() {
   }
 
   async function loadTopics() {
-    const body = await listTopics();
-    if (!body) return;
-    $('topic-filter').replaceChildren(...body.topics.map((topic) => {
-      const active = filters.topic === topic.id;
-      const b = el('button', active ? 'chip chosen' : 'chip suggestion', topic.name);
+    const topics = (await listTopics())?.topics ?? [];
+    const chip = (name, active, next) => {
+      const b = el('button', active ? 'chip chosen' : 'chip suggestion', name);
       b.type = 'button';
       b.setAttribute('aria-pressed', String(active));
-      b.addEventListener('click', () => navigate({ topic: active ? null : topic.id }));
+      b.addEventListener('click', () => navigate({ topic: next }));
       return b;
-    }));
+    };
+    const chips = topics.map((topic) => {
+      const active = filters.topic === topic.id;
+      return chip(topic.name, active, active ? null : topic.id);
+    });
+    // The topic in the URL has no chip (the list failed, or the topic is gone): the filter must stay removable.
+    if (filters.topic && !topics.some((topic) => topic.id === filters.topic)) {
+      const fallback = chip('Topic filter ×', true, null);
+      fallback.setAttribute('aria-label', 'Remove topic filter');
+      chips.unshift(fallback);
+    }
+    $('topic-filter').replaceChildren(...chips);
   }
 
   async function loadTags() {
@@ -273,10 +287,14 @@ function startPage() {
 
   startServiceWorker();
   renderAuthLink($('auth-link'));
-  for (const radio of $('queue-sort').querySelectorAll('input')) {
-    radio.checked = radio.value === filters.sort;
-    radio.addEventListener('change', () => navigate({ sort: radio.value }));
-  }
+  const sortRadios = [...$('queue-sort').querySelectorAll('input')];
+  // Also on pageshow: Back can restore this page from the back/forward cache with the radio that was clicked to leave it.
+  const syncSort = () => {
+    for (const radio of sortRadios) radio.checked = radio.value === filters.sort;
+  };
+  syncSort();
+  addEventListener('pageshow', syncSort);
+  for (const radio of sortRadios) radio.addEventListener('change', () => navigate({ sort: radio.value }));
   $('more').addEventListener('click', () => load(continuationToken));
   load();
   loadTopics();
