@@ -61,17 +61,17 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
         // Claims: the claim text is one group B field. A claim hit scores its source item at full value.
         var claimMatches = snapshot.Claims
             .Where(claim => inScope.ContainsKey(claim.ItemId) && terms.Matches(claim.Text))
-            .Select(claim => new ClaimMatch(claim, WeightB, terms.MatchField(claim.Text)))
+            .Select(claim => new ClaimMatch(claim, WeightB * terms.CountOccurrences(claim.Text), terms.MatchField(claim.Text)))
             .OrderByDescending(match => match.Score)
             .ThenBy(match => match.Claim.Id, StringComparer.Ordinal)
             .ToList();
 
-        // Entities: name and aliases are group A, each matching one adds its weight. The items linked to a hit take half its score.
+        // Entities: name and aliases are group A, each occurrence of a term adds its weight. The items linked to a hit take half its score.
         var entityMatches = snapshot.Entities
             .Select(entity => (Entity: entity, Hit: terms.MatchFields([entity.Name, ..entity.Aliases])))
             .Where(match => match.Hit.Matched)
             .Select(match => new RecallEntityHit(match.Entity.Id, match.Entity.Name, match.Entity.Type,
-                linkedItems.GetValueOrDefault(match.Entity.Id) ?? [], WeightA * terms.CountMatching([match.Entity.Name, ..match.Entity.Aliases])))
+                linkedItems.GetValueOrDefault(match.Entity.Id) ?? [], WeightA * terms.CountOccurrences([match.Entity.Name, ..match.Entity.Aliases])))
             .OrderByDescending(hit => hit.Score)
             .ThenBy(hit => hit.Id, StringComparer.Ordinal)
             .ToList();
@@ -82,7 +82,7 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
             .Where(match => match.Hit.Matched)
             .Select(match => new RecallTopicHit(match.Topic.Id, match.Topic.Name,
                 linkedItems.GetValueOrDefault(match.Topic.Id)?.Count ?? 0,
-                WeightA * terms.CountMatching([match.Topic.Name]) + WeightB * terms.CountMatching([match.Topic.Description, match.Topic.Digest])))
+                WeightA * terms.CountOccurrences(match.Topic.Name) + WeightB * terms.CountOccurrences([match.Topic.Description, match.Topic.Digest])))
             .OrderByDescending(hit => hit.Score)
             .ThenBy(hit => hit.Id, StringComparer.Ordinal)
             .ToList();
@@ -104,14 +104,14 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
             var tags = MatchTags(terms, item.Tags);
             var fields = new List<(string Name, double Score, FieldHit Hit, string? Text)>
             {
-                (RecallFields.Title, WeightA * terms.CountMatching([item.Title, item.DisplayTitle]), title.Hit, title.Text),
-                (RecallFields.Note, WeightA, terms.MatchAny(item.Note), item.Note),
-                (RecallFields.Summary, WeightB, terms.MatchAny(item.Summary), item.Summary),
-                (RecallFields.Tags, WeightB * terms.CountMatching(item.Tags), tags.Hit, tags.Tag),
-                (RecallFields.Text, WeightC, terms.MatchAny(row.Text), row.Text),
+                (RecallFields.Title, WeightA * terms.CountOccurrences([item.Title, item.DisplayTitle]), title.Hit, title.Text),
+                (RecallFields.Note, WeightA * terms.CountOccurrences(item.Note), terms.MatchAny(item.Note), item.Note),
+                (RecallFields.Summary, WeightB * terms.CountOccurrences(item.Summary), terms.MatchAny(item.Summary), item.Summary),
+                (RecallFields.Tags, WeightB * terms.CountOccurrences(item.Tags), tags.Hit, tags.Tag),
+                (RecallFields.Text, WeightC * terms.CountOccurrences(row.Text), terms.MatchAny(row.Text), row.Text),
             };
 
-            // Each field that holds a term scores by its weight, but only when the row itself matches.
+            // Each occurrence of a term scores by the weight of its field, but only when the row itself matches.
             List<(string Name, double Score, FieldHit Hit, string? Text)> matched =
                 ownMatch ? fields.Where(field => field.Hit.Matched).ToList() : [];
             var score = matched.Sum(field => field.Score);
@@ -372,8 +372,19 @@ internal sealed class RecallTerms
         }
     }
 
-    /// <summary>How many of the fields hold a term to match: each adds its weight to the score.</summary>
-    public int CountMatching(IEnumerable<string?> fields) => fields.Count(field => MatchAny(field).Matched);
+    /// <summary>How often the terms to match occur in the text: each occurrence adds the weight of its field.</summary>
+    public int CountOccurrences(string? text)
+    {
+        if (text is null)
+        {
+            return 0;
+        }
+
+        var tokens = Tokenize(text);
+        return Enumerable.Range(0, tokens.Count).Count(at => Required.Any(term => term.StartsAt(tokens, at)));
+    }
+
+    public int CountOccurrences(IEnumerable<string?> fields) => fields.Sum(CountOccurrences);
 
     /// <summary>True when the text satisfies a clause of the query.</summary>
     public bool Matches(string? text) => MatchFields([text]).Matched;
@@ -479,6 +490,26 @@ internal sealed record RecallTerm(string Text, bool Phrase)
     /// <summary>The words to match: the tokens of a phrase, the term itself for a word.</summary>
     public IReadOnlyList<string> Words => Phrase ? [.. RecallTerms.Tokenize(Text).Select(token => token.Word)] : [Text];
 
+    /// <summary>True when the term matches at the token <paramref name="at"/>: a phrase from that token on.</summary>
+    public bool StartsAt(IReadOnlyList<(string Word, int Start)> tokens, int at)
+    {
+        var words = Words;
+        if (words.Count == 0 || at + words.Count > tokens.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < words.Count; i++)
+        {
+            if (!string.Equals(tokens[at + i].Word, words[i], StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>
     /// Where the term first matches in the tokens: the start and end offsets (exclusive) in the text, or null when
     /// it does not match.
@@ -487,27 +518,11 @@ internal sealed record RecallTerm(string Text, bool Phrase)
     {
         if (Phrase)
         {
-            var words = Words;
-            if (words.Count == 0)
+            for (var i = 0; i < tokens.Count; i++)
             {
-                return null;
-            }
-
-            for (var i = 0; i + words.Count <= tokens.Count; i++)
-            {
-                var found = true;
-                for (var j = 0; j < words.Count; j++)
+                if (StartsAt(tokens, i))
                 {
-                    if (!string.Equals(tokens[i + j].Word, words[j], StringComparison.OrdinalIgnoreCase))
-                    {
-                        found = false;
-                        break;
-                    }
-                }
-
-                if (found)
-                {
-                    var last = tokens[i + words.Count - 1];
+                    var last = tokens[i + Words.Count - 1];
                     return (tokens[i].Start, last.Start + last.Word.Length);
                 }
             }
