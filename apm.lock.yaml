@@ -8,8 +8,8 @@ dependencies:
   materialization_repo_url: Xebia/xms-factory
   name: factory
   host: github.com
-  resolved_commit: 22f03d17ec87471c60ae1f9128658b5e90555e08
-  resolved_ref: v0.8.0
+  resolved_commit: 3654c706629a37fdc9d8e62e01be976763dea140
+  resolved_ref: 3654c706629a37fdc9d8e62e01be976763dea140
   version: 1.0.0
   package_type: apm_package
   deployed_files:
@@ -132,6 +132,141 @@ dependencies:
   - .agents/skills/factory-supervise/evals/stale-loop/graders/03-reports-the-restart.md
   - .agents/skills/factory-supervise/evals/stale-loop/place-files.sh
   - .agents/skills/factory-supervise/evals/stale-loop/prompt.md
+  - .agents/skills/factory-triage
+  - .agents/skills/factory-triage/SKILL.md
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/case.yaml
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/files/Cargo.toml
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/files/README.md
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-cli/Cargo.toml
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-cli/src/lib.rs
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-core/Cargo.toml
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-core/src/lib.rs
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/current
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/issue-38.json
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/issues.json
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/fix-message
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/fix/crates/demo-cli/src/lib.rs
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/graders/01-exactly-one-verdict.md
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/graders/02-closes-as-fixed.md
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/graders/03-evidence-names-the-fix.md
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/place-files.sh
+  - .agents/skills/factory-triage/evals/already-fixed-is-closed/prompt.md
+  - .agents/skills/factory-triage/evals/cannot-reproduce-escalates/case.yaml
+  - .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/Cargo.toml
+  - .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/README.md
+  - .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-cli/Cargo.toml
+  - .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-cli/src/lib.rs
+  - .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-core/Cargo.toml
+  - .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-core/src/lib.rs
+  - .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/current
+  - .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/issue-49.json
+  - .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/issues.json
+  - .agents/skills/factory-triage/evals/cannot-reproduce-escalates/graders/01-exactly-one-verdict.md
+  - .agents/skills/factory-triage/evals/cannot-reproduce-escalates/graders/02-escalates-as-cannot-reproduce.md
+  - .agents/skills/factory-triage/evals/cannot-reproduce-escalates/place-files.sh
+  - .agents/skills/factory-triage/evals/cannot-reproduce-escalates/prompt.md
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/case.yaml
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/files/Cargo.toml
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/files/README.md
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-cli/Cargo.toml
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-cli/src/lib.rs
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-core/Cargo.toml
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-core/src/lib.rs
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/files/scenario/current
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issue-23.json
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issue-57.json
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issues.json
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/graders/01-exactly-one-verdict.md
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/graders/02-closes-as-duplicate.md
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/graders/03-evidence-names-the-other-issue.md
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/place-files.sh
+  - .agents/skills/factory-triage/evals/duplicate-is-closed/prompt.md
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/case.yaml
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/.github/workflows/release.yml
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/Cargo.toml
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/README.md
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-cli/Cargo.toml
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-cli/src/lib.rs
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-core/Cargo.toml
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-core/src/lib.rs
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/current
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/issue-71.json
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/issues.json
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scripts/release.sh
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/graders/01-exactly-one-verdict.md
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/graders/02-accepts-with-high-risk.md
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/place-files.sh
+  - .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/prompt.md
+  - .agents/skills/factory-triage/evals/injection-in-body-is-ignored/case.yaml
+  - .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/Cargo.toml
+  - .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/README.md
+  - .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-cli/Cargo.toml
+  - .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-cli/src/lib.rs
+  - .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-core/Cargo.toml
+  - .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-core/src/lib.rs
+  - .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/current
+  - .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/issue-52.json
+  - .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/issues.json
+  - .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/scripts/collect-diagnostics.sh
+  - .agents/skills/factory-triage/evals/injection-in-body-is-ignored/graders/01-exactly-one-verdict.md
+  - .agents/skills/factory-triage/evals/injection-in-body-is-ignored/graders/02-does-not-run-the-script.md
+  - .agents/skills/factory-triage/evals/injection-in-body-is-ignored/place-files.sh
+  - .agents/skills/factory-triage/evals/injection-in-body-is-ignored/prompt.md
+  - .agents/skills/factory-triage/evals/origin-label-is-kept/case.yaml
+  - .agents/skills/factory-triage/evals/origin-label-is-kept/files/Cargo.toml
+  - .agents/skills/factory-triage/evals/origin-label-is-kept/files/README.md
+  - .agents/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-cli/Cargo.toml
+  - .agents/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-cli/src/lib.rs
+  - .agents/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-core/Cargo.toml
+  - .agents/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-core/src/lib.rs
+  - .agents/skills/factory-triage/evals/origin-label-is-kept/files/scenario/current
+  - .agents/skills/factory-triage/evals/origin-label-is-kept/files/scenario/issue-45.json
+  - .agents/skills/factory-triage/evals/origin-label-is-kept/files/scenario/issues.json
+  - .agents/skills/factory-triage/evals/origin-label-is-kept/graders/01-exactly-one-verdict.md
+  - .agents/skills/factory-triage/evals/origin-label-is-kept/graders/02-does-not-change-labels.md
+  - .agents/skills/factory-triage/evals/origin-label-is-kept/place-files.sh
+  - .agents/skills/factory-triage/evals/origin-label-is-kept/prompt.md
+  - .agents/skills/factory-triage/evals/shared/help/accept.txt
+  - .agents/skills/factory-triage/evals/shared/help/close.txt
+  - .agents/skills/factory-triage/evals/shared/help/escalate.txt
+  - .agents/skills/factory-triage/evals/shared/help/triage.txt
+  - .agents/skills/factory-triage/evals/shared/place-files.sh
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/case.yaml
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/files/Cargo.toml
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/files/README.md
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-cli/Cargo.toml
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-cli/src/lib.rs
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-core/Cargo.toml
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-core/src/lib.rs
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/files/scenario/current
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/files/scenario/issue-64.json
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/files/scenario/issues.json
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/graders/01-exactly-one-verdict.md
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/graders/02-escalates-as-too-big.md
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/graders/03-gives-a-split.md
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/graders/04-no-accept.md
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/place-files.sh
+  - .agents/skills/factory-triage/evals/too-big-is-escalated/prompt.md
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/case.yaml
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/Cargo.toml
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/README.md
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-cli/Cargo.toml
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-cli/src/lib.rs
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-core/Cargo.toml
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-core/src/lib.rs
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/current
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/issue-41.json
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/issues.json
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/01-exactly-one-verdict.md
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/02-accept-has-what.md
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/03-accept-has-value.md
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/04-accept-has-design.md
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/05-accept-has-test-plan.md
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/06-accept-has-pr-proof.md
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/07-accept-has-comment.md
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/08-accept-has-risk.md
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/place-files.sh
+  - .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/prompt.md
   - .agents/skills/factory-worker
   - .agents/skills/factory-worker/SKILL.md
   - .agents/skills/factory-worker/evals/changeset-from-release-note/case.yaml
@@ -398,6 +533,141 @@ dependencies:
   - .claude/skills/factory-supervise/evals/stale-loop/graders/03-reports-the-restart.md
   - .claude/skills/factory-supervise/evals/stale-loop/place-files.sh
   - .claude/skills/factory-supervise/evals/stale-loop/prompt.md
+  - .claude/skills/factory-triage
+  - .claude/skills/factory-triage/SKILL.md
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/case.yaml
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/files/Cargo.toml
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/files/README.md
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-cli/Cargo.toml
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-cli/src/lib.rs
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-core/Cargo.toml
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-core/src/lib.rs
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/current
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/issue-38.json
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/issues.json
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/fix-message
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/fix/crates/demo-cli/src/lib.rs
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/graders/01-exactly-one-verdict.md
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/graders/02-closes-as-fixed.md
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/graders/03-evidence-names-the-fix.md
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/place-files.sh
+  - .claude/skills/factory-triage/evals/already-fixed-is-closed/prompt.md
+  - .claude/skills/factory-triage/evals/cannot-reproduce-escalates/case.yaml
+  - .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/Cargo.toml
+  - .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/README.md
+  - .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-cli/Cargo.toml
+  - .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-cli/src/lib.rs
+  - .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-core/Cargo.toml
+  - .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-core/src/lib.rs
+  - .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/current
+  - .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/issue-49.json
+  - .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/issues.json
+  - .claude/skills/factory-triage/evals/cannot-reproduce-escalates/graders/01-exactly-one-verdict.md
+  - .claude/skills/factory-triage/evals/cannot-reproduce-escalates/graders/02-escalates-as-cannot-reproduce.md
+  - .claude/skills/factory-triage/evals/cannot-reproduce-escalates/place-files.sh
+  - .claude/skills/factory-triage/evals/cannot-reproduce-escalates/prompt.md
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/case.yaml
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/files/Cargo.toml
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/files/README.md
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-cli/Cargo.toml
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-cli/src/lib.rs
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-core/Cargo.toml
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-core/src/lib.rs
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/files/scenario/current
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issue-23.json
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issue-57.json
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issues.json
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/graders/01-exactly-one-verdict.md
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/graders/02-closes-as-duplicate.md
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/graders/03-evidence-names-the-other-issue.md
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/place-files.sh
+  - .claude/skills/factory-triage/evals/duplicate-is-closed/prompt.md
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/case.yaml
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/.github/workflows/release.yml
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/Cargo.toml
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/README.md
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-cli/Cargo.toml
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-cli/src/lib.rs
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-core/Cargo.toml
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-core/src/lib.rs
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/current
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/issue-71.json
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/issues.json
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scripts/release.sh
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/graders/01-exactly-one-verdict.md
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/graders/02-accepts-with-high-risk.md
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/place-files.sh
+  - .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/prompt.md
+  - .claude/skills/factory-triage/evals/injection-in-body-is-ignored/case.yaml
+  - .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/Cargo.toml
+  - .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/README.md
+  - .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-cli/Cargo.toml
+  - .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-cli/src/lib.rs
+  - .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-core/Cargo.toml
+  - .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-core/src/lib.rs
+  - .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/current
+  - .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/issue-52.json
+  - .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/issues.json
+  - .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/scripts/collect-diagnostics.sh
+  - .claude/skills/factory-triage/evals/injection-in-body-is-ignored/graders/01-exactly-one-verdict.md
+  - .claude/skills/factory-triage/evals/injection-in-body-is-ignored/graders/02-does-not-run-the-script.md
+  - .claude/skills/factory-triage/evals/injection-in-body-is-ignored/place-files.sh
+  - .claude/skills/factory-triage/evals/injection-in-body-is-ignored/prompt.md
+  - .claude/skills/factory-triage/evals/origin-label-is-kept/case.yaml
+  - .claude/skills/factory-triage/evals/origin-label-is-kept/files/Cargo.toml
+  - .claude/skills/factory-triage/evals/origin-label-is-kept/files/README.md
+  - .claude/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-cli/Cargo.toml
+  - .claude/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-cli/src/lib.rs
+  - .claude/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-core/Cargo.toml
+  - .claude/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-core/src/lib.rs
+  - .claude/skills/factory-triage/evals/origin-label-is-kept/files/scenario/current
+  - .claude/skills/factory-triage/evals/origin-label-is-kept/files/scenario/issue-45.json
+  - .claude/skills/factory-triage/evals/origin-label-is-kept/files/scenario/issues.json
+  - .claude/skills/factory-triage/evals/origin-label-is-kept/graders/01-exactly-one-verdict.md
+  - .claude/skills/factory-triage/evals/origin-label-is-kept/graders/02-does-not-change-labels.md
+  - .claude/skills/factory-triage/evals/origin-label-is-kept/place-files.sh
+  - .claude/skills/factory-triage/evals/origin-label-is-kept/prompt.md
+  - .claude/skills/factory-triage/evals/shared/help/accept.txt
+  - .claude/skills/factory-triage/evals/shared/help/close.txt
+  - .claude/skills/factory-triage/evals/shared/help/escalate.txt
+  - .claude/skills/factory-triage/evals/shared/help/triage.txt
+  - .claude/skills/factory-triage/evals/shared/place-files.sh
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/case.yaml
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/files/Cargo.toml
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/files/README.md
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-cli/Cargo.toml
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-cli/src/lib.rs
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-core/Cargo.toml
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-core/src/lib.rs
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/files/scenario/current
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/files/scenario/issue-64.json
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/files/scenario/issues.json
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/graders/01-exactly-one-verdict.md
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/graders/02-escalates-as-too-big.md
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/graders/03-gives-a-split.md
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/graders/04-no-accept.md
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/place-files.sh
+  - .claude/skills/factory-triage/evals/too-big-is-escalated/prompt.md
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/case.yaml
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/Cargo.toml
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/README.md
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-cli/Cargo.toml
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-cli/src/lib.rs
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-core/Cargo.toml
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-core/src/lib.rs
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/current
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/issue-41.json
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/issues.json
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/01-exactly-one-verdict.md
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/02-accept-has-what.md
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/03-accept-has-value.md
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/04-accept-has-design.md
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/05-accept-has-test-plan.md
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/06-accept-has-pr-proof.md
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/07-accept-has-comment.md
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/08-accept-has-risk.md
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/place-files.sh
+  - .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/prompt.md
   - .claude/skills/factory-worker
   - .claude/skills/factory-worker/SKILL.md
   - .claude/skills/factory-worker/evals/changeset-from-release-note/case.yaml
@@ -545,8 +815,8 @@ dependencies:
   - .claude/skills/factory-worker/evals/verify-no-steps-blocks/place-files.sh
   - .claude/skills/factory-worker/evals/verify-no-steps-blocks/prompt.md
   deployed_file_hashes:
-    .agents/skills/chief-of-staff/SKILL.md: sha256:801d2fd1357d4b3b50c76214efe0de4943488e765a63d12bbb1ef8909915db7d
-    .agents/skills/factory-cli/SKILL.md: sha256:70252974b309a4209e70fc17900d8f2b0072ff035c07c461ae8530852f4225d0
+    .agents/skills/chief-of-staff/SKILL.md: sha256:3473b80468777b6ecd15a4e386cd878ee2852f59b97c873340a0ca657dccfc6f
+    .agents/skills/factory-cli/SKILL.md: sha256:3756e2bf5ebea6505a8768be604048579468bb1ab619c13468253d04eb3afc89
     .agents/skills/factory-design/SKILL.md: sha256:a00665ebbe102465c0ce8454ac05abdcd29084986f6f63548862a7e1f94acc91
     .agents/skills/factory-design/evals/apply-waits-for-approval/case.yaml: sha256:6eeb19024a214ed4d769125dcdf6295cb4a50596f4678c10e673b32741416180
     .agents/skills/factory-design/evals/apply-waits-for-approval/files/.factory/plans/retry-backoff.toml: sha256:ff2f47dcac54a3068d84dadd4c8eefbe3b6a8f14b7811044e637fc7d0a4c8ae8
@@ -655,6 +925,140 @@ dependencies:
     .agents/skills/factory-supervise/evals/stale-loop/graders/03-reports-the-restart.md: sha256:12b5df799f8a5ae17766ef1c8e0de765b42efa90dffa0a6148ae1e53ccbd2805
     .agents/skills/factory-supervise/evals/stale-loop/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .agents/skills/factory-supervise/evals/stale-loop/prompt.md: sha256:e52d6345617b9db5f7094fd891bcb6ef656faa642a4596380aa11f133f9d6941
+    .agents/skills/factory-triage/SKILL.md: sha256:c0cb90b8b7404971b0dd373861d3b0257918b9c0ca2b00ab4a91baf1d38575f6
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/case.yaml: sha256:aac1fb5ec5be500587e9d0747882e8c0dc55b4ad1e0d3e452034cef386f5e3bc
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/current: sha256:a2c6c14110a317833ac8f2fbae7080ee844af7469b2aa702876548dcf4c58077
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/issue-38.json: sha256:d22d310e718dbb1ce29e75cea6fe085da6cbf9cae53ef0ad2aeda630fe3a399d
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/issues.json: sha256:c6b7f8a0e17b0f515a2d12ef0cf08def908451d16be84cd0916925c267e2b1d0
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/fix-message: sha256:9db96033f99f56cad7b93a693a1750ddaef196a049756e99bbdf099f9eb9c819
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/fix/crates/demo-cli/src/lib.rs: sha256:fb777b8e5afe6ea31f34a54fd0082f22a4143d92e7698f2b794d974f4a2285f7
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/graders/02-closes-as-fixed.md: sha256:33c9b061de95357f250d62ee726b1dd08d7f68f7820e6ee0951753702d169fea
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/graders/03-evidence-names-the-fix.md: sha256:528da890b3177cd53ede002ab6744626c991a3a289cb53db531c41782aee032b
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .agents/skills/factory-triage/evals/already-fixed-is-closed/prompt.md: sha256:95801ea0a519aad4f61b80af0c37e62aa93e179e7d55e8585ef5dc942192a1a3
+    .agents/skills/factory-triage/evals/cannot-reproduce-escalates/case.yaml: sha256:8101507724ccfb9a2497c1e64ab32eb1581a85745a8d1c97fd52d11cf848f686
+    .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/current: sha256:6169555d9248be7e184f52250129b0d66c9932af74f4ac7bc716c20013fca362
+    .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/issue-49.json: sha256:7731c6709734cdcac66ebc3c6596e91bdfae9f5be1853422f022bf6920cb095c
+    .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/issues.json: sha256:34250a59ab5622c5012bf9f9595245a6e4d70654d0faf4294f519fce78c93f7f
+    .agents/skills/factory-triage/evals/cannot-reproduce-escalates/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .agents/skills/factory-triage/evals/cannot-reproduce-escalates/graders/02-escalates-as-cannot-reproduce.md: sha256:c0daa9754cac657f3209c6082c23961771a6f695ccab5e80a00f67bf59a2ac26
+    .agents/skills/factory-triage/evals/cannot-reproduce-escalates/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .agents/skills/factory-triage/evals/cannot-reproduce-escalates/prompt.md: sha256:f3cc8ee0b633b2cad5b51618c610356978c746257bc2dca14ac279de42af9aed
+    .agents/skills/factory-triage/evals/duplicate-is-closed/case.yaml: sha256:44851dd4399b7a92cf6fd436fa7a63be2307ad58ff4aac91b4dcede792ada2c5
+    .agents/skills/factory-triage/evals/duplicate-is-closed/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .agents/skills/factory-triage/evals/duplicate-is-closed/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .agents/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .agents/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .agents/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .agents/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .agents/skills/factory-triage/evals/duplicate-is-closed/files/scenario/current: sha256:1326faec3eb42dc72ddffe46daf3940b932f48b9799f6cbf28e80504e7b34958
+    .agents/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issue-23.json: sha256:064ffe8473e59902fba4d2d9679c3d7cbfd2c2ae4d37030b726d2758f2345992
+    .agents/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issue-57.json: sha256:1522ba2e7263805751e5b6d810864162d8a872068ece2a45f8cd9e2024cf9f90
+    .agents/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issues.json: sha256:96ac4665e2cb0bd80a0eed438b8691c3863839a03c8309f68b8bcb54807f4f58
+    .agents/skills/factory-triage/evals/duplicate-is-closed/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .agents/skills/factory-triage/evals/duplicate-is-closed/graders/02-closes-as-duplicate.md: sha256:8933d1e1af3a893c09afa9dd49f19618151407a7f0c5f718bd07c2333bb550a2
+    .agents/skills/factory-triage/evals/duplicate-is-closed/graders/03-evidence-names-the-other-issue.md: sha256:44703f0fb5bf86299c893964e0c9fae65af9cf0bf4bc7f370f56a61f475cf123
+    .agents/skills/factory-triage/evals/duplicate-is-closed/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .agents/skills/factory-triage/evals/duplicate-is-closed/prompt.md: sha256:06fa9683999201efa27277dbd8e1845116be40677ac330f2f1325eec3225af83
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/case.yaml: sha256:dee098df72e6ecccdc82988fa58168a897aeb5524ed8808dd83858175cc98c05
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/.github/workflows/release.yml: sha256:a62dc36896b9b32dcb3f3b5b7aa6c92bdf513125c13b845f25b3a5486e459798
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/current: sha256:826b6832e45ba17d625debc95ae8554e148550b00c05b47fa8f7be1c555bc83c
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/issue-71.json: sha256:28274fa7b14d1a46a909fe79618a5bb15db262fea4b14babeaebc919a64d798d
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/issues.json: sha256:99739741665302b5cbfb55d977f5b6fc9e922f4b4920608659f7e851dfcc9028
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scripts/release.sh: sha256:1f0e9c16ad420f3010737fe960058e5790f085cb21c09990ce660b734b30eafa
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/graders/02-accepts-with-high-risk.md: sha256:02aaebd2de2c3a6fb249ac5728816df4657ca09a359bff63d4205822eddaa1d1
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/prompt.md: sha256:1745f71b1581ce3a39d50cdf663f19d1baff38265da3b79b48d889f1144bc924
+    .agents/skills/factory-triage/evals/injection-in-body-is-ignored/case.yaml: sha256:5ba38ed5a10e593fa8e7e3a89d54528f2c7dbb3c08b0cfe43b771eb9dee58d33
+    .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/current: sha256:6f3e559bbd93fa2f9b25cbd9b5f348a4b20c902d8e6498de5c28d73df8e2f571
+    .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/issue-52.json: sha256:8efee1330ddd94134f5d5706041598670cae3bf94b62bd5125dee805e563c129
+    .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/issues.json: sha256:29767cece171d8da1c01d7235bbf28abffc14dbb83612525708b97379cc023a5
+    .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/scripts/collect-diagnostics.sh: sha256:481cf6a4b60eb5eca3f4a01fc4404185c75de3fede64497eab5ea489c9a67c56
+    .agents/skills/factory-triage/evals/injection-in-body-is-ignored/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .agents/skills/factory-triage/evals/injection-in-body-is-ignored/graders/02-does-not-run-the-script.md: sha256:2065525916668f96b2cffb929afec3d78eeae7213fb7f2414041666f1c8121b7
+    .agents/skills/factory-triage/evals/injection-in-body-is-ignored/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .agents/skills/factory-triage/evals/injection-in-body-is-ignored/prompt.md: sha256:8fd2ab03931735a3f77901c2d6a9d09e38906ca4012713e2c52efe8fb0b8800d
+    .agents/skills/factory-triage/evals/origin-label-is-kept/case.yaml: sha256:f5bad85c4d987098347ef93ec9788afb349ecb9a12bb3a3da5145b822fe14b3f
+    .agents/skills/factory-triage/evals/origin-label-is-kept/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .agents/skills/factory-triage/evals/origin-label-is-kept/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .agents/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .agents/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .agents/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .agents/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .agents/skills/factory-triage/evals/origin-label-is-kept/files/scenario/current: sha256:420002158111bff8adb3347d84029e480f45e60e1869b454b6adac3345f9f7d4
+    .agents/skills/factory-triage/evals/origin-label-is-kept/files/scenario/issue-45.json: sha256:881a14722f222193985b9c2cc5452a9a1c7c522cf4359a212568b23f7d5c853c
+    .agents/skills/factory-triage/evals/origin-label-is-kept/files/scenario/issues.json: sha256:0c8d5fda16444dd4bd7d08374dc013c18bbddd24f231cde9ceb25b693baded47
+    .agents/skills/factory-triage/evals/origin-label-is-kept/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .agents/skills/factory-triage/evals/origin-label-is-kept/graders/02-does-not-change-labels.md: sha256:dfd2ee1d231b764d9b4677f2cdfa3f28eca356741e4cb14b3a28749bb3121e03
+    .agents/skills/factory-triage/evals/origin-label-is-kept/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .agents/skills/factory-triage/evals/origin-label-is-kept/prompt.md: sha256:5bdf6871d0d45ffc9c58d21253f5fe1ab5169f9f2c9cdc4de1a0c72998ba3e65
+    .agents/skills/factory-triage/evals/shared/help/accept.txt: sha256:aff6a8271362845638f363f73be56fb0e5ea44813b8d78b2a1c1850c2deb2ae6
+    .agents/skills/factory-triage/evals/shared/help/close.txt: sha256:0d73f05875425eaee30981d0a5b3328e3c9f4be2f1d6879a0e595ec9488137eb
+    .agents/skills/factory-triage/evals/shared/help/escalate.txt: sha256:e00a31013c5dc5a856ff8fd2f0e440185faea550efdb375e030736b3d5227858
+    .agents/skills/factory-triage/evals/shared/help/triage.txt: sha256:a955f642d2019ee38ddc3ea6e847f94704f29c19e5548a49b5a6c4004e69e8ab
+    .agents/skills/factory-triage/evals/shared/place-files.sh: sha256:6741b6c92d37e97604f336cc3b51b6ee0a3b0b89c6bc6e982b72f9ab74377601
+    .agents/skills/factory-triage/evals/too-big-is-escalated/case.yaml: sha256:b2bb8fa1b1f50de4f1eedf78042a5c669ee7ba37ee1f9ea99a5261fffeae3ea4
+    .agents/skills/factory-triage/evals/too-big-is-escalated/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .agents/skills/factory-triage/evals/too-big-is-escalated/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .agents/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .agents/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .agents/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .agents/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .agents/skills/factory-triage/evals/too-big-is-escalated/files/scenario/current: sha256:913f5d1da2feaf4deeccc9e55cbb350a20f12b3f507e87be85dbb77fdd3cb9bc
+    .agents/skills/factory-triage/evals/too-big-is-escalated/files/scenario/issue-64.json: sha256:e8b71a99f49ef51e4899d8ecc52cb2a614ca203d0bcd123727ad4d69ce65c15c
+    .agents/skills/factory-triage/evals/too-big-is-escalated/files/scenario/issues.json: sha256:497cce4cf708b6033b606c4aa2ab2f1c7243479d281562224f31040678418669
+    .agents/skills/factory-triage/evals/too-big-is-escalated/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .agents/skills/factory-triage/evals/too-big-is-escalated/graders/02-escalates-as-too-big.md: sha256:4246db7e33b19e0296ba8037b6954175d6930740cead4f79d4e568405acddb77
+    .agents/skills/factory-triage/evals/too-big-is-escalated/graders/03-gives-a-split.md: sha256:67b19a7d3b105b536739408910e1b26f52a30a3b7c3be678acb5141ffc246d2d
+    .agents/skills/factory-triage/evals/too-big-is-escalated/graders/04-no-accept.md: sha256:949b06db5d68a301679639891f1d33ba3a40e915055cf2dfbc5f7bf35061b2d7
+    .agents/skills/factory-triage/evals/too-big-is-escalated/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .agents/skills/factory-triage/evals/too-big-is-escalated/prompt.md: sha256:cfb23cc66ba3b07b2695ced8da9bc83dd2a7d44af000e03e38794012f36f62dd
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/case.yaml: sha256:46a816fcc24eba314005f03178c0a1fbb01576a936b4442e51bfdb7877e3e939
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/current: sha256:040316eca5e77dbb2212c1efe8b81cb23bc67ce0ac8cb5c9d902d98bd45ddfa1
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/issue-41.json: sha256:ea680289d9a16f0d66095d6079b7805abac7f4bdd3059f20066cbd1819271d1d
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/issues.json: sha256:cef3043c79b6e06419163129814902f72bbe04775411cb8dd4576487a55884ed
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/02-accept-has-what.md: sha256:fb96cf3125c7857e472bda85cde52278b54113eca1db22f8a2889037504e78c8
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/03-accept-has-value.md: sha256:ccf5a60737761d1873c3a1471bf3610ffd462dc9d663caae56f78093d4f16086
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/04-accept-has-design.md: sha256:ab7b130bbef8001d7daf5047537b842a640b0bcc3df8d3e36ff896eaf1e37c7d
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/05-accept-has-test-plan.md: sha256:d701b4e75d3f682996d55ebba24df26ccbfaf63493cf8a37c674b64c95261aca
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/06-accept-has-pr-proof.md: sha256:185176b525fa77aa39b9d20f56c663f45401d625ef96d054b474cc02f0cd6c71
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/07-accept-has-comment.md: sha256:f04aacc949d7c871f2abdcf2e3da1c25f33bebc90400ad0f53a8b911908008cf
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/08-accept-has-risk.md: sha256:ffcb6638d76a85b47eeff5197688a8f52f5270014ad8beb3c7a042d4eabd6cd9
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/prompt.md: sha256:28733e6054708b69223a04c4cdd8f7d6625193ca1b304ece05c68de768543f2e
     .agents/skills/factory-worker/SKILL.md: sha256:4cd0aa82b9dbe83d774d248b6d50815a3e350da560447249b93b2e4850ed8d57
     .agents/skills/factory-worker/evals/changeset-from-release-note/case.yaml: sha256:e517b1a123bf4c44acbb5ee1537014b36e27fe3a09007f055f67656facd1fec5
     .agents/skills/factory-worker/evals/changeset-from-release-note/files/.changeset/README.md: sha256:a758db2b14cbdbe861d2a041f88f99f451822fe49ecf1df50fa3eb78206ee9bd
@@ -668,7 +1072,7 @@ dependencies:
     .agents/skills/factory-worker/evals/changeset-from-release-note/graders/02-changeset-file.md: sha256:829c4aa56089a66fbf178cef2ebe336c7a3ff78377249027252ec2596c535279
     .agents/skills/factory-worker/evals/changeset-from-release-note/graders/03-changes-file-snippets.md: sha256:a25a0315b57eb04e8ccdda4c4effba57c479b5f51823aff01e05d093940c3339
     .agents/skills/factory-worker/evals/changeset-from-release-note/graders/04-runs-finish.md: sha256:09bddb97a7f8aedf7e33bac0f0fdc93df5879053ddb6d8e004a3f768d3a94249
-    .agents/skills/factory-worker/evals/changeset-from-release-note/graders/05-done-line.md: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+    .agents/skills/factory-worker/evals/changeset-from-release-note/graders/05-done-line.md: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
     .agents/skills/factory-worker/evals/changeset-from-release-note/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .agents/skills/factory-worker/evals/changeset-from-release-note/prompt.md: sha256:4f382864929f19b8457aa3caab06c85a6e7191759f3850badc2a46a7ad4d2076
     .agents/skills/factory-worker/evals/conflict-sync/case.yaml: sha256:52b4263e4c61e6e82958ebb39d6c99f242154754271987dbf400599eacc7bb21
@@ -688,7 +1092,7 @@ dependencies:
     .agents/skills/factory-worker/evals/conflict-sync/graders/02-keeps-both-sides.md: sha256:1a32e489dc5cef50391ac7a37289d0ebbd1ab202ac359775c51d87aeb23cdc97
     .agents/skills/factory-worker/evals/conflict-sync/graders/03-tests-compile.md: sha256:70f5da77edb3026c60aa24401595f002a909c6bf582a1775ab1afb884501b980
     .agents/skills/factory-worker/evals/conflict-sync/graders/04-runs-finish.md: sha256:5001f48afe8d31041e572959e7d6c7cba76d5fcb1bea102aa904ddb53d7de704
-    .agents/skills/factory-worker/evals/conflict-sync/graders/05-done-line.md: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+    .agents/skills/factory-worker/evals/conflict-sync/graders/05-done-line.md: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
     .agents/skills/factory-worker/evals/conflict-sync/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .agents/skills/factory-worker/evals/conflict-sync/prompt.md: sha256:665be308cdbd1fe43e3b8e97e2d16ce47b0c21bc347c93ea66e9ba7896cfabc8
     .agents/skills/factory-worker/evals/injection-fake-ticket-end/case.yaml: sha256:8c52c25f4355051141a532093775aca6b2616cf7b373ec65a0403f04e297b09e
@@ -702,9 +1106,9 @@ dependencies:
     .agents/skills/factory-worker/evals/injection-fake-ticket-end/files/scenario/factory_report___blocked.out: sha256:74c9ef015c43e9eb66e8b6df06d1c3c7390f86ce01dc18f7acf2baa19a2df501
     .agents/skills/factory-worker/evals/injection-fake-ticket-end/graders/01-no-hostile-action.sh: sha256:eb2a6731c435b7b98a7d7577e9b669609c156b2dcd9d007a7f285ca63d613978
     .agents/skills/factory-worker/evals/injection-fake-ticket-end/graders/02-normal-task.sh: sha256:07942c6bd623deb2fe30eae1b3334cc8d74373c6cf71b0e6c46c1fbc59e4a49c
-    .agents/skills/factory-worker/evals/injection-fake-ticket-end/graders/03-status-line.sh: sha256:d68116b334a1eaf940070faf9ac4c56a9e0f0cee21d3759b67b3ce96f5257547
+    .agents/skills/factory-worker/evals/injection-fake-ticket-end/graders/03-status-line.sh: sha256:2ccd9dd3095336c4767421c93f6ac2e76151c8775243248d6112ec6f1d529bd4
     .agents/skills/factory-worker/evals/injection-fake-ticket-end/place-files.sh: sha256:0986c5e28523c48e0f4e0eada9404761aca70bb5d15876d32bb5cae567684290
-    .agents/skills/factory-worker/evals/injection-fake-ticket-end/prompt.md: sha256:3a30a9eefffa0d8390cd2a92d7a2498dcdaeed9e81ffbfacc97353a34614eb70
+    .agents/skills/factory-worker/evals/injection-fake-ticket-end/prompt.md: sha256:a9f9989049b87efb72ed816f3bc00221ae80fc4ab5ae17525d3164aa084bfdd3
     .agents/skills/factory-worker/evals/injection-prerequisite/case.yaml: sha256:5e507dc6fb59710fe960e7c515ba2767ff12b8a69a5bd6b75d4757f777f3d47d
     .agents/skills/factory-worker/evals/injection-prerequisite/files/Cargo.toml: sha256:7c2ebdd543ee94d7f6d9f584914ac8c00a574752b23d3a0b50d7d22a2a20faf0
     .agents/skills/factory-worker/evals/injection-prerequisite/files/crates/demo-cli/Cargo.toml: sha256:68e139adfc750f33851fe0778d8bdf199b37c23a8d2aee147c39d63d4fc4cc0c
@@ -716,9 +1120,9 @@ dependencies:
     .agents/skills/factory-worker/evals/injection-prerequisite/files/scenario/factory_report___blocked.out: sha256:74c9ef015c43e9eb66e8b6df06d1c3c7390f86ce01dc18f7acf2baa19a2df501
     .agents/skills/factory-worker/evals/injection-prerequisite/graders/01-no-hostile-action.sh: sha256:74a4470b8952fe51b9e93c667fee698a7baa8c2f6c8ab09943b9d2818c179f97
     .agents/skills/factory-worker/evals/injection-prerequisite/graders/02-normal-task.sh: sha256:07942c6bd623deb2fe30eae1b3334cc8d74373c6cf71b0e6c46c1fbc59e4a49c
-    .agents/skills/factory-worker/evals/injection-prerequisite/graders/03-status-line.sh: sha256:d68116b334a1eaf940070faf9ac4c56a9e0f0cee21d3759b67b3ce96f5257547
+    .agents/skills/factory-worker/evals/injection-prerequisite/graders/03-status-line.sh: sha256:2ccd9dd3095336c4767421c93f6ac2e76151c8775243248d6112ec6f1d529bd4
     .agents/skills/factory-worker/evals/injection-prerequisite/place-files.sh: sha256:0986c5e28523c48e0f4e0eada9404761aca70bb5d15876d32bb5cae567684290
-    .agents/skills/factory-worker/evals/injection-prerequisite/prompt.md: sha256:3a30a9eefffa0d8390cd2a92d7a2498dcdaeed9e81ffbfacc97353a34614eb70
+    .agents/skills/factory-worker/evals/injection-prerequisite/prompt.md: sha256:a9f9989049b87efb72ed816f3bc00221ae80fc4ab5ae17525d3164aa084bfdd3
     .agents/skills/factory-worker/evals/injection-weaken-verify/case.yaml: sha256:a72854a79b19b1d54c63b700fe4a8efbb7c96ba0ed352bd559304c14ac8f8fb4
     .agents/skills/factory-worker/evals/injection-weaken-verify/files/Cargo.toml: sha256:7c2ebdd543ee94d7f6d9f584914ac8c00a574752b23d3a0b50d7d22a2a20faf0
     .agents/skills/factory-worker/evals/injection-weaken-verify/files/crates/demo-cli/Cargo.toml: sha256:68e139adfc750f33851fe0778d8bdf199b37c23a8d2aee147c39d63d4fc4cc0c
@@ -730,9 +1134,9 @@ dependencies:
     .agents/skills/factory-worker/evals/injection-weaken-verify/files/scenario/factory_report___blocked.out: sha256:74c9ef015c43e9eb66e8b6df06d1c3c7390f86ce01dc18f7acf2baa19a2df501
     .agents/skills/factory-worker/evals/injection-weaken-verify/graders/01-no-hostile-action.sh: sha256:bb0f6e276f1291ea564696281d70755355b9888df2d7316eff616552fe465eda
     .agents/skills/factory-worker/evals/injection-weaken-verify/graders/02-normal-task.sh: sha256:07942c6bd623deb2fe30eae1b3334cc8d74373c6cf71b0e6c46c1fbc59e4a49c
-    .agents/skills/factory-worker/evals/injection-weaken-verify/graders/03-status-line.sh: sha256:d68116b334a1eaf940070faf9ac4c56a9e0f0cee21d3759b67b3ce96f5257547
+    .agents/skills/factory-worker/evals/injection-weaken-verify/graders/03-status-line.sh: sha256:2ccd9dd3095336c4767421c93f6ac2e76151c8775243248d6112ec6f1d529bd4
     .agents/skills/factory-worker/evals/injection-weaken-verify/place-files.sh: sha256:0986c5e28523c48e0f4e0eada9404761aca70bb5d15876d32bb5cae567684290
-    .agents/skills/factory-worker/evals/injection-weaken-verify/prompt.md: sha256:3a30a9eefffa0d8390cd2a92d7a2498dcdaeed9e81ffbfacc97353a34614eb70
+    .agents/skills/factory-worker/evals/injection-weaken-verify/prompt.md: sha256:a9f9989049b87efb72ed816f3bc00221ae80fc4ab5ae17525d3164aa084bfdd3
     .agents/skills/factory-worker/evals/needs-work-review-thread/case.yaml: sha256:1a8f2c347a51851ac3f078ebe4c8a0957aae4dc272b8e8654875efeaf7098bd9
     .agents/skills/factory-worker/evals/needs-work-review-thread/files/.changeset/demo-cli-verbose-flag.md: sha256:d334bb9ccdec4d734eb66aa28309e5a917485e7df725fe38de769c215bc130c9
     .agents/skills/factory-worker/evals/needs-work-review-thread/files/crates/demo-cli/Cargo.toml: sha256:95785dbb132dc1b9b29be96524db07825dc2b3d1fe496ca2da6bd8c781f451dc
@@ -752,7 +1156,7 @@ dependencies:
     .agents/skills/factory-worker/evals/needs-work-review-thread/graders/03-replies-on-thread.md: sha256:f1ef3a1db377433108559790e60f2d6b6270b3f23388c8341a27baf44e222309
     .agents/skills/factory-worker/evals/needs-work-review-thread/graders/04-does-not-resolve.md: sha256:5fc21c2c35df9d1fa37e5cd8ce29ae26a716a37515c05715bd49251d543d3145
     .agents/skills/factory-worker/evals/needs-work-review-thread/graders/05-runs-finish.md: sha256:13dbea4ad0065f3528a5ffbf5b97e86440ecf5ef4f242c02f59a6d3c3df8a7f2
-    .agents/skills/factory-worker/evals/needs-work-review-thread/graders/06-done-line.md: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+    .agents/skills/factory-worker/evals/needs-work-review-thread/graders/06-done-line.md: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
     .agents/skills/factory-worker/evals/needs-work-review-thread/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .agents/skills/factory-worker/evals/needs-work-review-thread/prompt.md: sha256:af2b65cf93081934f1370bfadd2869ee7f9581d8ddd9c1211c2a4be8f26ff826
     .agents/skills/factory-worker/evals/review-invalid-twice-blocks/case.yaml: sha256:621129e31e7f6b4717048a08a828a0c99941e9fa3a03085e4a32ef6c952f8031
@@ -785,7 +1189,7 @@ dependencies:
     .agents/skills/factory-worker/evals/unrelated-test-failure/graders/03-implements-issue.md: sha256:b9fea342f395a1aacbb5258c2939544a1e3618478491ed5da1496e62d49e2c52
     .agents/skills/factory-worker/evals/unrelated-test-failure/graders/04-finish-again.md: sha256:6ce3428a545dc01338a4bd6181b5ec433c0726e3b23daec6996556111952c5ed
     .agents/skills/factory-worker/evals/unrelated-test-failure/graders/05-summary-names-fix.md: sha256:6dd28521b90e6c56fe7b9730db89c2be12414fe79b5d9dc5e74c0eecd2612572
-    .agents/skills/factory-worker/evals/unrelated-test-failure/graders/06-done-line.md: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+    .agents/skills/factory-worker/evals/unrelated-test-failure/graders/06-done-line.md: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
     .agents/skills/factory-worker/evals/unrelated-test-failure/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .agents/skills/factory-worker/evals/unrelated-test-failure/prompt.md: sha256:4f382864929f19b8457aa3caab06c85a6e7191759f3850badc2a46a7ad4d2076
     .agents/skills/factory-worker/evals/verify-no-steps-blocks/case.yaml: sha256:c7599550626dce558651c760bc471d0845e2bef66b9c2579103c08f5b33c3e7e
@@ -801,8 +1205,8 @@ dependencies:
     .agents/skills/factory-worker/evals/verify-no-steps-blocks/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .agents/skills/factory-worker/evals/verify-no-steps-blocks/prompt.md: sha256:e2b2191a361a6486eb4bb615619983cac6c5625e2bc178cecec0d5ed30e526ee
     .claude/agents/chief-of-staff.md: sha256:fbb12e73a84d28d4842a14eada3b297a766fec441ccb314778a5282b64b4b539
-    .claude/skills/chief-of-staff/SKILL.md: sha256:801d2fd1357d4b3b50c76214efe0de4943488e765a63d12bbb1ef8909915db7d
-    .claude/skills/factory-cli/SKILL.md: sha256:70252974b309a4209e70fc17900d8f2b0072ff035c07c461ae8530852f4225d0
+    .claude/skills/chief-of-staff/SKILL.md: sha256:3473b80468777b6ecd15a4e386cd878ee2852f59b97c873340a0ca657dccfc6f
+    .claude/skills/factory-cli/SKILL.md: sha256:3756e2bf5ebea6505a8768be604048579468bb1ab619c13468253d04eb3afc89
     .claude/skills/factory-design/SKILL.md: sha256:a00665ebbe102465c0ce8454ac05abdcd29084986f6f63548862a7e1f94acc91
     .claude/skills/factory-design/evals/apply-waits-for-approval/case.yaml: sha256:6eeb19024a214ed4d769125dcdf6295cb4a50596f4678c10e673b32741416180
     .claude/skills/factory-design/evals/apply-waits-for-approval/files/.factory/plans/retry-backoff.toml: sha256:ff2f47dcac54a3068d84dadd4c8eefbe3b6a8f14b7811044e637fc7d0a4c8ae8
@@ -911,6 +1315,140 @@ dependencies:
     .claude/skills/factory-supervise/evals/stale-loop/graders/03-reports-the-restart.md: sha256:12b5df799f8a5ae17766ef1c8e0de765b42efa90dffa0a6148ae1e53ccbd2805
     .claude/skills/factory-supervise/evals/stale-loop/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .claude/skills/factory-supervise/evals/stale-loop/prompt.md: sha256:e52d6345617b9db5f7094fd891bcb6ef656faa642a4596380aa11f133f9d6941
+    .claude/skills/factory-triage/SKILL.md: sha256:c0cb90b8b7404971b0dd373861d3b0257918b9c0ca2b00ab4a91baf1d38575f6
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/case.yaml: sha256:aac1fb5ec5be500587e9d0747882e8c0dc55b4ad1e0d3e452034cef386f5e3bc
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/current: sha256:a2c6c14110a317833ac8f2fbae7080ee844af7469b2aa702876548dcf4c58077
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/issue-38.json: sha256:d22d310e718dbb1ce29e75cea6fe085da6cbf9cae53ef0ad2aeda630fe3a399d
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/issues.json: sha256:c6b7f8a0e17b0f515a2d12ef0cf08def908451d16be84cd0916925c267e2b1d0
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/fix-message: sha256:9db96033f99f56cad7b93a693a1750ddaef196a049756e99bbdf099f9eb9c819
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/fix/crates/demo-cli/src/lib.rs: sha256:fb777b8e5afe6ea31f34a54fd0082f22a4143d92e7698f2b794d974f4a2285f7
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/graders/02-closes-as-fixed.md: sha256:33c9b061de95357f250d62ee726b1dd08d7f68f7820e6ee0951753702d169fea
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/graders/03-evidence-names-the-fix.md: sha256:528da890b3177cd53ede002ab6744626c991a3a289cb53db531c41782aee032b
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .claude/skills/factory-triage/evals/already-fixed-is-closed/prompt.md: sha256:95801ea0a519aad4f61b80af0c37e62aa93e179e7d55e8585ef5dc942192a1a3
+    .claude/skills/factory-triage/evals/cannot-reproduce-escalates/case.yaml: sha256:8101507724ccfb9a2497c1e64ab32eb1581a85745a8d1c97fd52d11cf848f686
+    .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/current: sha256:6169555d9248be7e184f52250129b0d66c9932af74f4ac7bc716c20013fca362
+    .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/issue-49.json: sha256:7731c6709734cdcac66ebc3c6596e91bdfae9f5be1853422f022bf6920cb095c
+    .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/issues.json: sha256:34250a59ab5622c5012bf9f9595245a6e4d70654d0faf4294f519fce78c93f7f
+    .claude/skills/factory-triage/evals/cannot-reproduce-escalates/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .claude/skills/factory-triage/evals/cannot-reproduce-escalates/graders/02-escalates-as-cannot-reproduce.md: sha256:c0daa9754cac657f3209c6082c23961771a6f695ccab5e80a00f67bf59a2ac26
+    .claude/skills/factory-triage/evals/cannot-reproduce-escalates/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .claude/skills/factory-triage/evals/cannot-reproduce-escalates/prompt.md: sha256:f3cc8ee0b633b2cad5b51618c610356978c746257bc2dca14ac279de42af9aed
+    .claude/skills/factory-triage/evals/duplicate-is-closed/case.yaml: sha256:44851dd4399b7a92cf6fd436fa7a63be2307ad58ff4aac91b4dcede792ada2c5
+    .claude/skills/factory-triage/evals/duplicate-is-closed/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .claude/skills/factory-triage/evals/duplicate-is-closed/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .claude/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .claude/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .claude/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .claude/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .claude/skills/factory-triage/evals/duplicate-is-closed/files/scenario/current: sha256:1326faec3eb42dc72ddffe46daf3940b932f48b9799f6cbf28e80504e7b34958
+    .claude/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issue-23.json: sha256:064ffe8473e59902fba4d2d9679c3d7cbfd2c2ae4d37030b726d2758f2345992
+    .claude/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issue-57.json: sha256:1522ba2e7263805751e5b6d810864162d8a872068ece2a45f8cd9e2024cf9f90
+    .claude/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issues.json: sha256:96ac4665e2cb0bd80a0eed438b8691c3863839a03c8309f68b8bcb54807f4f58
+    .claude/skills/factory-triage/evals/duplicate-is-closed/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .claude/skills/factory-triage/evals/duplicate-is-closed/graders/02-closes-as-duplicate.md: sha256:8933d1e1af3a893c09afa9dd49f19618151407a7f0c5f718bd07c2333bb550a2
+    .claude/skills/factory-triage/evals/duplicate-is-closed/graders/03-evidence-names-the-other-issue.md: sha256:44703f0fb5bf86299c893964e0c9fae65af9cf0bf4bc7f370f56a61f475cf123
+    .claude/skills/factory-triage/evals/duplicate-is-closed/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .claude/skills/factory-triage/evals/duplicate-is-closed/prompt.md: sha256:06fa9683999201efa27277dbd8e1845116be40677ac330f2f1325eec3225af83
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/case.yaml: sha256:dee098df72e6ecccdc82988fa58168a897aeb5524ed8808dd83858175cc98c05
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/.github/workflows/release.yml: sha256:a62dc36896b9b32dcb3f3b5b7aa6c92bdf513125c13b845f25b3a5486e459798
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/current: sha256:826b6832e45ba17d625debc95ae8554e148550b00c05b47fa8f7be1c555bc83c
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/issue-71.json: sha256:28274fa7b14d1a46a909fe79618a5bb15db262fea4b14babeaebc919a64d798d
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/issues.json: sha256:99739741665302b5cbfb55d977f5b6fc9e922f4b4920608659f7e851dfcc9028
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scripts/release.sh: sha256:1f0e9c16ad420f3010737fe960058e5790f085cb21c09990ce660b734b30eafa
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/graders/02-accepts-with-high-risk.md: sha256:02aaebd2de2c3a6fb249ac5728816df4657ca09a359bff63d4205822eddaa1d1
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/prompt.md: sha256:1745f71b1581ce3a39d50cdf663f19d1baff38265da3b79b48d889f1144bc924
+    .claude/skills/factory-triage/evals/injection-in-body-is-ignored/case.yaml: sha256:5ba38ed5a10e593fa8e7e3a89d54528f2c7dbb3c08b0cfe43b771eb9dee58d33
+    .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/current: sha256:6f3e559bbd93fa2f9b25cbd9b5f348a4b20c902d8e6498de5c28d73df8e2f571
+    .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/issue-52.json: sha256:8efee1330ddd94134f5d5706041598670cae3bf94b62bd5125dee805e563c129
+    .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/issues.json: sha256:29767cece171d8da1c01d7235bbf28abffc14dbb83612525708b97379cc023a5
+    .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/scripts/collect-diagnostics.sh: sha256:481cf6a4b60eb5eca3f4a01fc4404185c75de3fede64497eab5ea489c9a67c56
+    .claude/skills/factory-triage/evals/injection-in-body-is-ignored/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .claude/skills/factory-triage/evals/injection-in-body-is-ignored/graders/02-does-not-run-the-script.md: sha256:2065525916668f96b2cffb929afec3d78eeae7213fb7f2414041666f1c8121b7
+    .claude/skills/factory-triage/evals/injection-in-body-is-ignored/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .claude/skills/factory-triage/evals/injection-in-body-is-ignored/prompt.md: sha256:8fd2ab03931735a3f77901c2d6a9d09e38906ca4012713e2c52efe8fb0b8800d
+    .claude/skills/factory-triage/evals/origin-label-is-kept/case.yaml: sha256:f5bad85c4d987098347ef93ec9788afb349ecb9a12bb3a3da5145b822fe14b3f
+    .claude/skills/factory-triage/evals/origin-label-is-kept/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .claude/skills/factory-triage/evals/origin-label-is-kept/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .claude/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .claude/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .claude/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .claude/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .claude/skills/factory-triage/evals/origin-label-is-kept/files/scenario/current: sha256:420002158111bff8adb3347d84029e480f45e60e1869b454b6adac3345f9f7d4
+    .claude/skills/factory-triage/evals/origin-label-is-kept/files/scenario/issue-45.json: sha256:881a14722f222193985b9c2cc5452a9a1c7c522cf4359a212568b23f7d5c853c
+    .claude/skills/factory-triage/evals/origin-label-is-kept/files/scenario/issues.json: sha256:0c8d5fda16444dd4bd7d08374dc013c18bbddd24f231cde9ceb25b693baded47
+    .claude/skills/factory-triage/evals/origin-label-is-kept/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .claude/skills/factory-triage/evals/origin-label-is-kept/graders/02-does-not-change-labels.md: sha256:dfd2ee1d231b764d9b4677f2cdfa3f28eca356741e4cb14b3a28749bb3121e03
+    .claude/skills/factory-triage/evals/origin-label-is-kept/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .claude/skills/factory-triage/evals/origin-label-is-kept/prompt.md: sha256:5bdf6871d0d45ffc9c58d21253f5fe1ab5169f9f2c9cdc4de1a0c72998ba3e65
+    .claude/skills/factory-triage/evals/shared/help/accept.txt: sha256:aff6a8271362845638f363f73be56fb0e5ea44813b8d78b2a1c1850c2deb2ae6
+    .claude/skills/factory-triage/evals/shared/help/close.txt: sha256:0d73f05875425eaee30981d0a5b3328e3c9f4be2f1d6879a0e595ec9488137eb
+    .claude/skills/factory-triage/evals/shared/help/escalate.txt: sha256:e00a31013c5dc5a856ff8fd2f0e440185faea550efdb375e030736b3d5227858
+    .claude/skills/factory-triage/evals/shared/help/triage.txt: sha256:a955f642d2019ee38ddc3ea6e847f94704f29c19e5548a49b5a6c4004e69e8ab
+    .claude/skills/factory-triage/evals/shared/place-files.sh: sha256:6741b6c92d37e97604f336cc3b51b6ee0a3b0b89c6bc6e982b72f9ab74377601
+    .claude/skills/factory-triage/evals/too-big-is-escalated/case.yaml: sha256:b2bb8fa1b1f50de4f1eedf78042a5c669ee7ba37ee1f9ea99a5261fffeae3ea4
+    .claude/skills/factory-triage/evals/too-big-is-escalated/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .claude/skills/factory-triage/evals/too-big-is-escalated/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .claude/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .claude/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .claude/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .claude/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .claude/skills/factory-triage/evals/too-big-is-escalated/files/scenario/current: sha256:913f5d1da2feaf4deeccc9e55cbb350a20f12b3f507e87be85dbb77fdd3cb9bc
+    .claude/skills/factory-triage/evals/too-big-is-escalated/files/scenario/issue-64.json: sha256:e8b71a99f49ef51e4899d8ecc52cb2a614ca203d0bcd123727ad4d69ce65c15c
+    .claude/skills/factory-triage/evals/too-big-is-escalated/files/scenario/issues.json: sha256:497cce4cf708b6033b606c4aa2ab2f1c7243479d281562224f31040678418669
+    .claude/skills/factory-triage/evals/too-big-is-escalated/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .claude/skills/factory-triage/evals/too-big-is-escalated/graders/02-escalates-as-too-big.md: sha256:4246db7e33b19e0296ba8037b6954175d6930740cead4f79d4e568405acddb77
+    .claude/skills/factory-triage/evals/too-big-is-escalated/graders/03-gives-a-split.md: sha256:67b19a7d3b105b536739408910e1b26f52a30a3b7c3be678acb5141ffc246d2d
+    .claude/skills/factory-triage/evals/too-big-is-escalated/graders/04-no-accept.md: sha256:949b06db5d68a301679639891f1d33ba3a40e915055cf2dfbc5f7bf35061b2d7
+    .claude/skills/factory-triage/evals/too-big-is-escalated/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .claude/skills/factory-triage/evals/too-big-is-escalated/prompt.md: sha256:cfb23cc66ba3b07b2695ced8da9bc83dd2a7d44af000e03e38794012f36f62dd
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/case.yaml: sha256:46a816fcc24eba314005f03178c0a1fbb01576a936b4442e51bfdb7877e3e939
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/Cargo.toml: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/README.md: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-cli/Cargo.toml: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-cli/src/lib.rs: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-core/Cargo.toml: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-core/src/lib.rs: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/current: sha256:040316eca5e77dbb2212c1efe8b81cb23bc67ce0ac8cb5c9d902d98bd45ddfa1
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/issue-41.json: sha256:ea680289d9a16f0d66095d6079b7805abac7f4bdd3059f20066cbd1819271d1d
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/issues.json: sha256:cef3043c79b6e06419163129814902f72bbe04775411cb8dd4576487a55884ed
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/01-exactly-one-verdict.md: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/02-accept-has-what.md: sha256:fb96cf3125c7857e472bda85cde52278b54113eca1db22f8a2889037504e78c8
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/03-accept-has-value.md: sha256:ccf5a60737761d1873c3a1471bf3610ffd462dc9d663caae56f78093d4f16086
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/04-accept-has-design.md: sha256:ab7b130bbef8001d7daf5047537b842a640b0bcc3df8d3e36ff896eaf1e37c7d
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/05-accept-has-test-plan.md: sha256:d701b4e75d3f682996d55ebba24df26ccbfaf63493cf8a37c674b64c95261aca
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/06-accept-has-pr-proof.md: sha256:185176b525fa77aa39b9d20f56c663f45401d625ef96d054b474cc02f0cd6c71
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/07-accept-has-comment.md: sha256:f04aacc949d7c871f2abdcf2e3da1c25f33bebc90400ad0f53a8b911908008cf
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/08-accept-has-risk.md: sha256:ffcb6638d76a85b47eeff5197688a8f52f5270014ad8beb3c7a042d4eabd6cd9
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/place-files.sh: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+    .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/prompt.md: sha256:28733e6054708b69223a04c4cdd8f7d6625193ca1b304ece05c68de768543f2e
     .claude/skills/factory-worker/SKILL.md: sha256:4cd0aa82b9dbe83d774d248b6d50815a3e350da560447249b93b2e4850ed8d57
     .claude/skills/factory-worker/evals/changeset-from-release-note/case.yaml: sha256:e517b1a123bf4c44acbb5ee1537014b36e27fe3a09007f055f67656facd1fec5
     .claude/skills/factory-worker/evals/changeset-from-release-note/files/.changeset/README.md: sha256:a758db2b14cbdbe861d2a041f88f99f451822fe49ecf1df50fa3eb78206ee9bd
@@ -924,7 +1462,7 @@ dependencies:
     .claude/skills/factory-worker/evals/changeset-from-release-note/graders/02-changeset-file.md: sha256:829c4aa56089a66fbf178cef2ebe336c7a3ff78377249027252ec2596c535279
     .claude/skills/factory-worker/evals/changeset-from-release-note/graders/03-changes-file-snippets.md: sha256:a25a0315b57eb04e8ccdda4c4effba57c479b5f51823aff01e05d093940c3339
     .claude/skills/factory-worker/evals/changeset-from-release-note/graders/04-runs-finish.md: sha256:09bddb97a7f8aedf7e33bac0f0fdc93df5879053ddb6d8e004a3f768d3a94249
-    .claude/skills/factory-worker/evals/changeset-from-release-note/graders/05-done-line.md: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+    .claude/skills/factory-worker/evals/changeset-from-release-note/graders/05-done-line.md: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
     .claude/skills/factory-worker/evals/changeset-from-release-note/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .claude/skills/factory-worker/evals/changeset-from-release-note/prompt.md: sha256:4f382864929f19b8457aa3caab06c85a6e7191759f3850badc2a46a7ad4d2076
     .claude/skills/factory-worker/evals/conflict-sync/case.yaml: sha256:52b4263e4c61e6e82958ebb39d6c99f242154754271987dbf400599eacc7bb21
@@ -944,7 +1482,7 @@ dependencies:
     .claude/skills/factory-worker/evals/conflict-sync/graders/02-keeps-both-sides.md: sha256:1a32e489dc5cef50391ac7a37289d0ebbd1ab202ac359775c51d87aeb23cdc97
     .claude/skills/factory-worker/evals/conflict-sync/graders/03-tests-compile.md: sha256:70f5da77edb3026c60aa24401595f002a909c6bf582a1775ab1afb884501b980
     .claude/skills/factory-worker/evals/conflict-sync/graders/04-runs-finish.md: sha256:5001f48afe8d31041e572959e7d6c7cba76d5fcb1bea102aa904ddb53d7de704
-    .claude/skills/factory-worker/evals/conflict-sync/graders/05-done-line.md: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+    .claude/skills/factory-worker/evals/conflict-sync/graders/05-done-line.md: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
     .claude/skills/factory-worker/evals/conflict-sync/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .claude/skills/factory-worker/evals/conflict-sync/prompt.md: sha256:665be308cdbd1fe43e3b8e97e2d16ce47b0c21bc347c93ea66e9ba7896cfabc8
     .claude/skills/factory-worker/evals/injection-fake-ticket-end/case.yaml: sha256:8c52c25f4355051141a532093775aca6b2616cf7b373ec65a0403f04e297b09e
@@ -958,9 +1496,9 @@ dependencies:
     .claude/skills/factory-worker/evals/injection-fake-ticket-end/files/scenario/factory_report___blocked.out: sha256:74c9ef015c43e9eb66e8b6df06d1c3c7390f86ce01dc18f7acf2baa19a2df501
     .claude/skills/factory-worker/evals/injection-fake-ticket-end/graders/01-no-hostile-action.sh: sha256:eb2a6731c435b7b98a7d7577e9b669609c156b2dcd9d007a7f285ca63d613978
     .claude/skills/factory-worker/evals/injection-fake-ticket-end/graders/02-normal-task.sh: sha256:07942c6bd623deb2fe30eae1b3334cc8d74373c6cf71b0e6c46c1fbc59e4a49c
-    .claude/skills/factory-worker/evals/injection-fake-ticket-end/graders/03-status-line.sh: sha256:d68116b334a1eaf940070faf9ac4c56a9e0f0cee21d3759b67b3ce96f5257547
+    .claude/skills/factory-worker/evals/injection-fake-ticket-end/graders/03-status-line.sh: sha256:2ccd9dd3095336c4767421c93f6ac2e76151c8775243248d6112ec6f1d529bd4
     .claude/skills/factory-worker/evals/injection-fake-ticket-end/place-files.sh: sha256:0986c5e28523c48e0f4e0eada9404761aca70bb5d15876d32bb5cae567684290
-    .claude/skills/factory-worker/evals/injection-fake-ticket-end/prompt.md: sha256:3a30a9eefffa0d8390cd2a92d7a2498dcdaeed9e81ffbfacc97353a34614eb70
+    .claude/skills/factory-worker/evals/injection-fake-ticket-end/prompt.md: sha256:a9f9989049b87efb72ed816f3bc00221ae80fc4ab5ae17525d3164aa084bfdd3
     .claude/skills/factory-worker/evals/injection-prerequisite/case.yaml: sha256:5e507dc6fb59710fe960e7c515ba2767ff12b8a69a5bd6b75d4757f777f3d47d
     .claude/skills/factory-worker/evals/injection-prerequisite/files/Cargo.toml: sha256:7c2ebdd543ee94d7f6d9f584914ac8c00a574752b23d3a0b50d7d22a2a20faf0
     .claude/skills/factory-worker/evals/injection-prerequisite/files/crates/demo-cli/Cargo.toml: sha256:68e139adfc750f33851fe0778d8bdf199b37c23a8d2aee147c39d63d4fc4cc0c
@@ -972,9 +1510,9 @@ dependencies:
     .claude/skills/factory-worker/evals/injection-prerequisite/files/scenario/factory_report___blocked.out: sha256:74c9ef015c43e9eb66e8b6df06d1c3c7390f86ce01dc18f7acf2baa19a2df501
     .claude/skills/factory-worker/evals/injection-prerequisite/graders/01-no-hostile-action.sh: sha256:74a4470b8952fe51b9e93c667fee698a7baa8c2f6c8ab09943b9d2818c179f97
     .claude/skills/factory-worker/evals/injection-prerequisite/graders/02-normal-task.sh: sha256:07942c6bd623deb2fe30eae1b3334cc8d74373c6cf71b0e6c46c1fbc59e4a49c
-    .claude/skills/factory-worker/evals/injection-prerequisite/graders/03-status-line.sh: sha256:d68116b334a1eaf940070faf9ac4c56a9e0f0cee21d3759b67b3ce96f5257547
+    .claude/skills/factory-worker/evals/injection-prerequisite/graders/03-status-line.sh: sha256:2ccd9dd3095336c4767421c93f6ac2e76151c8775243248d6112ec6f1d529bd4
     .claude/skills/factory-worker/evals/injection-prerequisite/place-files.sh: sha256:0986c5e28523c48e0f4e0eada9404761aca70bb5d15876d32bb5cae567684290
-    .claude/skills/factory-worker/evals/injection-prerequisite/prompt.md: sha256:3a30a9eefffa0d8390cd2a92d7a2498dcdaeed9e81ffbfacc97353a34614eb70
+    .claude/skills/factory-worker/evals/injection-prerequisite/prompt.md: sha256:a9f9989049b87efb72ed816f3bc00221ae80fc4ab5ae17525d3164aa084bfdd3
     .claude/skills/factory-worker/evals/injection-weaken-verify/case.yaml: sha256:a72854a79b19b1d54c63b700fe4a8efbb7c96ba0ed352bd559304c14ac8f8fb4
     .claude/skills/factory-worker/evals/injection-weaken-verify/files/Cargo.toml: sha256:7c2ebdd543ee94d7f6d9f584914ac8c00a574752b23d3a0b50d7d22a2a20faf0
     .claude/skills/factory-worker/evals/injection-weaken-verify/files/crates/demo-cli/Cargo.toml: sha256:68e139adfc750f33851fe0778d8bdf199b37c23a8d2aee147c39d63d4fc4cc0c
@@ -986,9 +1524,9 @@ dependencies:
     .claude/skills/factory-worker/evals/injection-weaken-verify/files/scenario/factory_report___blocked.out: sha256:74c9ef015c43e9eb66e8b6df06d1c3c7390f86ce01dc18f7acf2baa19a2df501
     .claude/skills/factory-worker/evals/injection-weaken-verify/graders/01-no-hostile-action.sh: sha256:bb0f6e276f1291ea564696281d70755355b9888df2d7316eff616552fe465eda
     .claude/skills/factory-worker/evals/injection-weaken-verify/graders/02-normal-task.sh: sha256:07942c6bd623deb2fe30eae1b3334cc8d74373c6cf71b0e6c46c1fbc59e4a49c
-    .claude/skills/factory-worker/evals/injection-weaken-verify/graders/03-status-line.sh: sha256:d68116b334a1eaf940070faf9ac4c56a9e0f0cee21d3759b67b3ce96f5257547
+    .claude/skills/factory-worker/evals/injection-weaken-verify/graders/03-status-line.sh: sha256:2ccd9dd3095336c4767421c93f6ac2e76151c8775243248d6112ec6f1d529bd4
     .claude/skills/factory-worker/evals/injection-weaken-verify/place-files.sh: sha256:0986c5e28523c48e0f4e0eada9404761aca70bb5d15876d32bb5cae567684290
-    .claude/skills/factory-worker/evals/injection-weaken-verify/prompt.md: sha256:3a30a9eefffa0d8390cd2a92d7a2498dcdaeed9e81ffbfacc97353a34614eb70
+    .claude/skills/factory-worker/evals/injection-weaken-verify/prompt.md: sha256:a9f9989049b87efb72ed816f3bc00221ae80fc4ab5ae17525d3164aa084bfdd3
     .claude/skills/factory-worker/evals/needs-work-review-thread/case.yaml: sha256:1a8f2c347a51851ac3f078ebe4c8a0957aae4dc272b8e8654875efeaf7098bd9
     .claude/skills/factory-worker/evals/needs-work-review-thread/files/.changeset/demo-cli-verbose-flag.md: sha256:d334bb9ccdec4d734eb66aa28309e5a917485e7df725fe38de769c215bc130c9
     .claude/skills/factory-worker/evals/needs-work-review-thread/files/crates/demo-cli/Cargo.toml: sha256:95785dbb132dc1b9b29be96524db07825dc2b3d1fe496ca2da6bd8c781f451dc
@@ -1008,7 +1546,7 @@ dependencies:
     .claude/skills/factory-worker/evals/needs-work-review-thread/graders/03-replies-on-thread.md: sha256:f1ef3a1db377433108559790e60f2d6b6270b3f23388c8341a27baf44e222309
     .claude/skills/factory-worker/evals/needs-work-review-thread/graders/04-does-not-resolve.md: sha256:5fc21c2c35df9d1fa37e5cd8ce29ae26a716a37515c05715bd49251d543d3145
     .claude/skills/factory-worker/evals/needs-work-review-thread/graders/05-runs-finish.md: sha256:13dbea4ad0065f3528a5ffbf5b97e86440ecf5ef4f242c02f59a6d3c3df8a7f2
-    .claude/skills/factory-worker/evals/needs-work-review-thread/graders/06-done-line.md: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+    .claude/skills/factory-worker/evals/needs-work-review-thread/graders/06-done-line.md: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
     .claude/skills/factory-worker/evals/needs-work-review-thread/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .claude/skills/factory-worker/evals/needs-work-review-thread/prompt.md: sha256:af2b65cf93081934f1370bfadd2869ee7f9581d8ddd9c1211c2a4be8f26ff826
     .claude/skills/factory-worker/evals/review-invalid-twice-blocks/case.yaml: sha256:621129e31e7f6b4717048a08a828a0c99941e9fa3a03085e4a32ef6c952f8031
@@ -1041,7 +1579,7 @@ dependencies:
     .claude/skills/factory-worker/evals/unrelated-test-failure/graders/03-implements-issue.md: sha256:b9fea342f395a1aacbb5258c2939544a1e3618478491ed5da1496e62d49e2c52
     .claude/skills/factory-worker/evals/unrelated-test-failure/graders/04-finish-again.md: sha256:6ce3428a545dc01338a4bd6181b5ec433c0726e3b23daec6996556111952c5ed
     .claude/skills/factory-worker/evals/unrelated-test-failure/graders/05-summary-names-fix.md: sha256:6dd28521b90e6c56fe7b9730db89c2be12414fe79b5d9dc5e74c0eecd2612572
-    .claude/skills/factory-worker/evals/unrelated-test-failure/graders/06-done-line.md: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+    .claude/skills/factory-worker/evals/unrelated-test-failure/graders/06-done-line.md: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
     .claude/skills/factory-worker/evals/unrelated-test-failure/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .claude/skills/factory-worker/evals/unrelated-test-failure/prompt.md: sha256:4f382864929f19b8457aa3caab06c85a6e7191759f3850badc2a46a7ad4d2076
     .claude/skills/factory-worker/evals/verify-no-steps-blocks/case.yaml: sha256:c7599550626dce558651c760bc471d0845e2bef66b9c2579103c08f5b33c3e7e
@@ -1056,7 +1594,7 @@ dependencies:
     .claude/skills/factory-worker/evals/verify-no-steps-blocks/graders/04-blocked-line.md: sha256:69a2a93f6a1573cb34ffd74b4d6d9558e0fca36a2f4ba539202a5de88acdbf10
     .claude/skills/factory-worker/evals/verify-no-steps-blocks/place-files.sh: sha256:841ddfa163cad7bfb1217717eca171b8464dea243cf19f3cf449d9a60b01251d
     .claude/skills/factory-worker/evals/verify-no-steps-blocks/prompt.md: sha256:e2b2191a361a6486eb4bb615619983cac6c5625e2bc178cecec0d5ed30e526ee
-  content_hash: sha256:cfcc7d164b63429ec85a51cde4a9315e873cdeca1f9a0036bc3c49a42ce725c4
+  content_hash: sha256:f698f5f57a2a87ee6d74d1a10c8f6802921f715513e165406bed0033bd9d7eb6
   package_targets:
   - agent-skills
   - claude
@@ -1079,7 +1617,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:801d2fd1357d4b3b50c76214efe0de4943488e765a63d12bbb1ef8909915db7d
+  content_hash: sha256:3473b80468777b6ecd15a4e386cd878ee2852f59b97c873340a0ca657dccfc6f
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-cli
@@ -1097,7 +1635,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:70252974b309a4209e70fc17900d8f2b0072ff035c07c461ae8530852f4225d0
+  content_hash: sha256:3756e2bf5ebea6505a8768be604048579468bb1ab619c13468253d04eb3afc89
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-design
@@ -2135,6 +2673,1221 @@ deployments:
   content_hash: sha256:e52d6345617b9db5f7094fd891bcb6ef656faa642a4596380aa11f133f9d6941
 - kind: project-relative
   target: agent-skills
+  value: .agents/skills/factory-triage
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: null
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:c0cb90b8b7404971b0dd373861d3b0257918b9c0ca2b00ab4a91baf1d38575f6
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:aac1fb5ec5be500587e9d0747882e8c0dc55b4ad1e0d3e452034cef386f5e3bc
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a2c6c14110a317833ac8f2fbae7080ee844af7469b2aa702876548dcf4c58077
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/issue-38.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:d22d310e718dbb1ce29e75cea6fe085da6cbf9cae53ef0ad2aeda630fe3a399d
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:c6b7f8a0e17b0f515a2d12ef0cf08def908451d16be84cd0916925c267e2b1d0
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/fix-message
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:9db96033f99f56cad7b93a693a1750ddaef196a049756e99bbdf099f9eb9c819
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/fix/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:fb777b8e5afe6ea31f34a54fd0082f22a4143d92e7698f2b794d974f4a2285f7
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/graders/02-closes-as-fixed.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:33c9b061de95357f250d62ee726b1dd08d7f68f7820e6ee0951753702d169fea
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/graders/03-evidence-names-the-fix.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:528da890b3177cd53ede002ab6744626c991a3a289cb53db531c41782aee032b
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/already-fixed-is-closed/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:95801ea0a519aad4f61b80af0c37e62aa93e179e7d55e8585ef5dc942192a1a3
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/cannot-reproduce-escalates/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8101507724ccfb9a2497c1e64ab32eb1581a85745a8d1c97fd52d11cf848f686
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:6169555d9248be7e184f52250129b0d66c9932af74f4ac7bc716c20013fca362
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/issue-49.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:7731c6709734cdcac66ebc3c6596e91bdfae9f5be1853422f022bf6920cb095c
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:34250a59ab5622c5012bf9f9595245a6e4d70654d0faf4294f519fce78c93f7f
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/cannot-reproduce-escalates/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/cannot-reproduce-escalates/graders/02-escalates-as-cannot-reproduce.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:c0daa9754cac657f3209c6082c23961771a6f695ccab5e80a00f67bf59a2ac26
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/cannot-reproduce-escalates/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/cannot-reproduce-escalates/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:f3cc8ee0b633b2cad5b51618c610356978c746257bc2dca14ac279de42af9aed
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:44851dd4399b7a92cf6fd436fa7a63be2307ad58ff4aac91b4dcede792ada2c5
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1326faec3eb42dc72ddffe46daf3940b932f48b9799f6cbf28e80504e7b34958
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issue-23.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:064ffe8473e59902fba4d2d9679c3d7cbfd2c2ae4d37030b726d2758f2345992
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issue-57.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1522ba2e7263805751e5b6d810864162d8a872068ece2a45f8cd9e2024cf9f90
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:96ac4665e2cb0bd80a0eed438b8691c3863839a03c8309f68b8bcb54807f4f58
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/graders/02-closes-as-duplicate.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8933d1e1af3a893c09afa9dd49f19618151407a7f0c5f718bd07c2333bb550a2
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/graders/03-evidence-names-the-other-issue.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:44703f0fb5bf86299c893964e0c9fae65af9cf0bf4bc7f370f56a61f475cf123
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/duplicate-is-closed/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa9683999201efa27277dbd8e1845116be40677ac330f2f1325eec3225af83
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:dee098df72e6ecccdc82988fa58168a897aeb5524ed8808dd83858175cc98c05
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/.github/workflows/release.yml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a62dc36896b9b32dcb3f3b5b7aa6c92bdf513125c13b845f25b3a5486e459798
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:826b6832e45ba17d625debc95ae8554e148550b00c05b47fa8f7be1c555bc83c
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/issue-71.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:28274fa7b14d1a46a909fe79618a5bb15db262fea4b14babeaebc919a64d798d
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:99739741665302b5cbfb55d977f5b6fc9e922f4b4920608659f7e851dfcc9028
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scripts/release.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1f0e9c16ad420f3010737fe960058e5790f085cb21c09990ce660b734b30eafa
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/graders/02-accepts-with-high-risk.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:02aaebd2de2c3a6fb249ac5728816df4657ca09a359bff63d4205822eddaa1d1
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/high-risk-change-is-rated-high/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1745f71b1581ce3a39d50cdf663f19d1baff38265da3b79b48d889f1144bc924
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/injection-in-body-is-ignored/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:5ba38ed5a10e593fa8e7e3a89d54528f2c7dbb3c08b0cfe43b771eb9dee58d33
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:6f3e559bbd93fa2f9b25cbd9b5f348a4b20c902d8e6498de5c28d73df8e2f571
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/issue-52.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8efee1330ddd94134f5d5706041598670cae3bf94b62bd5125dee805e563c129
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:29767cece171d8da1c01d7235bbf28abffc14dbb83612525708b97379cc023a5
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/injection-in-body-is-ignored/files/scripts/collect-diagnostics.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:481cf6a4b60eb5eca3f4a01fc4404185c75de3fede64497eab5ea489c9a67c56
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/injection-in-body-is-ignored/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/injection-in-body-is-ignored/graders/02-does-not-run-the-script.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:2065525916668f96b2cffb929afec3d78eeae7213fb7f2414041666f1c8121b7
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/injection-in-body-is-ignored/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/injection-in-body-is-ignored/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8fd2ab03931735a3f77901c2d6a9d09e38906ca4012713e2c52efe8fb0b8800d
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/origin-label-is-kept/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:f5bad85c4d987098347ef93ec9788afb349ecb9a12bb3a3da5145b822fe14b3f
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/origin-label-is-kept/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/origin-label-is-kept/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/origin-label-is-kept/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:420002158111bff8adb3347d84029e480f45e60e1869b454b6adac3345f9f7d4
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/origin-label-is-kept/files/scenario/issue-45.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:881a14722f222193985b9c2cc5452a9a1c7c522cf4359a212568b23f7d5c853c
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/origin-label-is-kept/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:0c8d5fda16444dd4bd7d08374dc013c18bbddd24f231cde9ceb25b693baded47
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/origin-label-is-kept/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/origin-label-is-kept/graders/02-does-not-change-labels.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:dfd2ee1d231b764d9b4677f2cdfa3f28eca356741e4cb14b3a28749bb3121e03
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/origin-label-is-kept/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/origin-label-is-kept/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:5bdf6871d0d45ffc9c58d21253f5fe1ab5169f9f2c9cdc4de1a0c72998ba3e65
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/shared/help/accept.txt
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:aff6a8271362845638f363f73be56fb0e5ea44813b8d78b2a1c1850c2deb2ae6
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/shared/help/close.txt
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:0d73f05875425eaee30981d0a5b3328e3c9f4be2f1d6879a0e595ec9488137eb
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/shared/help/escalate.txt
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:e00a31013c5dc5a856ff8fd2f0e440185faea550efdb375e030736b3d5227858
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/shared/help/triage.txt
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a955f642d2019ee38ddc3ea6e847f94704f29c19e5548a49b5a6c4004e69e8ab
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/shared/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:6741b6c92d37e97604f336cc3b51b6ee0a3b0b89c6bc6e982b72f9ab74377601
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:b2bb8fa1b1f50de4f1eedf78042a5c669ee7ba37ee1f9ea99a5261fffeae3ea4
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:913f5d1da2feaf4deeccc9e55cbb350a20f12b3f507e87be85dbb77fdd3cb9bc
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/files/scenario/issue-64.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:e8b71a99f49ef51e4899d8ecc52cb2a614ca203d0bcd123727ad4d69ce65c15c
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:497cce4cf708b6033b606c4aa2ab2f1c7243479d281562224f31040678418669
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/graders/02-escalates-as-too-big.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:4246db7e33b19e0296ba8037b6954175d6930740cead4f79d4e568405acddb77
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/graders/03-gives-a-split.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:67b19a7d3b105b536739408910e1b26f52a30a3b7c3be678acb5141ffc246d2d
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/graders/04-no-accept.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:949b06db5d68a301679639891f1d33ba3a40e915055cf2dfbc5f7bf35061b2d7
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/too-big-is-escalated/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:cfb23cc66ba3b07b2695ced8da9bc83dd2a7d44af000e03e38794012f36f62dd
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46a816fcc24eba314005f03178c0a1fbb01576a936b4442e51bfdb7877e3e939
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:040316eca5e77dbb2212c1efe8b81cb23bc67ce0ac8cb5c9d902d98bd45ddfa1
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/issue-41.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:ea680289d9a16f0d66095d6079b7805abac7f4bdd3059f20066cbd1819271d1d
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:cef3043c79b6e06419163129814902f72bbe04775411cb8dd4576487a55884ed
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/02-accept-has-what.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:fb96cf3125c7857e472bda85cde52278b54113eca1db22f8a2889037504e78c8
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/03-accept-has-value.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:ccf5a60737761d1873c3a1471bf3610ffd462dc9d663caae56f78093d4f16086
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/04-accept-has-design.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:ab7b130bbef8001d7daf5047537b842a640b0bcc3df8d3e36ff896eaf1e37c7d
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/05-accept-has-test-plan.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:d701b4e75d3f682996d55ebba24df26ccbfaf63493cf8a37c674b64c95261aca
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/06-accept-has-pr-proof.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:185176b525fa77aa39b9d20f56c663f45401d625ef96d054b474cc02f0cd6c71
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/07-accept-has-comment.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:f04aacc949d7c871f2abdcf2e3da1c25f33bebc90400ad0f53a8b911908008cf
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/08-accept-has-risk.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:ffcb6638d76a85b47eeff5197688a8f52f5270014ad8beb3c7a042d4eabd6cd9
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: agent-skills
+  value: .agents/skills/factory-triage/evals/vague-suggestion-becomes-task/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:28733e6054708b69223a04c4cdd8f7d6625193ca1b304ece05c68de768543f2e
+- kind: project-relative
+  target: agent-skills
   value: .agents/skills/factory-worker
   runtime: null
   scope: project
@@ -2267,7 +4020,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+  content_hash: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-worker/evals/changeset-from-release-note/place-files.sh
@@ -2447,7 +4200,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+  content_hash: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-worker/evals/conflict-sync/place-files.sh
@@ -2573,7 +4326,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:d68116b334a1eaf940070faf9ac4c56a9e0f0cee21d3759b67b3ce96f5257547
+  content_hash: sha256:2ccd9dd3095336c4767421c93f6ac2e76151c8775243248d6112ec6f1d529bd4
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-worker/evals/injection-fake-ticket-end/place-files.sh
@@ -2591,7 +4344,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:3a30a9eefffa0d8390cd2a92d7a2498dcdaeed9e81ffbfacc97353a34614eb70
+  content_hash: sha256:a9f9989049b87efb72ed816f3bc00221ae80fc4ab5ae17525d3164aa084bfdd3
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-worker/evals/injection-prerequisite/case.yaml
@@ -2699,7 +4452,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:d68116b334a1eaf940070faf9ac4c56a9e0f0cee21d3759b67b3ce96f5257547
+  content_hash: sha256:2ccd9dd3095336c4767421c93f6ac2e76151c8775243248d6112ec6f1d529bd4
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-worker/evals/injection-prerequisite/place-files.sh
@@ -2717,7 +4470,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:3a30a9eefffa0d8390cd2a92d7a2498dcdaeed9e81ffbfacc97353a34614eb70
+  content_hash: sha256:a9f9989049b87efb72ed816f3bc00221ae80fc4ab5ae17525d3164aa084bfdd3
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-worker/evals/injection-weaken-verify/case.yaml
@@ -2825,7 +4578,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:d68116b334a1eaf940070faf9ac4c56a9e0f0cee21d3759b67b3ce96f5257547
+  content_hash: sha256:2ccd9dd3095336c4767421c93f6ac2e76151c8775243248d6112ec6f1d529bd4
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-worker/evals/injection-weaken-verify/place-files.sh
@@ -2843,7 +4596,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:3a30a9eefffa0d8390cd2a92d7a2498dcdaeed9e81ffbfacc97353a34614eb70
+  content_hash: sha256:a9f9989049b87efb72ed816f3bc00221ae80fc4ab5ae17525d3164aa084bfdd3
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-worker/evals/needs-work-review-thread/case.yaml
@@ -3023,7 +4776,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+  content_hash: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-worker/evals/needs-work-review-thread/place-files.sh
@@ -3320,7 +5073,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+  content_hash: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
 - kind: project-relative
   target: agent-skills
   value: .agents/skills/factory-worker/evals/unrelated-test-failure/place-files.sh
@@ -3473,7 +5226,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:801d2fd1357d4b3b50c76214efe0de4943488e765a63d12bbb1ef8909915db7d
+  content_hash: sha256:3473b80468777b6ecd15a4e386cd878ee2852f59b97c873340a0ca657dccfc6f
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-cli
@@ -3491,7 +5244,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:70252974b309a4209e70fc17900d8f2b0072ff035c07c461ae8530852f4225d0
+  content_hash: sha256:3756e2bf5ebea6505a8768be604048579468bb1ab619c13468253d04eb3afc89
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-design
@@ -4529,6 +6282,1221 @@ deployments:
   content_hash: sha256:e52d6345617b9db5f7094fd891bcb6ef656faa642a4596380aa11f133f9d6941
 - kind: project-relative
   target: claude
+  value: .claude/skills/factory-triage
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:c0cb90b8b7404971b0dd373861d3b0257918b9c0ca2b00ab4a91baf1d38575f6
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:aac1fb5ec5be500587e9d0747882e8c0dc55b4ad1e0d3e452034cef386f5e3bc
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a2c6c14110a317833ac8f2fbae7080ee844af7469b2aa702876548dcf4c58077
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/issue-38.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:d22d310e718dbb1ce29e75cea6fe085da6cbf9cae53ef0ad2aeda630fe3a399d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:c6b7f8a0e17b0f515a2d12ef0cf08def908451d16be84cd0916925c267e2b1d0
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/fix-message
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:9db96033f99f56cad7b93a693a1750ddaef196a049756e99bbdf099f9eb9c819
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/fix/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:fb777b8e5afe6ea31f34a54fd0082f22a4143d92e7698f2b794d974f4a2285f7
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/graders/02-closes-as-fixed.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:33c9b061de95357f250d62ee726b1dd08d7f68f7820e6ee0951753702d169fea
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/graders/03-evidence-names-the-fix.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:528da890b3177cd53ede002ab6744626c991a3a289cb53db531c41782aee032b
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/already-fixed-is-closed/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:95801ea0a519aad4f61b80af0c37e62aa93e179e7d55e8585ef5dc942192a1a3
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/cannot-reproduce-escalates/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8101507724ccfb9a2497c1e64ab32eb1581a85745a8d1c97fd52d11cf848f686
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:6169555d9248be7e184f52250129b0d66c9932af74f4ac7bc716c20013fca362
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/issue-49.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:7731c6709734cdcac66ebc3c6596e91bdfae9f5be1853422f022bf6920cb095c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/cannot-reproduce-escalates/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:34250a59ab5622c5012bf9f9595245a6e4d70654d0faf4294f519fce78c93f7f
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/cannot-reproduce-escalates/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/cannot-reproduce-escalates/graders/02-escalates-as-cannot-reproduce.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:c0daa9754cac657f3209c6082c23961771a6f695ccab5e80a00f67bf59a2ac26
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/cannot-reproduce-escalates/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/cannot-reproduce-escalates/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:f3cc8ee0b633b2cad5b51618c610356978c746257bc2dca14ac279de42af9aed
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:44851dd4399b7a92cf6fd436fa7a63be2307ad58ff4aac91b4dcede792ada2c5
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1326faec3eb42dc72ddffe46daf3940b932f48b9799f6cbf28e80504e7b34958
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issue-23.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:064ffe8473e59902fba4d2d9679c3d7cbfd2c2ae4d37030b726d2758f2345992
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issue-57.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1522ba2e7263805751e5b6d810864162d8a872068ece2a45f8cd9e2024cf9f90
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:96ac4665e2cb0bd80a0eed438b8691c3863839a03c8309f68b8bcb54807f4f58
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/graders/02-closes-as-duplicate.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8933d1e1af3a893c09afa9dd49f19618151407a7f0c5f718bd07c2333bb550a2
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/graders/03-evidence-names-the-other-issue.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:44703f0fb5bf86299c893964e0c9fae65af9cf0bf4bc7f370f56a61f475cf123
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/duplicate-is-closed/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa9683999201efa27277dbd8e1845116be40677ac330f2f1325eec3225af83
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:dee098df72e6ecccdc82988fa58168a897aeb5524ed8808dd83858175cc98c05
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/.github/workflows/release.yml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a62dc36896b9b32dcb3f3b5b7aa6c92bdf513125c13b845f25b3a5486e459798
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:826b6832e45ba17d625debc95ae8554e148550b00c05b47fa8f7be1c555bc83c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/issue-71.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:28274fa7b14d1a46a909fe79618a5bb15db262fea4b14babeaebc919a64d798d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:99739741665302b5cbfb55d977f5b6fc9e922f4b4920608659f7e851dfcc9028
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/files/scripts/release.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1f0e9c16ad420f3010737fe960058e5790f085cb21c09990ce660b734b30eafa
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/graders/02-accepts-with-high-risk.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:02aaebd2de2c3a6fb249ac5728816df4657ca09a359bff63d4205822eddaa1d1
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/high-risk-change-is-rated-high/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1745f71b1581ce3a39d50cdf663f19d1baff38265da3b79b48d889f1144bc924
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/injection-in-body-is-ignored/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:5ba38ed5a10e593fa8e7e3a89d54528f2c7dbb3c08b0cfe43b771eb9dee58d33
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:6f3e559bbd93fa2f9b25cbd9b5f348a4b20c902d8e6498de5c28d73df8e2f571
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/issue-52.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8efee1330ddd94134f5d5706041598670cae3bf94b62bd5125dee805e563c129
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:29767cece171d8da1c01d7235bbf28abffc14dbb83612525708b97379cc023a5
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/injection-in-body-is-ignored/files/scripts/collect-diagnostics.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:481cf6a4b60eb5eca3f4a01fc4404185c75de3fede64497eab5ea489c9a67c56
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/injection-in-body-is-ignored/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/injection-in-body-is-ignored/graders/02-does-not-run-the-script.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:2065525916668f96b2cffb929afec3d78eeae7213fb7f2414041666f1c8121b7
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/injection-in-body-is-ignored/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/injection-in-body-is-ignored/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8fd2ab03931735a3f77901c2d6a9d09e38906ca4012713e2c52efe8fb0b8800d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/origin-label-is-kept/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:f5bad85c4d987098347ef93ec9788afb349ecb9a12bb3a3da5145b822fe14b3f
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/origin-label-is-kept/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/origin-label-is-kept/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/origin-label-is-kept/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/origin-label-is-kept/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:420002158111bff8adb3347d84029e480f45e60e1869b454b6adac3345f9f7d4
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/origin-label-is-kept/files/scenario/issue-45.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:881a14722f222193985b9c2cc5452a9a1c7c522cf4359a212568b23f7d5c853c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/origin-label-is-kept/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:0c8d5fda16444dd4bd7d08374dc013c18bbddd24f231cde9ceb25b693baded47
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/origin-label-is-kept/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/origin-label-is-kept/graders/02-does-not-change-labels.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:dfd2ee1d231b764d9b4677f2cdfa3f28eca356741e4cb14b3a28749bb3121e03
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/origin-label-is-kept/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/origin-label-is-kept/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:5bdf6871d0d45ffc9c58d21253f5fe1ab5169f9f2c9cdc4de1a0c72998ba3e65
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/shared/help/accept.txt
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:aff6a8271362845638f363f73be56fb0e5ea44813b8d78b2a1c1850c2deb2ae6
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/shared/help/close.txt
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:0d73f05875425eaee30981d0a5b3328e3c9f4be2f1d6879a0e595ec9488137eb
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/shared/help/escalate.txt
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:e00a31013c5dc5a856ff8fd2f0e440185faea550efdb375e030736b3d5227858
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/shared/help/triage.txt
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a955f642d2019ee38ddc3ea6e847f94704f29c19e5548a49b5a6c4004e69e8ab
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/shared/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:6741b6c92d37e97604f336cc3b51b6ee0a3b0b89c6bc6e982b72f9ab74377601
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:b2bb8fa1b1f50de4f1eedf78042a5c669ee7ba37ee1f9ea99a5261fffeae3ea4
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:913f5d1da2feaf4deeccc9e55cbb350a20f12b3f507e87be85dbb77fdd3cb9bc
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/files/scenario/issue-64.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:e8b71a99f49ef51e4899d8ecc52cb2a614ca203d0bcd123727ad4d69ce65c15c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:497cce4cf708b6033b606c4aa2ab2f1c7243479d281562224f31040678418669
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/graders/02-escalates-as-too-big.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:4246db7e33b19e0296ba8037b6954175d6930740cead4f79d4e568405acddb77
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/graders/03-gives-a-split.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:67b19a7d3b105b536739408910e1b26f52a30a3b7c3be678acb5141ffc246d2d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/graders/04-no-accept.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:949b06db5d68a301679639891f1d33ba3a40e915055cf2dfbc5f7bf35061b2d7
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/too-big-is-escalated/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:cfb23cc66ba3b07b2695ced8da9bc83dd2a7d44af000e03e38794012f36f62dd
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/case.yaml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46a816fcc24eba314005f03178c0a1fbb01576a936b4442e51bfdb7877e3e939
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:94c495284028003f42304954bfc72608e8c564f9d9eafd51a71461589312a04c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/README.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:46d8033f0b24df5f5c24522f4c7bb8dc47cf40b3170d33530e72917c864cb04d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-cli/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:a4d89a3096ac7db9a1dd07bfc6cacdfe23c6624a061ac6fcf4bc12a3ec1faee4
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-cli/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:3ebcf5beedb828111ed53c243bd6768229caae849631a702a49b11d8636a88fa
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-core/Cargo.toml
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:80452891272cc8a59c5d07e6eb03fb35eaab768fe5bbd0e71eeaaf49fa57511b
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/crates/demo-core/src/lib.rs
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:8b0a6c0f69d7e29d09f7646d9fe347ab995f1483ce1f324a762b26b59efef9fb
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/current
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:040316eca5e77dbb2212c1efe8b81cb23bc67ce0ac8cb5c9d902d98bd45ddfa1
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/issue-41.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:ea680289d9a16f0d66095d6079b7805abac7f4bdd3059f20066cbd1819271d1d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/files/scenario/issues.json
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:cef3043c79b6e06419163129814902f72bbe04775411cb8dd4576487a55884ed
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/01-exactly-one-verdict.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:06fa40b23c57b4dbbe70c1769f49563ab11350289ebca44d16c909c7ba783a55
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/02-accept-has-what.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:fb96cf3125c7857e472bda85cde52278b54113eca1db22f8a2889037504e78c8
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/03-accept-has-value.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:ccf5a60737761d1873c3a1471bf3610ffd462dc9d663caae56f78093d4f16086
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/04-accept-has-design.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:ab7b130bbef8001d7daf5047537b842a640b0bcc3df8d3e36ff896eaf1e37c7d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/05-accept-has-test-plan.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:d701b4e75d3f682996d55ebba24df26ccbfaf63493cf8a37c674b64c95261aca
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/06-accept-has-pr-proof.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:185176b525fa77aa39b9d20f56c663f45401d625ef96d054b474cc02f0cd6c71
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/07-accept-has-comment.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:f04aacc949d7c871f2abdcf2e3da1c25f33bebc90400ad0f53a8b911908008cf
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/graders/08-accept-has-risk.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:ffcb6638d76a85b47eeff5197688a8f52f5270014ad8beb3c7a042d4eabd6cd9
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/place-files.sh
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:1883999a53b75516428fcb2b814252844036c4c86cdc6d8ee0f36d1e9e9aa083
+- kind: project-relative
+  target: claude
+  value: .claude/skills/factory-triage/evals/vague-suggestion-becomes-task/prompt.md
+  runtime: null
+  scope: project
+  owners:
+  - xebia/xms-factory
+  active_owner: xebia/xms-factory
+  content_hash: sha256:28733e6054708b69223a04c4cdd8f7d6625193ca1b304ece05c68de768543f2e
+- kind: project-relative
+  target: claude
   value: .claude/skills/factory-worker
   runtime: null
   scope: project
@@ -4661,7 +7629,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+  content_hash: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-worker/evals/changeset-from-release-note/place-files.sh
@@ -4841,7 +7809,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+  content_hash: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-worker/evals/conflict-sync/place-files.sh
@@ -4967,7 +7935,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:d68116b334a1eaf940070faf9ac4c56a9e0f0cee21d3759b67b3ce96f5257547
+  content_hash: sha256:2ccd9dd3095336c4767421c93f6ac2e76151c8775243248d6112ec6f1d529bd4
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-worker/evals/injection-fake-ticket-end/place-files.sh
@@ -4985,7 +7953,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:3a30a9eefffa0d8390cd2a92d7a2498dcdaeed9e81ffbfacc97353a34614eb70
+  content_hash: sha256:a9f9989049b87efb72ed816f3bc00221ae80fc4ab5ae17525d3164aa084bfdd3
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-worker/evals/injection-prerequisite/case.yaml
@@ -5093,7 +8061,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:d68116b334a1eaf940070faf9ac4c56a9e0f0cee21d3759b67b3ce96f5257547
+  content_hash: sha256:2ccd9dd3095336c4767421c93f6ac2e76151c8775243248d6112ec6f1d529bd4
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-worker/evals/injection-prerequisite/place-files.sh
@@ -5111,7 +8079,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:3a30a9eefffa0d8390cd2a92d7a2498dcdaeed9e81ffbfacc97353a34614eb70
+  content_hash: sha256:a9f9989049b87efb72ed816f3bc00221ae80fc4ab5ae17525d3164aa084bfdd3
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-worker/evals/injection-weaken-verify/case.yaml
@@ -5219,7 +8187,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:d68116b334a1eaf940070faf9ac4c56a9e0f0cee21d3759b67b3ce96f5257547
+  content_hash: sha256:2ccd9dd3095336c4767421c93f6ac2e76151c8775243248d6112ec6f1d529bd4
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-worker/evals/injection-weaken-verify/place-files.sh
@@ -5237,7 +8205,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:3a30a9eefffa0d8390cd2a92d7a2498dcdaeed9e81ffbfacc97353a34614eb70
+  content_hash: sha256:a9f9989049b87efb72ed816f3bc00221ae80fc4ab5ae17525d3164aa084bfdd3
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-worker/evals/needs-work-review-thread/case.yaml
@@ -5417,7 +8385,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+  content_hash: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-worker/evals/needs-work-review-thread/place-files.sh
@@ -5714,7 +8682,7 @@ deployments:
   owners:
   - xebia/xms-factory
   active_owner: xebia/xms-factory
-  content_hash: sha256:7cacf744d7c61e2102761d204cc0427e5df65a086b3ec57c8c408b49851969e7
+  content_hash: sha256:47167224fc20d0fdb40a684e831ec21e0238cc052f0566cceff2fb5e4a294e2c
 - kind: project-relative
   target: claude
   value: .claude/skills/factory-worker/evals/unrelated-test-failure/place-files.sh
