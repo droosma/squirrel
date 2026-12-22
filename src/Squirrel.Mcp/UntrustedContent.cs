@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Encodings.Web;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Squirrel.Core;
 
 namespace Squirrel.Mcp;
 
@@ -36,14 +37,16 @@ public static partial class UntrustedContent
     {
         var boundary = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
         var node = JsonSerializer.SerializeToNode(body, options);
-        Wrap(node, null, boundary);
+        // The tags of a queue entry are wrapped; the tags of an item stay plain.
+        Wrap(node, null, boundary, wrapTags: body is QueuePage);
         return Preface + "\n" + (node?.ToJsonString(new JsonSerializerOptions(options) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) ?? "null");
     }
 
     /// <summary>
     /// <paramref name="forced"/> is the source for every string below a step <c>result</c>. A suggested tag's <c>tag</c> and a problem's <c>message</c> are wrapped by parent name.
+    /// <paramref name="wrapTags"/> also wraps every entry of a <c>tags</c> array.
     /// </summary>
-    private static void Wrap(JsonNode? node, string? item, string boundary, string? parent = null, string? forced = null)
+    private static void Wrap(JsonNode? node, string? item, string boundary, string? parent = null, string? forced = null, bool wrapTags = false)
     {
         switch (node)
         {
@@ -69,7 +72,7 @@ public static partial class UntrustedContent
                     }
                     else
                     {
-                        Wrap(value, item, boundary, name, forced ?? (name == "result" ? ModelGenerated : null));
+                        Wrap(value, item, boundary, name, forced ?? (name == "result" || (wrapTags && name == "tags") ? ModelGenerated : null), wrapTags);
                     }
                 }
 
@@ -83,7 +86,7 @@ public static partial class UntrustedContent
                     }
                     else
                     {
-                        Wrap(array[i], item, boundary, parent, forced);
+                        Wrap(array[i], item, boundary, parent, forced, wrapTags);
                     }
                 }
 

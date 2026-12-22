@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Added
 
+- MCP tool `list_queue` (`topic`, `tag`, `sort`, `continuationToken`): the token user's unread reading queue with summaries and time estimates, with titles, summaries and tags marked as untrusted data (#483).
 - The worker sets the time estimate of a queued item when a pipeline run settles it: the video or episode length, else the reading time of the extracted text (#480).
 - The Ask view shows a written answer with citation links above the evidence, updated live (or every 3 seconds without the socket), and a **Recent asks** list to reopen an ask and ask it again (#493).
 - `GET /api/live` sends `{ "type": "ask", "id", "status" }` when the status of one of your asks changes, only to your own sockets (capture contract v11, #492).
