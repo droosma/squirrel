@@ -45,10 +45,12 @@ public sealed class WorkerOptions
 
 /// <summary>
 /// Claims one job and handles it: runs the pipeline, then completes, abandons with back-off, releases or poisons (D18, D29).
-/// The lease is renewed while the pipeline runs. A job whose item is gone is completed without work
+/// The lease is renewed while the pipeline runs. A run that settles the item also writes its time estimate (D107).
+/// A job whose item is gone is completed without work
 /// (docs/pipeline-contract.md, "Worker rules").
 /// </summary>
-public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IStepStore steps, PipelineRunner runner, WorkerOptions options, TimeProvider time, ILogger<JobProcessor> logger, IEnumerable<IKindJob>? kindJobs = null)
+public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IStepStore steps, PipelineRunner runner, WorkerOptions options, TimeProvider time, ILogger<JobProcessor> logger, IEnumerable<IKindJob>? kindJobs = null,
+    IContentStore? content = null, IReadingQueueStore? readingQueue = null)
 {
     private static readonly HashSet<string> FinalStatuses =
         [CaptureStatus.Summarised, CaptureStatus.Processed, CaptureStatus.NeedsExtractor, CaptureStatus.Failed, CaptureStatus.BlockedAuth];
@@ -115,7 +117,7 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
 
         if (job.Attempts > options.MaxAttempts)
         {
-            await PoisonAsync(job, await LastErrorAsync(item.Id, cancellationToken), cancellationToken);
+            await PoisonAsync(job, item, await LastErrorAsync(item.Id, cancellationToken), cancellationToken);
             return;
         }
 
@@ -147,6 +149,11 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
 
         await lease.StopAsync();
         job = lease.Job;
+        if (!lease.Lost && result.Outcome == RunOutcome.Finished)
+        {
+            await SetEstimateAsync(item, cancellationToken);
+        }
+
         if (lease.Lost)
         {
             logger.LogWarning("{ItemId}: the lease of job {JobId} was lost during the run; the new claimer has the job.", item.Id, job.Id);
@@ -164,7 +171,7 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         }
         else if (job.Attempts >= options.MaxAttempts)
         {
-            await PoisonAsync(job, result.Error, cancellationToken);
+            await PoisonAsync(job, item, result.Error, cancellationToken);
         }
         else
         {
@@ -276,13 +283,43 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         }
     }
 
-    private async Task PoisonAsync(QueueJob job, string? lastError, CancellationToken cancellationToken)
+    private async Task PoisonAsync(QueueJob job, CaptureItem item, string? lastError, CancellationToken cancellationToken)
     {
         var error = $"Stopped after {job.Attempts} attempts. Last error: {lastError ?? "unknown"}";
         logger.LogWarning("{ItemId}: {Error}", job.Message.ItemId, error);
         // Fail the item first: if the poison then throws, the job stays and the next claim poisons it again.
         await runner.MarkFailedAsync(job.Message.ItemId, error, cancellationToken);
+        await SetEstimateAsync(item, cancellationToken);
         await LeaseResultAsync(queue.PoisonAsync(job, cancellationToken), job, "poison");
+    }
+
+    /// <summary>
+    /// Writes the time estimate of a settled item to its queue entries (docs/pipeline-contract.md "Estimate rules").
+    /// A failure is logged and does not fail the job: a retry would run the pipeline again for a figure that a later run writes too.
+    /// </summary>
+    private async Task SetEstimateAsync(CaptureItem item, CancellationToken cancellationToken)
+    {
+        if (content is null || readingQueue is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var estimate = ReadingEstimates.From(
+                item.SourceType,
+                await content.ReadAsync(item.Id, Artifacts.VideoJson, cancellationToken),
+                await content.ReadAsync(item.Id, Artifacts.EpisodeJson, cancellationToken),
+                (await content.ReadAsync(item.Id, Artifacts.Text, cancellationToken))?.Length);
+            if (estimate is not null)
+            {
+                await readingQueue.SetEstimateAsync(item.Id, estimate, cancellationToken);
+            }
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "{ItemId}: the time estimate could not be written.", item.Id);
+        }
     }
 
     /// <summary>Logs a lost lease (then the queue changed nothing).</summary>

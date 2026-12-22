@@ -129,6 +129,29 @@ public class JobProcessorTests
         Assert.Empty(queue.Messages);
     }
 
+    [Fact]
+    public async Task An_estimate_that_cannot_be_written_does_not_fail_the_job()
+    {
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await Enqueue("a");
+        // Reading the artifacts for the estimate throws; the run itself uses the working store.
+        var failing = new JobProcessor(queue, store, store, runner, options, time, NullLogger<JobProcessor>.Instance,
+            content: new UnreadableContent(), readingQueue: new InMemoryReadingQueueStore(store, new InMemoryKnowledgeStore(store), time));
+
+        await failing.ProcessNextAsync(CancellationToken.None);
+
+        Assert.Equal("summarised", (await Stored("a")).Status);
+        Assert.Empty(queue.Messages);
+        Assert.Empty(queue.PoisonMessages);
+    }
+
+    private sealed class UnreadableContent : IContentStore
+    {
+        public Task<bool> SaveAsync(string itemId, string name, string text, CancellationToken cancellationToken) => Task.FromResult(true);
+
+        public Task<string?> ReadAsync(string itemId, string name, CancellationToken cancellationToken) => throw new IOException("unreadable");
+    }
+
     private JobProcessor ThrowingStoreProcessor() => new(queue, store, store,
         new PipelineRunner(new HandlerRegistry([fetchHandler, new FakeHandler(PipelineSteps.Extract, "Extract", c => { c.Text = "t"; return StepOutcome.Done([]); })]),
             store, new ThrowingContent(), store, time, NullLogger<PipelineRunner>.Instance),
