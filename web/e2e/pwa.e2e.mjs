@@ -1725,3 +1725,72 @@ test('ask: type a query, see four groups; tap an item and land on it; a 400 show
     mock.state.items.delete('r1');
   }
 });
+
+const statusIs = (id, message) => p.waitFor(`document.getElementById(${js(id)}).textContent === ${js(message)}`, { what: message });
+
+test('item view: a missing item, offline and signed out each show their message (#471)', async () => {
+  try {
+    await p.goto(`${base}/index.html?item=nope`);
+    await statusIs('server-status', 'This item does not exist anymore.');
+
+    mock.state.offline = true;
+    await p.goto(`${base}/index.html?item=s1`);
+    await statusIs('server-status', 'Offline. The item cannot be loaded.');
+    mock.state.offline = false;
+
+    mock.state.auth = false;
+    await p.goto(`${base}/index.html?item=s1`);
+    await p.waitFor(`!document.getElementById('welcome').hidden`, { what: 'welcome page' });
+    assert.equal(await p.evaluate(`document.getElementById('filters').hidden`), true);
+    mock.state.auth = true;
+
+    mock.state.forbidden = true;
+    await p.goto(`${base}/index.html?item=s1`);
+    await p.waitFor(`!document.getElementById('banner').hidden`, { what: '403 banner' });
+    assert.match(await p.evaluate(`document.getElementById('banner').textContent`), /no access/);
+  } finally {
+    Object.assign(mock.state, { offline: false, auth: true, forbidden: false });
+  }
+});
+
+test('item view: a later live merge loads the item after a failed first load (#471)', async () => {
+  mock.state.live = true;
+  try {
+    mock.state.offline = true;
+    await p.goto(`${base}/index.html?item=s1`);
+    await statusIs('server-status', 'Offline. The item cannot be loaded.');
+    await until(() => mock.liveClients() > 0, 'socket open');
+    mock.state.offline = false;
+    // Hide and show the page: the socket closes and reconnects, which asks for a merge.
+    const visibility = (hidden) => p.evaluate(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange'))`);
+    await visibility(true);
+    await visibility(false);
+    await p.waitFor(`document.querySelectorAll('#server-list > li').length === 1`, { what: 'item after the merge' });
+    assert.deepEqual(await serverTitles(), ['Rust repo']);
+  } finally {
+    Object.assign(mock.state, { offline: false, live: false });
+  }
+});
+
+test('item view: Archive and Unarchive keep the row in place (#471)', async () => {
+  mock.seed([{ id: 'iv1', url: 'https://example.com/iv1', title: 'Item view archive', status: 'summarised' }]);
+  const badges = `[...document.querySelectorAll('#server-list .badge')].map((b) => b.textContent)`;
+  try {
+    await p.goto(`${base}/index.html?item=iv1`);
+    await clickButton('Archive');
+    await p.waitFor(`${badges}.includes('archived')`, { what: 'archived badge' });
+    assert.deepEqual(await serverTitles(), ['Item view archive']);
+    await clickButton('Unarchive');
+    await p.waitFor(`!${badges}.includes('archived')`, { what: 'no archived badge' });
+    assert.deepEqual(await serverTitles(), ['Item view archive']);
+  } finally {
+    mock.state.items.delete('iv1');
+  }
+});
+
+test('ask: a query of only spaces shows a message and does not search (#471)', async () => {
+  const before = requests('GET', '/api/recall').length;
+  await p.goto(`${base}/ask.html?q=%20%20`);
+  await statusIs('ask-status', 'Type a word to search for.');
+  assert.equal(requests('GET', '/api/recall').length, before);
+});

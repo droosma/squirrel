@@ -31,6 +31,7 @@ let continuationToken = null;
 let tagList = [];
 let loadSeq = 0; // the latest loadServer call; an older answer is ignored
 let listLoaded = false;
+let itemLoaded = false; // item view: the one row is on the page
 const editOpeners = new Map(); // item id -> opens its edit form (for drafts restored after a reload)
 
 const LOCAL_LABEL = {
@@ -264,7 +265,7 @@ const showMore = () => { $('more').hidden = continuationToken === null; };
 
 // merge: a sync added items. Put the new ones at the top; keep rows, "More" pages and open edit forms.
 async function loadServer(token = null, merge = false) {
-  if (itemId !== null) return merge ? undefined : loadItem(); // the one row updates itself (watch)
+  if (itemId !== null) return merge && itemLoaded ? undefined : loadItem(); // once loaded, the one row updates itself (watch)
   merge &&= listLoaded; // nothing to merge into before the first full load has finished
   const query = buildQuery(filters, token);
   const seq = ++loadSeq;
@@ -326,26 +327,30 @@ async function loadServer(token = null, merge = false) {
 
 async function loadItem() {
   const status = $('server-status');
+  const seq = ++loadSeq;
   status.textContent = 'Loading...';
   let res;
   try {
     res = await fetch(`/api/captures/${encodeURIComponent(itemId)}`, { credentials: 'same-origin', redirect: 'manual' });
   } catch {
-    status.textContent = 'Offline. The item cannot be loaded.';
+    if (seq === loadSeq) status.textContent = 'Offline. The item cannot be loaded.';
     return;
   }
+  if (seq !== loadSeq) return;
   if (res.status === 401 || res.status === 403 || res.type === 'opaqueredirect') {
     status.textContent = '';
     await showAuthProblem($('banner'));
     return;
   }
   const item = res.ok ? await res.json().catch(() => null) : null;
+  if (seq !== loadSeq) return;
   if (!item) {
     status.textContent = res.status === 404 ? 'This item does not exist anymore.' : `Could not load the item (HTTP ${res.status}).`;
     return;
   }
   status.textContent = '';
   $('server-list').replaceChildren(serverItem(item));
+  itemLoaded = true;
   await restoreEditDrafts();
 }
 
@@ -415,7 +420,7 @@ function onLiveState(open) {
   if (open === liveOpen) return;
   liveOpen = open;
   scheduleWatch();
-  if (open && liveWasOpen && listLoaded) { loadServer(null, true); refreshCount(); }
+  if (open && liveWasOpen && (listLoaded || itemId !== null)) { loadServer(null, true); refreshCount(); }
   liveWasOpen ||= open;
 }
 
