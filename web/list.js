@@ -19,13 +19,14 @@ import { displayUrl } from './lib/row-rules.js';
 import { squirrelArt, squirrelFor, VOICE } from './lib/squirrel.js';
 import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
 import { suggestionsFor } from './lib/suggestions.js';
+import { renderTagChips } from './lib/tag-filter.js';
+import { unreadCount } from './queue.js';
 import { delayFor, isExpired, isFinal, isSettled, nextBatch, shouldPoll, stepsSignature } from './lib/watch.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const filters = parseFilters(params);
 const itemId = params.get('item'); // index.html?item=<id>: that one item only (the Ask view links here)
-const TAG_FILTER_OPTIONS = 12;
 const EDIT_DRAFT = 'draft:edit:';
 let continuationToken = null;
 let tagList = [];
@@ -182,13 +183,16 @@ function filterByTag(tag) {
   if (!filters.tags.includes(tag)) navigate({ ...filters, untagged: false, tags: [...filters.tags, tag] });
 }
 
-// Chosen tag filters are removable chips (AND). Below them: the most used tags as tap-to-add chips.
+// Chosen tag filters combine with AND.
 function renderTagFilter() {
-  $('tag-filter-chosen').replaceChildren(...filters.tags.map((tag) =>
-    chip(`${tag} ×`, `Remove tag filter ${tag}`, 'chip chosen', () => navigate({ ...filters, tags: filters.tags.filter((t) => t !== tag) }))));
-  const options = filters.untagged ? [] : tagList.filter((t) => !filters.tags.includes(t.tag)).slice(0, TAG_FILTER_OPTIONS);
-  $('tag-filter-options').replaceChildren(...options.map(({ tag }) =>
-    chip(tag, `Filter by tag ${tag}`, 'chip suggestion', () => filterByTag(tag))));
+  renderTagChips({
+    chosenEl: $('tag-filter-chosen'),
+    optionsEl: $('tag-filter-options'),
+    chosen: filters.tags,
+    tagList: filters.untagged ? [] : tagList,
+    onPick: filterByTag,
+    onRemove: (tag) => navigate({ ...filters, tags: filters.tags.filter((t) => t !== tag) }),
+  });
 }
 
 async function renderLocal() {
@@ -354,8 +358,14 @@ async function loadItem() {
   await restoreEditDrafts();
 }
 
+// The unread count of the "Queue" navigation entry. Empty when it cannot be read.
+async function refreshQueueCount() {
+  $('queue-count').textContent = await unreadCount();
+}
+
 // The server total for the current filters. On an error the number stays hidden.
 async function refreshCount() {
+  refreshQueueCount();
   if (itemId !== null) return;
   const counts = await fetchCounts(filters);
   $('link-count').textContent = counts ? linkCountLabel(counts.total) : '';
@@ -797,6 +807,7 @@ function itemActions(item, li) {
   const archive = button(archived ? 'Unarchive' : 'Archive', 'secondary', async () => {
     const result = await callApi('PATCH', item.id, { archived: !archived }, message);
     if (!result) return;
+    refreshQueueCount();
     // An item that still matches the "Show" filter (for example "All") is updated in place. Otherwise it leaves the list.
     if (archiveOutcome(itemId === null ? filters.archived : 'all', !archived) === 'replace') li.replaceWith(serverItem(result.body));
     else removeWithStatus(li, archived ? 'Restored.' : 'Archived.');
