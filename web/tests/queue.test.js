@@ -1,4 +1,4 @@
-import { queueItem } from '../lib/list-api.js';
+import { patchCapture, queueItem } from '../lib/list-api.js';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMockApi } from '../e2e/mock-api.mjs';
@@ -38,6 +38,14 @@ test('markDone posts to the done route; 404 counts as done; other failures do no
   assert.deepEqual(await markDone('a', reply(404, null)), { ok: true });
   assert.equal((await markDone('a', reply(500, null))).status, 500);
   assert.deepEqual(await markDone('a', offline), { offline: true });
+});
+
+test('Done and Archive both finish when the page is left (keepalive)', async () => {
+  const sent = [];
+  const send = async (url, init) => { sent.push([init.method, init.keepalive]); return { ok: true, status: 204, json: async () => null }; };
+  await markDone('a', send);
+  await patchCapture('a', { archived: true }, send);
+  assert.deepEqual(sent, [['POST', true], ['PATCH', true]]);
 });
 
 test('unreadCount: the number, with "+" when there are more pages, empty on an error', async () => {

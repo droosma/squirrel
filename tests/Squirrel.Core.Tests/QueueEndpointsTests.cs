@@ -64,6 +64,7 @@ public class QueueEndpointsTests
 
         public Task<bool> MarkDoneAsync(ItemOwner owner, string itemId, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
             var unread = Entries.TryGetValue((owner, itemId), out var done) && !done;
             if (unread)
             {
@@ -226,6 +227,16 @@ public class QueueEndpointsTests
         await captures.PatchAsync(A, id, """{"archived":true}""", default);
         Assert.Equal(204, (await endpoints.AddAsync(A, id, default)).StatusCode);
         await captures.PatchAsync(A, id, """{"archived":true}""", default);
+        Assert.Empty(await Ids(A));
+    }
+
+    [Fact]
+    public async Task A_client_that_disconnects_after_the_item_is_archived_still_gets_the_entry_done()
+    {
+        var id = await Capture(A);
+
+        await captures.PatchAsync(A, id, """{"archived":true}""", new CancellationToken(canceled: true));
+
         Assert.Empty(await Ids(A));
     }
 

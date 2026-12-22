@@ -94,6 +94,7 @@ public abstract class ReadingQueueStoreContract
     [InlineData("captured", false)]
     [InlineData("processing", false)]
     [InlineData("summarised", true)]
+    [InlineData("processed", true)]
     [InlineData("needs-extractor", true)]
     [InlineData("failed", true)]
     [InlineData("blocked-auth", true)]
