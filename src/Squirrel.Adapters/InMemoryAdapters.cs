@@ -14,6 +14,24 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
     private readonly Dictionary<(string ItemId, string Name), string> contents = [];
     private readonly Dictionary<string, List<CaptureStep>> steps = [];
 
+    /// <summary>Raised under the store lock when an item is deleted, so other in-memory stores drop its rows, like the PostgreSQL foreign keys.</summary>
+    internal event Action<string>? ItemDeleted;
+
+    /// <summary>Runs <paramref name="action"/> while the item exists and cannot be deleted. False, without running it, when no item has this id.</summary>
+    internal bool WithItem(string id, Action action)
+    {
+        lock (gate)
+        {
+            if (!items.ContainsKey(id))
+            {
+                return false;
+            }
+
+            action();
+            return true;
+        }
+    }
+
     public Task<CreateResult> CreateIfAbsentAsync(CaptureItem item, CancellationToken cancellationToken)
     {
         lock (gate)
@@ -99,6 +117,7 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
             }
 
             steps.Remove(id);
+            ItemDeleted?.Invoke(id);
 
             return Task.FromResult(items.Remove(id));
         }
@@ -226,6 +245,139 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
     private static string SortKey(CaptureItem item) => item.CapturedAt + "|" + item.Id;
 
     private static string SortKey(KeysetToken.Position position) => CaptureValidator.FormatTimestamp(position.CapturedAt) + "|" + position.Id;
+}
+
+/// <summary>
+/// ReadingQueueStore adapter in process memory, for development and tests (D104). It joins the in-memory capture store for the
+/// settled rule and the filters, and the in-memory knowledge store for the topic filter. Thread-safe. Data is lost on restart.
+/// </summary>
+public sealed class InMemoryReadingQueueStore : IReadingQueueStore
+{
+    private readonly InMemoryCaptureStore items;
+    private readonly InMemoryKnowledgeStore knowledge;
+    private readonly TimeProvider time;
+
+    // Lock order: the capture store's lock before this one. Never call the capture store while holding it.
+    private readonly Lock gate = new();
+    private readonly Dictionary<(ItemOwner Owner, string ItemId), Entry> entries = [];
+
+    public InMemoryReadingQueueStore(InMemoryCaptureStore items, InMemoryKnowledgeStore knowledge, TimeProvider time)
+    {
+        this.items = items;
+        this.knowledge = knowledge;
+        this.time = time;
+        items.ItemDeleted += Remove;
+    }
+
+    public Task<bool> AddAsync(ItemOwner owner, string itemId, CancellationToken ct) =>
+        Task.FromResult(items.WithItem(itemId, () =>
+        {
+            lock (gate)
+            {
+                entries[(owner, itemId)] = entries.TryGetValue((owner, itemId), out var entry)
+                    ? entry with { Done = false }
+                    : new Entry(CaptureValidator.FormatTimestamp(time.GetUtcNow()), false, null);
+            }
+        }));
+
+    public Task<bool> MarkDoneAsync(ItemOwner owner, string itemId, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            if (!entries.TryGetValue((owner, itemId), out var entry) || entry.Done)
+            {
+                return Task.FromResult(false);
+            }
+
+            entries[(owner, itemId)] = entry with { Done = true };
+            return Task.FromResult(true);
+        }
+    }
+
+    public async Task<QueuePage> ListAsync(ItemOwner owner, QueueQuery query, CancellationToken ct)
+    {
+        var after = query.ContinuationToken is null ? null : KeysetToken.Decode(query, query.ContinuationToken);
+        var oldest = query.Sort == QueueQuery.Oldest;
+
+        List<(string ItemId, Entry Entry)> unread;
+        lock (gate)
+        {
+            unread = entries.Where(e => e.Key.Owner == owner && !e.Value.Done).Select(e => (e.Key.ItemId, e.Value)).ToList();
+        }
+
+        // queuedAt is fixed-width UTC, so ordinal order is time order.
+        int Compare((string QueuedAt, string Id) left, (string QueuedAt, string Id) right)
+        {
+            var byTime = string.CompareOrdinal(left.QueuedAt, right.QueuedAt);
+            return byTime != 0 ? (oldest ? byTime : -byTime) : string.CompareOrdinal(left.Id, right.Id);
+        }
+
+        if (after is not null)
+        {
+            var position = (CaptureValidator.FormatTimestamp(after.CapturedAt), after.Id);
+            unread.RemoveAll(e => Compare((e.Entry.QueuedAt, e.ItemId), position) <= 0);
+        }
+
+        unread.Sort((left, right) => Compare((left.Entry.QueuedAt, left.ItemId), (right.Entry.QueuedAt, right.ItemId)));
+
+        var inTopic = query.TopicId is null ? null : knowledge.Snapshot(new KnowledgeOwner(owner.Provider, owner.UserId)).Links
+            .Where(l => l.Kind == "item-topic" && l.ToId == query.TopicId)
+            .Select(l => l.FromId)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var matches = new List<QueueEntryView>();
+        foreach (var (itemId, entry) in unread)
+        {
+            if (inTopic?.Contains(itemId) == false
+                || await items.GetAsync(itemId, ct) is not { } item
+                || item.Status is "captured" or "processing"
+                || (query.Tag is not null && !item.Tags.Contains(query.Tag, StringComparer.Ordinal)))
+            {
+                continue;
+            }
+
+            matches.Add(new QueueEntryView(item.Id, item.Title, item.DisplayTitle, item.SourceType, item.Summary, item.Tags, entry.QueuedAt, entry.Estimate));
+            if (matches.Count > query.PageSize)
+            {
+                break;
+            }
+        }
+
+        if (matches.Count <= query.PageSize)
+        {
+            return new QueuePage(matches, null);
+        }
+
+        var page = matches.Take(query.PageSize).ToList();
+        return new QueuePage(page, KeysetToken.Encode(query, page[^1].QueuedAt, page[^1].Id));
+    }
+
+    public Task<int> SetEstimateAsync(string itemId, ReadingEstimate estimate, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            var keys = entries.Keys.Where(k => k.ItemId == itemId).ToList();
+            foreach (var key in keys)
+            {
+                entries[key] = entries[key] with { Estimate = estimate };
+            }
+
+            return Task.FromResult(keys.Count);
+        }
+    }
+
+    private void Remove(string itemId)
+    {
+        lock (gate)
+        {
+            foreach (var key in entries.Keys.Where(k => k.ItemId == itemId).ToList())
+            {
+                entries.Remove(key);
+            }
+        }
+    }
+
+    private sealed record Entry(string QueuedAt, bool Done, ReadingEstimate? Estimate);
 }
 
 /// <summary>HeartbeatStore adapter in process memory, for development and tests.</summary>

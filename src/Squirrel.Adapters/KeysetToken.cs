@@ -7,8 +7,9 @@ using Squirrel.Core;
 namespace Squirrel.Adapters;
 
 /// <summary>
-/// Opaque continuation token for keyset paging on (capturedAt, id), newest first: base64url of
-/// "filter fingerprint|capturedAt|id" of the last item on the page. Used by the in-memory and Postgres stores.
+/// Opaque continuation token for keyset paging on (timestamp, id): base64url of
+/// "filter fingerprint|timestamp|id" of the last item on the page. The timestamp is capturedAt for captures and
+/// queuedAt for the reading queue. Used by the in-memory and Postgres stores.
 /// The fingerprint binds the token to the filter set of the query that returned it (docs/capture-contract.md,
 /// GET /api/captures): a token that was not returned by an earlier response for the same filters is invalid,
 /// and the store answers 400 invalid-continuation-token, never a 500.
@@ -19,8 +20,10 @@ internal static class KeysetToken
     public sealed record Position(DateTimeOffset CapturedAt, string Id);
 
     /// <summary>The token after the item with <paramref name="capturedAt"/> (contract format) and <paramref name="id"/>, for the filters of <paramref name="query"/>.</summary>
-    public static string Encode(CaptureQuery query, string capturedAt, string id) =>
-        Base64Url.EncodeToString(Encoding.UTF8.GetBytes(Fingerprint(query) + "|" + capturedAt + "|" + id));
+    public static string Encode(CaptureQuery query, string capturedAt, string id) => Encode(Fingerprint(query), capturedAt, id);
+
+    /// <summary>The token after the queue entry with <paramref name="queuedAt"/> and <paramref name="id"/>, for the sort and filters of <paramref name="query"/>.</summary>
+    public static string Encode(QueueQuery query, string queuedAt, string id) => Encode(Fingerprint(query), queuedAt, id);
 
     /// <summary>
     /// Throws <see cref="InvalidContinuationTokenException"/> when <paramref name="token"/> is not a value from
@@ -29,7 +32,15 @@ internal static class KeysetToken
     /// token never reaches a store query: a non-zero offset is accepted as the instant it names, and PostgreSQL
     /// (Npgsql) would otherwise reject a <c>timestamptz</c> parameter that carries an offset (#450, finding 1).
     /// </summary>
-    public static Position Decode(CaptureQuery query, string token)
+    public static Position Decode(CaptureQuery query, string token) => Decode(Fingerprint(query), token);
+
+    /// <summary>Like <see cref="Decode(CaptureQuery, string)"/>, for the sort and filters of a reading queue query.</summary>
+    public static Position Decode(QueueQuery query, string token) => Decode(Fingerprint(query), token);
+
+    private static string Encode(string fingerprint, string at, string id) =>
+        Base64Url.EncodeToString(Encoding.UTF8.GetBytes(fingerprint + "|" + at + "|" + id));
+
+    private static Position Decode(string expectedFingerprint, string token)
     {
         string text;
         try
@@ -42,7 +53,7 @@ internal static class KeysetToken
         }
 
         return text.Split('|', 3) is [var fingerprint, var capturedAt, { Length: > 0 } id]
-            && fingerprint == Fingerprint(query)
+            && fingerprint == expectedFingerprint
             && !id.Any(char.IsControl)
             && CaptureValidator.ParseTimestamp(capturedAt) is { } at
             ? new Position(at.ToUniversalTime(), id)
@@ -66,6 +77,11 @@ internal static class KeysetToken
             terms = Sorted(query.Terms),
             untagged = query.Untagged,
         });
-        return Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..12];
+        return Hash(canonical);
     }
+
+    private static string Fingerprint(QueueQuery query) =>
+        Hash(JsonSerializer.Serialize(new { queueSort = query.Sort, topicId = query.TopicId, tag = query.Tag }));
+
+    private static string Hash(string canonical) => Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..12];
 }
