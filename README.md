@@ -124,6 +124,68 @@ Each step result goes into the step history (`docs/pipeline-contract.md`); `GET 
 | `Extract:MinTextLength` | Thin content limit (500 characters): less text gives `needs-extractor`. |
 | `Claude:Path`, `Claude:Model`, `Claude:Timeout`, `Claude:MaxInputChars` | CLI command (`claude`), model (`sonnet`; empty = CLI default), 3 min, 60000 characters of page text. |
 
+### Media (videos, podcasts, reels)
+
+Media downloads audio and transcribes it (DESIGN.md D71–D77, D84–D86, D95). It is **off by default**.
+With it on, a YouTube video gets its captions, or a transcript of the audio when there are none. Podcasts and Instagram reels get a transcript too.
+These items run in lane `media`. There is one worker loop, so a long transcription makes every other item wait.
+
+On the Proxmox guest, turn it on (or off with `SQUIRREL_MEDIA=off`) with a config re-run in the LXC, from the Proxmox host:
+
+```bash
+pct exec <ctid> -- env SQUIRREL_MEDIA=on bash /usr/local/lib/squirrel/squirrel-install.sh
+```
+
+This writes `Media__Enabled` and the whisper paths, and downloads the 466 MiB model. Then run `squirrel-media-selftest` in the LXC.
+On the x64 canary (2 cores, 1536 MB, Intel i5-3210M) whisper `small` took 3216 s per audio hour and 889 MiB of RAM at its peak (#296):
+check the free memory during a real transcription.
+The other choice is Azure AI Speech (`SQUIRREL_AZURE_SPEECH_ENDPOINT` and `SQUIRREL_AZURE_SPEECH_KEY`, [deploy/proxmox/README.md](deploy/proxmox/README.md)); the audio then leaves the guest.
+
+#### Limits
+
+| Limit | Value | Over the limit |
+|---|---|---|
+| Duration | 90 minutes (`Media:MaxDurationMinutes`) | A YouTube video with captions still works. Without captions the item ends `needs-extractor` (`youtube-too-long`) |
+| Downloaded audio | 200 MB (`Media:MaxAudioMegabytes`) | The audio is not transcribed. A YouTube item ends `needs-extractor` (`youtube-extractor-failed`) |
+| Instagram reel | 180 s (fixed) | The caption-only result stays |
+| Live or upcoming YouTube stream | not supported | `needs-extractor` (`youtube-live`) |
+
+#### Config keys
+
+On the guest the names are environment variables in `/etc/squirrel/worker.env`, with `__` for `:` (`Media__MaxDurationMinutes='60'`).
+Restart with `systemctl restart squirrel-worker`. A config re-run of `squirrel-install.sh` writes `worker.env` again and **drops lines that you added by hand**.
+
+| Key | Meaning (default) |
+|---|---|
+| `Media:Enabled` | Turns media on (`false`) |
+| `Media:MaxDurationMinutes`, `Media:MaxAudioMegabytes` | See "Limits" (90, 200) |
+| `Media:MetadataTimeout`, `Media:DownloadTimeout`, `Media:ConvertTimeout` | 60 s, 15 min, 10 min. Format `hh:mm:ss` |
+| `Media:TranscriptionTimeoutFactor` | The transcription timeout is this factor times the audio duration (2) |
+| `Media:YtDlpPath`, `Media:FfmpegPath`, `Media:WhisperPath` | The binaries (`yt-dlp`, `ffmpeg`, `whisper-cli`). The installer sets the yt-dlp and whisper paths |
+| `Media:WhisperModelPath`, `Media:WhisperLanguage` | Model file (none; required for whisper), language code (`auto`) |
+| `Media:TempRoot` | Parent of the per-run temp folders (empty: the system temp folder). Leave it empty on the guest: `TMPDIR` is `/var/lib/squirrel-exchange`, which the media child user can use |
+| `Media:Transcriber` | `whisper` (default) or `azure-speech` |
+| `Media:AzureSpeech:Endpoint`, `Media:AzureSpeech:Key`, `Media:AzureSpeech:Locales` | Your Azure AI Speech resource, for `azure-speech` (locales `en-US,nl-NL`) |
+| `YouTube:Captions` | `manual-then-auto` (default), `manual` or `off` |
+| `YouTube:CaptionLanguage` | Caption language (`en`) |
+
+#### yt-dlp update and rollback
+
+The nightly job installs the latest signed yt-dlp release (log: `/var/log/squirrel/ytdlp-update.log`).
+To update now, run `squirrel-ytdlp-update` in the LXC.
+
+When a new yt-dlp breaks videos, go back to the previous binary. Turn off the nightly job first, or it installs the latest release again:
+
+```bash
+chmod -x /etc/cron.daily/squirrel-ytdlp-update
+mv /usr/local/lib/squirrel/ytdlp/yt-dlp.previous /usr/local/lib/squirrel/ytdlp/yt-dlp
+su -s /bin/sh squirrel-worker -c '/usr/local/lib/squirrel/ytdlp/yt-dlp --version'
+```
+
+The worker needs no restart. Only one previous binary is kept.
+A `squirrel-update` or a config re-run turns the nightly job on again and installs the latest release, so do the rollback again after it.
+To go forward by hand, run `chmod +x /etc/cron.daily/squirrel-ytdlp-update` and `squirrel-ytdlp-update`.
+
 ### Functions host + SWA CLI (Azure target)
 
 Needs Docker, the .NET SDK, Node.js, Azure Functions Core Tools and the Azure CLI (`az`, only to create the local queue).
