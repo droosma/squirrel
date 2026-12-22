@@ -122,8 +122,8 @@ test('followAsks with an open socket reads only on open and on its own ask messa
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let reads = 0;
   const follower = followAsks({ read: async () => { reads++; return { id: 'a', status: 'pending' }; }, onAsk: () => {} });
-  follower.follow({ id: 'a', status: 'pending' });
   follower.setLive(true);
+  follower.follow({ id: 'a', status: 'pending' });
   await settle();
   t.mock.timers.tick(30000);
   follower.notify({ id: 'other' });
@@ -143,6 +143,20 @@ test('followAsks retries a failed read, and ends on a 404', async (t) => {
     t.mock.timers.tick(3000);
     await settle();
   }
+  follower.setLive(true);
+  follower.setLive(false);
+  t.mock.timers.tick(3000);
+  await settle();
   assert.deepEqual(errors, [404]);
   assert.deepEqual(failures, []);
+});
+
+test('followAsks reads an ask that became final before follow()', async () => {
+  const seen = [];
+  const follower = followAsks({ read: async () => ({ id: 'a', status: 'answered' }), onAsk: (ask) => seen.push(ask.status) });
+  follower.setLive(true);
+  follower.notify({ id: 'a' }); // the message arrives before the ask is known
+  follower.follow({ id: 'a', status: 'pending' });
+  await settle();
+  assert.deepEqual(seen, ['answered']);
 });

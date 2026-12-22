@@ -101,7 +101,7 @@ async function submit(event) {
   if (!question.trim()) return load();
   const current = reset(question);
   search(question, current);
-  await ask(() => startAsk(question), current);
+  await ask(() => startAsk(question), current, { optional: true });
 }
 
 async function again() {
@@ -112,8 +112,11 @@ async function again() {
   await ask(() => rerunAsk(id), current);
 }
 
-/** Starts an ask and shows it. Its URL replaces the ?q= entry of the history. */
-async function ask(start, current) {
+/**
+ * Starts an ask and shows it. Its URL replaces the ?q= entry of the history. With `optional`, a 404 means a host
+ * without asks (D47) and the search stays; without it, the 404 is about the ask on screen.
+ */
+async function ask(start, current, { optional = false } = {}) {
   try {
     const next = await start();
     if (current === view) {
@@ -123,8 +126,8 @@ async function ask(start, current) {
     await refreshRecent();
   } catch (error) {
     if (current !== view) return;
-    if (error.status === 404) return; // a host without asks (D47): the search stays
-    renderAnswer($('answer-body'), { status: 'failed', error: error.message });
+    if (error.status === 404 && optional) return;
+    renderAnswer($('answer-body'), { status: 'failed', error: error.status === 404 ? 'This ask does not exist.' : error.message });
     $('answer').hidden = false;
     $('ask-again').hidden = true;
     if (error.status === 401 || error.status === 403) await showAuthProblem($('banner'));

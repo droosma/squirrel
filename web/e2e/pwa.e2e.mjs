@@ -1881,6 +1881,11 @@ test('ask: the answer arrives live with two links; a recent ask reopens and is a
     mock.answerAsk('a3');
     await p.waitFor(`document.querySelectorAll('#answer-body a').length === 2`, { what: 'the poll reads the answer', timeout: 15000 });
     await p.waitFor(`document.querySelector('#recent-asks .badge').textContent === 'answered'`, { what: 'the list follows a polled answer' });
+
+    // A rerun of an ask that is gone says so; it is not taken for a host without asks.
+    mock.state.asks = [];
+    await p.evaluate(`document.getElementById('ask-again').click()`);
+    await p.waitFor(`${panel} === 'Could not answer: This ask does not exist.' && !document.getElementById('answer').hidden`, { what: 'rerun of a missing ask' });
   } finally {
     await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
     mock.state.live = false;

@@ -166,7 +166,7 @@ export function renderRecentAsks(list, asks) {
 
 /**
  * Follows the ask on screen until it is final. The live `ask` message triggers a read; while the socket is down,
- * it reads every POLL_MS. `onAsk` gets every new version, `onError` an error that ends the following (401, 403, 404).
+ * it reads every POLL_MS. A status change before follow() had no listener, so follow() reads once. `onAsk` gets every new version, `onError` an error that ends the following (401, 403, 404).
  */
 export function followAsks({ onAsk, onError, read = getAsk, hidden = () => false }) {
   let ask = null;
@@ -191,6 +191,7 @@ export function followAsks({ onAsk, onError, read = getAsk, hidden = () => false
     } catch (error) {
       if (ask?.id !== id) return;
       if ([401, 403, 404].includes(error.status)) {
+        ask = null;
         clearTimeout(timer);
         onError(error);
       } else schedule(true);
@@ -203,7 +204,11 @@ export function followAsks({ onAsk, onError, read = getAsk, hidden = () => false
   }
 
   return {
-    follow(next) { ask = next; schedule(); },
+    follow(next) {
+      ask = next;
+      schedule();
+      if (live) refresh();
+    },
     stop() { ask = null; clearTimeout(timer); },
     notify({ id }) { if (ask?.id === id) refresh(); },
     /** A socket that (re)opens may have missed messages, so it reads the ask once. */
