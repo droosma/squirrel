@@ -1755,20 +1755,26 @@ test('item view: a missing item, offline and signed out each show their message 
 
 test('item view: a later live merge loads the item after a failed first load (#471)', async () => {
   mock.state.live = true;
+  mock.seed([{ id: 'iv0', url: 'https://example.com/iv0', title: 'Item view merge', status: 'summarised' }]); // own item: earlier tests delete shared ones
   try {
     mock.state.offline = true;
-    await p.goto(`${base}/index.html?item=s1`);
+    await p.goto(`${base}/index.html?item=iv0`);
     await statusIs('server-status', 'Offline. The item cannot be loaded.');
-    await until(() => mock.liveClients() > 0, 'socket open');
     mock.state.offline = false;
-    // Hide and show the page: the socket closes and reconnects, which asks for a merge.
+    // Hide and show the page: the socket closes and reconnects, which asks for a merge. A socket that never opened
+    // does not count as a reconnect, and Chrome holds a new socket back for some seconds after refused ones
+    // (earlier tests). So each try waits long enough for its socket to open.
     const visibility = (hidden) => p.evaluate(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange'))`);
-    await visibility(true);
-    await visibility(false);
-    await p.waitFor(`document.querySelectorAll('#server-list > li').length === 1`, { what: 'item after the merge' });
-    assert.deepEqual(await serverTitles(), ['Rust repo']);
+    const rows = () => p.evaluate(`document.querySelectorAll('#server-list > li').length`);
+    for (let attempt = 0; attempt < 4 && await rows() === 0; attempt++) {
+      await visibility(true);
+      await visibility(false);
+      for (let i = 0; i < 70 && await rows() === 0; i++) await sleep(100);
+    }
+    assert.deepEqual(await serverTitles(), ['Item view merge']);
   } finally {
     Object.assign(mock.state, { offline: false, live: false });
+    mock.state.items.delete('iv0');
   }
 });
 
