@@ -486,6 +486,46 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.ToTable("queue_jobs", (string)null);
                 });
 
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ReadingQueueRow", b =>
+                {
+                    b.Property<string>("OwnerProvider")
+                        .HasColumnType("text")
+                        .HasColumnName("owner_provider");
+
+                    b.Property<string>("OwnerUserId")
+                        .HasColumnType("text")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<string>("ItemId")
+                        .HasColumnType("text")
+                        .HasColumnName("item_id");
+
+                    b.Property<DateTimeOffset?>("DoneAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("done_at");
+
+                    b.Property<string>("EstimateKind")
+                        .HasColumnType("text")
+                        .HasColumnName("estimate_kind");
+
+                    b.Property<int?>("EstimateSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("estimate_seconds");
+
+                    b.Property<DateTimeOffset>("QueuedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("queued_at");
+
+                    b.HasKey("OwnerProvider", "OwnerUserId", "ItemId")
+                        .HasName("pk_reading_queue");
+
+                    b.HasIndex("OwnerProvider", "OwnerUserId", "DoneAt", "QueuedAt")
+                        .IsDescending(false, false, false, true)
+                        .HasDatabaseName("ix_reading_queue_owner_provider_owner_user_id_done_at_queued_at");
+
+                    b.ToTable("reading_queue", (string)null);
+                });
+
             modelBuilder.Entity("Squirrel.Adapters.Postgres.TopicRow", b =>
                 {
                     b.Property<string>("Id")
@@ -813,6 +853,16 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasForeignKey("SourceItemId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .HasConstraintName("fk_links_captures_source_item_id");
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ReadingQueueRow", b =>
+                {
+                    b.HasOne("Squirrel.Core.CaptureItem", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_reading_queue_captures_item_id");
                 });
 #pragma warning restore 612, 618
         }

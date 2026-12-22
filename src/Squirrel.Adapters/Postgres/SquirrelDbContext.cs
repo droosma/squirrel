@@ -3,6 +3,11 @@ using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Design;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using Squirrel.Core;
 
 namespace Squirrel.Adapters.Postgres;
@@ -10,7 +15,7 @@ namespace Squirrel.Adapters.Postgres;
 /// <summary>
 /// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, the old steps jsonb column is dropped, #23),
 /// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51),
-/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
+/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80), reading_queue (D104) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
 /// The recall search columns (D102): captures, capture_contents, claims, entities, entity_aliases and topics carry a
 /// generated <c>search</c> tsvector column with a GIN index (migration RecallSearch). The columns are not mapped
 /// here; the recall adapter reads and writes them with raw SQL, so the previous release never sees them.
@@ -41,11 +46,17 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
 
     public DbSet<DigestRunRow> DigestRuns => Set<DigestRunRow>();
 
+    public DbSet<ReadingQueueRow> ReadingQueue => Set<ReadingQueueRow>();
+
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     /// <summary>Npgsql with snake_case names. Both hosts and the design-time factory use this.</summary>
     public static void Configure(DbContextOptionsBuilder builder, string connectionString) =>
         builder.UseNpgsql(connectionString).UseSnakeCaseNamingConvention();
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) =>
+        configurationBuilder.Conventions.Replace<ForeignKeyIndexConvention>(services =>
+            new ContractForeignKeyIndexConvention(services.GetRequiredService<ProviderConventionSetBuilderDependencies>()));
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -124,6 +135,15 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             row.HasOne<CaptureItem>().WithMany().HasForeignKey(s => s.ItemId).OnDelete(DeleteBehavior.Cascade);
         });
 
+        // The reading queue (D104): one entry per owner and item, deleted with the item.
+        modelBuilder.Entity<ReadingQueueRow>(row =>
+        {
+            row.ToTable("reading_queue");
+            row.HasKey(q => new { q.OwnerProvider, q.OwnerUserId, q.ItemId });
+            row.HasOne<CaptureItem>().WithMany().HasForeignKey(q => q.ItemId).OnDelete(DeleteBehavior.Cascade);
+            row.HasIndex(q => new { q.OwnerProvider, q.OwnerUserId, q.DoneAt, q.QueuedAt }).IsDescending(false, false, false, true);
+        });
+
         // The knowledge model (D80). New tables only. Names are matched on the lower-case key; prefix indexes use text_pattern_ops (no pg_trgm, D81).
         modelBuilder.Entity<TopicRow>(row =>
         {
@@ -177,6 +197,15 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
 
     /// <summary>A contract timestamp as a timestamptz value (UTC).</summary>
     internal static DateTimeOffset ToTimestamp(string value) => CaptureValidator.ParseTimestamp(value)!.Value.ToUniversalTime();
+}
+
+/// <summary>
+/// EF adds an index for every foreign key. The pipeline contract defines one index for reading_queue ("Reading queue"), so that table gets none for its foreign key.
+/// </summary>
+internal sealed class ContractForeignKeyIndexConvention(ProviderConventionSetBuilderDependencies dependencies) : ForeignKeyIndexConvention(dependencies)
+{
+    protected override IConventionIndex? CreateIndex(IReadOnlyList<IConventionProperty> properties, bool unique, IConventionEntityTypeBuilder entityTypeBuilder) =>
+        entityTypeBuilder.Metadata.ClrType == typeof(ReadingQueueRow) ? null : base.CreateIndex(properties, unique, entityTypeBuilder);
 }
 
 /// <summary>One job of the Postgres queue. A job with PoisonedAt set is in the poison store.</summary>
@@ -254,6 +283,25 @@ public sealed class CaptureStepRow
     public string? Result { get; set; }
 
     public string? Error { get; set; }
+}
+
+/// <summary>One reading queue entry (ReadingQueueStore). The entry is unread while DoneAt is null.</summary>
+public sealed class ReadingQueueRow
+{
+    public required string OwnerProvider { get; set; }
+
+    public required string OwnerUserId { get; set; }
+
+    public required string ItemId { get; set; }
+
+    public DateTimeOffset QueuedAt { get; set; }
+
+    public DateTimeOffset? DoneAt { get; set; }
+
+    /// <summary>Set together with <see cref="EstimateKind"/>.</summary>
+    public int? EstimateSeconds { get; set; }
+
+    public string? EstimateKind { get; set; }
 }
 
 /// <summary>For dotnet ef (migrations, bundle). The bundle gets the real connection string from Postgres__ConnectionString.</summary>
