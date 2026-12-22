@@ -181,6 +181,10 @@
             <p>Create an access token in the app and add the read-only MCP endpoint <code>/mcp</code> to Claude Code. Then you can ask "what do I know about X". A token is valid for 90 days and you can revoke it.</p>
           </li>
           <li>
+            <h3>Recall what you saved</h3>
+            <p>The Ask view in the app and the MCP tool <code>recall</code> run one ranked search over your items, page text, claims, entities and topics. It returns the matches, not a written answer. It comes in the release after v0.17.0.</p>
+          </li>
+          <li>
             <h3>A knowledge store</h3>
             <p>The <code>distil</code> step writes topics, entities and claims for each item into a knowledge store. New topics start as proposed. An API call builds topic digests.</p>
           </li>

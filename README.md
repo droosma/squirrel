@@ -227,6 +227,13 @@ A GitHub OAuth app has one callback host. To test real GitHub login on your PC, 
 One command on the Proxmox host creates an Ubuntu 24.04 LXC and installs Squirrel in it: see [deploy/proxmox/README.md](deploy/proxmox/README.md).
 The `release` workflow builds the release tarball (a tag `v*` publishes a GitHub release, see "Releases").
 
+## Ask
+
+The **Ask** link in the PWA header opens `/ask.html`: search for "what do I know about X" in your own store (self-hosted target only).
+The results come in four groups: **Items**, **Claims**, **People and things** and **Topics**. An item or a claim opens the item on its own page.
+The search covers titles, notes, summaries, tags, page text, claims, entities and topics, and includes archived items.
+It ranks what matches your words; it does not write an answer. Type 1 to 200 characters. A quoted phrase matches as a phrase, `-word` excludes a word and `or` separates alternatives.
+
 ## Connect Claude Code (MCP)
 
 The web host serves a read-only MCP endpoint at `/mcp` (Streamable HTTP). The Azure Functions host does not serve it (DESIGN.md D47).
@@ -240,7 +247,10 @@ The web host serves a read-only MCP endpoint at `/mcp` (Streamable HTTP). The Az
    ```
 
 3. Run `claude mcp list` and check that `squirrel` shows `Connected`. In a session, `/mcp` shows the six tools: `search_items`, `get_item`, `list_tags`, `list_topics`, `get_topic` and `recall`.
-4. Ask Claude Code to search, for example "search my squirrel items for kubernetes".
+4. Ask Claude Code what you saved, for example "What do I know about retries? Use squirrel recall and cite the item ids."
+
+The `recall` tool takes `q` (the search words, 1 to 200 characters) and `limit` (the most results per group: default 20, max 50).
+It returns the same ranked items, claims, entities and topics as the Ask view, with excerpts and scores.
 
 The command stores the token in the Claude Code config (scope `local` by default). Do not use `--scope project`: that writes the token to `.mcp.json`, which people commit.
 
