@@ -124,6 +124,75 @@ test('"Load more" adds the next page', async () => {
   await p.waitFor(`document.querySelectorAll('#queue-list li').length === 52 && document.getElementById('more').hidden`, { what: 'second page' });
 });
 
+test('a restored page shows the sort of its URL again', async () => {
+  await open();
+  await shows(['q-pod', 'q-yt', 'q-web']);
+  // The state that Back restores from the back/forward cache: the other radio is still checked.
+  const value = await p.evaluate(`(() => {
+    document.querySelector('#queue-sort input[value="oldest"]').checked = true;
+    dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    return document.querySelector('#queue-sort input:checked').value;
+  })()`);
+  assert.equal(value, 'newest');
+});
+
+test('removing the last card while "Load more" runs loads the page once', async () => {
+  const ids = Array.from({ length: 52 }, (_, i) => `n${String(i).padStart(2, '0')}`);
+  mock.state.queue.clear();
+  mock.seed(ids.map((id) => ({ id, url: `https://example.com/${id}`, status: 'summarised' })));
+  mock.seedQueue(ids.map((id) => ({ id, queuedAt: '2026-12-01T10:00:00.000Z' })));
+  await open();
+  await p.waitFor(`document.querySelectorAll('#queue-list li').length === 50`, { what: 'first page' });
+  // Hold the next page until release(). Remove all visible cards while it is on its way.
+  await p.evaluate(`(() => {
+    const real = window.fetch;
+    const gate = new Promise((resolve) => { window.release = resolve; });
+    window.pages = 0;
+    window.fetch = async (url, options) => {
+      if (String(url).includes('continuationToken')) { window.pages++; await gate; }
+      return real(url, options);
+    };
+    document.getElementById('more').click();
+  })()`);
+  await p.evaluate(`document.querySelectorAll('#queue-list button.primary').forEach((b) => b.click())`);
+  await p.evaluate(`window.release()`);
+  await p.waitFor(`document.querySelectorAll('#queue-list li').length === 2`, { what: 'second page' });
+  assert.equal(await p.evaluate(`window.pages`), 1);
+});
+
+test('a failure message stays when the next page arrives after it', async () => {
+  const ids = Array.from({ length: 52 }, (_, i) => `n${String(i).padStart(2, '0')}`);
+  mock.state.queue.clear();
+  mock.seed(ids.map((id) => ({ id, url: `https://example.com/${id}`, status: 'summarised' })));
+  mock.seedQueue(ids.map((id) => ({ id, queuedAt: '2026-12-01T10:00:00.000Z' })));
+  await open();
+  await p.waitFor(`document.querySelectorAll('#queue-list li').length === 50`, { what: 'first page' });
+  await p.evaluate(`(() => {
+    const real = window.fetch;
+    const gate = new Promise((resolve) => { window.release = resolve; });
+    window.fetch = async (url, options) => {
+      if (String(url).includes('continuationToken')) await gate;
+      return real(url, options);
+    };
+    document.getElementById('more').click();
+  })()`);
+  mock.state.queueFailures = 1;
+  await p.evaluate(`document.querySelector('#queue-list button.primary').click()`);
+  await statusHas('Done failed');
+  await p.evaluate(`window.release()`);
+  await p.waitFor(`document.querySelectorAll('#queue-list li').length === 52`, { what: 'second page' });
+  assert.ok((await p.evaluate(`document.getElementById('queue-status').textContent`)).includes('Done failed'));
+});
+
+test('a topic filter without a matching topic can be removed', async () => {
+  mock.state.topics = [];
+  await open('?topic=gone');
+  await p.waitFor(`document.querySelector('#topic-filter button[aria-label="Remove topic filter"]') !== null`, { what: 'fallback chip' });
+  await p.evaluate(`document.querySelector('#topic-filter button').click()`);
+  await shows(['q-pod', 'q-yt', 'q-web']);
+  assert.equal(await p.evaluate(`location.search`), '');
+});
+
 test('at 1280 px a title opens the item beside the list; Done clears it', async () => {
   await width(1280);
   await open();
