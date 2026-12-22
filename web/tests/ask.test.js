@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { recall, renderEvidence, splitHighlight } from '../lib/ask.js';
+import { recall, renderEvidence } from '../lib/ask.js';
 
 // A tiny DOM: enough for renderEvidence. It has no innerHTML, so markup can only reach the page as text.
 class El {
@@ -11,7 +11,7 @@ class El {
   get textContent() { return this.children.map((c) => c.text ?? c.textContent).join(''); }
   all(tag) { return this.children.flatMap((c) => (c instanceof El ? [...(c.tag === tag ? [c] : []), ...c.all(tag)] : [])); }
 }
-globalThis.document = { createElement: (tag) => new El(tag), createTextNode: (text) => ({ text }) };
+globalThis.document = { createElement: (tag) => new El(tag) };
 
 const empty = { items: [], claims: [], entities: [], topics: [] };
 const render = (result) => {
@@ -20,19 +20,7 @@ const render = (result) => {
   return root;
 };
 
-test('splitHighlight: no mark, one mark, adjacent marks and no excerpt', () => {
-  assert.deepEqual(splitHighlight('plain text'), [{ text: 'plain text', hit: false }]);
-  assert.deepEqual(splitHighlight('a <b>lock</b> here'), [{ text: 'a ', hit: false }, { text: 'lock', hit: true }, { text: ' here', hit: false }]);
-  assert.deepEqual(splitHighlight('<b>fencing</b><b>token</b>'), [{ text: 'fencing', hit: true }, { text: 'token', hit: true }]);
-  assert.deepEqual(splitHighlight(null), []);
-});
-
-test('splitHighlight keeps other markup and an unclosed mark as text', () => {
-  assert.deepEqual(splitHighlight('<script>x()</script> <b>lock</b>'), [{ text: '<script>x()</script> ', hit: false }, { text: 'lock', hit: true }]);
-  assert.deepEqual(splitHighlight('a <b>clipped'), [{ text: 'a <b>clipped', hit: false }]);
-});
-
-test('renderEvidence: four groups; an excerpt with HTML stays text and only marks become <mark>', () => {
+test('renderEvidence: four groups; an excerpt with markup stays text', () => {
   const root = render({
     items: [{ id: 'a/1', title: 'T', sourceType: 'web', capturedAt: '2026-12-01T10:00:00Z', archived: true, excerpt: '<img src=x onerror=p()> <b>lock</b>' }],
     claims: [{ itemId: 'a/1', text: 'A claim' }],
@@ -41,8 +29,7 @@ test('renderEvidence: four groups; an excerpt with HTML stays text and only mark
   });
   assert.deepEqual(root.all('h2').map((h) => h.textContent), ['Items', 'Claims', 'People and things', 'Topics']);
   assert.equal(root.all('img').length, 0);
-  assert.ok(root.textContent.includes('<img src=x onerror=p()> lock'));
-  assert.deepEqual(root.all('mark').map((m) => m.textContent), ['lock']);
+  assert.ok(root.textContent.includes('<img src=x onerror=p()> <b>lock</b>'));
   assert.deepEqual(root.all('a').map((a) => [a.textContent, a.href]), [
     ['T', '/index.html?item=a%2F1'],
     ['A claim', '/index.html?item=a%2F1'],

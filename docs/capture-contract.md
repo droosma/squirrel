@@ -39,8 +39,8 @@ Response 200:
 | Field | Meaning |
 |---|---|
 | `query` | The `q` as sent. |
-| `items` | The matching items, highest `score` first. `matchedIn` lists the fields that matched, each of `title`, `note`, `summary`, `tags`, `text`, `claim`, `entity` or `topic`; a `displayTitle` match is reported as `title`. `excerpt` shows the match in context and holds at most 200 characters. An item that only the graph found (an entity or topic match) carries half the score of that hit; an item that only a claim found carries the claim's score. A group holds at most `limit` items. |
-| `claims` | The matching claims, highest `score` first, each with the `itemId` of its source item. |
+| `items` | The matching items, highest `score` first. `matchedIn` lists the fields that matched, each of `title`, `note`, `summary`, `tags`, `text`, `claim`, `entity` or `topic`; a `displayTitle` match is reported as `title`. `title` is the item's `displayTitle` when it has one, else its `title` (the name the item list shows). `excerpt` shows the match in context as plain text, with no highlight marks, and holds at most 200 characters. An item that only the graph found (an entity or topic match) carries half the score of that hit; an item that only a claim found carries the claim's score. A group holds at most `limit` items. A claim, entity or topic hit counts for its items also when `limit` leaves it out of its own group. |
+| `claims` | The matching claims, highest `score` first, each with the `itemId` of its source item. Only claims whose source item is one of the caller's items (the owner rule above) are returned. |
 | `entities` | The matching entities, highest `score` first, with the ids of the items that name them. |
 | `topics` | The matching topics, highest `score` first, with the number of items they hold. |
 
