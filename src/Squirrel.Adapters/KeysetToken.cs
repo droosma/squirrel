@@ -9,7 +9,7 @@ namespace Squirrel.Adapters;
 /// <summary>
 /// Opaque continuation token for keyset paging on (timestamp, id): base64url of
 /// "filter fingerprint|timestamp|id" of the last item on the page. The timestamp is capturedAt for captures and
-/// queuedAt for the reading queue. Used by the in-memory and Postgres stores.
+/// queuedAt for the reading queue and createdAt for the asks. Used by the in-memory and Postgres stores.
 /// The fingerprint binds the token to the filter set of the query that returned it (docs/capture-contract.md,
 /// GET /api/captures): a token that was not returned by an earlier response for the same filters is invalid,
 /// and the store answers 400 invalid-continuation-token, never a 500.
@@ -36,6 +36,12 @@ internal static class KeysetToken
 
     /// <summary>Like <see cref="Decode(CaptureQuery, string)"/>, for the sort and filters of a reading queue query.</summary>
     public static Position Decode(QueueQuery query, string token) => Decode(Fingerprint(query), token);
+
+    /// <summary>The token after the ask with <paramref name="createdAt"/> and <paramref name="id"/>. The ask list has no filters.</summary>
+    public static string EncodeAsks(string createdAt, string id) => Encode(AskFingerprint, createdAt, id);
+
+    /// <summary>Like <see cref="Decode(CaptureQuery, string)"/>, for the ask list.</summary>
+    public static Position DecodeAsks(string token) => Decode(AskFingerprint, token);
 
     private static string Encode(string fingerprint, string at, string id) =>
         Base64Url.EncodeToString(Encoding.UTF8.GetBytes(fingerprint + "|" + at + "|" + id));
@@ -79,6 +85,8 @@ internal static class KeysetToken
         });
         return Hash(canonical);
     }
+
+    private static readonly string AskFingerprint = Hash(JsonSerializer.Serialize(new { list = "asks" }));
 
     private static string Fingerprint(QueueQuery query) =>
         Hash(JsonSerializer.Serialize(new { queueSort = query.Sort, topicId = query.TopicId, tag = query.Tag }));

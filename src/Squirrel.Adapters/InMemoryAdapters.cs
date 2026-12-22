@@ -393,6 +393,94 @@ public sealed class InMemoryReadingQueueStore : IReadingQueueStore
     private sealed record Entry(string QueuedAt, bool Done, ReadingEstimate? Estimate);
 }
 
+/// <summary>AskStore adapter in process memory, for development and tests (D108). Thread-safe. Data is lost on restart.</summary>
+public sealed class InMemoryAskStore(TimeProvider time) : IAskStore
+{
+    private readonly Lock gate = new();
+    private readonly Dictionary<string, Ask> asks = [];
+
+    public Task<Ask> CreateAsync(ItemOwner owner, string question, CancellationToken ct)
+    {
+        var ask = new Ask(Guid.NewGuid().ToString(), owner, question, AskStatus.Pending, null, [], null,
+            CaptureValidator.FormatTimestamp(time.GetUtcNow()), null, null);
+        lock (gate)
+        {
+            asks.Add(ask.Id, ask);
+        }
+
+        return Task.FromResult(ask);
+    }
+
+    public async Task<Ask?> GetAsync(ItemOwner owner, string id, CancellationToken ct) =>
+        await GetForWorkerAsync(id, ct) is { } ask && ask.Owner == owner ? ask : null;
+
+    public Task<Ask?> GetForWorkerAsync(string id, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            return Task.FromResult(asks.GetValueOrDefault(id));
+        }
+    }
+
+    public Task<AskPage> ListAsync(ItemOwner owner, string? continuationToken, int pageSize, CancellationToken ct)
+    {
+        var after = continuationToken is null ? null : KeysetToken.DecodeAsks(continuationToken);
+        // createdAt is fixed-width UTC, so ordinal order is time order.
+        var afterAt = after is null ? null : CaptureValidator.FormatTimestamp(after.CapturedAt);
+        List<Ask> matches;
+        lock (gate)
+        {
+            matches = asks.Values
+                .Where(a => a.Owner == owner)
+                .Where(a => after is null || string.CompareOrdinal(a.CreatedAt, afterAt) is var byTime
+                    && (byTime < 0 || (byTime == 0 && string.CompareOrdinal(a.Id, after.Id) > 0)))
+                .OrderByDescending(a => a.CreatedAt, StringComparer.Ordinal)
+                .ThenBy(a => a.Id, StringComparer.Ordinal)
+                .Take(pageSize + 1)
+                .ToList();
+        }
+
+        if (matches.Count <= pageSize)
+        {
+            return Task.FromResult(new AskPage(matches, null));
+        }
+
+        var page = matches.Take(pageSize).ToList();
+        return Task.FromResult(new AskPage(page, KeysetToken.EncodeAsks(page[^1].CreatedAt, page[^1].Id)));
+    }
+
+    public Task<bool> SetStatusAsync(string id, string status, string? error, CancellationToken ct) =>
+        Task.FromResult(Update(id, ask => ask with { Status = status, Error = error }));
+
+    public Task<bool> CompleteAsync(string id, string answer, IReadOnlyList<string> citations, string evidenceJson, CancellationToken ct)
+    {
+        string[] kept = [.. citations];
+        return Task.FromResult(Update(id, ask => ask with
+        {
+            Status = AskStatus.Answered,
+            Answer = answer,
+            Citations = kept,
+            EvidenceJson = evidenceJson,
+            AnsweredAt = CaptureValidator.FormatTimestamp(time.GetUtcNow()),
+            Error = null,
+        }));
+    }
+
+    private bool Update(string id, Func<Ask, Ask> change)
+    {
+        lock (gate)
+        {
+            if (!asks.TryGetValue(id, out var current))
+            {
+                return false;
+            }
+
+            asks[id] = change(current);
+            return true;
+        }
+    }
+}
+
 /// <summary>HeartbeatStore adapter in process memory, for development and tests.</summary>
 public sealed class InMemoryHeartbeatStore : IHeartbeatStore
 {

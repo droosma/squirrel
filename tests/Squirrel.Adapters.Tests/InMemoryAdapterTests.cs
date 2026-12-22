@@ -62,6 +62,11 @@ public class InMemoryReadingQueueStoreTests : ReadingQueueStoreContract
     }
 }
 
+public class InMemoryAskStoreTests : AskStoreContract
+{
+    protected override Task<IAskStore> EmptyStoreAsync(TimeProvider time) => Task.FromResult<IAskStore>(new InMemoryAskStore(time));
+}
+
 public class InMemoryHeartbeatStoreTests : HeartbeatStoreContract
 {
     protected override Task<IHeartbeatStore> EmptyStoreAsync() => Task.FromResult<IHeartbeatStore>(new InMemoryHeartbeatStore());
