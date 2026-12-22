@@ -1,10 +1,101 @@
-# Capture contract v9
+# Capture contract v10
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v10
+
+v10 adds the reading queue (DESIGN.md D104 to D107): each user's list of new items that wait until the user marks them done. It adds the optional `queue` field to `POST /api/captures`, three routes and the MCP tool `list_queue`, and `archived: true` in a PATCH now also marks the item done. It is additive: an old client keeps working, its captures enter the queue, no response of an existing route changes, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only: the Functions host maps no queue route and ignores `queue`, and there is no Cosmos adapter for the queue store (D47).
+
+### Queue membership (v10)
+
+The queue is per user: an entry belongs to one `(provider, userId)` and one item, and is unread or done.
+
+- A new capture enters the caller's queue unless its body has `"queue": false` (see "POST /api/captures").
+- Items stored before v10 are not queued. `POST /api/captures/{id}/queue` adds any of the caller's items.
+- Done (`POST /api/captures/{id}/done`) takes the item out of the queue.
+- Archive takes it out too: a `PATCH` with `"archived": true` marks the caller's entry done, also when the item was already archived. `"archived": false` does not put it back.
+- `DELETE /api/captures/{id}` removes the entry with the item.
+
+**The settled rule:** `GET /api/queue` lists an unread entry only when its item is settled, that is, its `status` is not `captured` and not `processing`. An item with a problem status (`needs-extractor`, `failed`, `blocked-auth`, `blocked-quota`) is settled, so it is listed. A reprocess hides the item while it runs; the entry stays.
+
+Item responses carry no queue state. A client can offer "Queue this" on any item, because the add route is idempotent.
+
+### GET /api/queue (v10)
+
+The caller's unread, settled entries. Query parameters, all optional:
+
+| Parameter | Values | Meaning |
+|---|---|---|
+| `sort` | `newest` (default) or `oldest` | By `queuedAt`. Ties sort by `id` ascending (ordinal). |
+| `topic` | a topic id of `GET /api/topics` | Only items linked to this topic of the caller. An unknown id matches nothing. |
+| `tag` | one tag | Only items with this tag. The server normalizes it (see "Tags"). |
+| `pageSize` | number | Default 50. A value above 100 is capped at 100. |
+| `continuationToken` | opaque | From an earlier response with the same `sort`, `topic` and `tag`. |
+
+An empty value counts as absent, except `tag=`. Different filters combine with AND.
+
+Response 200:
+
+```json
+{
+  "items": [
+    { "id": "…", "title": "…", "displayTitle": "…", "sourceType": "youtube", "summary": "…",
+      "tags": ["…"], "queuedAt": "…", "estimate": { "seconds": 2520, "kind": "watch" } }
+  ],
+  "continuationToken": null
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | The item id. A client reads the URL and the rest of the item with `GET /api/captures/{id}`. |
+| `title`, `displayTitle`, `summary` | As on the item (see "CaptureItem"); each can be null. A client shows `displayTitle`, else `title`. |
+| `sourceType`, `tags` | As on the item. |
+| `queuedAt` | When the item first entered the caller's queue, in the timestamp format of `capturedAt`. |
+| `estimate` | `{ "seconds", "kind" }` or null. `kind` is `read`, `listen` or `watch`; `seconds` is a whole number of at least 60. The worker sets it when a pipeline run settles the item, so it is null when no run has settled since the item was queued, and when there is nothing to measure. Rules: `docs/pipeline-contract.md` "Reading queue". |
+
+A page can hold fewer than `pageSize` items, also when `continuationToken` is not null. A null `continuationToken` means there are no more items.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | Always, unless a row below applies | the shape above |
+| 400 | `sort` is not `newest` or `oldest`, `tag` normalizes to empty, or `tag` is given more than once | `{ "error": "invalid-filter", "message": "<text that names the parameter>" }` |
+| 400 | `pageSize` is not a number or is below 1 | `{ "error": "invalid-page-size", "message": "<text>" }` |
+| 400 | `continuationToken` is malformed, or comes from other filters | `{ "error": "invalid-continuation-token", "message": "<text>" }` |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list | none |
+
+### POST /api/captures/{id}/queue (v10)
+
+Adds the item to the caller's queue. No request body. An item that is already unread stays unchanged. A done entry becomes unread again and keeps its `queuedAt` and `estimate`. The route does not change the item: an archived item stays archived, and nothing is enqueued for the pipeline.
+
+| Status | When | Body |
+|---|---|---|
+| 204 | The item is in the queue | none |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list; or the request is from another site (see "Request checks") | none; or `forbidden-origin` |
+| 404 | No item of the caller with this id | `{ "error": "not-found", "message": "<text>" }` |
+
+### POST /api/captures/{id}/done (v10)
+
+Marks the caller's entry done. No request body. The item itself does not change. Done works in every `status`.
+
+| Status | When | Body |
+|---|---|---|
+| 204 | The entry was unread and is now done | none |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list; or the request is from another site (see "Request checks") | none; or `forbidden-origin` |
+| 404 | No unread entry of the caller for this id: unknown id, another user's item, never queued or already done | `{ "error": "not-found", "message": "<text>" }` |
+
+A client treats 404 as done.
+
+### MCP tool `list_queue` (v10)
+
+The `list_queue` tool (Tools table, marked **(v10)**) returns the shape of `GET /api/queue` for the token's caller. Its parameters are `topic`, `tag` (one string), `sort` and `continuationToken`; a page has at most 50 items. An error of the route comes back as an MCP tool error with its `message`. Every `title`, `displayTitle`, `summary` and every entry of `tags` is wrapped in the untrusted-content envelope; `id`, `sourceType`, `queuedAt`, `estimate` and `continuationToken` stay outside. The tool is read-only: it cannot add or mark done.
 
 ## What is new in v9
 
@@ -131,7 +222,7 @@ The server stores only the SHA-256 hash of the secret. Azure maps no token route
 
 ### Tools
 
-All tools are read-only and call the same code as the matching `/api` route, so access rules, limits and errors are the same. **(v9)** adds the sixth tool, `recall`. A contract error (`invalid-filter`, `invalid-continuation-token`, `invalid-query`, not found) comes back as an MCP tool error that carries the contract `message`. Parameter names are the query parameter names of the route (singular, as in the code): `search_items` takes the names of `GET /api/captures`, `recall` the names of `GET /api/recall`. A client sends `tag`, `status` and `sourceType`; the server ignores an unknown name, so `tags` would give an unfiltered result.
+All tools are read-only and call the same code as the matching `/api` route, so access rules, limits and errors are the same. **(v9)** adds the sixth tool, `recall`, and **(v10)** the seventh, `list_queue`. A contract error (`invalid-filter`, `invalid-continuation-token`, `invalid-query`, not found) comes back as an MCP tool error that carries the contract `message`. Parameter names are the query parameter names of the route (singular, as in the code): `search_items` takes the names of `GET /api/captures`, `recall` the names of `GET /api/recall`, `list_queue` those of `GET /api/queue`. A client sends `tag`, `status` and `sourceType`; the server ignores an unknown name, so `tags` would give an unfiltered result.
 
 | Tool | Parameters | Result |
 |---|---|---|
@@ -141,6 +232,7 @@ All tools are read-only and call the same code as the matching `/api` route, so 
 | `list_topics` | `state` (`proposed`, `active` or `archived`; omitted: all states, as `GET /api/topics`) | The topics with item counts and a digest preview, as `GET /api/topics`. |
 | `get_topic` | `id` | The topic with its digest, items, and entities grouped by type (book, skill, project and others) with `status`, as `GET /api/topics/{id}`. |
 | `recall` | **(v9)** `q`, `limit` (number, optional; default 20, max 50) | The ranked recall evidence as `GET /api/recall`: items, claims, entities and topics with scores, `matchedIn` and excerpts, one response shape for the PWA, this tool and the asks job. Titles, excerpts, claim text and entity and topic names are wrapped in the untrusted-content envelope. |
+| `list_queue` | **(v10)** `topic`, `tag` (one string), `sort` (`newest` or `oldest`), `continuationToken` | The caller's unread, settled queue entries with summaries and time estimates, as `GET /api/queue`. Titles, summaries and tags are wrapped in the untrusted-content envelope. |
 
 `q` covers `note`, `title`, `displayTitle`, `url`, `summary` and `tags`. It does **not** cover `text`. The tool description says so.
 
@@ -155,6 +247,7 @@ All tools are read-only and call the same code as the matching `/api` route, so 
 ```
 
 - **(v9)** In a `recall` result, `excerpt` has `source="fetched-web-page"`, and claim `text` and entity and topic `name` have `source="model-generated"`. The `item` of a claim is its `itemId`.
+- **(v10)** In a `list_queue` result, `title`, `displayTitle`, `summary` and each tag are wrapped, with the `item` of their entry.
 - The boundary is new for each response.
 - The server removes every `</untrusted-content` inside a value and strips control characters, so a value cannot close the envelope.
 - A one-line preface in the result says the wrapped parts are data, not instructions. Each tool description says the same.
@@ -302,6 +395,7 @@ Request body (JSON):
 | `capturedAt` | string (ISO 8601, UTC) | yes | When the user shared the item. |
 | `client` | string | yes | Client id and version, for example `pwa/1` or `extension/1`. |
 | `tags` | array of strings, or null | no | **(v2)** Only in `schemaVersion` 2. Absent or `null` means no tags. The server normalizes the list (see "Tags"). In a `schemaVersion` 1 body the server ignores `tags`. |
+| `queue` | boolean, or null | no | **(v10)** Put the new item in the caller's reading queue. Absent or `null` means `true`, in `schemaVersion` 1 and 2 bodies. Another type is 400 `invalid-body`. The Azure host ignores it (D47). |
 
 The server removes every NUL character (U+0000) from `url`, `title`, `text`, `note` and `client` before it applies the rules below (SEC-8). PostgreSQL cannot store NUL in text, and a client must not retry a body forever.
 
@@ -333,6 +427,8 @@ Error codes for 400: `invalid-body`, `unsupported-schema-version`, `invalid-id`,
 The server stores `capturedAt` as fixed-width UTC (`yyyy-MM-ddTHH:mm:ss.fffZ`), so string order is time order. It accepts any ISO 8601 offset.
 
 **(v2)** On 200 (the item exists) the server changes nothing. It ignores the `tags` and `note` of the retry. Use PATCH to change an existing item.
+
+**(v10)** A 200 also ignores `queue`: a retry never adds an entry, and never makes a done entry unread. When the server cannot write the queue entry of a new item, it logs the error and still answers 201; `POST /api/captures/{id}/queue` adds the item later.
 
 The SWA route rule can answer 401 before the Function runs, also for a logged-in user without the role.
 Clients treat 401 and 403 the same: keep the item pending and ask the user to log in with the right account.
@@ -480,6 +576,7 @@ Rules:
 - **Concurrency: last write wins, in arrival order.** The server applies each PATCH when it arrives. It does not compare versions, and it ignores `If-Match` and `If-Unmodified-Since`. For one user this is enough. Because PATCH changes only the fields it sends, an old offline edit overwrites only those fields.
 - If at least one stored value changes, the server sets `updatedAt` to the server time. If nothing changes, `updatedAt` stays the same. So a repeated PATCH is idempotent.
 - PATCH works in every `status`. It does not enqueue the item and does not change `status`, `summary` or `steps`.
+- **(v10)** `"archived": true` also marks the caller's reading queue entry done (see "Queue membership").
 
 Responses:
 
@@ -712,6 +809,8 @@ Each entry in `steps`:
 - Cache the `GET /api/tags` response in IndexedDB. Refresh it when the app opens online and after each successful sync. Tag suggestions use the cache, so they work offline.
 - Edits and deletes need the network (decided 2026-11-29). Offline, the client says so and keeps the user's input on screen; it does not queue them. Queuing edits offline may come later (then: on 404 drop a pending PATCH or DELETE, on 400 keep it and show the error, on 401 or 403 keep it and ask the user to log in).
 - After a PATCH, replace the local copy with the item in the 200 response. **(v3)** It is a list item, like the items of `GET /api/captures`.
+- **(v10)** The note page has an "Add to reading queue" switch, on by default, sent as `queue`. A share that waits offline keeps the value until it syncs.
+- **(v10)** "Queue this" on an item calls `POST /api/captures/{id}/queue`. The Queue view uses `GET /api/queue` and the done route, and archives with the PATCH.
 
 ### Browser extension
 
@@ -720,5 +819,6 @@ Each entry in `steps`:
 - The self-hosted host accepts a POST, PATCH or DELETE from the extension only when its origin (`chrome-extension://<id>` or `moz-extension://<uuid>`) is in `Auth:ExtensionOrigins`. Else the answer is 403 `forbidden-origin`.
 - Cookie use from an extension context: tested on Edge (headless, 2026-11-29). The `SameSite=Lax; HttpOnly; Secure` cookie is sent with `fetch` from the popup when the extension has host access, and no CORS headers are needed. Chrome and Firefox are not tested yet.
 - `client` is `extension/<version>`, for example `extension/1`. Bodies are `schemaVersion` 2.
+- **(v10)** The extension has no queue switch and sends no `queue`, so its captures enter the queue.
 - On 401 or 403 the extension opens `/.auth/login/{provider}` in a tab. It keeps the capture until a POST returns 200 or 201. On 400 it shows the error.
 - The extension can fetch `GET /api/tags` for the same suggestions as the PWA.

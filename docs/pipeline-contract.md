@@ -16,13 +16,15 @@ The pipeline worker, the content store and later graph or vector stores run only
 | Content store (artifacts) | `capture_contents` table | none. The worker refuses `Store:Provider` Cosmos |
 | Step store (step history) | `capture_steps` table | none. `GET /api/captures/{id}` returns `steps` `[]` |
 | Recall store (full-text search) | PostgreSQL `tsvector` columns and GIN indexes on the existing tables ("Recall store") | none. The Functions host maps no recall route (D47) |
+| Reading queue store | `reading_queue` table ("Reading queue") | none. The Functions host maps no queue route and ignores `queue` (D47) |
 | Pipeline worker | yes | no |
 
 ## Capture path: order of writes
 
 1. Store the item (create; on conflict return 200 with the existing status, and do not enqueue again).
-2. Enqueue the message.
-3. If step 2 fails, return 201 anyway and log the error. The sweep (D19) re-enqueues items that stay in `captured`.
+2. On a host with a reading queue store, unless the body has `queue: false`: add the caller's queue entry ("Reading queue"). It comes before the enqueue, so the entry exists when the run settles. If it fails, log the error and go on.
+3. Enqueue the message.
+4. If step 3 fails, return 201 anyway and log the error. The sweep (D19) re-enqueues items that stay in `captured`.
 
 ## Queue message (ProcessingQueue)
 
@@ -414,6 +416,45 @@ The PostgreSQL adapter searches with full-text indexes on the existing tables; t
 - **Graph expansion**: an entity or topic hit also finds the items linked to it (through `links`); such an item takes half the score of the graph hit. A claim hit scores its source item directly: the claim's `itemId` takes the claim's score at full value (a claim is the item's own text, not a graph link), and the item reports `claim` in `matchedIn` (capture contract). An item keeps the highest score it receives. Expansion uses every hit, also one the group limit leaves out of its group.
 - **Order**: within a group the rows are `score` descending; a tie breaks on `capturedAt` descending then `id` ascending (ordinal) for items, and on `id` ascending (ordinal) for claims, entities and topics, so every adapter returns the same order.
 - **Scope and flags**: the caller's items and knowledge rows, and of the claims only those whose source item is one of the caller's items; archived items are included and flagged.
+
+## Reading queue (D104 to D107)
+
+Port `IReadingQueueStore` in Core. Self-hosted targets only (D47): no Cosmos adapter. The client shapes and rules are the capture contract v10 ("Queue membership", "GET /api/queue"). Every adapter passes the shared suite `ReadingQueueStoreContract`.
+
+Table `reading_queue` (new table only, expand/contract; the previous release ignores it):
+
+| Column | Type | Notes |
+|---|---|---|
+| `owner_provider`, `owner_user_id` | text, not null | The user whose queue it is: `(provider, userId)` |
+| `item_id` | text, not null | Foreign key to `captures`, delete cascades |
+| `queued_at` | timestamp, not null | Set when the entry is inserted; never changes |
+| `done_at` | timestamp, null | Null while unread |
+| `estimate_seconds` | integer, null | Set together with `estimate_kind` |
+| `estimate_kind` | text, null | `read`, `listen` or `watch` |
+
+Primary key `(owner_provider, owner_user_id, item_id)`. Index `(owner_provider, owner_user_id, done_at, queued_at desc)`.
+
+| Operation | Effect |
+|---|---|
+| `AddAsync(owner, itemId)` | Inserts an unread entry, or clears `done_at` of the existing one (`queued_at` and the estimate stay). False when the item does not exist. The store does not check who owns the item: the endpoint does, before the call (D97, D98) |
+| `MarkDoneAsync(owner, itemId)` | Sets `done_at` on the owner's unread entry. False when there is none |
+| `ListAsync(owner, query)` | One page of the owner's entries with `done_at` null whose item is settled (status not `captured` or `processing`), joined with the item. `query`: sort (`newest` or `oldest` by `queued_at`, ties by item id ascending, ordinal), topic id (the owner's `item-topic` links), tag, continuation token, page size. A token the store cannot read, or of another sort, topic or tag, throws `InvalidContinuationTokenException` |
+| `SetEstimateAsync(itemId, estimate)` | Writes the estimate to every entry of the item, of every owner, done entries included. Returns the number of entries |
+
+Deleting an item deletes its entries.
+
+### Estimate rules
+
+After a run sets a status other than `captured` or `processing`, the worker computes the estimate of the item from its artifacts and calls `SetEstimateAsync`. The first rule that applies wins:
+
+| Rule | Condition | `seconds` | `kind` |
+|---|---|---|---|
+| Video | `sourceType` `youtube` and `video.json` has a `duration` above 0 | the duration | `watch` |
+| Podcast | `sourceType` `podcast` and `episode.json` has a `duration` above 0 | the duration | `listen` |
+| Text | the `text` artifact is not empty | characters / 6 (per word) / 230 (words per minute) x 60, that is, characters / 23 | `read` |
+| None | anything else | no estimate | |
+
+`seconds` is rounded down to a whole number and is then at least 60, for every kind. With no estimate the worker makes no call, so an earlier estimate stays. There is no model call. Other media, such as an Instagram reel, has no duration artifact and gets the text rule. An entry added after its item settled has no estimate until a later run of the item settles.
 
 ## Worker heartbeat (D37, BUG-8)
 
