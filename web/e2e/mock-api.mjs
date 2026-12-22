@@ -14,10 +14,21 @@ const TYPES = {
   '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json',
 };
 
+/** GET /api/recall for "kleppmann": two items, one claim, one entity and one topic. */
+export const RECALL_FIXTURE = {
+  items: [
+    { id: 'r1', title: 'Designing Data-Intensive Applications', sourceType: 'web', capturedAt: '2026-12-01T10:00:00.000Z', archived: false, score: 0.82, matchedIn: ['title', 'text'], excerpt: 'Martin Kleppmann on replication, partitioning and why retries need idempotence.' },
+    { id: 'r2', title: 'How to do distributed locking', sourceType: 'web', capturedAt: '2026-10-12T10:00:00.000Z', archived: true, score: 0.55, matchedIn: ['text'], excerpt: 'Kleppmann argues that a lock without a fencing token is <script>window.pwned=1</script> not safe.' },
+  ],
+  claims: [{ itemId: 'r2', text: 'A lock with a timeout needs a fencing token to be safe.', score: 0.6 }],
+  entities: [{ id: 'e1', name: 'Martin Kleppmann', type: 'person', itemIds: ['r1', 'r2'], score: 0.5 }],
+  topics: [{ id: 't1', name: 'Distributed systems', itemCount: 2, score: 0.4 }],
+};
+
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600 };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE };
   const now = () => new Date(state.clock += 1000).toISOString();
 
   function seed(items) {
@@ -125,6 +136,13 @@ export function createMockApi() {
         }, state.digestMs);
       }
       return send(res, 202, { runId: state.digestRun.id, status: state.digestRun.status });
+    }
+    // Contract v9 recall: a query that names "kleppmann" finds the fixture, any other query finds nothing.
+    if (req.method === 'GET' && url.pathname === '/api/recall') {
+      const q = url.searchParams.get('q') ?? '';
+      if (!q.trim() || q.length > 200) return send(res, 400, { error: 'invalid-query', message: 'q must be 1 to 200 characters.' });
+      const hit = q.toLowerCase().includes('kleppmann');
+      return send(res, 200, { query: q, ...(hit ? state.recall : { items: [], claims: [], entities: [], topics: [] }) });
     }
     if (req.method === 'GET' && url.pathname === '/api/tags') return send(res, 200, { tags: tagList() });
     if (req.method === 'GET' && url.pathname === '/api/captures/counts') {

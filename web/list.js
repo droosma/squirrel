@@ -24,6 +24,7 @@ import { delayFor, isExpired, isFinal, isSettled, nextBatch, shouldPoll, stepsSi
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const filters = parseFilters(params);
+const itemId = params.get('item'); // index.html?item=<id>: that one item only (the Ask view links here)
 const TAG_FILTER_OPTIONS = 12;
 const EDIT_DRAFT = 'draft:edit:';
 let continuationToken = null;
@@ -42,7 +43,7 @@ const LOCAL_LABEL = {
 async function showAuthProblem(banner) {
   const welcome = await showAuth(banner, $('welcome'));
   if (welcome) $('welcome-art').replaceChildren(squirrelArt(document, 'burying', 240));
-  $('filters').hidden = welcome;
+  $('filters').hidden = welcome || itemId !== null;
   $('saved-section').hidden = welcome;
 }
 
@@ -50,6 +51,14 @@ startServiceWorker();
 renderAuthLink($('auth-link'));
 setUpFilters();
 filterPaneToggle();
+if (itemId !== null) {
+  $('filters').hidden = true;
+  $('saved-heading').textContent = 'Item';
+  const all = document.createElement('a');
+  all.href = '/index.html';
+  all.textContent = 'All items';
+  $('link-count').replaceChildren(all);
+}
 if (params.get('share') === 'lost') {
   $('banner').textContent = 'A share did not reach Squirrel. Share it again.';
   $('banner').hidden = false;
@@ -183,7 +192,7 @@ function renderTagFilter() {
 
 async function renderLocal() {
   // Local items have no server status, source type or archived state, so they show only without filters.
-  const records = hasFilters(filters) ? [] : (await listAll()).filter((r) => r.state in LOCAL_LABEL);
+  const records = hasFilters(filters) || itemId !== null ? [] : (await listAll()).filter((r) => r.state in LOCAL_LABEL);
   records.sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
   $('local-list').replaceChildren(...records.map(localItem));
   $('local').hidden = records.length === 0;
@@ -255,6 +264,7 @@ const showMore = () => { $('more').hidden = continuationToken === null; };
 
 // merge: a sync added items. Put the new ones at the top; keep rows, "More" pages and open edit forms.
 async function loadServer(token = null, merge = false) {
+  if (itemId !== null) return merge ? undefined : loadItem(); // the one row updates itself (watch)
   merge &&= listLoaded; // nothing to merge into before the first full load has finished
   const query = buildQuery(filters, token);
   const seq = ++loadSeq;
@@ -314,8 +324,34 @@ async function loadServer(token = null, merge = false) {
   await restoreEditDrafts();
 }
 
+async function loadItem() {
+  const status = $('server-status');
+  status.textContent = 'Loading...';
+  let res;
+  try {
+    res = await fetch(`/api/captures/${encodeURIComponent(itemId)}`, { credentials: 'same-origin', redirect: 'manual' });
+  } catch {
+    status.textContent = 'Offline. The item cannot be loaded.';
+    return;
+  }
+  if (res.status === 401 || res.status === 403 || res.type === 'opaqueredirect') {
+    status.textContent = '';
+    await showAuthProblem($('banner'));
+    return;
+  }
+  const item = res.ok ? await res.json().catch(() => null) : null;
+  if (!item) {
+    status.textContent = res.status === 404 ? 'This item does not exist anymore.' : `Could not load the item (HTTP ${res.status}).`;
+    return;
+  }
+  status.textContent = '';
+  $('server-list').replaceChildren(serverItem(item));
+  await restoreEditDrafts();
+}
+
 // The server total for the current filters. On an error the number stays hidden.
 async function refreshCount() {
+  if (itemId !== null) return;
   const counts = await fetchCounts(filters);
   $('link-count').textContent = counts ? linkCountLabel(counts.total) : '';
   if (!counts) return;
@@ -757,7 +793,7 @@ function itemActions(item, li) {
     const result = await callApi('PATCH', item.id, { archived: !archived }, message);
     if (!result) return;
     // An item that still matches the "Show" filter (for example "All") is updated in place. Otherwise it leaves the list.
-    if (archiveOutcome(filters.archived, !archived) === 'replace') li.replaceWith(serverItem(result.body));
+    if (archiveOutcome(itemId === null ? filters.archived : 'all', !archived) === 'replace') li.replaceWith(serverItem(result.body));
     else removeWithStatus(li, archived ? 'Restored.' : 'Archived.');
   });
   const restore = () => actions.replaceChildren(edit, details, reprocess, archive, remove);
