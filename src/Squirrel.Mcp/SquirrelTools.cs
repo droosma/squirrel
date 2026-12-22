@@ -17,7 +17,7 @@ public delegate CallerIdentity? CallerResolver(ClaimsPrincipal user);
 /// There is no write tool.
 /// </summary>
 [McpServerToolType]
-public sealed class SquirrelTools(CaptureEndpoints endpoints, TopicEndpoints topics, RecallEndpoints recall, IHttpContextAccessor http, CallerResolver resolve)
+public sealed class SquirrelTools(CaptureEndpoints endpoints, TopicEndpoints topics, RecallEndpoints recall, QueueEndpoints queue, IHttpContextAccessor http, CallerResolver resolve)
 {
     private CallerIdentity? Caller => http.HttpContext is { } context ? resolve(context.User) : null;
 
@@ -75,6 +75,24 @@ public sealed class SquirrelTools(CaptureEndpoints endpoints, TopicEndpoints top
             ["limit"] = limit is { } number ? [number.ToString(CultureInfo.InvariantCulture)] : [],
         };
         return Output(await recall.SearchAsync(Caller, name => values.GetValueOrDefault(name) ?? [], cancellationToken));
+    }
+
+    [McpServerTool(Name = "list_queue", ReadOnly = true), Description("List the owner's unread reading queue with summaries and time estimates. " + UntrustedContent.Rule)]
+    public async Task<string> ListQueue(
+        [Description("Only items linked to this topic id.")] string? topic = null,
+        [Description("Only items with this tag.")] string? tag = null,
+        [Description("By queue time: newest (default) or oldest.")] string? sort = null,
+        [Description("Value from an earlier result.")] string? continuationToken = null,
+        CancellationToken cancellationToken = default)
+    {
+        var values = new Dictionary<string, string[]>
+        {
+            ["topic"] = topic is null ? [] : [topic],
+            ["tag"] = tag is null ? [] : [tag],
+            ["sort"] = sort is null ? [] : [sort],
+            ["continuationToken"] = continuationToken is null ? [] : [continuationToken],
+        };
+        return Output(await queue.ListAsync(Caller, name => values.GetValueOrDefault(name) ?? [], cancellationToken));
     }
 
     /// <summary>The one place that turns an endpoint result into tool output. A non-200 result becomes a tool error with its message.</summary>

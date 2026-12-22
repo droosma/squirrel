@@ -337,7 +337,7 @@ All tools are read-only and call the same code as the matching `/api` route, so 
 ```
 
 - **(v9)** In a `recall` result, `excerpt` has `source="fetched-web-page"`, and claim `text` and entity and topic `name` have `source="model-generated"`. The `item` of a claim is its `itemId`.
-- **(v10)** In a `list_queue` result, `title`, `displayTitle`, `summary` and each tag are wrapped, with the `item` of their entry.
+- **(v10)** In a `list_queue` result, `title`, `displayTitle`, `summary` and each tag are wrapped, with the `item` of their entry. A tag has `field="tags"` and `source="model-generated"`.
 - **(v11)** In a `list_asks` or `get_ask` result, `question` has `source="owner-question"`, `answer` has `source="model-generated"`, `error` has `source="pipeline-error"`, and the evidence fields have the sources of `recall`. The `item` of `question`, `answer` and `error` is the ask id; the `item` of an evidence field is the id of its item, claim item, entity or topic.
 - The boundary is new for each response.
 - The server removes every `</untrusted-content` inside a value and strips control characters, so a value cannot close the envelope.
