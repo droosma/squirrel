@@ -279,6 +279,9 @@ public static class QueueLanes
 
     public const string Media = "media";
 
+    /// <summary>The lane of the jobs of kind <c>ask</c> (D109): first in the default order, because a person waits.</summary>
+    public const string Ask = "ask";
+
     /// <summary>The lane of the follow-up job that runs the <see cref="PipelineSteps.Distil"/> step (D83).</summary>
     public const string Knowledge = "knowledge";
     public const string Default = "default";
@@ -361,6 +364,7 @@ public static class ProcessingReason
     public const string Captured = "captured";
     public const string Reprocess = "reprocess";
     public const string Sweep = "sweep";
+    public const string Ask = "ask";
 }
 
 public static class SquirrelJson

@@ -28,8 +28,19 @@ public sealed class WorkerOptions
     /// <summary>After a usage limit (blocked-quota), the job is released for this long; the attempt does not count (BUG-3).</summary>
     public TimeSpan QuotaDelay { get; set; } = TimeSpan.FromHours(1);
 
-    /// <summary>The lanes to claim from, comma-separated, in priority order. "default" is the default lane.</summary>
-    public string Lanes { get; set; } = $"{QueueLanes.Default},{QueueLanes.Media},{QueueLanes.Knowledge}";
+    private const string DefaultLanes = $"{QueueLanes.Ask},{QueueLanes.Default},{QueueLanes.Media},{QueueLanes.Knowledge}";
+
+    // The default before lane ask. Existing installs hold it in their configuration, which an update does not rewrite (D109).
+    private const string PreviousDefaultLanes = $"{QueueLanes.Default},{QueueLanes.Media},{QueueLanes.Knowledge}";
+
+    private string lanes = DefaultLanes;
+
+    /// <summary>The lanes to claim from, comma-separated, in priority order. "default" is the default lane. Exactly the previous default is read as the new one.</summary>
+    public string Lanes
+    {
+        get => lanes;
+        set => lanes = value == PreviousDefaultLanes ? DefaultLanes : value;
+    }
 }
 
 /// <summary>
@@ -166,6 +177,13 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
     /// <summary>A job of a known kind (topic-digest, distil-backfill): not about an item, so no item status, step history or follow-up.</summary>
     private async Task HandleKindAsync(QueueJob job, IKindJob kind, CancellationToken cancellationToken)
     {
+        if (job.Attempts > options.MaxAttempts && await kind.GiveUpAsync(job.Message, cancellationToken))
+        {
+            logger.LogWarning("Job {JobId} ({Kind}) stopped after {Attempts} attempts.", job.Id, kind.Kind, job.Attempts);
+            await LeaseResultAsync(queue.PoisonAsync(job, cancellationToken), job, "poison");
+            return;
+        }
+
         using var run = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var lease = new LeaseKeeper(queue, job, options.Lease, time, run, logger);
         KindJobResult? result = null;

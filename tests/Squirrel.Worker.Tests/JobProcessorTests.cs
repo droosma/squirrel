@@ -317,7 +317,7 @@ public class JobProcessorTests
         await Enqueue("web");
         var defaults = new JobProcessor(queue, store, store, runner, new WorkerOptions(), time, NullLogger<JobProcessor>.Instance);
 
-        Assert.Equal("default,media,knowledge", new WorkerOptions().Lanes);
+        Assert.Equal("ask,default,media,knowledge", new WorkerOptions().Lanes);
         Assert.True(await defaults.ProcessNextAsync(CancellationToken.None));
         Assert.Equal(("summarised", "captured"), ((await Stored("web")).Status, (await Stored("yt")).Status));
         Assert.True(await defaults.ProcessNextAsync(CancellationToken.None));
