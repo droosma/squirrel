@@ -26,7 +26,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await Contexts.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -140,6 +140,16 @@ public class PostgresReadingQueueStoreTests(PostgresDatabase database) : Reading
 }
 
 [Trait("Backend", "Postgres")]
+public class PostgresAskStoreTests(PostgresDatabase database) : AskStoreContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<IAskStore> EmptyStoreAsync(TimeProvider time)
+    {
+        await database.TruncateAsync();
+        return new PostgresAskStore(database.Contexts, time);
+    }
+}
+
+[Trait("Backend", "Postgres")]
 public class PostgresHeartbeatStoreTests(PostgresDatabase database) : HeartbeatStoreContract, IClassFixture<PostgresDatabase>
 {
     protected override async Task<IHeartbeatStore> EmptyStoreAsync()
@@ -243,7 +253,7 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         added.Remove("entities.search"); // added by RecallSearch, a later migration
         added.Remove("entity_aliases.search"); // added by RecallSearch, a later migration
         added.Remove("topics.search"); // added by RecallSearch, a later migration
-        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue" }));
+        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks" }));
         var store = new PostgresKnowledgeStore(TestServers.Contexts(db.Database.GetConnectionString()!));
         await store.AddClaimAsync(new KnowledgeOwner("github", "1"), "a", "x", null, null, CancellationToken.None);
         // The previous release deletes an item with a plain DELETE.
@@ -395,6 +405,22 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         Assert.Equal("reading_queue", index.Table);
         Assert.Equal(["owner_provider", "owner_user_id", "done_at", "queued_at"], index.Columns);
         Assert.Equal(new[] { false, false, false, true }, index.IsDescending);
+    }
+
+    /// <summary>#489 (expand release, CLAUDE.md): the Asks migration adds one table without a foreign key and one index, and nothing else.</summary>
+    [Fact]
+    public void The_asks_migration_adds_a_table_and_an_index_only()
+    {
+        var operations = UpOperationsOf("Asks");
+
+        Assert.Equal([typeof(CreateTableOperation), typeof(CreateIndexOperation)], operations.Select(op => op.GetType()));
+        var table = (CreateTableOperation)operations[0];
+        Assert.Equal("asks", table.Name);
+        Assert.Empty(table.ForeignKeys);
+        var index = (CreateIndexOperation)operations[1];
+        Assert.Equal("asks", index.Table);
+        Assert.Equal(["owner_provider", "owner_user_id", "created_at"], index.Columns);
+        Assert.Equal(new[] { false, false, true }, index.IsDescending);
     }
 
     /// <summary>Runs the Up() of one migration and reads the operations it builds, so a test can assert what the migration does.</summary>
