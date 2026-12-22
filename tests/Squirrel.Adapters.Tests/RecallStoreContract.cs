@@ -510,6 +510,52 @@ public abstract class RecallStoreContract
     }
 
     [Fact]
+    public async Task A_repeated_term_adds_its_weight_for_each_occurrence_on_every_adapter()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("titled", title: "wachtrij"));
+        await SeedAsync(stores, Item("repeated"), text: string.Join(' ', Enumerable.Repeat("wachtrij", 6)));
+        await SeedAsync(stores, Item("claimed"));
+        await stores.Knowledge.AddClaimAsync(KnowledgeA, "claimed", "wachtrij wachtrij", null, null, Ct);
+        await stores.Knowledge.UpsertEntityAsync(KnowledgeA, "person", "Wachtrij wachtrij", [], Ct);
+        await stores.Knowledge.CreateTopicAsync(KnowledgeA, "Rijen", "topic", "active", "wachtrij, wachtrij", null, Ct);
+
+        var result = await SearchAsync(stores, "wachtrij");
+
+        Assert.Equal(["repeated", "titled", "claimed"], result.Items.Select(item => item.Id));
+        Assert.Equal([1.2, 1.0, 0.8], result.Items.Select(item => Math.Round(item.Score, 5)));
+        Assert.Equal(2.0, Math.Round(Assert.Single(result.Entities).Score, 5));
+        Assert.Equal(0.8, Math.Round(Assert.Single(result.Topics).Score, 5));
+    }
+
+    [Fact]
+    public async Task An_entity_or_topic_outside_its_group_limit_still_counts_for_its_item()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("via-entity"));
+        await SeedAsync(stores, Item("via-topic"));
+        // Two entities and two topics outscore the linked one of each group, so the limit of 2 cuts the linked ones.
+        foreach (var number in new[] { "een", "twee" })
+        {
+            await stores.Knowledge.UpsertEntityAsync(KnowledgeA, "person", "Wachtrij " + number, ["De wachtrij " + number], Ct);
+            await stores.Knowledge.CreateTopicAsync(KnowledgeA, "Wachtrij " + number, "topic", "active", "wachtrij", null, Ct);
+        }
+
+        var entity = await stores.Knowledge.UpsertEntityAsync(KnowledgeA, "person", "Oude wachtrij", [], Ct);
+        var topic = (await stores.Knowledge.CreateTopicAsync(KnowledgeA, "Overig", "topic", "active", "wachtrij", null, Ct))!;
+        Assert.True(await stores.Knowledge.AddLinkAsync(KnowledgeA, new KnowledgeLink("item-entity", "via-entity", entity.Id, "owner"), Ct));
+        Assert.True(await stores.Knowledge.AddLinkAsync(KnowledgeA, new KnowledgeLink("item-topic", "via-topic", topic.Id, "owner"), Ct));
+
+        var result = await SearchAsync(stores, "wachtrij", limit: 2);
+
+        Assert.Equal(["via-entity", "via-topic"], result.Items.Select(item => item.Id));
+        Assert.Equal(2, result.Entities.Count);
+        Assert.DoesNotContain(result.Entities, hit => hit.Id == entity.Id);
+        Assert.Equal(2, result.Topics.Count);
+        Assert.DoesNotContain(result.Topics, hit => hit.Id == topic.Id);
+    }
+
+    [Fact]
     public async Task A_claim_outside_the_claim_limit_still_counts_for_its_item()
     {
         var stores = await EmptyStoresAsync();

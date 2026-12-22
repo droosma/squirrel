@@ -52,14 +52,12 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
 
         // The graph queries return every hit, so each one counts for its items; the groups are cut to the limit below.
         // Claims: a claim hit scores its source item at the claim's score (an item keeps its highest score).
-        var claims = new List<RecallClaimHit>();
-        var claimScore = new Dictionary<string, double>(StringComparer.Ordinal);
-        var claimExcerpt = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var claims = new List<RecallClaimRow>();
+        var bestClaim = new Dictionary<string, RecallClaimRow>(StringComparer.Ordinal);
         foreach (var row in await db.Database.SqlQuery<RecallClaimRow>(ClaimsQuery(scope, query)).ToListAsync(cancellationToken))
         {
-            claims.Add(new RecallClaimHit(row.ItemId, row.Text, row.Score));
-            claimScore.TryAdd(row.ItemId, row.Score); // the claims come in score order: the first is the item's highest
-            claimExcerpt.TryAdd(row.ItemId, row.Excerpt);
+            claims.Add(row);
+            bestClaim.TryAdd(row.ItemId, row); // the claims come in score order: the first is the item's highest
         }
 
         // Entities: an entity hit scores the items linked to it at half its score.
@@ -86,33 +84,78 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
             }
         }
 
-        // An item that only a claim, an entity or a topic found still answers, at the score it receives, with the
-        // fields it holds itself and the excerpt of those fields.
+        // An item that only a claim, an entity or a topic found still answers, at the score it receives. Every hit
+        // is ranked on its id, score and capture time; the fields and excerpts are read for the returned rows only.
         var candidates = rows.Keys.ToHashSet(StringComparer.Ordinal);
-        candidates.UnionWith(claimScore.Keys);
+        candidates.UnionWith(bestClaim.Keys);
         candidates.UnionWith(entityScore.Keys);
         candidates.UnionWith(topicScore.Keys);
+        var capturedAt = rows.Values.ToDictionary(row => row.Id, row => row.CapturedAt, StringComparer.Ordinal);
         var missing = candidates.Except(rows.Keys, StringComparer.Ordinal).ToArray();
         if (missing.Length > 0)
         {
-            foreach (var row in await db.Database.SqlQuery<RecallItemRow>(GraphItemQuery(scope, query, missing)).ToListAsync(cancellationToken))
+            foreach (var row in await db.Database.SqlQuery<RecallItemKeyRow>(GraphItemKeysQuery(scope, query, missing)).ToListAsync(cancellationToken))
+            {
+                capturedAt[row.Id] = row.CapturedAt;
+            }
+        }
+
+        var scores = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var id in capturedAt.Keys) // an item out of the scope (a claim or link of another owner's item) has none
+        {
+            var score = rows.TryGetValue(id, out var row) ? row.Score : 0;
+            score = Math.Max(score, bestClaim.TryGetValue(id, out var claim) ? claim.Score : 0);
+            score = Math.Max(score, entityScore.GetValueOrDefault(id));
+            score = Math.Max(score, topicScore.GetValueOrDefault(id));
+            if (score > 0)
+            {
+                scores[id] = score;
+            }
+        }
+
+        var page = scores.Keys
+            .OrderByDescending(id => scores[id])
+            .ThenByDescending(id => CaptureValidator.FormatTimestamp(capturedAt[id]), StringComparer.Ordinal)
+            .ThenBy(id => id, StringComparer.Ordinal)
+            .Take(query.Limit)
+            .ToList();
+        var graphOnly = page.Where(id => !rows.ContainsKey(id)).ToArray();
+        if (graphOnly.Length > 0)
+        {
+            foreach (var row in await db.Database.SqlQuery<RecallItemRow>(GraphItemQuery(scope, query, graphOnly)).ToListAsync(cancellationToken))
             {
                 rows[row.Id] = row;
             }
         }
 
+        // The text and excerpt of a claim: for the claims returned and for the best claim of each returned item.
+        var excerptIds = claims.Take(query.Limit).Select(claim => claim.Id)
+            .Concat(page.Where(bestClaim.ContainsKey).Select(id => bestClaim[id].Id))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var claimTexts = new Dictionary<string, RecallClaimTextRow>(StringComparer.Ordinal);
+        if (excerptIds.Length > 0)
+        {
+            foreach (var row in await db.Database.SqlQuery<RecallClaimTextRow>(ClaimTextsQuery(query, excerptIds)).ToListAsync(cancellationToken))
+            {
+                claimTexts[row.Id] = row;
+            }
+        }
+
         var hits = new List<RecallItemHit>();
-        foreach (var id in candidates)
+        foreach (var id in page)
         {
             if (!rows.TryGetValue(id, out var row))
             {
-                continue; // the item is out of the scope (a claim or link of another owner's item)
+                continue; // deleted between the queries
             }
 
             // Only a row that matches by itself reports its own fields and an excerpt of them.
             var matchedIn = row.OwnMatch ? OwnFields(terms, row) : [];
-            var itemExcerpt = matchedIn.Count > 0 ? row.Excerpt : claimExcerpt.GetValueOrDefault(id);
-            if (claimScore.ContainsKey(id))
+            var itemExcerpt = matchedIn.Count > 0
+                ? row.Excerpt
+                : bestClaim.TryGetValue(id, out var claim) ? claimTexts.GetValueOrDefault(claim.Id)?.Excerpt : null;
+            if (bestClaim.ContainsKey(id))
             {
                 matchedIn.Add(RecallFields.Claim);
             }
@@ -127,38 +170,22 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
                 matchedIn.Add(RecallFields.Topic);
             }
 
-            var score = row.Score;
-            if (claimScore.TryGetValue(id, out var claim))
-            {
-                score = Math.Max(score, claim);
-            }
-
-            if (entityScore.TryGetValue(id, out var entity))
-            {
-                score = Math.Max(score, entity);
-            }
-
-            if (topicScore.TryGetValue(id, out var topic))
-            {
-                score = Math.Max(score, topic);
-            }
-
-            if (score <= 0)
-            {
-                continue;
-            }
-
             hits.Add(new RecallItemHit(row.Id, row.DisplayTitle ?? row.Title, row.SourceType, CaptureValidator.FormatTimestamp(row.CapturedAt),
-                row.ArchivedAt is not null, score, matchedIn, ClipExcerpt(itemExcerpt)));
+                row.ArchivedAt is not null, scores[id], matchedIn, ClipExcerpt(itemExcerpt)));
+        }
+
+        var claimHits = new List<RecallClaimHit>();
+        foreach (var claim in claims.Take(query.Limit))
+        {
+            if (claimTexts.TryGetValue(claim.Id, out var text))
+            {
+                claimHits.Add(new RecallClaimHit(claim.ItemId, text.Text, claim.Score));
+            }
         }
 
         return new RecallResult(
-            hits.OrderByDescending(hit => hit.Score)
-                .ThenByDescending(hit => hit.CapturedAt, StringComparer.Ordinal)
-                .ThenBy(hit => hit.Id, StringComparer.Ordinal)
-                .Take(query.Limit)
-                .ToList(),
-            claims.Take(query.Limit).ToList(),
+            hits,
+            claimHits,
             entities.Take(query.Limit).ToList(),
             topics.Take(query.Limit).ToList());
     }
@@ -429,8 +456,28 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
         return sql.Build();
     }
 
-    /// <summary>The rows of the items a claim, an entity or a topic found but the item query did not return, unless
-    /// an excluded term puts them out. The own-match flag says whether the item matches by itself (the item query's
+    /// <summary>The ids and capture times of the items a claim, an entity or a topic found but the item query did not
+    /// return, unless an excluded term puts them out: enough to rank them.</summary>
+    private static FormattableString GraphItemKeysQuery(OwnerScope scope, RecallQuery query, string[] ids)
+    {
+        var sql = new QueryBuilder();
+        sql.Append("SELECT c.id AS id, c.captured_at AS captured_at FROM captures c ");
+        sql.Append("LEFT JOIN capture_contents cc ON cc.item_id = c.id AND cc.name = 'text' ");
+        AddGraphItemFilter(sql, scope, RecallTerms.Parse(query.Text), ids);
+        return sql.Build();
+    }
+
+    private static void AddGraphItemFilter(QueryBuilder sql, OwnerScope scope, RecallTerms terms, string[] ids)
+    {
+        sql.Append("WHERE ");
+        AddOwner(sql, scope);
+        sql.Append(" AND c.id = ANY(");
+        sql.Add(ids);
+        sql.Append(") AND ");
+        AddNotExcluded(sql, terms, ItemFields);
+    }
+
+    /// <summary>The rows of the returned items the item query did not return. The own-match flag says whether the item matches by itself (the item query's
     /// limit can leave such a row out). The score is zero: the hit takes the score of what found it.</summary>
     private static FormattableString GraphItemQuery(OwnerScope scope, RecallQuery query, string[] ids)
     {
@@ -441,12 +488,7 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
         AddMatch(sql, terms, ItemVector, ItemFields);
         sql.Append(" AS own_match FROM captures c LEFT JOIN capture_contents cc ON cc.item_id = c.id AND cc.name = 'text'");
         AddRankJoin(sql, terms);
-        sql.Append("WHERE ");
-        AddOwner(sql, scope);
-        sql.Append(" AND c.id = ANY(");
-        sql.Add(ids);
-        sql.Append(") AND ");
-        AddNotExcluded(sql, terms, ItemFields);
+        AddGraphItemFilter(sql, scope, terms, ids);
         return sql.Build();
     }
 
@@ -482,14 +524,13 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
         sql.Append(") lnk ON TRUE ");
     }
 
-    /// <summary>The claim query: the claim text is one group B field. The excerpt of a claim-only item comes from here.</summary>
+    /// <summary>The claim query: the claim text is one group B field. It reads ids and scores only,
+    /// as it returns every hit.</summary>
     private static FormattableString ClaimsQuery(OwnerScope scope, RecallQuery query)
     {
         var terms = RecallTerms.Parse(query.Text);
         var sql = new QueryBuilder();
-        sql.Append("SELECT cl.item_id AS item_id, cl.text AS text, ts_rank_cd(cl.search, q.tsq) AS score, ts_headline('simple', cl.text, q.tsq, ");
-        sql.Add(HeadlineOptions);
-        sql.Append(") AS excerpt FROM claims cl JOIN captures c ON c.id = cl.item_id");
+        sql.Append("SELECT cl.id AS id, cl.item_id AS item_id, ts_rank_cd(cl.search, q.tsq) AS score FROM claims cl JOIN captures c ON c.id = cl.item_id");
         AddRankJoin(sql, terms);
         sql.Append("WHERE ");
         AddKnowledgeOwner(sql, scope, "cl");
@@ -500,6 +541,20 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
         sql.Append(" AND ");
         AddMatch(sql, terms, "cl.search", "VALUES (cl.text)");
         sql.Append(" ORDER BY score DESC, cl.id COLLATE \"C\" ASC"); // no LIMIT: every hit counts for its items
+        return sql.Build();
+    }
+
+    /// <summary>The text and excerpt of the claims the claim query found and the response shows.</summary>
+    private static FormattableString ClaimTextsQuery(RecallQuery query, string[] ids)
+    {
+        var sql = new QueryBuilder();
+        sql.Append("SELECT cl.id AS id, cl.text AS text, ts_headline('simple', cl.text, q.tsq, ");
+        sql.Add(HeadlineOptions);
+        sql.Append(") AS excerpt FROM claims cl");
+        AddRankJoin(sql, RecallTerms.Parse(query.Text));
+        sql.Append("WHERE cl.id = ANY(");
+        sql.Add(ids);
+        sql.Append(")");
         return sql.Build();
     }
 
@@ -571,10 +626,24 @@ public sealed class RecallItemRow
 /// <summary>One claim row of the recall claim query.</summary>
 public sealed class RecallClaimRow
 {
+    public string Id { get; set; } = null!;
     public string ItemId { get; set; } = null!;
-    public string Text { get; set; } = null!;
     public double Score { get; set; }
+}
+
+/// <summary>The text and excerpt of one returned claim.</summary>
+public sealed class RecallClaimTextRow
+{
+    public string Id { get; set; } = null!;
+    public string Text { get; set; } = null!;
     public string? Excerpt { get; set; }
+}
+
+/// <summary>The sort keys of one item only the graph found.</summary>
+public sealed class RecallItemKeyRow
+{
+    public string Id { get; set; } = null!;
+    public DateTimeOffset CapturedAt { get; set; }
 }
 
 /// <summary>One entity row of the recall entity query, with the ids of the items linked to it.</summary>
