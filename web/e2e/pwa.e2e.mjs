@@ -1839,7 +1839,8 @@ test('ask: the answer arrives live with two links; a recent ask reopens and is a
     const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
     await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-${name}-${width}.png`, Buffer.from(data.data, 'base64'));
   };
-  const posts = () => requests('POST', '/api/asks').length;
+  const before = requests('POST', '/api/asks').length;
+  const posts = () => requests('POST', '/api/asks').length - before;
   mock.state.asks = [{ ...ASK_FIXTURE, id: 'old', question: 'Who is Martin?', answer: 'An author [1].', citations: ['r1'] }];
   mock.state.live = true;
   try {
