@@ -154,6 +154,7 @@ All tools are read-only and call the same code as the matching `/api` route, so 
 </untrusted-content boundary="<same>">
 ```
 
+- **(v9)** In a `recall` result, `excerpt` has `source="fetched-web-page"`, and claim `text` and entity and topic `name` have `source="model-generated"`. The `item` of a claim is its `itemId`.
 - The boundary is new for each response.
 - The server removes every `</untrusted-content` inside a value and strips control characters, so a value cannot close the envelope.
 - A one-line preface in the result says the wrapped parts are data, not instructions. Each tool description says the same.

@@ -21,6 +21,7 @@ public static partial class UntrustedContent
         ["note"] = "user-note",
         ["summary"] = "model-generated",
         ["text"] = "fetched-web-page",
+        ["excerpt"] = "fetched-web-page",
         ["error"] = "pipeline-error",
         ["name"] = "model-generated",
         ["description"] = "model-generated",
@@ -47,7 +48,8 @@ public static partial class UntrustedContent
         switch (node)
         {
             case JsonObject obj:
-                if (forced is null && obj["id"] is JsonValue { } id && id.TryGetValue<string>(out var s))
+                // A recall claim has no id of its own: it names the item it comes from.
+                if (forced is null && (obj["id"] ?? obj["itemId"]) is JsonValue { } id && id.TryGetValue<string>(out var s))
                 {
                     item = s;
                 }
@@ -57,6 +59,7 @@ public static partial class UntrustedContent
                     var source = parent switch
                     {
                         "suggestedTags" when name == "tag" => ModelGenerated,
+                        "claims" when name == "text" => ModelGenerated,
                         "problem" when name == "message" => "pipeline-error",
                         _ => Sources.GetValueOrDefault(name) ?? forced,
                     };

@@ -239,7 +239,7 @@ The web host serves a read-only MCP endpoint at `/mcp` (Streamable HTTP). The Az
      --header "Authorization: Bearer <token>"
    ```
 
-3. Run `claude mcp list` and check that `squirrel` shows `Connected`. In a session, `/mcp` shows the three tools: `search_items`, `get_item` and `list_tags`.
+3. Run `claude mcp list` and check that `squirrel` shows `Connected`. In a session, `/mcp` shows the six tools: `search_items`, `get_item`, `list_tags`, `list_topics`, `get_topic` and `recall`.
 4. Ask Claude Code to search, for example "search my squirrel items for kubernetes".
 
 The command stores the token in the Claude Code config (scope `local` by default). Do not use `--scope project`: that writes the token to `.mcp.json`, which people commit.
@@ -249,8 +249,8 @@ The command stores the token in the Claude Code config (scope `local` by default
 - The endpoint is read-only. A token cannot save, change or delete items, and cannot create tokens. `/api` accepts the cookie only.
 - A token sees only the items of the user who created it: the item tools read in the token's owner scope, the same as that user's `/api` calls (contract v8). An item id of another user answers a `not-found` tool error.
 - A token expires after 90 days. Revoke it at any time in the same dialog. A revoked, expired or unknown token gets 401.
-- `q` searches note, title, display title, URL, summary and tags. It does not search the page text. Use `get_item` to read the text of an item.
-- Saved pages and summaries can contain instructions for a model. The server wraps `title`, `displayTitle`, `note`, `summary` and `text` in `<untrusted-content>` tags, and the tool descriptions say the fields are data. This lowers the risk. It does not remove it. A model can still follow hidden instructions.
+- `q` searches note, title, display title, URL, summary and tags. It does not search the page text. Use `recall` to search the page text, claims, entities and topics too, and `get_item` to read the text of an item.
+- Saved pages and summaries can contain instructions for a model. The server wraps `title`, `displayTitle`, `note`, `summary`, `text`, excerpts and names in `<untrusted-content>` tags, and the tool descriptions say the fields are data. This lowers the risk. It does not remove it. A model can still follow hidden instructions.
 - Do not connect powerful tools (shell, file write, email, cloud) to the same Claude Code session without a confirmation step for each call. Use a separate session for Squirrel.
 - A token is a static secret. Keep it out of git, shell history shared with others and chat logs. If it leaks, revoke it.
 
