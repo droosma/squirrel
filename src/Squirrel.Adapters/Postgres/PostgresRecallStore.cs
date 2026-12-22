@@ -50,6 +50,7 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
             rows[row.Id] = row;
         }
 
+        // The graph queries return every hit, so each one counts for its items; the groups are cut to the limit below.
         // Claims: a claim hit scores its source item at the claim's score (an item keeps its highest score).
         var claims = new List<RecallClaimHit>();
         var claimScore = new Dictionary<string, double>(StringComparer.Ordinal);
@@ -147,7 +148,7 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
                 continue;
             }
 
-            hits.Add(new RecallItemHit(row.Id, row.Title, row.SourceType, CaptureValidator.FormatTimestamp(row.CapturedAt),
+            hits.Add(new RecallItemHit(row.Id, row.DisplayTitle ?? row.Title, row.SourceType, CaptureValidator.FormatTimestamp(row.CapturedAt),
                 row.ArchivedAt is not null, score, matchedIn, ClipExcerpt(itemExcerpt)));
         }
 
@@ -157,9 +158,9 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
                 .ThenBy(hit => hit.Id, StringComparer.Ordinal)
                 .Take(query.Limit)
                 .ToList(),
-            claims,
-            entities,
-            topics);
+            claims.Take(query.Limit).ToList(),
+            entities.Take(query.Limit).ToList(),
+            topics.Take(query.Limit).ToList());
     }
 
     /// <summary>
@@ -488,16 +489,17 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
         var sql = new QueryBuilder();
         sql.Append("SELECT cl.item_id AS item_id, cl.text AS text, ts_rank_cd(cl.search, q.tsq) AS score, ts_headline('simple', cl.text, q.tsq, ");
         sql.Add(HeadlineOptions);
-        sql.Append(") AS excerpt FROM claims cl");
+        sql.Append(") AS excerpt FROM claims cl JOIN captures c ON c.id = cl.item_id");
         AddRankJoin(sql, terms);
         sql.Append("WHERE ");
         AddKnowledgeOwner(sql, scope, "cl");
         sql.Append(" AND ");
+        AddOwner(sql, scope); // the source item is the caller's too: the instance owner's graph holds other users' claims (D97)
+        sql.Append(" AND ");
         AddCandidates(sql, terms, "cl.search");
         sql.Append(" AND ");
         AddMatch(sql, terms, "cl.search", "VALUES (cl.text)");
-        sql.Append(" ORDER BY score DESC, cl.id COLLATE \"C\" ASC LIMIT ");
-        sql.Add(query.Limit);
+        sql.Append(" ORDER BY score DESC, cl.id COLLATE \"C\" ASC"); // no LIMIT: every hit counts for its items
         return sql.Build();
     }
 
@@ -525,8 +527,7 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
         AddLinkedItems(sql, scope, "item-entity", "e.id");
         sql.Append("WHERE e.merged_into IS NULL AND ");
         AddMatch(sql, terms, EntityVector, EntityFields);
-        sql.Append(" ORDER BY score DESC, e.id COLLATE \"C\" ASC LIMIT ");
-        sql.Add(query.Limit);
+        sql.Append(" ORDER BY score DESC, e.id COLLATE \"C\" ASC"); // no LIMIT: every hit counts for its items
         return sql.Build();
     }
 
@@ -544,8 +545,7 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
         AddCandidates(sql, terms, "t.search");
         sql.Append(" AND ");
         AddMatch(sql, terms, "t.search", "VALUES (t.name), (t.description), (t.digest)");
-        sql.Append(" ORDER BY score DESC, t.id COLLATE \"C\" ASC LIMIT ");
-        sql.Add(query.Limit);
+        sql.Append(" ORDER BY score DESC, t.id COLLATE \"C\" ASC"); // no LIMIT: every hit counts for its items
         return sql.Build();
     }
 }

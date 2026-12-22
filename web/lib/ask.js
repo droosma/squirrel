@@ -22,14 +22,6 @@ export async function recall(q, { limit = 20, fetchImpl = fetch } = {}) {
   return { error: { status, message } };
 }
 
-/** Splits an excerpt at its highlight marks (<b>…</b>) into [{ text, hit }]. Any other markup stays in the text. */
-export function splitHighlight(excerpt) {
-  // split() with a capture group puts the marked parts at the odd indexes.
-  return String(excerpt ?? '').split(/<b>([\s\S]*?)<\/b>/)
-    .map((text, i) => ({ text, hit: i % 2 === 1 }))
-    .filter((part) => part.text !== '');
-}
-
 const el = (tag, className, value) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -57,9 +49,7 @@ function itemRow(item) {
   const when = Date.parse(item.capturedAt);
   if (!Number.isNaN(when)) meta.append(el('time', '', new Date(when).toLocaleDateString()));
   if (item.archived) meta.append(el('span', 'badge archived', 'archived'));
-  const excerpt = el('p', 'excerpt');
-  excerpt.append(...splitHighlight(item.excerpt).map(({ text, hit }) => (hit ? el('mark', '', text) : document.createTextNode(text))));
-  return row(anchor(item.title || 'Untitled', itemHref(item.id)), meta, excerpt);
+  return row(anchor(item.title || 'Untitled', itemHref(item.id)), meta, el('p', 'excerpt', item.excerpt ?? ''));
 }
 
 // A claim has no name of its own: the whole text is the link to its source item.

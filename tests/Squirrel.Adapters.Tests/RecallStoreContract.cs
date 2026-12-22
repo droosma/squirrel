@@ -489,4 +489,140 @@ public abstract class RecallStoreContract
 
         Assert.Empty(result.Items);
     }
+
+    [Fact]
+    public async Task The_field_weights_give_the_same_scores_on_every_adapter()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("a", title: "wachtrij"));
+        await SeedAsync(stores, Item("b", summary: "wachtrij"));
+        await SeedAsync(stores, Item("c"), text: "wachtrij");
+        await SeedAsync(stores, Item("two-tags", tags: ["wachtrij", "de wachtrij"]));
+        await stores.Knowledge.UpsertEntityAsync(KnowledgeA, "person", "Wachtrij", ["De wachtrij"], Ct);
+        await stores.Knowledge.CreateTopicAsync(KnowledgeA, "Wachtrij", "topic", "active", "wachtrij", null, Ct);
+
+        var result = await SearchAsync(stores, "wachtrij");
+
+        Assert.Equal(["a", "two-tags", "b", "c"], result.Items.Select(item => item.Id));
+        Assert.Equal([1.0, 0.8, 0.4, 0.2], result.Items.Select(item => Math.Round(item.Score, 5)));
+        Assert.Equal(2.0, Math.Round(Assert.Single(result.Entities).Score, 5)); // name and alias, both A
+        Assert.Equal(1.4, Math.Round(Assert.Single(result.Topics).Score, 5)); // name A and description B
+    }
+
+    [Fact]
+    public async Task A_claim_outside_the_claim_limit_still_counts_for_its_item()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("titled", title: "wachtrij"));
+        await SeedAsync(stores, Item("other"));
+        await stores.Knowledge.AddClaimAsync(KnowledgeA, "titled", "wachtrij", null, null, Ct);
+        await stores.Knowledge.AddClaimAsync(KnowledgeA, "other", "wachtrij wachtrij", null, null, Ct);
+
+        var result = await SearchAsync(stores, "wachtrij", limit: 1);
+
+        Assert.Single(result.Claims);
+        var item = Assert.Single(result.Items);
+        Assert.Equal("titled", item.Id);
+        Assert.Equal(["title", "claim"], item.MatchedIn);
+    }
+
+    [Fact]
+    public async Task A_claim_from_another_owners_item_is_not_returned()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("b-item", owner: new ItemOwner("test", "b")));
+        // Every capture distils into the instance owner's graph (D97): the claim row is A's, its source item is not.
+        Assert.NotNull(await stores.Knowledge.AddClaimAsync(KnowledgeA, "b-item", "wachtrij", null, null, Ct));
+
+        var result = await SearchAsync(stores, "wachtrij");
+
+        Assert.Empty(result.Claims);
+        Assert.Empty(result.Items);
+    }
+
+    [Fact]
+    public async Task An_item_hit_carries_the_display_title_when_the_item_has_one()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("both", title: "watch?v=1", displayTitle: "De wachtrij uitgelegd", capturedAt: "2026-12-02T00:00:00.000Z"));
+        await SeedAsync(stores, Item("plain", title: "De wachtrij"));
+
+        var result = await SearchAsync(stores, "wachtrij");
+
+        Assert.Equal(["De wachtrij uitgelegd", "De wachtrij"], result.Items.Select(item => item.Title));
+    }
+
+    /// <summary>The audit of the recall slice (#474): ten questions over a mixed library, each with the item it must find and its rank.</summary>
+    [Fact]
+    public async Task Ten_questions_over_a_realistic_library_find_the_expected_item_first()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedLibraryAsync(stores);
+        (string Query, string Expected, int Rank)[] questions =
+        [
+            ("kleppmann", "ddia", 1),
+            ("idempotency retries", "stripe", 1),
+            ("fencing token", "locking", 1),
+            ("\"event sourcing\"", "fowler", 1),
+            ("wachtrij gemeente", "wachtrij", 1),
+            ("kubernetes -helm", "probes", 1),
+            ("raft or paxos", "raft", 1),
+            ("data-intensive", "ddia", 1),
+            ("postgres full text search", "pgfts", 1),
+            ("sourdough starter", "bread", 1),
+        ];
+
+        var actual = new List<(string Query, string Expected, int Rank)>();
+        foreach (var question in questions)
+        {
+            var ids = (await SearchAsync(stores, question.Query)).Items.Select(item => item.Id).ToList();
+            Assert.DoesNotContain("b-private", ids);
+            actual.Add((question.Query, question.Expected, ids.IndexOf(question.Expected) + 1));
+        }
+
+        Assert.Equal(questions, actual);
+    }
+
+    private static async Task SeedLibraryAsync(RecallStores stores)
+    {
+        await SeedAsync(stores, Item("ddia", title: "Designing Data-Intensive Applications", summary: "A book on replication, partitioning and transactions.", tags: ["books", "databases"]),
+            "The book covers replication lag, consensus and stream processing in data systems.");
+        await SeedAsync(stores, Item("stripe", title: "Designing robust and predictable APIs", summary: "How an idempotency key makes a request safe to send again.", tags: ["api"]),
+            "Networks fail. Clients need retries with backoff, and idempotency keys stop a second charge.");
+        await SeedAsync(stores, Item("locking", title: "How to do distributed locking", note: "Read before we use Redis locks.", archived: true),
+            "A lock with a timeout is not safe without a fencing token that the storage service checks.");
+        await SeedAsync(stores, Item("fowler", title: "Event Sourcing", summary: "Store every change of state as an event.", tags: ["architecture"]),
+            "Event sourcing keeps the log of events. The current state is a projection of that log.");
+        await SeedAsync(stores, Item("cqrs", title: "CQRS", summary: "Separate the read model from the write model."),
+            "Teams often pair it with an event log; sourcing the state from events is optional.");
+        await SeedAsync(stores, Item("wachtrij", note: "Wachtrij bij de gemeente: eerst online een afspraak maken.", tags: ["prive"]));
+        await SeedAsync(stores, Item("probes", title: "Kubernetes liveness and readiness probes", tags: ["kubernetes"]),
+            "A readiness probe removes a pod from the service until it can take traffic.");
+        await SeedAsync(stores, Item("helm", title: "Helm charts for Kubernetes", tags: ["kubernetes"]),
+            "Helm packages Kubernetes manifests into a chart.");
+        await SeedAsync(stores, Item("raft", title: "In Search of an Understandable Consensus Algorithm", summary: "Raft splits consensus into leader election and log replication."),
+            "Raft is equivalent to multi-Paxos in fault tolerance.");
+        await SeedAsync(stores, Item("pgfts", title: "Chapter 12", displayTitle: "PostgreSQL full text search", tags: ["postgres", "databases"]),
+            "Full text search in Postgres uses tsvector and tsquery with a GIN index.");
+        await SeedAsync(stores, Item("vacuum", title: "Routine vacuuming", tags: ["postgres"]),
+            "Postgres needs vacuum to reclaim storage. Autovacuum does this in the background.");
+        await SeedAsync(stores, Item("bread", title: "Weekend bread", note: "The sourdough starter needs a feed the night before."),
+            "Mix flour, water and starter. Fold the dough four times.");
+        await SeedAsync(stores, Item("b-private", owner: new ItemOwner("test", "b"), title: "Kleppmann on fencing token retries"),
+            "kubernetes raft wachtrij gemeente sourdough starter");
+
+        var kleppmann = await stores.Knowledge.UpsertEntityAsync(KnowledgeA, "person", "Martin Kleppmann", [], Ct);
+        foreach (var id in new[] { "ddia", "locking" })
+        {
+            Assert.True(await stores.Knowledge.AddLinkAsync(KnowledgeA, new KnowledgeLink("item-entity", id, kleppmann.Id, "owner"), Ct));
+        }
+
+        var topic = (await stores.Knowledge.CreateTopicAsync(KnowledgeA, "Distributed systems", "topic", "active", "Consensus, locking and replication.", null, Ct))!;
+        foreach (var id in new[] { "ddia", "locking", "raft" })
+        {
+            Assert.True(await stores.Knowledge.AddLinkAsync(KnowledgeA, new KnowledgeLink("item-topic", id, topic.Id, "owner"), Ct));
+        }
+
+        await stores.Knowledge.AddClaimAsync(KnowledgeA, "locking", "A distributed lock needs a fencing token to be safe.", null, null, Ct);
+    }
 }

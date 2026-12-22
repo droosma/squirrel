@@ -14,9 +14,9 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
     /// text, topic description and digest. C: the text artifact.</summary>
     private const double WeightA = 1.0;
 
-    private const double WeightB = 0.5;
+    private const double WeightB = 0.4;
 
-    private const double WeightC = 0.25;
+    private const double WeightC = 0.2;
 
     /// <summary>The excerpt holds at most 200 characters (capture contract v9 "GET /api/recall").</summary>
     private const int MaxExcerptLength = 200;
@@ -60,28 +60,29 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
 
         // Claims: the claim text is one group B field. A claim hit scores its source item at full value.
         var claimMatches = snapshot.Claims
-            .Where(claim => terms.Matches(claim.Text))
+            .Where(claim => inScope.ContainsKey(claim.ItemId) && terms.Matches(claim.Text))
             .Select(claim => new ClaimMatch(claim, WeightB, terms.MatchField(claim.Text)))
             .OrderByDescending(match => match.Score)
             .ThenBy(match => match.Claim.Id, StringComparer.Ordinal)
             .ToList();
 
-        // Entities: name and aliases are one group A field. The items linked to a hit take half its score.
+        // Entities: name and aliases are group A, each matching one adds its weight. The items linked to a hit take half its score.
         var entityMatches = snapshot.Entities
             .Select(entity => (Entity: entity, Hit: terms.MatchFields([entity.Name, ..entity.Aliases])))
             .Where(match => match.Hit.Matched)
             .Select(match => new RecallEntityHit(match.Entity.Id, match.Entity.Name, match.Entity.Type,
-                linkedItems.GetValueOrDefault(match.Entity.Id) ?? [], WeightA))
+                linkedItems.GetValueOrDefault(match.Entity.Id) ?? [], WeightA * terms.CountMatching([match.Entity.Name, ..match.Entity.Aliases])))
             .OrderByDescending(hit => hit.Score)
             .ThenBy(hit => hit.Id, StringComparer.Ordinal)
             .ToList();
 
         // Topics: the name is group A, the description and digest are group B. The items linked to a hit take half its score.
         var topicMatches = snapshot.Topics
-            .Select(topic => (Topic: topic, NameHit: terms.MatchFields([topic.Name]), Hit: terms.MatchFields([topic.Name, topic.Description, topic.Digest])))
+            .Select(topic => (Topic: topic, Hit: terms.MatchFields([topic.Name, topic.Description, topic.Digest])))
             .Where(match => match.Hit.Matched)
             .Select(match => new RecallTopicHit(match.Topic.Id, match.Topic.Name,
-                linkedItems.GetValueOrDefault(match.Topic.Id)?.Count ?? 0, match.NameHit.Matched ? WeightA : WeightB))
+                linkedItems.GetValueOrDefault(match.Topic.Id)?.Count ?? 0,
+                WeightA * terms.CountMatching([match.Topic.Name]) + WeightB * terms.CountMatching([match.Topic.Description, match.Topic.Digest])))
             .OrderByDescending(hit => hit.Score)
             .ThenBy(hit => hit.Id, StringComparer.Ordinal)
             .ToList();
@@ -101,19 +102,19 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
 
             var title = MatchTitle(terms, item.Title, item.DisplayTitle);
             var tags = MatchTags(terms, item.Tags);
-            var fields = new List<(string Name, double Weight, FieldHit Hit, string? Text)>
+            var fields = new List<(string Name, double Score, FieldHit Hit, string? Text)>
             {
-                (RecallFields.Title, WeightA, title.Hit, title.Text),
+                (RecallFields.Title, WeightA * terms.CountMatching([item.Title, item.DisplayTitle]), title.Hit, title.Text),
                 (RecallFields.Note, WeightA, terms.MatchAny(item.Note), item.Note),
                 (RecallFields.Summary, WeightB, terms.MatchAny(item.Summary), item.Summary),
-                (RecallFields.Tags, WeightB, tags.Hit, tags.Tag),
+                (RecallFields.Tags, WeightB * terms.CountMatching(item.Tags), tags.Hit, tags.Tag),
                 (RecallFields.Text, WeightC, terms.MatchAny(row.Text), row.Text),
             };
 
             // Each field that holds a term scores by its weight, but only when the row itself matches.
-            List<(string Name, double Weight, FieldHit Hit, string? Text)> matched =
+            List<(string Name, double Score, FieldHit Hit, string? Text)> matched =
                 ownMatch ? fields.Where(field => field.Hit.Matched).ToList() : [];
-            var score = matched.Sum(field => field.Weight);
+            var score = matched.Sum(field => field.Score);
             var matchedIn = matched.Select(field => field.Name).ToList();
 
             var itemClaims = claimMatches.Where(match => match.Claim.ItemId == item.Id).ToList();
@@ -151,7 +152,7 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
                 .ThenByDescending(hit => hit.Item.CapturedAt, StringComparer.Ordinal)
                 .ThenBy(hit => hit.Item.Id, StringComparer.Ordinal)
                 .Take(query.Limit)
-                .Select(hit => new RecallItemHit(hit.Item.Id, hit.Item.Title, hit.Item.SourceType, hit.Item.CapturedAt,
+                .Select(hit => new RecallItemHit(hit.Item.Id, hit.Item.DisplayTitle ?? hit.Item.Title, hit.Item.SourceType, hit.Item.CapturedAt,
                     hit.Item.ArchivedAt is not null, hit.Score, hit.MatchedIn, hit.Excerpt))
                 .ToList(),
             claimMatches.Take(query.Limit).Select(match => new RecallClaimHit(match.Claim.ItemId, match.Claim.Text, match.Score)).ToList(),
@@ -212,7 +213,7 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
     }
 
     /// <summary>The excerpt of the first matched field with text, else of the highest claim, around its match and at most 200 characters.</summary>
-    private static string? Excerpt(List<(string Name, double Weight, FieldHit Hit, string? Text)> matched, List<ClaimMatch> claims)
+    private static string? Excerpt(List<(string Name, double Score, FieldHit Hit, string? Text)> matched, List<ClaimMatch> claims)
     {
         foreach (var field in matched)
         {
@@ -370,6 +371,9 @@ internal sealed class RecallTerms
             literals.Clear();
         }
     }
+
+    /// <summary>How many of the fields hold a term to match: each adds its weight to the score.</summary>
+    public int CountMatching(IEnumerable<string?> fields) => fields.Count(field => MatchAny(field).Matched);
 
     /// <summary>True when the text satisfies a clause of the query.</summary>
     public bool Matches(string? text) => MatchFields([text]).Matched;
