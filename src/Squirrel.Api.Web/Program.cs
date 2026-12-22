@@ -45,6 +45,13 @@ if (hasRecall)
     builder.Services.AddSingleton<RecallEndpoints>();
 }
 
+// The reading queue needs a queue store. Cosmos has none (D47), so the routes do not exist there.
+var hasReadingQueue = builder.Services.Any(d => d.ServiceType == typeof(IReadingQueueStore));
+if (hasReadingQueue)
+{
+    builder.Services.AddSingleton<QueueEndpoints>();
+}
+
 var app = builder.Build();
 
 // D98: with neither instance-owner setting, items stored without an owner are visible to nobody. The operator must notice.
@@ -95,6 +102,16 @@ api.MapPost("/captures/{id}/reprocess", (HttpContext context, string id, Capture
     WithBody(context, body => endpoints.ReprocessAsync(SquirrelAuth.Caller(context.User), id, body, context.RequestAborted)));
 api.MapGet("/tags", async (HttpContext context, CaptureEndpoints endpoints) =>
     ToResult(await endpoints.ListTagsAsync(SquirrelAuth.Caller(context.User), context.RequestAborted)));
+
+if (hasReadingQueue)
+{
+    api.MapGet("/queue", async (HttpContext context, QueueEndpoints endpoints) =>
+        ToResult(await endpoints.ListAsync(SquirrelAuth.Caller(context.User), name => context.Request.Query[name].ToArray()!, context.RequestAborted)));
+    api.MapPost("/captures/{id}/queue", async (HttpContext context, string id, QueueEndpoints endpoints) =>
+        ToResult(await endpoints.AddAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
+    api.MapPost("/captures/{id}/done", async (HttpContext context, string id, QueueEndpoints endpoints) =>
+        ToResult(await endpoints.DoneAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
+}
 
 // Personal access tokens (D68): cookie only, the same guards as every /api route. Each call reads and changes only the caller's tokens.
 if (hasTokens)

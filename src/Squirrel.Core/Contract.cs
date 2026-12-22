@@ -6,6 +6,7 @@ namespace Squirrel.Core;
 /// <summary>
 /// Body of POST /api/captures (docs/capture-contract.md), schemaVersion 1 or 2. Fields are nullable so validation can name the missing field.
 /// Tags stays raw JSON, so a malformed value gives invalid-tags (not invalid-body). Only schemaVersion 2 reads it.
+/// Queue (contract v10): absent or null means true, in both versions.
 /// </summary>
 public sealed record CaptureRequest(
     int? SchemaVersion,
@@ -16,7 +17,8 @@ public sealed record CaptureRequest(
     string? Note,
     string? CapturedAt,
     string? Client,
-    JsonElement? Tags = null);
+    JsonElement? Tags = null,
+    bool? Queue = null);
 
 /// <summary>Body of the 201 and 200 responses of POST /api/captures.</summary>
 public sealed record CaptureResponse(string Id, string Status);

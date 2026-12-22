@@ -18,8 +18,10 @@ public sealed record CaptureResult(CaptureOutcome Outcome, CaptureResponse? Resp
 /// <summary>
 /// The Capture port. Implements the "Order of writes" of the pipeline contract.
 /// <paramref name="steps"/> is the step history; the Azure host has none (D47), and then an item shows its stored steps.
+/// <paramref name="readingQueue"/> is the reading queue (D104); the Azure host has none, and then <c>queue</c> is ignored.
 /// </summary>
-public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, TimeProvider time, ILogger<CaptureService> logger, IStepStore? steps = null)
+public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, TimeProvider time, ILogger<CaptureService> logger, IStepStore? steps = null,
+    IReadingQueueStore? readingQueue = null)
 {
     /// <summary>
     /// Captures an item. <paramref name="owner"/> is the caller's (provider, userId): the server sets it on the item
@@ -42,6 +44,20 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
             return created.ExistingOwner == owner
                 ? new CaptureResult(CaptureOutcome.Existing, new CaptureResponse(item.Id, created.Status), null)
                 : new CaptureResult(CaptureOutcome.IdTaken, null, new ErrorResponse("id-taken", IdTakenMessage));
+        }
+
+        // Before the enqueue, so the entry exists when the run settles (pipeline contract, "Order of writes").
+        if (readingQueue is not null && request!.Queue != false)
+        {
+            try
+            {
+                await readingQueue.AddAsync(owner, item.Id, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                // The item is stored. POST /api/captures/{id}/queue adds it later.
+                logger.LogError(ex, "Adding capture {ItemId} to the reading queue failed. The item is stored.", item.Id);
+            }
         }
 
         try
@@ -97,11 +113,24 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         return items.Select(i => latest.TryGetValue(i.Id, out var s) ? i with { Problem = ProblemInfo.From(s) } : i).ToList();
     }
 
-    /// <summary>Applies the patch. Does not enqueue and does not change the pipeline fields. Null when no item has this id.</summary>
-    public async Task<CaptureListItem?> UpdateAsync(OwnerScope scope, string id, CapturePatch patch, CancellationToken cancellationToken) =>
-        await store.UpdateAsync(scope, id, item => patch.Apply(item, time.GetUtcNow()), cancellationToken) is { } item
-            ? (await WithProblemsAsync(await WithSuggestionsAsync([CaptureListItem.From(item)], cancellationToken), cancellationToken))[0]
-            : null;
+    /// <summary>
+    /// Applies the patch. Does not enqueue and does not change the pipeline fields. Null when no item has this id.
+    /// <c>archived: true</c> also marks the caller's reading queue entry done, also when the item was already archived.
+    /// </summary>
+    public async Task<CaptureListItem?> UpdateAsync(OwnerScope scope, string id, CapturePatch patch, CancellationToken cancellationToken)
+    {
+        if (await store.UpdateAsync(scope, id, item => patch.Apply(item, time.GetUtcNow()), cancellationToken) is not { } item)
+        {
+            return null;
+        }
+
+        if (readingQueue is not null && patch.Archived == true)
+        {
+            await readingQueue.MarkDoneAsync(scope.Owner, id, cancellationToken);
+        }
+
+        return (await WithProblemsAsync(await WithSuggestionsAsync([CaptureListItem.From(item)], cancellationToken), cancellationToken))[0];
+    }
 
     /// <summary>The full item with the latest step result per step name (contract v3). Null when no item has this id.</summary>
     public async Task<CaptureItem?> GetAsync(OwnerScope scope, string id, CancellationToken cancellationToken)
