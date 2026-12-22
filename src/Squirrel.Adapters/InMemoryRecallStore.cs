@@ -69,7 +69,7 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
         // Entities: name and aliases are one group A field. The items linked to a hit take half its score.
         var entityMatches = snapshot.Entities
             .Select(entity => (Entity: entity, Hit: terms.MatchFields([entity.Name, ..entity.Aliases])))
-            .Where(match => match.Hit.Matched && !terms.IsExcludedIn([match.Entity.Name, ..match.Entity.Aliases]))
+            .Where(match => match.Hit.Matched)
             .Select(match => new RecallEntityHit(match.Entity.Id, match.Entity.Name, match.Entity.Type,
                 linkedItems.GetValueOrDefault(match.Entity.Id) ?? [], WeightA))
             .OrderByDescending(hit => hit.Score)
@@ -79,7 +79,7 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
         // Topics: the name is group A, the description and digest are group B. The items linked to a hit take half its score.
         var topicMatches = snapshot.Topics
             .Select(topic => (Topic: topic, NameHit: terms.MatchFields([topic.Name]), Hit: terms.MatchFields([topic.Name, topic.Description, topic.Digest])))
-            .Where(match => match.Hit.Matched && !terms.IsExcludedIn([match.Topic.Name, match.Topic.Description, match.Topic.Digest]))
+            .Where(match => match.Hit.Matched)
             .Select(match => new RecallTopicHit(match.Topic.Id, match.Topic.Name,
                 linkedItems.GetValueOrDefault(match.Topic.Id)?.Count ?? 0, match.NameHit.Matched ? WeightA : WeightB))
             .OrderByDescending(hit => hit.Score)
@@ -95,8 +95,7 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
                 continue;
             }
 
-            // The row matches when every required term is in any one of the item's fields, as
-            // websearch_to_tsquery ANDs the terms over the one weighted vector of the row.
+            // The row matches when it satisfies a clause of the query over all of its fields.
             List<string?> ownFields = [item.Title, item.DisplayTitle, item.Note, item.Summary, row.Text, ..item.Tags];
             var ownMatch = terms.MatchFields(ownFields).Matched;
 
@@ -266,28 +265,29 @@ internal readonly record struct FieldHit(bool Matched, int? Start, int? End);
 
 /// <summary>
 /// A parsed recall query (capture contract v9 "GET /api/recall"): whitespace separates terms, a quoted phrase
-/// matches as a phrase, <c>-term</c> excludes a term and the parser splits an unquoted word on its punctuation
-/// into one term per token. The PostgreSQL adapter gives these rules to <c>websearch_to_tsquery</c>; this adapter
-/// matches the terms in code.
+/// matches as a phrase, <c>-term</c> excludes a term and the word <c>or</c> separates alternatives (it binds weaker
+/// than the implicit AND, as in <c>websearch_to_tsquery</c>). The query is therefore a list of clauses, one of which
+/// a row must satisfy. A clause without a term to match is dropped. Both recall adapters evaluate these clauses:
+/// this one in code, the PostgreSQL one in SQL.
 /// </summary>
 internal sealed class RecallTerms
 {
-    private RecallTerms(IReadOnlyList<RecallTerm> required, IReadOnlyList<RecallTerm> excluded)
+    private RecallTerms(IReadOnlyList<RecallClause> clauses)
     {
-        Required = required;
-        Excluded = excluded;
+        Clauses = clauses;
+        Required = [.. clauses.SelectMany(clause => clause.Required)];
     }
 
-    /// <summary>The terms a row must match, as <c>websearch_to_tsquery</c> joins unquoted words with AND.</summary>
-    public IReadOnlyList<RecallTerm> Required { get; }
+    /// <summary>The alternatives of the query: a row matches when it satisfies one of them.</summary>
+    public IReadOnlyList<RecallClause> Clauses { get; }
 
-    /// <summary>The terms that put a row out when it matches.</summary>
-    public IReadOnlyList<RecallTerm> Excluded { get; }
+    /// <summary>The terms to match of every clause: the terms a field is reported and excerpted for.</summary>
+    public IReadOnlyList<RecallTerm> Required { get; }
 
     public static RecallTerms Parse(string text)
     {
-        var required = new List<RecallTerm>();
-        var excluded = new List<RecallTerm>();
+        var clauses = new List<RecallClause>();
+        var literals = new List<RecallLiteral>();
         var i = 0;
         while (i < text.Length)
         {
@@ -338,30 +338,41 @@ internal sealed class RecallTerms
                 phrase = false;
             }
 
-            if (phrase)
+            if (!phrase && !negated && word.Equals("or", StringComparison.OrdinalIgnoreCase))
             {
-                var phraseTerm = new RecallTerm(word, phrase);
-                if (phraseTerm.Words.Count > 0)
-                {
-                    (negated ? excluded : required).Add(phraseTerm);
-                }
+                CloseClause();
+                continue;
             }
-            else
+
+            if (Tokenize(word).Count == 0)
             {
-                // The parser splits an unquoted word on its punctuation: one term per token, as
-                // websearch_to_tsquery does. A word without a letter or digit is no term.
-                foreach (var (token, _) in RecallTerms.Tokenize(word))
-                {
-                    (negated ? excluded : required).Add(new RecallTerm(token, false));
-                }
+                continue; // a word or phrase without a letter or digit is no term
             }
+
+            // The parser splits an unquoted word on its punctuation: one term per token.
+            IReadOnlyList<RecallTerm> terms = phrase
+                ? [new RecallTerm(word, true)]
+                : [.. Tokenize(word).Select(token => new RecallTerm(token.Word, false))];
+            var query = phrase || word.Equals("or", StringComparison.OrdinalIgnoreCase) ? $"\"{word}\"" : word.Replace('"', ' ');
+            literals.Add(new RecallLiteral(query, negated, phrase, terms));
         }
 
-        return new RecallTerms(required, excluded);
+        CloseClause();
+        return new RecallTerms(clauses);
+
+        void CloseClause()
+        {
+            if (literals.Any(literal => !literal.Negated))
+            {
+                clauses.Add(new RecallClause([.. literals]));
+            }
+
+            literals.Clear();
+        }
     }
 
-    /// <summary>True when the text matches every required term and no excluded term.</summary>
-    public bool Matches(string? text) => MatchFields([text]).Matched && !IsExcludedIn([text]);
+    /// <summary>True when the text satisfies a clause of the query.</summary>
+    public bool Matches(string? text) => MatchFields([text]).Matched;
 
     /// <summary>The field hit for one text: null when there is no text.</summary>
     public FieldHit MatchField(string? text) => text is null ? default : MatchFields([text]);
@@ -390,39 +401,38 @@ internal sealed class RecallTerms
     }
 
     /// <summary>
-    /// The field hit for the fields of one row: every required term in any field, a phrase within one field.
-    /// The start and end are of the first match found, in term order.
+    /// The field hit for the fields of one row: some clause has every term to match in any field and no excluded
+    /// term in any field, a phrase within one field. The start and end are of the first match found, in term order.
     /// </summary>
     public FieldHit MatchFields(IReadOnlyList<string?> fields)
     {
-        var tokenized = fields.Where(field => field is { Length: > 0 }).Select(field => (field!, Tokenize(field!))).ToList();
-        (int Start, int End)? first = null;
-        foreach (var term in Required)
+        var tokenized = TokenizeFields(fields);
+        foreach (var clause in Clauses)
         {
-            (int Start, int End)? termSpan = null;
-            foreach (var (_, tokens) in tokenized)
+            if (!clause.Excluded.Any(term => Find(term, tokenized) is not null)
+                && clause.Required.All(term => Find(term, tokenized) is not null))
             {
-                termSpan = term.SpanIn(tokens);
-                if (termSpan is not null)
-                {
-                    break;
-                }
+                var match = Find(clause.Required.First(), tokenized)!.Value;
+                return new FieldHit(true, match.Start, match.End);
             }
-
-            if (termSpan is null)
-            {
-                return default;
-            }
-
-            first ??= termSpan;
         }
 
-        return first is { } match ? new FieldHit(true, match.Start, match.End) : default;
+        return default;
     }
 
-    /// <summary>True when any excluded term matches any field.</summary>
-    public bool IsExcludedIn(IReadOnlyList<string?> fields) =>
-        Excluded.Any(term => fields.Any(field => field is { Length: > 0 } && term.SpanIn(Tokenize(field)) is not null));
+    /// <summary>True when every clause has an excluded term in the fields: no alternative can answer the row, so a
+    /// claim, entity or topic does not bring it back.</summary>
+    public bool IsExcludedIn(IReadOnlyList<string?> fields)
+    {
+        var tokenized = TokenizeFields(fields);
+        return Clauses.All(clause => clause.Excluded.Any(term => Find(term, tokenized) is not null));
+    }
+
+    private static List<IReadOnlyList<(string Word, int Start)>> TokenizeFields(IReadOnlyList<string?> fields) =>
+        [.. fields.Where(field => field is { Length: > 0 }).Select(field => Tokenize(field!))];
+
+    private static (int Start, int End)? Find(RecallTerm term, List<IReadOnlyList<(string Word, int Start)>> fields) =>
+        fields.Select(term.SpanIn).FirstOrDefault(span => span is not null);
 
     /// <summary>The words of a text as (word, start offset) pairs: runs of letters and digits, as the simple full-text parser splits.</summary>
     internal static IReadOnlyList<(string Word, int Start)> Tokenize(string text)
@@ -447,15 +457,23 @@ internal sealed class RecallTerms
     }
 }
 
+/// <summary>One alternative of a query: the literals that must all hold together.</summary>
+internal sealed record RecallClause(IReadOnlyList<RecallLiteral> Literals)
+{
+    public IEnumerable<RecallTerm> Required => Literals.Where(literal => !literal.Negated).SelectMany(literal => literal.Terms);
+
+    public IEnumerable<RecallTerm> Excluded => Literals.Where(literal => literal.Negated).SelectMany(literal => literal.Terms);
+}
+
+/// <summary>One word or quoted phrase as typed, without its dash. <see cref="Query"/> is its text for
+/// <c>websearch_to_tsquery</c>; <see cref="Terms"/> are the terms the in-memory adapter matches.</summary>
+internal sealed record RecallLiteral(string Query, bool Negated, bool Phrase, IReadOnlyList<RecallTerm> Terms);
+
 /// <summary>One query term: a word, or a quoted phrase whose words must stay together.</summary>
 internal sealed record RecallTerm(string Text, bool Phrase)
 {
     /// <summary>The words to match: the tokens of a phrase, the term itself for a word.</summary>
     public IReadOnlyList<string> Words => Phrase ? [.. RecallTerms.Tokenize(Text).Select(token => token.Word)] : [Text];
-
-    /// <summary>The query text of the term for websearch_to_tsquery: a phrase quoted, so it parses as a phrase;
-    /// a word as it is. The PostgreSQL adapter collects its GIN candidates one term at a time with it.</summary>
-    public string CandidateText => Phrase ? $"\"{Text}\"" : Text;
 
     /// <summary>
     /// Where the term first matches in the tokens: the start and end offsets (exclusive) in the text, or null when

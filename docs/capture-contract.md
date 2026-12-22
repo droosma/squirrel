@@ -18,7 +18,7 @@ Query parameters:
 
 | Parameter | Values | Meaning |
 |---|---|---|
-| `q` | text, 1 to 200 characters, required | The question or the words to remember. The query follows the full-text search rules of the store: whitespace separates terms, a quoted phrase matches as a phrase and `-word` excludes a term. |
+| `q` | text, 1 to 200 characters, required | The question or the words to remember. The query follows the full-text search rules of the store: whitespace separates terms, a quoted phrase matches as a phrase, `-word` excludes a term and `or` separates alternatives. |
 | `limit` | number, optional | The most hits per group. Default 20, at most 50: a value above 50 is capped at 50. |
 
 The search is scoped to the caller: the caller's items (the v8 owner rule, including the read-time rule for items stored before v8) and the caller's knowledge rows. Archived items are included and flagged with `archived`.
