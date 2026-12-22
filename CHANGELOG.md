@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Added
 
+- Queue view in the PWA (`/queue.html`), with a "Queue" entry and the unread count on the list page: queued items with summary, tags and time estimate, **Done** and **Archive**, newest or oldest first, topic and tag filters. From 1024 px the list and one item show side by side (#481).
 - Reading queue on the self-hosted host (capture contract v10): a new capture enters the caller's queue unless its body has `"queue": false`, also from a v1 body. `GET /api/queue` lists the unread items that are settled, `POST /api/captures/{id}/queue` adds an item and `POST /api/captures/{id}/done` marks it done. A `PATCH` with `"archived": true` also marks it done (#479).
 - `GET /api/recall?q=...&limit=...` on the self-hosted host: one ranked search over the caller's items, claims, entities and topics (capture contract v9). A missing, empty or too long `q`, or an invalid `limit`, answers 400 `invalid-query` (#470).
 - MCP tool `recall` (`q`, `limit`): the same ranked evidence as `GET /api/recall` for the token's user, with titles, excerpts, claim text and names marked as untrusted data (#472).

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#6b4423">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1c1610">
+  <title>Squirrel: queue</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/squirrel.css">
+  <script type="module" src="/queue.js"></script>
+</head>
+<body class="queue">
+  <header>
+    <a class="brand" href="/index.html"><img src="/icons/icon.svg" alt="" width="28" height="28">Squirrel</a>
+    <nav class="site-nav" aria-label="Pages">
+      <a href="/queue.html" aria-current="page">Queue</a>
+      <a href="/topics.html">Topics</a>
+      <a href="/ask.html">Ask</a>
+    </nav>
+    <span id="auth-link"></span>
+  </header>
+  <main>
+    <p id="banner" class="banner" hidden></p>
+    <h1>Queue</h1>
+    <fieldset id="queue-sort" class="queue-sort">
+      <legend class="visually-hidden">Order</legend>
+      <label class="check"><input type="radio" name="sort" value="newest" checked> Newest first</label>
+      <label class="check"><input type="radio" name="sort" value="oldest"> Oldest first</label>
+    </fieldset>
+    <div id="topic-filter" class="chips" role="group" aria-label="Filter by topic"></div>
+    <div id="tag-filter" class="tag-filter">
+      <div id="tag-filter-chosen" class="chips chosen" aria-label="Tag filter"></div>
+      <div id="tag-filter-options" class="chips suggestions" aria-label="Filter by tag"></div>
+    </div>
+    <p id="queue-status" class="status" role="status"></p>
+    <div class="queue-split">
+      <div>
+        <ul id="queue-list" class="items" aria-label="Queued items"></ul>
+        <button type="button" id="more" class="secondary" hidden>Load more</button>
+      </div>
+      <aside id="queue-detail" class="queue-detail" aria-label="Item detail" aria-live="polite">
+        <p class="status">Select a title to see the item here.</p>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

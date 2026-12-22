@@ -28,7 +28,7 @@ export const RECALL_FIXTURE = {
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, queue: new Map(), queueFailures: 0 };
   const now = () => new Date(state.clock += 1000).toISOString();
 
   function seed(items) {
@@ -39,6 +39,41 @@ export function createMockApi() {
         summary: null, steps: [], archivedAt: null, receivedAt: at, updatedAt: at, capturedAt: at, ...item, tags: normalizeTags(item.tags ?? []),
       });
     }
+  }
+
+  /** Reading queue fixture (contract v10): entries [{ id, queuedAt?, estimate? }] of seeded items. */
+  function seedQueue(entries) {
+    for (const { id, queuedAt, estimate = null } of entries) state.queue.set(id, { queuedAt: queuedAt ?? now(), estimate, done: false });
+  }
+
+  // GET /api/queue: unread and settled entries. The token is the last entry of the page (keyset), bound to sort, topic and tag.
+  function queuePage(res, p) {
+    const sort = p.get('sort') || 'newest';
+    const tag = p.has('tag') ? normalizeTag(p.get('tag')) : null;
+    const topic = p.get('topic') || null;
+    if (!['newest', 'oldest'].includes(sort) || (p.has('tag') && !tag) || p.getAll('tag').length > 1) return send(res, 400, { error: 'invalid-filter', message: 'sort or tag is not valid.' });
+    const size = p.has('pageSize') ? Number(p.get('pageSize')) : 50;
+    if (!Number.isInteger(size) || size < 1) return send(res, 400, { error: 'invalid-page-size', message: 'pageSize must be a number of at least 1.' });
+    const order = (a, b) => (a.queuedAt === b.queuedAt ? (a.id < b.id ? -1 : 1) : (a.queuedAt < b.queuedAt ? -1 : 1) * (sort === 'oldest' ? 1 : -1));
+    let after = null;
+    if (p.has('continuationToken')) {
+      const [s, to, ta, queuedAt, id] = p.get('continuationToken').split('|');
+      if (s !== sort || to !== (topic ?? '') || ta !== (tag ?? '') || !id) return send(res, 400, { error: 'invalid-continuation-token', message: 'The continuation token is not valid.' });
+      after = { queuedAt, id };
+    }
+    const linked = topic === null ? null : new Set(state.topics.find((t) => t.id === topic)?.itemIds ?? []);
+    const rows = [...state.queue]
+      .filter(([id, e]) => !e.done && state.items.has(id) && !['captured', 'processing'].includes(state.items.get(id).status))
+      .filter(([id]) => (!linked || linked.has(id)) && (!tag || state.items.get(id).tags.includes(tag)))
+      .map(([id, { queuedAt, estimate }]) => {
+        const { title, displayTitle = null, sourceType, summary, tags } = state.items.get(id);
+        return { id, title, displayTitle, sourceType, summary, tags, queuedAt, estimate };
+      })
+      .sort(order)
+      .filter((row) => !after || order(after, row) < 0);
+    const items = rows.slice(0, Math.min(size, 100));
+    const last = items.at(-1);
+    return send(res, 200, { items, continuationToken: rows.length > items.length ? [sort, topic ?? '', tag ?? '', last.queuedAt, last.id].join('|') : null });
   }
 
   function tally(items, key) {
@@ -144,6 +179,14 @@ export function createMockApi() {
       const hit = q.toLowerCase().includes('kleppmann');
       return send(res, 200, { query: q, ...(hit ? state.recall : { items: [], claims: [], entities: [], topics: [] }) });
     }
+    if (req.method === 'GET' && url.pathname === '/api/queue') return queuePage(res, url.searchParams);
+    if (req.method === 'POST' && id && url.pathname.endsWith('/done')) {
+      if (state.queueFailures > 0) { state.queueFailures--; return send(res, 500, { error: 'server-error', message: 'Test failure.' }); }
+      const entry = state.queue.get(id);
+      if (!entry || entry.done) return send(res, 404, { error: 'not-found', message: 'No unread entry.' });
+      entry.done = true;
+      return send(res, 204);
+    }
     if (req.method === 'GET' && url.pathname === '/api/tags') return send(res, 200, { tags: tagList() });
     if (req.method === 'GET' && url.pathname === '/api/captures/counts') {
       const items = listItems(url.searchParams);
@@ -187,12 +230,14 @@ export function createMockApi() {
       if ('note' in body) item.note = body.note;
       if ('tags' in body) item.tags = normalizeTags(body.tags);
       if ('archived' in body) item.archivedAt = body.archived ? item.archivedAt ?? now() : null;
+      if (body.archived && state.queue.has(id)) state.queue.get(id).done = true;
       item.updatedAt = now();
       return send(res, 200, listItem(item));
     }
     if (req.method === 'DELETE' && id) {
       if (!item) return send(res, 404, { error: 'not-found', message: 'No such item.' });
       state.items.delete(id);
+      state.queue.delete(id);
       return send(res, 204);
     }
     return send(res, 404, { error: 'not-found', message: 'No route.' });
@@ -268,6 +313,7 @@ export function createMockApi() {
   return {
     state,
     seed,
+    seedQueue,
     push,
     liveClients: () => sockets.size,
     async listen() {
