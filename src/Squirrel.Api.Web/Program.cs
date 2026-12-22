@@ -52,6 +52,13 @@ if (hasReadingQueue)
     builder.Services.AddSingleton<QueueEndpoints>();
 }
 
+// Asks need an ask store. Cosmos has none (D47), so the routes do not exist there.
+var hasAsks = builder.Services.Any(d => d.ServiceType == typeof(IAskStore));
+if (hasAsks)
+{
+    builder.Services.AddSingleton<AskEndpoints>();
+}
+
 var app = builder.Build();
 
 // D98: with neither instance-owner setting, items stored without an owner are visible to nobody. The operator must notice.
@@ -138,6 +145,18 @@ if (hasRecall)
 {
     api.MapGet("/recall", async (HttpContext context, RecallEndpoints endpoints) =>
         ToResult(await endpoints.SearchAsync(SquirrelAuth.Caller(context.User), name => context.Request.Query[name].ToArray()!, context.RequestAborted)));
+}
+
+if (hasAsks)
+{
+    api.MapPost("/asks", (HttpContext context, AskEndpoints endpoints) =>
+        WithBody(context, body => endpoints.CreateAsync(SquirrelAuth.Caller(context.User), body, context.RequestAborted)));
+    api.MapGet("/asks", async (HttpContext context, AskEndpoints endpoints) =>
+        ToResult(await endpoints.ListAsync(SquirrelAuth.Caller(context.User), name => context.Request.Query[name].ToArray()!, context.RequestAborted)));
+    api.MapGet("/asks/{id}", async (HttpContext context, string id, AskEndpoints endpoints) =>
+        ToResult(await endpoints.GetAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
+    api.MapPost("/asks/{id}/rerun", async (HttpContext context, string id, AskEndpoints endpoints) =>
+        ToResult(await endpoints.RerunAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
 }
 
 // Without an active service worker, a share cannot be saved. Same rule as staticwebapp.config.json.
