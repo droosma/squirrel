@@ -39,6 +39,9 @@ public sealed class AzureSpeechTranscriber(HttpClient http, AzureSpeechOptions o
 
     public TimeSpan[] Backoff { get; init; } = [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(20)];
 
+    /// <summary>Runs the backoff waits. A test replaces it to see each wait without the clock.</summary>
+    public TimeProvider Time { get; init; } = TimeProvider.System;
+
     public string Description => $"azure-speech api={ApiVersion} locales={options.Locales}";
 
     /// <summary>Fails at worker start with a clear message when the endpoint or key is missing.</summary>
@@ -104,7 +107,7 @@ public sealed class AzureSpeechTranscriber(HttpClient http, AzureSpeechOptions o
                 throw new TranscriptionException($"azure-speech failed: HTTP {code} {detail[..Math.Min(detail.Length, 300)]}");
             }
 
-            await Task.Delay(Backoff[Math.Min(attempt - 1, Backoff.Length - 1)], ct);
+            await Task.Delay(Backoff[Math.Min(attempt - 1, Backoff.Length - 1)], Time, ct);
         }
     }
 

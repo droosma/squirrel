@@ -125,15 +125,28 @@ public sealed class AzureSpeechTranscriberTests : IDisposable
     [Fact]
     public async Task The_backoff_waits_and_uses_the_next_step_for_the_second_retry()
     {
+        var time = new RecordingTime();
         var transcriber = new AzureSpeechTranscriber(new HttpClient(new StubHttp(_ => Reply(HttpStatusCode.TooManyRequests))), new AzureSpeechOptions { Endpoint = "https://x", Key = Key })
         {
-            Backoff = [TimeSpan.Zero, TimeSpan.FromMilliseconds(300)],
+            Backoff = [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(20)],
+            Time = time,
         };
-        var watch = System.Diagnostics.Stopwatch.StartNew();
 
         await Assert.ThrowsAsync<TranscriptionException>(() => Run(transcriber, wav));
 
-        Assert.InRange(watch.ElapsedMilliseconds, 280, 550);
+        Assert.Equal([TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(20)], time.Waits);
+    }
+
+    /// <summary>Records each wait and ends it at once.</summary>
+    private sealed class RecordingTime : TimeProvider
+    {
+        public List<TimeSpan> Waits { get; } = [];
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Waits.Add(dueTime);
+            return base.CreateTimer(callback, state, TimeSpan.Zero, period);
+        }
     }
 
     private sealed class Hang : HttpMessageHandler
