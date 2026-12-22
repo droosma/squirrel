@@ -1,5 +1,5 @@
-// Ask view (docs/capture-contract.md v9 "GET /api/recall"): the request and the DOM of the ranked evidence.
-// Every value from the API is a text node or textContent (D21): an excerpt with markup shows as text.
+// Ask view (docs/capture-contract.md v9 "GET /api/recall", v11 asks): the requests and the DOM of the evidence, the answer
+// and the recent asks. Every value from the API is a text node or textContent (D21): markup shows as text.
 
 /** The page that shows one item (list.js). */
 export const itemHref = (id) => `/index.html?item=${encodeURIComponent(id)}`;
@@ -86,4 +86,131 @@ export function renderEvidence(root, result) {
     section.append(el('h2', '', label), hits.length === 0 ? el('p', 'status', 'No matches.') : list);
     return section;
   }));
+}
+
+export const POLL_MS = 3000;
+
+export const isFinalAsk = (ask) => ask.status === 'answered' || ask.status === 'failed';
+
+// One ask request. Throws an Error with the HTTP `status` (0 when the network fails).
+async function askRequest(url, fetchImpl, init) {
+  const fail = (status, message) => Object.assign(new Error(message), { status });
+  let res;
+  try {
+    res = await fetchImpl(url, { credentials: 'same-origin', redirect: 'manual', ...init });
+  } catch {
+    throw fail(0, 'You are offline. Asking needs the network.');
+  }
+  const status = res.type === 'opaqueredirect' ? 401 : res.status;
+  const body = await res.json?.().catch(() => null);
+  if (res.ok && body) return body;
+  throw fail(status, status === 401 || status === 403 ? 'Log in with an allowed account first.'
+    : body?.message || `The request failed (HTTP ${status}). Try again later.`);
+}
+
+const askUrl = (id) => `/api/asks/${encodeURIComponent(id)}`;
+
+/** POST /api/asks: returns the new pending ask. */
+export async function startAsk(question, { fetchImpl = fetch } = {}) {
+  return askRequest('/api/asks', fetchImpl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ question }) });
+}
+
+/** GET /api/asks/{id}. */
+export const getAsk = async (id, { fetchImpl = fetch } = {}) => askRequest(askUrl(id), fetchImpl);
+
+/** GET /api/asks: the newest page of the caller's asks. */
+export const listAsks = async ({ fetchImpl = fetch } = {}) => (await askRequest('/api/asks', fetchImpl)).items ?? [];
+
+/** POST /api/asks/{id}/rerun: returns a new pending ask with the same question. */
+export const rerunAsk = async (id, { fetchImpl = fetch } = {}) => askRequest(`${askUrl(id)}/rerun`, fetchImpl, { method: 'POST' });
+
+/** Splits an answer at its markers: [n] cites citations[n - 1]. A marker without a citation stays text. */
+export function linkCitations(answer, citations) {
+  const parts = [];
+  // The capture group puts the marker numbers at the odd places.
+  String(answer ?? '').split(/\[(\d+)\]/).forEach((piece, i) => {
+    const itemId = i % 2 ? citations?.[Number(piece) - 1] : undefined;
+    const value = i % 2 ? `[${piece}]` : piece;
+    if (itemId) parts.push({ text: value, itemId });
+    else if (parts.length && !parts.at(-1).itemId) parts.at(-1).text += value;
+    else if (value) parts.push({ text: value });
+  });
+  return parts;
+}
+
+const STATUS_TEXT = { pending: 'Writing an answer…', answering: 'Writing an answer…', 'waiting-quota': 'Waiting for quota' };
+
+const statusText = (ask) => (ask.status === 'failed' ? `Could not answer: ${ask.error ?? 'unknown error'}` : STATUS_TEXT[ask.status] ?? ask.status);
+
+/** Replaces the content of `root` with the status of the ask, or with its answer and citation links. */
+export function renderAnswer(root, ask) {
+  if (ask.status !== 'answered') {
+    root.replaceChildren(el('p', 'status', statusText(ask)));
+    return;
+  }
+  const answer = el('p', 'answer-text');
+  answer.append(...linkCitations(ask.answer, ask.citations).map((part) => (part.itemId ? anchor(part.text, itemHref(part.itemId)) : part.text)));
+  root.replaceChildren(answer);
+}
+
+/** Fills `list` with one row per ask: a link that reopens it, its status and its date. */
+export function renderRecentAsks(list, asks) {
+  list.replaceChildren(...asks.map((ask) => {
+    const meta = el('p', 'meta');
+    meta.append(el('span', 'badge', ask.status));
+    const when = Date.parse(ask.createdAt);
+    if (!Number.isNaN(when)) meta.append(el('time', '', new Date(when).toLocaleString()));
+    return row(anchor(ask.question, `/ask.html?ask=${encodeURIComponent(ask.id)}`), meta);
+  }));
+}
+
+/**
+ * Follows the ask on screen until it is final. The live `ask` message triggers a read; while the socket is down,
+ * it reads every POLL_MS. `onAsk` gets every new version, `onError` an error that ends the following (401, 403, 404).
+ */
+export function followAsks({ onAsk, onError, read = getAsk, hidden = () => false }) {
+  let ask = null;
+  let live = false;
+  let timer = null;
+
+  const schedule = (retry = false) => {
+    clearTimeout(timer);
+    if (ask && !isFinalAsk(ask) && (retry || !live)) timer = setTimeout(poll, POLL_MS);
+  };
+
+  async function refresh() {
+    if (!ask || isFinalAsk(ask)) return;
+    const { id } = ask;
+    try {
+      const next = await read(id);
+      // A late answer of an older read must not replace the final ask or another ask.
+      if (ask?.id !== id || isFinalAsk(ask)) return;
+      ask = next;
+      onAsk(next);
+      schedule();
+    } catch (error) {
+      if (ask?.id !== id) return;
+      if ([401, 403, 404].includes(error.status)) {
+        clearTimeout(timer);
+        onError(error);
+      } else schedule(true);
+    }
+  }
+
+  function poll() {
+    if (hidden()) schedule(true);
+    else refresh();
+  }
+
+  return {
+    follow(next) { ask = next; schedule(); },
+    stop() { ask = null; clearTimeout(timer); },
+    notify({ id }) { if (ask?.id === id) refresh(); },
+    /** A socket that (re)opens may have missed messages, so it reads the ask once. */
+    setLive(open) {
+      live = open;
+      schedule();
+      if (open) refresh();
+    },
+  };
 }

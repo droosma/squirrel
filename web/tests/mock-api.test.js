@@ -62,3 +62,19 @@ test('counts: total matches the list; each facet ignores its own filter; no list
   const item = (await get('/api/captures')).body.items[0];
   assert.equal('text' in item || 'steps' in item, false);
 });
+
+test('asks: a new ask is pending, an answer shows on the ask, a rerun is a new ask (contract v11)', async () => {
+  const post = async (path, body) => {
+    const res = await fetch(`${base}${path}`, { method: 'POST', body: body && JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  };
+  assert.equal((await post('/api/asks', { question: '  ' })).body.error, 'invalid-question');
+  const ask = await post('/api/asks', { question: ' why? ' });
+  assert.deepEqual([ask.status, ask.body.question, ask.body.status, ask.body.evidence], [202, 'why?', 'pending', null]);
+  mock.answerAsk(ask.body.id);
+  assert.equal((await get(`/api/asks/${ask.body.id}`)).body.status, 'answered');
+  const again = await post(`/api/asks/${ask.body.id}/rerun`);
+  assert.notEqual(again.body.id, ask.body.id);
+  assert.deepEqual((await get('/api/asks')).body.items.map((a) => a.id), [again.body.id, ask.body.id]);
+  assert.equal((await get('/api/asks/nope')).status, 404);
+});

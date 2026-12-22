@@ -29,9 +29,16 @@
       <button type="submit">Search</button>
     </form>
     <p id="ask-status" class="status" role="status"></p>
-    <!-- Reserved for the answer panel (asks slice). -->
-    <section id="answer" hidden></section>
+    <section id="answer" class="item answer" aria-labelledby="answer-heading" hidden>
+      <h2 id="answer-heading">Answer</h2>
+      <div id="answer-body" aria-live="polite"></div>
+      <div class="actions"><button type="button" id="ask-again" hidden>Ask again</button></div>
+    </section>
     <div id="evidence" class="evidence"></div>
+    <section id="recent" hidden>
+      <h2>Recent asks</h2>
+      <ul id="recent-asks" class="items"></ul>
+    </section>
   </main>
 </body>
 </html>

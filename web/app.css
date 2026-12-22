@@ -394,6 +394,15 @@ a.chip { display: inline-flex; align-items: center; min-height: 0; padding: 0.1r
 .evidence .items { grid-template-columns: minmax(0, 1fr); }
 .evidence .item { overflow-wrap: anywhere; }
 .evidence .meta { padding-right: 0; }
+.answer { margin: 0.75rem 0; overflow-wrap: anywhere; }
+.answer[hidden] { display: none; }
+.answer h2 { margin: 0; font-size: 1.05rem; }
+.answer-text { white-space: pre-wrap; }
+/* A citation marker is small: padding gives it a tap area without moving the line. */
+.answer-text a { padding: 0.5rem 0.15rem; }
+#recent .items { grid-template-columns: minmax(0, 1fr); }
+#recent .item { overflow-wrap: anywhere; }
+#recent .meta { padding-right: 0; }
 @media (min-width: 1024px) {
   body.ask main { max-width: 90rem; margin: 0 auto; }
   .evidence { grid-template-columns: repeat(4, minmax(0, 1fr)); }
