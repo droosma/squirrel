@@ -145,6 +145,28 @@ public class JobProcessorTests
         Assert.Empty(queue.PoisonMessages);
     }
 
+    [Fact]
+    public async Task A_job_poisoned_at_the_last_attempt_sets_the_estimate_from_the_stored_text()
+    {
+        var owner = new ItemOwner("test", "test");
+        var readingQueue = new InMemoryReadingQueueStore(store, new InMemoryKnowledgeStore(store), time);
+        var estimating = new JobProcessor(queue, store, store, runner, options, time, NullLogger<JobProcessor>.Instance,
+            content: store, readingQueue: readingQueue);
+        await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
+        await readingQueue.AddAsync(owner, "a", CancellationToken.None);
+        await ((IContentStore)store).SaveAsync("a", Artifacts.Text, new string('x', 2760), CancellationToken.None);
+        await Enqueue("a");
+        fetch = _ => throw new HttpRequestException("HTTP 503");
+
+        await estimating.ProcessNextAsync(CancellationToken.None);
+        time.Now += TimeSpan.FromMinutes(1);
+        await estimating.ProcessNextAsync(CancellationToken.None);
+
+        var page = await readingQueue.ListAsync(owner, new QueueQuery(QueueQuery.Newest, null, null, null, 10), CancellationToken.None);
+        Assert.Equal(new ReadingEstimate(120, "read"), Assert.Single(page.Items).Estimate);
+        Assert.Single(queue.PoisonMessages);
+    }
+
     private sealed class UnreadableContent : IContentStore
     {
         public Task<bool> SaveAsync(string itemId, string name, string text, CancellationToken cancellationToken) => Task.FromResult(true);
