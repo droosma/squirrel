@@ -15,7 +15,7 @@ namespace Squirrel.Adapters.Postgres;
 /// <summary>
 /// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, the old steps jsonb column is dropped, #23),
 /// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51),
-/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80), reading_queue (D104) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
+/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80), reading_queue (D104), asks (D108) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
 /// The recall search columns (D102): captures, capture_contents, claims, entities, entity_aliases and topics carry a
 /// generated <c>search</c> tsvector column with a GIN index (migration RecallSearch). The columns are not mapped
 /// here; the recall adapter reads and writes them with raw SQL, so the previous release never sees them.
@@ -47,6 +47,8 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
     public DbSet<DigestRunRow> DigestRuns => Set<DigestRunRow>();
 
     public DbSet<ReadingQueueRow> ReadingQueue => Set<ReadingQueueRow>();
+
+    public DbSet<AskRow> Asks => Set<AskRow>();
 
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -142,6 +144,16 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             row.HasKey(q => new { q.OwnerProvider, q.OwnerUserId, q.ItemId });
             row.HasOne<CaptureItem>().WithMany().HasForeignKey(q => q.ItemId).OnDelete(DeleteBehavior.Cascade);
             row.HasIndex(q => new { q.OwnerProvider, q.OwnerUserId, q.DoneAt, q.QueuedAt }).IsDescending(false, false, false, true);
+        });
+
+        // The asks (D108). No foreign key to captures: an ask outlives the items it cites.
+        modelBuilder.Entity<AskRow>(row =>
+        {
+            row.ToTable("asks");
+            row.HasKey(a => a.Id);
+            row.Property(a => a.Citations).HasColumnType("jsonb");
+            row.Property(a => a.Evidence).HasColumnType("jsonb");
+            row.HasIndex(a => new { a.OwnerProvider, a.OwnerUserId, a.CreatedAt }).IsDescending(false, false, true);
         });
 
         // The knowledge model (D80). New tables only. Names are matched on the lower-case key; prefix indexes use text_pattern_ops (no pg_trgm, D81).
@@ -302,6 +314,32 @@ public sealed class ReadingQueueRow
     public int? EstimateSeconds { get; set; }
 
     public string? EstimateKind { get; set; }
+}
+
+/// <summary>One ask (AskStore). Citations is a JSON array of item ids, Evidence the recall result as JSON.</summary>
+public sealed class AskRow
+{
+    public required string Id { get; set; }
+
+    public required string OwnerProvider { get; set; }
+
+    public required string OwnerUserId { get; set; }
+
+    public required string Question { get; set; }
+
+    public required string Status { get; set; }
+
+    public string? Answer { get; set; }
+
+    public required string Citations { get; set; }
+
+    public string? Evidence { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public DateTimeOffset? AnsweredAt { get; set; }
+
+    public string? Error { get; set; }
 }
 
 /// <summary>For dotnet ef (migrations, bundle). The bundle gets the real connection string from Postgres__ConnectionString.</summary>

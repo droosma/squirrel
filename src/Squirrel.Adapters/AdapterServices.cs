@@ -16,7 +16,7 @@ public static class AdapterServices
     /// Registers ICaptureStore, IProcessingQueue and, for InMemory and Postgres, IContentStore, IStepStore, IKnowledgeStore, IHeartbeatStore and IAccessTokenStore.
     /// InMemory and Postgres also register IRecallStore (D102, D103); Cosmos has none: Azure is a capture-only target (D47).
     /// InMemory and Postgres also register IReadingQueueStore (D104).
-    /// InMemory also registers IAskStore (D108).
+    /// InMemory and Postgres also register IAskStore (D108).
     /// No host changes the schema: the migration bundle does (D30).
     /// </summary>
     public static void AddSquirrelStorage(this IServiceCollection services, IConfiguration config)
@@ -54,6 +54,8 @@ public static class AdapterServices
                 services.AddSingleton<IKnowledgeStore, PostgresKnowledgeStore>();
                 services.AddSingleton<IRecallStore, PostgresRecallStore>();
                 services.AddSingleton<IReadingQueueStore>(sp => new PostgresReadingQueueStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
+                    sp.GetService<TimeProvider>() ?? TimeProvider.System));
+                services.AddSingleton<IAskStore>(sp => new PostgresAskStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
                     sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IHeartbeatStore, PostgresHeartbeatStore>();
                 services.AddSingleton<IAccessTokenStore, PostgresAccessTokenStore>();
