@@ -1,0 +1,6 @@
+4 free tools that save me hours every week. Save this post.
+1. Paper Trail by Ada Byte: turns your notes into a searchable log.
+2. Ledger Lint: a skill that checks your spreadsheets.
+3. Quill Box (12k stars): drafts from your own files.
+4. Nap Timer: reminds you to stop.
+Works next to Cursor, and no Google account needed.

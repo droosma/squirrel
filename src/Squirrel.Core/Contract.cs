@@ -360,7 +360,12 @@ public static class Artifacts
     public const string SummaryTitle = "summary-title";
     public const string Followed = "followed";
     public const string Comments = "comments";
+    public const string Tools = "tools";
 }
+
+/// <summary>One entry of the artifact <see cref="Artifacts.Tools"/> (D133): a tool that the item presents, and its knowledge entity.</summary>
+/// <param name="Hint">Owner, maker or star count as the text gives it, at most 100 characters.</param>
+public sealed record FoundTool(string Name, string EntityId, string? Hint);
 
 public static class ProcessingReason
 {
