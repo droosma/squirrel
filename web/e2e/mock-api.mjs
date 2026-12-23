@@ -41,7 +41,7 @@ export function createMockApi() {
     // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
     // `restartDelayMs` for `restartMs`, like the host that stops and starts again.
     settings: {}, settingsFailure: null, restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0,
-    // Contract v16. null: setup is closed, so every /setup path answers 404. Else { key, wrong, unsaved, publicCheck, checkResult }.
+    // Contract v16. null: setup is closed, so every /setup path answers 404. Else { key, wrong, unsaved, publicCheck, checkResult, claimDelay }.
     setup: null,
   });
 
@@ -78,7 +78,7 @@ export function createMockApi() {
   }
 
   // Contract v16 "Setup": the session cookie, five wrong keys lock the address, and apply restarts after a save.
-  function setupApi(req, res, url, body) {
+  async function setupApi(req, res, url, body) {
     const setup = state.setup;
     if (url.pathname === '/setup/unlock') {
       if (setup.wrong >= 5) return send(res, 429, { error: 'locked', message: 'Too many wrong keys.' }, 'application/json', { 'retry-after': '900' });
@@ -109,6 +109,7 @@ export function createMockApi() {
         setup.unsaved = false;
         return send(res, 202, { restarting: true });
       case 'POST /setup/claim': {
+        if (setup.claimDelay) await new Promise((r) => setTimeout(r, setup.claimDelay));
         if (setup.unsaved) return send(res, 409, { error: 'no-login', message: 'This login is not active yet.' });
         const address = state.settings.publicAddress.value;
         return send(res, 200, { url: `${address}/.auth/login/${body.provider}?setup=ticket-${body.provider}` });

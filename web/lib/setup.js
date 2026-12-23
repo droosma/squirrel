@@ -71,7 +71,10 @@ export function firstOpenStep(settings, passed) {
 /** The nginx server block for this server. `upstream`: the address and port of the server on the local network. */
 export function nginxBlock(publicAddress, upstream) {
   let host = 'squirrel.example.com';
-  try { host = new URL(publicAddress).hostname; } catch { /* no address yet */ }
+  let port = '';
+  try { ({ hostname: host, port } = new URL(publicAddress)); } catch { /* no address yet */ }
+  // $host has no port, and the server compares the browser Origin with the host and the port.
+  const forwardedHost = port ? '$http_host' : '$host';
   return `# Outside the server block (http context): the Connection header for /api/live (WebSocket).
 map $http_upgrade $connection_upgrade {
     default upgrade;
@@ -79,7 +82,7 @@ map $http_upgrade $connection_upgrade {
 }
 
 server {
-    listen 443 ssl;
+    listen ${port || 443} ssl;
     server_name ${host};
     # ssl_certificate / ssl_certificate_key: your certificate files
 
@@ -88,10 +91,10 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Upgrade           $http_upgrade;
         proxy_set_header Connection        $connection_upgrade;
-        proxy_set_header Host              $host;
+        proxy_set_header Host              ${forwardedHost};
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host  $host;
+        proxy_set_header X-Forwarded-Host  ${forwardedHost};
     }
 }
 `;

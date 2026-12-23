@@ -14,6 +14,7 @@ const APPLIED = 'squirrel.setup.applied';
 let settings = {};
 let lastCheck = null;
 let watching = 0; // only the newest public check is polled
+let linking = 0; // only the newest run adds sign-in links
 const passed = new Set(JSON.parse(sessionStorage.getItem(PASSED) ?? '[]'));
 
 const el = (tag, className, value) => {
@@ -120,8 +121,10 @@ function copyButton(label, read) {
 
 function renderCheck() {
   $('nginx').textContent = nginxBlock(settings.publicAddress?.value, location.host);
-  $('open-check').hidden = true;
+  // Back and Next keep the link of a running check. A reload has lost its address.
+  $('open-check').hidden = lastCheck?.result !== 'pending' || !$('open-check').href;
   showCheck(lastCheck);
+  pollCheck();
 }
 
 function showCheck(check) {
@@ -146,6 +149,11 @@ async function runCheck() {
   $('open-check').href = body.url;
   $('open-check').hidden = false;
   showCheck({ result: 'pending' });
+  await pollCheck();
+}
+
+/** Reads the state every second while the last check is pending, until a newer run or another step takes over. */
+async function pollCheck() {
   const run = ++watching;
   while (run === watching && lastCheck?.result === 'pending') {
     await new Promise((resolve) => { setTimeout(resolve, 1000); });
@@ -210,17 +218,20 @@ async function restart(step) {
 
 /** One sign-in link per provider. Its ticket makes the person who signs in the admin (D127). */
 async function renderLinks() {
+  const run = ++linking;
   const links = $('sign-in-links');
   links.replaceChildren();
   let inactive = false;
   for (const { provider, label } of readyLogins(settings)) {
     let response = await claim(provider);
+    if (run !== linking) return;
     // The saved login is not active yet, for example after a reload before the restart.
     if (response.status === 409 && !inactive) {
       inactive = true;
       sessionStorage.removeItem(APPLIED);
-      if (!await restart('finish')) return;
+      if (!await restart('finish') || run !== linking) return;
       response = await claim(provider);
+      if (run !== linking) return;
     }
     if (ended(response.status)) return;
     if (response.status !== 200) {
@@ -270,6 +281,7 @@ function setUp() {
   section('check').querySelector('[data-next]').addEventListener('click', async () => {
     watching++;
     if (await restart('check')) next('check');
+    else if (!section('check').hidden) pollCheck(); // the restart did not happen: the check can still answer
   });
   $('copy-nginx').append(copyButton('Copy the nginx block', () => $('nginx').textContent));
 }
