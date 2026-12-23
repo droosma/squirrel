@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Numerics;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
@@ -61,16 +59,9 @@ public sealed class AskEndpoints(IAskStore asks, IProcessingQueue queue, AllowLi
         // An empty value counts as absent.
         string? First(string name) => q(name) is [var value, ..] && value.Length > 0 ? value : null;
 
-        var size = DefaultPageSize;
-        if (First("pageSize") is { } pageSize)
+        if (PageSize.Parse(q, DefaultPageSize, MaxPageSize, out var error) is not { } size)
         {
-            // Digits only; BigInteger so that a huge number is capped, not refused.
-            if (!BigInteger.TryParse(pageSize, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number < 1)
-            {
-                return Invalid("invalid-page-size", $"pageSize must be a whole number from 1 to {MaxPageSize}.");
-            }
-
-            size = (int)BigInteger.Min(number, MaxPageSize);
+            return new EndpointResult(400, error);
         }
 
         try

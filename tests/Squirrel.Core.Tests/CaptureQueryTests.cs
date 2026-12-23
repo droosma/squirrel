@@ -82,6 +82,7 @@ public class CaptureQueryTests
     [InlineData("100", 100)]
     [InlineData("101", 100)]
     [InlineData("5000", 100)]
+    [InlineData("99999999999", 100)]
     public void Page_size_is_capped_at_100(string pageSize, int expected)
     {
         Assert.Equal(expected, Parse("pageSize=" + pageSize).PageSize);
@@ -93,7 +94,6 @@ public class CaptureQueryTests
     [InlineData("abc")]
     [InlineData("1.5")]
     [InlineData("%205")]
-    [InlineData("99999999999")]
     public void Invalid_page_size_is_an_error(string pageSize)
     {
         Assert.Null(Parse("pageSize=" + pageSize, out var error));
