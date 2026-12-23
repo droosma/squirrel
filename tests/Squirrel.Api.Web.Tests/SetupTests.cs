@@ -21,12 +21,15 @@ public sealed class SetupTests : IDisposable
     private const string Nginx = "10.0.0.5";
 
     private readonly Clock clock = new();
+    private readonly string keyFile = Path.GetTempFileName();
+    private readonly SettingsTests.FakeLoginApps loginApps = new();
     private readonly List<IDisposable> disposables = [];
     private readonly WebApplicationFactory<Program> host;
     private readonly HttpClient client;
 
     public SetupTests()
     {
+        File.WriteAllBytes(keyFile, new byte[32]);
         host = Host();
         client = Client(host);
     }
@@ -37,17 +40,20 @@ public sealed class SetupTests : IDisposable
         {
             disposable.Dispose();
         }
+
+        File.Delete(keyFile);
     }
 
     /// <summary>No user, the nginx address as known proxy and the AllowedHosts of an installed server.</summary>
     private WebApplicationFactory<Program> Host(Action<IServiceCollection>? services = null, string allowedHosts = "squirrel.example.com;localhost;127.0.0.1")
     {
         var factory = new WebHostFactory("Development", false,
-            ("Auth:AllowedUsers", ""), ("ReverseProxy:KnownProxies:0", Nginx), ("AllowedHosts", allowedHosts));
+            ("Auth:AllowedUsers", ""), ("ReverseProxy:KnownProxies:0", Nginx), ("AllowedHosts", allowedHosts), ("Settings:KeyFile", keyFile));
         var configured = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(collection =>
         {
             collection.AddSingleton<IStartupFilter, PeerFilter>();
             collection.AddSingleton<TimeProvider>(clock);
+            collection.AddSingleton<ILoginAppCheck>(loginApps);
             services?.Invoke(collection);
         }));
         disposables.Add(factory);
@@ -407,9 +413,8 @@ public sealed class SetupTests : IDisposable
     {
         var cookie = Cookie(await Unlock(await NewKey())).Split(';')[0];
 
-        // The route comes with a later step: past the session check there is nothing yet.
         Task<HttpResponseMessage> State(string value) => Send("GET", "/setup/state", headers: ("Cookie", value));
-        Assert.Equal(HttpStatusCode.NotFound, (await State(cookie)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await State(cookie)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await State("squirrel.setup=nonsense")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await Send("GET", "/setup/state/")).StatusCode);
 
@@ -421,7 +426,221 @@ public sealed class SetupTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, (await State(cookie)).StatusCode);
     }
 
-    private sealed class Clock : TimeProvider
+    private const string Secret = "stored-github-secret-9f3a";
+    private const string PublicName = "public.example.net";
+
+    private async Task<string> Session() => Cookie(await Unlock(await NewKey())).Split(';')[0];
+
+    private async Task<(HttpStatusCode Status, string Body)> Step(string session, string method, string path, string? body = null)
+    {
+        var response = await Send(method, path, body: body, headers: ("Cookie", session));
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    private static JsonElement Json(string body) => JsonDocument.Parse(body).RootElement;
+
+    private async Task<(HttpStatusCode Status, string Body)> Save(string session, string settings) =>
+        await Step(session, "PUT", "/setup/settings", $$"""{"settings":{{settings}}}""");
+
+    [Fact]
+    public async Task A_step_is_saved_without_a_login_and_the_state_has_no_secret()
+    {
+        var session = await Session();
+        var restart = host.Services.GetRequiredService<RestartHold>();
+
+        var saved = await Save(session, $$"""{"github.clientSecret":"{{Secret}}"}""");
+
+        Assert.Equal((HttpStatusCode.OK, """{"restarting":false}"""), saved);
+        Assert.False(restart.WaitAsync().IsCompleted);
+        var (status, body) = await Step(session, "GET", "/setup/state");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.DoesNotContain(Secret, body);
+        Assert.Equal("9f3a", Json(body).GetProperty("settings").GetProperty("github.clientSecret").GetProperty("last4").GetString());
+        Assert.Equal(JsonValueKind.Null, Json(body).GetProperty("publicCheck").ValueKind);
+    }
+
+    [Fact]
+    public async Task A_refused_step_stores_nothing_and_holds_no_restart()
+    {
+        var session = await Session();
+
+        var (status, body) = await Save(session, """{"publicAddress":"http://public.example.net"}""");
+
+        Assert.Equal((HttpStatusCode.BadRequest, "invalid-setting"), (status, Json(body).GetProperty("error").GetString()));
+        Assert.True(host.Services.GetRequiredService<RestartHold>().WaitAsync().IsCompleted);
+        Assert.Empty((await host.Services.GetRequiredService<ISettingsStore>().ReadAsync(default)).Settings);
+    }
+
+    [Fact]
+    public async Task A_check_asks_the_provider_and_stores_nothing()
+    {
+        var session = await Session();
+        loginApps.Outcome = CheckOutcome.Wrong;
+
+        var response = await Step(session, "POST", "/setup/check",
+            $$$"""{"settings":{"github.clientId":"some-id","github.clientSecret":"{{{Secret}}}"}}""");
+
+        Assert.Equal((HttpStatusCode.OK, """{"checks":{"github":"wrong"}}"""), response);
+        Assert.Empty((await host.Services.GetRequiredService<ISettingsStore>().ReadAsync(default)).Settings);
+    }
+
+    [Theory]
+    [InlineData("PUT", "/setup/settings")]
+    [InlineData("POST", "/setup/check")]
+    [InlineData("POST", "/setup/public-check")]
+    [InlineData("POST", "/setup/apply")]
+    public async Task A_cross_site_step_is_refused(string method, string path)
+    {
+        var session = await Session();
+
+        var response = await Send(method, path, body: """{"settings":{"media.enabled":true}}""",
+            headers: [("Cookie", session), ("Origin", "http://evil.example")]);
+
+        Assert.Equal((HttpStatusCode.Forbidden, "forbidden-origin"), (response.StatusCode, await Error(response)));
+    }
+
+    /// <summary>Saves the public address and starts a check. Returns the session and the path of the nonce.</summary>
+    private async Task<(string Session, string Path)> StartCheck()
+    {
+        var session = await Session();
+        await Save(session, $$"""{"publicAddress":"https://{{PublicName}}/"}""");
+        var (status, body) = await Step(session, "POST", "/setup/public-check");
+        Assert.Equal(HttpStatusCode.OK, status);
+        var url = Json(body).GetProperty("url").GetString()!;
+        Assert.StartsWith($"https://{PublicName}/setup/public-check/", url);
+        return (session, new Uri(url).AbsolutePath);
+    }
+
+    private async Task<(string? Result, string? Detail)> CheckResult(string session)
+    {
+        var check = Json((await Step(session, "GET", "/setup/state")).Body).GetProperty("publicCheck");
+        return (check.GetProperty("result").GetString(), check.GetProperty("detail").GetString());
+    }
+
+    /// <summary>The request of the browser as it arrives: from <paramref name="peer"/> with these headers, for any host name.</summary>
+    private Task<HttpResponseMessage> Arrive(string path, string peer, string host, params (string Name, string Value)[] headers) =>
+        Send("GET", $"http://{host}{path}", peer, headers: headers);
+
+    [Theory]
+    [InlineData(Nginx, "https", PublicName, "ok", null)]
+    [InlineData("::ffff:10.0.0.5", "http, https", PublicName, "ok", null)]
+    [InlineData(Nginx, "https", "PUBLIC.example.net:8443", "ok", null)]
+    [InlineData(Nginx, null, PublicName, "no-https", "proxy_set_header X-Forwarded-Proto $scheme;")]
+    [InlineData(Nginx, "https, http", PublicName, "no-https", "proxy_set_header X-Forwarded-Proto $scheme;")]
+    [InlineData("203.0.113.7", null, "other.example.org", "wrong-proxy", "203.0.113.7")]
+    [InlineData(Local, "https", PublicName, "wrong-proxy", Local)]
+    [InlineData(Nginx, "https", "other.example.org", "wrong-host", "other.example.org")]
+    public async Task The_public_check_names_what_is_wrong(string peer, string? proto, string name, string result, string? detail)
+    {
+        var (session, path) = await StartCheck();
+        Assert.Equal(("pending", null), await CheckResult(session));
+
+        var response = await Arrive(path, peer, "10.0.0.9",
+            proto is null ? [("X-Forwarded-Host", name)] : [("X-Forwarded-Host", name), ("X-Forwarded-Proto", proto)]);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("Go back to the setup page", await response.Content.ReadAsStringAsync());
+        Assert.True(response.Headers.CacheControl!.NoStore);
+        Assert.Equal((result, detail), await CheckResult(session));
+    }
+
+    [Fact]
+    public async Task Without_a_forwarded_host_the_host_header_counts()
+    {
+        var (session, path) = await StartCheck();
+
+        await Arrive(path, Nginx, PublicName, ("X-Forwarded-Proto", "https"));
+
+        Assert.Equal(("ok", null), await CheckResult(session));
+    }
+
+    [Fact]
+    public async Task A_nonce_works_once()
+    {
+        var (session, path) = await StartCheck();
+
+        Assert.Equal(HttpStatusCode.OK, (await Arrive(path, Nginx, PublicName, ("X-Forwarded-Proto", "https"))).StatusCode);
+        var again = await Arrive(path, Nginx, PublicName);
+
+        Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
+        Assert.Equal("", await again.Content.ReadAsStringAsync());
+        Assert.Equal(("ok", null), await CheckResult(session));
+    }
+
+    [Fact]
+    public async Task A_nonce_ends_after_two_minutes_and_with_a_new_check()
+    {
+        var (session, old) = await StartCheck();
+        var (_, body) = await Step(session, "POST", "/setup/public-check");
+        var path = new Uri(Json(body).GetProperty("url").GetString()!).AbsolutePath;
+
+        Assert.Equal(HttpStatusCode.NotFound, (await Arrive(old, Nginx, PublicName)).StatusCode);
+        clock.Now += TimeSpan.FromMinutes(2);
+        Assert.Equal(HttpStatusCode.NotFound, (await Arrive(path, Nginx, PublicName)).StatusCode);
+        Assert.Equal(("expired", null), await CheckResult(session));
+    }
+
+    [Fact]
+    public async Task After_setup_an_unused_nonce_is_404()
+    {
+        var (_, path) = await StartCheck();
+        await AddAdmin();
+        await host.Services.GetRequiredService<ISetupStore>().CompleteAsync(default);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await Arrive(path, Nginx, PublicName)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_public_check_without_a_public_address_is_409()
+    {
+        // Without a stored value, the host name of AllowedHosts is the public address.
+        var (status, body) = await Step(await Session(), "POST", "/setup/public-check");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.StartsWith("https://squirrel.example.com/setup/public-check/", Json(body).GetProperty("url").GetString());
+
+        var unnamed = Host(allowedHosts: "localhost");
+        var send = Client(unnamed);
+        var key = await unnamed.Services.GetRequiredService<ISetupStore>().NewKeyAsync(TimeSpan.FromHours(24), default);
+        async Task<HttpResponseMessage> Post(string path, string content, string? cookie)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new StringContent(content, Encoding.UTF8, "application/json") };
+            request.Headers.Add(PeerHeader, Local);
+            if (cookie is not null)
+            {
+                request.Headers.Add("Cookie", cookie);
+            }
+
+            return await send.SendAsync(request);
+        }
+
+        var session = Cookie(await Post("/setup/unlock", $$"""{"key":"{{key}}"}""", null)).Split(';')[0];
+        var refused = await Post("/setup/public-check", "{}", session);
+
+        Assert.Equal((HttpStatusCode.Conflict, "no-public-address"), (refused.StatusCode, await Error(refused)));
+    }
+
+    [Fact]
+    public async Task Apply_needs_a_complete_login_and_releases_the_restart()
+    {
+        var session = await Session();
+        var restart = host.Services.GetRequiredService<RestartHold>();
+        await Save(session, """{"github.clientId":"some-id"}""");
+        var waiting = restart.WaitAsync();
+
+        var (status, body) = await Step(session, "POST", "/setup/apply");
+
+        Assert.Equal((HttpStatusCode.Conflict, "no-login"), (status, Json(body).GetProperty("error").GetString()));
+        Assert.False(waiting.IsCompleted);
+
+        await Save(session, $$"""{"github.clientSecret":"{{Secret}}"}""");
+        var version = (await host.Services.GetRequiredService<ISettingsStore>().ReadAsync(default)).Version;
+
+        Assert.Equal((HttpStatusCode.Accepted, """{"restarting":true}"""), await Step(session, "POST", "/setup/apply"));
+        Assert.True(waiting.IsCompleted);
+        Assert.Equal(version, (await host.Services.GetRequiredService<ISettingsStore>().ReadAsync(default)).Version);
+    }
+
+    internal sealed class Clock : TimeProvider
     {
         public DateTimeOffset Now { get; set; } = new(2026, 12, 23, 12, 0, 0, TimeSpan.Zero);
 
@@ -429,7 +648,7 @@ public sealed class SetupTests : IDisposable
     }
 
     /// <summary>The test server has no connection, so the header gives the peer address.</summary>
-    private sealed class PeerFilter : IStartupFilter
+    internal sealed class PeerFilter : IStartupFilter
     {
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
         {

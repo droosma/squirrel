@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Added
 
+- The setup routes of a self-hosted server save and check the settings one step at a time (#610). A check of the public address through nginx names what is wrong: the proxy address, HTTPS or the host name. `POST /setup/apply` restarts the web host, and the setup session stays valid. The setup steps are not on the page yet.
 - An admin of a self-hosted server can read, check and save the settings with `GET` and `PUT /api/settings` and `POST /api/settings/check` (#602). No answer and no log line holds a secret. The check asks GitHub or Microsoft whether a client id and secret work, and a save that would leave no working login is refused. After a save the web host and the worker restart. There is no screen yet.
 - `squirrel-setup` on a self-hosted server makes a new setup key, opens the app port to the IPv4 subnet of the container and prints the address and the key (#613). On a server with an admin it asks first. The port closes at the end of setup, or 24 hours after it was opened; no service restarts.
 - A self-hosted server with a setup key and no admin yet opens `/setup` to a browser that connects to its IP address from the local network: `/` goes there, `/api/*` answers 503 `setup-not-finished`, and the key gives a session of 1 hour (#609). Five wrong keys lock the address for 15 minutes. Through nginx, from a public address and after setup, every setup route answers 404. The setup steps are not on the page yet.

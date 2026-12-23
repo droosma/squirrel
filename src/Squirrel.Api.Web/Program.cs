@@ -15,6 +15,7 @@ if (args is [SetupKeyCommand.Name, ..])
 await config.AddStoredSettingsAsync(CancellationToken.None);
 
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<RestartHold>();
 builder.Services.AddSingleton<CaptureService>();
 builder.Services.AddSingleton<CaptureEndpoints>();
 // The instance owner for the read-time rule on items with no owner (D98, D99); OwnerPolicy is also the caller's scope on the capture endpoints.
@@ -63,8 +64,8 @@ builder.Services.AddSquirrelDiskCheck(config);
 builder.Services.AddSquirrelDataProtection(config);
 builder.Services.AddSquirrelForwardedHeaders(config);
 builder.AddSquirrelAuth();
-// A settings change stops the process at once; running requests end first (D120).
-builder.Services.AddSettingsWatcher(config, _ => () => Task.CompletedTask);
+// A settings change stops the process at once, unless setup holds it until apply; running requests end first (D120).
+builder.Services.AddSettingsWatcher(config, sp => sp.GetRequiredService<RestartHold>().WaitAsync);
 
 // Tokens need a store that has IAccessTokenStore. Cosmos has none (D47), so the token routes do not exist there.
 var hasTokens = builder.Services.Any(d => d.ServiceType == typeof(IAccessTokenStore));
@@ -151,6 +152,7 @@ app.MapSquirrelAuth();
 if (hasSetup)
 {
     SetupUnlock.Map(app, webRoot);
+    SetupEndpoints.Map(app);
 }
 
 if (hasUsers)

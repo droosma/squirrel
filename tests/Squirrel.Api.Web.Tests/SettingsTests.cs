@@ -163,6 +163,19 @@ public sealed class SettingsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_save_ends_the_wait_of_a_setup_step()
+    {
+        var (host, client) = Start();
+        var restart = host.Services.GetRequiredService<RestartHold>();
+        restart.Hold();
+        var waiting = restart.WaitAsync();
+
+        Assert.Equal(HttpStatusCode.Accepted, (await Put(client, $$$"""{"settings":{"claude.token":"{{{Token}}}"}}""")).Status);
+
+        Assert.True(waiting.IsCompleted);
+    }
+
+    [Fact]
     public async Task A_save_stores_encrypted_values_and_null_gives_the_server_value_again()
     {
         var (host, client) = Start();
@@ -426,7 +439,7 @@ public sealed class SettingsTests : IDisposable
         }
     }
 
-    private sealed class FakeLoginApps : ILoginAppCheck
+    internal sealed class FakeLoginApps : ILoginAppCheck
     {
         public CheckOutcome Outcome { get; set; } = CheckOutcome.Valid;
 

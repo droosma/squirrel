@@ -7,10 +7,10 @@ namespace Squirrel.Api.Web;
 /// <summary>
 /// GET and PUT /api/settings and POST /api/settings/check (docs/capture-contract.md, v15). The host maps them behind the admin
 /// guard (<see cref="RequestGuards.WithApiGuards"/>), so each caller here is an admin. No answer and no log line holds a value
-/// of a secret.
+/// of a secret. The setup routes (<see cref="SetupEndpoints"/>) use the same methods.
 /// </summary>
 public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IConfiguration config, ILoginAppCheck loginApps,
-    TimeProvider time, ILogger<SettingsEndpoints> logger)
+    RestartHold restart, TimeProvider time, ILogger<SettingsEndpoints> logger)
 {
     private const string PublicAddress = "publicAddress";
     private const string MediaEnabled = "media.enabled";
@@ -33,19 +33,35 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
     // One save at a time: two saves must not each remove one of the last two logins.
     private readonly SemaphoreSlim gate = new(1, 1);
 
-    public async Task<EndpointResult> GetAsync(CancellationToken ct)
-    {
-        var stored = Read(await store.ReadAsync(ct), await StoredSettings.ReadCipherAsync(config, ct));
-        var settings = new Dictionary<string, object>();
-        foreach (var name in Definitions.Keys)
-        {
-            settings[name] = View(name, stored);
-        }
+    public async Task<EndpointResult> GetAsync(CancellationToken ct) => new(200, new { settings = await ViewAllAsync(ct) });
 
-        return new EndpointResult(200, new { settings });
+    /// <summary>Every setting as <c>GET /api/settings</c> shows it, so no secret.</summary>
+    public async Task<IReadOnlyDictionary<string, object>> ViewAllAsync(CancellationToken ct)
+    {
+        var stored = await ReadStoredAsync(ct);
+        return Definitions.Keys.ToDictionary(name => name, name => (object)View(name, stored));
     }
 
-    public async Task<EndpointResult> PutAsync(CallerIdentity caller, string body, CancellationToken ct)
+    /// <summary>The public address that counts: the stored one, else the server value.</summary>
+    public async Task<string?> PublicAddressAsync(CancellationToken ct) =>
+        Value(PublicAddress, await ReadStoredAsync(ct), new Dictionary<string, string?>());
+
+    /// <summary>True when one login has a client id and a client secret, stored or from the server.</summary>
+    public async Task<bool> HasLoginAsync(CancellationToken ct)
+    {
+        var stored = await ReadStoredAsync(ct);
+        var none = new Dictionary<string, string?>();
+        return Logins.Any(l => Value(l.Id, stored, none) is { Length: > 0 } && Value(l.Secret, stored, none) is { Length: > 0 });
+    }
+
+    /// <summary><c>PUT /api/settings</c>: keeps a working login, and the hosts restart.</summary>
+    public Task<EndpointResult> PutAsync(CallerIdentity caller, string body, CancellationToken ct) => SaveAsync(caller, body, ct);
+
+    /// <summary>One setup step (<c>PUT /setup/settings</c>): no login is needed yet, and the web host waits for apply.</summary>
+    public Task<EndpointResult> SaveStepAsync(string body, CancellationToken ct) => SaveAsync(null, body, ct);
+
+    /// <summary>A save by <paramref name="caller"/>; null for a setup step.</summary>
+    private async Task<EndpointResult> SaveAsync(CallerIdentity? caller, string body, CancellationToken ct)
     {
         var (changes, refused) = Parse(body);
         if (changes is null)
@@ -75,10 +91,15 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
                 return InvalidSetting(speech, "Store speech.endpoint and speech.key both, or neither.");
             }
 
-            var stored = Read((0, all), cipher);
-            if (!await KeepsALoginAsync(caller, stored, changes, ct))
+            if (caller is not null && !await KeepsALoginAsync(caller, Read((0, all), cipher), changes, ct))
             {
                 return Error(409, "no-login-left", "The change would leave no working login.");
+            }
+
+            // Before the write, so the watcher cannot see the new version and stop the host first.
+            if (caller is null)
+            {
+                restart.Hold();
             }
 
             var now = time.GetUtcNow();
@@ -94,7 +115,15 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
         }
 
         // Users by id and settings by name only: a value can be a secret.
-        logger.LogInformation("{Provider}:{UserId} saved the settings {Names}.", caller.Provider, caller.UserId, string.Join(", ", changes.Keys));
+        var saved = string.Join(", ", changes.Keys);
+        if (caller is null)
+        {
+            logger.LogInformation("Setup saved the settings {Names}.", saved);
+            return new EndpointResult(200, new { restarting = false });
+        }
+
+        restart.Release();
+        logger.LogInformation("{Provider}:{UserId} saved the settings {Names}.", caller.Provider, caller.UserId, saved);
         return new EndpointResult(202, new { restarting = true });
     }
 
@@ -106,7 +135,7 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
             return refused!;
         }
 
-        var stored = Read(await store.ReadAsync(ct), await StoredSettings.ReadCipherAsync(config, ct));
+        var stored = await ReadStoredAsync(ct);
         var checks = new Dictionary<string, string>();
         foreach (var login in Logins)
         {
@@ -194,6 +223,9 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
 
         return (await users.ListAsync(ct)).Any(u => u.IsAdmin && (u.Provider, u.UserId) != (caller.Provider, caller.UserId) && after.Contains(u.Provider));
     }
+
+    private async Task<Dictionary<string, (StoredSetting Setting, string Value)>> ReadStoredAsync(CancellationToken ct) =>
+        Read(await store.ReadAsync(ct), await StoredSettings.ReadCipherAsync(config, ct));
 
     /// <summary>The stored values that count: those that the key decrypts (D119), the speech pair only whole.</summary>
     private static Dictionary<string, (StoredSetting Setting, string Value)> Read(
