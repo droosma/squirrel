@@ -101,6 +101,16 @@ The runner sets `progress` to `null` in the same update that sets a final status
 - Complete, abandon, release and poison respect a lost lease: when one returns false, the worker logs it and changes nothing else. On poison the worker sets the item to `failed` before it calls the queue, so a poison that finds the lease lost still leaves the item `failed`. The reason: a poison that throws leaves the job in the queue, and the next claim poisons it again (CQ-6).
 - The sweep (D19) runs only when the queue is empty for the lanes in `Worker:Lanes` (`IsEmpty(lanes)`). A job in a lane the worker does not serve does not stop the sweep, and the sweep skips items of such a lane (no other worker is known to claim them). Then it queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`. So it never queues a second job for an item that has one. Items stuck during a backlog wait until the backlog is done.
 
+## Stored settings and restart (D118 to D122, self-hosted only)
+
+The names and configuration keys are in `docs/capture-contract.md` "Setting names". Which value counts: DESIGN.md D118. The key file (`Settings:KeyFile`, default `/etc/squirrel/settings.key`): D119.
+
+- The web host and the worker read the stored settings before they register their services.
+- Each write raises the version of the settings store by one. Both hosts read the version every 5 seconds. When it differs from the version they started with, the process stops, and systemd starts it again. There is no live reload.
+- The worker restarts between jobs: after it sees the change it claims no new job, finishes the current job and then stops. So a change interrupts no job and counts no attempt. The web host stops at once and lets running requests end.
+- A stored `claude.token` is not given to Claude Code through the environment of the worker. At start the worker writes it to `/run/squirrel-claude/token` (D122), and removes that file when no token is stored. `squirrel-claude-run.sh` uses the file when it exists, else `claude.env`. After a restart with a new token, the items in `blocked-auth` run again.
+- For a root action the web host leaves an empty file in the request folder (D121).
+
 ## Owner backfill (D97 to D101)
 
 Job kind `owner-backfill` gives the items that were stored before item ownership (capture contract v8) the owner they get at read time. Like `distil-backfill`, it is not per item: `itemId` is the literal `owner-backfill`. It runs in the default lane:
