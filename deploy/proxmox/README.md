@@ -22,7 +22,7 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 1. Create the OAuth apps (README.md, "Register the Microsoft (Entra) app" and "Register the GitHub OAuth app").
    Callback URLs: `https://<host>/signin-oidc` (Microsoft) and `https://<host>/signin-github` (GitHub).
 2. Know the nginx IP address. The firewall in the LXC lets only this address in, and the app trusts forwarded headers only from it.
-3. Pick a release tag from https://github.com/droosma/squirrel/releases, for example `v0.17.0`. A release has these files
+3. Pick a release tag from https://github.com/droosma/squirrel/releases, for example `v0.18.0`. A release has these files
    (the `release` workflow builds them for a tag `v*`, DESIGN.md D55, D56):
 
    | File | Is |
@@ -52,23 +52,23 @@ The trust chain (INST-1, D55):
 **A. One command on the host.** Use the same tag twice:
 
 ```bash
-TAG=v0.17.0
+TAG=v0.18.0
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/droosma/squirrel/$TAG/deploy/proxmox/ct/squirrel.sh)" _ --version "$TAG"
 ```
 
 **B. A tarball that you downloaded.** Put the tarball, its `.sha256` and its `.sigstore.json` in one folder on the host, then:
 
 ```bash
-TAG=v0.17.0
+TAG=v0.18.0
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/droosma/squirrel/$TAG/deploy/proxmox/ct/squirrel.sh)" _ \
-  --version "$TAG" --tarball /root/squirrel-0.17.0-linux-x64.tar.gz
+  --version "$TAG" --tarball /root/squirrel-0.18.0-linux-x64.tar.gz
 ```
 
 The LXC checks the tarball in the same way as in A. It still needs internet access for the Sigstore trust root.
 
 `--skip-provenance` skips only check 3. It is an escape hatch, for example for a tarball that you built yourself.
 Use it only when you checked the tarball in another way, for example with
-`gh attestation verify squirrel-0.17.0-linux-x64.tar.gz --repo droosma/squirrel` on your PC.
+`gh attestation verify squirrel-0.18.0-linux-x64.tar.gz --repo droosma/squirrel` on your PC.
 A workflow artifact of a manual `release` run is attested for `refs/heads/main`, not for a tag, so the LXC refuses it.
 
 Add `--dry-run` to see every `pveam`, `pct` and `pvesh` command without running it.
@@ -128,7 +128,7 @@ The script asks these questions on the host. An environment variable with the sa
 
 The answers go into the container in a file with mode 0600. The installer reads the file and deletes it.
 
-The installer does not ask for the instance owner (`Auth:Owner`, D99). When you upgrade from a release before item ownership (capture contract v8), the items stored before the upgrade have no owner: only the instance owner sees them, and with no instance owner set they are visible to nobody. To see them, add `Auth__Owner=<provider>:<userId>` to `squirrel.env` (README.md, "Web host configuration"); the one-time `owner-backfill` worker job then fills their owner for real (docs/pipeline-contract.md). The worker takes its instance owner from `Knowledge__Owner`, which the installer writes from the first allow-listed user.
+The installer does not ask for the instance owner (`Auth:Owner`, D99). The worker takes it from `Knowledge__Owner` in `worker.env`, which the installer writes from the first allow-listed user. When you upgrade from a release before item ownership (capture contract v8), the items stored before the upgrade have no owner, and the one-time `owner-backfill` worker job gives them to the instance owner (docs/pipeline-contract.md). If another user must get them, add `Auth__Owner=<provider>:<userId>` to `squirrel.env` and `worker.env` before you upgrade (README.md, "Web host configuration").
 
 ## What the installer does
 
@@ -190,16 +190,16 @@ Inside the container (`pct enter <ctid>`), one command gets the newest release f
 
 ```bash
 squirrel-update                       # the latest GitHub Release (nothing to do when it is the current release)
-squirrel-update --version v0.17.0      # a given release
-squirrel-update --from /root/squirrel-0.17.0-linux-x64.tar.gz   # a file, with .sha256 and .sigstore.json next to it
+squirrel-update --version v0.18.0      # a given release
+squirrel-update --from /root/squirrel-0.18.0-linux-x64.tar.gz   # a file, with .sha256 and .sigstore.json next to it
 ```
 
 From the Proxmox host, the same command runs in the container:
 
 ```bash
 bash squirrel.sh --update <ctid>                     # the latest release
-bash squirrel.sh --update <ctid> --version v0.17.0    # a given release
-bash squirrel.sh --update <ctid> --tarball /root/squirrel-0.17.0-linux-x64.tar.gz   # a local file, pushed in
+bash squirrel.sh --update <ctid> --version v0.18.0    # a given release
+bash squirrel.sh --update <ctid> --tarball /root/squirrel-0.18.0-linux-x64.tar.gz   # a local file, pushed in
 ```
 
 Get `squirrel.sh` for the host with

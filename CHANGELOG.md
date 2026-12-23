@@ -9,39 +9,34 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-23
+
+This release adds recall search, written answers with citations and a reading queue, and gives every saved item and topic to one user.
+
 ### Added
 
-- Recall excerpts highlight the matched words: `GET /api/recall`, the MCP tool `recall` and ask evidence return `highlights` positions beside the plain-text `excerpt`, and the Ask view shows them as marks (capture contract v12, #514, #518).
-- MCP tools `list_asks` (`continuationToken`) and `get_ask` (`id`): the token user's kept questions, answers, citations and evidence, with all stored and model text marked as untrusted data (#494).
-- MCP tool `list_queue` (`topic`, `tag`, `sort`, `continuationToken`): the token user's unread reading queue with summaries and time estimates, with titles, summaries and tags marked as untrusted data (#483).
-- The worker sets the time estimate of a queued item when a pipeline run settles it: the video or episode length, else the reading time of the extracted text (#480).
-- The Ask view shows a written answer with citation links above the evidence, updated live (or every 3 seconds without the socket), and a **Recent asks** list to reopen an ask and ask it again (#493).
-- `GET /api/live` sends `{ "type": "ask", "id", "status" }` when the status of one of your asks changes, only to your own sockets (capture contract v11, #492).
-- Asks routes on the self-hosted target: start a question (`POST /api/asks`), list and read your asks, and ask one again (`POST /api/asks/{id}/rerun`). Each user sees only their own asks (#491).
-- Ask jobs in the worker: a question is answered from recall evidence with one Claude Code call without tools, and only citations of that evidence are kept. Without evidence there is no call. The default `Worker:Lanes` is now `ask,default,media,knowledge`, and the worker reads the previous default `default,media,knowledge` as the new one (#490).
-- "Add to reading queue" switch on the PWA note page, on by default and kept for a share that waits offline, and a **Queue this** action on list items (#482).
-- Queue view in the PWA (`/queue.html`), with a "Queue" entry and the unread count on the list page: queued items with summary, tags and time estimate, **Done** and **Archive**, newest or oldest first, topic and tag filters. From 1024 px the list and one item show side by side (#481).
-- Reading queue on the self-hosted host (capture contract v10): a new capture enters the caller's queue unless its body has `"queue": false`, also from a v1 body. `GET /api/queue` lists the unread items that are settled, `POST /api/captures/{id}/queue` adds an item and `POST /api/captures/{id}/done` marks it done. A `PATCH` with `"archived": true` also marks it done (#479).
-- `GET /api/recall?q=...&limit=...` on the self-hosted host: one ranked search over the caller's items, claims, entities and topics (capture contract v9). A missing, empty or too long `q`, or an invalid `limit`, answers 400 `invalid-query` (#470).
-- MCP tool `recall` (`q`, `limit`): the same ranked evidence as `GET /api/recall` for the token's user, with titles, excerpts, claim text and names marked as untrusted data (#472).
-- Ask view in the PWA (`/ask.html`): a search box over `GET /api/recall` with four groups of results (Items, Claims, People and things, Topics). A result opens the item on its own page (`/index.html?item=<id>`) (#471).
+- Recall: one ranked search over your items, claims, entities and topics, in the new Ask view of the PWA (`/ask.html`), with `GET /api/recall` and as the MCP tool `recall` (#470, #471, #472).
+- Highlighted matches: recall results, the Ask view and the evidence of an answer mark the words that matched (#514, #518).
+- Ask: the Ask view answers a question with a written answer that cites your saved items, updates it live, and keeps a **Recent asks** list to reopen or ask again. Also over the `/api/asks` routes and the MCP tools `list_asks` and `get_ask` (#490-#494).
+- Reading queue: a new capture enters your queue unless you turn that off. The Queue view (`/queue.html`) shows unread items with summary, tags and time estimate, with **Done**, **Archive** and filters. Also over `GET /api/queue` and the MCP tool `list_queue` (#479-#483).
+- The reading queue counts your unread items, and an item that you queue after it was processed gets its time estimate at once (#522).
+
+### Changed
+
+- Every item belongs to the user who captured it: lists, search, MCP tokens, live updates and tag suggestions show only your own items (#460). Items saved before this release go to the instance owner (`Auth:Owner`, else `Knowledge:Owner`, which the Proxmox install sets to the first allowed user). The worker assigns them on the first start after the update. If another user must get them, set `Auth__Owner` in `squirrel.env` and `worker.env` before you update.
+- Topics, entities and claims belong to one user: each item adds only to the topics of its own owner (#560). On the first start after the update, your existing topics stay with the instance owner, together with the items saved before. Other users start without topics.
 
 ### Fixed
 
-- Moving topics to the item owner is complete: a moved link or claim ends on the last entity of a merge chain, a digest run without a job no longer blocks a new digest, and every worker repeats the move at start (#567).
-- `GET /api/captures/{id}` and the MCP tool `get_item` no longer return `ownerProvider` and `ownerUserId`, as the capture contract says (#506).
-- `GET /api/captures`, `GET /api/captures/counts` and the MCP tool `search_items` cap a `pageSize` above the 32-bit integer range, as `GET /api/queue` and `GET /api/asks` do, instead of answering 400 `invalid-page-size` (#541).
-- Topics, entities and claims are per user: each item is distilled into the graph of its own owner, so another user's captures no longer show in the instance owner's topics. The update moves the existing rows to their owners and clears the digests of the affected topics; the next digest run builds them again (#560).
-- Recall with an excluded term (`-word`) is no longer slow on a large library: the items that only a claim, entity or topic found are ranked first, and their text is read only until the result list is full (#520).
-- Tag suggestions of the summary offer only the tags of the item owner. Before, a second user's tags could show as suggestions (#497).
-- `GET /api/topics` and `GET /api/topics/{id}` errors carry the contract `message`, so the MCP tools `list_topics` and `get_topic` report the reason (#497).
-- The list, Queue, Topics and Ask pages have the same header links: Queue, Topics and Ask (#497).
+- The Proxmox install works on arm64. `ct/squirrel.sh` makes the Ubuntu template from Canonical's cloud image, checked by SHA-256 (#547).
+- `squirrel-media-selftest` reports the peak RAM of `whisper-cli`, not of its `su` wrapper, and checks the no-captions case with a video that has no captions (#548).
+- `GET /api/captures/{id}` and the MCP tool `get_item` no longer return the owner fields (#506).
+- A `pageSize` above the 32-bit integer range is capped on `GET /api/captures`, `GET /api/captures/counts` and the MCP tool `search_items`, instead of answering 400 (#541).
 - Written answers use the summaries of the saved items, not only short excerpts (#545).
-- `squirrel-media-selftest` reports the peak RAM of `whisper-cli` instead of the `su` wrapper, and checks the no-captions case with a video that has no captions (#548).
-- The Proxmox install works on arm64: `pveam` has no Ubuntu arm64 template, so `ct/squirrel.sh` makes one from Canonical's Ubuntu cloud image, checked by SHA-256 (#547).
-- The Ask view searches with the words of your question, as the ask job does, so a plain question finds its evidence at once. A question takes up to 500 characters. Quotes and `-word` no longer act as search operators in the Ask view (#530).
-- Archive keeps the reading queue consistent when the client leaves: the server marks the entry done also after a disconnect, and the PWA finishes the Archive request when the page is left (#485).
-- `GET /api/captures` on the self-hosted store answers 400 `invalid-continuation-token` for every continuation token it cannot use, never a 500: the token binds the filter set it came from, so a token from a different filter set is rejected instead of returning a wrong page, and its timestamp is normalised to UTC, so a crafted token with a time-zone offset pages correctly instead of causing a 500. The Azure (Cosmos) store keeps the service's native continuation token (#447, #450).
+- The Ask view searches with the words of your question, so a plain question finds its evidence at once (#530).
+- Recall with an excluded term (`-word`) is no longer slow on a large library (#520).
+- `GET /api/captures` on the self-hosted store answers 400 `invalid-continuation-token`, never a 500 or a wrong page, for a token that it cannot use (#447, #450).
+- The errors of `GET /api/topics` and of the MCP tools `list_topics` and `get_topic` carry the reason (#497).
 
 ## [0.17.0] - 2026-12-15
 
@@ -472,8 +467,8 @@ Update in the LXC (`pct enter <ctid>`): `squirrel-update` installs the latest re
 Browser extension: download `squirrel-extension-0.1.0.zip`, check it with its `.sha256`, unzip it, and load the folder with
 **Load unpacked** in `chrome://extensions` or `edge://extensions` (`extension/README.md`).
 
-[unreleased]: https://github.com/droosma/squirrel/compare/v0.15.0...HEAD
-[Unreleased]: https://github.com/droosma/squirrel/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/droosma/squirrel/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/droosma/squirrel/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/droosma/squirrel/compare/v0.16.3...v0.17.0
 [0.16.3]: https://github.com/droosma/squirrel/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/droosma/squirrel/compare/v0.16.1...v0.16.2
