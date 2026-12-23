@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -188,6 +189,24 @@ public sealed class SetupTests : IDisposable
     public async Task Without_a_key_setup_is_closed() => await AssertHidden(Local);
 
     [Fact]
+    public async Task A_host_without_a_setup_store_has_no_setup_page()
+    {
+        // Cosmos has no setup store (D47), and these requests do not reach it.
+        using var cosmos = new WebHostFactory("Development", false,
+            ("Store:Provider", "Cosmos"),
+            ("Cosmos:ConnectionString", "AccountEndpoint=https://127.0.0.1:1/;AccountKey=C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw=="),
+            ("Cosmos:ConnectionMode", "Gateway"));
+        var send = cosmos.Client();
+
+        foreach (var path in new[] { "/setup", "/setup/", "/setup.html", "/SETUP.html", "https://localhost//setup.html" })
+        {
+            Assert.Equal(HttpStatusCode.NotFound, (await send.GetAsync(path)).StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await send.GetAsync("/index.html")).StatusCode);
+    }
+
+    [Fact]
     public async Task A_store_that_cannot_be_read_means_closed()
     {
         var broken = Client(Host(services => services.AddSingleton<ISetupStore, BrokenSetupStore>()));
@@ -204,8 +223,10 @@ public sealed class SetupTests : IDisposable
     {
         await NewKey();
 
-        // Not in AllowedHosts, so the answer is the 400 of the host check.
-        Assert.Equal(HttpStatusCode.BadRequest, (await Send("GET", $"http://{name}/setup")).StatusCode);
+        // Not in AllowedHosts: setup paths are 404 before the host check, every other path gets its 400.
+        Assert.Equal(HttpStatusCode.NotFound, (await Send("GET", $"http://{name}/setup")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send("GET", $"http://{name}/setup.html")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send("GET", $"http://{name}/")).StatusCode);
         // A name in AllowedHosts passes that check and still gets 404.
         Assert.Equal(HttpStatusCode.NotFound, (await Send("GET", "http://squirrel.example.com/setup")).StatusCode);
     }
@@ -222,7 +243,9 @@ public sealed class SetupTests : IDisposable
             return (await send.SendAsync(request)).StatusCode;
         }
 
-        Assert.Equal(HttpStatusCode.BadRequest, await Get());
+        // Closed: the setup path is hidden and the host check refuses the address.
+        Assert.Equal(HttpStatusCode.NotFound, await Get());
+        Assert.Equal(HttpStatusCode.BadRequest, (await send.GetAsync("/")).StatusCode);
         await named.Services.GetRequiredService<ISetupStore>().NewKeyAsync(TimeSpan.FromHours(24), default);
         Assert.Equal(HttpStatusCode.OK, await Get());
     }
@@ -251,6 +274,26 @@ public sealed class SetupTests : IDisposable
         IPAddress[] own = [IPAddress.Parse("127.0.0.1"), IPAddress.Parse("192.168.1.10"), IPAddress.Parse("fe80::2%2")];
 
         Assert.Equal(direct, SetupGate.IsDirect(request, IPAddress.Parse(peer), own, []));
+    }
+
+    [Theory]
+    [InlineData("203.0.113.7", "192.168.1.10")]
+    [InlineData("192.168.1.20", "squirrel.example.com")]
+    public void The_own_addresses_are_not_read_when_another_check_fails(string peer, string name)
+    {
+        var request = new DefaultHttpContext().Request;
+        request.Host = new HostString(name);
+
+        Assert.False(SetupGate.IsDirect(request, IPAddress.Parse(peer), () => throw new InvalidOperationException("read"), []));
+    }
+
+    [Fact]
+    public void Own_addresses_that_cannot_be_read_mean_not_direct()
+    {
+        var request = new DefaultHttpContext().Request;
+        request.Host = new HostString("192.168.1.10");
+
+        Assert.False(SetupGate.IsDirect(request, IPAddress.Parse(Local), () => throw new NetworkInformationException(), []));
     }
 
     [Fact]

@@ -101,6 +101,10 @@ if (hasSetup)
 {
     app.UseSquirrelSetupGate();
 }
+else
+{
+    app.UseSquirrelNoSetup();
+}
 
 app.UseForwardedHeaders();
 
