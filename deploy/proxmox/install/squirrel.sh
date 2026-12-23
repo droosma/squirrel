@@ -13,6 +13,8 @@
 #                         libc6 or postgresql-16 changed), then the media tools (squirrel-install.sh, squirrel-update and CI use it)
 #   squirrel.sh browser   installs agent-browser and the pinned Chrome it drives (x86_64 only), the browser child user and worker.env lines (runtime runs it too)
 #   squirrel.sh utf8      converts a SQL_ASCII database to UTF8 (a no-op on a UTF8 database; runtime and squirrel-update run it too)
+#   squirrel.sh wait-quiet <seconds>   waits until no job runs, so an update does not cut one off (0 = check once).
+#                         Exit 0 quiet, 1 still busy (prints the kind and age of each running job), 2 the check failed
 #
 # Without --version and --from, squirrel-update installs the latest GitHub Release of $SQUIRREL_REPO (DESIGN.md D55).
 # It does nothing when that release is the current one. Every release is checked before anything in it runs (INST-1, D55):
@@ -474,6 +476,32 @@ wait_healthy() {
     return 1
 }
 
+# Waits up to $1 seconds until no job runs (0 = check once). A job runs while its lease is live: the lease columns of
+# PostgresProcessingQueue. Waiting, poisoned and expired-lease jobs do not count: they survive an update.
+# The age is the time since the job was queued (the table has no claim time).
+# Returns 0 quiet, 1 still busy, 2 the check failed (so no die here: it exits 1).
+cmd_wait_quiet() {
+    local seconds="${1:-}" deadline running
+    case "$seconds" in "" | *[!0-9]*) echo "usage: squirrel.sh wait-quiet <seconds>" >&2; return 2 ;; esac
+    deadline=$((SECONDS + 10#$seconds))
+    while :; do
+        if ! running="$(su -s /bin/sh postgres -c "psql -XtAq -v ON_ERROR_STOP=1 -d squirrel" <<'SQL'
+SELECT 'running: ' || coalesce(kind, 'pipeline') || ' job, queued ' || floor(extract(epoch FROM now() - enqueued_at))::bigint || ' s ago'
+FROM queue_jobs WHERE lease_token IS NOT NULL AND visible_at > now() AND poisoned_at IS NULL ORDER BY enqueued_at, id;
+SQL
+        )"; then
+            echo "error: cannot read the job queue" >&2
+            return 2
+        fi
+        if [ -z "$running" ]; then return 0; fi
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            printf '%s\n' "$running"
+            return 1
+        fi
+        sleep 1
+    done
+}
+
 # The migration bundle runs as the database owner role (INST-2). Its connection string is in a root-only file.
 migrate() {
     local release="$1" connection
@@ -726,6 +754,7 @@ main() {
         status) cmd_status ;;
         backup) cmd_backup ;;
         os-upgrade) cmd_os_upgrade ;;
+        wait-quiet) cmd_wait_quiet "${1:-}" ;;
         wait-healthy) wait_healthy "${1:?usage: squirrel.sh wait-healthy <utc-time-before-restart>}" ;;
         *) die "usage: squirrel.sh <${COMMANDS// /|}> [args]" ;;
     esac
