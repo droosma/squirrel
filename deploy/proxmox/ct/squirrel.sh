@@ -233,7 +233,35 @@ valid_users() {
 
 valid_onoff() { [[ "$1" =~ ^(on|off)?$ ]] || reason "must be on or off"; }
 
-valid_backup() { [[ "$1" =~ ^([yYnN]|yes|no|ask)$ ]] || reason "must be yes or no"; }
+valid_backup() { [[ "$1" =~ ^([yYnN]|yes|no)$ ]] || reason "must be yes or no"; }
+
+# var_backup can also be ask, the default. A typed answer cannot.
+valid_backup_var() { [ "$1" = ask ] || valid_backup "$1"; }
+
+valid_count() { [[ "$1" =~ ^[1-9][0-9]{0,8}$ ]] || reason "must be a whole number of 1 or more, without a unit"; }
+
+valid_swap() { [[ "$1" =~ ^(0|[1-9][0-9]{0,8})$ ]] || reason "must be a whole number of MB, without a unit"; }
+
+valid_flag() { [[ "$1" =~ ^[01]$ ]] || reason "must be 0 or 1"; }
+
+valid_release() { [[ "$1" =~ ^[0-9]{2}\.[0-9]{2}$ ]] || reason "must be an Ubuntu version such as 24.04"; }
+
+valid_tags() {
+    local tag='[A-Za-z0-9_][A-Za-z0-9_+.-]*'
+    [[ "$1" =~ ^$tag([\;, ]$tag)*$ ]] || reason "must be Proxmox tags separated by ;"
+}
+
+valid_bridge() { [[ "$1" =~ ^[A-Za-z][A-Za-z0-9_.-]{0,14}$ ]] || reason "must be a network bridge name such as vmbr0"; }
+
+valid_storage_name() { [[ "$1" =~ ^[A-Za-z][A-Za-z0-9._-]*$ ]] || reason "must be a storage name"; }
+
+# A Proxmox calendar event: a keyword, or weekdays, a date and a time, of which at least one is given.
+valid_schedule() {
+    local day='(mon|tue|wed|thu|fri|sat|sun)' num='(\*|[0-9]+)((\.\.|/|,)[0-9]+)*'
+    local days="$day((\\.\\.|,)$day)*" date="($num-)?$num-$num" time="$num(:$num){0,2}"
+    local event="^(minutely|hourly|daily|weekly|monthly|quarterly|semiannually|yearly|annually|$days( $date)?( $time)?|$date( $time)?|$time)$"
+    [[ "${1,,}" =~ $event ]] || reason "must be a Proxmox schedule such as 03:00 or sat 02:00"
+}
 
 # The installer refuses these characters in a value (squirrel-install.sh, ask).
 valid_text() { [[ "$1" != *"'"* && "$1" != *$'\n'* ]] || reason "must not contain a single quote or a line break"; }
@@ -252,7 +280,7 @@ valid_ctid() {
 
 # STORAGES holds the active storages for a container disk (choose_storage). Empty: a dry run without Proxmox.
 valid_storage() {
-    [[ "$1" =~ ^[A-Za-z][A-Za-z0-9._-]*$ ]] || { reason "must be a storage name"; return 1; }
+    valid_storage_name "$1" || return 1
     [ -z "$STORAGES" ] || grep -q "^$1 " <<<"$STORAGES" || reason "is not an active storage for containers"
 }
 
@@ -285,11 +313,14 @@ prompt_valid() {
     printf -v "$var" '%s' "$value"
 }
 
-# Checks the format of every variable that is set, before the first Proxmox command. The container id and the storage
-# need Proxmox: ask_config checks them.
+# Checks the format of every variable that is set. Without a terminal, this runs before the first Proxmox command; on a
+# terminal, after the menu for an installed Squirrel. What needs Proxmox, ask_config checks.
 check_env() {
     local pair name
-    for pair in var_net:valid_net var_gateway:valid_ipv4 var_backup:valid_backup \
+    for pair in var_net:valid_net var_gateway:valid_ipv4 var_backup:valid_backup_var \
+        var_cpu:valid_count var_ram:valid_count var_swap:valid_swap var_disk:valid_count var_unprivileged:valid_flag \
+        var_version:valid_release var_hostname:valid_host var_bridge:valid_bridge var_tags:valid_tags \
+        var_template_storage:valid_storage_name var_backup_storage:valid_storage_name var_backup_schedule:valid_schedule \
         SQUIRREL_HOSTNAME:valid_host SQUIRREL_NGINX_IP:valid_ipv4 SQUIRREL_PORT:valid_port \
         SQUIRREL_ALLOWED_USERS:valid_users SQUIRREL_MEDIA:valid_onoff SQUIRREL_CLAUDE_TOKEN:valid_token \
         SQUIRREL_MS_CLIENT_ID:valid_text SQUIRREL_MS_CLIENT_SECRET:valid_text \
@@ -333,6 +364,15 @@ choose_storage() {
     prompt_valid var_storage "Storage" "$default" valid_storage
 }
 
+# check_content NAME CONTENT: the storage in the variable NAME is active and holds CONTENT. Without Proxmox: no check.
+check_content() {
+    local list
+    command -v pvesm >/dev/null || return 0
+    list="$(pvesm status --content "$2" </dev/null)" || die "pvesm status failed"
+    awk -v name="${!1}" 'NR > 1 && $1 == name && $3 == "active" {found = 1} END {exit !found}' <<<"$list" \
+        || die "$1 is not an active storage with the content $2"
+}
+
 # Asks for the config on the host and writes it to an answers file (0600) for squirrel-install.sh.
 ask_config() {
     local next=""
@@ -340,6 +380,7 @@ ask_config() {
     if command -v pvesh >/dev/null; then next="$(pvesh get /cluster/nextid </dev/null)" || die "pvesh get /cluster/nextid failed"; fi
     prompt_valid var_ctid "Container id" "$next" valid_ctid
     choose_storage
+    check_content var_template_storage vztmpl
     prompt_valid var_net "Network: dhcp or a static address such as 192.168.1.50/24" dhcp valid_net
     # Without a terminal, check_required has asked for the gateway of a static address.
     if [ "$var_net" != dhcp ]; then prompt_valid var_gateway "Gateway" "" valid_ipv4; fi
@@ -355,6 +396,7 @@ ask_config() {
     prompt_valid SQUIRREL_CLAUDE_TOKEN "Claude Code token from 'claude setup-token' (empty: summaries wait as blocked-auth)" "" valid_token secret
     if [ "$var_backup" = ask ]; then var_backup=""; fi
     prompt_valid var_backup "Daily vzdump backup job ($var_backup_schedule, storage $var_backup_storage): yes or no" no valid_backup
+    case "$var_backup" in y | Y | yes) check_content var_backup_storage backup ;; esac
     (
         umask 077
         for var in SQUIRREL_HOSTNAME SQUIRREL_NGINX_IP SQUIRREL_PORT SQUIRREL_ALLOWED_USERS SQUIRREL_MS_CLIENT_ID \
