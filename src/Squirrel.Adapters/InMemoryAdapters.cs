@@ -783,3 +783,42 @@ public sealed class InMemoryProcessingQueue(TimeProvider time) : IProcessingQueu
         public string? LeaseToken { get; set; }
     }
 }
+
+/// <summary>SettingsStore adapter in process memory, for development and tests. Thread-safe. Data is lost on restart.</summary>
+public sealed class InMemorySettingsStore : ISettingsStore
+{
+    private readonly Lock gate = new();
+    private readonly SortedDictionary<string, StoredSetting> settings = new(StringComparer.Ordinal);
+    private long version;
+
+    public Task<(long Version, IReadOnlyList<StoredSetting> Settings)> ReadAsync(CancellationToken ct)
+    {
+        lock (gate)
+        {
+            return Task.FromResult<(long, IReadOnlyList<StoredSetting>)>((version, settings.Values.Select(Copy).ToList()));
+        }
+    }
+
+    public Task<long> WriteAsync(IReadOnlyDictionary<string, StoredSetting?> changes, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            foreach (var (name, setting) in changes)
+            {
+                if (setting is null)
+                {
+                    settings.Remove(name);
+                }
+                else
+                {
+                    settings[name] = Copy(setting);
+                }
+            }
+
+            return Task.FromResult(++version);
+        }
+    }
+
+    // A database gives its own bytes, so a caller that changes an array does not change the store.
+    private static StoredSetting Copy(StoredSetting setting) => setting with { Data = [.. setting.Data] };
+}
