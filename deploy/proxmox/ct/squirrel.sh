@@ -17,6 +17,8 @@
 # Update: squirrel-update in the container. Without --version and --tarball, it installs the latest release.
 # --skip-provenance skips only the provenance check, for a tarball that you checked yourself (deploy/proxmox/README.md).
 # --dry-run prints every pct/pveam/pvesh command instead of running it.
+# The release file squirrel-lxc.sh (deploy/build-ct.sh) is this script with its release tag in RELEASE_TAG: there, an install
+# without --version uses that tag.
 set -euo pipefail
 
 APP="Squirrel"
@@ -39,6 +41,7 @@ var_backup="${var_backup:-ask}"                   # yes | no | ask: a vzdump job
 var_backup_storage="${var_backup_storage:-local}"
 var_backup_schedule="${var_backup_schedule:-03:00}"
 SQUIRREL_REPO="${SQUIRREL_REPO:-droosma/squirrel}"
+RELEASE_TAG=""   # build-ct.sh writes the tag here in the release file; empty in the repository
 
 DRY_RUN=0
 SKIP_PROVENANCE=0
@@ -82,6 +85,8 @@ parse_args() {
         esac
     done
     [ "$var_os" = ubuntu ] || die "var_os must be ubuntu (D87)"
+    # Not for --update: without --version, an update installs the latest release.
+    if [ -z "$TAG" ] && [ -z "$UPDATE_CTID" ]; then TAG="$RELEASE_TAG"; fi
     if [ -n "$UPDATE_CTID" ] && [ -n "$TAG" ] && [ -n "$TARBALL" ]; then die "--update takes --version or --tarball, not both"; fi
     if [ -z "$UPDATE_CTID" ] && [ -z "$TAG" ]; then die "give --version <tag>, for example --version v0.1.0"; fi
     if [ -n "$TARBALL" ]; then check_tarball; fi

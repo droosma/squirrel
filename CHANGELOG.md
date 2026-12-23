@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Added
+
+- Each release has the Proxmox host script as the file `squirrel-lxc.sh`, with its tag written into it, and its checksum. One address installs the newest release: `bash -c "$(curl -fsSL https://github.com/droosma/squirrel/releases/latest/download/squirrel-lxc.sh)"` (#575).
+
 ## [0.18.0] - 2026-12-23
 
 This release adds recall search, written answers with citations and a reading queue, and gives every saved item and topic to one user.
