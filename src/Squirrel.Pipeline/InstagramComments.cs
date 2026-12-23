@@ -8,7 +8,7 @@ namespace Squirrel.Pipeline;
 public sealed record CommentRead(string Text, bool IsAuthor, bool IsPinned);
 
 /// <summary>
-/// Extract for an Instagram reel (#387): runs the reel extract handler it wraps and, when the page is a reel (D129), then reads the embedded comments with yt-dlp (D75 proxy)
+/// Extract for an Instagram reel (#387): runs the reel extract handler it wraps and, when the page is a reel (D130), then reads the embedded comments with yt-dlp (D75 proxy)
 /// and keeps only the author's own replies and the pinned comment. Every other comment is dropped before storage. The kept comments go
 /// into the artifact <c>comments</c> and into <c>text</c> after the caption, so <c>follow</c> and <c>research</c> see the links.
 /// A photo post keeps the result of the wrapped handler. A comment problem never fails the item: the reason is in <c>commentsError</c>.

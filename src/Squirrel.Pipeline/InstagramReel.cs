@@ -4,7 +4,7 @@ using Squirrel.Core;
 namespace Squirrel.Pipeline;
 
 /// <summary>
-/// Whether a fetched Instagram page is a reel (D129). Instagram also shares a reel with a <c>/p/</c> link and does not redirect it,
+/// Whether a fetched Instagram page is a reel (D130). Instagram also shares a reel with a <c>/p/</c> link and does not redirect it,
 /// so the <c>og:url</c> of the page counts as well as the final URL.
 /// </summary>
 internal static class InstagramReel

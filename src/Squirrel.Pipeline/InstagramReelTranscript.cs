@@ -7,7 +7,7 @@ namespace Squirrel.Pipeline;
 /// Extract for an Instagram reel when Media is enabled (D95). Runs <see cref="InstagramCaptionExtract"/>, then downloads the audio
 /// with yt-dlp and adds the transcript to <c>text</c> after the caption. Any audio problem keeps the caption-only result
 /// and records the reason in <c>audioError</c>: the item does not fail. Only a network error throws, so the worker retries.
-/// A photo post (a <c>/p/</c> link whose page is not a reel, D129) keeps the caption result: no audio.
+/// A photo post (a <c>/p/</c> link whose page is not a reel, D130) keeps the caption result: no audio.
 /// </summary>
 public sealed class InstagramReelTranscript(InstagramCaptionExtract caption, IYtDlpRunner runner, PublicAddressProxy proxy, IAudioConverter converter, ITranscriber transcriber, MediaOptions media) : IHandler
 {
