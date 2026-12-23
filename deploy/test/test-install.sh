@@ -109,7 +109,7 @@ healthy() {
 }
 # The detailed /health answer goes only to loopback or an allowed user (SEC-6): read it inside the LXC.
 # Output is captured before the match: "cmd | grep -q" under pipefail fails when grep exits before cmd finished writing (SIGPIPE).
-health_has() { local answer; answer="$(lxc "curl -s http://127.0.0.1:8080/health")"; [[ "$answer" == *"$1"* ]]; }
+health_has() { local answer; answer="$(lxc "curl -s http://127.0.0.1:8080/health")"; [[ "$answer" == *"$1"* ]] || { echo "$answer"; return 1; }; }
 anonymous_post_is_401() {
     local headers
     headers="$(web "-D - -o /dev/null -X POST -H 'content-type: application/json' -d '{}' http://$LXC_IP:8080/api/captures")"
@@ -228,12 +228,25 @@ lxc "systemctl stop squirrel-worker; sed -i '/^SQUIRREL_MEDIA_USER=/d;/^SQUIRREL
 check "the old layout has no child users and the token in worker.env" lxc "! id squirrel-media && ! id squirrel-claude && grep -q test-claude-token /etc/squirrel/worker.env && [ ! -e /etc/squirrel/claude.env ]"
 
 echo "== Update to $V2 (data must survive)"
+# An item without an owner, as a release before item ownership left it: the worker of the new release queues the owner-backfill job for it (#570).
+lxc "su -s /bin/sh postgres -c \"psql -q -v ON_ERROR_STOP=1 squirrel -c \\\"INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client) VALUES ('unowned', 2, 'https://example.com/unowned', 'web', 'summarised', now(), now(), 'test')\\\"\""
 # A poisoned job: the worker leaves it alone, so it must still be there after the update.
 lxc "su -s /bin/sh postgres -c \"psql -q squirrel -c \\\"INSERT INTO queue_jobs (item_id, reason, attempts, poisoned_at) VALUES ('survivor', 'captured', 9, now())\\\"\""
 lxc "squirrel-update --from /root/$(basename "$(tarball "$V2")") --skip-provenance" || fail "squirrel-update exits 0"
 check "current release is $V2" current_is "$V2"
 check "/health is 200 after the update" healthy
 check "after the update: IPv6 reject rule and no squirrel_onlink table" lxc "nft list ruleset | grep -qE 'meta nfproto ipv6 reject|reject with icmpv6' && ! nft list ruleset | grep -q squirrel_onlink"
+# The job is done when the item has an owner and no job of the kind is left; a failing job stays in queue_jobs.
+backfill_done() {
+    local left
+    for _ in $(seq 30); do
+        left="$(lxc "su -s /bin/sh postgres -c \"psql -tA squirrel -c \\\"SELECT (SELECT count(*) FROM captures WHERE owner_provider IS NULL) || '/' || (SELECT count(*) FROM queue_jobs WHERE kind = 'owner-backfill')\\\"\"")"
+        [ "$left" = 0/0 ] && return 0
+        sleep 2
+    done
+    echo "items without an owner / owner-backfill jobs: $left"; lxc "tail -n 15 /var/log/squirrel/worker.log"; return 1
+}
+check "the owner backfill ran after the update and left no job" backfill_done
 check "the queue row survived the update" health_has '"queue":{"depth":0,"poisoned":1}'
 # Both use the current release ($V2), which squirrel-update would accept as "already current" without the checks.
 # --skip-provenance: only the checksum can stop these two.

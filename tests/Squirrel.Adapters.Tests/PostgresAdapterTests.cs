@@ -11,21 +11,33 @@ using Xunit.Abstractions;
 
 namespace Squirrel.Tests;
 
-/// <summary>A new database with all migrations applied, for one test class. Each test empties the tables first.</summary>
+/// <summary>
+/// A new database with all migrations applied, for one test class. Each test empties the tables first. The stores under test connect with the
+/// rights of the services on a real install (<see cref="InstalledPostgres"/>, #570).
+/// </summary>
 public sealed class PostgresDatabase : IAsyncLifetime
 {
+    /// <summary>The services' role.</summary>
     public IDbContextFactory<SquirrelDbContext> Contexts { get; private set; } = null!;
+
+    private IDbContextFactory<SquirrelDbContext> owner = null!;
 
     public async Task InitializeAsync()
     {
-        Contexts = TestServers.Contexts(await TestServers.NewPostgresDatabaseAsync());
-        await using var db = await Contexts.CreateDbContextAsync();
-        await db.Database.MigrateAsync();
+        var database = await InstalledPostgres.CreateAsync();
+        owner = TestServers.Contexts(database.OwnerConnectionString);
+        await using (var db = await owner.CreateDbContextAsync())
+        {
+            await db.Database.MigrateAsync();
+        }
+
+        await database.GrantAppRoleAsync();
+        Contexts = TestServers.Contexts(database.AppConnectionString);
     }
 
     public async Task TruncateAsync()
     {
-        await using var db = await Contexts.CreateDbContextAsync();
+        await using var db = await owner.CreateDbContextAsync();
         await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs");
     }
 
@@ -109,6 +121,36 @@ public class PostgresKnowledgeStoreTests(PostgresDatabase database) : KnowledgeS
     {
         await database.TruncateAsync();
         return (new PostgresCaptureStore(database.Contexts), new PostgresKnowledgeStore(database.Contexts));
+    }
+
+    /// <summary>
+    /// #570: the owner backfill and the move of another owner's rows work with the rights of an installed worker, which has no TEMP right
+    /// on the database. These are the two calls of the owner-backfill job.
+    /// </summary>
+    [Fact]
+    public async Task The_owner_backfill_and_the_move_work_without_the_temp_right()
+    {
+        var (items, knowledge) = await EmptyStoresAsync();
+        await using var db = await database.Contexts.CreateDbContextAsync();
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, owner_provider, owner_user_id)
+            VALUES ('old', 2, 'https://example.com/old', 'web', 'summarised', now(), now(), 'pwa/1', NULL, NULL),
+                   ('theirs', 2, 'https://example.com/theirs', 'web', 'summarised', now(), now(), 'pwa/1', 'github', '2')
+            """);
+        var ct = CancellationToken.None;
+        var me = new KnowledgeOwner("github", "1");
+        var them = new KnowledgeOwner("github", "2");
+        var topic = (await knowledge.CreateTopicAsync(me, "bees", "topic", "proposed", null, null, ct))!;
+        await knowledge.AddLinkAsync(me, new KnowledgeLink("item-topic", "theirs", topic.Id, "model", "theirs"), ct);
+        await knowledge.AddClaimAsync(me, "theirs", "their claim", null, null, ct);
+
+        Assert.Equal(1, await items.AssignMissingOwnerAsync(new ItemOwner("github", "1"), 500, ct));
+        await knowledge.MoveToItemOwnersAsync(ct);
+
+        Assert.Equal("bees", Assert.Single(await knowledge.ListTopicsAsync(them, null, ct)).Topic.Name);
+        Assert.Empty(await knowledge.ListTopicsAsync(me, null, ct));
+        Assert.Equal("their claim", Assert.Single(await knowledge.ListClaimsAsync(them, "theirs", ct)).Text);
+        Assert.False(await db.Database.SqlQuery<bool>($"SELECT has_database_privilege(current_database(), 'TEMP') AS \"Value\"").SingleAsync());
     }
 }
 
