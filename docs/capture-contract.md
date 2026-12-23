@@ -1,10 +1,14 @@
-# Capture contract v15
+# Capture contract v16
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v16
+
+v16 adds the setup in the browser for a new self-hosted server (DESIGN.md D124 to D128): the routes under `/setup`, a `setup` parameter on `GET /.auth/login/{provider}`, and 503 `setup-not-finished` on `/api/*` while a server has no admin yet. A server with an admin that does not open setup again sees no change, and the `schemaVersion` of capture bodies stays 2. See "Setup (self-hosted host only)".
 
 ## What is new in v15
 
@@ -454,6 +458,7 @@ Setting `Auth:AllowedUsers` (environment variable `Auth__AllowedUsers`): comma-s
 |---|---|---|
 | 401 | Not logged in | none. Never a redirect, and no `Location` header. |
 | 403 | Logged in, but not on the allow-list | none |
+| 503 | **(v16)** Setup is open and there is no active admin yet (self-hosted host) | `{ "error": "setup-not-finished", "message": "<text>" }` |
 
 **(v2)** These rules apply to every endpoint in this file, also the new ones. **(v14)** The one exception is `/api/access-request`, which is for a caller without access.
 The server checks authentication and the allow-list first. It answers 401 or 403 before it reads the body, validates parameters or looks up an item. So a 404 never tells an unauthorized caller that an id exists.
@@ -475,7 +480,7 @@ Both hosts apply the 403 and 415 checks with the same code (`WriteRules` in Core
 
 | Route | Behavior |
 |---|---|
-| `GET /.auth/login/{provider}` | Starts the login with `aad` (Microsoft) or `github`. After login, redirects to `post_login_redirect_uri`, else to `/`. A provider that is not enabled returns 404. |
+| `GET /.auth/login/{provider}` | Starts the login with `aad` (Microsoft) or `github`. After login, redirects to `post_login_redirect_uri`, else to `/`. A provider that is not enabled returns 404. **(v16)** Self-hosted: the parameter `setup=<ticket>` is for "Setup (self-hosted host only)". |
 | `POST /.auth/logout` | Self-hosted host. Ends the session, then redirects (302) to `post_logout_redirect_uri` (query string), else to `/`. The same origin check as "Request checks" applies (403 without a body). (SEC-3) |
 | `GET /.auth/logout` | Self-hosted host: does not end the session. Returns an HTML page with a logout button that sends the POST above, so a plain link still works. SWA: ends the session and redirects. |
 | `GET /.auth/me` | Returns the current user (below). Always 200. |
@@ -682,7 +687,7 @@ A setting has a **stored** value, which an admin saved in the app, or only the *
 | `instanceOwner` (internal) | `Auth:Owner` and `Knowledge:Owner` | string | `provider:userId` (see "Allow-list") | no |
 
 - `instanceOwner` is internal: the server writes it. `GET` does not return it, and `PUT` and the check refuse it as an unknown name.
-- A stored `publicAddress` also sets `AllowedHosts` to its host name, `localhost` and `127.0.0.1`. Without a `PublicAddress` key, the server value of `publicAddress` is `https://` and the first name in `AllowedHosts` that is not `localhost`, `127.0.0.1` or `*`.
+- A stored `publicAddress` also sets `AllowedHosts` to its host name, `localhost` and `127.0.0.1`. **(v16)** While setup is open, the host also accepts its own IP addresses as host names. Without a `PublicAddress` key, the server value of `publicAddress` is `https://` and the first name in `AllowedHosts` that is not `localhost`, `127.0.0.1` or `*`.
 - `speech.endpoint` and `speech.key` are stored both or neither. When both are stored, `Media:Transcriber` is `azure-speech`.
 
 ### GET /api/settings (v15)
@@ -745,6 +750,161 @@ Response 200: `{ "checks": { "github": "valid" } }`, one entry for each of these
 | `claude` | Only the format of the token. No entry for `null`. |
 
 Each entry is `valid`, `wrong` or `unreachable`. `unreachable` (the provider gives no usable answer) is a warning: it does not stop a save.
+
+## Setup (self-hosted host only)
+
+**(v16)** An operator sets up a new server in the browser on the local network. The Functions host maps none of the routes in this section (D47).
+
+### When setup is open
+
+A setup key opens setup (DESIGN.md D124). The installer makes the first one, and `squirrel-setup` on the server makes a new one. Setup is open when a key was made, and there is no active admin (see "Who has access") or `squirrel-setup` opened setup again. When the host cannot read the setup state, setup is closed.
+
+A server with an active admin on which nobody ran `squirrel-setup` never has setup open.
+
+While setup is open and there is no active admin:
+
+- Every `/api/*` request answers 503 `setup-not-finished`, before the caller check.
+- A direct request from the local network for `/` answers 302 to `/setup`.
+
+A server that has an active admin keeps serving `/` and `/api/*` as before while setup is open again.
+
+### Who can reach the routes
+
+A request is **from the local network** when all of these hold (D125):
+
+- The peer address of the connection is private or link-local.
+- The peer is not the nginx address (a trusted proxy).
+- It has no `Forwarded`, `X-Forwarded-*` or `X-Real-IP` header.
+- Its host is one of the server's own IP addresses, not a name.
+
+The host checks the peer as it is, before it applies forwarded headers.
+
+| Route | Who can reach it |
+|---|---|
+| `GET /setup` | The local network |
+| `POST /setup/unlock` | The local network |
+| `GET /setup/state` | The local network, with a setup session |
+| `PUT /setup/settings` | The local network, with a setup session |
+| `POST /setup/check` | The local network, with a setup session |
+| `POST /setup/public-check` | The local network, with a setup session |
+| `GET /setup/public-check/{nonce}` | Anyone who has an unused nonce, also through nginx. No session |
+| `POST /setup/apply` | The local network, with a setup session |
+| `POST /setup/claim` | The local network, with a setup session |
+| `GET /.auth/login/{provider}?setup=<ticket>` | Anyone, also through nginx. Only an unused ticket gives more than a normal sign-in |
+
+The host checks in this order:
+
+1. Setup is open and the caller can reach the route. Else 404, the same answer as for a path that does not exist. This also holds for `/setup.html` and every other path under `/setup/`.
+2. The setup session, where the table asks for one. Else 401 without a body.
+3. For POST and PUT, the checks of "Request checks": 403 `forbidden-origin`, 415, 413.
+4. The rules of the route.
+
+So every route below can also answer 404, a route with a session can answer 401, and a POST or PUT can answer 403, 415 or 413. The scripts of the page (`setup.js`, `lib/setup.js`) are static files like the other scripts and hold no secret.
+
+The host never writes the key, the session cookie, a nonce, a ticket or a secret value to a log. Every answer under `/setup` has `Cache-Control: no-store`.
+
+### GET /setup
+
+200: the setup page (HTML).
+
+### POST /setup/unlock
+
+Body: `{ "key": "<text>" }`. Spaces around the key and the case of its letters do not matter.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The key is right. It is now used up: the same key is wrong from then on. | none, and the session cookie |
+| 400 | The key is wrong or used | `{ "error": "wrong-key", "message": "<text>" }` |
+| 400 | The body is not a JSON object with a text `key` | `{ "error": "invalid-body", "message": "<text>" }` |
+| 410 | The key is right but older than 24 hours | `{ "error": "expired-key", "message": "<text>" }` |
+| 429 | The address is locked | `{ "error": "locked", "message": "<text>" }` and `Retry-After` in seconds |
+
+Five wrong keys from one address lock that address for 15 minutes. While it is locked, every unlock from it answers 429, also with the right key. The count is in memory.
+
+The session cookie is `HttpOnly`, `SameSite=Strict` and has the path `/setup`. It is not `Secure`, because the local network has no HTTPS (D128). It is valid for 1 hour, and it survives a restart of the host. A new key ends every older session.
+
+### GET /setup/state
+
+200:
+
+```json
+{ "settings": { "publicAddress": { "source": "stored", "isSet": true, "value": "https://squirrel.example.com", "updatedAt": "2026-12-23T12:00:00.000Z" } },
+  "publicCheck": { "result": "no-https", "detail": "proxy_set_header X-Forwarded-Proto $scheme;" } }
+```
+
+`settings` has the shape and the rules of `GET /api/settings`, so it holds no secret. `publicCheck` is `null` until the first `POST /setup/public-check`, then the last check:
+
+| `result` | Meaning | `detail` |
+|---|---|---|
+| `pending` | No request arrived yet | `null` |
+| `expired` | No request arrived in 2 minutes | `null` |
+| `wrong-proxy` | The request did not come from the nginx address | the address that was seen |
+| `no-https` | No `X-Forwarded-Proto: https` | the nginx line that is missing |
+| `wrong-host` | The host name is not the one of `publicAddress` | the host name that was seen |
+| `ok` | Address, HTTPS and host name are right | `null` |
+
+When more than one thing is wrong, `result` is the first one in the order of the table.
+
+### PUT /setup/settings
+
+The body, the names and the checks of `PUT /api/settings`, with the same code. Differences: it does not restart the host (`POST /setup/apply` does), and it does not ask for a working login, so the steps can be saved one at a time.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The changes are stored | `{ "restarting": false }` |
+| 400 | As for `PUT /api/settings` | `invalid-body` or `invalid-setting` |
+| 503 | The key file is missing or not usable. Nothing is stored. | `{ "error": "no-settings-key", "message": "<text>" }` |
+
+### POST /setup/check
+
+The body, the answers and the 200 and 400 rows of `POST /api/settings/check`, with the same code.
+
+### POST /setup/public-check and GET /setup/public-check/{nonce}
+
+The server cannot call its own public address, so the browser does. `POST` has no body. The page opens the address from the answer in a new tab, and reads the result from `GET /setup/state`.
+
+| Status of `POST` | When | Body |
+|---|---|---|
+| 200 | A new check started. It replaces an older one. | `{ "url": "https://<publicAddress>/setup/public-check/<nonce>" }` |
+| 409 | `publicAddress` has no value | `{ "error": "no-public-address", "message": "<text>" }` |
+
+`GET /setup/public-check/{nonce}` works once, for 2 minutes. It accepts any peer and any host name, and it records the result.
+
+| Status of `GET` | When | Body |
+|---|---|---|
+| 200 | The nonce is unused and not expired | a short HTML page: go back to the setup page |
+| 404 | Any other nonce, also a second request with the same one | none |
+
+### POST /setup/apply
+
+No body. The host restarts with the stored settings (D120). The session stays valid.
+
+| Status | When | Body |
+|---|---|---|
+| 202 | The restart starts | `{ "restarting": true }` |
+| 409 | No login is complete (see `PUT /api/settings`) | `{ "error": "no-login", "message": "<text>" }` |
+
+### POST /setup/claim
+
+Body: `{ "provider": "aad" | "github" }`. Gives the address at which the operator signs in to become the admin.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | | `{ "url": "https://<publicAddress>/.auth/login/<provider>?setup=<ticket>" }` |
+| 400 | The body is not a JSON object with a known `provider` | `{ "error": "invalid-body", "message": "<text>" }` |
+| 409 | The login of this provider is not enabled on the running host, or `publicAddress` has no value | `{ "error": "no-login", "message": "<text>" }` |
+
+A ticket works once, for 10 minutes, and only while setup is open with the same key. The host carries it through the login in the protected login state, not in a cookie.
+
+A sign-in with a valid ticket ends setup (below). A sign-in with a used, expired or older ticket, or without one, is a normal sign-in: it gives no role and no access that the user did not have. Two sign-ins with one ticket make one admin.
+
+### The end of setup and opening it again
+
+**End.** The first sign-in with a valid ticket does three things in one transaction: it uses up the ticket, it makes the user an active admin, and it completes setup. It also stores `instanceOwner` when none is set, and it asks for the root action `close-setup` (D121), which closes the firewall (D126). From then on every `/setup` route answers 404.
+
+**Without a sign-in.** The firewall closes 24 hours after `squirrel-setup` opened it. The server then cannot be reached from the local network. Run `squirrel-setup` again.
+
+**Open again.** `squirrel-setup` on the server makes a new key, opens the firewall and prints the address and the key. On a server with an admin it asks for a confirmation first. This is the way back in when no admin can sign in. A new key ends all older sessions and tickets. The sign-in with a ticket adds or activates an admin; other users and `instanceOwner` stay as they are.
 
 ## Endpoints
 
