@@ -5,6 +5,7 @@
 // Every value from the API or a share is set with textContent (D21).
 import { isHttpUrl, normalizeNote, resolveUrl, STATE, linksOf, summaryOf } from './lib/capture.js';
 import { deleteRecord, listAll, putRecord } from './lib/db.js';
+import { showAccessRequest } from './lib/access-request.js';
 import { createDraft, draftKeys } from './lib/draft.js';
 import { buildQuery, editBody, failureMessage, fetchCounts, FROM_STEPS, hasFilters, linkCountLabel, matchesFilters, parseFilters, queueItem, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
@@ -42,12 +43,15 @@ const LOCAL_LABEL = {
   [STATE.rejected]: 'rejected',
 };
 
-// Signed out: the welcome page replaces the filters and the server list. The outbox ("On this device") stays.
+// Signed out: the welcome page replaces the filters and the server list. Signed in without access: the access request
+// replaces them, on a host that has one. The outbox ("On this device") stays.
 async function showAuthProblem(banner) {
   const welcome = await showAuth(banner, $('welcome'));
   if (welcome) $('welcome-art').replaceChildren(squirrelArt(document, 'burying', 240));
-  $('filters').hidden = welcome || itemId !== null;
-  $('saved-section').hidden = welcome;
+  const noAccess = !welcome && await showAccessRequest($('access-request'));
+  if (noAccess) banner.hidden = true;
+  $('filters').hidden = welcome || noAccess || itemId !== null;
+  $('saved-section').hidden = welcome || noAccess;
 }
 
 startServiceWorker();

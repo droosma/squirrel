@@ -33,6 +33,7 @@ const SHELL_FILES = [
   '/topics.js',
   '/ask.js',
   '/queue.js',
+  '/lib/access-request.js',
   '/lib/add-dialog.js',
   '/lib/after-save.js',
   '/lib/ask.js',

@@ -16,12 +16,14 @@ builder.Services.AddSingleton<LiveProgressHub>();
 builder.Services.AddSquirrelAdapters(config);
 // The stored users decide who has access (D113). Cosmos has no user store (D47), so there the allow-list stays the rule.
 var allowList = AllowList.Parse(config["Auth:AllowedUsers"]);
-if (builder.Services.Any(d => d.ServiceType == typeof(IUserStore)))
+var hasUsers = builder.Services.Any(d => d.ServiceType == typeof(IUserStore));
+if (hasUsers)
 {
     builder.Services.AddSingleton(allowList);
     builder.Services.AddSingleton<UserAccess>();
     builder.Services.AddSingleton<IAccessPolicy>(sp => sp.GetRequiredService<UserAccess>());
     builder.Services.AddHostedService<UserAccessRefresh>();
+    builder.Services.AddSingleton<AccessRequests>();
 }
 else
 {
@@ -102,6 +104,11 @@ if (hasTokens)
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = LiveEndpoints.KeepAlive });
 
 app.MapSquirrelAuth();
+
+if (hasUsers)
+{
+    app.MapSquirrelAccessRequests();
+}
 
 // The shared Capture endpoints (D25). Identity comes only from the login cookie, never from a request header.
 // The guards check the caller, origin, content type and size before an endpoint reads the body (SEC-3, SEC-4).

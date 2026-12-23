@@ -1,0 +1,80 @@
+// The start page of a signed-in user without access (contract v14, "Access requests"): ask once, then wait for an admin.
+// All text is set with textContent (D21).
+import { logoutForm } from './page.js';
+
+export const REQUEST_URL = '/api/access-request';
+export const POLL_MS = 10000;
+
+let timer = null; // at most one next check, however often the page reports the auth problem
+
+/**
+ * Shows the request state in `panel` and returns true. False when there is nothing to ask: the caller has access,
+ * the host has no access requests (Azure, D47) or it cannot be reached.
+ */
+export async function showAccessRequest(panel, reload = () => location.reload()) {
+  const res = await call('GET');
+  const status = res?.status === 200 ? (await res.json().catch(() => null))?.status : null;
+  if (!status) return false;
+  render(panel, status, reload);
+  return true;
+}
+
+async function call(method) {
+  try {
+    return await fetch(REQUEST_URL, { method, credentials: 'same-origin', redirect: 'manual' });
+  } catch {
+    return null;
+  }
+}
+
+function element(tag, textContent) {
+  const el = document.createElement(tag);
+  el.textContent = textContent;
+  return el;
+}
+
+function render(panel, status, reload, problem = '') {
+  const parts = [element('h1', 'You have no access yet')];
+  if (status === 'none') {
+    const button = element('button', 'Ask for access');
+    button.type = 'button';
+    button.addEventListener('click', () => ask(panel, button, reload));
+    parts.push(button);
+  } else {
+    parts.push(element('p', status === 'requested' ? 'Waiting for an admin' : 'An admin declined your request.'));
+  }
+  const note = element('p', problem);
+  note.setAttribute('role', 'status');
+  parts.push(note, logoutForm('Log out'));
+  panel.replaceChildren(...parts);
+  panel.hidden = false;
+  if (status === 'requested') schedule(panel, reload);
+}
+
+async function ask(panel, button, reload) {
+  button.disabled = true;
+  const res = await call('POST');
+  if (res?.status === 204) {
+    // Read the state back: the row can be one that was declined before.
+    if (!await showAccessRequest(panel, reload)) render(panel, 'requested', reload);
+    return;
+  }
+  const error = res ? (await res.json().catch(() => null))?.error : null;
+  if (error === 'has-access' || res?.status === 401) return reload();
+  const problem = error === 'too-many-requests' ? 'Too many requests are open. Try again later.'
+    : error === 'no-admin' ? 'This server has no admin yet, so nobody can accept a request.'
+    : 'Could not send the request. Try again.';
+  render(panel, 'none', reload, problem);
+}
+
+// 409: the admin accepted. 401: signed out elsewhere. Both: load the page again, which shows the right view.
+function schedule(panel, reload) {
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    const res = await call('GET');
+    if (res?.status === 409 || res?.status === 401) return reload();
+    const status = res?.status === 200 ? (await res.json().catch(() => null))?.status : null;
+    if (status && status !== 'requested') render(panel, status, reload);
+    else schedule(panel, reload); // still waiting, offline or a server error
+  }, POLL_MS);
+}

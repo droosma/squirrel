@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Added
 
+- A signed-in user without access to a self-hosted server can press "Ask for access" on the start page and sees the state of the request (#589). There is no screen or API to accept a request yet.
 - Each release has the Proxmox host script as the file `squirrel-lxc.sh`, with its tag written into it, and its checksum. One address installs the newest release: `bash -c "$(curl -fsSL https://github.com/droosma/squirrel/releases/latest/download/squirrel-lxc.sh)"` (#575).
 - `squirrel.sh wait-quiet <seconds>` waits until no job runs, so you can update without cutting off a long transcription (#578).
 - The Proxmox host script checks every install answer and variable, shows a summary without secrets and asks `Continue? [y/N]` before it changes anything. It also asks for the container id, storage and network. `--yes` skips the confirmation (#577).
