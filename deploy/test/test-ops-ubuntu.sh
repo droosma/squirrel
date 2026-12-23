@@ -63,6 +63,59 @@ check "children: worker cannot become root" '! su -s /bin/sh squirrel-worker -c 
 check "children: token only in claude.env" '[ "$(grep -rl tok-test /etc/squirrel)" = /etc/squirrel/claude.env ]'
 check "children: second run changes no file" '[ "$(hashes)" = "$first" ]'
 
+# Settings key and root requests (D119, D121). No systemd here: a stub records the systemctl calls of `tools`.
+KEY=/etc/squirrel/settings.key
+REQ=/var/lib/squirrel/requests
+MODEL=/var/lib/squirrel-models/ggml-small.bin
+useradd --system --user-group squirrel
+# The first run is `runtime`, the second is `tools`: both call ensure_settings.
+bash "$SH" runtime > /tmp/settings.log 2>&1 || { tail -n 20 /tmp/settings.log; fail=1; }
+check "settings: runtime makes a key of 32 bytes" '[ "$(stat -c %s $KEY)" = 32 ]'
+key="$(sha256sum $KEY)"
+printf '#!/bin/sh\necho "$@" >> /tmp/systemctl.log\n' > /usr/local/sbin/systemctl
+chmod 0755 /usr/local/sbin/systemctl
+mkdir -p /tmp/tools/deploy && ln -s /repo/proxmox /tmp/tools/deploy/proxmox
+bash "$SH" tools /tmp/tools > /tmp/tools.log 2>&1 || { tail -n 20 /tmp/tools.log; fail=1; }
+rm /usr/local/sbin/systemctl
+check "settings: the second run keeps the key" '[ "$(sha256sum $KEY)" = "$key" ]'
+stat -c '     %U:%G %a %n' $KEY $REQ
+check "settings: key is root:squirrel-settings 0640" '[ "$(stat -c "%U:%G %a" $KEY)" = "root:squirrel-settings 640" ]'
+check "settings: requests folder is squirrel 0700" '[ "$(stat -c "%U:%G %a" $REQ)" = "squirrel:squirrel 700" ]'
+for user in squirrel squirrel-worker; do
+    check "settings: $user can read the key" 'su -s /bin/sh $user -c "cat $KEY" >/dev/null'
+done
+for user in squirrel-media squirrel-browser squirrel-claude; do
+    check "settings: $user cannot read the key" 'id $user >/dev/null && ! su -s /bin/sh $user -c "cat $KEY" >/dev/null 2>&1'
+done
+check "requests: both units installed, the path unit enabled" '[ -f /etc/systemd/system/squirrel-requests.path ] && [ -f /etc/systemd/system/squirrel-requests.service ] && grep -qx "enable --now squirrel-requests.path" /tmp/systemctl.log'
+
+# A fake release and model, so the action whisper-model needs no download.
+mkdir -p /opt/squirrel/current/whisper
+echo fake-model > /tmp/model.bin
+echo "$(sha256sum /tmp/model.bin | cut -d " " -f 1)  ggml-small.bin" > /opt/squirrel/current/whisper/ggml-small.bin.sha256
+requests() { out="$(SQUIRREL_WHISPER_MODEL_URL=file:///tmp/model.bin bash /usr/local/lib/squirrel/squirrel.sh requests 2>&1)"; rc=$?; printf '     %s\n' "${out//$'\n'/$'\n     '}"; }
+ask() { su -s /bin/sh squirrel -c "$1"; }
+ask "touch $REQ/whisper-model"
+requests
+check "requests: whisper-model runs the action once" '[ $rc = 0 ] && [ "$(grep -c "downloading ggml-small.bin" <<< "$out")" = 1 ] && cmp /tmp/model.bin $MODEL'
+check "requests: the file is removed" '[ -z "$(ls -A $REQ)" ]'
+requests
+check "requests: an empty folder does nothing" '[ $rc = 0 ] && [ -z "$out" ]'
+rm -f $MODEL
+echo keep > /tmp/victim
+ask "touch $REQ/unknown $REQ/.hidden && ln -s /tmp/victim $REQ/whisper-model && mkdir $REQ/close-setup && ln -s /tmp $REQ/dirlink"
+# No file can be named "../x": the nearest is a link that points to ../x, outside the folder.
+ask "ln -s ../x $REQ/x"
+touch /var/lib/squirrel/x
+requests
+check "requests: a link, a folder and unknown names run no action" '[ $rc = 0 ] && ! grep -q "^==> Request" <<< "$out" && [ ! -e $MODEL ]'
+check "requests: they are all deleted" '[ -z "$(ls -A $REQ)" ]'
+check "requests: nothing outside the folder changed" '[ "$(cat /tmp/victim)" = keep ] && [ -e /var/lib/squirrel/x ] && [ -d /tmp ]'
+ask "touch $REQ/close-setup $REQ/whisper-model"
+echo "0000000000000000000000000000000000000000000000000000000000000000  ggml-small.bin" > /opt/squirrel/current/whisper/ggml-small.bin.sha256
+requests
+check "requests: a failed action fails the run, the other request still runs" '[ $rc = 1 ] && grep -q "nothing to close" <<< "$out" && [ -z "$(ls -A $REQ)" ] && [ ! -e $MODEL ]'
+
 # yt-dlp
 bash "$REPO/squirrel-ytdlp-update.sh" > /tmp/ytdlp.log 2>&1 || { tail -n 20 /tmp/ytdlp.log; fail=1; }
 check "yt-dlp: installed" '/usr/local/lib/squirrel/ytdlp/yt-dlp --version >/dev/null'

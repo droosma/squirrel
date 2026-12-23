@@ -1,0 +1,7 @@
+# Runs as root, started by squirrel-requests.path (DESIGN.md D121). Only the fixed names of `squirrel.sh requests` do anything.
+[Unit]
+Description=Squirrel root actions that the web host asked for
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/squirrel/squirrel.sh requests

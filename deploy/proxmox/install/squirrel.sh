@@ -13,6 +13,7 @@
 #                         libc6 or postgresql-16 changed), then the media tools (squirrel-install.sh, squirrel-update and CI use it)
 #   squirrel.sh browser   installs agent-browser and the pinned Chrome it drives (x86_64 only), the browser child user and worker.env lines (runtime runs it too)
 #   squirrel.sh utf8      converts a SQL_ASCII database to UTF8 (a no-op on a UTF8 database; runtime and squirrel-update run it too)
+#   squirrel.sh requests  runs the root actions that the web host asked for (squirrel-requests.service runs it, D121)
 #   squirrel.sh wait-quiet <seconds>   waits until no job runs, so an update does not cut one off (0 = check once).
 #                         Exit 0 quiet, 1 still busy (prints the kind and age of each running job), 2 the check failed
 #
@@ -260,19 +261,20 @@ release_options() {
 # Copies this script, the installer and the systemd units from a release folder (a new inode, so a running copy is not changed).
 # cmd_update runs it twice: the old script installs its own file list, then `squirrel.sh tools` of the new script installs the new list.
 install_tools() {
-    local release="$1" cmd script service
+    local release="$1" cmd script unit
     mkdir -p "$LIB_DIR"
     for script in squirrel.sh squirrel-install.sh squirrel-onlink6.sh squirrel-ytdlp-update.sh squirrel-media-selftest.sh squirrel-browser-selftest.sh squirrel-claude-run.sh yt-dlp-public.key; do
         cp "$release/deploy/proxmox/install/$script" "$LIB_DIR/.$script.new"
         chmod 0755 "$LIB_DIR/.$script.new"
         mv -f "$LIB_DIR/.$script.new" "$LIB_DIR/$script"
     done
-    for service in $SERVICES; do
-        cp "$release/deploy/proxmox/install/$service.service" "/etc/systemd/system/.$service.service.new"
-        chmod 0644 "/etc/systemd/system/.$service.service.new"
-        mv -f "/etc/systemd/system/.$service.service.new" "/etc/systemd/system/$service.service"
+    for unit in squirrel-web.service squirrel-worker.service squirrel-requests.service squirrel-requests.path; do
+        cp "$release/deploy/proxmox/install/$unit" "/etc/systemd/system/.$unit.new"
+        chmod 0644 "/etc/systemd/system/.$unit.new"
+        mv -f "/etc/systemd/system/.$unit.new" "/etc/systemd/system/$unit"
     done
     systemctl daemon-reload
+    systemctl enable --now squirrel-requests.path >/dev/null
     for cmd in $COMMANDS; do ln -sfn "$LIB_DIR/squirrel.sh" "/usr/local/bin/squirrel-$cmd"; done
     ln -sfn "$LIB_DIR/squirrel-ytdlp-update.sh" /usr/local/bin/squirrel-ytdlp-update
     ln -sfn "$LIB_DIR/squirrel-media-selftest.sh" /usr/local/bin/squirrel-media-selftest
@@ -430,6 +432,58 @@ match_claude_env() {
         printf "SQUIRREL_CLAUDE_TOKEN='%s'\nCLAUDE_CODE_OAUTH_TOKEN='%s'\n" "$token" "$token" >> "$WORKER_ENV"
     fi
     return 0
+}
+
+SETTINGS_KEY=/etc/squirrel/settings.key
+REQUESTS=/var/lib/squirrel/requests
+
+# D119, D121: the key of the stored settings (made once, never replaced; readable by the two services only) and the folder in
+# which the web host asks for a root action. `tools` and `runtime` both call it, so the update by an older script gets it too.
+# Does nothing before the service users exist (the first install runs `runtime` before create_users).
+ensure_settings() {
+    local user
+    { id squirrel && id squirrel-worker; } >/dev/null 2>&1 || return 0
+    getent group squirrel-settings >/dev/null || groupadd --system squirrel-settings
+    for user in squirrel squirrel-worker; do usermod -aG squirrel-settings "$user"; done
+    mkdir -p "$(dirname "$SETTINGS_KEY")"
+    if [ ! -e "$SETTINGS_KEY" ]; then
+        (umask 077; head -c 32 /dev/urandom > "$SETTINGS_KEY.new")
+        mv "$SETTINGS_KEY.new" "$SETTINGS_KEY"
+    fi
+    chown root:squirrel-settings "$SETTINGS_KEY"
+    chmod 0640 "$SETTINGS_KEY"
+    # The parent stays root's, so the web host cannot replace the requests folder with a link.
+    mkdir -p "$REQUESTS"
+    chown root:root "$(dirname "$REQUESTS")"
+    chmod 0755 "$(dirname "$REQUESTS")"
+    chown squirrel:squirrel "$REQUESTS"
+    chmod 0700 "$REQUESTS"
+}
+
+# The action close-setup. Nothing opens a setup port yet, so there is nothing to close: #613 fills this in.
+close_setup() { log "Setup is not open: nothing to close"; }
+
+# D121: the web host has no root. An empty file of a fixed name asks for one fixed action. This runs as root in a folder that
+# the web host writes: it never reads a file, never follows a link and passes nothing from the folder to an action.
+cmd_requests() {
+    local file name failed=0
+    shopt -s nullglob dotglob
+    for file in "$REQUESTS"/*; do
+        name="${file##*/}"
+        case "$name" in
+            whisper-model | close-setup)
+                if [ -f "$file" ] && [ ! -L "$file" ]; then
+                    rm -f -- "$file"
+                    log "Request $name"
+                    # A process of its own, so a failed action stops at its error and the other requests still run.
+                    bash "${BASH_SOURCE[0]}" "$name" || failed=1
+                    continue
+                fi ;;
+        esac
+        printf 'warning: request %q deleted, no action\n' "$name" >&2
+        rm -rf -- "$file"
+    done
+    return "$failed"
 }
 
 # D83: older guests poll only default,media and know no knowledge owner. Called from ensure_media, which the update of every older release
@@ -743,13 +797,15 @@ main() {
         fetch) cmd_fetch "$@" ;;
         # The update of v0.16.1 and older calls only `tools` and `runtime` of this script, so the UTF8 conversion (#433) runs here too.
         # Without a running PostgreSQL (CI image, first install before the package starts) there is nothing to convert.
-        runtime) stamp="$(pg_stamp)"; ensure_runtime; settle_postgresql "$stamp"; ensure_media; if ! (ensure_browser); then echo "warning: the browser is not installed, run squirrel.sh browser to see why" >&2; fi; if pg_running; then ensure_utf8_database; fi ;;
+        runtime) stamp="$(pg_stamp)"; ensure_runtime; settle_postgresql "$stamp"; ensure_media; if ! (ensure_browser); then echo "warning: the browser is not installed, run squirrel.sh browser to see why" >&2; fi; if pg_running; then ensure_utf8_database; fi; ensure_settings ;;
         utf8) ensure_utf8_database ;;
         media) ensure_media ;;
         browser) ensure_browser ;;
         children) ensure_children ;;
         whisper-model) ensure_whisper_model ;;
-        tools) install_tools "${1:?usage: squirrel.sh tools <release-dir>}" ;;
+        tools) install_tools "${1:?usage: squirrel.sh tools <release-dir>}"; ensure_settings ;;
+        requests) cmd_requests ;;
+        close-setup) close_setup ;;
         rollback) cmd_rollback ;;
         status) cmd_status ;;
         backup) cmd_backup ;;
