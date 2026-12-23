@@ -105,6 +105,61 @@ public class WorkerHostTests
     }
 
     [Fact]
+    public async Task A_settings_change_during_a_job_stops_the_worker_after_the_job_and_counts_no_second_attempt()
+    {
+        using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var cli = new FakeClaudeCli(() =>
+        {
+            started.Set();
+            release.Wait(TimeSpan.FromSeconds(60));
+            return FakeClaudeCli.Success("A page about Rust ownership.");
+        });
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration.AddInMemoryCollection(Settings);
+        builder.Services.AddSquirrelStorage(builder.Configuration);
+        builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
+        builder.Services.Replace(ServiceDescriptor.Singleton<IClaudeCli>(cli));
+        var fetch = builder.Services.First(d => d.ServiceType == typeof(IHandler));
+        builder.Services.Remove(fetch);
+        builder.Services.Insert(0, ServiceDescriptor.Singleton<IHandler>(new FakeHandler(PipelineSteps.Fetch, "GenericHttpFetch", c =>
+        {
+            c.Page = new FetchedPage(new Uri(c.Item.Url), "text/html", ReadabilityExtractTests.Article(ReadabilityExtractTests.ArticleText));
+            return StepOutcome.Done([]);
+        })));
+        // As Program.cs does with a store version it read at start.
+        builder.Services.AddHostedService(sp => new SettingsWatcher(sp.GetRequiredService<ISettingsStore>(), 0,
+            sp.GetRequiredService<PipelineWorker>().DrainAsync, sp.GetRequiredService<IHostApplicationLifetime>()));
+        using var host = builder.Build();
+        var store = host.Services.GetRequiredService<ICaptureStore>();
+        var queue = (InMemoryProcessingQueue)host.Services.GetRequiredService<IProcessingQueue>();
+        var stopping = host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+        await store.CreateIfAbsentAsync(Items.New("running", url: "https://example.com/a"), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Items.New("waiting", url: "https://example.com/b"), CancellationToken.None);
+        await queue.EnqueueAsync(new ProcessingMessage("running", ProcessingReason.Captured), CancellationToken.None);
+        await host.StartAsync();
+        Assert.True(started.Wait(TimeSpan.FromSeconds(10)));
+
+        await host.Services.GetRequiredService<ISettingsStore>().WriteAsync(new Dictionary<string, StoredSetting?>(), CancellationToken.None);
+        await queue.EnqueueAsync(new ProcessingMessage("waiting", ProcessingReason.Captured), CancellationToken.None);
+        await Task.Delay(SettingsWatcher.Interval + TimeSpan.FromSeconds(1));
+        Assert.False(stopping.IsCancellationRequested);
+        release.Set();
+        for (var i = 0; i < 200 && !stopping.IsCancellationRequested; i++)
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.True(stopping.IsCancellationRequested);
+        await host.StopAsync();
+        Assert.Equal("summarised", (await store.GetAsync("running", CancellationToken.None))!.Status);
+        Assert.Single(cli.Calls);
+        // The job that ran is completed (no retry; only its follow-up step is queued). The job after the change was never claimed.
+        Assert.Equal([("waiting", ProcessingReason.Captured), ("running", ProcessingReason.Reprocess)], queue.Messages.Select(m => (m.ItemId, m.Reason)));
+        Assert.Equal("captured", (await store.GetAsync("waiting", CancellationToken.None))!.Status);
+    }
+
+    [Fact]
     public async Task A_settled_run_on_a_queued_item_sets_the_estimate()
     {
         using var host = Build(new FakeClaudeCli(() => FakeClaudeCli.Success("A page about Rust ownership.")));

@@ -125,7 +125,8 @@ public static class WorkerSetup
         services.AddSingleton<IKindJob, AskAnswerJob>();
         services.AddHostedService<KnowledgeMoveStarter>();
         services.AddHostedService<OwnerBackfillStarter>();
-        services.AddHostedService<PipelineWorker>();
+        services.AddSingleton<PipelineWorker>();
+        services.AddHostedService(sp => sp.GetRequiredService<PipelineWorker>());
         services.AddHostedService<HeartbeatWriter>();
     }
 
@@ -201,17 +202,27 @@ public sealed class HeartbeatWriter(IHeartbeatStore heartbeats, TimeProvider tim
 
 /// <summary>
 /// The worker loop: claim a job and process it; when the queue is empty, wait PollInterval. Every SweepInterval, run the sweep (D19).
-/// One job at a time. An unexpected error is logged and the loop goes on after PollInterval.
+/// One job at a time. An unexpected error is logged and the loop goes on after PollInterval. <see cref="DrainAsync"/> ends the loop between jobs.
 /// </summary>
 public sealed class PipelineWorker(JobProcessor processor, Sweeper sweeper, WorkerOptions options, ClaudeOptions claude, TimeProvider time, ILogger<PipelineWorker> logger)
     : BackgroundService
 {
+    private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private volatile bool draining;
+
+    /// <summary>Claims no new job. The task ends when the job that runs now is done.</summary>
+    public Task DrainAsync()
+    {
+        draining = true;
+        return drained.Task;
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         logger.LogInformation("Worker started. User agent: {UserAgent}. Claude Code: {Path}, model {Model}.",
             GenericHttpFetch.UserAgent, claude.Path, claude.Model.Length > 0 ? claude.Model : "(CLI default)");
         var nextSweep = time.GetUtcNow() + options.SweepInterval;
-        while (!stoppingToken.IsCancellationRequested)
+        while (!stoppingToken.IsCancellationRequested && !draining)
         {
             try
             {
@@ -243,6 +254,8 @@ public sealed class PipelineWorker(JobProcessor processor, Sweeper sweeper, Work
                 }
             }
         }
+
+        drained.TrySetResult();
     }
 }
 

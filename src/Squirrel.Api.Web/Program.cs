@@ -1,9 +1,12 @@
 using Microsoft.Extensions.FileProviders;
+using Squirrel.Adapters;
 using Squirrel.Api.Web;
 using Squirrel.Core;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
+// Before any registration reads the configuration: a stored setting wins over every other source (D118).
+await config.AddStoredSettingsAsync(CancellationToken.None);
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<CaptureService>();
@@ -37,6 +40,8 @@ builder.Services.AddSquirrelDiskCheck(config);
 builder.Services.AddSquirrelDataProtection(config);
 builder.Services.AddSquirrelForwardedHeaders(config);
 builder.AddSquirrelAuth();
+// A settings change stops the process at once; running requests end first (D120).
+builder.Services.AddSettingsWatcher(config, _ => () => Task.CompletedTask);
 
 // Tokens need a store that has IAccessTokenStore. Cosmos has none (D47), so the token routes do not exist there.
 var hasTokens = builder.Services.Any(d => d.ServiceType == typeof(IAccessTokenStore));
@@ -78,6 +83,7 @@ if (hasAsks)
 }
 
 var app = builder.Build();
+builder.Configuration.LogStoredSettingsWarnings(app.Logger);
 
 // D98: with neither instance-owner setting, items stored without an owner are visible to nobody. The operator must notice.
 InstanceOwnerNotice.WarnIfNoInstanceOwner(app.Services.GetRequiredService<OwnerPolicy>(), app.Logger);
