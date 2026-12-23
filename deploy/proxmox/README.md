@@ -112,12 +112,12 @@ Set an environment variable before the command to change a default, for example 
 | `var_hostname` | `squirrel` | Container host name |
 | `var_ctid` | next free id | Container id, 100 or higher, not used by another VM or container |
 | `var_storage` | `local-lvm` | Storage for the root disk: an active storage with the content "Container". When `local-lvm` is not one, the first such storage is the default |
-| `var_template_storage` | `local` | Storage for the template |
+| `var_template_storage` | `local` | Storage for the template: an active storage with the content "Container template" |
 | `var_bridge` | `vmbr0` | Network bridge |
 | `var_net` | `dhcp` | `dhcp` or a static address such as `192.168.1.50/24`. Use a static address or a DHCP reservation: nginx needs a fixed target |
 | `var_gateway` | empty | Gateway for a static address. Required with a static address |
 | `var_backup` | `ask` | `yes`, `no` or `ask`: a daily vzdump job for the container. Without a terminal, `ask` is `no` |
-| `var_backup_storage` | `local` | Storage for the vzdump job |
+| `var_backup_storage` | `local` | Storage for the vzdump job: an active storage with the content "Backup" |
 | `var_backup_schedule` | `03:00` | Schedule of the vzdump job |
 
 ### The template on arm64

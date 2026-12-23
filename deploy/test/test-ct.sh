@@ -252,6 +252,7 @@ cat > "$pve_stubs/pvesm" <<'EOF'
 #!/bin/sh
 echo "pvesm $*" >> "$PCT_LOG"
 echo "Name Type Status Total Used Available %"
+case "$*" in *"--content vztmpl"* | *"--content backup"*) echo "local dir active 100 0 52428800 0.00%"; exit ;; esac
 echo "local-lvm lvmthin active 100 0 52428800 0.00%"
 echo "tank zfspool active 100 0 10485760 0.00%"
 echo "old dir inactive 0 0 0 0.00%"
@@ -269,7 +270,7 @@ GITHUB_JSON='{"tag_name": "v7.8.9"}'
 guided() {
     : > "$PCT_LOG"
     local answers=(100 "" old tank 192.168.1.50/33 192.168.1.50/24 192.168.1.1 https://x s.example 10.0.0.999 10.0.0.1 80a 8081
-        "" client-id "" typed-secret me@example.com github:42 maybe "" yes "$1")
+        "" client-id "" typed-secret me@example.com github:42 maybe "" ask yes "$1")
     out="$(set -o pipefail; printf '%s\n' "${answers[@]}" \
         | timeout 30 "${guided_env[@]}" SQUIRREL_CLAUDE_TOKEN=token-value script -qec "bash $script --dry-run" /dev/null | tr -d '\r')"
     rc=$?
@@ -288,6 +289,7 @@ check "39 address 10.0.0.999 is asked again" asked_again 'must be an IPv4 addres
 check "40 port 80a is asked again" asked_again 'must be a number from 1 to 65535'
 check "41 an empty client secret is asked again" asked_again 'is required with a client id'
 check "42 user me@example.com is asked again" asked_again 'not a name or an email address'
+check "53 a typed ask to the backup question is asked again" asked_again 'must be yes or no'
 summary_right() {
     local sum; sum="$(summary_of)"
     grep -q 'Container id *105' <<<"$sum" && grep -q 'on tank' <<<"$sum" && grep -q '192\.168\.1\.50/24, gateway 192\.168\.1\.1' <<<"$sum" \
@@ -317,6 +319,30 @@ check "49 a user name in the allow-list stops" refused 'SQUIRREL_ALLOWED_USERS m
 check "50 a static address needs a gateway" refused 'Missing: var_gateway' var_net=192.168.1.50/24
 secret_hidden() { refused 'SQUIRREL_CLAUDE_TOKEN must not' "SQUIRREL_CLAUDE_TOKEN=bad token" && ! grep -q 'bad token' <<<"$out"; }
 check "51 a bad secret variable is not printed" secret_hidden
+# bad_format <var=value> <reason>: refused before any Proxmox command.
+bad_format() { refused "${1%%=*} $2" "$1" && [ ! -s "$PCT_LOG" ]; }
+check "54 var_cpu=abc is refused" bad_format var_cpu=abc 'must be a whole number'
+check "55 var_ram=0 is refused" bad_format var_ram=0 'must be a whole number'
+check "56 var_disk=8G is refused" bad_format var_disk=8G 'must be a whole number'
+check "57 var_swap=1G is refused" bad_format var_swap=1G 'must be a whole number'
+check "58 a bad var_hostname is refused" bad_format var_hostname=my_box 'must be a host name'
+check "59 a bad var_bridge is refused" bad_format 'var_bridge=vmbr0,tag=2' 'must be a network bridge'
+check "60 a bad var_template_storage is refused" bad_format var_template_storage=a:b 'must be a storage name'
+check "61 a bad var_backup_storage is refused" bad_format var_backup_storage=a/b 'must be a storage name'
+check "62 a bad var_backup_schedule is refused" bad_format var_backup_schedule=nightly 'must be a Proxmox schedule'
+check "63 var_unprivileged=yes is refused" bad_format var_unprivileged=yes 'must be 0 or 1'
+check "64 an unknown var_template_storage stops" refused 'var_template_storage is not an active storage' var_template_storage=nope
+check "65 an unknown var_backup_storage stops" refused 'var_backup_storage is not an active storage' var_backup=yes var_backup_storage=nope
+# schedules <value...>: each is a valid var_backup_schedule.
+schedules() {
+    local s
+    for s in "$@"; do
+        out="$("${guided_env[@]}" SQUIRREL_HOSTNAME=s.example SQUIRREL_NGINX_IP=10.0.0.1 var_backup=yes "var_backup_schedule=$s" \
+            bash "$script" --dry-run </dev/null 2>&1)"; rc=$?
+        [ "$rc" = 0 ] && grep -q '+ pvesh create /cluster/backup' <<<"$out" || return 1
+    done
+}
+check "66 Proxmox schedules are accepted" schedules 03:00 'sat 02:00' 'mon..fri 22:30' '*/30' daily '*-*-01 04:00'
 
 : > "$PCT_LOG"
 out="$("${guided_env[@]}" bash "$script" </dev/null 2>&1)"; rc=$?
