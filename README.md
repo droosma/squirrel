@@ -211,7 +211,7 @@ with user secrets: `dotnet user-secrets set "Auth:GitHub:ClientSecret" "<value>"
 
 | Key | Meaning |
 |---|---|
-| `Auth:AllowedUsers` | Comma-separated `provider:userId` entries (contract, "Allow-list"). It only fills an empty user table (contract, "First fill"): after that, the stored users decide who has access and a change of this setting does nothing. With an empty table, an empty setting denies everyone. |
+| `Auth:AllowedUsers` | Comma-separated `provider:userId` entries (contract, "Allow-list"). It only fills an empty user table (contract, "First fill"): after that, the stored users decide who has access and a change of this setting does nothing. With an empty table, an empty setting denies everyone. An admin manages the stored users on the Settings page (`/settings.html`, linked in the header). |
 | `Auth:Owner` | The instance owner, `provider:userId` in the format of the allow-list entries (D99). Items stored before item ownership (capture contract v8) have no owner and count as the instance owner's: only the instance owner sees them (D98). Falls back to `Knowledge:Owner` (D83); `Auth:Owner` wins when both are set. With neither set, items with no owner are visible to nobody and the host logs a warning at startup. |
 | `Auth:Microsoft:ClientId`, `Auth:Microsoft:ClientSecret` | Enables Microsoft login (`/.auth/login/aad`). Without both, the route returns 404. |
 | `Auth:GitHub:ClientId`, `Auth:GitHub:ClientSecret` | Enables GitHub login (`/.auth/login/github`). Without both, the route returns 404. |

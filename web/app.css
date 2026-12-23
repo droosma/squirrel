@@ -436,3 +436,15 @@ a.chip { display: inline-flex; align-items: center; min-height: 0; padding: 0.1r
 
 /* The matched words of a recall excerpt. */
 .excerpt mark { background: none; color: var(--accent); font-weight: 600; }
+
+/* Settings view (users): one column. */
+.settings main { max-width: 44rem; margin: 0 auto; }
+.settings .items { grid-template-columns: minmax(0, 1fr); }
+.settings .item { overflow-wrap: anywhere; }
+.settings .item h3 { font-size: 1.05rem; }
+.settings .meta { padding-right: 0; }
+.settings .actions button, .settings .actions label, .settings #add-user button, .settings #add-user input { min-height: 44px; }
+.settings .actions label { display: inline-flex; align-items: center; gap: 0.3rem; }
+.settings #add-user { margin-top: 1.5rem; }
+.settings #add-user input { flex: 1; min-width: 0; }
+.settings #requests { margin-bottom: 1.5rem; }
