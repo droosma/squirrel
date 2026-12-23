@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { browserPids, findBrowser, reapStale } from '../e2e/browser.mjs';
+import { browserPids, reapStale } from './browser.mjs';
 
-const skip = (!existsSync('/proc/self/cmdline') && 'needs /proc') || (!findBrowser() && 'no Chromium browser');
+const skip = !existsSync('/proc/self/cmdline') && 'needs /proc';
 
 /** Starts a browser in a child node process, which then waits until it is ended. */
 async function startOwner(t) {
-  const module = new URL('../e2e/browser.mjs', import.meta.url).href;
+  const module = new URL('./browser.mjs', import.meta.url).href;
   const script = `const { launch } = await import(${JSON.stringify(module)});
     const browser = await launch();
     console.log(browser.profile);
