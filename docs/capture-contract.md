@@ -191,7 +191,7 @@ v9 adds the recall search (DESIGN.md D102, D103): one ranked search over the cal
 
 ### GET /api/recall (v9)
 
-Ranked evidence for "what do I know about X". The PWA Ask view, the MCP tool `recall` and the asks job all use this one response shape. The search is PostgreSQL full-text search over the caller's data (`docs/pipeline-contract.md` "Recall store"): it covers the item `title`, `displayTitle`, `note`, `summary`, `tags` and the page `text` artifact, and the knowledge rows: claims, entities (with their aliases) and topics.
+Ranked evidence for "what do I know about X". The PWA Ask view, the MCP tool `recall` and the asks job all use this one response shape. The Ask view and the job do not send a question as `q`: they send its search words (`docs/pipeline-contract.md` "Recall query"). The search is PostgreSQL full-text search over the caller's data (`docs/pipeline-contract.md` "Recall store"): it covers the item `title`, `displayTitle`, `note`, `summary`, `tags` and the page `text` artifact, and the knowledge rows: claims, entities (with their aliases) and topics.
 
 Query parameters:
 

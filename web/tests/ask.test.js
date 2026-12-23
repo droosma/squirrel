@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { followAsks, linkCitations, recall, renderAnswer, renderEvidence, startAsk } from '../lib/ask.js';
+import { readFileSync } from 'node:fs';
+import { followAsks, linkCitations, recall, recallQuestion, renderAnswer, renderEvidence, searchText, startAsk, STOP_WORDS } from '../lib/ask.js';
 
 // A tiny DOM: enough for renderEvidence. It has no innerHTML, so markup can only reach the page as text.
 class El {
@@ -159,4 +160,21 @@ test('followAsks reads an ask that became final before follow()', async () => {
   follower.follow({ id: 'a', status: 'pending' });
   await settle();
   assert.deepEqual(seen, ['answered']);
+});
+
+// The fixture that AskAnswerJobTests reads too, so the view and the job build one query.
+const queryFixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/ask-recall-query.json', import.meta.url), 'utf8'));
+
+test('searchText builds the query of the ask job (#530)', () => {
+  assert.deepEqual([...STOP_WORDS].sort(), [...new Set(queryFixture.stopWords)].sort());
+  for (const { question, query } of queryFixture.cases) assert.equal(searchText(question), query, question);
+});
+
+test('recallQuestion sends the search words; a question without one makes no request (#530)', async () => {
+  const urls = [];
+  const fetchImpl = async (u) => { urls.push(u); return { ok: true, status: 200, json: async () => empty }; };
+  await recallQuestion('What did I save about locks?', { fetchImpl });
+  assert.equal(new URL(urls[0], 'http://x').searchParams.get('q'), 'save or locks');
+  assert.deepEqual(await recallQuestion('What is it?', { fetchImpl }), { result: empty });
+  assert.equal(urls.length, 1);
 });

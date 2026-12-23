@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -316,21 +317,30 @@ public class AskAnswerJobTests
         Assert.Single(queue.PoisonMessages);
     }
 
-    [Theory]
-    [InlineData("What do I know about Kafka, and KAFKA streams?", "kafka or streams")]
-    [InlineData("Wat weet ik over \"event sourcing\" -CQRS or C#?", "weet or event or sourcing or cqrs or c")]
-    [InlineData("Is it the?", "")]
-    public void AskAnswer_searches_the_words_of_the_question_without_operators(string question, string query) =>
-        Assert.Equal(query, AskAnswerJob.SearchText(question));
+    [Fact]
+    public void AskAnswer_searches_the_words_of_the_question_without_operators()
+    {
+        foreach (var (question, query) in RecallQueryFixture().GetProperty("cases").EnumerateArray()
+            .Select(c => (c.GetProperty("question").GetString()!, c.GetProperty("query").GetString()!)))
+        {
+            Assert.Equal(query, AskAnswerJob.SearchText(question));
+        }
+    }
 
     [Fact]
-    public void AskAnswer_keeps_whole_words_within_the_query_limit()
+    public void AskAnswer_has_the_stop_words_of_the_Ask_view()
     {
-        var query = AskAnswerJob.SearchText(string.Join(' ', Enumerable.Range(10, 40).Select(n => $"word{n}")));
+        var field = typeof(AskAnswerJob).GetField("StopWords", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var words = RecallQueryFixture().GetProperty("stopWords").EnumerateArray().Select(w => w.GetString()!);
 
-        Assert.True(query.Length <= RecallService.MaxQueryLength);
-        Assert.StartsWith("word10 or word11", query, StringComparison.Ordinal);
-        Assert.Matches("word[0-9]{2}$", query);
+        Assert.Equal(words.Distinct().Order(StringComparer.Ordinal), ((HashSet<string>)field.GetValue(null)!).Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>The fixture that web/tests/ask.test.js reads too.</summary>
+    private static JsonElement RecallQueryFixture()
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "ask-recall-query.json")));
+        return document.RootElement.Clone();
     }
 
     [Fact]
