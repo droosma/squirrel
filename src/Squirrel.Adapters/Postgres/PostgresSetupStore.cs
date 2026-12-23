@@ -75,6 +75,7 @@ public sealed class PostgresSetupStore(IDbContextFactory<SquirrelDbContext> fact
             ON CONFLICT (provider, user_id) DO UPDATE SET role = excluded.role, status = excluded.status
             """, ct);
 
+        await PostgresSettingsStore.LockVersionAsync(db, ct);
         var stored = await db.InstanceSettings.AsNoTracking().SingleOrDefaultAsync(r => r.Name == SettingsCatalogue.InstanceOwner, ct);
         if (instanceOwner(stored is null ? null : new StoredSetting(stored.Name, stored.Data, stored.Last4, stored.UpdatedAt)) is { } setting)
         {
@@ -83,7 +84,8 @@ public sealed class PostgresSetupStore(IDbContextFactory<SquirrelDbContext> fact
         }
 
         var now = time.GetUtcNow().ToUniversalTime();
-        await db.Database.ExecuteSqlAsync($"UPDATE setup_state SET key_hash = NULL, key_expires_at = NULL, reopened = FALSE, completed_at = {now} WHERE id = 1", ct);
+        var next = Guid.NewGuid().ToString("N");
+        await db.Database.ExecuteSqlAsync($"UPDATE setup_state SET key_hash = NULL, key_expires_at = NULL, epoch = {next}, reopened = FALSE, completed_at = {now} WHERE id = 1", ct);
         await transaction.CommitAsync(ct);
         return true;
     }

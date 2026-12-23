@@ -986,6 +986,7 @@ public sealed class InMemorySetupStore(TimeProvider time, InMemoryUserStore user
             settings.Change(SettingsCatalogue.InstanceOwner, instanceOwner);
             users.MakeAdmin(admin);
             Complete();
+            state = state with { Epoch = Guid.NewGuid().ToString("N") };
             return Task.FromResult(true);
         }
     }
