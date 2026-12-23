@@ -1,0 +1,9 @@
+# Closes the setup port after 24 hours (DESIGN.md D126), started by squirrel-setup-close.timer.
+[Unit]
+Description=Squirrel: close the setup port after 24 hours
+After=nftables.service
+ConditionPathExists=/etc/nftables.d/squirrel-setup.nft
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/squirrel/squirrel.sh setup-expire

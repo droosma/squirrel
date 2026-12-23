@@ -166,7 +166,7 @@ The installer does not ask for the instance owner (`Auth:Owner`, D99). The worke
 
 ## What the installer does
 
-- Packages (`apt`, from the Ubuntu archive only; no PPA): the .NET runtime `aspnetcore-runtime-10.0` (through `squirrel.sh runtime`, the one place that names it), `postgresql`, `postgresql-client`, `nftables`, `ca-certificates`, `tzdata`, `curl`, `cron`, `logrotate`, `jq`, `ffmpeg`, `gnupg` and `doas`.
+- Packages (`apt`, from the Ubuntu archive only; no PPA): the .NET runtime `aspnetcore-runtime-10.0` (through `squirrel.sh runtime`, the one place that names it), `postgresql`, `postgresql-client`, `nftables`, `iproute2`, `ca-certificates`, `tzdata`, `curl`, `cron`, `logrotate`, `jq`, `ffmpeg`, `gnupg` and `doas`.
   `cosign` is a pinned binary with a checked SHA-256 (the Ubuntu archive has no `cosign` package) for the release check (D55).
   No compilers. An SSH server is removed if the template has one: use `pct enter <ctid>`.
 - Claude Code from Anthropic's native installer (stable channel), as the binary `/usr/local/bin/claude`. `apt upgrade` does not touch it,
@@ -203,12 +203,16 @@ The installer does not ask for the instance owner (`Auth:Owner`, D99). The worke
   | `settings.key` | `root:squirrel-settings` 0640 | the key of the stored settings (D119), readable by `squirrel` and `squirrel-worker` only. Made once, never replaced |
   | `migrate.env` | `root:root` 0600 | the `squirrel` owner password for the migration bundle |
 
-  The web host never runs as root (D121). It asks for a root action with an empty file in `/var/lib/squirrel/requests` (owner `squirrel`, 0700). `squirrel-requests.path` starts `squirrel-requests.service`, which removes the file and runs the action of its name: `whisper-model` or `close-setup` (nothing to close yet). It deletes any other name. Log: `journalctl -u squirrel-requests`.
+  The web host never runs as root (D121). It asks for a root action with an empty file in `/var/lib/squirrel/requests` (owner `squirrel`, 0700). `squirrel-requests.path` starts `squirrel-requests.service`, which removes the file and runs the action of its name: `whisper-model` or `close-setup` (closes the setup port, see "Firewall"). It deletes any other name. Log: `journalctl -u squirrel-requests`.
 
 - Releases in `/opt/squirrel/releases/<version>/` (`app/` and `worker/`), owned by root and read-only for the services.
   `/opt/squirrel/current` is a symlink to the active release.
 - Firewall (nftables, `/etc/nftables.d/squirrel.nft`) with a base ruleset that the installer writes in `/etc/nftables.conf` (inbound policy drop, established traffic, loopback, ICMP):
   - Inbound: TCP from the nginx IP to the app port.
+  - Setup (D126, only while open): `squirrel-setup` also lets the IPv4 subnet of `eth0` reach the app port, with one rule in
+    `/etc/nftables.d/squirrel-setup.nft`. The request `close-setup` removes it, and so does `squirrel-setup-close.timer` 24 hours
+    after the opening (it looks every minute and after each boot). Opening and closing add or delete only that rule: nftables is
+    not restarted or reloaded, so no service restarts.
   - Outbound (INST-3): loopback (PostgreSQL), replies, DNS (port 53, also to a resolver on the LAN), DHCP and IPv6 neighbour discovery.
     Then every private, loopback, link-local, CGNAT and multicast address is rejected (`10/8`, `172.16/12`, `192.168/16`, `169.254/16`,
     `100.64/10`, `fc00::/7`, `fe80::/10` and more). Public addresses stay open: `apt`, Claude Code and the worker's fetches need HTTPS,
@@ -253,6 +257,7 @@ an update makes one.
 | `squirrel-rollback` | Switches back to the previous release. Run it again to go forward |
 | `squirrel-status` | Release, services, `/health`, newest backup, the OAuth callback URLs |
 | `squirrel-backup` | A `pg_dump` now |
+| `squirrel-setup` | Makes a new setup key, opens the app port to the subnet of `eth0` for 24 hours and prints the address and the key. On a server with an admin it asks first: this is the way back in when no admin can sign in. The steps on the setup page are not there yet |
 | `bash /usr/local/lib/squirrel/squirrel.sh wait-quiet <seconds>` | Waits until no job runs, for example before an update (`0` = check once). Exit 0 quiet, 1 still busy (prints the kind of each running job and the time since it was queued), 2 the check failed |
 
 From the host, `pct exec <ctid> --` has no `/usr/local/bin` in its PATH. Use the full path, for example `pct exec <ctid> -- /usr/local/bin/squirrel-status`.

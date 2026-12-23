@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Added
 
+- `squirrel-setup` on a self-hosted server makes a new setup key, opens the app port to the IPv4 subnet of the container and prints the address and the key (#613). On a server with an admin it asks first. The port closes at the end of setup, or 24 hours after it was opened; no service restarts.
 - A self-hosted server with a setup key and no admin yet opens `/setup` to a browser that connects to its IP address from the local network: `/` goes there, `/api/*` answers 503 `setup-not-finished`, and the key gives a session of 1 hour (#609). Five wrong keys lock the address for 15 minutes. Through nginx, from a public address and after setup, every setup route answers 404. The setup steps are not on the page yet.
 - An admin of a self-hosted server manages users on the Settings page, linked in the header with the number of open access requests: accept or decline a request, add a GitHub user by name, change the role, block or unblock, and delete a user with their items (#591).
 - On a self-hosted server Claude Code uses a token that is stored in the app, and it wins over `claude.env` (#600). The worker hands it to the Claude user only, through a file in memory, and after a new token it processes the items in `blocked-auth` again.
