@@ -15,7 +15,7 @@ namespace Squirrel.Adapters.Postgres;
 /// <summary>
 /// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, the old steps jsonb column is dropped, #23),
 /// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51),
-/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80), reading_queue (D104), asks (D108), users (D113), instance_settings with instance_settings_version (D118) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
+/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80), reading_queue (D104), asks (D108), users (D113), instance_settings with instance_settings_version (D118), setup_state (D124) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
 /// The recall search columns (D102): captures, capture_contents, claims, entities, entity_aliases and topics carry a
 /// generated <c>search</c> tsvector column with a GIN index (migration RecallSearch). The columns are not mapped
 /// here; the recall adapter reads and writes them with raw SQL, so the previous release never sees them.
@@ -39,6 +39,8 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
     public DbSet<InstanceSettingRow> InstanceSettings => Set<InstanceSettingRow>();
 
     public DbSet<SettingsVersionRow> SettingsVersions => Set<SettingsVersionRow>();
+
+    public DbSet<SetupStateRow> SetupStates => Set<SetupStateRow>();
 
     public DbSet<TopicRow> Topics => Set<TopicRow>();
 
@@ -154,6 +156,13 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
         {
             row.ToTable("instance_settings_version");
             row.Property(v => v.Id).ValueGeneratedNever();
+        });
+
+        // The setup state (D124): one row with id 1. The key itself is never stored.
+        modelBuilder.Entity<SetupStateRow>(row =>
+        {
+            row.ToTable("setup_state", t => t.HasCheckConstraint("ck_setup_state_one_row", "id = 1"));
+            row.Property(s => s.Id).ValueGeneratedNever();
         });
 
         // The step history (D51): one row per result, never updated. Deleted with the item.
@@ -315,6 +324,22 @@ public sealed class SettingsVersionRow
     public int Id { get; set; }
 
     public long Version { get; set; }
+}
+
+/// <summary>The setup state (SetupStore): one row, made by the first key or completion.</summary>
+public sealed class SetupStateRow
+{
+    public int Id { get; set; }
+
+    public byte[]? KeyHash { get; set; }
+
+    public DateTimeOffset? KeyExpiresAt { get; set; }
+
+    public string? Epoch { get; set; }
+
+    public bool Reopened { get; set; }
+
+    public DateTimeOffset? CompletedAt { get; set; }
 }
 
 /// <summary>One step result in the history (StepStore). Timestamps are timestamptz; Result is the handler output as JSON text.</summary>

@@ -628,6 +628,41 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.ToTable("instance_settings_version", (string)null);
                 });
 
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.SetupStateRow", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at");
+
+                    b.Property<string>("Epoch")
+                        .HasColumnType("text")
+                        .HasColumnName("epoch");
+
+                    b.Property<DateTimeOffset?>("KeyExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("key_expires_at");
+
+                    b.Property<byte[]>("KeyHash")
+                        .HasColumnType("bytea")
+                        .HasColumnName("key_hash");
+
+                    b.Property<bool>("Reopened")
+                        .HasColumnType("boolean")
+                        .HasColumnName("reopened");
+
+                    b.HasKey("Id")
+                        .HasName("pk_setup_state");
+
+                    b.ToTable("setup_state", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_setup_state_one_row", "id = 1");
+                        });
+                });
+
             modelBuilder.Entity("Squirrel.Adapters.Postgres.TopicRow", b =>
                 {
                     b.Property<string>("Id")

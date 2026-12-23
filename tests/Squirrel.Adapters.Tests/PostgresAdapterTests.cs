@@ -42,7 +42,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await owner.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, users, instance_settings, instance_settings_version");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, users, instance_settings, instance_settings_version, setup_state");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -197,6 +197,29 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
         }
 
         return counts;
+    }
+}
+
+[Trait("Backend", "Postgres")]
+public class PostgresSetupStoreTests(PostgresDatabase database) : SetupStoreContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<ISetupStore> EmptyStoreAsync(TimeProvider time)
+    {
+        await database.TruncateAsync();
+        return new PostgresSetupStore(database.Contexts, time);
+    }
+
+    [Fact]
+    public async Task The_table_does_not_hold_the_key()
+    {
+        var store = await EmptyStoreAsync(TimeProvider.System);
+
+        var key = await store.NewKeyAsync(TimeSpan.FromHours(24), CancellationToken.None);
+
+        await using var db = await database.Contexts.CreateDbContextAsync();
+        var row = await db.Database.SqlQuery<string>($"SELECT setup_state::text AS \"Value\" FROM setup_state").SingleAsync();
+        Assert.DoesNotContain(key, row, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(key)), row, StringComparison.OrdinalIgnoreCase);
     }
 }
 
@@ -391,7 +414,7 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         added.Remove("entities.search"); // added by RecallSearch, a later migration
         added.Remove("entity_aliases.search"); // added by RecallSearch, a later migration
         added.Remove("topics.search"); // added by RecallSearch, a later migration
-        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version" }));
+        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version", "setup_state" }));
         var store = new PostgresKnowledgeStore(TestServers.Contexts(db.Database.GetConnectionString()!));
         await store.AddClaimAsync(new KnowledgeOwner("github", "1"), "a", "x", null, null, CancellationToken.None);
         // The previous release deletes an item with a plain DELETE.
@@ -581,6 +604,16 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         Assert.Equal(["instance_settings", "instance_settings_version"], tables.Select(t => t.Name));
         Assert.All(tables, t => Assert.Empty(t.ForeignKeys));
         Assert.Equal(["name", "data", "last4", "updated_at"], tables[0].Columns.Select(c => c.Name));
+    }
+
+    /// <summary>#608 (expand release, CLAUDE.md): the SetupState migration only adds a table, so the previous release works on the new schema.</summary>
+    [Fact]
+    public void The_setup_state_migration_only_adds_a_table()
+    {
+        var table = Assert.IsType<CreateTableOperation>(Assert.Single(UpOperationsOf("SetupState")));
+
+        Assert.Equal("setup_state", table.Name);
+        Assert.Empty(table.ForeignKeys);
     }
 
     /// <summary>#560: the knowledge rows of another user's item move to that user's graph; both users keep their data.</summary>
