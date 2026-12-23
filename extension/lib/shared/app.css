@@ -191,7 +191,7 @@ a.url:hover, a.url:focus-visible { text-decoration: underline; }
 }
 
 /* Capture polish (C1): previews, tag chips, filters, item actions. */
-input[type="text"], input[type="search"] {
+input[type="text"], input[type="search"], input[type="password"] {
   font: inherit;
   padding: 0.5rem;
   border: 1px solid var(--border);
@@ -448,3 +448,9 @@ a.chip { display: inline-flex; align-items: center; min-height: 0; padding: 0.1r
 .settings #add-user { margin-top: 1.5rem; }
 .settings #add-user input { flex: 1; min-width: 0; }
 .settings #requests { margin-bottom: 1.5rem; }
+.settings .field { margin: 0.75rem 0; }
+.settings .field input, .settings .field select { width: 100%; min-height: 44px; }
+.settings .field .meta { margin: 0.25rem 0 0; min-height: 0; }
+.settings code, .settings [data-result] { overflow-wrap: anywhere; }
+.settings .callback { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
+.settings .callback button { min-height: 44px; }
