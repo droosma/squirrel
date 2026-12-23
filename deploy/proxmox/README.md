@@ -330,6 +330,15 @@ pct exec <ctid> -- env SQUIRREL_HOSTNAME=squirrel.example.com bash /usr/local/li
 
 In `pct enter <ctid>`, the same command without `env` asks every question and shows the current value as the default.
 
+An admin can also save the public host address, the logins, the Claude Code token and the media settings on the Settings page. A saved value wins over the files that the installer writes, so a re-run has no effect on that value while it is saved (README.md, "Stored settings and precedence"). A saved public address does not change nginx or the OAuth apps: change those yourself.
+
+If a saved value stops the sign-in (for example a client secret that expired), remove it in the container and restart the services. The server value then counts again:
+
+```bash
+su -s /bin/sh postgres -c "psql -d squirrel -c \"DELETE FROM instance_settings WHERE name = 'github.clientSecret'\""
+systemctl restart squirrel-web squirrel-worker
+```
+
 ## Add a user
 
 `SQUIRREL_ALLOWED_USERS` only fills the empty user table. After that, an admin adds users in the app, with no restart and no file on the server.
@@ -340,15 +349,46 @@ Log in as an admin and open **Settings** in the header.
 
 For roles, block, delete and the last-admin rule, see README.md, "Users and roles".
 
+## Replace the Claude token
+
+The token is valid for one year. Replace it in the app:
+
+1. On a machine where you are logged in to Claude, run `claude setup-token`.
+2. Log in to Squirrel as an admin and open **Settings** (`https://<host>/settings.html`).
+3. Under **Claude**, paste the token and press **Save**.
+
+The web host restarts at once. The worker finishes its current job, restarts and uses the new token. The items in `blocked-auth` then run again. **Check** and **Save** test only the format of the token, so look at a new item to see that the token works.
+
+The saved token wins over `claude.env`, so `SQUIRREL_CLAUDE_TOKEN` on a re-run has no effect while a token is saved. Without a saved token, you can also write the token to `claude.env`: `pct exec <ctid> -- env SQUIRREL_CLAUDE_TOKEN=<token> bash /usr/local/lib/squirrel/squirrel-install.sh`.
+
+## The settings key file
+
+`/etc/squirrel/settings.key` is 32 random bytes that encrypt the settings saved in the app (D119). The installer and each update make it when it is missing, and never replace it. It is not in the database, so a database dump alone reveals no saved secret.
+
+- A vzdump of the container holds the key file and the database. A restore of the whole container keeps the saved settings.
+- A `pg_dump` in `/var/backups/squirrel` does **not** hold the key file. To restore such a dump on another container, you also need the key file. Copy it on the Proxmox host and store it like a secret, apart from the dumps: `pct pull <ctid> /etc/squirrel/settings.key squirrel-settings.key`.
+- To put the key back:
+
+  ```bash
+  pct push <ctid> squirrel-settings.key /etc/squirrel/settings.key --perms 0640
+  pct exec <ctid> -- chown root:squirrel-settings /etc/squirrel/settings.key
+  pct exec <ctid> -- systemctl restart squirrel-web squirrel-worker
+  ```
+
+**A restore without the key file** (a new container has a new key): the server starts, but it cannot decrypt the saved settings. They count as not saved, and `web.log` and `worker.log` name each one in a warning. The values in the files on the server count:
+
+- A login, a public address or a Claude token that was saved only in the app is gone. When nobody can sign in, run the installer again with the login values (see "Change the config").
+- Media that was switched on only in the app is off.
+- Log in as an admin and save each setting again on the Settings page. The new key encrypts it.
+
 ## Backups (D37)
 
 - Inside the LXC: a nightly `pg_dump` (custom format) in `/var/backups/squirrel`, owner `postgres`, folder 0700, files 0600, the newest 14 are kept
-  (`SQUIRREL_KEEP_BACKUPS`). Restore: `su -s /bin/sh postgres -c 'pg_restore --clean --if-exists -d squirrel <file>'`.
+  (`SQUIRREL_KEEP_BACKUPS`). Restore: `su -s /bin/sh postgres -c 'pg_restore --clean --if-exists -d squirrel <file>'`, then `systemctl restart squirrel-web squirrel-worker`. A dump does not hold the settings key file (see "The settings key file").
 - On the host: the vzdump job that `ct/squirrel.sh` offers (daily, keep 7 daily and 4 weekly). Or create one in Datacenter > Backup.
-- Dumps and vzdump archives hold the cookie keys and the OAuth secrets. Store them like secrets.
+- Dumps and vzdump archives hold the cookie keys and the saved settings (encrypted), and vzdump archives also hold the OAuth secrets and the settings key file. Store them like secrets.
 - Do one restore test before real use.
-- Record the expiry dates: the Entra client secret (at most 24 months) and the Claude token (1 year, D20).
-  To replace the token: `pct exec <ctid> -- env SQUIRREL_CLAUDE_TOKEN=<token> bash /usr/local/lib/squirrel/squirrel-install.sh`.
+- Record the expiry dates: the Entra client secret (at most 24 months) and the Claude token (1 year, D20; see "Replace the Claude token").
 
 ## nginx and Cloudflare (D27, D38)
 
