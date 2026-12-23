@@ -42,6 +42,13 @@ public sealed class PostgresSettingsStore(IDbContextFactory<SquirrelDbContext> f
         return version;
     }
 
+    /// <summary>Locks the version row until the commit of the transaction, so no write runs meanwhile. The version stays.</summary>
+    internal static Task LockVersionAsync(SquirrelDbContext db, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync($"""
+            INSERT INTO instance_settings_version (id, version) VALUES (1, 0)
+            ON CONFLICT (id) DO UPDATE SET version = instance_settings_version.version
+            """, ct);
+
     /// <summary>Raises the version, which the first write creates, and locks its row until the commit of the transaction.</summary>
     internal static async Task<long> NextVersionAsync(SquirrelDbContext db, CancellationToken ct) =>
         (await db.Database.SqlQuery<long>($"""

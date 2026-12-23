@@ -11,7 +11,7 @@ namespace Squirrel.Api.Web;
 /// <summary>
 /// The first admin (capture contract v16, DESIGN.md D127). <c>POST /setup/claim</c> gives a sign-in address with a ticket; the
 /// sign-in with a valid ticket makes its user an admin and completes setup. The ticket is protected, holds the epoch of the key and
-/// its own end, and travels in the protected login state. Completing setup uses up every ticket of the epoch.
+/// its own end, and travels in the protected login state. A claim starts a new epoch, so it uses up every ticket of the old one.
 /// </summary>
 public sealed class SetupClaim(ISetupStore setup, IDataProtectionProvider protection, OwnerPolicy owners, UserAccess access,
     RestartHold restart, IConfiguration config, TimeProvider time, ILogger<SetupClaim> logger)

@@ -952,7 +952,7 @@ A sign-in with a valid ticket ends setup (below). A sign-in with a used, expired
 
 ### The end of setup and opening it again
 
-**End.** The first sign-in with a valid ticket does three things in one transaction: it uses up the ticket, it makes the user an active admin, and it completes setup. It also stores `instanceOwner` when none is set, and it asks for the root action `close-setup` (D121), which closes the firewall (D126). From then on every `/setup` route answers 404.
+**End.** The first sign-in with a valid ticket does three things in one transaction: it uses up the ticket, it makes the user an active admin, and it completes setup. It uses up the ticket also for later: every ticket and setup session of that key ends, so none of them works when the server has no active admin again. It also stores `instanceOwner` when none is set, and it asks for the root action `close-setup` (D121), which closes the firewall (D126). From then on every `/setup` route answers 404.
 
 **Without a sign-in.** The firewall closes 24 hours after `squirrel-setup` opened it. The setup page can then no longer be reached directly from the local network. Run `squirrel-setup` again.
 

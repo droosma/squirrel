@@ -42,7 +42,9 @@ public abstract class SetupStoreContract
         Assert.Equal([Person("1")], await users.ListAsync(Ct));
         var (version, all) = await settings.ReadAsync(Ct);
         Assert.Equal((1L, "github:1"), (version, System.Text.Encoding.UTF8.GetString(Assert.Single(all).Data)));
-        Assert.Equal(new SetupState(false, epoch, clock.Now), await setup.GetAsync(Ct));
+        var state = await setup.GetAsync(Ct);
+        Assert.NotEqual(epoch, state.Epoch);
+        Assert.Equal(new SetupState(false, state.Epoch, clock.Now), state);
     }
 
     [Theory]
@@ -72,6 +74,26 @@ public abstract class SetupStoreContract
 
         Assert.Equal([Person("1")], await users.ListAsync(Ct));
         Assert.Equal(1L, (await settings.ReadAsync(Ct)).Version);
+    }
+
+    [Fact]
+    public async Task A_settings_write_waits_for_the_claim_that_reads_the_instance_owner()
+    {
+        var (setup, _, settings) = await EmptyStoresAsync(clock);
+        var epoch = await OpenAsync(setup);
+        Task? write = null;
+
+        Assert.True(await setup.ClaimAsync(epoch, Person("1"), _ =>
+        {
+            write = Task.Run(() => settings.WriteAsync(
+                new Dictionary<string, StoredSetting?> { [SettingsCatalogue.InstanceOwner] = Owner("github:2") }, Ct));
+            Assert.False(write.Wait(TimeSpan.FromMilliseconds(500)));
+            return Owner("github:1");
+        }, Ct));
+        await write!;
+
+        var (version, all) = await settings.ReadAsync(Ct);
+        Assert.Equal((2L, "github:2"), (version, System.Text.Encoding.UTF8.GetString(Assert.Single(all).Data)));
     }
 
     [Fact]

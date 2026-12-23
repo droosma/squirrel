@@ -7,7 +7,7 @@ public enum KeyResult { Ok, Wrong, Expired }
 
 /// <summary>
 /// The setup state (D124). <paramref name="Reopened"/>: a key was made and setup was not completed since. <paramref name="Epoch"/>
-/// changes with each new key and is null before the first one.
+/// changes with each new key and each claim, and is null before the first key.
 /// </summary>
 public sealed record SetupState(bool Reopened, string? Epoch, DateTimeOffset? CompletedAt);
 
@@ -31,7 +31,8 @@ public interface ISetupStore
     /// <paramref name="admin"/> is added, or the stored user with that key becomes an active admin and keeps its names and time;
     /// <paramref name="instanceOwner"/> gets the stored setting <see cref="SettingsCatalogue.InstanceOwner"/> (null when there is none)
     /// and the setting that it returns is written, which raises the settings version (null: nothing is written); and setup is completed
-    /// as by <see cref="CompleteAsync"/>. False: nothing changed.
+    /// as by <see cref="CompleteAsync"/>, and a new epoch starts, so <paramref name="epoch"/> claims once. No settings write runs
+    /// between the read of the stored setting and the end of the claim. False: nothing changed.
     /// </summary>
     Task<bool> ClaimAsync(string epoch, AppUser admin, Func<StoredSetting?, StoredSetting?> instanceOwner, CancellationToken ct);
 }
