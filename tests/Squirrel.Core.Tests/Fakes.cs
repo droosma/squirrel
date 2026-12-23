@@ -180,7 +180,6 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
 
     public Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken) => ListTags(scope);
 
-    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken) => ListTags(null);
 
     private Task<IReadOnlyList<TagSummary>> ListTags(OwnerScope? scope) =>
         Task.FromResult(TagStatistics.Summarize(Items.Values.Where(i => scope is null || InScope(i, scope)).Select(i => (i.Tags, i.Url, i.UpdatedAt))));

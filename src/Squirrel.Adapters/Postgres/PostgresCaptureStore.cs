@@ -198,9 +198,6 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
     public Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken) =>
         ReadTagsAsync(scope, cancellationToken);
 
-    /// <summary>Unscoped worker read: every tag in use across every item, whatever its owner (the summary prompt).</summary>
-    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken) => ReadTagsAsync(null, cancellationToken);
-
     private async Task<IReadOnlyList<TagSummary>> ReadTagsAsync(OwnerScope? scope, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);

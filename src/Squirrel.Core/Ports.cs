@@ -58,12 +58,6 @@ public interface ICaptureStore
     Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Like <see cref="ListTagsAsync(OwnerScope, CancellationToken)"/>, but unscoped: every tag in use across every item, whatever its owner.
-    /// Worker path: the summary prompt lists the tags in use across items.
-    /// </summary>
-    Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken);
-
-    /// <summary>
     /// Assigns <paramref name="owner"/> to items that have no owner (the owner-backfill job, docs/pipeline-contract.md), at most <paramref name="max"/> of them.
     /// Every update is conditioned on the row still having no owner, so two backfills cannot overwrite each other's work. Returns the number of items assigned.
     /// </summary>

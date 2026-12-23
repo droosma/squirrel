@@ -29,7 +29,7 @@ public sealed class TopicEndpoints(IKnowledgeStore knowledge, AllowList allowLis
 
         if (state is not null && !KnowledgeModel.TopicStates.Contains(state))
         {
-            return new EndpointResult(400, new { error = "invalid-state" });
+            return new EndpointResult(400, new ErrorResponse("invalid-state", "state must be proposed, active or archived."));
         }
 
         var owner = new KnowledgeOwner(caller!.Provider, caller.UserId);
@@ -57,7 +57,7 @@ public sealed class TopicEndpoints(IKnowledgeStore knowledge, AllowList allowLis
         var owner = new KnowledgeOwner(caller!.Provider, caller.UserId);
         if (await knowledge.GetTopicAsync(owner, id, cancellationToken) is not { } topic)
         {
-            return new EndpointResult(404, new { error = "not-found" });
+            return new EndpointResult(404, new ErrorResponse("not-found", $"No topic with id '{id}'."));
         }
 
         var items = await knowledge.ListItemsAfterAsync(owner, id, null, cancellationToken);

@@ -29,6 +29,9 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 ### Fixed
 
 - Recall with an excluded term (`-word`) is no longer slow on a large library: the items that only a claim, entity or topic found are ranked first, and their text is read only until the result list is full (#520).
+- Tag suggestions of the summary offer only the tags of the item owner. Before, a second user's tags could show as suggestions (#497).
+- `GET /api/topics` and `GET /api/topics/{id}` errors carry the contract `message`, so the MCP tools `list_topics` and `get_topic` report the reason (#497).
+- The list, Queue, Topics and Ask pages have the same header links: Queue, Topics and Ask (#497).
 - Written answers use the summaries of the saved items, not only short excerpts (#545).
 - `squirrel-media-selftest` reports the peak RAM of `whisper-cli` instead of the `su` wrapper, and checks the no-captions case with a video that has no captions (#548).
 - The Ask view searches with the words of your question, as the ask job does, so a plain question finds its evidence at once. A question takes up to 500 characters. Quotes and `-word` no longer act as search operators in the Ask view (#530).

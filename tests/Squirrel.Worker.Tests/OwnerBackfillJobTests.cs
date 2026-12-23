@@ -268,7 +268,6 @@ public class OwnerBackfillJobTests
         public Task<CaptureItem?> UpdatePipelineAsync(string id, Func<CaptureItem, CaptureItem> change, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<bool> DeleteAsync(OwnerScope scope, string id, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     /// <summary>A queue that honours cancellation on enqueue, like the queue adapters: a cancelled enqueue adds nothing.</summary>

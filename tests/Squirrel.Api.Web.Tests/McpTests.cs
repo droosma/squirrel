@@ -247,7 +247,7 @@ public class McpTests : IClassFixture<McpTests.Host>
 
         var (missingError, missing) = await Call(token, "get_topic", new { id = "nope" });
         Assert.True(missingError);
-        Assert.Contains("404", missing);
+        Assert.Contains("not-found: No topic with id 'nope'.", missing);
         var (otherError, other) = await Call(token, "get_topic", new { id = theirs.Id });
         Assert.True(otherError);
         Assert.DoesNotContain("Theirs", other);

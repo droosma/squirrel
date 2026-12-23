@@ -210,7 +210,7 @@ public class SummaryPromptTests
     [Fact]
     public void The_version_is_5_and_the_note_prompt_is_in_the_config_hash_text()
     {
-        var handler = new ClaudeCodeHeadless(null!, null!, new ClaudeOptions());
+        var handler = new ClaudeCodeHeadless(null!, null!, null!, new ClaudeOptions());
         Assert.Equal("5", handler.Version);
         Assert.Contains("NOTE-nonce", handler.Configuration);
     }
@@ -281,13 +281,37 @@ public class ClaudeCodeHeadlessTests
 {
     private readonly InMemoryCaptureStore store = new();
 
+    private static readonly ItemOwner OwnerA = new("github", "1"), OwnerB = new("github", "2");
+
+    private static readonly OwnerPolicy Owners = new(OwnerA);
+
+    /// <summary>D97: a suggestion must not carry another user's tag. An item with no owner is the instance owner's (D98).</summary>
+    [Theory]
+    [InlineData("a", """["mine","old"]""")]
+    [InlineData("b", """["theirs"]""")]
+    [InlineData(null, """["mine","old"]""")]
+    public async Task The_prompt_offers_only_the_tags_of_the_item_owner(string? owner, string offered)
+    {
+        await store.CreateIfAbsentAsync(Items.New("t1", tags: ["mine"]) with { Owner = OwnerA }, CancellationToken.None);
+        await store.CreateIfAbsentAsync(Items.New("t2", tags: ["theirs"]) with { Owner = OwnerB }, CancellationToken.None);
+        await store.CreateIfAbsentAsync(Items.New("t3", tags: ["old"]), CancellationToken.None);
+        var cli = new FakeClaudeCli(() => FakeClaudeCli.Success("Summary."));
+        var item = Items.New("x") with { Owner = owner switch { "a" => OwnerA, "b" => OwnerB, _ => null } };
+
+        await new ClaudeCodeHeadless(cli, store, Owners, new ClaudeOptions()).RunAsync(new PipelineContext(item) { Text = "Page text", Title = "T" }, CancellationToken.None);
+
+        Assert.Contains($"Existing tags: {offered}", After(Assert.Single(cli.Calls).Arguments, "-p"));
+    }
+
+    private static string After(IReadOnlyList<string> arguments, string flag) => arguments[arguments.ToList().IndexOf(flag) + 1];
+
     private async Task<(StepOutcome Outcome, PipelineContext Context, FakeClaudeCli Cli)> Run(Func<ClaudeCliResult> result, ClaudeOptions? options = null)
     {
         await store.CreateIfAbsentAsync(Items.New("t1", tags: ["rust", "cli"]), CancellationToken.None);
         await store.CreateIfAbsentAsync(Items.New("t2", tags: ["rust"]), CancellationToken.None);
         var cli = new FakeClaudeCli(result);
         var context = new PipelineContext(Items.New("a", url: "https://example.com/rust")) { Text = "Page text", Title = "Rust" };
-        var outcome = await new ClaudeCodeHeadless(cli, store, options ?? new ClaudeOptions { Model = "sonnet" }).RunAsync(context, CancellationToken.None);
+        var outcome = await new ClaudeCodeHeadless(cli, store, Owners, options ?? new ClaudeOptions { Model = "sonnet" }).RunAsync(context, CancellationToken.None);
         return (outcome, context, cli);
     }
 
@@ -299,7 +323,7 @@ public class ClaudeCodeHeadlessTests
         var context = new PipelineContext(Items.New("a", url: "https://example.com/talk")) { Text = text, Title = "Talk" };
         var cli = new FakeClaudeCli(() => FakeClaudeCli.Success(++calls < 4 ? $"part summary {calls}" : "Final summary."));
 
-        var outcome = await new ClaudeCodeHeadless(cli, store, new ClaudeOptions { MaxInputChars = 200 }).RunAsync(context, CancellationToken.None);
+        var outcome = await new ClaudeCodeHeadless(cli, store, Owners, new ClaudeOptions { MaxInputChars = 200 }).RunAsync(context, CancellationToken.None);
 
         Assert.Equal(StepStatus.Done, outcome.Status);
         Assert.Equal("Final summary.", context.Summary);
@@ -319,7 +343,7 @@ public class ClaudeCodeHeadlessTests
         var quota = new ClaudeCliResult(1, """{"is_error":true,"api_error_status":429,"result":"usage limit reached"}""", "");
         var context = new PipelineContext(Items.New("a")) { Text = new string('x', 300), Title = "T" };
 
-        var outcome = await new ClaudeCodeHeadless(new FakeClaudeCli(() => quota), store, new ClaudeOptions { MaxInputChars = 100 }).RunAsync(context, CancellationToken.None);
+        var outcome = await new ClaudeCodeHeadless(new FakeClaudeCli(() => quota), store, Owners, new ClaudeOptions { MaxInputChars = 100 }).RunAsync(context, CancellationToken.None);
 
         Assert.Equal(StepStatus.BlockedQuota, outcome.Status);
     }

@@ -43,7 +43,7 @@ public sealed record ClaudeCliResult(int ExitCode, string Stdout, string Stderr)
 /// summary covers the whole text (at most MaxParts parts; design 2.2).
 /// An auth failure gives blocked-auth (D20), a usage limit gives blocked-quota (BUG-3); any other CLI failure throws, so the worker retries.
 /// </summary>
-public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, ClaudeOptions options) : IHandler
+public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, OwnerPolicy owners, ClaudeOptions options) : IHandler
 {
     public const int MaxSummaryLength = 2000;
 
@@ -69,8 +69,7 @@ public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, Clau
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
         var text = context.Text ?? throw new InvalidOperationException("The summary step needs extracted text.");
-        // The prompt lists the tags in use across items of every owner: a worker path, so the read is unscoped.
-        var tags = (await store.ListTagsAsync(cancellationToken)).Select(t => t.Tag).Take(options.MaxTagsInPrompt).ToList();
+        var tags = await OwnerTagsAsync(context.Item, cancellationToken);
 
         var input = text;
         if (text.Length > options.MaxInputChars)
@@ -115,6 +114,21 @@ public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, Clau
             ["suggestedTags"] = new JsonArray(suggested.Select(t => (JsonNode)new JsonObject { ["tag"] = t.Tag, ["kind"] = t.Kind }).ToArray()),
             ["model"] = parsed.Model ?? NullIfEmpty(options.Model),
         });
+    }
+
+    /// <summary>
+    /// The tags the prompt offers: those of the item owner's items only, so a suggestion never carries another user's tag (D97).
+    /// An item with no owner counts as the instance owner's (D98); with no instance owner there are none.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> OwnerTagsAsync(CaptureItem item, CancellationToken cancellationToken)
+    {
+        if ((item.Owner ?? owners.InstanceOwner) is not { } owner)
+        {
+            return [];
+        }
+
+        var scope = owners.ScopeFor(new CallerIdentity(owner.Provider, owner.UserId, null));
+        return (await store.ListTagsAsync(scope, cancellationToken)).Select(t => t.Tag).Take(options.MaxTagsInPrompt).ToList();
     }
 
     /// <summary>One CLI call. A stop outcome for an auth failure or usage limit; any other failure throws, so the worker retries.</summary>
