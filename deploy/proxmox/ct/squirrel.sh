@@ -6,6 +6,7 @@
 #   squirrel.sh --update <ctid> [--version <tag> | --tarball <file>] [--skip-provenance]   update the release in a container
 #
 # The host needs only what a Proxmox VE host has: bash, curl, coreutils, pct, pveam and pvesh. No GitHub CLI.
+# pveam has no Ubuntu template for arm64: there the script also uses pvesm, tar, xz and zstd (canonical_template).
 # The container gets the release and checks it (INST-1, D55), with the same code for the install and every update
 # (deploy/proxmox/install/squirrel.sh): the .sha256 checksum, the version, and the build provenance with cosign against
 # the Sigstore bundle (<file>.sigstore.json) of this repository's release workflow at the release tag.
@@ -147,13 +148,38 @@ ask_config() {
     )
 }
 
+# pveam lists Ubuntu templates for amd64 only. On arm64, the template is made from the root file system of Canonical's
+# Ubuntu cloud image, checked against the SHA256SUMS of the same HTTPS folder. The dev/* entries are removed: an
+# unprivileged container cannot create device nodes ("tar: dev/console: Cannot mknod"). Sets TEMPLATE.
+canonical_template() {
+    local image="ubuntu-$var_version-server-cloudimg-arm64-root.tar.xz"
+    local url="https://cloud-images.ubuntu.com/releases/$var_version/release"
+    local path sum
+    TEMPLATE="ubuntu-$var_version-standard_$var_version-canonical_arm64.tar.zst"
+    msg "pveam has no Ubuntu $var_version template for arm64: making $TEMPLATE from $url/$image"
+    pve curl -fsSL -o "$WORK/$image" "$url/$image" || die "cannot download $url/$image"
+    pve curl -fsSL -o "$WORK/SHA256SUMS" "$url/SHA256SUMS" || die "cannot download $url/SHA256SUMS"
+    if [ "$DRY_RUN" = 1 ]; then return; fi
+    sum="$(awk -v name="*$image" '$2 == name {print $1}' "$WORK/SHA256SUMS")"
+    echo "$sum  $WORK/$image" | sha256sum --check --status || die "the SHA-256 of $image does not match $url/SHA256SUMS"
+    path="$(pvesm path "$var_template_storage:vztmpl/$TEMPLATE")"
+    mkdir -p "$(dirname "$path")"
+    if ! xz -dc "$WORK/$image" | tar --delete --wildcards -f - 'dev/*' | zstd -q -f -o "$path.part"; then
+        rm -f "$path.part"
+        die "cannot repack $image into $path"
+    fi
+    mv "$path.part" "$path"
+    rm -f "$WORK/$image"
+}
+
 # The newest Ubuntu $var_version template for this host's architecture (dpkg: amd64 or arm64): already on the storage,
-# else downloaded with pveam. A template of another architecture would not run the release of this host.
+# else downloaded with pveam, else (arm64) made by canonical_template. A template of another architecture would not run the release of this host.
 select_template() {
     local arch; arch="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
     if [ "$DRY_RUN" = 1 ]; then
         pve pveam update
         pve pveam available --section system
+        if [ "$arch" = arm64 ]; then canonical_template; return; fi
         TEMPLATE="ubuntu-$var_version-standard_<date>_$arch.tar.zst"
         pve pveam download "$var_template_storage" "$TEMPLATE"
         return
@@ -162,7 +188,10 @@ select_template() {
     if [ -z "$TEMPLATE" ]; then
         pveam update >/dev/null
         TEMPLATE="$(pveam available --section system | awk '{print $2}' | grep -E "^ubuntu-$var_version-standard_.*_$arch\.tar" | sort -V | tail -n 1 || true)"
-        [ -n "$TEMPLATE" ] || die "no Ubuntu $var_version template for $arch"
+        if [ -z "$TEMPLATE" ]; then
+            if [ "$arch" = arm64 ]; then canonical_template; return; fi
+            die "no Ubuntu $var_version template for $arch: put one in the template cache of storage $var_template_storage as ubuntu-$var_version-standard_<any>_$arch.tar.zst"
+        fi
         msg "Downloading template $TEMPLATE"
         pveam download "$var_template_storage" "$TEMPLATE"
     fi
