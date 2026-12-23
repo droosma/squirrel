@@ -886,3 +886,59 @@ public sealed class InMemorySettingsStore : ISettingsStore
     // A database gives its own bytes, so a caller that changes an array does not change the store.
     private static StoredSetting Copy(StoredSetting setting) => setting with { Data = [.. setting.Data] };
 }
+
+/// <summary>SetupStore adapter in process memory, for development and tests. Thread-safe. Data is lost on restart.</summary>
+public sealed class InMemorySetupStore(TimeProvider time) : ISetupStore
+{
+    private readonly Lock gate = new();
+    private byte[]? hash;
+    private DateTimeOffset? expiresAt;
+    private SetupState state = new(false, null, null);
+
+    public Task<string> NewKeyAsync(TimeSpan lifetime, CancellationToken ct)
+    {
+        var key = SetupKey.New();
+        lock (gate)
+        {
+            hash = SetupKey.Hash(key);
+            expiresAt = time.GetUtcNow() + lifetime;
+            state = state with { Reopened = true, Epoch = Guid.NewGuid().ToString("N") };
+        }
+
+        return Task.FromResult(key);
+    }
+
+    public Task<(KeyResult Result, string? Epoch)> UnlockAsync(string key, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            var result = SetupKey.Judge(key, hash, expiresAt, time.GetUtcNow());
+            if (result != KeyResult.Ok)
+            {
+                return Task.FromResult<(KeyResult, string?)>((result, null));
+            }
+
+            (hash, expiresAt) = (null, null);
+            return Task.FromResult<(KeyResult, string?)>((result, state.Epoch));
+        }
+    }
+
+    public Task<SetupState> GetAsync(CancellationToken ct)
+    {
+        lock (gate)
+        {
+            return Task.FromResult(state);
+        }
+    }
+
+    public Task CompleteAsync(CancellationToken ct)
+    {
+        lock (gate)
+        {
+            (hash, expiresAt) = (null, null);
+            state = state with { Reopened = false, CompletedAt = time.GetUtcNow() };
+        }
+
+        return Task.CompletedTask;
+    }
+}

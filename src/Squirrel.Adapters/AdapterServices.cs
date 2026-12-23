@@ -19,6 +19,7 @@ public static class AdapterServices
     /// InMemory and Postgres also register IAskStore (D108).
     /// InMemory and Postgres also register IUserStore (D113) and IUserDataStore (D116).
     /// InMemory and Postgres also register ISettingsStore (D118).
+    /// InMemory and Postgres also register ISetupStore (D124).
     /// No host changes the schema: the migration bundle does (D30).
     /// </summary>
     public static void AddSquirrelStorage(this IServiceCollection services, IConfiguration config)
@@ -46,6 +47,7 @@ public static class AdapterServices
                 services.AddSingleton<IAccessTokenStore, InMemoryAccessTokenStore>();
                 services.AddSingleton<IUserStore, InMemoryUserStore>();
                 services.AddSingleton<ISettingsStore, InMemorySettingsStore>();
+                services.AddSingleton<ISetupStore>(sp => new InMemorySetupStore(sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IUserDataStore>(sp => new InMemoryUserDataStore(sp.GetRequiredService<InMemoryCaptureStore>(),
                     sp.GetRequiredService<InMemoryKnowledgeStore>(), (InMemoryReadingQueueStore)sp.GetRequiredService<IReadingQueueStore>(),
                     (InMemoryAskStore)sp.GetRequiredService<IAskStore>(), (InMemoryAccessTokenStore)sp.GetRequiredService<IAccessTokenStore>(),
@@ -69,6 +71,8 @@ public static class AdapterServices
                 services.AddSingleton<IAccessTokenStore, PostgresAccessTokenStore>();
                 services.AddSingleton<IUserStore, PostgresUserStore>();
                 services.AddSingleton<ISettingsStore, PostgresSettingsStore>();
+                services.AddSingleton<ISetupStore>(sp => new PostgresSetupStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
+                    sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IUserDataStore, PostgresUserDataStore>();
                 break;
             default:
