@@ -115,7 +115,16 @@ done
 eval "$prestart"
 seen="$(claude_sees)"
 check "token: the next service start keeps the file" '[ "$seen" = "$stored" ]'
-rm $TOKEN
+# A rollback keeps the installed launcher, so match_claude_env decides if the stored token stays.
+rollback_to() { bash -c 'ensure_children() { :; }; eval "$(sed -n "/^match_claude_env() {/,/^}/p" "$1")"; WORKER_ENV=/nonexistent; match_claude_env "$2"' _ "$SH" "$1"; }
+mkdir -p /tmp/newer/deploy/proxmox/install /tmp/older/deploy/proxmox/install
+cp "$LAUNCHER" /tmp/newer/deploy/proxmox/install/
+echo '. /etc/squirrel/claude.env' > /tmp/older/deploy/proxmox/install/squirrel-claude-run.sh
+rollback_to /tmp/newer
+check "token: a rollback to a release with stored settings keeps the file" '[ -e $TOKEN ]'
+rollback_to /tmp/older
+seen="$(claude_sees)"
+check "token: a rollback to a release without them removes it, claude gets claude.env" '[ ! -e $TOKEN ] && [ "$seen" = tok-test ]'
 
 # A fake release and model, so the action whisper-model needs no download.
 mkdir -p /opt/squirrel/current/whisper

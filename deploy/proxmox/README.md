@@ -297,6 +297,8 @@ An update unpacks the release into a new folder, runs the migration bundle (as t
 switches `current`, restarts `squirrel-web` and `squirrel-worker`, and waits up to 90 seconds for `/health` = 200 with a worker
 heartbeat that is newer than the restart. If the new release does not become healthy, it switches back to the previous release and exits with an error.
 A rollback does not undo migrations. That is safe because every release works on the schema of the next release (CLAUDE.md, D31).
+A release from before the stored settings ignores them: the values in the files on the server count, the Claude token too. A login
+or a token that was saved only in the app is not used until you go forward again.
 The update keeps the current, the previous and the newest three release folders.
 
 ### Go back after a failed update
