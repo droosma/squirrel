@@ -80,6 +80,7 @@ public static class SetupGate
     {
         var mode = app.Services.GetRequiredService<SetupMode>();
         var unlock = app.Services.GetRequiredService<SetupUnlock>();
+        var tickets = app.Services.GetRequiredService<SetupTickets>();
         var proxies = HostSetup.KnownProxies(app.Configuration);
         var allowedHosts = app.Configuration["AllowedHosts"]?.Split(';', StringSplitOptions.RemoveEmptyEntries);
         var hostOptions = new FixedOptions(new HostFilteringOptions { AllowedHosts = allowedHosts is { Length: > 0 } ? allowedHosts : ["*"] });
@@ -90,6 +91,17 @@ public static class SetupGate
             var hostFiltering = new HostFilteringMiddleware(Gate, hostLogger, hostOptions);
             return async context =>
             {
+                // The one setup route that also passes through nginx: anyone with an unused nonce, with any host name.
+                if (PublicCheckNonce(context.Request) is { } nonce && tickets.IsUnused(nonce)
+                    && await mode.OpenAsync(context.RequestAborted) is not null
+                    && tickets.TryRecordPublicCheck(nonce, context.Connection.RemoteIpAddress, context.Request, proxies))
+                {
+                    context.Response.Headers.CacheControl = "no-store";
+                    context.Response.ContentType = "text/html; charset=utf-8";
+                    await context.Response.WriteAsync(SetupEndpoints.PublicCheckPage, context.RequestAborted);
+                    return;
+                }
+
                 var open = IsDirect(context.Request, context.Connection.RemoteIpAddress, OwnAddresses, proxies)
                     ? await mode.OpenAsync(context.RequestAborted)
                     : null;
@@ -145,8 +157,16 @@ public static class SetupGate
     {
         services.AddSingleton<SetupMode>();
         services.AddSingleton<SetupUnlock>();
+        services.AddSingleton<SetupTickets>();
         services.PostConfigure<HostFilteringOptions>(options => options.AllowedHosts = ["*"]);
     }
+
+    /// <summary>The nonce of <c>GET /setup/public-check/{nonce}</c>, else null.</summary>
+    private static string? PublicCheckNonce(HttpRequest request) =>
+        HttpMethods.IsGet(request.Method) && IsSetupPath(request, out var path)
+        && path.StartsWithSegments("/setup/public-check", out var rest) && rest.Value?.Trim('/') is { Length: > 0 } nonce
+            ? nonce
+            : null;
 
     private static Task Answer(HttpContext context, int status)
     {

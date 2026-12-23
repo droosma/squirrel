@@ -836,7 +836,7 @@ The session cookie is `HttpOnly`, `SameSite=Strict` and has the path `/setup`. I
   "publicCheck": { "result": "no-https", "detail": "proxy_set_header X-Forwarded-Proto $scheme;" } }
 ```
 
-`settings` has the shape and the rules of `GET /api/settings`, so it holds no secret. `publicCheck` is `null` until the first `POST /setup/public-check`, then the last check:
+`settings` has the shape and the rules of `GET /api/settings`, so it holds no secret. `publicCheck` is `null` until the first `POST /setup/public-check`, then the last check. The host keeps it in memory, so it is `null` again after a restart:
 
 | `result` | Meaning | `detail` |
 |---|---|---|
@@ -851,7 +851,7 @@ When more than one thing is wrong, `result` is the first one in the order of the
 
 ### PUT /setup/settings
 
-The body, the names and the checks of `PUT /api/settings`, with the same code. Differences: it does not restart the host (`POST /setup/apply` does), and it does not ask for a working login, so the steps can be saved one at a time.
+The body, the names and the checks of `PUT /api/settings`, with the same code. Differences: the web host does not restart (`POST /setup/apply` does that; the worker restarts as after every write), and it does not ask for a working login, so the steps can be saved one at a time.
 
 | Status | When | Body |
 |---|---|---|
