@@ -49,6 +49,16 @@ if (hasSetup)
     builder.Services.AddSquirrelSetup();
 }
 
+// Stored settings (D118) need a settings store and a user store. Cosmos has neither (D47).
+var hasSettings = hasUsers && builder.Services.Any(d => d.ServiceType == typeof(ISettingsStore));
+if (hasSettings)
+{
+    // No HttpClient loggers: the check sends client secrets.
+    builder.Services.AddHttpClient<ILoginAppCheck, LoginAppCheck>(LoginAppCheck.Configure)
+        .ConfigurePrimaryHttpMessageHandler(LoginAppCheck.Handler).RemoveAllLoggers();
+    builder.Services.AddSingleton<SettingsEndpoints>();
+}
+
 builder.Services.AddSquirrelDiskCheck(config);
 builder.Services.AddSquirrelDataProtection(config);
 builder.Services.AddSquirrelForwardedHeaders(config);
@@ -180,6 +190,21 @@ if (hasUsers)
         WithBody(context, body => endpoints.PatchAsync(SquirrelAuth.Caller(context.User)!, provider, userId, body, context.RequestAborted)));
     users.MapDelete("/{provider}/{userId}", async (HttpContext context, string provider, string userId, UserEndpoints endpoints) =>
         ToResult(await endpoints.DeleteAsync(SquirrelAuth.Caller(context.User)!, provider, userId, context.RequestAborted)));
+}
+
+// Admins change the stored settings (D118). No answer is kept by a browser or a proxy.
+if (hasSettings)
+{
+    var settings = app.MapGroup("/api/settings").WithApiGuards(adminOnly: true);
+    settings.MapGet("", async (HttpContext context, SettingsEndpoints endpoints) =>
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return ToResult(await endpoints.GetAsync(context.RequestAborted));
+    });
+    settings.MapPut("", (HttpContext context, SettingsEndpoints endpoints) =>
+        WithBody(context, body => endpoints.PutAsync(SquirrelAuth.Caller(context.User)!, body, context.RequestAborted)));
+    settings.MapPost("/check", (HttpContext context, SettingsEndpoints endpoints) =>
+        WithBody(context, body => endpoints.CheckAsync(body, context.RequestAborted)));
 }
 
 if (hasReadingQueue)
