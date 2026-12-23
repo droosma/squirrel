@@ -1,0 +1,10 @@
+# Root actions for the web host (DESIGN.md D121). squirrel-update installs it as /etc/systemd/system/squirrel-requests.path.
+# The web host leaves an empty file in this folder; squirrel-requests.service removes it and runs the action of its name.
+[Unit]
+Description=Squirrel requests for a root action
+
+[Path]
+DirectoryNotEmpty=/var/lib/squirrel/requests
+
+[Install]
+WantedBy=multi-user.target

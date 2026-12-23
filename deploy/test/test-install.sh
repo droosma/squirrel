@@ -206,6 +206,9 @@ check "squirrel cannot read the dumps" lxc "! su -s /bin/sh squirrel -c 'ls /var
 check "postgres needs a password over TCP" lxc "! su -s /bin/sh squirrel -c 'psql -h 127.0.0.1 -U squirrel -c \"select 1\" squirrel </dev/null'"
 check "claude-code installed" lxc "claude --version"
 check "claude-code runs as squirrel-claude" lxc "su -s /bin/sh squirrel-claude -c 'HOME=/var/lib/squirrel-claude claude --version'"
+# D119, D121: the settings key and the root requests, here with the real systemd path unit.
+check "the settings key is root:squirrel-settings 0640, readable by both services" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/settings.key)\" = 'root:squirrel-settings 640' ] && su -s /bin/sh squirrel -c 'cat /etc/squirrel/settings.key >/dev/null' && su -s /bin/sh squirrel-worker -c 'cat /etc/squirrel/settings.key >/dev/null'"
+check "a request of the web host is run by the root unit within 10 s" lxc "su -s /bin/sh squirrel -c 'touch /var/lib/squirrel/requests/close-setup' && for i in \$(seq 1 20); do [ -e /var/lib/squirrel/requests/close-setup ] || break; sleep 0.5; done; [ ! -e /var/lib/squirrel/requests/close-setup ] && journalctl -u squirrel-requests.service | grep -q 'Request close-setup' && systemctl is-active squirrel-requests.path"
 claude_sha_first="$(lxc "sha256sum /usr/local/bin/claude")"   # the second installer run must keep this binary (pinned)
 check "claude-code is a pinned binary in /usr/local/bin" lxc "[ -x /usr/local/bin/claude ]"
 check "claude-code updates disabled" lxc "grep -q DISABLE_UPDATES /etc/claude-code/managed-settings.json"

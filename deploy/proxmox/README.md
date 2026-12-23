@@ -199,7 +199,10 @@ The installer does not ask for the instance owner (`Auth:Owner`, D99). The worke
   | `squirrel.env` | `root:squirrel` 0640 | web host config, OAuth secrets, the `squirrel_app` password, `AllowedHosts` = the host name, `localhost` and `127.0.0.1`, `Auth__ExtensionOrigins` |
   | `worker.env` | `root:squirrel-worker` 0640 | worker config (`Media__YtDlpPath` for the media tools, D84), the `squirrel_app` password |
   | `claude.env` | `root:squirrel-claude` 0640 | the Claude Code token (D82). The CLI runs as `squirrel-claude` through `doas` |
+  | `settings.key` | `root:squirrel-settings` 0640 | the key of the stored settings (D119), readable by `squirrel` and `squirrel-worker` only. Made once, never replaced |
   | `migrate.env` | `root:root` 0600 | the `squirrel` owner password for the migration bundle |
+
+  The web host never runs as root (D121). It asks for a root action with an empty file in `/var/lib/squirrel/requests` (owner `squirrel`, 0700). `squirrel-requests.path` starts `squirrel-requests.service`, which removes the file and runs the action of its name: `whisper-model` or `close-setup` (nothing to close yet). It deletes any other name. Log: `journalctl -u squirrel-requests`.
 
 - Releases in `/opt/squirrel/releases/<version>/` (`app/` and `worker/`), owned by root and read-only for the services.
   `/opt/squirrel/current` is a symlink to the active release.
