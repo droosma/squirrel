@@ -662,9 +662,12 @@ safe_update() {
     name="squirrel_$(date +%Y%m%d%H%M%S)"
     SNAPSHOT="$name"
     msg "Taking the snapshot $name"
-    if ! pve pct snapshot "$CTID" "$name" </dev/null; then
+    if ! pve pct snapshot "$CTID" "$name" </dev/null 2>"$WORK/snapshot.err"; then
+        cat "$WORK/snapshot.err" >&2
         SNAPSHOT=""
-        echo "warning: no snapshot (the storage may not support it): going on, the database backup exists" >&2
+        # The text of PVE::AbstractConfig. Any other failure (a locked container, a full storage) stops the update.
+        grep -q 'snapshot feature is not available' "$WORK/snapshot.err" || die "cannot take a snapshot of LXC $CTID (see above): not updated"
+        echo "warning: the storage of LXC $CTID has no snapshots: going on, the database backup exists" >&2
     fi
 
     UPDATING=1

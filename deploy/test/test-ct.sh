@@ -132,14 +132,15 @@ case "$1" in
             *" cat "*) echo "$release" ;;
             *"wait-quiet "*)
                 [ -z "${PCT_SIGNAL_WAIT:-}" ] || kill -"$PCT_SIGNAL_WAIT" "$PPID"
-                if [ "${*: -1}" = "${PCT_BUSY_AT:-}" ]; then echo "running: pipeline job, queued 60 s ago"; exit 1; fi ;;
+                if [ "${*: -1}" = "${PCT_BUSY_AT:-}" ]; then echo "running: pipeline job, queued 60 s ago"; exit 1; fi
+                exit "${PCT_WAIT_RC:-0}" ;;
             *squirrel-update\ *)
                 [ -z "${PCT_SIGNAL_UPDATE:-}" ] || kill -"$PCT_SIGNAL_UPDATE" "$PPID"
                 exit "${PCT_UPDATE_RC:-0}" ;;
             *squirrel-backup) exit "${PCT_BACKUP_RC:-0}" ;;
         esac ;;
     push) ;;
-    snapshot) exit "${PCT_SNAPSHOT_RC:-0}" ;;
+    snapshot) [ -z "${PCT_SNAPSHOT_ERROR:-}" ] || { echo "$PCT_SNAPSHOT_ERROR" >&2; exit 255; } ;;
     delsnapshot) [ -z "${PCT_SIGNAL_DELSNAPSHOT:-}" ] || kill -"$PCT_SIGNAL_DELSNAPSHOT" "$PPID" ;;
     *) exit 1 ;;
 esac
@@ -362,13 +363,14 @@ out="$("${guided_env[@]}" bash "$script" </dev/null 2>&1)"; rc=$?
 all_missing() { [ "$rc" = 1 ] && grep -q 'Missing: SQUIRREL_HOSTNAME SQUIRREL_NGINX_IP --yes' <<<"$out" && [ ! -s "$PCT_LOG" ]; }
 check "52 no terminal and no --yes: the missing names are listed" all_missing
 
-# The update (D130). The pct stub: PCT_BUSY_AT=<seconds> makes that wait-quiet call busy, PCT_BACKUP_RC, PCT_SNAPSHOT_RC
-# and PCT_UPDATE_RC set the exit status, PCT_SIGNAL_WAIT, PCT_SIGNAL_UPDATE and PCT_SIGNAL_DELSNAPSHOT send a signal to
+# The update (D130). The pct stub: PCT_BUSY_AT=<seconds> makes that wait-quiet call busy, PCT_WAIT_RC, PCT_BACKUP_RC
+# and PCT_UPDATE_RC set the exit status, PCT_SNAPSHOT_ERROR makes the snapshot fail with that text, PCT_SIGNAL_WAIT, PCT_SIGNAL_UPDATE and PCT_SIGNAL_DELSNAPSHOT send a signal to
 # the script. id says root.
 printf '#!/bin/sh\necho 0\n' > "$stubs/id"
 chmod +x "$stubs/id"
 echo "100 running squirrel squirrel 0.18.0" > "$PCT_FIXTURE"
 GITHUB_JSON='{"tag_name": "v7.8.9"}'
+no_snapshots="snapshot feature is not available"
 # update [var=value...] [-- <option...>]: an update of LXC 100 without a terminal.
 update() {
     local vars=()
@@ -412,10 +414,10 @@ check "69 busy after 500 s: no snapshot, no update" busy
 update PCT_BUSY_AT=0
 busy_again() { [ "$rc" = 1 ] && ran "check version mkdir push wait-500 backup wait-0 rm"; }
 check "70 busy after the backup: no snapshot, no update" busy_again
-update PCT_SNAPSHOT_RC=1
-no_snapshot() { [ "$rc" = 0 ] && ran "$before update" && grep -q 'warning: no snapshot' <<<"$out"; }
-check "71 a failed snapshot warns and the update runs" no_snapshot
-update PCT_SNAPSHOT_RC=1 PCT_UPDATE_RC=1
+update "PCT_SNAPSHOT_ERROR=$no_snapshots"
+no_snapshot() { [ "$rc" = 0 ] && ran "$before update" && grep -q 'warning: the storage of LXC 100 has no snapshots' <<<"$out"; }
+check "71 a storage without snapshots: warns and the update runs" no_snapshot
+update "PCT_SNAPSHOT_ERROR=$no_snapshots" PCT_UPDATE_RC=1
 no_rollback() { [ "$rc" = 1 ] && grep -q 'There is no snapshot' <<<"$out" && ! grep -q 'pct rollback' <<<"$out"; }
 check "72 a failed update without a snapshot names the backup" no_rollback
 update -- --version v0.18.0
@@ -482,6 +484,26 @@ check "82 --tarball without the install scripts: warns and updates without the w
 offline_update
 offline_release() { [ "$rc" = 1 ] && ran "check version" && grep -q 'cannot download' <<<"$out"; }
 check "83 without --tarball and without the install scripts: nothing written" offline_release
+update PCT_WAIT_RC=2
+no_check() { [ "$rc" = 1 ] && ran "check version mkdir push wait-500 rm" && grep -q 'cannot check the job queue' <<<"$out"; }
+check "84 a failed job queue check: no backup, no snapshot, no update" no_check
+update "PCT_SNAPSHOT_ERROR=CT is locked (backup)"
+locked() {
+    [ "$rc" = 1 ] && ran "check version mkdir push wait-500 backup wait-0 snapshot rm" \
+        && grep -q 'CT is locked (backup)' <<<"$out" && grep -q 'cannot take a snapshot' <<<"$out"
+}
+check "85 a snapshot that fails for another reason: no update" locked
+# The install script of a release from before wait-quiet.
+mkdir -p "$TMP/old/ct" "$TMP/old/install"
+cp "$script" "$TMP/old/ct/squirrel.sh"
+cp "$(dirname "$script")/../install/"* "$TMP/old/install/"
+sed -i 's/wait-quiet)/wait-removed)/' "$TMP/old/install/squirrel.sh"
+: > "$PCT_LOG"
+out="$("${run_env[@]}" bash "$TMP/old/ct/squirrel.sh" --update 100 </dev/null 2>&1)"; rc=$?
+no_wait_command() {
+    [ "$rc" = 0 ] && grep -q 'has no wait-quiet command' <<<"$out" && ran "check version mkdir push backup snapshot update delsnapshot"
+}
+check "86 a release without wait-quiet: warns, then backup, snapshot and update" no_wait_command
 rm "$stubs/id"
 
 exit "$fail"
