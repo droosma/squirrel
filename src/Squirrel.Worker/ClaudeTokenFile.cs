@@ -6,7 +6,8 @@ namespace Squirrel.Worker;
 /// Hands a stored Claude token to the Claude user (D122, docs/pipeline-contract.md "Stored settings and restart"): at start it writes
 /// the token to a file that <c>squirrel-claude-run.sh</c> reads, or removes the file when no token is stored. The folder is made by the
 /// service unit (setgid squirrel-claude, so the file gets that group); without it (a dev PC) there is no launcher and nothing is written.
-/// When the file changes, the items in <c>blocked-auth</c> are queued again. A failure is logged, never with the token, and the worker
+/// When the file changes, the items in <c>blocked-auth</c> are queued again; a marker file next to it makes a later start repeat that
+/// until it is complete. A failure is logged, never with the token, and the worker
 /// starts anyway.
 /// </summary>
 public sealed class ClaudeTokenFile(string path, string? token, ICaptureStore store, IStepStore steps, IProcessingQueue queue,
@@ -14,11 +15,13 @@ public sealed class ClaudeTokenFile(string path, string? token, ICaptureStore st
 {
     public const string DefaultPath = "/run/squirrel-claude/token";
 
+    private string PendingRequeue => path + ".requeue";
+
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         try
         {
-            if (!await WriteAsync(cancellationToken))
+            if (!await WriteAsync(cancellationToken) && !File.Exists(PendingRequeue))
             {
                 return;
             }
@@ -32,10 +35,11 @@ public sealed class ClaudeTokenFile(string path, string? token, ICaptureStore st
         try
         {
             await RequeueBlockedAsync(cancellationToken);
+            File.Delete(PendingRequeue);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "The items in blocked-auth could not be queued again; use Reprocess on them.");
+            logger.LogWarning(ex, "The items in blocked-auth could not all be queued again; the next start of the worker tries again.");
         }
     }
 
@@ -59,6 +63,9 @@ public sealed class ClaudeTokenFile(string path, string? token, ICaptureStore st
         {
             return false;
         }
+
+        // Before the file changes: after that, only this marker says that the requeue is still to do.
+        await File.WriteAllBytesAsync(PendingRequeue, [], cancellationToken);
 
         if (content is null)
         {
