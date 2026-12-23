@@ -7,6 +7,7 @@ namespace Squirrel.Pipeline;
 /// Extract for an Instagram reel when Media is enabled (D95). Runs <see cref="InstagramCaptionExtract"/>, then downloads the audio
 /// with yt-dlp and adds the transcript to <c>text</c> after the caption. Any audio problem keeps the caption-only result
 /// and records the reason in <c>audioError</c>: the item does not fail. Only a network error throws, so the worker retries.
+/// A photo post (a <c>/p/</c> link whose page is not a reel, D129) keeps the caption result: no audio.
 /// </summary>
 public sealed class InstagramReelTranscript(InstagramCaptionExtract caption, IYtDlpRunner runner, PublicAddressProxy proxy, IAudioConverter converter, ITranscriber transcriber, MediaOptions media) : IHandler
 {
@@ -20,7 +21,7 @@ public sealed class InstagramReelTranscript(InstagramCaptionExtract caption, IYt
 
     public string Name => "InstagramReelTranscript";
 
-    public string Version => "2";
+    public string Version => "3";
 
     public string Configuration => $"{caption.Configuration}\nflags={FlagsVersion}\nmaxAudioMegabytes={media.MaxAudioMegabytes}\ntranscriber={transcriber.Description}";
 
@@ -28,7 +29,7 @@ public sealed class InstagramReelTranscript(InstagramCaptionExtract caption, IYt
 
     public IReadOnlyList<string> Outputs => caption.Outputs;
 
-    public bool CanHandle(CaptureItem item) => QueueLanes.IsReel(item.SourceType, item.Url);
+    public bool CanHandle(CaptureItem item) => QueueLanes.MayBeReel(item.SourceType, item.Url);
 
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
@@ -43,15 +44,18 @@ public sealed class InstagramReelTranscript(InstagramCaptionExtract caption, IYt
         var result = outcome.Result;
         var page = context.Page ?? throw new InvalidOperationException("The extract step needs a fetched page.");
         // The saved URL is never passed on: the path is rebuilt from the shortcode (D75).
-        if (ReelShortcode(page.FinalUrl) is not { } code)
+        var reel = InstagramReel.Url(page);
+        if (reel is null || InstagramReel.Shortcode(reel) is not { } code)
         {
             if (thin)
             {
                 outcome.Result.Remove("caption");
-                return outcome;
+            }
+            else if (reel is not null)
+            {
+                outcome.Result["audioError"] = "instagram-extractor-failed: no reel shortcode in the URL.";
             }
 
-            outcome.Result["audioError"] = "instagram-extractor-failed: no reel shortcode in the URL.";
             return outcome;
         }
 
@@ -102,13 +106,6 @@ public sealed class InstagramReelTranscript(InstagramCaptionExtract caption, IYt
         {
             MediaAudio.TryDelete(folder);
         }
-    }
-
-    private static string? ReelShortcode(Uri url)
-    {
-        var parts = url.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        var i = Array.FindIndex(parts, p => p is "reel" or "reels");
-        return i >= 0 && i + 1 < parts.Length && parts[i + 1].Length is >= 5 and <= 20 && parts[i + 1].All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ? parts[i + 1] : null;
     }
 
     private async Task<(string? Text, string? Error)> TranscribeAsync(string code, string folder, CancellationToken cancellationToken)

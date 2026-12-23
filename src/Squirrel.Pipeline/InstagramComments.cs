@@ -8,10 +8,10 @@ namespace Squirrel.Pipeline;
 public sealed record CommentRead(string Text, bool IsAuthor, bool IsPinned);
 
 /// <summary>
-/// Extract for an Instagram reel (#387): runs the reel extract handler it wraps, then reads the embedded comments with yt-dlp (D75 proxy)
+/// Extract for an Instagram reel (#387): runs the reel extract handler it wraps and, when the page is a reel (D129), then reads the embedded comments with yt-dlp (D75 proxy)
 /// and keeps only the author's own replies and the pinned comment. Every other comment is dropped before storage. The kept comments go
 /// into the artifact <c>comments</c> and into <c>text</c> after the caption, so <c>follow</c> and <c>research</c> see the links.
-/// A comment problem never fails the item: the reason is in <c>commentsError</c>.
+/// A photo post keeps the result of the wrapped handler. A comment problem never fails the item: the reason is in <c>commentsError</c>.
 /// </summary>
 public sealed class InstagramComments(IHandler inner, IYtDlpRunner runner, PublicAddressProxy proxy) : IHandler
 {
@@ -21,7 +21,7 @@ public sealed class InstagramComments(IHandler inner, IYtDlpRunner runner, Publi
 
     public string Name => "InstagramComments";
 
-    public string Version => "1";
+    public string Version => "2";
 
     public string Configuration => $"inner={inner.Name}/{inner.Version}\n{inner.Configuration}";
 
@@ -29,7 +29,7 @@ public sealed class InstagramComments(IHandler inner, IYtDlpRunner runner, Publi
 
     public IReadOnlyList<string> Outputs => [.. inner.Outputs, Artifacts.Comments];
 
-    public bool CanHandle(CaptureItem item) => QueueLanes.IsReel(item.SourceType, item.Url) && inner.CanHandle(item);
+    public bool CanHandle(CaptureItem item) => QueueLanes.MayBeReel(item.SourceType, item.Url) && inner.CanHandle(item);
 
     public static IReadOnlyList<CommentRead> KeepAuthorOnly(IEnumerable<CommentRead> all) =>
         all.Where(c => (c.IsAuthor || c.IsPinned) && !string.IsNullOrWhiteSpace(c.Text)).ToList();
@@ -42,12 +42,17 @@ public sealed class InstagramComments(IHandler inner, IYtDlpRunner runner, Publi
             return outcome;
         }
 
+        var page = context.Page ?? throw new InvalidOperationException("The extract step needs a fetched page.");
+        if (InstagramReel.Url(page) is not { } reel)
+        {
+            return outcome;
+        }
+
         var kept = new List<CommentRead>();
         string? error = null;
         try
         {
-            var page = context.Page ?? throw new InvalidOperationException("The extract step needs a fetched page.");
-            kept.AddRange(KeepAuthorOnly(await ReadAsync(page.FinalUrl, cancellationToken)));
+            kept.AddRange(KeepAuthorOnly(await ReadAsync(reel, cancellationToken)));
         }
         catch (Exception ex) when (ex is JsonException or HttpRequestException or TimeoutException or InvalidOperationException)
         {
@@ -71,12 +76,10 @@ public sealed class InstagramComments(IHandler inner, IYtDlpRunner runner, Publi
         return outcome;
     }
 
-    private async Task<IReadOnlyList<CommentRead>> ReadAsync(Uri pageUrl, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<CommentRead>> ReadAsync(Uri reelUrl, CancellationToken cancellationToken)
     {
         // The path is rebuilt from the shortcode, as in InstagramReelTranscript (D75).
-        var parts = pageUrl.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        var i = Array.FindIndex(parts, p => p is "reel" or "reels");
-        if (i < 0 || i + 1 >= parts.Length || !parts[i + 1].All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+        if (InstagramReel.Shortcode(reelUrl) is not { } code)
         {
             throw new InvalidOperationException("no reel shortcode in the URL.");
         }
@@ -86,7 +89,7 @@ public sealed class InstagramComments(IHandler inner, IYtDlpRunner runner, Publi
         [
             "--ignore-config", "--no-config-locations", "--use-extractors", "instagram", "-4", "--no-playlist", "--sleep-requests", "1",
             "--socket-timeout", "20", "--no-warnings", "--no-cache-dir", "--proxy", $"http://127.0.0.1:{proxy.Port}",
-            "--skip-download", "--dump-single-json", "--", $"https://www.instagram.com/reel/{parts[i + 1]}/",
+            "--skip-download", "--dump-single-json", "--", $"https://www.instagram.com/reel/{code}/",
         ], CommentTimeout, cancellationToken);
         if (proxy.BlockedSince(mark) is [var blocked, ..])
         {
