@@ -63,6 +63,7 @@ public sealed class UsersTests : IDisposable
     [InlineData("GET", "/api/users")]
     [InlineData("POST", "/api/users")]
     [InlineData("PATCH", "/api/users/github/42")]
+    [InlineData("DELETE", "/api/users/github/42")]
     public async Task Only_an_admin_reaches_the_users_routes(string method, string path)
     {
         var body = method == "GET" ? null : """{"login":"octocat","role":"user"}""";
@@ -78,7 +79,7 @@ public sealed class UsersTests : IDisposable
     [Fact]
     public async Task A_cross_site_write_is_refused()
     {
-        foreach (var (method, path) in new[] { ("POST", "/api/users"), ("PATCH", "/api/users/github/43") })
+        foreach (var (method, path) in new[] { ("POST", "/api/users"), ("PATCH", "/api/users/github/43"), ("DELETE", "/api/users/github/43") })
         {
             var (status, body) = await Send(method, path, Admin, """{"login":"octocat","role":"admin"}""", "https://evil.example");
 
@@ -193,6 +194,105 @@ public sealed class UsersTests : IDisposable
 
         (status, body) = await Send("POST", "/api/users", Admin, """{"login":"nobody"}""");
         Assert.Equal((HttpStatusCode.NotFound, "unknown-login"), (status, Error(body)));
+    }
+
+    private async Task StoreItemAsync(string id, ItemOwner? owner) =>
+        await host.Services.GetRequiredService<ICaptureStore>().CreateIfAbsentAsync(new CaptureItem(id, 2, "https://example.com/" + id, null, null, null,
+            "web", CaptureStatus.Summarised, "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z", "pwa/1", null, [], [], null,
+            "2026-12-01T00:00:00.000Z") { Owner = owner }, default);
+
+    private async Task<bool> HasItemAsync(string id) => await host.Services.GetRequiredService<ICaptureStore>().GetAsync(id, default) is not null;
+
+    [Fact]
+    public async Task A_deleted_user_loses_access_and_data_and_a_second_delete_is_404()
+    {
+        await StoreItemAsync("mine", new ItemOwner("github", "43"));
+        await StoreItemAsync("theirs", new ItemOwner("github", "42"));
+        Assert.Equal(HttpStatusCode.OK, (await Send("GET", "/api/captures", Plain)).Status);
+
+        Assert.Equal((HttpStatusCode.NoContent, ""), await Send("DELETE", "/api/users/github/43", Admin));
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send("GET", "/api/captures", Plain)).Status);
+        Assert.Equal(["42"], (await Stored()).Select(u => u.UserId));
+        Assert.False(await HasItemAsync("mine"));
+        Assert.True(await HasItemAsync("theirs"));
+        var (status, body) = await Send("DELETE", "/api/users/github/43", Admin);
+        Assert.Equal((HttpStatusCode.NotFound, "not-found"), (status, Error(body)));
+    }
+
+    [Fact]
+    public async Task The_last_admin_cannot_be_deleted_and_keeps_the_data()
+    {
+        await StoreItemAsync("mine", new ItemOwner("github", "42"));
+
+        var (status, body) = await Send("DELETE", "/api/users/github/42", Admin);
+
+        Assert.Equal((HttpStatusCode.Conflict, "last-admin"), (status, Error(body)));
+        Assert.True(await HasItemAsync("mine"));
+        Assert.Equal(UserStatus.Active, (await Stored()).Single(u => u.UserId == "42").Status);
+    }
+
+    [Fact]
+    public async Task The_instance_owner_is_deleted_only_without_items_that_have_no_owner()
+    {
+        using var owned = new WebHostFactory("Development", true, ("Auth:AllowedUsers", $"{Admin},{Plain}"), ("Auth:Owner", Plain));
+        using var ownedClient = owned.Client();
+        var items = owned.Services.GetRequiredService<ICaptureStore>();
+        var users = owned.Services.GetRequiredService<IUserStore>();
+        await items.CreateIfAbsentAsync(new CaptureItem("old", 2, "https://example.com/old", null, null, null, "web", CaptureStatus.Summarised,
+            "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-12-01T00:00:00.000Z"), default);
+        // The instance owner is the admin of the first fill. A second admin, so the last-admin rule does not decide.
+        var promote = new HttpRequestMessage(HttpMethod.Patch, "/api/users/github/42")
+        {
+            Content = new StringContent("""{"role":"admin"}""", Encoding.UTF8, "application/json"),
+        };
+        promote.Headers.Add(WebHostFactory.TestUserHeader, Plain);
+        Assert.Equal(HttpStatusCode.OK, (await ownedClient.SendAsync(promote)).StatusCode);
+        async Task<HttpResponseMessage> DeleteOwnerAsync()
+        {
+            var request = new HttpRequestMessage(HttpMethod.Delete, "/api/users/github/43");
+            request.Headers.Add(WebHostFactory.TestUserHeader, Admin);
+            return await ownedClient.SendAsync(request);
+        }
+
+        var response = await DeleteOwnerAsync();
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("owns-legacy-items", Error(await response.Content.ReadAsStringAsync()));
+        Assert.Equal(UserStatus.Active, (await users.ListAsync(default)).Single(u => u.UserId == "43").Status);
+
+        await items.AssignMissingOwnerAsync(new ItemOwner("github", "43"), 10, default);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteOwnerAsync()).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_failed_delete_leaves_the_user_blocked_and_can_be_repeated()
+    {
+        var data = new FailingUserData();
+        using var failing = host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton<IUserDataStore>(data)));
+        using var failingClient = failing.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        var store = failing.Services.GetRequiredService<IUserStore>();
+        async Task<HttpStatusCode> DeleteAsync()
+        {
+            var request = new HttpRequestMessage(HttpMethod.Delete, "/api/users/github/43");
+            request.Headers.Add(WebHostFactory.TestUserHeader, Admin);
+            return (await failingClient.SendAsync(request)).StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.InternalServerError, await DeleteAsync());
+        Assert.Equal(UserStatus.Blocked, (await store.ListAsync(default)).Single(u => u.UserId == "43").Status);
+
+        data.Fail = false;
+        Assert.Equal(HttpStatusCode.NoContent, await DeleteAsync());
+        Assert.DoesNotContain(await store.ListAsync(default), u => u.UserId == "43");
+    }
+
+    private sealed class FailingUserData : IUserDataStore
+    {
+        public bool Fail { get; set; } = true;
+
+        public Task DeleteAllAsync(ItemOwner owner, CancellationToken ct) => Fail ? throw new InvalidOperationException("no database") : Task.CompletedTask;
     }
 
     [Fact]

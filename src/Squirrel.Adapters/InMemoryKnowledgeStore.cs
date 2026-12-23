@@ -44,6 +44,29 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         }
     }
 
+    /// <summary>Deletes the whole graph and the digest runs of <paramref name="owner"/>. Returns the ids of the runs.</summary>
+    internal HashSet<string> DeleteOwner(KnowledgeOwner owner)
+    {
+        lock (gate)
+        {
+            var runIds = runs.Where(r => r.Owner == owner).Select(r => r.Run.Id).ToHashSet(StringComparer.Ordinal);
+            runs.RemoveAll(r => r.Owner == owner);
+            links.RemoveAll(l => l.Owner == owner);
+            claims.RemoveAll(c => c.Owner == owner);
+            foreach (var id in topics.Where(t => t.Value.Owner == owner).Select(t => t.Key).ToList())
+            {
+                topics.Remove(id);
+            }
+
+            foreach (var id in entities.Where(e => e.Value.Owner == owner).Select(e => e.Key).ToList())
+            {
+                entities.Remove(id);
+            }
+
+            return runIds;
+        }
+    }
+
     private static string Now() => CaptureValidator.FormatTimestamp(DateTimeOffset.UtcNow);
 
     public Task<KnowledgeTopic?> CreateTopicAsync(KnowledgeOwner owner, string name, string kind, string state, string? description, string? tag, CancellationToken cancellationToken)

@@ -62,3 +62,16 @@ public interface IUserStore
     /// <summary>Removes the user row only, not the data that the user owns.</summary>
     Task<UserChange> DeleteAsync(string provider, string userId, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// Outbound port: everything that a user owns (D116, docs/pipeline-contract.md "Delete a user"). The user row is not part of it
+/// (<see cref="IUserStore"/>). The Azure target has none (D47).
+/// </summary>
+public interface IUserDataStore
+{
+    /// <summary>
+    /// Deletes the captures of <paramref name="owner"/> with their contents and steps, the reading queue, asks, knowledge, access tokens and
+    /// the jobs of all of these, in one step: it does all of it or nothing. Items with no owner and the data of other users stay.
+    /// </summary>
+    Task DeleteAllAsync(ItemOwner owner, CancellationToken ct);
+}

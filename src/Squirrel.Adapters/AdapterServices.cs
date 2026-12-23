@@ -17,7 +17,7 @@ public static class AdapterServices
     /// InMemory and Postgres also register IRecallStore (D102, D103); Cosmos has none: Azure is a capture-only target (D47).
     /// InMemory and Postgres also register IReadingQueueStore (D104).
     /// InMemory and Postgres also register IAskStore (D108).
-    /// InMemory and Postgres also register IUserStore (D113).
+    /// InMemory and Postgres also register IUserStore (D113) and IUserDataStore (D116).
     /// InMemory and Postgres also register ISettingsStore (D118).
     /// No host changes the schema: the migration bundle does (D30).
     /// </summary>
@@ -46,6 +46,10 @@ public static class AdapterServices
                 services.AddSingleton<IAccessTokenStore, InMemoryAccessTokenStore>();
                 services.AddSingleton<IUserStore, InMemoryUserStore>();
                 services.AddSingleton<ISettingsStore, InMemorySettingsStore>();
+                services.AddSingleton<IUserDataStore>(sp => new InMemoryUserDataStore(sp.GetRequiredService<InMemoryCaptureStore>(),
+                    sp.GetRequiredService<InMemoryKnowledgeStore>(), (InMemoryReadingQueueStore)sp.GetRequiredService<IReadingQueueStore>(),
+                    (InMemoryAskStore)sp.GetRequiredService<IAskStore>(), (InMemoryAccessTokenStore)sp.GetRequiredService<IAccessTokenStore>(),
+                    sp.GetService<IProcessingQueue>() as InMemoryProcessingQueue));
                 break;
             case "Cosmos":
                 services.AddSingleton(_ => AdapterConfiguration.CosmosContainer(config));
@@ -65,6 +69,7 @@ public static class AdapterServices
                 services.AddSingleton<IAccessTokenStore, PostgresAccessTokenStore>();
                 services.AddSingleton<IUserStore, PostgresUserStore>();
                 services.AddSingleton<ISettingsStore, PostgresSettingsStore>();
+                services.AddSingleton<IUserDataStore, PostgresUserDataStore>();
                 break;
             default:
                 throw new InvalidOperationException($"Store:Provider '{config["Store:Provider"]}' is not supported. Use InMemory, Cosmos or Postgres.");

@@ -49,8 +49,23 @@ public class KnowledgeDistilTests
         }
 
         var context = new PipelineContext(item) { Text = text };
-        var handler = new KnowledgeDistil(cli, knowledge, Me, new ClaudeOptions { Model = "sonnet" });
+        var handler = new KnowledgeDistil(cli, knowledge, items, Me, new ClaudeOptions { Model = "sonnet" });
         return (await handler.RunAsync(context, Ct), context);
+    }
+
+    /// <summary>#590: a run that is on its way when its user is deleted leaves no topic or entity behind.</summary>
+    [Fact]
+    public async Task An_item_that_is_gone_after_the_model_calls_stores_nothing()
+    {
+        var item = Items.New("gone") with { Summary = "A summary." };
+        answers.Enqueue(Structured(Extract(topics: [Topic("rust")], entities: [Ent("Ada")])));
+        var handler = new KnowledgeDistil(cli, knowledge, items, Me, new ClaudeOptions { Model = "sonnet" });
+
+        var outcome = await handler.RunAsync(new PipelineContext(item) { Text = "Page." }, Ct);
+
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        Assert.Empty(await knowledge.ListTopicsAsync(Me, null, Ct));
+        Assert.Empty(await knowledge.FindEntityCandidatesAsync(Me, "Ada", 5, Ct));
     }
 
     [Fact]
@@ -66,7 +81,7 @@ public class KnowledgeDistilTests
             new FollowedLink("https://c.example", null, null, null, "boom"),
         }, SquirrelJson.Options));
 
-        var outcome = await new KnowledgeDistil(cli, knowledge, Me, new ClaudeOptions { Model = "sonnet" }).RunAsync(context, Ct);
+        var outcome = await new KnowledgeDistil(cli, knowledge, items, Me, new ClaudeOptions { Model = "sonnet" }).RunAsync(context, Ct);
 
         Assert.Equal(StepStatus.Done, outcome.Status);
         var stdin = cli.Calls.Single().Stdin;
@@ -82,7 +97,7 @@ public class KnowledgeDistilTests
     public async Task Each_user_sees_only_their_own_items_in_a_topic_on_one_subject()
     {
         var them = new KnowledgeOwner("github", "2");
-        var handler = new KnowledgeDistil(cli, knowledge, Me, new ClaudeOptions { Model = "sonnet" });
+        var handler = new KnowledgeDistil(cli, knowledge, items, Me, new ClaudeOptions { Model = "sonnet" });
         async Task DistilAsync(string id, ItemOwner? owner)
         {
             var item = Items.New(id) with { Summary = "A summary.", Owner = owner };
@@ -196,7 +211,7 @@ public class KnowledgeDistilTests
         await items.CreateIfAbsentAsync(second, Ct);
         answers.Enqueue(output());
         answers.Enqueue(Structured(new { resolutions = Array.Empty<object>() })); // the known entity is a candidate
-        await new KnowledgeDistil(cli, knowledge, Me, new ClaudeOptions { Model = "sonnet" }).RunAsync(new PipelineContext(second) { Text = "t" }, Ct);
+        await new KnowledgeDistil(cli, knowledge, items, Me, new ClaudeOptions { Model = "sonnet" }).RunAsync(new PipelineContext(second) { Text = "t" }, Ct);
 
         var after = Assert.Single(await knowledge.ListTopicsAsync(Me, null, Ct));
         Assert.Equal(2, after.ItemCount);
@@ -320,7 +335,7 @@ public class KnowledgeDistilTests
         answers.Enqueue(output);
         answers.Enqueue(Structured(new { resolutions = new[] { new { name = "Ann", candidate = "new", confidence = 0.0 } } }));
 
-        await new KnowledgeDistil(cli, knowledge, Me, new ClaudeOptions()).RunAsync(context, Ct);
+        await new KnowledgeDistil(cli, knowledge, items, Me, new ClaudeOptions()).RunAsync(context, Ct);
 
         Assert.Single(await knowledge.ListClaimsAsync(Me, "a", Ct));
         Assert.Single(await knowledge.ListTopicsAsync(Me, null, Ct));
@@ -361,13 +376,13 @@ public class KnowledgeDistilTests
     [Fact]
     public void The_configuration_and_the_plan_follow_the_contract()
     {
-        var handler = new KnowledgeDistil(cli, knowledge, Me, new ClaudeOptions { Model = "m" });
+        var handler = new KnowledgeDistil(cli, knowledge, items, Me, new ClaudeOptions { Model = "m" });
 
         Assert.Equal((PipelineSteps.Distil, "KnowledgeDistil"), (handler.Step, handler.Name));
         Assert.Equal([Artifacts.Text, Artifacts.Title], handler.Inputs);
         Assert.Contains("maxTextChars=8000", handler.Configuration);
         Assert.Contains("mergeThreshold=0.8", handler.Configuration);
-        Assert.NotEqual(StepConfig.Hash(handler), StepConfig.Hash(new KnowledgeDistil(cli, knowledge, Me, new ClaudeOptions { Model = "other" })));
+        Assert.NotEqual(StepConfig.Hash(handler), StepConfig.Hash(new KnowledgeDistil(cli, knowledge, items, Me, new ClaudeOptions { Model = "other" })));
         Assert.Equal(("worker", "1"), (KnowledgeOwner.Parse("worker:1")!.Value.Provider, KnowledgeOwner.Parse("worker:1")!.Value.UserId));
         Assert.Null(KnowledgeOwner.Parse("nocolon"));
     }

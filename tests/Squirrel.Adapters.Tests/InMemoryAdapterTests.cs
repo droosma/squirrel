@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Squirrel.Adapters;
 using Squirrel.Core;
 
@@ -118,6 +120,21 @@ public class InMemoryAccessTokenStoreTests : AccessTokenStoreContract
 public class InMemoryUserStoreTests : UserStoreContract
 {
     protected override Task<IUserStore> EmptyStoreAsync() => Task.FromResult<IUserStore>(new InMemoryUserStore());
+}
+
+public class InMemoryUserDataStoreTests : UserDataStoreContract
+{
+    protected override Task<UserDataStores> EmptyStoresAsync()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Store:Provider"] = "InMemory", ["Queue:Provider"] = "InMemory" }).Build();
+        var services = new ServiceCollection();
+        services.AddSquirrelStorage(config);
+        var provider = services.BuildServiceProvider();
+        return Task.FromResult(new UserDataStores(provider.GetRequiredService<IUserDataStore>(), provider.GetRequiredService<ICaptureStore>(),
+            provider.GetRequiredService<IContentStore>(), provider.GetRequiredService<IStepStore>(), provider.GetRequiredService<IKnowledgeStore>(),
+            provider.GetRequiredService<IReadingQueueStore>(), provider.GetRequiredService<IAskStore>(), provider.GetRequiredService<IAccessTokenStore>(),
+            provider.GetRequiredService<IProcessingQueue>()));
+    }
 }
 
 public class InMemorySettingsStoreTests : SettingsStoreContract

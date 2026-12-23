@@ -14,10 +14,11 @@ public sealed record UserView(string Provider, string UserId, string? Login, str
 }
 
 /// <summary>
-/// GET, POST and PATCH /api/users (docs/capture-contract.md, v14). The host maps them behind the admin guard
+/// GET, POST, PATCH and DELETE /api/users (docs/capture-contract.md, v14). The host maps them behind the admin guard
 /// (<see cref="RequestGuards.WithApiGuards"/>), so each caller here is an admin.
 /// </summary>
-public sealed class UserEndpoints(IUserStore store, IGitHubUsers gitHub, UserAccess access, TimeProvider time, ILogger<UserEndpoints> logger)
+public sealed class UserEndpoints(IUserStore store, IUserDataStore data, ICaptureStore captures, OwnerPolicy owners, IGitHubUsers gitHub,
+    UserAccess access, TimeProvider time, ILogger<UserEndpoints> logger)
 {
     public async Task<EndpointResult> ListAsync(CallerIdentity caller, CancellationToken cancellationToken)
     {
@@ -80,13 +81,59 @@ public sealed class UserEndpoints(IUserStore store, IGitHubUsers gitHub, UserAcc
             case UserChange.NotFound:
                 return NotFound();
             case UserChange.LastAdmin:
-                return new EndpointResult(409, new ErrorResponse("last-admin", "The last admin cannot be changed."));
+                return LastAdmin();
         }
 
         logger.LogInformation("User {CallerProvider}:{CallerId} set {Field} of {Provider}:{UserId} to {Value}.",
             caller.Provider, caller.UserId, role is null ? "status" : "role", provider, userId,
             role is { } r ? UserView.Text(r) : UserView.Text(status!.Value));
         return await ChangedAsync(caller, provider, userId, 200);
+    }
+
+    /// <summary>Blocks the user, deletes their data, then the user row (D116). A failure leaves the user blocked, and the call can be repeated.</summary>
+    public async Task<EndpointResult> DeleteAsync(CallerIdentity caller, string provider, string userId, CancellationToken cancellationToken)
+    {
+        if (!(await store.ListAsync(cancellationToken)).Any(u => u.Provider == provider && u.UserId == userId))
+        {
+            return NotFound();
+        }
+
+        var owner = new ItemOwner(provider, userId);
+        if (owners.InstanceOwner == owner && await HasUnownedItemsAsync(cancellationToken))
+        {
+            return new EndpointResult(409, new ErrorResponse("owns-legacy-items",
+                "The instance owner cannot be deleted while items without an owner exist."));
+        }
+
+        switch (await store.SetStatusAsync(provider, userId, UserStatus.Blocked, cancellationToken))
+        {
+            case UserChange.NotFound:
+                return NotFound();
+            case UserChange.LastAdmin:
+                return LastAdmin();
+        }
+
+        // Not the request's token from here on: a client that goes away must not leave the delete half done.
+        await access.ReloadAsync(CancellationToken.None);
+        await data.DeleteAllAsync(owner, CancellationToken.None);
+        if (await store.DeleteAsync(provider, userId, CancellationToken.None) == UserChange.LastAdmin)
+        {
+            return LastAdmin(); // another admin gave the user the role and access back during the delete
+        }
+
+        await access.ReloadAsync(CancellationToken.None);
+        logger.LogInformation("User {CallerProvider}:{CallerId} deleted {Provider}:{UserId} and their data.",
+            caller.Provider, caller.UserId, provider, userId);
+        return new EndpointResult(204, null);
+    }
+
+    /// <summary>True while the store holds an item from before ownership (D98).</summary>
+    private async Task<bool> HasUnownedItemsAsync(CancellationToken cancellationToken)
+    {
+        // An owner with empty ids matches no item, so this scope gives only the items with no owner.
+        var unowned = new OwnerScope(new ItemOwner("", ""), IncludeUnowned: true);
+        var query = new CaptureQuery([], [], null, 1) { Archived = ArchivedFilter.All };
+        return (await captures.ListAsync(unowned, query, cancellationToken)).Items.Count > 0;
     }
 
     /// <summary>Applies the change to the access rule at once, then answers with the stored user.</summary>
@@ -123,6 +170,8 @@ public sealed class UserEndpoints(IUserStore store, IGitHubUsers gitHub, UserAcc
     }
 
     private static EndpointResult InvalidBody(string message) => new(400, new ErrorResponse("invalid-body", message));
+
+    private static EndpointResult LastAdmin() => new(409, new ErrorResponse("last-admin", "The last admin cannot be changed."));
 
     private static EndpointResult NotFound() => new(404, new ErrorResponse("not-found", "No user with this provider and id."));
 }

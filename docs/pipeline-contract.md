@@ -431,6 +431,14 @@ It runs more than once, and a run with nothing to move changes nothing:
 - Every worker runs it once at start, before the first job. This catches the rows that the previous release wrote after the migration (a rollback and a new update, or an old worker during the update). A failure is logged as an error and the worker starts anyway.
 - The `owner-backfill` job runs it when it has assigned the last owner: the operation reads only stored owners, so the rows of an item without one stay until then.
 
+## Delete a user (D116)
+
+Port `IUserDataStore` in Core: one operation, `DeleteAll(owner)`. Self-hosted targets only (D47). Every adapter passes the shared suite `UserDataStoreContract`.
+
+It deletes everything that `owner` owns: the captures with their contents and steps, the reading queue entries, asks, topics, entities with their aliases, claims, links, digest runs and access tokens. It also deletes the queue jobs, poisoned ones too, of these captures (pipeline runs), asks (`ask`) and digest runs (`topic-digest`). The PostgreSQL adapter does this in one transaction: after a failure nothing is deleted. Items with no owner and the data of other users stay. It does not delete the user row; the caller does that after it (capture contract "DELETE /api/users/{provider}/{userId}").
+
+A job of the user that runs during the delete finds no item, ask or run and ends without writing. `distil` reads the item again after its model calls, before it writes, because topics and entities hang on no item.
+
 ## Recall store (D102, D103)
 
 Port `IRecallStore` in Core: one operation, the ranked search behind `GET /api/recall` and the MCP tool `recall` (capture contract v9). Self-hosted targets only (D47): no Cosmos adapter and no recall route on the Functions host. Every row carries the owner, and the operation reads only the caller's items and knowledge rows.
