@@ -1,7 +1,7 @@
 // Minimal Chrome DevTools Protocol client for headless Edge or Chrome. No third-party packages.
 // Set BROWSER_PATH to use another Chromium browser.
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -35,6 +35,76 @@ export function findBrowser() {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Browsers that must not outlive this process. Each profile folder name carries the pid of its owner.
+const live = new Set();
+const PROFILE_PREFIX = 'squirrel-e2e-';
+const REMOVE = { recursive: true, force: true, maxRetries: 5, retryDelay: 200 };
+let handlersInstalled = false;
+
+/** Kills the browser with its renderers and zygotes: it leads its own process group (not on Windows). */
+function killTree(proc) {
+  if (!proc.pid) return; // the spawn failed
+  if (process.platform === 'win32') { proc.kill(); return; }
+  try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* already gone */ }
+}
+
+/** Synchronous, because an 'exit' handler cannot wait. */
+function killAll() {
+  for (const { proc, profile } of live) {
+    killTree(proc);
+    try { rmSync(profile, REMOVE); } catch { /* the next run removes it */ }
+  }
+  live.clear();
+}
+
+function installHandlers() {
+  if (handlersInstalled) return;
+  handlersInstalled = true;
+  process.on('exit', killAll);
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.once(signal, () => {
+      killAll();
+      if (process.listenerCount(signal) === 0) process.kill(process.pid, signal); // keep the default: end by this signal
+    });
+  }
+}
+
+function isRunning(pid) {
+  try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
+}
+
+/**
+ * Ends the browsers and removes the profiles of test processes that no longer run. A process ended with SIGKILL runs no handler.
+ * The process search needs /proc (Linux).
+ */
+export function reapStale(dir = tmpdir()) {
+  const stale = readdirSync(dir)
+    .filter((name) => {
+      const owner = new RegExp(`^${PROFILE_PREFIX}(\\d+)-\\w{6}$`).exec(name)?.[1];
+      return owner && !isRunning(Number(owner));
+    })
+    .map((name) => join(dir, name));
+  if (!stale.length) return;
+  for (const pid of browserPids(stale)) {
+    try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+  }
+  for (const profile of stale) {
+    try { rmSync(profile, REMOVE); } catch { /* another user's, or still in use: the next run tries again */ }
+  }
+}
+
+/** The ids of the processes that use one of these profile folders. */
+export function browserPids(profiles) {
+  let entries;
+  try { entries = readdirSync('/proc'); } catch { return []; }
+  return entries.filter((entry) => /^\d+$/.test(entry)).map(Number).filter((pid) => {
+    try {
+      const cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+      return profiles.some((profile) => cmdline.includes(profile));
+    } catch { return false; }
+  });
+}
+
 /**
  * Starts the browser and connects over CDP. extraArgs: more command-line switches.
  * pipe: connect over --remote-debugging-pipe instead of a port. CDP allows Extensions.loadUnpacked only over the pipe,
@@ -43,12 +113,17 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export async function launch({ extraArgs = [], pipe = false } = {}) {
   const exe = findBrowser();
   if (!exe) throw new Error('No Chromium browser found. Set BROWSER_PATH.');
-  const profile = await mkdtemp(join(tmpdir(), 'squirrel-e2e-'));
+  reapStale();
+  installHandlers();
+  const profile = await mkdtemp(join(tmpdir(), `${PROFILE_PREFIX}${process.pid}-`));
   const args = [
     '--headless=new', pipe ? '--remote-debugging-pipe' : '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-sync', '--enable-logging=stderr', ...extraArgs, 'about:blank',
   ];
-  const proc = spawn(exe, args, { stdio: pipe ? ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'ignore', 'pipe'] });
+  const stdio = pipe ? ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'ignore', 'pipe'];
+  const proc = spawn(exe, args, { stdio, detached: process.platform !== 'win32' }); // detached: a process group to kill
+  const entry = { proc, profile };
+  live.add(entry);
   let stderr = '';
   proc.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-8000); });
   let exit = null; // set when the browser process ends
@@ -82,6 +157,7 @@ export async function launch({ extraArgs = [], pipe = false } = {}) {
   }
 
   return {
+    profile,
     send,
     onEvent: (fn) => listeners.push(fn),
     async newPage(url = 'about:blank') {
@@ -98,8 +174,9 @@ export async function launch({ extraArgs = [], pipe = false } = {}) {
       try { await send('Browser.close'); } catch { /* already gone */ }
       transport.close();
       await sleep(300);
-      proc.kill();
-      await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+      killTree(proc);
+      await rm(profile, REMOVE).catch(() => {});
+      live.delete(entry);
     },
   };
 }
@@ -140,7 +217,7 @@ async function socketTransport(profile, proc, diagnostics) {
   if (!endpoint) {
     const { exe, args, stderr, exit } = diagnostics();
     const profileFiles = await readdir(profile).catch((err) => `unreadable: ${err.message}`);
-    proc.kill();
+    killTree(proc);
     throw new Error([
       `The browser did not open a DevTools port (${exit ?? 'still running after 30 s'}).`,
       `command: ${exe} ${args.join(' ')}`,
