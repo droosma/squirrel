@@ -487,7 +487,7 @@ test('list: the live socket moves the step bar and a settled message loads the f
     await until(() => mock.liveClients() > 0, 'socket open');
     const shot = async (name) => { // optional: SHOT=<prefix> saves phone-width light and dark screenshots as PR proof
       if (!process.env.SHOT) return;
-      await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 360, deviceScaleFactor: 2, mobile: true }, p.sessionId);
       await p.evaluate(`document.querySelector('#server-list').scrollIntoView()`);
       await new Promise((r) => setTimeout(r, 700)); // let the width transition finish
       for (const scheme of ['light', 'dark']) {
@@ -542,7 +542,7 @@ test('list: a settled item shows its display title and links without a reload (C
     assert.deepEqual(await p.evaluate(`document.querySelectorAll('#server-list .links li').length`), 0);
     const shot = async (name) => { // optional: SHOT=<prefix> saves phone-width screenshots as PR proof
       if (!process.env.SHOT) return;
-      await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 2, mobile: true }, p.sessionId);
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 360, deviceScaleFactor: 2, mobile: true }, p.sessionId);
       await p.evaluate(`document.querySelector('#server-list').scrollIntoView()`);
       const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
       await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-${name}.png`, Buffer.from(data.data, 'base64'));
@@ -1262,6 +1262,7 @@ test('list: phone-width proof shots of the compact rows and the open menu (#228,
 test('list: the filters sit behind a Filters button; the list starts under the search row (#229)', async () => {
   mock.seed([{ id: 'x1', url: 'https://example.com/x1', title: 'Broken page', capturedAt: '2026-11-30T10:00:00.000Z', status: 'failed' }]);
   try {
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: true }, p.sessionId);
     await p.goto(`${base}/index.html`);
     await p.waitFor(`document.querySelectorAll('#server-list li').length > 0`, { what: 'rows' });
     assert.equal(await p.evaluate(`document.getElementById('filter-panel').open`), false);
