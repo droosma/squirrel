@@ -97,10 +97,12 @@ eval "$prestart"
 printf '#!/bin/sh\nprintf "%%s\\n" "$CLAUDE_CODE_OAUTH_TOKEN"\n' > /usr/local/bin/fake-claude
 chmod 0755 /usr/local/bin/fake-claude
 claude_sees() { su -s /bin/sh squirrel-worker -c "doas -u squirrel-claude $LAUNCHER /usr/local/bin/fake-claude"; }
-check "token: no stored token, claude gets the value of claude.env" '[ "$(claude_sees)" = tok-test ]'
+seen="$(claude_sees)"
+check "token: no stored token, claude gets the value of claude.env" '[ "$seen" = tok-test ]'
 stored='sk-ant-a'\''b"c$HOME$(id)`id`\n-end'
 printf '%s\n' "$stored" | su -s /bin/sh squirrel-worker -c "umask 027; cat > $TOKEN"
-check "token: claude gets the stored token unchanged" '[ "$(claude_sees)" = "$stored" ]'
+seen="$(claude_sees)"
+check "token: claude gets the stored token unchanged" '[ "$seen" = "$stored" ]'
 stat -c '     %U:%G %a %n' /run/squirrel-claude $TOKEN
 check "token: folder is squirrel-worker:squirrel-claude 2750" '[ "$(stat -c "%U:%G %a" /run/squirrel-claude)" = "squirrel-worker:squirrel-claude 2750" ]'
 check "token: file is squirrel-worker:squirrel-claude 0640" '[ "$(stat -c "%U:%G %a" $TOKEN)" = "squirrel-worker:squirrel-claude 640" ]'
@@ -109,7 +111,8 @@ for user in squirrel-media squirrel-browser; do
     check "token: $user cannot read the file" 'id $user >/dev/null && ! su -s /bin/sh $user -c "cat $TOKEN" >/dev/null 2>&1'
 done
 eval "$prestart"
-check "token: the next service start keeps the file" '[ "$(claude_sees)" = "$stored" ]'
+seen="$(claude_sees)"
+check "token: the next service start keeps the file" '[ "$seen" = "$stored" ]'
 rm $TOKEN
 
 # A fake release and model, so the action whisper-model needs no download.
