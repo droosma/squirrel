@@ -81,20 +81,41 @@ public sealed class YtDlpRunnerTests : IDisposable
     [Fact]
     public async Task A_timeout_kills_the_process_tree()
     {
-        if (OperatingSystem.IsWindows())
+        if (!OperatingSystem.IsLinux())
         {
             return;
         }
 
-        var marker = Path.Combine(folder.FullName, "grandchild");
-        var runner = Script($"sh -c 'sleep 6; touch {marker}' & wait");
+        var pidFile = Path.Combine(folder.FullName, "grandchild");
+        var runner = Script($"sh -c 'echo $$ > {pidFile}; exec sleep 60' & wait");
         var clock = Stopwatch.StartNew();
 
         await Assert.ThrowsAsync<TimeoutException>(() => runner.RunAsync([], TimeSpan.FromSeconds(4), CancellationToken.None));
 
-        await Task.Delay(3500); // the grandchild would touch the marker at 6 s, 2 s after the kill
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(12));
-        Assert.False(File.Exists(marker), "the grandchild survived the kill");
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30));
+        // The process itself is checked, not the time it needs: a loaded machine can run the kill seconds late.
+        var stat = $"/proc/{(await File.ReadAllTextAsync(pidFile)).Trim()}/stat";
+        var wait = Stopwatch.StartNew();
+        while (IsRunning(stat) && wait.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.False(IsRunning(stat), "the grandchild survived the kill");
+    }
+
+    /// <summary>A killed process is gone, or a zombie ("Z" after the name) until its new parent reads its exit status.</summary>
+    private static bool IsRunning(string stat)
+    {
+        try
+        {
+            var text = File.ReadAllText(stat);
+            return text[text.LastIndexOf(')') + 2] != 'Z';
+        }
+        catch (IOException)
+        {
+            return false;
+        }
     }
 
     [Fact]

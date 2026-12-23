@@ -25,7 +25,7 @@ public sealed class GitHubOptions
 }
 
 /// <summary>A repository the GitHub API found.</summary>
-public sealed record GitHubRepo(string FullName, string HtmlUrl, int Stars = 0);
+public sealed record GitHubRepo(string FullName, string HtmlUrl, int Stars = 0, string? Description = null);
 
 /// <summary>The GitHub REST calls of the links step. The real one uses HTTP; tests use a stub.</summary>
 public interface IGitHubClient
@@ -79,7 +79,11 @@ public sealed class GitHubClient(HttpClient http, GitHubOptions options, TimePro
         && element.TryGetProperty("full_name", out var name) && name.ValueKind == JsonValueKind.String
         && element.TryGetProperty("html_url", out var url) && url.ValueKind == JsonValueKind.String
         && url.GetString()!.StartsWith("https://github.com/", StringComparison.Ordinal)
-            ? new GitHubRepo(name.GetString()!, url.GetString()!, element.TryGetProperty("stargazers_count", out var stars) && stars.TryGetInt32(out var n) ? n : 0)
+            ? new GitHubRepo(
+                name.GetString()!,
+                url.GetString()!,
+                element.TryGetProperty("stargazers_count", out var stars) && stars.TryGetInt32(out var n) ? n : 0,
+                element.TryGetProperty("description", out var description) && description.ValueKind == JsonValueKind.String ? description.GetString() : null)
             : null;
 
     /// <summary>One GET with the pause and the retries. Returns a 200, 404 or 422 response. 401 and other non-retryable statuses throw at once; 403 (rate limit), 429 and 5xx throw after the last retry.</summary>

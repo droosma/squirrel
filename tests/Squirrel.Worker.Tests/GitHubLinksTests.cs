@@ -504,12 +504,12 @@ public class GitHubClientTests
     [Fact]
     public async Task A_search_reads_the_items_and_sends_the_token_only_when_configured()
     {
-        var http = new StubHttp(_ => Json("""{"items":[{"full_name":"a/b","html_url":"https://github.com/a/b"},{"full_name":"x","html_url":"https://evil.example/x"}]}"""));
+        var http = new StubHttp(_ => Json("""{"items":[{"full_name":"a/b","html_url":"https://github.com/a/b","description":"A tool","stargazers_count":5},{"full_name":"x","html_url":"https://evil.example/x"}]}"""));
 
         var plain = await Client(http).SearchReposAsync("q user:a", 3, CancellationToken.None);
         await Client(http, new GitHubOptions { MinInterval = TimeSpan.Zero, Token = "tok" }).SearchReposAsync("q", 3, CancellationToken.None);
 
-        Assert.Equal([new GitHubRepo("a/b", "https://github.com/a/b")], plain);
+        Assert.Equal([new GitHubRepo("a/b", "https://github.com/a/b", 5, "A tool")], plain);
         Assert.Equal("https://api.github.com/search/repositories?per_page=3&q=q%20user%3Aa", http.Requests[0].RequestUri!.OriginalString);
         Assert.Null(http.Requests[0].Headers.Authorization);
         Assert.Equal("tok", http.Requests[1].Headers.Authorization!.Parameter);
