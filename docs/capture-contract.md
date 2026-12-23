@@ -796,7 +796,7 @@ The firewall is narrower than this definition: it lets only the IPv4 subnet of t
 
 For the routes under `/setup`, the host checks in this order:
 
-1. Setup is open and the caller can reach the route. Else 404, the same answer as for a path that does not exist. This also holds for `/setup.html` and every other path under `/setup/`.
+1. Setup is open and the caller can reach the route. Else 404, the same answer as for a path that does not exist. This also holds for `/setup.html` and every other path under `/setup/`, for a host name that `AllowedHosts` does not list, and on a host that cannot run setup.
 2. The setup session, where the table asks for one. Else 401 without a body.
 3. For POST and PUT, the checks of "Request checks": 403 `forbidden-origin`, 415, 413.
 4. The rules of the route.

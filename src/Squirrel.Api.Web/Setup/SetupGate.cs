@@ -26,7 +26,14 @@ public static class SetupGate
     /// A direct request from the local network: a private or link-local peer that is not a proxy, no Forwarded, X-Forwarded-* or
     /// X-Real-IP header, and one of the server's own IP addresses as host. A host name never passes, which stops DNS rebinding.
     /// </summary>
-    public static bool IsDirect(HttpRequest request, IPAddress? peer, IReadOnlyCollection<IPAddress> own, IReadOnlyCollection<IPAddress> proxies)
+    public static bool IsDirect(HttpRequest request, IPAddress? peer, IReadOnlyCollection<IPAddress> own, IReadOnlyCollection<IPAddress> proxies) =>
+        IsDirect(request, peer, () => own, proxies);
+
+    /// <summary>
+    /// The same rule. The own addresses are read only for a request that passes every other check. When they cannot be read,
+    /// the request is not direct.
+    /// </summary>
+    public static bool IsDirect(HttpRequest request, IPAddress? peer, Func<IReadOnlyCollection<IPAddress>> own, IReadOnlyCollection<IPAddress> proxies)
     {
         if (peer is null)
         {
@@ -34,16 +41,39 @@ public static class SetupGate
         }
 
         var address = Unmapped(peer);
-        return LocalNetworks.Any(network => network.Contains(address))
-            && !Contains(proxies, address)
-            && !request.Headers.Keys.Any(IsForwardingHeader)
-            && IPAddress.TryParse(request.Host.Host, out var host)
-            && Contains(own, Unmapped(host));
+        if (!LocalNetworks.Any(network => network.Contains(address))
+            || Contains(proxies, address)
+            || request.Headers.Keys.Any(IsForwardingHeader)
+            || !IPAddress.TryParse(request.Host.Host, out var host))
+        {
+            return false;
+        }
+
+        try
+        {
+            return Contains(own(), Unmapped(host));
+        }
+        catch (NetworkInformationException)
+        {
+            return false;
+        }
     }
+
+    /// <summary>/setup, everything under it and the static file of the page.</summary>
+    private static bool IsSetupPath(HttpRequest request, out PathString path)
+    {
+        // The static files ignore extra slashes at the start, so "//setup.html" is the setup page too.
+        path = new PathString("/" + request.Path.Value?.TrimStart('/'));
+        return path.StartsWithSegments("/setup") || path.Equals("/setup.html", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>For a host that cannot run setup: the page is in the web root, so every setup path gets 404.</summary>
+    public static void UseSquirrelNoSetup(this WebApplication app) =>
+        app.Use((context, next) => IsSetupPath(context.Request, out _) ? Answer(context, StatusCodes.Status404NotFound) : next(context));
 
     /// <summary>
     /// While setup is open: the local network reaches /setup, "/" goes there and /api/* answers 503, both only without an active admin.
-    /// Every other request for setup gets 404. Also takes over the AllowedHosts check, because the server's own IP addresses
+    /// Every other request for setup gets 404, also with a host name that AllowedHosts does not list. Also takes over the AllowedHosts check, because the server's own IP addresses
     /// are accepted as host names while setup is open.
     /// </summary>
     public static void UseSquirrelSetupGate(this WebApplication app)
@@ -60,9 +90,16 @@ public static class SetupGate
             var hostFiltering = new HostFilteringMiddleware(Gate, hostLogger, hostOptions);
             return async context =>
             {
-                var open = IsDirect(context.Request, context.Connection.RemoteIpAddress, OwnAddresses(), proxies)
+                var open = IsDirect(context.Request, context.Connection.RemoteIpAddress, OwnAddresses, proxies)
                     ? await mode.OpenAsync(context.RequestAborted)
                     : null;
+                // Before the host check, which would answer 400 for a host name that AllowedHosts does not list.
+                if (open is null && IsSetupPath(context.Request, out _))
+                {
+                    await Answer(context, StatusCodes.Status404NotFound);
+                    return;
+                }
+
                 context.Features.Set(open);
                 await (open is null ? hostFiltering.Invoke(context) : Gate(context));
             };
@@ -70,21 +107,14 @@ public static class SetupGate
             Task Gate(HttpContext context)
             {
                 var open = context.Features.Get<OpenSetup>();
-                // The static files ignore extra slashes at the start, so "//setup.html" is the setup page too.
-                var path = new PathString("/" + context.Request.Path.Value?.TrimStart('/'));
-                if (path.StartsWithSegments("/setup") || path.Equals("/setup.html", StringComparison.OrdinalIgnoreCase))
+                if (IsSetupPath(context.Request, out var path))
                 {
-                    if (open is null)
-                    {
-                        return Answer(context, StatusCodes.Status404NotFound);
-                    }
-
                     context.Response.OnStarting(() =>
                     {
                         context.Response.Headers.CacheControl = "no-store";
                         return Task.CompletedTask;
                     });
-                    return SessionPaths.Contains(path.Value!.TrimEnd('/'), StringComparer.OrdinalIgnoreCase) && !unlock.HasSession(context.Request, open.Epoch)
+                    return SessionPaths.Contains(path.Value!.TrimEnd('/'), StringComparer.OrdinalIgnoreCase) && !unlock.HasSession(context.Request, open!.Epoch)
                         ? Answer(context, StatusCodes.Status401Unauthorized)
                         : next(context);
                 }
