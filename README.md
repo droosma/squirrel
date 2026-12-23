@@ -137,8 +137,9 @@ pct exec <ctid> -- env SQUIRREL_MEDIA=on bash /usr/local/lib/squirrel/squirrel-i
 ```
 
 This writes `Media__Enabled` and the whisper paths, and downloads the 466 MiB model. Then run `squirrel-media-selftest` in the LXC.
-On the x64 canary (2 cores, 1536 MB, Intel i5-3210M) whisper `small` took 3216 s per audio hour and 889 MiB of RAM at its peak (#296):
-check the free memory during a real transcription.
+On the x64 canary (2 cores, 1536 MB, Intel i5-3210M) whisper `small` took 3216 s per audio hour and 889 MiB of RAM at its peak (#296).
+On an arm64 test guest (2 cores, 1536 MB) it took 1896 s per audio hour and 810 MiB, and at least 526 MiB of the guest stayed available.
+Check the free memory during a real transcription.
 The other choice is Azure AI Speech (`SQUIRREL_AZURE_SPEECH_ENDPOINT` and `SQUIRREL_AZURE_SPEECH_KEY`, [deploy/proxmox/README.md](deploy/proxmox/README.md)); the audio then leaves the guest.
 
 #### Limits
