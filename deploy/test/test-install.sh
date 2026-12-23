@@ -495,7 +495,7 @@ ct_install() { local out; if out="$(ct_dry --version v0.1.0)" && [[ "$out" == *"
 ct_update() { local out; if out="$(ct_dry --update 123)" && [[ "$out" == *"sh /root/squirrel-update"* && "$out" != *--version* ]]; then return 0; fi; echo "$out"; return 1; }
 check "ct install: the container gets release v0.1.0 itself" ct_install
 check "ct --update without --version: squirrel-update gets the latest release" ct_update
-check "ct install needs --version" fails ct_dry
+check "ct install without a terminal needs --yes" fails bash deploy/proxmox/ct/squirrel.sh
 
 echo
 if [ "$failures" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "$failures CHECK(S) FAILED"; exit 1; fi

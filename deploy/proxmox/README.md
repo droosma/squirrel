@@ -50,6 +50,21 @@ The trust chain (INST-1, D55):
      `https://token.actions.githubusercontent.com`. So only this repository's release workflow, run for this tag, could have built it.
 - A failed check stops the install before the package step. No app runs. The script tells you how to remove the LXC.
 
+### An installed Squirrel
+
+On a terminal, the script without `--update` first looks for a Squirrel on this host: the running containers with the tag
+`squirrel` that have `/opt/squirrel/current`. It lists them with their release and offers:
+
+- **update** (the default, Enter): the same as `--update <ctid>`. With more than one container, the script asks which one.
+- **new** (`n`): install one more container.
+- **cancel** (`c`): change nothing.
+
+A stopped container with the tag is named with its `pct start` command, and is not offered.
+Without a terminal there is no menu: the script installs only with `--yes`, and updates only with `--update <ctid>`.
+Without `--version`, an install takes the newest GitHub Release. To get the install scripts from a tag that you chose, give `--version`.
+
+### The command
+
 **A. One command on the host.** Use the same tag twice:
 
 ```bash
