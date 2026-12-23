@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Squirrel.Adapters;
 using Squirrel.Adapters.Postgres;
 using Squirrel.Core;
@@ -110,7 +111,7 @@ public sealed class StoredSettingsTests : IDisposable
 
     [Fact]
     [Trait("Backend", "Postgres")]
-    public async Task Without_the_settings_table_the_server_values_count_with_one_warning()
+    public async Task Without_the_settings_table_the_server_values_count_with_one_warning_and_the_process_stops_when_it_can_be_read()
     {
         var database = await TestServers.NewPostgresDatabaseAsync();
 
@@ -118,6 +119,24 @@ public sealed class StoredSettingsTests : IDisposable
 
         Assert.Equal("server-id", config["Auth:GitHub:ClientId"]);
         Assert.Single(log.Warnings);
+
+        var contexts = TestServers.Contexts(database);
+        var app = new Lifetime();
+        var services = new ServiceCollection();
+        services.AddSingleton<ISettingsStore>(new PostgresSettingsStore(contexts));
+        services.AddSingleton<IHostApplicationLifetime>(app);
+        services.AddSingleton<ILogger<SettingsWatcher>>(NullLogger<SettingsWatcher>.Instance);
+        services.AddSettingsWatcher(config, _ => () => Task.CompletedTask);
+        await using var provider = services.BuildServiceProvider();
+        using var watcher = Assert.IsType<SettingsWatcher>(Assert.Single(provider.GetServices<IHostedService>()));
+        await watcher.StartAsync(CancellationToken.None);
+
+        await using (var db = await contexts.CreateDbContextAsync())
+        {
+            await db.Database.MigrateAsync();
+        }
+
+        await app.Stopped.Task.WaitAsync(SettingsWatcher.Interval * 6);
     }
 
     [Fact]
