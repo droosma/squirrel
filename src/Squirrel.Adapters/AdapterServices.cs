@@ -18,6 +18,7 @@ public static class AdapterServices
     /// InMemory and Postgres also register IReadingQueueStore (D104).
     /// InMemory and Postgres also register IAskStore (D108).
     /// InMemory and Postgres also register IUserStore (D113).
+    /// InMemory and Postgres also register ISettingsStore (D118).
     /// No host changes the schema: the migration bundle does (D30).
     /// </summary>
     public static void AddSquirrelStorage(this IServiceCollection services, IConfiguration config)
@@ -44,6 +45,7 @@ public static class AdapterServices
                 services.AddSingleton<IHeartbeatStore, InMemoryHeartbeatStore>();
                 services.AddSingleton<IAccessTokenStore, InMemoryAccessTokenStore>();
                 services.AddSingleton<IUserStore, InMemoryUserStore>();
+                services.AddSingleton<ISettingsStore, InMemorySettingsStore>();
                 break;
             case "Cosmos":
                 services.AddSingleton(_ => AdapterConfiguration.CosmosContainer(config));
@@ -62,6 +64,7 @@ public static class AdapterServices
                 services.AddSingleton<IHeartbeatStore, PostgresHeartbeatStore>();
                 services.AddSingleton<IAccessTokenStore, PostgresAccessTokenStore>();
                 services.AddSingleton<IUserStore, PostgresUserStore>();
+                services.AddSingleton<ISettingsStore, PostgresSettingsStore>();
                 break;
             default:
                 throw new InvalidOperationException($"Store:Provider '{config["Store:Provider"]}' is not supported. Use InMemory, Cosmos or Postgres.");

@@ -402,6 +402,31 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.ToTable("entities", (string)null);
                 });
 
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.InstanceSettingRow", b =>
+                {
+                    b.Property<string>("Name")
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<byte[]>("Data")
+                        .IsRequired()
+                        .HasColumnType("bytea")
+                        .HasColumnName("data");
+
+                    b.Property<string>("Last4")
+                        .HasColumnType("text")
+                        .HasColumnName("last4");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Name")
+                        .HasName("pk_instance_settings");
+
+                    b.ToTable("instance_settings", (string)null);
+                });
+
             modelBuilder.Entity("Squirrel.Adapters.Postgres.LinkRow", b =>
                 {
                     b.Property<long>("Id")
@@ -585,6 +610,22 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasDatabaseName("ix_reading_queue_owner_provider_owner_user_id_done_at_queued_at");
 
                     b.ToTable("reading_queue", (string)null);
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.SettingsVersionRow", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_instance_settings_version");
+
+                    b.ToTable("instance_settings_version", (string)null);
                 });
 
             modelBuilder.Entity("Squirrel.Adapters.Postgres.TopicRow", b =>

@@ -61,4 +61,17 @@ public class AdapterConfigurationTests
 
         Assert.Equal(expected, services.SingleOrDefault(s => s.ServiceType == typeof(IUserStore))?.ImplementationType);
     }
+
+    [Theory]
+    [InlineData("InMemory", typeof(InMemorySettingsStore))]
+    [InlineData("Postgres", typeof(PostgresSettingsStore))]
+    [InlineData("Cosmos", null)]
+    public void The_settings_store_follows_the_store_provider(string provider, Type? expected)
+    {
+        var services = new ServiceCollection();
+
+        services.AddSquirrelStorage(Config(("Store:Provider", provider), ("Queue:Provider", "InMemory"), ("Postgres:ConnectionString", "Host=localhost;Database=squirrel")));
+
+        Assert.Equal(expected, services.SingleOrDefault(s => s.ServiceType == typeof(ISettingsStore))?.ImplementationType);
+    }
 }

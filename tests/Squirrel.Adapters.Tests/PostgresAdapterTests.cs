@@ -38,7 +38,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await owner.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, users");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, users, instance_settings, instance_settings_version");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -295,7 +295,7 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         added.Remove("entities.search"); // added by RecallSearch, a later migration
         added.Remove("entity_aliases.search"); // added by RecallSearch, a later migration
         added.Remove("topics.search"); // added by RecallSearch, a later migration
-        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users" }));
+        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version" }));
         var store = new PostgresKnowledgeStore(TestServers.Contexts(db.Database.GetConnectionString()!));
         await store.AddClaimAsync(new KnowledgeOwner("github", "1"), "a", "x", null, null, CancellationToken.None);
         // The previous release deletes an item with a plain DELETE.
@@ -474,6 +474,17 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         Assert.Equal("users", table.Name);
         Assert.Empty(table.ForeignKeys);
         Assert.Equal(["provider", "user_id"], table.PrimaryKey!.Columns);
+    }
+
+    /// <summary>#597 (expand release, CLAUDE.md): the InstanceSettings migration only adds tables, so the previous release works on the new schema.</summary>
+    [Fact]
+    public void The_instance_settings_migration_only_adds_tables()
+    {
+        var tables = UpOperationsOf("InstanceSettings").Select(op => Assert.IsType<CreateTableOperation>(op)).ToList();
+
+        Assert.Equal(["instance_settings", "instance_settings_version"], tables.Select(t => t.Name));
+        Assert.All(tables, t => Assert.Empty(t.ForeignKeys));
+        Assert.Equal(["name", "data", "last4", "updated_at"], tables[0].Columns.Select(c => c.Name));
     }
 
     /// <summary>#560: the knowledge rows of another user's item move to that user's graph; both users keep their data.</summary>
@@ -683,5 +694,38 @@ public class PostgresUserStoreTests(PostgresDatabase database) : UserStoreContra
             Assert.Equal(1, stored.Sum());
             Assert.Single(await store.ListAsync(CancellationToken.None));
         }
+    }
+}
+
+[Trait("Backend", "Postgres")]
+public class PostgresSettingsStoreTests(PostgresDatabase database) : SettingsStoreContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<ISettingsStore> EmptyStoreAsync()
+    {
+        await database.TruncateAsync();
+        return new PostgresSettingsStore(database.Contexts);
+    }
+
+    /// <summary>D119: the table holds only what the cipher gives, so a backup of the database holds no readable secret.</summary>
+    [Fact]
+    public async Task A_stored_secret_does_not_appear_in_the_raw_table_data()
+    {
+        const string secret = "sk-ant-test-0123456789-not-a-real-token";
+        var cipher = new SettingsCipher(new byte[32]);
+        var store = await EmptyStoreAsync();
+        await store.WriteAsync(new Dictionary<string, StoredSetting?>
+        {
+            ["claude.token"] = new("claude.token", cipher.Protect("claude.token", secret), secret[^4..], DateTimeOffset.UnixEpoch),
+        }, CancellationToken.None);
+
+        await using var db = await database.Contexts.CreateDbContextAsync();
+        // The escape form shows printable bytes as they are, so a value stored as plain text would be visible.
+        var raw = await db.Database.SqlQuery<string>(
+            $"SELECT concat_ws('|', name, encode(data, 'escape'), last4, updated_at) AS \"Value\" FROM instance_settings").SingleAsync();
+
+        Assert.DoesNotContain(secret, raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-ant-", raw, StringComparison.Ordinal);
+        var stored = Assert.Single((await store.ReadAsync(CancellationToken.None)).Settings);
+        Assert.Equal(secret, cipher.TryUnprotect(stored.Name, stored.Data));
     }
 }
