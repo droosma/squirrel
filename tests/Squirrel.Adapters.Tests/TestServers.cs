@@ -53,7 +53,8 @@ public static class TestServers
             return server;
         }
 
-        var container = new PostgreSqlBuilder("postgres:16").Build();
+        // Each test database has its own connection pool, so the whole run comes close to the default limit of 100.
+        var container = new PostgreSqlBuilder("postgres:16").WithCommand("-c", "max_connections=300").Build();
         await container.StartAsync();
         return container.GetConnectionString();
     }
