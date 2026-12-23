@@ -113,6 +113,40 @@ public class GitHubLinksTests
         Assert.Empty(context.Links!);
     }
 
+    [Fact]
+    public async Task A_generic_keyword_is_never_looked_up_and_the_name_the_caption_also_gives_is_searched()
+    {
+        var github = new StubGitHub(matches: [Repo("RinDig/icm-architect") with { Stars = 14850 }]);
+
+        var (_, context) = await RunPage(github, "<meta name=\"keywords\" content=\"GitHub,icm-architect,folder structure,workspace\">", "It's called icm-architect on GitHub");
+
+        Assert.Equal(["search icm-architect in:name"], github.Calls);
+        Assert.Equal([new ItemLink("https://github.com/RinDig/icm-architect", "confirmed", "RinDig/icm-architect")], context.Links);
+    }
+
+    [Theory]
+    [InlineData("it is Beta on GitHub", "beta")]
+    [InlineData("comment LINK", "alpha")]
+    public async Task The_name_search_prefers_a_candidate_that_the_caption_names(string caption, string searched)
+    {
+        var github = new StubGitHub();
+
+        await RunPage(github, "<meta name=\"keywords\" content=\"alpha,beta\">", caption);
+
+        Assert.Equal([$"search {searched} in:name"], github.Calls.Where(c => c.StartsWith("search")));
+    }
+
+    [Fact]
+    public async Task A_page_with_only_generic_keywords_gives_no_lookup()
+    {
+        var github = new StubGitHub(matches: [Repo("phodal/github") with { Stars = 11432 }]);
+
+        var (_, context) = await RunPage(github, "<meta name=\"keywords\" content=\"github,workspace,productivity\">");
+
+        Assert.Empty(github.Calls);
+        Assert.Empty(context.Links!);
+    }
+
     [Theory]
     [InlineData(50, "confirmed")]
     [InlineData(49, "guess")]

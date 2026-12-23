@@ -30,6 +30,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 - The Proxmox host script refuses a bad variable, a static `var_net` without `var_gateway`, and a client id without its secret on an unattended install (#577).
 - Without a terminal, the Proxmox host script installs only with `--yes`. Add `--yes` to an unattended install (#576).
 
+### Fixed
+
+- The GitHub link step no longer links an unrelated repository because of a generic page keyword such as `github` or `workspace`, and it searches the keyword that the caption also names (#641). Reprocess an item to correct a wrong link.
+
 ## [0.18.0] - 2026-12-23
 
 This release adds recall search, written answers with citations and a reading queue, and gives every saved item and topic to one user.
