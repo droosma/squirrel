@@ -1,0 +1,117 @@
+using Squirrel.Core;
+
+namespace Squirrel.Tests;
+
+/// <summary>The shared UserDataStore suite (D116, docs/pipeline-contract.md "Delete a user"). Every adapter passes it.</summary>
+public abstract class UserDataStoreContract
+{
+    /// <summary>The stores of one empty deployment.</summary>
+    protected abstract Task<UserDataStores> EmptyStoresAsync();
+
+    protected sealed record UserDataStores(IUserDataStore UserData, ICaptureStore Items, IContentStore Content, IStepStore Steps, IKnowledgeStore Knowledge,
+        IReadingQueueStore ReadingQueue, IAskStore Asks, IAccessTokenStore Tokens, IProcessingQueue Queue);
+
+    protected static readonly ItemOwner Gone = new("github", "1");
+
+    // The same user id under another provider is another user.
+    protected static readonly ItemOwner Stays = new("aad", "1");
+
+    private static readonly CancellationToken Ct = CancellationToken.None;
+
+    private static readonly DateTimeOffset Now = new(2026, 12, 23, 12, 0, 0, TimeSpan.Zero);
+
+    /// <summary>The ids of what <see cref="FillAsync"/> stored for one user.</summary>
+    protected sealed record Filled(string ItemId, string TopicId, string EntityId, string AskId, string RunId);
+
+    /// <summary>Gives the user one row of every kind.</summary>
+    protected static async Task<Filled> FillAsync(UserDataStores stores, ItemOwner owner)
+    {
+        var graph = new KnowledgeOwner(owner.Provider, owner.UserId);
+        var id = "item-" + owner.Provider;
+        await stores.Items.CreateIfAbsentAsync(new CaptureItem(id, 2, "https://example.com/" + id, "Title", null, null, "web", CaptureStatus.Summarised,
+            "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z", "pwa/1", "Summary", [], [], null, "2026-12-01T00:00:00.000Z") { Owner = owner }, Ct);
+        Assert.True(await stores.Content.SaveAsync(id, "text", "private text", Ct));
+        Assert.True(await stores.Steps.AddAsync(id, new CaptureStep("fetch", "GenericHttpFetch", "1", StepStatus.Done, "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:01.000Z", null, null), Ct));
+        Assert.True(await stores.ReadingQueue.AddAsync(owner, id, Ct));
+
+        var topic = (await stores.Knowledge.CreateTopicAsync(graph, "rust", "topic", "active", null, null, Ct))!;
+        var entity = await stores.Knowledge.UpsertEntityAsync(graph, "person", "Ada", ["Ada L"], Ct);
+        Assert.True(await stores.Knowledge.AddLinkAsync(graph, new KnowledgeLink("item-topic", id, topic.Id, "model", id), Ct));
+        Assert.NotNull(await stores.Knowledge.AddClaimAsync(graph, id, "A claim.", null, entity.Id, Ct));
+        var (run, _) = await stores.Knowledge.RequestDigestRunAsync(graph, Ct);
+
+        var ask = await stores.Asks.CreateAsync(owner, "What do I know?", Ct);
+        await stores.Tokens.CreateAsync(new AccessToken("token-" + owner.Provider, owner.Provider, owner.UserId, "cli", "hash-" + owner.Provider,
+            Now, Now.AddDays(30)), Ct);
+
+        await stores.Queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Captured), Ct);
+        await stores.Queue.EnqueueAsync(new ProcessingMessage(ask.Id, ProcessingReason.Ask, Kind: JobKinds.Ask), Ct);
+        await stores.Queue.EnqueueAsync(new ProcessingMessage(run.Id, ProcessingReason.Reprocess, Kind: JobKinds.TopicDigest), Ct);
+        return new Filled(id, topic.Id, entity.Id, ask.Id, run.Id);
+    }
+
+    private static async Task<List<string>> ClaimAllAsync(IProcessingQueue queue)
+    {
+        var ids = new List<string>();
+        while (await queue.ClaimAsync(TimeSpan.FromMinutes(5), null, Ct) is { } job)
+        {
+            ids.Add(job.Message.ItemId);
+        }
+
+        return ids;
+    }
+
+    private static async Task AssertKeptAsync(UserDataStores stores, ItemOwner owner, Filled filled)
+    {
+        var graph = new KnowledgeOwner(owner.Provider, owner.UserId);
+        Assert.NotNull(await stores.Items.GetAsync(filled.ItemId, Ct));
+        Assert.Equal("private text", await stores.Content.ReadAsync(filled.ItemId, "text", Ct));
+        Assert.Single(await stores.Steps.ListAsync(filled.ItemId, Ct));
+        Assert.Equal(1, (await stores.ReadingQueue.ListAsync(owner, new QueueQuery(QueueQuery.Newest, null, null, null, 10), Ct)).UnreadCount);
+        Assert.NotNull(await stores.Knowledge.GetTopicAsync(graph, filled.TopicId, Ct));
+        Assert.NotNull(await stores.Knowledge.GetEntityAsync(graph, filled.EntityId, Ct));
+        Assert.Single(await stores.Knowledge.ListClaimsAsync(graph, filled.ItemId, Ct));
+        Assert.NotEmpty(await stores.Knowledge.NeighboursAsync(graph, KnowledgeModel.Item, filled.ItemId, 1, Ct));
+        Assert.NotNull(await stores.Knowledge.GetDigestRunAsync(graph, filled.RunId, Ct));
+        Assert.NotNull(await stores.Asks.GetAsync(owner, filled.AskId, Ct));
+        Assert.Single(await stores.Tokens.ListAsync(owner.Provider, owner.UserId, Ct));
+    }
+
+    [Fact]
+    public async Task Everything_of_the_user_is_deleted_and_nothing_of_another_user()
+    {
+        var stores = await EmptyStoresAsync();
+        var gone = await FillAsync(stores, Gone);
+        var stays = await FillAsync(stores, Stays);
+
+        await stores.UserData.DeleteAllAsync(Gone, Ct);
+
+        var graph = new KnowledgeOwner(Gone.Provider, Gone.UserId);
+        Assert.Null(await stores.Items.GetAsync(gone.ItemId, Ct));
+        Assert.Null(await stores.Content.ReadAsync(gone.ItemId, "text", Ct));
+        Assert.Empty(await stores.Steps.ListAsync(gone.ItemId, Ct));
+        Assert.Equal(0, (await stores.ReadingQueue.ListAsync(Gone, new QueueQuery(QueueQuery.Newest, null, null, null, 10), Ct)).UnreadCount);
+        Assert.Empty(await stores.Knowledge.ListTopicsAsync(graph, null, Ct));
+        Assert.Null(await stores.Knowledge.GetEntityAsync(graph, gone.EntityId, Ct));
+        Assert.Empty(await stores.Knowledge.ListClaimsAsync(graph, gone.ItemId, Ct));
+        Assert.Empty(await stores.Knowledge.NeighboursAsync(graph, KnowledgeModel.Item, gone.ItemId, 1, Ct));
+        Assert.Null(await stores.Knowledge.GetLatestDigestRunAsync(graph, Ct));
+        Assert.Null(await stores.Asks.GetForWorkerAsync(gone.AskId, Ct));
+        Assert.Empty(await stores.Tokens.ListAsync(Gone.Provider, Gone.UserId, Ct));
+        await AssertKeptAsync(stores, Stays, stays);
+        Assert.Equal([stays.ItemId, stays.AskId, stays.RunId], await ClaimAllAsync(stores.Queue));
+    }
+
+    [Fact]
+    public async Task A_delete_of_a_user_without_data_changes_nothing()
+    {
+        var stores = await EmptyStoresAsync();
+        var stays = await FillAsync(stores, Stays);
+
+        await stores.UserData.DeleteAllAsync(Gone, Ct);
+        await stores.UserData.DeleteAllAsync(Gone, Ct);
+
+        await AssertKeptAsync(stores, Stays, stays);
+        Assert.Equal(3, (await ClaimAllAsync(stores.Queue)).Count);
+    }
+}

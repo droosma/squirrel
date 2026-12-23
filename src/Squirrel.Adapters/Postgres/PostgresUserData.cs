@@ -1,0 +1,39 @@
+using Microsoft.EntityFrameworkCore;
+using Squirrel.Core;
+
+namespace Squirrel.Adapters.Postgres;
+
+/// <summary>UserDataStore adapter (D116): one transaction over every table with rows of a user.</summary>
+public sealed class PostgresUserDataStore(IDbContextFactory<SquirrelDbContext> factory) : IUserDataStore
+{
+    public async Task DeleteAllAsync(ItemOwner owner, CancellationToken ct)
+    {
+        var (provider, userId) = owner;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var captures = db.Captures.Where(c => c.OwnerProvider == provider && c.OwnerUserId == userId);
+        var asks = db.Asks.Where(a => a.OwnerProvider == provider && a.OwnerUserId == userId);
+        var runs = db.DigestRuns.Where(r => r.Provider == provider && r.UserId == userId);
+
+        // The jobs first: they name their item, ask or digest run, and the queue has no owner column.
+        await db.QueueJobs.Where(j =>
+                (j.Kind == null && captures.Any(c => c.Id == j.ItemId))
+                || (j.Kind == JobKinds.Ask && asks.Any(a => a.Id == j.ItemId))
+                || (j.Kind == JobKinds.TopicDigest && runs.Any(r => r.Id == j.ItemId)))
+            .ExecuteDeleteAsync(ct);
+
+        // Claims before entities: a claim refers to its subject. Aliases go with their entity.
+        await db.Links.Where(l => l.Provider == provider && l.UserId == userId).ExecuteDeleteAsync(ct);
+        await db.Claims.Where(c => c.Provider == provider && c.UserId == userId).ExecuteDeleteAsync(ct);
+        await db.Entities.Where(e => e.Provider == provider && e.UserId == userId).ExecuteDeleteAsync(ct);
+        await db.Topics.Where(t => t.Provider == provider && t.UserId == userId).ExecuteDeleteAsync(ct);
+        await runs.ExecuteDeleteAsync(ct);
+        await db.ReadingQueue.Where(q => q.OwnerProvider == provider && q.OwnerUserId == userId).ExecuteDeleteAsync(ct);
+        await asks.ExecuteDeleteAsync(ct);
+        await db.AccessTokens.Where(t => t.Provider == provider && t.UserId == userId).ExecuteDeleteAsync(ct);
+        // Contents and steps go with their capture (foreign keys).
+        await captures.ExecuteDeleteAsync(ct);
+
+        await transaction.CommitAsync(ct);
+    }
+}

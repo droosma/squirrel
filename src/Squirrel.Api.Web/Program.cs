@@ -143,6 +143,8 @@ if (hasUsers)
         WithBody(context, body => endpoints.PostAsync(SquirrelAuth.Caller(context.User)!, body, context.RequestAborted)));
     users.MapPatch("/{provider}/{userId}", (HttpContext context, string provider, string userId, UserEndpoints endpoints) =>
         WithBody(context, body => endpoints.PatchAsync(SquirrelAuth.Caller(context.User)!, provider, userId, body, context.RequestAborted)));
+    users.MapDelete("/{provider}/{userId}", async (HttpContext context, string provider, string userId, UserEndpoints endpoints) =>
+        ToResult(await endpoints.DeleteAsync(SquirrelAuth.Caller(context.User)!, provider, userId, context.RequestAborted)));
 }
 
 if (hasReadingQueue)

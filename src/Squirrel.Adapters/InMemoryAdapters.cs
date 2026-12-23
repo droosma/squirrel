@@ -111,16 +111,36 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
                 return Task.FromResult(false);
             }
 
-            foreach (var key in contents.Keys.Where(k => k.ItemId == id).ToList())
+            return Task.FromResult(Remove(id));
+        }
+    }
+
+    /// <summary>Deletes the items of <paramref name="owner"/> with their contents and steps. Returns their ids.</summary>
+    internal HashSet<string> DeleteOwner(ItemOwner owner)
+    {
+        lock (gate)
+        {
+            var ids = items.Values.Where(i => i.Owner == owner).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var id in ids)
             {
-                contents.Remove(key);
+                Remove(id);
             }
 
-            steps.Remove(id);
-            ItemDeleted?.Invoke(id);
-
-            return Task.FromResult(items.Remove(id));
+            return ids;
         }
+    }
+
+    /// <summary>Deletes one item and what hangs on it. The caller holds the lock.</summary>
+    private bool Remove(string id)
+    {
+        foreach (var key in contents.Keys.Where(k => k.ItemId == id).ToList())
+        {
+            contents.Remove(key);
+        }
+
+        steps.Remove(id);
+        ItemDeleted?.Invoke(id);
+        return items.Remove(id);
     }
 
     public Task<int> AssignMissingOwnerAsync(ItemOwner owner, int max, CancellationToken cancellationToken)
@@ -375,6 +395,17 @@ public sealed class InMemoryReadingQueueStore : IReadingQueueStore
         }
     }
 
+    internal void DeleteOwner(ItemOwner owner)
+    {
+        lock (gate)
+        {
+            foreach (var key in entries.Keys.Where(k => k.Owner == owner).ToList())
+            {
+                entries.Remove(key);
+            }
+        }
+    }
+
     private void Remove(string itemId)
     {
         lock (gate)
@@ -445,6 +476,21 @@ public sealed class InMemoryAskStore(TimeProvider time) : IAskStore
         return Task.FromResult(new AskPage(page, KeysetToken.EncodeAsks(page[^1].CreatedAt, page[^1].Id)));
     }
 
+    /// <summary>Deletes the asks of <paramref name="owner"/>. Returns their ids.</summary>
+    internal HashSet<string> DeleteOwner(ItemOwner owner)
+    {
+        lock (gate)
+        {
+            var ids = asks.Values.Where(a => a.Owner == owner).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var id in ids)
+            {
+                asks.Remove(id);
+            }
+
+            return ids;
+        }
+    }
+
     public Task<bool> SetStatusAsync(string id, string status, string? error, CancellationToken ct) =>
         Task.FromResult(Update(id, ask => ask with { Status = status, Error = error }));
 
@@ -511,6 +557,14 @@ public sealed class InMemoryAccessTokenStore : IAccessTokenStore
         }
 
         return Task.CompletedTask;
+    }
+
+    internal void DeleteOwner(ItemOwner owner)
+    {
+        lock (gate)
+        {
+            tokens.RemoveAll(t => t.Provider == owner.Provider && t.UserId == owner.UserId);
+        }
     }
 
     public Task<AccessToken?> FindByHashAsync(string hash, CancellationToken cancellationToken)
@@ -687,6 +741,16 @@ public sealed class InMemoryProcessingQueue(TimeProvider time) : IProcessingQueu
             {
                 return poison.ToList();
             }
+        }
+    }
+
+    /// <summary>Drops every job, poisoned ones too, whose message matches.</summary>
+    internal void Remove(Predicate<ProcessingMessage> match)
+    {
+        lock (gate)
+        {
+            jobs.RemoveAll(j => match(j.Message));
+            poison.RemoveAll(match);
         }
     }
 

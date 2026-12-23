@@ -12,7 +12,7 @@ namespace Squirrel.Pipeline;
 /// and a second small call only when known entities are candidates for an extracted one. Every model string is validated before it is stored.
 /// An auth failure gives blocked-auth, a usage limit gives blocked-quota; both come before any write. Any other CLI failure throws, so the worker retries.
 /// </summary>
-public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore knowledge, KnowledgeOwner instanceOwner, ClaudeOptions options) : IHandler
+public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore knowledge, ICaptureStore items, KnowledgeOwner instanceOwner, ClaudeOptions options) : IHandler
 {
     /// <summary>The page text goes to the model cut to this many characters.</summary>
     public const int MaxTextChars = 8_000;
@@ -146,6 +146,12 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
         }
 
         // Every model call is done: from here on the step only writes.
+        // The item can be gone by now, with everything its user owns (D116). Topics and entities hang on no item, so write none.
+        if (await items.GetAsync(item.Id, cancellationToken) is null)
+        {
+            return StepOutcome.Done(new JsonObject());
+        }
+
         // Backstop: a project entity the owner names in the note is a project topic, even when the model gave no topic for it.
         var squashedNote = Squash(item.Note ?? "");
         foreach (var entity in entities.Where(e => e.Type == "project" && Squash(e.Name).Length > 0 && squashedNote.Contains(Squash(e.Name), StringComparison.Ordinal)))

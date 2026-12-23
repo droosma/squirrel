@@ -2,6 +2,7 @@ using System.Reflection;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,6 +22,9 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public IDbContextFactory<SquirrelDbContext> Contexts { get; private set; } = null!;
 
     private IDbContextFactory<SquirrelDbContext> owner = null!;
+
+    /// <summary>The database owner's role, for a test that changes the schema.</summary>
+    public IDbContextFactory<SquirrelDbContext> Owner => owner;
 
     public async Task InitializeAsync()
     {
@@ -101,6 +105,98 @@ public class PostgresCaptureStoreTests(PostgresDatabase database) : CaptureStore
             VALUES ({id}, 1, {"https://example.com/" + id}, NULL, NULL, NULL, 'web', 'captured',
                     {DateTimeOffset.Parse(capturedAt).ToUniversalTime()}, {new DateTimeOffset(2026, 11, 28, 0, 0, 0, TimeSpan.Zero)}, 'pwa/1', NULL)
             """);
+    }
+}
+
+[Trait("Backend", "Postgres")]
+public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHelper output) : UserDataStoreContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<UserDataStores> EmptyStoresAsync()
+    {
+        await database.TruncateAsync();
+        var contexts = database.Contexts;
+        return new UserDataStores(new PostgresUserDataStore(contexts), new PostgresCaptureStore(contexts), new PostgresContentStore(contexts),
+            new PostgresStepStore(contexts), new PostgresKnowledgeStore(contexts), new PostgresReadingQueueStore(contexts, TimeProvider.System),
+            new PostgresAskStore(contexts, TimeProvider.System), new PostgresAccessTokenStore(contexts), new PostgresProcessingQueue(contexts));
+    }
+
+    /// <summary>#590: every table of the model with an owner column, so a new one fails here until the delete knows it.</summary>
+    [Fact]
+    public async Task No_row_of_the_deleted_user_is_left_in_any_table_with_an_owner()
+    {
+        var stores = await EmptyStoresAsync();
+        var users = new PostgresUserStore(database.Contexts);
+        foreach (var owner in new[] { Gone, Stays })
+        {
+            await users.AddAsync(new AppUser(owner.Provider, owner.UserId, null, null, UserRole.User, UserStatus.Active, DateTimeOffset.UnixEpoch), default);
+            await FillAsync(stores, owner);
+        }
+
+        var before = await CountAsync();
+        await stores.UserData.DeleteAllAsync(Gone, default);
+        await users.DeleteAsync(Gone.Provider, Gone.UserId, default);
+        var after = await CountAsync();
+
+        output.WriteLine("table: deleted user before -> after, other user before -> after");
+        foreach (var (table, count) in before)
+        {
+            output.WriteLine($"{table}: {count.Gone} -> {after[table].Gone}, {count.Stays} -> {after[table].Stays}");
+        }
+
+        Assert.Equal(["access_tokens", "asks", "captures", "claims", "digest_runs", "entities", "links", "reading_queue", "topics", "users"], before.Keys);
+        Assert.All(before.Values, count => Assert.True(count.Gone > 0 && count.Stays > 0));
+        Assert.All(after, table => Assert.Equal((0L, before[table.Key].Stays), table.Value));
+    }
+
+    [Fact]
+    public async Task A_failure_halfway_deletes_nothing_and_the_delete_can_be_repeated()
+    {
+        var stores = await EmptyStoresAsync();
+        await FillAsync(stores, Gone);
+        var before = await CountAsync();
+        await using var db = await database.Owner.CreateDbContextAsync();
+        // The captures are the last delete of the transaction.
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+            CREATE TRIGGER refuse BEFORE DELETE ON captures FOR EACH ROW EXECUTE FUNCTION refuse();
+            """);
+        try
+        {
+            await Assert.ThrowsAsync<Npgsql.PostgresException>(() => stores.UserData.DeleteAllAsync(Gone, default));
+            Assert.Equal(before, await CountAsync());
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER refuse ON captures; DROP FUNCTION refuse();");
+        }
+
+        await stores.UserData.DeleteAllAsync(Gone, default);
+
+        Assert.All((await CountAsync()).Values, count => Assert.Equal(0, count.Gone));
+    }
+
+    /// <summary>Rows of the two users in each table of the model that has owner columns.</summary>
+    private async Task<SortedDictionary<string, (long Gone, long Stays)>> CountAsync()
+    {
+        await using var db = await database.Contexts.CreateDbContextAsync();
+        var counts = new SortedDictionary<string, (long, long)>(StringComparer.Ordinal);
+        foreach (var type in db.Model.GetEntityTypes())
+        {
+            var provider = type.FindProperty("OwnerProvider") ?? type.FindProperty("Provider");
+            var userId = type.FindProperty("OwnerUserId") ?? type.FindProperty("UserId");
+            if (provider is null || userId is null)
+            {
+                continue;
+            }
+
+            var table = type.GetTableName()!;
+            var storedIn = StoreObjectIdentifier.Table(table, type.GetSchema());
+            var sql = $"SELECT count(*) AS \"Value\" FROM {table} WHERE {provider.GetColumnName(storedIn)} = {{0}} AND {userId.GetColumnName(storedIn)} = {{1}}";
+            counts[table] = (await db.Database.SqlQueryRaw<long>(sql, Gone.Provider, Gone.UserId).SingleAsync(),
+                await db.Database.SqlQueryRaw<long>(sql, Stays.Provider, Stays.UserId).SingleAsync());
+        }
+
+        return counts;
     }
 }
 
