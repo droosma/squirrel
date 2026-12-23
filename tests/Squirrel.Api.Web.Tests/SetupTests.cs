@@ -1,0 +1,416 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Squirrel.Api.Web;
+using Squirrel.Core;
+
+namespace Squirrel.Tests;
+
+/// <summary>Setup on the local network (capture contract v16): who reaches it, the key, the lock and the session.</summary>
+public sealed class SetupTests : IDisposable
+{
+    private const string PeerHeader = "X-Test-Peer";
+    private const string Local = "192.168.1.20";
+    private const string Nginx = "10.0.0.5";
+
+    private readonly Clock clock = new();
+    private readonly List<IDisposable> disposables = [];
+    private readonly WebApplicationFactory<Program> host;
+    private readonly HttpClient client;
+
+    public SetupTests()
+    {
+        host = Host();
+        client = Client(host);
+    }
+
+    public void Dispose()
+    {
+        foreach (var disposable in Enumerable.Reverse(disposables))
+        {
+            disposable.Dispose();
+        }
+    }
+
+    /// <summary>No user, the nginx address as known proxy and the AllowedHosts of an installed server.</summary>
+    private WebApplicationFactory<Program> Host(Action<IServiceCollection>? services = null, string allowedHosts = "squirrel.example.com;localhost;127.0.0.1")
+    {
+        var factory = new WebHostFactory("Development", false,
+            ("Auth:AllowedUsers", ""), ("ReverseProxy:KnownProxies:0", Nginx), ("AllowedHosts", allowedHosts));
+        var configured = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(collection =>
+        {
+            collection.AddSingleton<IStartupFilter, PeerFilter>();
+            collection.AddSingleton<TimeProvider>(clock);
+            services?.Invoke(collection);
+        }));
+        disposables.Add(factory);
+        disposables.Add(configured);
+        return configured;
+    }
+
+    private HttpClient Client(WebApplicationFactory<Program> of)
+    {
+        var created = of.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("http://127.0.0.1"),
+            AllowAutoRedirect = false,
+            HandleCookies = false,
+        });
+        disposables.Add(created);
+        return created;
+    }
+
+    private Task<string> NewKey() => host.Services.GetRequiredService<ISetupStore>().NewKeyAsync(TimeSpan.FromHours(24), default);
+
+    private Task AddAdmin() => host.Services.GetRequiredService<IUserStore>()
+        .AddAsync(new AppUser("github", "42", null, null, UserRole.Admin, UserStatus.Active, DateTimeOffset.UnixEpoch), default);
+
+    private Task<HttpResponseMessage> Send(string method, string url, string? peer = Local, string? body = null, params (string Name, string Value)[] headers)
+    {
+        var request = new HttpRequestMessage(new HttpMethod(method), url);
+        if (peer is not null)
+        {
+            request.Headers.Add(PeerHeader, peer);
+        }
+
+        foreach (var (name, value) in headers)
+        {
+            request.Headers.TryAddWithoutValidation(name, value);
+        }
+
+        if (body is not null)
+        {
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        }
+
+        return client.SendAsync(request);
+    }
+
+    private Task<HttpResponseMessage> Unlock(string key, string peer = Local) => Send("POST", "/setup/unlock", peer, $$"""{"key":"{{key}}"}""");
+
+    private static async Task<string> Error(HttpResponseMessage response) =>
+        JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString()!;
+
+    private static string Cookie(HttpResponseMessage response) => Assert.Single(response.Headers.GetValues("Set-Cookie"));
+
+    private static readonly (string Method, string Path)[] Routes =
+    [
+        ("GET", "/setup"), ("GET", "/SETUP"), ("GET", "/setup/"), ("GET", "/setup.html"), ("GET", "http://127.0.0.1//setup.html"),
+        ("POST", "/setup/unlock"), ("GET", "/setup/state"), ("PUT", "/setup/settings"), ("POST", "/setup/check"), ("POST", "/setup/public-check"),
+        ("GET", "/setup/public-check/abc"), ("POST", "/setup/apply"), ("POST", "/setup/claim"), ("GET", "/setup/nothing"),
+    ];
+
+    private async Task AssertHidden(string? peer, params (string Name, string Value)[] headers)
+    {
+        foreach (var (method, path) in Routes)
+        {
+            var response = await Send(method, path, peer, method == "GET" ? null : "{}", headers);
+
+            Assert.True(response.StatusCode == HttpStatusCode.NotFound, $"{method} {path}: {(int)response.StatusCode}");
+            Assert.Equal("", await response.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Theory]
+    [InlineData("192.168.1.20")]
+    [InlineData("10.1.2.3")]
+    [InlineData("172.31.255.1")]
+    [InlineData("169.254.3.4")]
+    [InlineData("::ffff:192.168.1.20")]
+    [InlineData("fd00::1")]
+    [InlineData("fe80::1")]
+    public async Task The_local_network_gets_the_page(string peer)
+    {
+        await NewKey();
+
+        var response = await Send("GET", "/setup", peer);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("<title>Squirrel: setup</title>", await response.Content.ReadAsStringAsync());
+        Assert.True(response.Headers.CacheControl!.NoStore);
+        Assert.True(response.Headers.Contains("Content-Security-Policy"));
+    }
+
+    [Theory]
+    [InlineData("203.0.113.7")]
+    [InlineData("172.32.0.1")]
+    [InlineData("100.64.0.1")]
+    [InlineData("127.0.0.1")]
+    [InlineData("2001:db8::1")]
+    [InlineData(null)]
+    public async Task A_peer_outside_the_local_network_gets_404(string? peer)
+    {
+        await NewKey();
+
+        await AssertHidden(peer);
+    }
+
+    [Fact]
+    public async Task The_nginx_address_gets_404()
+    {
+        await NewKey();
+
+        await AssertHidden(Nginx);
+    }
+
+    [Theory]
+    [InlineData("X-Forwarded-For", "192.168.1.30")]
+    [InlineData("X-Forwarded-Proto", "https")]
+    [InlineData("X-Forwarded-Host", "127.0.0.1")]
+    [InlineData("Forwarded", "for=192.168.1.30")]
+    [InlineData("X-Real-IP", "192.168.1.30")]
+    public async Task A_forwarded_request_gets_404(string name, string value)
+    {
+        await NewKey();
+
+        await AssertHidden(Local, (name, value));
+    }
+
+    [Fact]
+    public async Task After_setup_every_route_is_404_and_the_api_is_as_before()
+    {
+        await NewKey();
+        await AddAdmin();
+        await host.Services.GetRequiredService<ISetupStore>().CompleteAsync(default);
+
+        await AssertHidden(Local);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Send("GET", "/api/captures")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Send("GET", "/")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Without_a_key_setup_is_closed() => await AssertHidden(Local);
+
+    [Fact]
+    public async Task A_store_that_cannot_be_read_means_closed()
+    {
+        var broken = Client(Host(services => services.AddSingleton<ISetupStore, BrokenSetupStore>()));
+        var request = new HttpRequestMessage(HttpMethod.Get, "/setup");
+        request.Headers.Add(PeerHeader, Local);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await broken.SendAsync(request)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("evil.example")]
+    [InlineData("192.0.2.200")]
+    public async Task A_host_that_is_not_an_own_address_never_reaches_setup(string name)
+    {
+        await NewKey();
+
+        // Not in AllowedHosts, so the answer is the 400 of the host check.
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send("GET", $"http://{name}/setup")).StatusCode);
+        // A name in AllowedHosts passes that check and still gets 404.
+        Assert.Equal(HttpStatusCode.NotFound, (await Send("GET", "http://squirrel.example.com/setup")).StatusCode);
+    }
+
+    [Fact]
+    public async Task An_own_address_passes_the_host_check_only_while_setup_is_open()
+    {
+        var named = Host(allowedHosts: "squirrel.example.com");
+        var send = Client(named);
+        async Task<HttpStatusCode> Get()
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, "/setup");
+            request.Headers.Add(PeerHeader, Local);
+            return (await send.SendAsync(request)).StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, await Get());
+        await named.Services.GetRequiredService<ISetupStore>().NewKeyAsync(TimeSpan.FromHours(24), default);
+        Assert.Equal(HttpStatusCode.OK, await Get());
+    }
+
+    [Fact]
+    public async Task A_rebound_host_name_gets_404_when_every_host_is_allowed()
+    {
+        var any = Host(allowedHosts: "*");
+        await any.Services.GetRequiredService<ISetupStore>().NewKeyAsync(TimeSpan.FromHours(24), default);
+        var request = new HttpRequestMessage(HttpMethod.Get, "http://evil.example/setup");
+        request.Headers.Add(PeerHeader, Local);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await Client(any).SendAsync(request)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1", "192.168.1.20", true)]
+    [InlineData("192.168.1.10", "192.168.1.20", true)]
+    [InlineData("[fe80::2]", "fe80::1%3", true)]
+    [InlineData("evil.example", "192.168.1.20", false)]
+    [InlineData("192.168.1.11", "192.168.1.20", false)]
+    public void Only_an_own_ip_address_is_a_direct_host(string name, string peer, bool direct)
+    {
+        var request = new DefaultHttpContext().Request;
+        request.Host = new HostString(name);
+        IPAddress[] own = [IPAddress.Parse("127.0.0.1"), IPAddress.Parse("192.168.1.10"), IPAddress.Parse("fe80::2%2")];
+
+        Assert.Equal(direct, SetupGate.IsDirect(request, IPAddress.Parse(peer), own, []));
+    }
+
+    [Fact]
+    public async Task While_setup_is_open_the_start_page_goes_to_setup_and_the_api_says_so()
+    {
+        await NewKey();
+
+        var start = await Send("GET", "/");
+        Assert.Equal((HttpStatusCode.Found, "/setup"), (start.StatusCode, start.Headers.Location!.OriginalString));
+        foreach (var (method, path) in new[] { ("GET", "/api/captures"), ("POST", "/api/captures"), ("GET", "/api/nothing") })
+        {
+            var response = await Send(method, path);
+
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            Assert.Equal("setup-not-finished", await Error(response));
+        }
+
+        // Outside the local network nothing changes.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Send("GET", "/api/captures", "203.0.113.7")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Send("GET", "/", "203.0.113.7")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Setup_opened_again_keeps_the_start_page_and_the_api()
+    {
+        await AddAdmin();
+        await NewKey();
+
+        Assert.Equal(HttpStatusCode.OK, (await Send("GET", "/setup")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Send("GET", "/")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Send("GET", "/api/captures")).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_right_key_works_once_and_gives_the_session_cookie()
+    {
+        var key = await NewKey();
+
+        var response = await Unlock($"  {key.ToUpperInvariant()} ");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var attributes = Cookie(response).Split("; ");
+        Assert.StartsWith("squirrel.setup=", attributes[0]);
+        Assert.Equal(["httponly", "max-age=3600", "path=/setup", "samesite=strict"], attributes[1..].Order());
+        var again = await Unlock(key);
+        Assert.Equal((HttpStatusCode.BadRequest, "wrong-key"), (again.StatusCode, await Error(again)));
+    }
+
+    [Fact]
+    public async Task An_old_key_is_410()
+    {
+        var key = await NewKey();
+        clock.Now += TimeSpan.FromHours(25);
+
+        var response = await Unlock(key);
+
+        Assert.Equal((HttpStatusCode.Gone, "expired-key"), (response.StatusCode, await Error(response)));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("""{"key":1}""")]
+    [InlineData("""{"key":"\ud800"}""")]
+    public async Task A_bad_body_is_400(string body)
+    {
+        await NewKey();
+
+        var response = await Send("POST", "/setup/unlock", body: body);
+
+        Assert.Equal((HttpStatusCode.BadRequest, "invalid-body"), (response.StatusCode, await Error(response)));
+    }
+
+    [Fact]
+    public async Task A_cross_site_unlock_is_refused()
+    {
+        var key = await NewKey();
+
+        var response = await Send("POST", "/setup/unlock", body: $$"""{"key":"{{key}}"}""", headers: ("Origin", "http://evil.example"));
+
+        Assert.Equal((HttpStatusCode.Forbidden, "forbidden-origin"), (response.StatusCode, await Error(response)));
+        Assert.Equal(HttpStatusCode.OK, (await Unlock(key)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Five_wrong_keys_lock_the_address_for_15_minutes()
+    {
+        var key = await NewKey();
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await Unlock("wrong")).StatusCode);
+        }
+
+        foreach (var sent in new[] { "wrong", key })
+        {
+            var locked = await Unlock(sent);
+
+            Assert.Equal((HttpStatusCode.TooManyRequests, "locked"), (locked.StatusCode, await Error(locked)));
+            Assert.Equal(TimeSpan.FromMinutes(15), locked.Headers.RetryAfter!.Delta);
+        }
+
+        // Another address is not locked, and the lock ends.
+        Assert.Equal(HttpStatusCode.BadRequest, (await Unlock("wrong", "192.168.1.21")).StatusCode);
+        clock.Now += TimeSpan.FromMinutes(15);
+        Assert.Equal(HttpStatusCode.OK, (await Unlock(key)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_session_ends_after_an_hour_and_with_a_new_key()
+    {
+        var cookie = Cookie(await Unlock(await NewKey())).Split(';')[0];
+
+        // The route comes with a later step: past the session check there is nothing yet.
+        Task<HttpResponseMessage> State(string value) => Send("GET", "/setup/state", headers: ("Cookie", value));
+        Assert.Equal(HttpStatusCode.NotFound, (await State(cookie)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await State("squirrel.setup=nonsense")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Send("GET", "/setup/state/")).StatusCode);
+
+        clock.Now += TimeSpan.FromHours(1);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await State(cookie)).StatusCode);
+
+        clock.Now -= TimeSpan.FromHours(1);
+        await NewKey();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await State(cookie)).StatusCode);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 23, 12, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    /// <summary>The test server has no connection, so the header gives the peer address.</summary>
+    private sealed class PeerFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, pipeline) =>
+            {
+                if (context.Request.Headers.Remove(PeerHeader, out var peer))
+                {
+                    context.Connection.RemoteIpAddress = IPAddress.Parse(peer.ToString());
+                }
+
+                return pipeline(context);
+            });
+            next(app);
+        };
+    }
+
+    private sealed class BrokenSetupStore : ISetupStore
+    {
+        public Task<string> NewKeyAsync(TimeSpan lifetime, CancellationToken ct) => throw new InvalidOperationException("down");
+
+        public Task<(KeyResult Result, string? Epoch)> UnlockAsync(string key, CancellationToken ct) => throw new InvalidOperationException("down");
+
+        public Task<SetupState> GetAsync(CancellationToken ct) => throw new InvalidOperationException("down");
+
+        public Task CompleteAsync(CancellationToken ct) => throw new InvalidOperationException("down");
+    }
+}
