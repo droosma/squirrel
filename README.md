@@ -109,7 +109,7 @@ It uses the same `Store`, `Queue` and `Postgres` keys as the web host. Start it 
 dotnet run --project src/Squirrel.Worker --launch-profile postgres   # needs the migrations of the same release
 ```
 
-On this PC the worker runs the logged-in `claude` CLI of the user (check with `claude -p "hi"`). On the LXC it uses `CLAUDE_CODE_OAUTH_TOKEN` (D12).
+On this PC the worker runs the logged-in `claude` CLI of the user (check with `claude -p "hi"`). On the LXC it uses `CLAUDE_CODE_OAUTH_TOKEN` (D12), or the token that an admin saved in the app (see "Stored settings and precedence").
 Each step result goes into the step history (`docs/pipeline-contract.md`); `GET /api/captures/{id}` shows the latest per step. Queue a run again with `POST /api/captures/{id}/reprocess`
 (body `{"fromStep":"extract"}` keeps the stored page, `{"fromStep":"summarise"}` the stored text). On Windows a running worker locks `bin/Debug`: build with `-c Release` while it runs.
 
@@ -137,6 +137,7 @@ pct exec <ctid> -- env SQUIRREL_MEDIA=on bash /usr/local/lib/squirrel/squirrel-i
 ```
 
 This writes `Media__Enabled` and the whisper paths, and downloads the 466 MiB model. Then run `squirrel-media-selftest` in the LXC.
+An admin can also turn media on or off on the Settings page, without a command (see "Stored settings and precedence"). The server then downloads the model by itself. Until the model is there, the worker processes pages without media. A saved media setting wins over `SQUIRREL_MEDIA`.
 On the x64 canary (2 cores, 1536 MB, Intel i5-3210M) whisper `small` took 3216 s per audio hour and 889 MiB of RAM at its peak (#296).
 On an arm64 test guest (2 cores, 1536 MB) it took 1896 s per audio hour and 810 MiB, and at least 526 MiB of the guest stayed available.
 Check the free memory during a real transcription.
@@ -208,6 +209,7 @@ Logs are in `scripts/logs/`. Cosmos Data Explorer: http://localhost:1234.
 
 Set secrets with environment variables (`__` between levels, for example `Auth__GitHub__ClientSecret`) or, in Development,
 with user secrets: `dotnet user-secrets set "Auth:GitHub:ClientSecret" "<value>" --project src/Squirrel.Api.Web`. Never put a secret in a file in the repo.
+An admin can save some of these values in the app, and a saved value wins (see "Stored settings and precedence").
 
 | Key | Meaning |
 |---|---|
@@ -222,6 +224,7 @@ with user secrets: `dotnet user-secrets set "Auth:GitHub:ClientSecret" "<value>"
 | `Postgres:ConnectionString` | Npgsql connection string, for example `Host=localhost;Database=squirrel;Username=squirrel;Password=<secret>`. A secret. |
 | `DataProtection:KeysPath` | Folder for the cookie encryption keys, when `Store:Provider` is not `Postgres` (with `Postgres` the keys are in the table `data_protection_keys`). Set one of the two, or every restart can end all logins. The keys are secrets. |
 | `ReverseProxy:KnownProxies` | Array of proxy IP addresses (the nginx address), for example `ReverseProxy__KnownProxies__0=192.168.1.10`. Only these addresses may set `X-Forwarded-For/Proto/Host`. Empty: the host ignores forwarded headers. |
+| `Settings:KeyFile` | The key file of the stored settings, 32 bytes. Default `/etc/squirrel/settings.key`. The web host and the worker must read the same file. Only with `Store:Provider` `Postgres`. The key is a secret. |
 | `Web:Root` | The PWA folder, relative to the content root. Default `wwwroot` (a publish copies `web/` there). |
 | `Health:MinimumFreeDiskMegabytes` | `/health` reports the disk as unhealthy below this free space on the root file system. Default `512`. |
 
@@ -251,7 +254,7 @@ that admin or to delete that admin, also when admins change their own row. A blo
 
 The routes are in [docs/capture-contract.md](docs/capture-contract.md), "Users and access".
 
-**Settings:** the same page changes the public address, the logins, the Claude Code token (the yearly change) and the media settings. A saved value wins over the files on the server, and the server restarts after each save. A secret is never shown again.
+**Settings:** the same page changes the public address, the logins, the Claude Code token and the media settings (see "Stored settings and precedence").
 
 The login cookie (`squirrel.auth`) is HttpOnly, Secure, SameSite=Lax, persistent, with a sliding expiry of 90 days.
 Behind nginx, send the forwarded headers, so that the host builds `https://<host>/signin-...` callback URLs:
@@ -272,6 +275,19 @@ proxy_http_version 1.1;
 proxy_set_header Upgrade    $http_upgrade;
 proxy_set_header Connection $connection_upgrade;
 ```
+
+### Stored settings and precedence
+
+On the self-hosted target with PostgreSQL, an admin can save these settings on the Settings page: the public address, the Microsoft and GitHub client id and secret,
+the Claude Code token, media on or off, and the Azure AI Speech endpoint and key. The names, keys and checks are in [docs/capture-contract.md](docs/capture-contract.md), "Settings".
+
+- **Precedence:** a saved value wins over every other source, environment variables included. Without a saved value, the server configuration counts. So after a save, a change of the same value in an env file has no effect.
+- A field says "set on the server" or "not set" for the server value. For the Claude token and the media settings, the web host cannot read the files of the worker, so it says that a value on the server counts.
+- To go back to the server value, empty a field and press **Save**, or choose **Server setting** for media. An empty secret field changes nothing: to remove a saved secret, send `null` for its name with `PUT /api/settings`. The Azure Speech key is removed together with the endpoint.
+- The web host and the worker restart after a save. The worker finishes its current job first, so a long media job delays the change for the worker.
+- **Check** asks Microsoft or GitHub whether the client id and secret are right. For the Claude token it checks only the format. A save that would leave no working login is refused.
+- A secret is never shown again. The page shows "set", the date and, for a secret of at least 12 characters, its last 4 characters.
+- The database holds the values encrypted with the key file (`Settings:KeyFile`). Without a usable key file, the server configuration counts and a save is refused. What this means for a restore: [deploy/proxmox/README.md](deploy/proxmox/README.md), "Backups".
 
 ### Edge settings (nginx and Cloudflare)
 
