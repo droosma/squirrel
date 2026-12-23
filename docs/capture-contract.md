@@ -1,10 +1,16 @@
-# Capture contract v13
+# Capture contract v14
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v14
+
+v14 adds users with roles (DESIGN.md D113 to D116): a user table, the routes `/api/users` and `/api/access-request`, and the role `admin` in `/.auth/me`. On the self-hosted host the allow-list now only fills an empty user table; on Azure it stays the access rule. No existing route or request body changes, and the `schemaVersion` of capture bodies stays 2. See "Users and access (v14)".
+
+In this file, "not on the allow-list" and "leaves the allow-list" mean, on the self-hosted host from v14, "has no access" and "loses access" (see "Who has access").
 
 ## What is new in v13
 
@@ -428,12 +434,14 @@ The host logs the user in and gives the endpoint code one identity value: `(prov
 
 ### Allow-list
 
+**(v14)** On Azure the allow-list is the access rule. On the self-hosted host it is only the first fill of the user table (see "First fill").
+
 Setting `Auth:AllowedUsers` (environment variable `Auth__AllowedUsers`): comma-separated entries `provider:userId`, for example `github:12345678` or `aad:<tid>:<oid>`.
 
 - The text before the first `:` is the provider. The rest is the user id, so a user id can contain `:`.
 - Spaces around entries and around both parts are ignored. Entries without a provider or a user id are ignored.
 - The provider and the user id match exactly, case-sensitive. Ids are opaque.
-- An empty list denies everyone (403).
+- An empty list denies everyone (403). On the self-hosted host this holds only while the user table is empty.
 - To find your id: log in, open `/.auth/me`, and copy `identityProvider` and `userId`.
 
 ### Status codes on `/api/*`
@@ -443,7 +451,7 @@ Setting `Auth:AllowedUsers` (environment variable `Auth__AllowedUsers`): comma-s
 | 401 | Not logged in | none. Never a redirect, and no `Location` header. |
 | 403 | Logged in, but not on the allow-list | none |
 
-**(v2)** These rules apply to every endpoint in this file, also the new ones.
+**(v2)** These rules apply to every endpoint in this file, also the new ones. **(v14)** The one exception is `/api/access-request`, which is for a caller without access.
 The server checks authentication and the allow-list first. It answers 401 or 403 before it reads the body, validates parameters or looks up an item. So a 404 never tells an unauthorized caller that an id exists.
 
 ### Request checks (both hosts)
@@ -480,10 +488,173 @@ The self-hosted host answers 400 to any other value, so a login link cannot redi
 
 When logged out: `{ "clientPrincipal": null }`.
 
+**(v14)** For an admin (see "Who has access"), the self-hosted host adds `admin`: `"userRoles": ["anonymous", "authenticated", "admin"]`. A logged-in caller without access gets no extra role and no other sign of it here.
+
 ### Anonymous routes
 
 The app shell, `manifest.webmanifest`, `sw.js`, icons, JavaScript and CSS are anonymous. A login in front of them stops PWA install.
 `/share-target` without an active service worker (GET or POST) redirects (302) to `/index.html?share=lost`.
+
+## Users and access (v14, self-hosted host only)
+
+The Functions host maps none of the routes in this section and has no user table: there the allow-list stays the rule (D47).
+
+### The user shape
+
+```json
+{ "provider": "github", "userId": "583231", "login": "octocat", "name": "The Octocat",
+  "role": "user", "status": "active", "createdAt": "2026-12-23T12:00:00.000Z", "isMe": false }
+```
+
+| Field | Meaning |
+|---|---|
+| `provider`, `userId` | The identity (see "Identity"). Together they are the key. Both match exactly, case-sensitive. |
+| `login` | The display name of the provider, or null when the server does not know it. For display only. |
+| `name` | The full name, or null. For display only. A client shows `name`, else `login`, else `userId`. |
+| `role` | `admin` or `user`. |
+| `status` | `active`, `blocked`, `requested` or `declined`. |
+| `createdAt` | When the row was made, in the timestamp format of `capturedAt`. |
+| `isMe` | True only for the row of the caller. |
+
+### Who has access
+
+- A caller has access only when the table holds the caller with `status` `active`. A caller with another status, or with no row, gets 403, on `/api`, `/api/live`, `/mcp` and every other place that needs access.
+- An admin is a user with `role` `admin` and `status` `active`.
+- A change applies from the next request, with no restart. An open live socket of a user who lost access closes with code 1008, and the user's personal access tokens get 403.
+- When the server cannot read the table, nobody has access until a read succeeds.
+- A role gives no access to the items of another user: every item route stays scoped to the caller.
+
+### First fill
+
+When the self-hosted host finds the user table empty at start, it copies `Auth:AllowedUsers` into it. Every entry becomes an `active` user with `login` and `name` null. The instance owner (`Auth:Owner`, else `Knowledge:Owner`, D99) becomes `admin` when it is an entry; else the first entry of the setting becomes `admin`. All other entries become `user`. When the table holds a row, the setting has no effect.
+
+### The last admin
+
+The server always keeps at least one admin once it has one. A change that would leave no admin is refused with 409 `{ "error": "last-admin", "message": "<text>" }` and changes nothing: making the last admin a `user`, setting any status other than `active` on that admin, and deleting that admin. This holds also for two requests at the same moment, and for an admin who changes their own row. A blocked admin does not count.
+
+### Block and delete
+
+- **Block** (`status` `blocked`) removes access and keeps the user's items and other data. `active` gives the access back.
+- **Delete** removes the user and everything that the user owns. It cannot be undone. The same person can sign in again and ask for access as a stranger.
+
+### Access requests
+
+- A caller without a row can ask once. The request is a row with `role` `user` and `status` `requested`, with the caller's display name as `login`.
+- An admin accepts it with `status` `active` and declines it with `status` `declined`.
+- A declined request is final for the caller: asking again changes nothing, and the row stays `declined`. Only an admin changes it: with `PATCH` to `active`, with `POST /api/users` (GitHub), or with `DELETE`, after which the person can ask again.
+- A blocked user cannot ask to be unblocked: asking changes nothing.
+- At most 100 rows have the status `requested`.
+
+### Checks on the users routes
+
+Every `/api/users` route is for an admin. The server checks the caller first: 401 (not logged in, no redirect), then 403 without a body (no access, or not an admin). Then the write checks of "Request checks" apply to POST, PATCH and DELETE (403 `forbidden-origin`, 415, 413).
+
+In the path `/api/users/{provider}/{userId}`, the client percent-encodes both parts (`aad` ids hold a `:`).
+
+### GET /api/users (v14)
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The caller is an admin | `{ "users": [ <user>, ... ] }`: every row in every status, by `createdAt` ascending, ties by `provider`, then `userId` (ordinal). No paging. |
+| 401 | Not logged in | none |
+| 403 | No access, or not an admin | none |
+
+```
+GET /api/users
+200 { "users": [ { "provider": "github", "userId": "12345678", "login": "monalisa", "name": null,
+                   "role": "admin", "status": "active", "createdAt": "2026-12-23T12:00:00.000Z", "isMe": true } ] }
+```
+
+### POST /api/users (v14)
+
+Adds a GitHub user by name. Body: `{ "login": "<GitHub login>" }`. The server looks up the public GitHub user and stores its numeric id as `userId`. A login that does not match `^[A-Za-z0-9-]{1,39}$` is unknown, and the server does not send it to GitHub. An organisation is not a user. A Microsoft user cannot be looked up by name: that user signs in and asks for access.
+
+A new user is `active` with `role` `user`. A known user keeps the role; `requested` and `declined` become `active`; `active` and `blocked` stay as they are.
+
+| Status | When | Body |
+|---|---|---|
+| 201 | A new user is stored | the user |
+| 200 | The user is known | the user, as it is now |
+| 400 | The body is not a JSON object, or `login` is missing or not a string | `{ "error": "invalid-body", "message": "<text>" }` |
+| 401 | Not logged in | none |
+| 403 | No access, or not an admin; or the request is from another site | none; or `forbidden-origin` |
+| 404 | GitHub has no user with this login | `{ "error": "unknown-login", "message": "<text>" }` |
+| 503 | GitHub cannot be reached or does not give a usable answer (also its rate limit). Nothing is stored. | `{ "error": "github-unavailable", "message": "<text>" }` |
+
+```
+POST /api/users { "login": "octocat" }
+201 { "provider": "github", "userId": "583231", "login": "octocat", "name": "The Octocat",
+      "role": "user", "status": "active", "createdAt": "2026-12-23T12:00:00.000Z", "isMe": false }
+```
+
+### PATCH /api/users/{provider}/{userId} (v14)
+
+Changes the role or the status of one user. The body holds exactly one of `role` (`admin` or `user`) and `status` (`active`, `blocked` or `declined`). A client cannot set `requested`. A value that the user already has changes nothing and gives 200.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The change is applied | the user |
+| 400 | The body is not a JSON object, holds both or neither of `role` and `status`, or holds another value | `{ "error": "invalid-body", "message": "<text>" }` |
+| 401 | Not logged in | none |
+| 403 | No access, or not an admin; or the request is from another site | none; or `forbidden-origin` |
+| 404 | No user with this provider and id | `{ "error": "not-found", "message": "<text>" }` |
+| 409 | The change would leave no admin (see "The last admin") | `{ "error": "last-admin", "message": "<text>" }` |
+
+```
+PATCH /api/users/github/12345678 { "role": "user" }
+409 { "error": "last-admin", "message": "The last admin cannot be changed." }
+```
+
+### DELETE /api/users/{provider}/{userId} (v14)
+
+Deletes the user with their items and everything else they own (see "Block and delete"). No request body. A refused delete (404 or 409) changes nothing. Else the server first blocks the user, then deletes. When the delete then fails, it answers 500, the user stays `blocked` and the call can be repeated.
+
+| Status | When | Body |
+|---|---|---|
+| 204 | The user and their data are deleted | none |
+| 401 | Not logged in | none |
+| 403 | No access, or not an admin; or the request is from another site | none; or `forbidden-origin` |
+| 404 | No user with this provider and id (also a second DELETE) | `{ "error": "not-found", "message": "<text>" }` |
+| 409 | The user is the last admin | `{ "error": "last-admin", "message": "<text>" }` |
+| 409 | The user is the instance owner and items with no owner still exist (D98) | `{ "error": "owns-legacy-items", "message": "<text>" }` |
+
+```
+DELETE /api/users/github/583231
+204
+```
+
+### GET /api/access-request (v14)
+
+The state of the caller's own request, for a caller who is logged in and has no access. It shows no other user.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The caller has no access | `{ "status": "none" }`, `"requested"` or `"declined"`. A blocked user gets `declined`. |
+| 401 | Not logged in | none |
+| 409 | The caller has access. A waiting client then loads the normal view. | `{ "error": "has-access", "message": "<text>" }` |
+
+```
+GET /api/access-request
+200 { "status": "requested" }
+```
+
+### POST /api/access-request (v14)
+
+Asks for access for the caller (see "Access requests"). No request body: the server ignores one. The write checks of "Request checks" apply.
+
+| Status | When | Body |
+|---|---|---|
+| 204 | The request is stored, or the caller already has a row without access (`requested`, `declined`, `blocked`), which does not change | none |
+| 401 | Not logged in | none |
+| 403 | The request is from another site | `{ "error": "forbidden-origin", "message": "<text>" }` |
+| 409 | The caller has access | `{ "error": "has-access", "message": "<text>" }` |
+| 409 | There is no admin, so nobody can accept. Nothing is stored, and the table stays empty for the first fill. | `{ "error": "no-admin", "message": "<text>" }` |
+| 429 | The caller has no row and 100 requests are open | `{ "error": "too-many-requests", "message": "<text>" }` |
+
+```
+POST /api/access-request
+204
+```
 
 ## Endpoints
 
