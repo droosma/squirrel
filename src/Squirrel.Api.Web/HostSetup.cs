@@ -124,20 +124,24 @@ public static class HostSetup
     /// </summary>
     public static void AddSquirrelForwardedHeaders(this IServiceCollection services, IConfiguration config)
     {
-        var proxies = config.GetSection("ReverseProxy:KnownProxies").Get<string[]>() ?? [];
+        var proxies = KnownProxies(config);
         services.Configure<ForwardedHeadersOptions>(options =>
         {
-            options.ForwardedHeaders = proxies.Length == 0
+            options.ForwardedHeaders = proxies.Count == 0
                 ? ForwardedHeaders.None
                 : ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
             options.KnownIPNetworks.Clear();
             options.KnownProxies.Clear();
             foreach (var proxy in proxies)
             {
-                options.KnownProxies.Add(IPAddress.Parse(proxy));
+                options.KnownProxies.Add(proxy);
             }
         });
     }
+
+    /// <summary>The addresses of the reverse proxy (ReverseProxy:KnownProxies).</summary>
+    public static IReadOnlyList<IPAddress> KnownProxies(IConfiguration config) =>
+        [.. (config.GetSection("ReverseProxy:KnownProxies").Get<string[]>() ?? []).Select(IPAddress.Parse)];
 
     /// <summary>
     /// GET /health: 200 when every check passes or is degraded, else 503. Body: {"status":"healthy"}. A caller on loopback or on the allow-list

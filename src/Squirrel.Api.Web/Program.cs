@@ -36,6 +36,13 @@ else
     builder.Services.AddSingleton<IAccessPolicy>(allowList);
 }
 
+// Setup in the browser (D124, D125) needs a setup store and a user store. Cosmos has neither (D47).
+var hasSetup = hasUsers && builder.Services.Any(d => d.ServiceType == typeof(ISetupStore));
+if (hasSetup)
+{
+    builder.Services.AddSquirrelSetup();
+}
+
 builder.Services.AddSquirrelDiskCheck(config);
 builder.Services.AddSquirrelDataProtection(config);
 builder.Services.AddSquirrelForwardedHeaders(config);
@@ -88,8 +95,14 @@ builder.Configuration.LogStoredSettingsWarnings(app.Logger);
 // D98: with neither instance-owner setting, items stored without an owner are visible to nobody. The operator must notice.
 InstanceOwnerNotice.WarnIfNoInstanceOwner(app.Services.GetRequiredService<OwnerPolicy>(), app.Logger);
 
-app.UseForwardedHeaders();
 app.UseSquirrelSecurityHeaders();
+// Before the forwarded headers: the setup gate judges the peer of the connection as it is (D125).
+if (hasSetup)
+{
+    app.UseSquirrelSetupGate();
+}
+
+app.UseForwardedHeaders();
 
 // The PWA (web/): anonymous. Development reads the repo folder (Web:Root); a publish has it in wwwroot.
 // Cache-Control: no-cache: the browser revalidates every file (ETag), so a network fetch never returns an old copy (D44).
@@ -113,6 +126,11 @@ if (hasTokens)
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = LiveEndpoints.KeepAlive });
 
 app.MapSquirrelAuth();
+
+if (hasSetup)
+{
+    SetupUnlock.Map(app, webRoot);
+}
 
 if (hasUsers)
 {
