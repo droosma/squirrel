@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Shell test for ct/squirrel.sh: select_template (pveam, pvesm, curl and dpkg stubbed), the Ubuntu-only checks and the release file
-# of build-ct.sh, and the menu for an installed Squirrel (pct and curl stubbed, the terminal from util-linux script).
+# of build-ct.sh, the menu for an installed Squirrel, and the checked questions with the summary and the confirm step
+# (pct, pvesh, pvesm and curl stubbed, the terminal from util-linux script).
 # No Docker, no Proxmox.
 # Usage: deploy/test/test-ct.sh
 # shellcheck disable=SC2329,SC2317,SC2034
@@ -146,8 +147,8 @@ run_env=(env "PATH=$stubs:$PATH" SQUIRREL_HOSTNAME=s.example SQUIRREL_NGINX_IP=1
 # on_terminal <answers>: a dry run on a terminal, with the typed answers. Sets out and rc.
 on_terminal() {
     : > "$PCT_LOG"
-    # The empty lines answer the config questions of a new install.
-    out="$(set -o pipefail; printf '%b\n\n\n\n\n\n\n\n' "$1" | timeout 30 "${run_env[@]}" script -qec "bash $script --dry-run" /dev/null | tr -d '\r')"
+    # The empty lines answer the config questions of a new install; --yes skips "Continue?".
+    out="$(set -o pipefail; printf '%b\n\n\n\n\n\n\n\n\n\n\n\n' "$1" | timeout 30 "${run_env[@]}" script -qec "bash $script --dry-run --yes" /dev/null | tr -d '\r')"
     rc=$?
 }
 installs() { grep -q '+ pct create' <<<"$out"; }
@@ -235,5 +236,91 @@ check "31 --tarball: the tag comes from the file name" tag_from_name
 tarball_run local-build.tar.gz
 needs_version() { [ "$rc" = 1 ] && grep -q 'give --version' <<<"$out" && ! installs; }
 check "32 --tarball with another name needs --version" needs_version
+
+# Checked answers and variables. pvesh: the next free id is 105 and id 100 is taken. pvesm: two active storages.
+pve_stubs="$TMP/pve-stubs"
+mkdir -p "$pve_stubs"
+cat > "$pve_stubs/pvesh" <<'EOF'
+#!/bin/sh
+echo "pvesh $*" >> "$PCT_LOG"
+case "$*" in
+    "get /cluster/nextid") echo 105 ;;
+    "get /cluster/nextid --vmid 100") echo "VM 100 already exists" >&2; exit 1 ;;
+esac
+EOF
+cat > "$pve_stubs/pvesm" <<'EOF'
+#!/bin/sh
+echo "pvesm $*" >> "$PCT_LOG"
+echo "Name Type Status Total Used Available %"
+echo "local-lvm lvmthin active 100 0 52428800 0.00%"
+echo "tank zfspool active 100 0 10485760 0.00%"
+echo "old dir inactive 0 0 0 0.00%"
+EOF
+cat > "$pve_stubs/pveam" <<'EOF'
+#!/bin/sh
+echo "pveam $*" >> "$PCT_LOG"
+EOF
+chmod +x "$pve_stubs"/*
+guided_env=(env "PATH=$pve_stubs:$stubs:$PATH")
+echo "101 running web web -" > "$PCT_FIXTURE"
+GITHUB_JSON='{"tag_name": "v7.8.9"}'
+
+# guided <answer>: a new install on a terminal where every question is typed, some wrong first. The last one is "Continue?".
+guided() {
+    : > "$PCT_LOG"
+    local answers=(100 "" old tank 192.168.1.50/33 192.168.1.50/24 192.168.1.1 https://x s.example 10.0.0.999 10.0.0.1 80a 8081
+        "" client-id "" typed-secret me@example.com github:42 maybe "" yes "$1")
+    out="$(set -o pipefail; printf '%s\n' "${answers[@]}" \
+        | timeout 30 "${guided_env[@]}" SQUIRREL_CLAUDE_TOKEN=token-value script -qec "bash $script --dry-run" /dev/null | tr -d '\r')"
+    rc=$?
+}
+asked_again() { grep -q -- "$1" <<<"$out"; }
+summary_of() { sed -n '/ Summary$/,$p' <<<"$out"; }
+guided n
+check "33 n at Continue: exit 0, nothing created" cancelled
+check "34 a taken container id is asked again" asked_again 'is the id of an existing VM'
+check "35 an inactive storage is asked again" asked_again 'is not an active storage'
+free_shown() { grep -q 'local-lvm  50\.0 GB free' <<<"$out" && grep -q 'tank  10\.0 GB free' <<<"$out"; }
+check "36 storages listed with their free space" free_shown
+check "37 a bad network is asked again" asked_again 'must be dhcp or a static address'
+check "38 host https://x is asked again" asked_again 'must be a host name'
+check "39 address 10.0.0.999 is asked again" asked_again 'must be an IPv4 address'
+check "40 port 80a is asked again" asked_again 'must be a number from 1 to 65535'
+check "41 an empty client secret is asked again" asked_again 'is required with a client id'
+check "42 user me@example.com is asked again" asked_again 'not a name or an email address'
+summary_right() {
+    local sum; sum="$(summary_of)"
+    grep -q 'Container id *105' <<<"$sum" && grep -q 'on tank' <<<"$sum" && grep -q '192\.168\.1\.50/24, gateway 192\.168\.1\.1' <<<"$sum" \
+        && grep -q 'App port *8081' <<<"$sum" && grep -q 'GitHub login *client id client-id, secret set' <<<"$sum" \
+        && grep -q 'Claude token *set' <<<"$sum" && grep -q 'Backup job *daily' <<<"$sum" \
+        && ! grep -q 'typed-secret\|token-value' <<<"$sum"
+}
+check "43 the summary shows set for a secret, never its value" summary_right
+untouched() { ! grep -q '^pveam\|^pct create' "$PCT_LOG" && ! grep -q '+ pveam\|+ pct\|+ pvesh' <<<"$out"; }
+check "44 nothing before Continue: no template, no container" untouched
+guided y
+confirmed() { [ "$rc" = 0 ] && installs && grep -q -- '+ pct create 105 .*--rootfs tank:8' <<<"$out" && grep -q '+ pvesh create /cluster/backup' <<<"$out"; }
+check "45 y at Continue creates the container" confirmed
+
+# refused <text> <var=value...>: without a terminal, with --yes, the script stops with the text and creates nothing.
+refused() {
+    local text="$1"; shift
+    : > "$PCT_LOG"
+    out="$("${guided_env[@]}" SQUIRREL_HOSTNAME=s.example SQUIRREL_NGINX_IP=10.0.0.1 "$@" bash "$script" --dry-run --yes </dev/null 2>&1)"; rc=$?
+    [ "$rc" = 1 ] && grep -q -- "$text" <<<"$out" && ! installs
+}
+before_proxmox() { refused 'SQUIRREL_PORT must be a number' SQUIRREL_PORT=80a && [ ! -s "$PCT_LOG" ]; }
+check "46 SQUIRREL_PORT=80a: exit 1 before any Proxmox command" before_proxmox
+check "47 a taken var_ctid stops" refused 'var_ctid is the id of an existing' var_ctid=100
+check "48 an unknown var_storage stops" refused 'var_storage is not an active storage' var_storage=nope
+check "49 a user name in the allow-list stops" refused 'SQUIRREL_ALLOWED_USERS must be' SQUIRREL_ALLOWED_USERS=me@example.com
+check "50 a static address needs a gateway" refused 'Missing: var_gateway' var_net=192.168.1.50/24
+secret_hidden() { refused 'SQUIRREL_CLAUDE_TOKEN must not' "SQUIRREL_CLAUDE_TOKEN=bad token" && ! grep -q 'bad token' <<<"$out"; }
+check "51 a bad secret variable is not printed" secret_hidden
+
+: > "$PCT_LOG"
+out="$("${guided_env[@]}" bash "$script" </dev/null 2>&1)"; rc=$?
+all_missing() { [ "$rc" = 1 ] && grep -q 'Missing: SQUIRREL_HOSTNAME SQUIRREL_NGINX_IP --yes' <<<"$out" && [ ! -s "$PCT_LOG" ]; }
+check "52 no terminal and no --yes: the missing names are listed" all_missing
 
 exit "$fail"

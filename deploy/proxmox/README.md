@@ -2,7 +2,7 @@
 
 One command on the Proxmox VE host creates an unprivileged Ubuntu 24.04 LTS LXC and installs Squirrel in it (DESIGN.md D32–D34, D37).
 The style follows the community-scripts Proxmox helpers, but the code is our own and loads nothing from them.
-The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`, `pveam` and `pvesh`. On arm64 it also uses `pvesm`, `tar`, `xz` and `zstd` (see "The template on arm64"). It needs no GitHub CLI and no token.
+The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`, `pveam`, `pvesh` and `pvesm`. On arm64 it also uses `tar`, `xz` and `zstd` (see "The template on arm64"). It needs no GitHub CLI and no token.
 
 | File | Runs on | Does |
 |---|---|---|
@@ -110,13 +110,13 @@ Set an environment variable before the command to change a default, for example 
 | `var_version` | `24.04` | Ubuntu version. The script uses the newest `ubuntu-24.04-standard` template for the host architecture (amd64 or arm64). If the storage has none, it downloads one with `pveam`. On arm64, where `pveam` has none, it makes one (see "The template on arm64") |
 | `var_unprivileged` | `1` | Unprivileged container. Nesting is always off (D32) |
 | `var_hostname` | `squirrel` | Container host name |
-| `var_ctid` | next free id | Container id |
-| `var_storage` | `local-lvm` | Storage for the root disk |
+| `var_ctid` | next free id | Container id, 100 or higher, not used by another VM or container |
+| `var_storage` | `local-lvm` | Storage for the root disk: an active storage with the content "Container". When `local-lvm` is not one, the first such storage is the default |
 | `var_template_storage` | `local` | Storage for the template |
 | `var_bridge` | `vmbr0` | Network bridge |
 | `var_net` | `dhcp` | `dhcp` or a static address such as `192.168.1.50/24`. Use a static address or a DHCP reservation: nginx needs a fixed target |
-| `var_gateway` | empty | Gateway for a static address |
-| `var_backup` | `ask` | `yes`, `no` or `ask`: a daily vzdump job for the container |
+| `var_gateway` | empty | Gateway for a static address. Required with a static address |
+| `var_backup` | `ask` | `yes`, `no` or `ask`: a daily vzdump job for the container. Without a terminal, `ask` is `no` |
 | `var_backup_storage` | `local` | Storage for the vzdump job |
 | `var_backup_schedule` | `03:00` | Schedule of the vzdump job |
 
@@ -134,7 +134,17 @@ To use your own template, put it in the template cache with a name `ubuntu-<var_
 
 ### Questions
 
-The script asks these questions on the host. An environment variable with the same name skips the question (unattended install).
+The script asks on the host, in this order and with these defaults: container id (next free), storage (with the free space of
+each active storage), network (`dhcp`, or a static address and its gateway), public host name, nginx address, port, logins,
+allowed users, media, Claude token and backup job. An environment variable with the same name (`var_ctid`, `var_storage`,
+`var_net`, `var_gateway`, `var_backup` or one of the table below) skips the question.
+
+The script checks every value, also one from a variable. On a terminal, a bad answer is asked again with the reason. A bad
+variable stops the script. Then the script prints a summary, which shows a secret only as "set", and asks
+`Continue? [y/N]`. It creates nothing before you answer `y`. `--yes` skips this question.
+
+Without a terminal, an install needs `--yes`. The script stops and lists the missing names, for example
+`SQUIRREL_HOSTNAME`, `SQUIRREL_NGINX_IP` and `--yes`.
 
 | Variable | Question |
 |---|---|
