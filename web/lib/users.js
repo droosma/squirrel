@@ -17,7 +17,7 @@ export function isLastAdmin(user, users) {
 }
 
 /** One call. Returns { status, body }; status 0 when the server cannot be reached, 401 for a login redirect. */
-async function call(url, method = 'GET', body = undefined) {
+export async function call(url, method = 'GET', body = undefined) {
   const options = { method, credentials: 'same-origin', redirect: 'manual' };
   if (body !== undefined) {
     options.headers = { 'content-type': 'application/json' };

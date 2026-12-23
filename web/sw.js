@@ -48,6 +48,7 @@ const SHELL_FILES = [
   '/lib/progress.js',
   '/lib/remove-item.js',
   '/lib/row-rules.js',
+  '/lib/settings.js',
   '/lib/suggestions.js',
   '/lib/squirrel.js',
   '/lib/sw-rules.js',
@@ -76,7 +77,7 @@ const NAVIGATION_TIMEOUT_MS = 3000;
 // the new one; a request in that moment starts the old worker again, and the activation then waits until it stops
 // again (about 30 s). Page requests during the switch made path A late by that much (D44, update.host.mjs).
 // /icons/ holds only the favicon and the manifest icons.
-const NETWORK_ROUTES = ['/api/*', '/.auth/*', '/icons/*'];
+const NETWORK_ROUTES = ['/api/*', '/.auth/*', '/health', '/icons/*'];
 
 function addNetworkRoutes(event) {
   if (typeof event.addRoutes !== 'function' || typeof URLPattern !== 'function') return Promise.resolve();

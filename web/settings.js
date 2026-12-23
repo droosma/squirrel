@@ -1,16 +1,22 @@
-// Settings page, section Users (capture contract v14): requests on top, the list, add by GitHub name, role, block and
+// Settings page. The stored settings (capture contract v15) are one form per section; Save waits for the restart.
+// Section Users (capture contract v14): requests on top, the list, add by GitHub name, role, block and
 // delete. After every change the list is read again, so it shows what the server has. Text is set with textContent (D21).
 import { getPrincipal, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
 import {
   addUser, changeUser, deleteUser, displayName, failureText, isAdmin, isLastAdmin, LAST_ADMIN_REASON, listUsers,
   openRequests, setRequestCount,
 } from './lib/users.js';
+import {
+  callbackUrls, changedSettings, checkSettings, fieldValue, readSettings, saveSettings, SECRETS, STATUS_COMMAND,
+  stateText, tokenWarning, waitForRestart,
+} from './lib/settings.js';
 
 const $ = (id) => document.getElementById(id);
 const PROVIDERS = { github: 'GitHub', aad: 'Microsoft' };
 const ADMIN_ONLY = 'Only an admin can open this';
 let users = [];
 let loadSeq = 0; // only the newest read of the list is shown
+let settings = {}; // the last GET /api/settings
 
 const el = (tag, className, value) => {
   const node = document.createElement(tag);
@@ -30,11 +36,13 @@ async function start() {
   await header; // its request count must not overwrite a newer one
   $('users').hidden = false;
   $('add-user').addEventListener('submit', add);
-  await load();
+  setUpSettings();
+  await Promise.all([load(), loadSettings()]);
 }
 
 function adminOnly() {
   $('users').hidden = true;
+  $('config').hidden = true;
   $('settings-status').textContent = ADMIN_ONLY;
   $('settings-link')?.remove();
 }
@@ -152,4 +160,119 @@ async function add(event) {
   submit.disabled = true;
   if (await run(null, () => addUser(login))) form.reset();
   submit.disabled = false;
+}
+
+const forms = () => [...document.querySelectorAll('#config form')];
+const inputs = (form) => [...form.querySelectorAll('[data-setting]')];
+const labelOf = (name) => document.querySelector(`[data-setting="${name}"]`)?.labels[0].textContent;
+
+function setUpSettings() {
+  for (const form of forms()) {
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      save(form);
+    });
+    form.querySelector('[data-check]').addEventListener('click', () => check(form));
+  }
+}
+
+/** Reads the settings and shows them. Only the fields of `filled` get the server values, so other input stays. */
+async function loadSettings(filled = forms()) {
+  const { status, body } = await readSettings();
+  if (status === 401) return showAuthProblem($('banner'));
+  if (status === 404) return; // a host without stored settings (D47)
+  if (status !== 200 || !body?.settings) {
+    if (status !== 403) $('settings-status').textContent = 'Could not load the settings.';
+    return;
+  }
+  settings = body.settings;
+  for (const input of filled.flatMap(inputs)) input.value = fieldValue(input.dataset.setting, settings[input.dataset.setting]);
+  for (const line of document.querySelectorAll('[data-state]')) line.textContent = stateText(line.dataset.state, settings[line.dataset.state]);
+  const warning = tokenWarning(settings['claude.token']);
+  $('token-warning').textContent = warning;
+  $('token-warning').hidden = !warning;
+  renderCallbacks();
+  $('config').hidden = false;
+}
+
+function renderCallbacks() {
+  const urls = callbackUrls(settings.publicAddress?.value);
+  $('callbacks').hidden = urls.length === 0;
+  $('callback-list').replaceChildren(...urls.map(([provider, url]) => {
+    const li = el('li', 'callback');
+    const copy = el('button', 'secondary small', 'Copy');
+    copy.type = 'button';
+    copy.setAttribute('aria-label', `Copy the ${provider} callback address`);
+    copy.addEventListener('click', () => navigator.clipboard.writeText(url).then(
+      () => { copy.textContent = 'Copied'; },
+      () => { copy.textContent = 'Select and copy it'; },
+    ));
+    li.append(el('span', '', `${provider}: `), el('code', '', url), copy);
+    return li;
+  }));
+}
+
+const changesOf = (form) => changedSettings(settings, Object.fromEntries(inputs(form).map((i) => [i.dataset.setting, i.value])));
+
+function settingFailure(result) {
+  const label = labelOf(result.body?.name);
+  return label ? `${label}: ${failureText(result)}` : failureText(result);
+}
+
+function busy(value, form) {
+  // A save restarts the server: no other section may send meanwhile.
+  for (const button of document.querySelectorAll('#config .actions button')) button.disabled = value;
+  for (const input of inputs(form)) input.disabled = value;
+}
+
+const CHECKED = { github: 'GitHub', microsoft: 'Microsoft', claude: 'Claude token' };
+const VERDICTS = { valid: 'works', wrong: 'is wrong', unreachable: 'could not be checked: the provider did not answer' };
+
+async function check(form) {
+  const out = form.querySelector('[data-result]');
+  const changes = changesOf(form);
+  if (Object.keys(changes).length === 0) {
+    out.textContent = 'Change a value first.';
+    return;
+  }
+  busy(true, form);
+  out.textContent = 'Checking\u2026';
+  const result = await checkSettings(changes);
+  busy(false, form);
+  if (result.status !== 200) {
+    out.textContent = settingFailure(result);
+    return;
+  }
+  const lines = Object.entries(result.body?.checks ?? {}).map(([key, verdict]) => {
+    if (key === 'claude' && verdict === 'valid') return 'The Claude token has the right format. It is not tried.';
+    return `${CHECKED[key] ?? key} ${VERDICTS[verdict] ?? verdict}.`;
+  });
+  out.textContent = lines.join(' ') || 'The format is right.';
+}
+
+async function save(form) {
+  const out = form.querySelector('[data-result]');
+  const changes = changesOf(form);
+  if (Object.keys(changes).length === 0) {
+    out.textContent = 'Nothing changed.';
+    return;
+  }
+  busy(true, form);
+  out.textContent = 'Saving\u2026';
+  const result = await saveSettings(changes);
+  if (result.status !== 202) {
+    busy(false, form);
+    out.textContent = settingFailure(result);
+    return;
+  }
+  for (const input of inputs(form)) if (SECRETS.has(input.dataset.setting)) input.value = '';
+  // After a new public address this page's own address can stop working.
+  const moved = changes.publicAddress ? ` If this page does not come back, open ${changes.publicAddress}.` : '';
+  out.textContent = `Restarting\u2026 this takes up to a minute.${moved}`;
+  const back = await waitForRestart();
+  if (back) await loadSettings([form]);
+  busy(false, form);
+  out.textContent = back
+    ? 'Saved and restarted. The worker uses the change after its current job.'
+    : `Saved, but the restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.${moved}`;
 }
