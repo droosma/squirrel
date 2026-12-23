@@ -275,7 +275,7 @@ public static class QueueLanes
 
     /// <summary>
     /// An instagram item whose URL path has a <c>/reel/</c>, <c>/reels/</c> or <c>/p/</c> segment. It goes to <c>media</c> because it may be transcribed (D95).
-    /// A <c>/p/</c> link is a reel or a photo post: only the fetched page tells which (D129).
+    /// A <c>/p/</c> link is a reel or a photo post: only the fetched page tells which (D130).
     /// </summary>
     public static bool MayBeReel(string sourceType, string url) =>
         sourceType == SourceTypes.Instagram && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.AbsolutePath.Split('/').Any(p => p is "reel" or "reels" or "p");
