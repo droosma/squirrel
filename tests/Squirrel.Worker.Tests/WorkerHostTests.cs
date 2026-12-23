@@ -131,6 +131,28 @@ public class WorkerHostTests
     }
 
     [Fact]
+    public async Task A_worker_with_the_lanes_that_a_v0_17_0_install_wrote_processes_an_ask()
+    {
+        // worker.env of a v0.17.0 guest, new or updated; squirrel-update does not rewrite this value (D109).
+        using var host = Build(new FakeClaudeCli(() => FakeClaudeCli.Success("unused")), new(Settings) { ["Worker:Lanes"] = "default,media,knowledge" });
+        var asks = host.Services.GetRequiredService<IAskStore>();
+        var ask = await asks.CreateAsync(new ItemOwner("test", "test"), "What did I save about Rust?", CancellationToken.None);
+        await host.Services.GetRequiredService<IProcessingQueue>().EnqueueAsync(
+            new ProcessingMessage(ask.Id, ProcessingReason.Ask, Kind: JobKinds.Ask, Lane: QueueLanes.Ask), CancellationToken.None);
+
+        await host.StartAsync();
+        async Task<string> Status() => (await asks.GetForWorkerAsync(ask.Id, CancellationToken.None))!.Status;
+        for (var i = 0; i < 100 && await Status() is AskStatus.Pending or AskStatus.Answering; i++)
+        {
+            await Task.Delay(50);
+        }
+
+        await host.StopAsync();
+
+        Assert.Equal(AskStatus.Answered, await Status());
+    }
+
+    [Fact]
     public void The_worker_refuses_the_cosmos_store_because_it_has_no_content_store()
     {
         var services = new ServiceCollection();
