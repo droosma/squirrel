@@ -22,4 +22,18 @@ for script in squirrel-ytdlp-update.sh squirrel-media-selftest.sh; do
 done
 check "the smoke test of the new binary goes through as_worker" 'grep -q "as_worker \"\$work/\$asset\" --version" squirrel-ytdlp-update.sh'
 check "yt-dlp, ffmpeg and whisper go through as_worker in the selftest" '[ "$(grep -c "as_worker" squirrel-media-selftest.sh)" -ge 7 ]'
+
+# The selftest reads the peak RAM of whisper-cli, not of its older su wrapper.
+eval "$(grep '^whisper_pid() ' squirrel-media-selftest.sh)"
+fake="/nonexistent-$$/whisper-cli" audio="/nonexistent-$$/audio.wav"
+bash -c 'sleep 5; :' su -c 'exec "$@"' -- sh "$fake" -f "$audio" >/dev/null 2>&1 &
+wrapper=$!
+(exec -a "$fake" bash -c 'sleep 5; :' -f "/var/other.wav") >/dev/null 2>&1 &
+other=$!
+(exec -a "$fake" bash -c 'sleep 5; :' -f "$audio" -nt) >/dev/null 2>&1 &
+whisper=$!
+sleep 1
+check "the selftest measures whisper-cli, not the su wrapper or another transcription" '[ "$(whisper_pid "$fake" "$audio")" = "$whisper" ]'
+pkill -P "$wrapper,$other,$whisper"
+kill "$wrapper" "$other" "$whisper" 2>/dev/null
 exit $fail

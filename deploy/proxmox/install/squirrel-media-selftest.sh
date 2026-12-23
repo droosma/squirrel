@@ -12,9 +12,9 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 YTDLP=/usr/local/lib/squirrel/ytdlp/yt-dlp
 WHISPER_DIR=/opt/squirrel/current/whisper
 MODEL_DIR=/var/lib/squirrel-models
-# Fixed public videos: a 12-minute talk with captions, and Big Buck Bunny without captions.
+# Fixed public videos: a 12-minute talk with captions, and a 95-second Dutch clip without captions.
 CAPTION_ID="${SELFTEST_CAPTION_ID:-8jPQjjsBbIc}"
-NOCAPTION_ID="${SELFTEST_NOCAPTION_ID:-aqz-KE-bpKQ}"
+NOCAPTION_ID="${SELFTEST_NOCAPTION_ID:-pwga0BhxEYw}"
 SECONDS_OF_AUDIO=600
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -30,6 +30,10 @@ as_worker() {
     fi
 }
 yt() { as_worker "$YTDLP" --js-runtimes quickjs --ignore-config --use-extractors youtube -4 --no-playlist --socket-timeout 30 "$@"; }
+
+# The pid of the whisper-cli (program $1) that reads the audio file $2. The su wrapper has both paths in its arguments too,
+# so the command line must start with the program. The audio file excludes a transcription of the worker.
+whisper_pid() { pgrep -o -f "^$1 .*$2( |\$)" || true; }
 
 [ -x "$YTDLP" ] || die "$YTDLP is missing: run squirrel-ytdlp-update"
 [ -x "$WHISPER_DIR/whisper-cli" ] || die "$WHISPER_DIR/whisper-cli is missing: the current release has no whisper.cpp"
@@ -63,8 +67,8 @@ pid=$!
 peak_kb=0
 while kill -0 "$pid" 2>/dev/null; do
     # $pid is the su wrapper's subshell, so read the memory of the whisper-cli process itself.
-    wpid="$(pgrep -o -f "$WHISPER_DIR/whisper-cli" || true)"
-    kb="$(awk '/^VmHWM:/ { print $2 }' "/proc/${wpid:-$pid}/status" 2>/dev/null || true)"
+    wpid="$(whisper_pid "$WHISPER_DIR/whisper-cli" "$work/audio.wav")"
+    kb="$(awk '/^VmHWM:/ { print $2 }' "/proc/${wpid:-none}/status" 2>/dev/null || true)"
     if [ -n "$kb" ]; then peak_kb="$kb"; fi
     sleep 1
 done
