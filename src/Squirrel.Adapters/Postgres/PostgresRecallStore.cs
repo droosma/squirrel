@@ -94,7 +94,7 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
         var missing = candidates.Except(rows.Keys, StringComparer.Ordinal).ToArray();
         if (missing.Length > 0)
         {
-            foreach (var row in await db.Database.SqlQuery<RecallItemKeyRow>(GraphItemKeysQuery(scope, query, missing)).ToListAsync(cancellationToken))
+            foreach (var row in await db.Database.SqlQuery<RecallItemKeyRow>(GraphItemKeysQuery(scope, missing)).ToListAsync(cancellationToken))
             {
                 capturedAt[row.Id] = row.CapturedAt;
             }
@@ -113,12 +113,27 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
             }
         }
 
-        var page = scores.Keys
+        var ranked = scores.Keys
             .OrderByDescending(id => scores[id])
             .ThenByDescending(id => CaptureValidator.FormatTimestamp(capturedAt[id]), StringComparer.Ordinal)
             .ThenBy(id => id, StringComparer.Ordinal)
-            .Take(query.Limit)
-            .ToList();
+            .ToArray();
+
+        // The exclusions of an item only the graph found need its text, so they are checked in rank order, only
+        // until the page is full. The batch doubles, so many excluded items cost few round trips.
+        var page = new List<string>();
+        for (int start = 0, size = query.Limit; start < ranked.Length && page.Count < query.Limit; start += size, size *= 2)
+        {
+            var batch = ranked.Skip(start).Take(size).ToArray();
+            var graphBatch = batch.Where(id => !rows.ContainsKey(id)).ToArray(); // the item query applied the exclusions to its rows
+            var kept = graphBatch.Length == 0
+                ? []
+                : (await db.Database.SqlQuery<RecallItemKeyRow>(NotExcludedQuery(scope, query, graphBatch)).ToListAsync(cancellationToken))
+                    .Select(row => row.Id)
+                    .ToHashSet(StringComparer.Ordinal);
+            page.AddRange(batch.Where(id => rows.ContainsKey(id) || kept.Contains(id)).Take(query.Limit - page.Count));
+        }
+
         var graphOnly = page.Where(id => !rows.ContainsKey(id)).ToArray();
         if (graphOnly.Length > 0)
         {
@@ -457,8 +472,20 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
     }
 
     /// <summary>The ids and capture times of the items a claim, an entity or a topic found but the item query did not
-    /// return, unless an excluded term puts them out: enough to rank them.</summary>
-    private static FormattableString GraphItemKeysQuery(OwnerScope scope, RecallQuery query, string[] ids)
+    /// return: enough to rank them. It does not read their text.</summary>
+    private static FormattableString GraphItemKeysQuery(OwnerScope scope, string[] ids)
+    {
+        var sql = new QueryBuilder();
+        sql.Append("SELECT c.id AS id, c.captured_at AS captured_at FROM captures c WHERE ");
+        AddOwner(sql, scope);
+        sql.Append(" AND c.id = ANY(");
+        sql.Add(ids);
+        sql.Append(")");
+        return sql.Build();
+    }
+
+    /// <summary>Those of the ranked graph items that no excluded term puts out.</summary>
+    private static FormattableString NotExcludedQuery(OwnerScope scope, RecallQuery query, string[] ids)
     {
         var sql = new QueryBuilder();
         sql.Append("SELECT c.id AS id, c.captured_at AS captured_at FROM captures c ");
