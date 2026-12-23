@@ -134,11 +134,12 @@ cat > "$stubs/curl" <<'EOF'
 #!/usr/bin/env bash
 case "${*: -1}" in
     https://api.github.com/*) [ -n "$GITHUB_JSON" ] || exit 22; echo "$GITHUB_JSON" ;;
+    https://raw.githubusercontent.com/*) echo "${*: -1}" >> "$CURL_LOG"; : > "$3" ;; # curl -fsSL -o <file> <url>
     *) exit 22 ;;
 esac
 EOF
 chmod +x "$stubs/pct" "$stubs/curl"
-export PCT_FIXTURE="$TMP/pct.list" PCT_LOG="$TMP/pct.log"
+export PCT_FIXTURE="$TMP/pct.list" PCT_LOG="$TMP/pct.log" CURL_LOG="$TMP/curl.log"
 export GITHUB_JSON='{"url": "x", "tag_name": "v7.8.9", "name": "Squirrel v7.8.9"}'
 run_env=(env "PATH=$stubs:$PATH" SQUIRREL_HOSTNAME=s.example SQUIRREL_NGINX_IP=10.0.0.1 var_backup=no)
 
@@ -198,8 +199,41 @@ check "25 a tag that is no version is refused" bad_tag
 out="$("${run_env[@]}" bash "$script" </dev/null 2>&1)"; rc=$?
 needs_yes() { [ "$rc" = 1 ] && grep -q 'give --yes' <<<"$out" && [ ! -s "$PCT_LOG" ]; }
 check "26 no terminal: install needs --yes" needs_yes
+GITHUB_JSON='{"tag_name": "v7.8.9"}'
 out="$("${run_env[@]}" bash "$script" --dry-run </dev/null 2>&1)"; rc=$?
-no_terminal_menu() { [ ! -s "$PCT_LOG" ] && ! grep -q 'give --yes\|already on this host' <<<"$out"; }
+no_terminal_menu() { [ "$rc" = 0 ] && installs && [ ! -s "$PCT_LOG" ] && ! grep -q 'give --yes\|already on this host' <<<"$out"; }
 check "27 no terminal: no menu" no_terminal_menu
+
+# id is stubbed, so the script stops at the root check, the first one after the --yes gate, also when the test runs as root.
+printf '#!/bin/sh\necho 1000\n' > "$stubs/id"
+chmod +x "$stubs/id"
+out="$("${run_env[@]}" bash "$script" --yes </dev/null 2>&1)"; rc=$?
+rm "$stubs/id"
+passes_gate() { [ "$rc" = 1 ] && grep -q 'run as root' <<<"$out" && ! grep -q 'give --yes' <<<"$out"; }
+check "28 no terminal: --yes passes the gate" passes_gate
+
+# A stopped container only: no update to offer, but still the choice before a second install.
+echo "103 stopped old squirrel 0.16.0" > "$PCT_FIXTURE"
+on_terminal c
+check "29 only a stopped container: c cancels" cancelled
+on_terminal '\nn'
+asked_twice() { new_install && [ "$(grep -o '\[c\]ancel: ' <<<"$out" | wc -l)" = 2 ]; }
+check "30 only a stopped container: n installs, Enter does not" asked_twice
+
+# A copy without ../install next to it downloads the install scripts, so the URL shows the tag.
+mkdir -p "$TMP/alone/ct"
+cp "$script" "$TMP/alone/ct/"
+# tarball_run <name>: a dry run of a new install with a local tarball and no --version, with no answer from GitHub.
+tarball_run() {
+    : > "$CURL_LOG"
+    : > "$TMP/$1"; : > "$TMP/$1.sha256"; : > "$TMP/$1.sigstore.json"
+    out="$(GITHUB_JSON="" "${run_env[@]}" bash "$TMP/alone/ct/squirrel.sh" --dry-run --tarball "$TMP/$1" </dev/null 2>&1)"; rc=$?
+}
+tarball_run squirrel-0.17.0-linux-x64.tar.gz
+tag_from_name() { [ "$rc" = 0 ] && installs && grep -q '/v0\.17\.0/deploy/proxmox/install/' "$CURL_LOG"; }
+check "31 --tarball: the tag comes from the file name" tag_from_name
+tarball_run local-build.tar.gz
+needs_version() { [ "$rc" = 1 ] && grep -q 'give --version' <<<"$out" && ! installs; }
+check "32 --tarball with another name needs --version" needs_version
 
 exit "$fail"

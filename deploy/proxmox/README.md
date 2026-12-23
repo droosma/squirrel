@@ -59,9 +59,10 @@ On a terminal, the script without `--update` first looks for a Squirrel on this 
 - **new** (`n`): install one more container.
 - **cancel** (`c`): change nothing.
 
-A stopped container with the tag is named with its `pct start` command, and is not offered.
+A stopped container with the tag is named with its `pct start` command, and is not offered. When there is no running one,
+the script asks for **new** or **cancel**.
 Without a terminal there is no menu: the script installs only with `--yes`, and updates only with `--update <ctid>`.
-Without `--version`, an install takes the newest GitHub Release. To get the install scripts from a tag that you chose, give `--version`.
+Without `--version`, an install takes the newest GitHub Release, or with `--tarball` the release in the file name. To get the install scripts from a tag that you chose, give `--version`.
 
 ### The command
 
