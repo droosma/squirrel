@@ -51,20 +51,27 @@ public static class RequestGuards
                 return await next(invocation);
             }
 
-            if (WriteRules.Check(
-                    request.Headers.Origin.ToArray(), request.Headers["Sec-Fetch-Site"].ToString(), AppOrigin(request),
-                    context.RequestServices.GetRequiredService<ExtensionOrigins>(), HasBody(request), request.ContentType) is { } refused)
+            if (CheckWrite(context) is { } refused)
             {
-                return Results.Json(refused.Body, SquirrelJson.Options, statusCode: refused.StatusCode);
-            }
-
-            if (request.ContentLength > MaxApiBodyBytes)
-            {
-                return TooLarge();
+                return refused;
             }
 
             return await next(invocation);
         });
+
+    /// <summary>The checks of a request that changes data, after the caller check: origin, content type and size. Null when it passes.</summary>
+    public static IResult? CheckWrite(HttpContext context)
+    {
+        var request = context.Request;
+        if (WriteRules.Check(
+                request.Headers.Origin.ToArray(), request.Headers["Sec-Fetch-Site"].ToString(), AppOrigin(request),
+                context.RequestServices.GetRequiredService<ExtensionOrigins>(), HasBody(request), request.ContentType) is { } refused)
+        {
+            return Results.Json(refused.Body, SquirrelJson.Options, statusCode: refused.StatusCode);
+        }
+
+        return request.ContentLength > MaxApiBodyBytes ? TooLarge() : null;
+    }
 
     /// <summary>CSRF check (SEC-3) for a request that changes data; the rule lives in <see cref="WriteRules"/>.</summary>
     public static bool IsAllowedOrigin(HttpRequest request, ExtensionOrigins extensionOrigins) =>
