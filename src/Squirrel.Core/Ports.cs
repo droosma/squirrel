@@ -1,4 +1,3 @@
-
 namespace Squirrel.Core;
 
 /// <summary>Outbound port: the store of capture items.</summary>
