@@ -97,15 +97,23 @@ public class BrowserFetchTests
 
         var script = Path.Combine(Directory.CreateTempSubdirectory("squirrel-fake-browser-").FullName, "agent-browser");
         // A fake CLI that starts a background child and then hangs, like a browser daemon.
-        await File.WriteAllTextAsync(script, "#!/bin/sh\ncase \"$*\" in *close*) exit 0;; esac\nsleep 1234.5 &\nsleep 1234.5\n");
+        // The duration is unique to this run: the process search sees the whole machine, so also other test runs.
+        var duration = $"4321.{Random.Shared.Next(100_000_000, 1_000_000_000)}";
+        await File.WriteAllTextAsync(script, $"#!/bin/sh\ncase \"$*\" in *close*) exit 0;; esac\nsleep {duration} &\nsleep {duration}\n");
         File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var proxy = new PublicAddressProxy(SafeConnect.For(Fast));
         var driver = new AgentBrowserDriver(new BrowserOptions { Path = script }, proxy);
 
         await Assert.ThrowsAsync<TimeoutException>(() => driver.RenderAsync(new Uri("https://example.com/"), TimeSpan.FromSeconds(1), CancellationToken.None));
 
-        await Task.Delay(300);
-        Assert.DoesNotContain(Process.GetProcessesByName("sleep"), p => ArgsOf(p).Contains("1234.5"));
+        // A killed process can take a while to go on a busy machine; a survivor would sleep for more than an hour.
+        bool Alive() => Process.GetProcessesByName("sleep").Any(p => ArgsOf(p).Contains(duration));
+        for (var wait = Stopwatch.StartNew(); Alive() && wait.Elapsed < TimeSpan.FromSeconds(30);)
+        {
+            await Task.Delay(100);
+        }
+
+        Assert.False(Alive(), "a child of the browser survived the kill");
     }
 
     private static string ArgsOf(Process p)
