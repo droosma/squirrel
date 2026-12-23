@@ -1,10 +1,14 @@
-# Capture contract v14
+# Capture contract v15
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v15
+
+v15 adds stored settings (DESIGN.md D118 to D122): the routes `GET /api/settings`, `PUT /api/settings` and `POST /api/settings/check` for an admin of the self-hosted host. It is additive: no existing route or request body changes, and the `schemaVersion` of capture bodies stays 2. See "Settings (v15)".
 
 ## What is new in v14
 
@@ -456,7 +460,7 @@ The server checks authentication and the allow-list first. It answers 401 or 403
 
 ### Request checks (both hosts)
 
-Before it reads the body, each host checks every `/api` request that changes data (POST, PATCH, DELETE) (SEC-3, SEC-4):
+Before it reads the body, each host checks every `/api` request that changes data (POST, PUT, PATCH, DELETE) (SEC-3, SEC-4):
 
 | Status | When | Body |
 |---|---|---|
@@ -655,6 +659,92 @@ Asks for access for the caller (see "Access requests"). No request body: the ser
 POST /api/access-request
 204
 ```
+
+## Settings (v15, self-hosted host only)
+
+The Functions host maps none of the routes in this section and reads its configuration only (D47).
+
+A setting has a **stored** value, which an admin saved in the app, or only the **server** value: the configuration that the files on the server give. Which one counts, and what happens without the key file: DESIGN.md D118 and D119. A saved change works after the web host and the worker restart (D120).
+
+### Setting names
+
+| Name | Configuration key | Type | Check of a new value | Secret |
+|---|---|---|---|---|
+| `publicAddress` | `PublicAddress` | string | An absolute `https` URL with a host and an optional port: no user part, path (a single `/` at the end is allowed), query or fragment | no |
+| `microsoft.clientId` | `Auth:Microsoft:ClientId` | string | A GUID | no |
+| `microsoft.clientSecret` | `Auth:Microsoft:ClientSecret` | string | 1 to 500 characters, no white space or control character | yes |
+| `github.clientId` | `Auth:GitHub:ClientId` | string | 1 to 100 characters of `A-Z a-z 0-9 . _ -` | no |
+| `github.clientSecret` | `Auth:GitHub:ClientSecret` | string | 1 to 500 characters, no white space or control character | yes |
+| `claude.token` | `CLAUDE_CODE_OAUTH_TOKEN` | string | Starts with `sk-ant-`, 20 to 500 characters, no white space or control character | yes |
+| `media.enabled` | `Media:Enabled` | boolean | `true` or `false` | no |
+| `speech.endpoint` | `Media:AzureSpeech:Endpoint` | string | An absolute `https` URL, at most 500 characters | no |
+| `speech.key` | `Media:AzureSpeech:Key` | string | 1 to 500 characters, no white space or control character | yes |
+| `instanceOwner` (internal) | `Auth:Owner` and `Knowledge:Owner` | string | `provider:userId` (see "Allow-list") | no |
+
+- `instanceOwner` is internal: the server writes it. `GET` does not return it, and `PUT` and the check refuse it as an unknown name.
+- A stored `publicAddress` also sets `AllowedHosts` to its host name, `localhost` and `127.0.0.1`. Without a `PublicAddress` key, the server value of `publicAddress` is `https://` and the first name in `AllowedHosts` that is not `localhost`, `127.0.0.1` or `*`.
+- `speech.endpoint` and `speech.key` are stored both or neither. When both are stored, `Media:Transcriber` is `azure-speech`.
+
+### GET /api/settings (v15)
+
+The answer holds every name of the table except `instanceOwner`, and `Cache-Control: no-store`. It never holds a secret.
+
+```json
+{ "settings": {
+    "claude.token":  { "source": "stored", "isSet": true, "last4": "9f3a", "updatedAt": "2026-12-23T12:00:00.000Z" },
+    "publicAddress": { "source": "server", "isSet": true, "value": "https://squirrel.example.com" },
+    "media.enabled": { "source": "server", "isSet": null } } }
+```
+
+| Field | Meaning |
+|---|---|
+| `source` | `stored`: a stored value counts. `server`: no stored value counts, so the server value does. |
+| `isSet` | Whether there is a value. With `server`, the web host cannot read the files of the worker: for `claude.token`, `media.enabled`, `speech.endpoint` and `speech.key` it is `null` (unknown). |
+| `value` | Only for a name that is not secret, when `isSet` is true: a string, or a boolean for `media.enabled`. |
+| `last4` | Only for a stored secret of at least 12 characters: its last 4 characters. |
+| `updatedAt` | Only with `stored`: when the value was saved, in the timestamp format of `capturedAt`. |
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The caller is an admin | the shape above |
+| 401 | Not logged in | none (no redirect) |
+| 403 | No access, or not an admin | none |
+
+### PUT /api/settings (v15)
+
+Body: `{ "settings": { "<name>": <value or null>, ... } }` with only the names to change. A value replaces the stored value. `null` removes it, so the server value counts again. The server applies all changes or none. It does not call Microsoft, GitHub or Anthropic here, and it writes the names, never the values, to the log.
+
+The server refuses a change that would leave no working login. A login is complete when its client id and client secret both have a value (stored, else server). After the change at least one login is complete. The change also does not end the complete login that the caller uses, unless another admin uses a login that stays complete.
+
+The server checks the caller first: 401, then 403 (no access, or not an admin), then the write checks of "Request checks".
+
+| Status | When | Body |
+|---|---|---|
+| 202 | The changes are stored | `{ "restarting": true }` |
+| 400 | The body is not a JSON object, or `settings` is missing, not an object or empty | `{ "error": "invalid-body", "message": "<text>" }` |
+| 400 | A name is unknown, a value fails its check, or only one of the speech pair would be stored | `{ "error": "invalid-setting", "name": "<name>", "message": "<text>" }` |
+| 401 | Not logged in | none |
+| 403 | No access, or not an admin; or the request is from another site | none; or `forbidden-origin` |
+| 409 | The change would leave no working login | `{ "error": "no-login-left", "message": "<text>" }` |
+| 503 | The key file is missing or not usable. Nothing is stored. | `{ "error": "no-settings-key", "message": "<text>" }` |
+
+```
+PUT /api/settings { "settings": { "claude.token": "sk-ant-…", "github.clientSecret": null } }
+202 { "restarting": true }
+```
+
+### POST /api/settings/check (v15)
+
+Checks values before the admin saves them. It stores nothing. The body and the 400, 401 and 403 rows are the ones of `PUT`, without the rule for the speech pair. A name that is not in the body has its current value (stored, else server); `null` means the server value.
+
+Response 200: `{ "checks": { "github": "valid" } }`, one entry for each of these that the body names:
+
+| Entry | How it is checked |
+|---|---|
+| `github`, `microsoft` | The server asks the provider with the client id and secret and a dummy code. No entry when the id or the secret has no value. |
+| `claude` | Only the format of the token. No entry for `null`. |
+
+Each entry is `valid`, `wrong` or `unreachable`. `unreachable` (the provider gives no usable answer) is a warning: it does not stop a save.
 
 ## Endpoints
 
