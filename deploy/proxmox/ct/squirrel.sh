@@ -5,14 +5,16 @@
 #   squirrel.sh [--version <tag>] [--tarball <file>] [--skip-provenance] [--yes] [--dry-run]   create a container and install
 #   squirrel.sh --update <ctid> [--version <tag> | --tarball <file>] [--skip-provenance]   update the release in a container
 #
-# The host needs only what a Proxmox VE host has: bash, curl, coreutils, pct, pveam and pvesh. No GitHub CLI.
-# pveam has no Ubuntu template for arm64: there the script also uses pvesm, tar, xz and zstd (canonical_template).
+# The host needs only what a Proxmox VE host has: bash, curl, coreutils, pct, pveam, pvesh and pvesm. No GitHub CLI.
+# pveam has no Ubuntu template for arm64: there the script also uses tar, xz and zstd (canonical_template).
 # The container gets the release and checks it (INST-1, D55), with the same code for the install and every update
 # (deploy/proxmox/install/squirrel.sh): the .sha256 checksum, the version, and the build provenance with cosign against
 # the Sigstore bundle (<file>.sigstore.json) of this repository's release workflow at the release tag.
 # A failed check stops the install before any package is installed, so no app runs.
 # On a terminal, without --update: the script first lists the running containers with the tag squirrel that have Squirrel,
 # and offers update (default), new or cancel. Without a terminal there is no menu: an install needs --yes, an update --update.
+# A new install asks for each value that no variable gives, checks every value (also one from a variable), prints a summary
+# without secrets and asks "Continue? [y/N]" before it changes anything. --yes skips that question.
 # Without --version, an install with --tarball takes the tag from the file name. Without --tarball it takes RELEASE_TAG,
 # else the newest GitHub Release.
 # Install: the container downloads the GitHub Release with this tag, or gets --tarball (a local
@@ -35,10 +37,10 @@ var_version="${var_version:-24.04}"
 var_unprivileged="${var_unprivileged:-1}"
 var_hostname="${var_hostname:-squirrel}"
 var_ctid="${var_ctid:-}"                          # empty: the next free id
-var_storage="${var_storage:-local-lvm}"           # root disk
+var_storage="${var_storage:-}"                    # root disk; empty: ask, default local-lvm
 var_template_storage="${var_template_storage:-local}"
 var_bridge="${var_bridge:-vmbr0}"
-var_net="${var_net:-dhcp}"                        # or a static address, for example 192.168.1.50/24
+var_net="${var_net:-}"                            # dhcp (default) or a static address, for example 192.168.1.50/24
 var_gateway="${var_gateway:-}"
 var_backup="${var_backup:-ask}"                   # yes | no | ask: a vzdump job for the container (D37)
 var_backup_storage="${var_backup_storage:-local}"
@@ -198,29 +200,161 @@ get_scripts() {
     done
 }
 
-# prompt VAR "question" [default] [secret]: env value wins, then the answer, then the default.
-prompt() {
-    local var="$1" value="${!1:-}"
+# A check takes one value. It returns 0, or prints the reason and returns 1. A reason never holds the value: it can be a secret.
+reason() { echo "$1"; return 1; }
+
+valid_ipv4() {
+    local octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+    [[ "$1" =~ ^$octet(\.$octet){3}$ ]] || reason "must be an IPv4 address, for example 192.168.1.10"
+}
+
+valid_net() {
+    [ "$1" = dhcp ] && return
+    if [[ "$1" =~ ^([0-9.]+)/([1-9]|[12][0-9]|3[0-2])$ ]] && valid_ipv4 "${BASH_REMATCH[1]}" >/dev/null; then return; fi
+    reason "must be dhcp or a static address with its prefix, for example 192.168.1.50/24"
+}
+
+valid_host() {
+    [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ && "$1" != *..* ]] \
+        || reason "must be a host name without https:// or a path, for example squirrel.example.com"
+}
+
+valid_port() {
+    if [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$1" -le 65535 ]; then return; fi
+    reason "must be a number from 1 to 65535"
+}
+
+# The ids of the allow-list are immutable (D35): aad:<tenant id>:<object id>, aad:<sub> or github:<number>. Empty is allowed.
+valid_users() {
+    local entry='(github:[0-9]+|aad:[A-Za-z0-9_-]+(:[A-Za-z0-9-]+)?)'
+    [[ -z "$1" || "$1" =~ ^$entry(\ *,\ *$entry)*$ ]] \
+        || reason "must be comma-separated ids such as github:12345678 or aad:<tenant id>:<object id>, not a name or an email address"
+}
+
+valid_onoff() { [[ "$1" =~ ^(on|off)?$ ]] || reason "must be on or off"; }
+
+valid_backup() { [[ "$1" =~ ^([yYnN]|yes|no|ask)$ ]] || reason "must be yes or no"; }
+
+# The installer refuses these characters in a value (squirrel-install.sh, ask).
+valid_text() { [[ "$1" != *"'"* && "$1" != *$'\n'* ]] || reason "must not contain a single quote or a line break"; }
+
+valid_secret() { [ -n "$1" ] || { reason "is required with a client id"; return 1; }; valid_text "$1"; }
+
+valid_token() { [[ ! "$1" =~ [[:space:]\'] ]] || reason "must not contain a space or a single quote"; }
+
+# A container id of Proxmox that no VM or container has. Empty: the next free id (a dry run without Proxmox).
+valid_ctid() {
+    [ -n "$1" ] || return 0
+    [[ "$1" =~ ^[1-9][0-9]{2,8}$ ]] || { reason "must be a number from 100 to 999999999"; return 1; }
+    command -v pvesh >/dev/null || return 0
+    pvesh get /cluster/nextid --vmid "$1" >/dev/null 2>&1 </dev/null || reason "is the id of an existing VM or container"
+}
+
+# STORAGES holds the active storages for a container disk (choose_storage). Empty: a dry run without Proxmox.
+valid_storage() {
+    [[ "$1" =~ ^[A-Za-z][A-Za-z0-9._-]*$ ]] || { reason "must be a storage name"; return 1; }
+    [ -z "$STORAGES" ] || grep -q "^$1 " <<<"$STORAGES" || reason "is not an active storage for containers"
+}
+
+# check_valid NAME VALUE CHECK: a value from a variable. A bad one stops the script.
+check_valid() {
+    local why
+    why="$("$3" "$2")" || die "$1 $why"
+}
+
+# prompt_valid NAME "question" "default" CHECK [secret]: a value from the variable NAME is checked. Else, on a terminal,
+# the question returns with the reason until the answer passes. Without a terminal the default is checked and taken.
+prompt_valid() {
+    local var="$1" value="${!1:-}" why
     if [ -z "$value" ] && [ -t 0 ]; then
-        if [ -n "${4:-}" ]; then read -r -s -p "$2: " value; echo; else read -r -p "$2${3:+ [$3]}: " value; fi
+        while :; do
+            if [ -n "${5:-}" ]; then
+                read -r -s -p "$2: " value || cancel
+                echo
+            else
+                read -r -p "$2${3:+ [$3]}: " value || cancel
+            fi
+            value="${value:-$3}"
+            why="$("$4" "$value")" || { echo "    $why"; continue; }
+            break
+        done
+    else
+        value="${value:-$3}"
+        check_valid "$var" "$value" "$4"
     fi
-    printf -v "$var" '%s' "${value:-${3:-}}"
+    printf -v "$var" '%s' "$value"
+}
+
+# Checks the format of every variable that is set, before the first Proxmox command. The container id and the storage
+# need Proxmox: ask_config checks them.
+check_env() {
+    local pair name
+    for pair in var_net:valid_net var_gateway:valid_ipv4 var_backup:valid_backup \
+        SQUIRREL_HOSTNAME:valid_host SQUIRREL_NGINX_IP:valid_ipv4 SQUIRREL_PORT:valid_port \
+        SQUIRREL_ALLOWED_USERS:valid_users SQUIRREL_MEDIA:valid_onoff SQUIRREL_CLAUDE_TOKEN:valid_token \
+        SQUIRREL_MS_CLIENT_ID:valid_text SQUIRREL_MS_CLIENT_SECRET:valid_text \
+        SQUIRREL_GH_CLIENT_ID:valid_text SQUIRREL_GH_CLIENT_SECRET:valid_text \
+        SQUIRREL_CLAUDE_VERSION:valid_text SQUIRREL_AZURE_SPEECH_ENDPOINT:valid_text \
+        SQUIRREL_AZURE_SPEECH_KEY:valid_text SQUIRREL_EXTENSION_ORIGINS:valid_text; do
+        name="${pair%:*}"
+        [ -z "${!name:-}" ] || check_valid "$name" "${!name}" "${pair#*:}"
+    done
+}
+
+# Without a terminal nothing can be asked: names everything that an install still needs.
+check_required() {
+    local missing=()
+    [ -n "${SQUIRREL_HOSTNAME:-}" ] || missing+=(SQUIRREL_HOSTNAME)
+    [ -n "${SQUIRREL_NGINX_IP:-}" ] || missing+=(SQUIRREL_NGINX_IP)
+    if [ -n "${SQUIRREL_MS_CLIENT_ID:-}" ] && [ -z "${SQUIRREL_MS_CLIENT_SECRET:-}" ]; then missing+=(SQUIRREL_MS_CLIENT_SECRET); fi
+    if [ -n "${SQUIRREL_GH_CLIENT_ID:-}" ] && [ -z "${SQUIRREL_GH_CLIENT_SECRET:-}" ]; then missing+=(SQUIRREL_GH_CLIENT_SECRET); fi
+    if [ "${var_net:-dhcp}" != dhcp ] && [ -z "$var_gateway" ]; then missing+=(var_gateway); fi
+    # --dry-run changes nothing, so it needs no --yes.
+    if [ "$ASSUME_YES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
+        missing+=(--yes)
+        die "no terminal: give --yes to install a new container, or --update <ctid> to update one. Missing: ${missing[*]}"
+    fi
+    [ "${#missing[@]}" = 0 ] || die "no terminal: set the missing variables. Missing: ${missing[*]}"
+}
+
+# The active storages that can hold a container disk, with their free space. pvesm gives KiB.
+choose_storage() {
+    local default=local-lvm
+    STORAGES=""
+    if command -v pvesm >/dev/null; then
+        STORAGES="$(pvesm status --content rootdir </dev/null | awk 'NR > 1 && $3 == "active" {print $1, $6}')" || die "pvesm status failed"
+        [ -n "$STORAGES" ] || die "no active storage for containers: enable the content 'Container' on a storage"
+        grep -q "^$default " <<<"$STORAGES" || default="${STORAGES%% *}"
+        if [ -z "$var_storage" ] && [ -t 0 ]; then
+            echo "Storages for the container disk:"
+            awk '{printf "    %s  %.1f GB free\n", $1, $2 / 1048576}' <<<"$STORAGES"
+        fi
+    fi
+    prompt_valid var_storage "Storage" "$default" valid_storage
 }
 
 # Asks for the config on the host and writes it to an answers file (0600) for squirrel-install.sh.
 ask_config() {
+    local next=""
     msg "Configuration (environment variables with the same names skip the questions)"
-    prompt SQUIRREL_HOSTNAME "Public host name (for example squirrel.example.com)"
-    prompt SQUIRREL_NGINX_IP "nginx IP address (the only source the firewall lets in)"
-    prompt SQUIRREL_PORT "App port" 8080
-    prompt SQUIRREL_ALLOWED_USERS "Allowed users, provider:userId comma-separated (empty: set it after the first login)"
-    prompt SQUIRREL_MS_CLIENT_ID "Microsoft client id (empty: no Microsoft login)"
-    if [ -n "$SQUIRREL_MS_CLIENT_ID" ]; then prompt SQUIRREL_MS_CLIENT_SECRET "Microsoft client secret" "" secret; fi
-    prompt SQUIRREL_GH_CLIENT_ID "GitHub client id (empty: no GitHub login)"
-    if [ -n "$SQUIRREL_GH_CLIENT_ID" ]; then prompt SQUIRREL_GH_CLIENT_SECRET "GitHub client secret" "" secret; fi
-    prompt SQUIRREL_MEDIA "Media (reels, podcasts, transcripts): on or off (empty: keep the current answer, off on a new install)"
-    prompt SQUIRREL_CLAUDE_TOKEN "Claude Code token from 'claude setup-token' (empty: summaries wait as blocked-auth)" "" secret
-    if [ -z "$SQUIRREL_HOSTNAME" ] || [ -z "$SQUIRREL_NGINX_IP" ]; then die "SQUIRREL_HOSTNAME and SQUIRREL_NGINX_IP are required"; fi
+    if command -v pvesh >/dev/null; then next="$(pvesh get /cluster/nextid </dev/null)" || die "pvesh get /cluster/nextid failed"; fi
+    prompt_valid var_ctid "Container id" "$next" valid_ctid
+    choose_storage
+    prompt_valid var_net "Network: dhcp or a static address such as 192.168.1.50/24" dhcp valid_net
+    # Without a terminal, check_required has asked for the gateway of a static address.
+    if [ "$var_net" != dhcp ]; then prompt_valid var_gateway "Gateway" "" valid_ipv4; fi
+    prompt_valid SQUIRREL_HOSTNAME "Public host name (for example squirrel.example.com)" "" valid_host
+    prompt_valid SQUIRREL_NGINX_IP "nginx IP address (the only source the firewall lets in)" "" valid_ipv4
+    prompt_valid SQUIRREL_PORT "App port" 8080 valid_port
+    prompt_valid SQUIRREL_MS_CLIENT_ID "Microsoft client id (empty: no Microsoft login)" "" valid_text
+    if [ -n "$SQUIRREL_MS_CLIENT_ID" ]; then prompt_valid SQUIRREL_MS_CLIENT_SECRET "Microsoft client secret" "" valid_secret secret; fi
+    prompt_valid SQUIRREL_GH_CLIENT_ID "GitHub client id (empty: no GitHub login)" "" valid_text
+    if [ -n "$SQUIRREL_GH_CLIENT_ID" ]; then prompt_valid SQUIRREL_GH_CLIENT_SECRET "GitHub client secret" "" valid_secret secret; fi
+    prompt_valid SQUIRREL_ALLOWED_USERS "Allowed users, provider:userId comma-separated (empty: set it after the first login)" "" valid_users
+    prompt_valid SQUIRREL_MEDIA "Media (reels, podcasts, transcripts): on or off" off valid_onoff
+    prompt_valid SQUIRREL_CLAUDE_TOKEN "Claude Code token from 'claude setup-token' (empty: summaries wait as blocked-auth)" "" valid_token secret
+    if [ "$var_backup" = ask ]; then var_backup=""; fi
+    prompt_valid var_backup "Daily vzdump backup job ($var_backup_schedule, storage $var_backup_storage): yes or no" no valid_backup
     (
         umask 077
         for var in SQUIRREL_HOSTNAME SQUIRREL_NGINX_IP SQUIRREL_PORT SQUIRREL_ALLOWED_USERS SQUIRREL_MS_CLIENT_ID \
@@ -229,6 +363,48 @@ ask_config() {
             printf "%s=%q\n" "$var" "${!var:-}"
         done > "$WORK/answers"
     )
+}
+
+# What the install will do. A secret shows only as set or not set.
+summary() {
+    local net="$var_net" name
+    if [ -n "$var_gateway" ]; then net="$net, gateway $var_gateway"; fi
+    msg "Summary"
+    row() { printf '    %-18s %s\n' "$1" "$2"; }
+    row "Release" "$TAG"
+    row "Container id" "${var_ctid:-next free}"
+    row "Resources" "$var_cpu CPU, $var_ram MB RAM, $var_disk GB disk on $var_storage"
+    row "Network" "$net"
+    row "Public host name" "$SQUIRREL_HOSTNAME"
+    row "nginx address" "$SQUIRREL_NGINX_IP"
+    row "App port" "$SQUIRREL_PORT"
+    for name in MS:Microsoft GH:GitHub; do
+        local id="SQUIRREL_${name%:*}_CLIENT_ID" secret="SQUIRREL_${name%:*}_CLIENT_SECRET"
+        if [ -n "${!id}" ]; then
+            row "${name#*:} login" "client id ${!id}, secret ${!secret:+set}"
+        else
+            row "${name#*:} login" "off"
+        fi
+    done
+    row "Allowed users" "${SQUIRREL_ALLOWED_USERS:-none: every login gets 403}"
+    row "Media" "$SQUIRREL_MEDIA"
+    row "Claude token" "$([ -n "$SQUIRREL_CLAUDE_TOKEN" ] && echo set || echo "not set")"
+    if [ -n "${SQUIRREL_AZURE_SPEECH_KEY:-}" ]; then row "Azure Speech key" set; fi
+    case "$var_backup" in
+        y | Y | yes) row "Backup job" "daily at $var_backup_schedule on $var_backup_storage" ;;
+        *) row "Backup job" "none" ;;
+    esac
+}
+
+# Nothing is created before this. --yes skips the question; without a terminal, start has asked for --yes.
+confirm() {
+    local answer
+    if [ "$ASSUME_YES" = 1 ] || [ ! -t 0 ]; then return 0; fi
+    read -r -p "Continue? [y/N]: " answer || cancel
+    case "$answer" in
+        y | Y | yes) ;;
+        *) cancel ;;
+    esac
 }
 
 # pveam lists Ubuntu templates for amd64 only. On arm64, the template is made from the root file system of Canonical's
@@ -344,12 +520,7 @@ update_container() {
 
 # A Proxmox backup job for the container (D37). The backups hold secrets: keep them on trusted storage.
 backup_job() {
-    local answer="$var_backup"
-    if [ "$answer" = ask ]; then
-        answer=no
-        if [ -t 0 ]; then read -r -p "Create a daily vzdump backup job ($var_backup_schedule, storage $var_backup_storage)? [y/N]: " answer; fi
-    fi
-    case "$answer" in
+    case "$var_backup" in
         y | Y | yes)
             pve pvesh create /cluster/backup --vmid "$CTID" --schedule "$var_backup_schedule" --storage "$var_backup_storage" \
                 --mode snapshot --compress zstd --prune-backups "keep-daily=7,keep-weekly=4" --enabled 1 --comment "$APP LXC $CTID" ;;
@@ -358,9 +529,9 @@ backup_job() {
 }
 
 start() {
-    # --dry-run changes nothing, so it needs no --yes.
-    if [ -z "$UPDATE_CTID" ] && [ ! -t 0 ] && [ "$ASSUME_YES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
-        die "no terminal: give --yes to install a new container, or --update <ctid> to update one"
+    if [ -z "$UPDATE_CTID" ] && [ ! -t 0 ]; then
+        check_env
+        check_required
     fi
     [ "$DRY_RUN" = 1 ] || { command -v pct >/dev/null || die "run this on a Proxmox VE host"; [ "$(id -u)" = 0 ] || die "run as root"; }
     if [ -z "$UPDATE_CTID" ] && [ -t 0 ]; then
@@ -374,12 +545,15 @@ start() {
         update_container
         return
     fi
+    if [ -t 0 ]; then check_env; fi
     # Not for an update: without --version, squirrel-update installs the latest release.
     if [ -z "$TAG" ] && [ -n "$TARBALL" ]; then TAG="$(tarball_tag)"; fi
     TAG="${TAG:-$RELEASE_TAG}"
     if [ -z "$TAG" ]; then TAG="$(latest_tag)"; fi
     get_scripts
     ask_config
+    summary
+    confirm
     select_template
     build_container
     msg "Installing $APP in LXC $CTID"
