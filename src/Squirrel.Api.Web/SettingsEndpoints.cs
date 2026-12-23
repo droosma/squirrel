@@ -127,23 +127,39 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
     }
 
     /// <summary>
-    /// After the change at least one login is complete, and the complete login of the caller stays complete unless another
-    /// admin uses one that does.
+    /// After the change at least one login works, and the login of the caller still works unless another admin uses one that
+    /// does. A login works when it is complete and, when the change alters its pair, the provider does not call the pair wrong.
     /// </summary>
     private async Task<bool> KeepsALoginAsync(CallerIdentity caller, IReadOnlyDictionary<string, (StoredSetting Setting, string Value)> stored,
         IReadOnlyDictionary<string, string?> changes, CancellationToken ct)
     {
         var none = new Dictionary<string, string?>();
-        HashSet<string> Complete(IReadOnlyDictionary<string, string?> changed) =>
-            [.. Logins.Where(l => Value(l.Id, stored, changed) is { Length: > 0 } && Value(l.Secret, stored, changed) is { Length: > 0 }).Select(l => l.Provider)];
+        (string Id, string Secret)? Pair(string idName, string secretName, IReadOnlyDictionary<string, string?> changed) =>
+            Value(idName, stored, changed) is { Length: > 0 } id && Value(secretName, stored, changed) is { Length: > 0 } secret ? (id, secret) : null;
 
-        var after = Complete(changes);
+        var before = new HashSet<string>();
+        var after = new HashSet<string>();
+        foreach (var login in Logins)
+        {
+            var old = Pair(login.Id, login.Secret, none);
+            if (old is not null)
+            {
+                before.Add(login.Provider);
+            }
+
+            if (Pair(login.Id, login.Secret, changes) is { } next
+                && (next == old || await loginApps.CheckAsync(login.Provider, next.Id, next.Secret, ct) != CheckOutcome.Wrong))
+            {
+                after.Add(login.Provider);
+            }
+        }
+
         if (after.Count == 0)
         {
             return false;
         }
 
-        if (after.Contains(caller.Provider) || !Complete(none).Contains(caller.Provider))
+        if (after.Contains(caller.Provider) || !before.Contains(caller.Provider))
         {
             return true;
         }
