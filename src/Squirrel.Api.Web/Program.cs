@@ -5,6 +5,12 @@ using Squirrel.Core;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
+// A command of the server terminal, not the web host: squirrel-setup runs it.
+if (args is [SetupKeyCommand.Name, ..])
+{
+    return await SetupKeyCommand.RunAsync(args, config, Console.Out, Console.Error);
+}
+
 // Before any registration reads the configuration: a stored setting wins over every other source (D118).
 await config.AddStoredSettingsAsync(CancellationToken.None);
 
@@ -237,6 +243,7 @@ app.MapSquirrelLive();
 app.MapSquirrelHealth();
 
 app.Run();
+return 0;
 
 static async Task<IResult> WithBody(HttpContext context, Func<string, Task<EndpointResult>> handle) =>
     await RequestGuards.ReadBodyAsync(context.Request, context.RequestAborted) is { } body ? ToResult(await handle(body)) : RequestGuards.TooLarge();

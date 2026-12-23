@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Docker test: the update CLI on Ubuntu 24.04 (runtime, QuickJS, cosign, children, yt-dlp, wait-quiet). Needs Docker and network, no systemd.
+# Docker test: the update CLI on Ubuntu 24.04 (runtime, QuickJS, cosign, children, squirrel-setup, yt-dlp, wait-quiet). Needs Docker and network, no systemd.
 # Usage: deploy/test/test-ops-ubuntu.sh
 # shellcheck disable=SC2016,SC2034 # the checks are eval'd strings
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 
 if [ "${1:-}" != --inside ]; then
-    exec docker run --rm -v "$here/..:/repo:ro" ubuntu:24.04 bash /repo/test/test-ops-ubuntu.sh --inside
+    # The capabilities are for the network namespace of the setup test (ip netns, nft).
+    exec docker run --rm --cap-add NET_ADMIN --cap-add SYS_ADMIN --security-opt apparmor=unconfined -v "$here/..:/repo:ro" ubuntu:24.04 bash /repo/test/test-ops-ubuntu.sh --inside
 fi
 
 REPO=/repo/proxmox/install
@@ -87,7 +88,8 @@ done
 for user in squirrel-media squirrel-browser squirrel-claude; do
     check "settings: $user cannot read the key" 'id $user >/dev/null && ! su -s /bin/sh $user -c "cat $KEY" >/dev/null 2>&1'
 done
-check "requests: both units installed, the path unit enabled" '[ -f /etc/systemd/system/squirrel-requests.path ] && [ -f /etc/systemd/system/squirrel-requests.service ] && grep -qx "enable --now squirrel-requests.path" /tmp/systemctl.log'
+check "requests: both units installed, the path unit enabled" '[ -f /etc/systemd/system/squirrel-requests.path ] && [ -f /etc/systemd/system/squirrel-requests.service ] && grep -qx "enable --now squirrel-requests.path squirrel-setup-close.timer" /tmp/systemctl.log'
+check "setup: the timer and its service are installed, squirrel-setup is linked" '[ -f /etc/systemd/system/squirrel-setup-close.timer ] && [ -f /etc/systemd/system/squirrel-setup-close.service ] && [ -L /usr/local/bin/squirrel-setup ]'
 
 # A stored Claude token (D122): the folder as the worker unit makes it, the file as the worker writes it, the installed launcher.
 TOKEN=/run/squirrel-claude/token
@@ -159,6 +161,87 @@ check "model: the nightly retry downloads it and removes the reason" 'cmp /tmp/m
 rm -f $MODEL
 out="$(retry)"
 check "model: the nightly retry does nothing without a failed download" '[ -z "$out" ] && [ ! -e $MODEL ]'
+
+# squirrel-setup (D126). The namespace "ct" is the LXC (eth0 10.77.0.2/24) and this one is the network around it: 10.77.0.1 is in
+# the subnet of the container, 10.88.0.1 is not. ct runs the ruleset of the installer. A stub stands in for the key command of
+# the web host (tests/Squirrel.Api.Web.Tests has its tests); systemctl records its calls.
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q nftables iproute2 netcat-openbsd strace > /tmp/net.log 2>&1 || { tail -n 20 /tmp/net.log; fail=1; }
+{ ip netns add ct && ip link add host0 type veth peer name eth0 netns ct; } || { echo "FAIL the network namespace"; fail=1; }
+ip addr add 10.77.0.1/24 dev host0 && ip link set host0 up && ip addr add 10.88.0.1/32 dev lo && ip link set lo up
+ip -n ct addr add 10.77.0.2/24 dev eth0 && ip -n ct link set eth0 up && ip -n ct link set lo up && ip -n ct route add 10.88.0.0/24 via 10.77.0.1
+ct() { ip netns exec ct "$@"; }
+printf '#!/bin/sh\necho "$@" >> /tmp/systemctl.log\n[ "$*" != "restart nftables" ] || nft -f /etc/nftables.conf\n' > /usr/local/sbin/systemctl
+chmod 0755 /usr/local/sbin/systemctl
+ct bash -c 'eval "$(sed -n "/^setup_firewall() {/,/nftables did not load/p" "$1"; echo "}")"; log() { :; }; die() { echo "$*" >&2; exit 1; }
+    SQUIRREL_NGINX_IP=10.77.0.9 SQUIRREL_PORT=8080; setup_firewall' _ "$REPO/squirrel-install.sh" || { echo "FAIL the base ruleset"; fail=1; }
+ct sh "$REPO/squirrel-onlink6.sh"
+ct nc -lk 8080 >/dev/null 2>&1 &
+server=$!
+mkdir -p /opt/squirrel/current/app
+echo "SQUIRREL_PORT='8080'" > /etc/squirrel/squirrel.env
+cat > /usr/local/bin/dotnet <<'EOF'
+#!/bin/sh
+[ "$1 $2" = "Squirrel.Api.Web.dll new-setup-key" ] && [ "$(id -un)" = squirrel ] || exit 1
+if [ -e /tmp/has-admin ] && [ "${3:-}" != --reopen ]; then exit 3; fi
+head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' | tee /tmp/key-made
+echo
+EOF
+chmod 0755 /usr/local/bin/dotnet
+RULES=/etc/nftables.d/squirrel-setup.nft
+# shellcheck disable=SC2317 # called from the eval'd checks
+from() { nc -z -w 2 -s "$1" 10.77.0.2 8080 2>/dev/null; }
+show() { echo "     --- rules $1"; ct nft list chain inet filter input | sed 's/^/     /'; }
+: > /tmp/systemctl.log
+show "before squirrel-setup"
+check "setup: before, an address in the subnet cannot connect" '! from 10.77.0.1'
+# strace records every command line that squirrel-setup starts.
+ct strace -f -qq -s 4096 -e trace=execve -o /tmp/execve bash "$SH" setup > /tmp/setup.out 2>&1; rc=$?
+key="$(cat /tmp/key-made)"
+sed "s/$key/<key>/; s/^/     /" /tmp/setup.out
+show "during setup"
+check "setup: prints the address and the key" '[ $rc = 0 ] && grep -q "Address: http://10.77.0.2:8080/setup" /tmp/setup.out && grep -q "Key:     $key$" /tmp/setup.out'
+check "setup: after, an address in the subnet can connect" 'from 10.77.0.1'
+check "setup: an address outside the subnet cannot" '! from 10.88.0.1'
+check "setup: the key is on no command line" '[ ${#key} = 32 ] && grep -q new-setup-key /tmp/execve && ! grep -q "$key" /tmp/execve'
+check "setup: the key is in no file of /var/log, /etc, /opt or /var/lib" '! grep -rqs "$key" /var/log /etc /opt /var/lib'
+ct bash "$SH" setup > /tmp/setup2.out 2>&1
+check "setup: a second run leaves one rule" '[ "$(ct nft list ruleset | grep -c squirrel-setup)" = 1 ]'
+# A boot loads /etc/nftables.conf again. Before 24 hours the port stays open; a fake clock then moves past them.
+ct nft -f /etc/nftables.conf && ct sh "$REPO/squirrel-onlink6.sh"
+ct bash "$SH" setup-expire
+check "setup: a boot before 24 hours keeps it open" 'from 10.77.0.1'
+printf '#!/bin/sh\nif [ "$*" = +%%s ]; then echo $(($(/usr/bin/date +%%s) + $(cat /tmp/clock))); else exec /usr/bin/date "$@"; fi\n' > /usr/local/sbin/date
+chmod 0755 /usr/local/sbin/date
+echo 86000 > /tmp/clock
+ct bash "$SH" setup-expire
+check "setup: open just before 24 hours" 'from 10.77.0.1'
+echo 86400 > /tmp/clock
+ct nft -f /etc/nftables.conf && ct sh "$REPO/squirrel-onlink6.sh"
+ct bash "$SH" setup-expire
+check "setup: closed after 24 hours, also after a boot" '[ ! -e $RULES ] && ! from 10.77.0.1'
+rm /usr/local/sbin/date
+# The request of the web host closes it.
+ct bash "$SH" setup > /tmp/setup3.out 2>&1
+check "setup: open again" 'from 10.77.0.1'
+ask "touch $REQ/close-setup"
+start=$(date +%s%N)
+out="$(ct bash /usr/local/lib/squirrel/squirrel.sh requests 2>&1)"; rc=$?
+took=$((($(date +%s%N) - start) / 1000000))
+show "after close-setup ($took ms)"
+check "setup: the request close-setup closes within 5 seconds" '[ $rc = 0 ] && [ $took -lt 5000 ] && [ ! -e $RULES ] && ! from 10.77.0.1'
+check "setup: no service was restarted, stopped or reloaded" '! grep -qE "^(restart|stop|reload|try-restart) " /tmp/systemctl.log'
+check "setup: the IPv6 table of the worker and the nginx rule stay" 'ct nft list table inet squirrel_worker6 >/dev/null && ct nft list chain inet filter input | grep -q "saddr 10.77.0.9 "'
+# A server with an admin asks first (D127).
+touch /tmp/has-admin
+rm /tmp/key-made
+out="$(echo n | ct bash "$SH" setup 2>&1)"; rc=$?
+check "setup: with an admin, no confirmation means no key and a closed port" '[ $rc = 1 ] && grep -q "stays closed" <<< "$out" && [ ! -e /tmp/key-made ] && [ ! -e $RULES ]'
+# read shows its prompt on a terminal only.
+out="$(echo y | ct bash "$SH" setup 2>&1)"; rc=$?
+check "setup: with an admin, y opens setup again" '[ $rc = 0 ] && [ -e /tmp/key-made ] && from 10.77.0.1'
+ct bash "$SH" close-setup >/dev/null
+kill $server
+rm /usr/local/sbin/systemctl /usr/local/bin/dotnet /tmp/has-admin
 
 # yt-dlp
 bash "$REPO/squirrel-ytdlp-update.sh" > /tmp/ytdlp.log 2>&1 || { tail -n 20 /tmp/ytdlp.log; fail=1; }

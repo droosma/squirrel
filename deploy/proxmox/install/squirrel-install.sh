@@ -117,7 +117,7 @@ install_packages() {
     # ffmpeg: yt-dlp (D74) needs it. gnupg: squirrel-ytdlp-update checks the yt-dlp signature.
     # No cosign and no quickjs: noble has no cosign package, and its quickjs is older than the 2023-12-9 that yt-dlp needs
     # (D87 d). squirrel.sh installs pinned binaries of both.
-    apt_get install postgresql postgresql-client nftables ca-certificates tzdata curl cron logrotate jq ffmpeg gnupg doas >/dev/null
+    apt_get install postgresql postgresql-client nftables iproute2 ca-certificates tzdata curl cron logrotate jq ffmpeg gnupg doas >/dev/null
     # The .NET runtime and the media tools come through squirrel.sh (D32).
     bash "$1" runtime
     local ssh

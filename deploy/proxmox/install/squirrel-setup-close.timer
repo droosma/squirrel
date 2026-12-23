@@ -1,0 +1,12 @@
+# Looks at the age of the setup rule after each boot and every minute (DESIGN.md D126). squirrel-update installs it.
+# The time of the opening is the mtime of the rule file, so a reboot does not start the 24 hours again.
+[Unit]
+Description=Squirrel: close the setup port after 24 hours
+
+[Timer]
+OnBootSec=1s
+OnUnitActiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

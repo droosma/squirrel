@@ -209,6 +209,23 @@ check "claude-code runs as squirrel-claude" lxc "su -s /bin/sh squirrel-claude -
 # D119, D121: the settings key and the root requests, here with the real systemd path unit.
 check "the settings key is root:squirrel-settings 0640, readable by both services" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/settings.key)\" = 'root:squirrel-settings 640' ] && su -s /bin/sh squirrel -c 'cat /etc/squirrel/settings.key >/dev/null' && su -s /bin/sh squirrel-worker -c 'cat /etc/squirrel/settings.key >/dev/null'"
 check "a request of the web host is run by the root unit within 10 s" lxc "su -s /bin/sh squirrel -c 'touch /var/lib/squirrel/requests/close-setup' && for i in \$(seq 1 20); do [ -e /var/lib/squirrel/requests/close-setup ] || break; sleep 0.5; done; [ ! -e /var/lib/squirrel/requests/close-setup ] && journalctl -u squirrel-requests.service | grep -q 'Request close-setup' && systemctl is-active squirrel-requests.path"
+# D124, D126: squirrel-setup with the real web host command, database and timer. nginx is just a host of the subnet here.
+other_direct() { timeout 60 docker exec squirrel-other sh -c "curl -s -o /dev/null --max-time 5 http://$LXC_IP:8080/setup"; }
+check "before squirrel-setup, another host of the subnet cannot connect" fails other_direct
+# The fresh install has an admin from the allow-list, so it asks first.
+setup_output="$(timeout 120 docker exec "$LXC" sh -c "echo y | /usr/local/bin/squirrel-setup" 2>&1)" || fail "squirrel-setup exits 0"
+setup_key="$(sed -n 's/^ *Key: *\([0-9a-f]\{32\}\)$/\1/p' <<< "$setup_output")"
+printf '%s\n' "${setup_output//${setup_key:-nokey}/<key>}" | sed 's/^/      /'
+check "squirrel-setup prints a key" test -n "$setup_key"
+check "after squirrel-setup, another host of the subnet can connect" other_direct
+check "the key is in no log file" lxc "! grep -rqs '$setup_key' /var/log && ! journalctl --no-pager | grep -q '$setup_key'"
+check "the setup timer runs" lxc "systemctl is-active squirrel-setup-close.timer"
+started="$(lxc "systemctl show -p ActiveEnterTimestampMonotonic squirrel-web squirrel-worker nftables")"
+lxc "touch -d '25 hours ago' /etc/nftables.d/squirrel-setup.nft"
+check "the timer closes a setup port that is 24 hours old" lxc "for i in \$(seq 1 90); do [ -e /etc/nftables.d/squirrel-setup.nft ] || break; sleep 1; done; [ ! -e /etc/nftables.d/squirrel-setup.nft ]"
+check "after the timer, another host cannot connect" fails other_direct
+services_kept() { [ "$(lxc "systemctl show -p ActiveEnterTimestampMonotonic squirrel-web squirrel-worker nftables")" = "$started" ]; }
+check "closing restarted no service" services_kept
 claude_sha_first="$(lxc "sha256sum /usr/local/bin/claude")"   # the second installer run must keep this binary (pinned)
 check "claude-code is a pinned binary in /usr/local/bin" lxc "[ -x /usr/local/bin/claude ]"
 check "claude-code updates disabled" lxc "grep -q DISABLE_UPDATES /etc/claude-code/managed-settings.json"
@@ -227,7 +244,7 @@ lxc "squirrel-status" || true
 
 echo "== A guest from v0.12.1: no child users, no doas rule, no claude.env, the token in worker.env (SEC-12-05 follow-up)"
 # The update of v0.12.1 calls only "tools" and "runtime" of the new script: the old layout must be rebuilt by that path (no children call).
-lxc "systemctl stop squirrel-worker; sed -i '/^SQUIRREL_MEDIA_USER=/d;/^SQUIRREL_CLAUDE_USER=/d' /etc/squirrel/worker.env; printf \"SQUIRREL_CLAUDE_TOKEN='test-claude-token'\\nCLAUDE_CODE_OAUTH_TOKEN='test-claude-token'\\n\" >> /etc/squirrel/worker.env; rm -f /etc/squirrel/claude.env /etc/doas.conf; userdel squirrel-media; userdel squirrel-claude; chown squirrel-worker:squirrel-worker /var/lib/squirrel-exchange; systemctl start squirrel-worker"
+lxc "systemctl stop squirrel-worker; sed -i '/^SQUIRREL_MEDIA_USER=/d;/^SQUIRREL_CLAUDE_USER=/d' /etc/squirrel/worker.env; printf \"SQUIRREL_CLAUDE_TOKEN='test-claude-token'\\nCLAUDE_CODE_OAUTH_TOKEN='test-claude-token'\\n\" >> /etc/squirrel/worker.env; rm -f /etc/squirrel/claude.env /etc/doas.conf; userdel squirrel-media; userdel squirrel-claude; chown squirrel-worker:squirrel-worker /var/lib/squirrel-exchange; groupadd -f --system squirrel-claude; systemctl start squirrel-worker"
 check "the old layout has no child users and the token in worker.env" lxc "! id squirrel-media && ! id squirrel-claude && grep -q test-claude-token /etc/squirrel/worker.env && [ ! -e /etc/squirrel/claude.env ]"
 
 echo "== Update to $V2 (data must survive)"

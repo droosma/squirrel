@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Squirrel operations inside the LXC (DESIGN.md D33, D34, D37). Installed as /usr/local/lib/squirrel/squirrel.sh.
 # Run it through the links squirrel-update, squirrel-rollback, squirrel-status, squirrel-backup, squirrel-os-upgrade,
-# or as: squirrel.sh <update|fetch|rollback|status|backup|os-upgrade> [args].
+# squirrel-setup, or as: squirrel.sh <update|fetch|rollback|status|backup|os-upgrade|setup> [args].
 #
 #   squirrel-update [--version <tag> | --from <tarball>] [--skip-provenance]
 #   squirrel.sh fetch (--version <tag> | --from <tarball>) --to <folder> [--skip-provenance]   (squirrel-install.sh uses it)
@@ -13,6 +13,9 @@
 #                         libc6 or postgresql-16 changed), then the media tools (squirrel-install.sh, squirrel-update and CI use it)
 #   squirrel.sh browser   installs agent-browser and the pinned Chrome it drives (x86_64 only), the browser child user and worker.env lines (runtime runs it too)
 #   squirrel.sh utf8      converts a SQL_ASCII database to UTF8 (a no-op on a UTF8 database; runtime and squirrel-update run it too)
+#   squirrel-setup        makes a new setup key, opens the app port to the subnet of eth0 and prints the address and the key (D126, D127)
+#   squirrel.sh close-setup    closes that port again (the request of the web host)
+#   squirrel.sh setup-expire   closes it when it has been open for 24 hours (squirrel-setup-close.timer runs it)
 #   squirrel.sh requests  runs the root actions that the web host asked for (squirrel-requests.service runs it, D121)
 #   squirrel.sh wait-quiet <seconds>   waits until no job runs, so an update does not cut one off (0 = check once).
 #                         Exit 0 quiet, 1 still busy (prints the kind and age of each running job), 2 the check failed
@@ -37,7 +40,7 @@ BACKUP_DIR=/var/backups/squirrel
 LIB_DIR=/usr/local/lib/squirrel
 KEEP_RELEASES=3
 KEEP_BACKUPS="${SQUIRREL_KEEP_BACKUPS:-14}"
-COMMANDS="update rollback status backup os-upgrade"
+COMMANDS="update rollback status backup os-upgrade setup"
 SERVICES="squirrel-web squirrel-worker"
 SQUIRREL_REPO="${SQUIRREL_REPO:-droosma/squirrel}"
 # Only deploy/test/test-install.sh sets another API address. The provenance check does not trust the API.
@@ -268,13 +271,14 @@ install_tools() {
         chmod 0755 "$LIB_DIR/.$script.new"
         mv -f "$LIB_DIR/.$script.new" "$LIB_DIR/$script"
     done
-    for unit in squirrel-web.service squirrel-worker.service squirrel-requests.service squirrel-requests.path; do
+    for unit in squirrel-web.service squirrel-worker.service squirrel-requests.service squirrel-requests.path \
+        squirrel-setup-close.service squirrel-setup-close.timer; do
         cp "$release/deploy/proxmox/install/$unit" "/etc/systemd/system/.$unit.new"
         chmod 0644 "/etc/systemd/system/.$unit.new"
         mv -f "/etc/systemd/system/.$unit.new" "/etc/systemd/system/$unit"
     done
     systemctl daemon-reload
-    systemctl enable --now squirrel-requests.path >/dev/null
+    systemctl enable --now squirrel-requests.path squirrel-setup-close.timer >/dev/null
     for cmd in $COMMANDS; do ln -sfn "$LIB_DIR/squirrel.sh" "/usr/local/bin/squirrel-$cmd"; done
     ln -sfn "$LIB_DIR/squirrel-ytdlp-update.sh" /usr/local/bin/squirrel-ytdlp-update
     ln -sfn "$LIB_DIR/squirrel-media-selftest.sh" /usr/local/bin/squirrel-media-selftest
@@ -484,8 +488,77 @@ ensure_settings() {
     chmod 0700 "$REQUESTS"
 }
 
-# The action close-setup. Nothing opens a setup port yet, so there is nothing to close: #613 fills this in.
-close_setup() { log "Setup is not open: nothing to close"; }
+# D126: the setup port is one rule in one file, which /etc/nftables.conf includes, so it survives a reboot. Only that rule is
+# added or deleted: a reload of /etc/nftables.conf flushes the ruleset, which also drops the IPv6 table of the worker (D66),
+# and a restart of nftables restarts the services that require it.
+SETUP_NFT=/etc/nftables.d/squirrel-setup.nft
+SETUP_SECONDS=86400
+
+delete_setup_rule() {
+    local rules handle
+    rules="$(nft -a list ruleset)" || die "cannot read the firewall rules"
+    while read -r handle; do
+        nft delete rule inet filter input handle "$handle"
+    done < <(sed -n 's/.* comment "squirrel-setup" # handle \([0-9]*\)$/\1/p' <<< "$rules")
+}
+
+# open_setup <subnet> <port>. The mtime of the file is the time of the opening.
+open_setup() {
+    mkdir -p "$(dirname "$SETUP_NFT")"
+    cat > "$SETUP_NFT.new" <<EOF
+# Written by squirrel-setup. close-setup and squirrel-setup-close.timer remove it (D126).
+table inet filter {
+	chain input {
+		ip saddr $1 tcp dport $2 accept comment "squirrel-setup"
+	}
+}
+EOF
+    chmod 0644 "$SETUP_NFT.new"
+    delete_setup_rule
+    mv -f "$SETUP_NFT.new" "$SETUP_NFT"
+    nft -f "$SETUP_NFT" || { rm -f "$SETUP_NFT"; die "cannot open the firewall"; }
+}
+
+# The rule goes first: when that fails, the file stays and the timer tries again.
+close_setup() {
+    if [ ! -e "$SETUP_NFT" ]; then log "Setup is not open: nothing to close"; return 0; fi
+    delete_setup_rule
+    rm -f "$SETUP_NFT"
+    log "Setup is closed"
+}
+
+expire_setup() {
+    [ -e "$SETUP_NFT" ] || return 0
+    if [ $(($(date +%s) - $(stat -c %Y "$SETUP_NFT"))) -ge "$SETUP_SECONDS" ]; then close_setup; fi
+}
+
+# The web host's own command makes the key and stores its hash (D124). It runs as squirrel, with the env of load_env.
+new_setup_key() {
+    su -s /bin/sh squirrel -c "cd '$ROOT/current/app' && exec dotnet Squirrel.Api.Web.dll new-setup-key $*"
+}
+
+# The key is printed with builtins only: never on a command line, never in a log (D124).
+cmd_setup() {
+    local subnet address port key answer rc=0
+    [ $# = 0 ] || die "usage: squirrel-setup"
+    [ "$(id -u)" = 0 ] || die "run as root"
+    load_env
+    port="${SQUIRREL_PORT:-8080}"
+    subnet="$(ip -4 -o route show dev eth0 proto kernel scope link | awk 'NR == 1 { print $1 }')"
+    address="$(ip -4 -o addr show dev eth0 scope global | awk 'NR == 1 { sub(/\/.*/, "", $4); print $4 }')"
+    if [ -z "$subnet" ] || [ -z "$address" ]; then die "eth0 has no IPv4 address"; fi
+    key="$(new_setup_key)" || rc=$?
+    # 3: an active admin exists. This is the way back in when no admin can sign in (D127).
+    if [ "$rc" = 3 ]; then
+        read -r -p "This server has an admin. Open setup again? [y/N] " answer || answer=""
+        [[ "$answer" =~ ^[Yy]$ ]] || die "setup stays closed"
+        rc=0
+        key="$(new_setup_key --reopen)" || rc=$?
+    fi
+    if [ "$rc" != 0 ] || [ -z "$key" ]; then die "cannot make a setup key"; fi
+    open_setup "$subnet" "$port"
+    printf '\nSetup is open to %s for 24 hours.\n  Address: http://%s:%s/setup\n  Key:     %s\n' "$subnet" "$address" "$port" "$key"
+}
 
 # D121: the web host has no root. An empty file of a fixed name asks for one fixed action. This runs as root in a folder that
 # the web host writes: it never reads a file, never follows a link and passes nothing from the folder to an action.
@@ -730,6 +803,8 @@ cmd_update() {
     if [ -n "$old" ]; then
         echo "error: release $new is not healthy, switching back to $old" >&2
         switch_to "$old"
+        # The tools of the old release may not know the timer's action, so the port closes now.
+        (close_setup) || echo "warning: the setup port is still open" >&2
         match_claude_env "$ROOT/releases/$old"
         # The new tools and init scripts stay installed: the old release installs its own again (CQ-12-23).
         bash "$ROOT/releases/$old/deploy/proxmox/install/squirrel.sh" tools "$ROOT/releases/$old" || echo "warning: the tools of release $old were not restored" >&2
@@ -830,7 +905,9 @@ main() {
         whisper-model) ensure_whisper_model ;;
         tools) install_tools "${1:?usage: squirrel.sh tools <release-dir>}"; ensure_settings ;;
         requests) cmd_requests ;;
+        setup) cmd_setup "$@" ;;
         close-setup) close_setup ;;
+        setup-expire) expire_setup ;;
         rollback) cmd_rollback ;;
         status) cmd_status ;;
         backup) cmd_backup ;;
