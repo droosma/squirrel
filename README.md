@@ -314,7 +314,13 @@ A GitHub OAuth app has one callback host. To test real GitHub login on your PC, 
 
 ## Deploy to Proxmox (self-hosted)
 
-One command on the Proxmox host creates an Ubuntu 24.04 LXC and installs Squirrel in it: see [deploy/proxmox/README.md](deploy/proxmox/README.md).
+One command on the Proxmox host creates an Ubuntu 24.04 LXC and installs Squirrel in it. When the host already runs Squirrel, the same command offers to update it:
+
+```bash
+bash -c "$(curl -fsSL https://github.com/droosma/squirrel/releases/latest/download/squirrel-lxc.sh)"
+```
+
+It works from the first release after v0.18.0. The questions, updates, going back and v0.18.0 are in [deploy/proxmox/README.md](deploy/proxmox/README.md).
 The `release` workflow builds the release tarball (a tag `v*` publishes a GitHub release, see "Releases").
 
 ## Reading queue
@@ -381,6 +387,7 @@ The command stores the token in the Claude Code config (scope `local` by default
 
 A tag `v<version>` (for example `v0.18.0`) runs the `release` workflow. It publishes one GitHub Release with the server tarball,
 the browser extension zip, a `.sha256` file and a `.sigstore.json` build provenance attestation for each (DESIGN.md D55, D56).
+It also publishes the Proxmox host script `squirrel-lxc.sh`, with the tag written into it, and its `.sha256` file.
 The release notes are the section `## [<version>]` of [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog 1.1.0, D57).
 
 To publish a release:
