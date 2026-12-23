@@ -218,6 +218,89 @@ test('the check opens the public address and shows the result', async () => {
   await says(`document.getElementById('check-outcome')`, 'The public address works');
 });
 
+const checkLink = `document.getElementById('open-check')`;
+const signInLinks = `document.querySelectorAll('#sign-in-links a')`;
+const back = (step) => p.evaluate(`${inStep(step, '[data-back]')}.click()`);
+
+/** Starts a check and returns its address, with the request from the new tab not yet made. */
+async function pendingCheck() {
+  await open();
+  await toCheck();
+  // No new tab: the test makes the request itself, when it wants the result.
+  await p.evaluate(`window.open = () => null`);
+  await p.evaluate(`document.getElementById('run-check').click()`);
+  await p.waitFor(`!${checkLink}.hidden`, { what: 'check link' });
+  return p.evaluate(`${checkLink}.href`);
+}
+
+test('a check that is still pending is polled again after Back and Next', async () => {
+  const address = await pendingCheck();
+  await back('check');
+  await on('media');
+  await skip('media');
+  await on('check');
+  await says(`document.getElementById('check-outcome')`, 'Waiting for the request');
+  assert.equal(await p.evaluate(`${checkLink}.hidden`), false);
+  await p.evaluate(`fetch(${JSON.stringify(address)}).then(() => true)`);
+  await says(`document.getElementById('check-outcome')`, 'The public address works');
+});
+
+test('a check that is still pending is polled again after a reload', async () => {
+  const address = await pendingCheck();
+  await p.goto(`${base}/setup`);
+  await on('check');
+  await says(`document.getElementById('check-outcome')`, 'Waiting for the request');
+  await p.evaluate(`fetch(${JSON.stringify(address)}).then(() => true)`);
+  await says(`document.getElementById('check-outcome')`, 'The public address works');
+});
+
+/** From the key to the finish step, with a GitHub login. */
+async function toFinish() {
+  await open();
+  await toCheck();
+  await next('check');
+  await on('finish', { timeout: 20000 });
+  await p.waitFor(`${signInLinks}.length === 1`, { what: 'sign-in link' });
+}
+
+test('a login that was changed and not restarted yet restarts from the finish step', async () => {
+  await toFinish();
+  for (const [step, before] of [['finish', 'check'], ['check', 'media'], ['media', 'claude'], ['claude', 'signin']]) {
+    await back(step);
+    await on(before);
+  }
+  await p.evaluate(`document.getElementById('f-github-clientId').value = ''`);
+  await p.type('#f-github-clientId', 'Iv1.other');
+  await next('signin');
+  await on('claude');
+  mock.state.requests.length = 0;
+
+  await p.goto(`${base}/setup`);
+  await on('finish');
+  await p.waitFor(`${signInLinks}.length === 1`, { what: 'sign-in link', timeout: 20000 });
+  assert.deepEqual(writes(), [
+    ['POST', '/setup/claim', { provider: 'github' }],
+    ['POST', '/setup/apply', null],
+    ['POST', '/setup/claim', { provider: 'github' }],
+  ]);
+});
+
+test('Back and Next while a claim is in flight leaves one sign-in link', async () => {
+  await toFinish();
+  mock.state.setup.claimDelay = 500;
+  await back('finish');
+  await on('check');
+  await next('check');
+  await on('finish');
+  await back('finish');
+  await on('check');
+  await next('check');
+  await on('finish');
+  await p.waitFor(`${signInLinks}.length > 0`, { what: 'sign-in link' });
+  await p.evaluate(`new Promise((resolve) => setTimeout(resolve, 1000))`);
+  assert.equal(await p.evaluate(`${signInLinks}.length`), 1);
+});
+
 test('proof shots at 390 px and 1280 px: the key, the sign-in step and a check with an error', async () => {
   for (const w of [390, 1280]) {
     mock.state.settings = SETTINGS();

@@ -25,6 +25,11 @@ test('the nginx block names this server and the host of the public address', () 
   const block = nginxBlock('https://notes.example.org:8443', '192.168.1.20:8080');
   assert.match(block, /server_name notes\.example\.org;/);
   assert.match(block, /proxy_pass http:\/\/192\.168\.1\.20:8080;/);
+  assert.match(block, /listen 8443 ssl;/);
+  assert.match(block, /Host +\$http_host;\n[^]*X-Forwarded-Host +\$http_host;/);
+  const plain = nginxBlock('https://notes.example.org', '192.168.1.20:8080');
+  assert.match(plain, /listen 443 ssl;/);
+  assert.match(plain, /X-Forwarded-Host +\$host;/);
 });
 
 test('a locked address shows the waiting time in whole minutes', () => {
