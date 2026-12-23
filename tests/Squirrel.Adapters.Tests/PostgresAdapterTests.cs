@@ -480,6 +480,72 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         Assert.Equal(DigestRunStatus.Failed, (await store.GetDigestRunAsync(them, stuck.Id, ct))!.Status);
     }
 
+    /// <summary>#567: an open digest run without a live job ends, also for a user with topics; a run with a job stays open.</summary>
+    [Fact]
+    public async Task The_merge_chain_migration_ends_open_digest_runs_without_a_job()
+    {
+        var connection = await TestServers.NewPostgresDatabaseAsync();
+        await using var db = await TestServers.Contexts(connection).CreateDbContextAsync();
+        var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261223093353_KnowledgePerItemOwner");
+        var ct = CancellationToken.None;
+        var store = new PostgresKnowledgeStore(TestServers.Contexts(connection));
+        var queue = new PostgresProcessingQueue(TestServers.Contexts(connection));
+        var stuck = new KnowledgeOwner("github", "1");
+        var live = new KnowledgeOwner("github", "2");
+        var poisoned = new KnowledgeOwner("github", "3");
+        var runs = new Dictionary<KnowledgeOwner, string>();
+        foreach (var owner in new[] { stuck, live, poisoned })
+        {
+            await store.CreateTopicAsync(owner, "rust", "topic", "active", null, null, ct);
+            runs[owner] = (await store.RequestDigestRunAsync(owner, ct)).Run.Id;
+        }
+
+        await queue.EnqueueAsync(new ProcessingMessage(runs[poisoned], ProcessingReason.Reprocess, Kind: JobKinds.TopicDigest, Lane: QueueLanes.Knowledge), ct);
+        Assert.True(await queue.PoisonAsync((await queue.ClaimAsync(TimeSpan.FromMinutes(1), QueueLanes.Knowledge, ct))!, ct));
+        await queue.EnqueueAsync(new ProcessingMessage(runs[live], ProcessingReason.Reprocess, Kind: JobKinds.TopicDigest, Lane: QueueLanes.Knowledge), ct);
+
+        await db.Database.MigrateAsync();
+
+        Assert.Equal(DigestRunStatus.Failed, (await store.GetDigestRunAsync(stuck, runs[stuck], ct))!.Status);
+        Assert.Equal(DigestRunStatus.Failed, (await store.GetDigestRunAsync(poisoned, runs[poisoned], ct))!.Status);
+        Assert.Equal(DigestRunStatus.Requested, (await store.GetDigestRunAsync(live, runs[live], ct))!.Status);
+        Assert.True((await store.RequestDigestRunAsync(stuck, ct)).Created);
+        Assert.False((await store.RequestDigestRunAsync(live, ct)).Created);
+    }
+
+    /// <summary>#567: the first move followed one step of a merge chain; the new migration repoints those rows to the last entity.</summary>
+    [Fact]
+    public async Task The_merge_chain_migration_repoints_rows_that_name_a_merged_entity()
+    {
+        var connection = await TestServers.NewPostgresDatabaseAsync();
+        await using var db = await TestServers.Contexts(connection).CreateDbContextAsync();
+        var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261223093353_KnowledgePerItemOwner");
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, owner_provider, owner_user_id)
+            VALUES ('theirs', 2, 'https://example.com/theirs', 'web', 'summarised', now(), now(), 'pwa/1', 'github', '2')
+            """);
+        var ct = CancellationToken.None;
+        var store = new PostgresKnowledgeStore(TestServers.Contexts(connection));
+        var me = new KnowledgeOwner("github", "1");
+        var them = new KnowledgeOwner("github", "2");
+        var a = await store.UpsertEntityAsync(them, "person", "A", [], ct);
+        var b = await store.UpsertEntityAsync(them, "person", "B", [], ct);
+        var c = await store.UpsertEntityAsync(them, "person", "C", [], ct);
+        Assert.True(await store.MergeEntityAsync(them, a.Id, b.Id, ct));
+        Assert.True(await store.MergeEntityAsync(them, b.Id, c.Id, ct));
+        var mine = await store.UpsertEntityAsync(me, "person", "A", [], ct);
+        await store.AddLinkAsync(me, new KnowledgeLink("item-entity", "theirs", mine.Id, "model", "theirs"), ct);
+        await store.AddClaimAsync(me, "theirs", "their claim", null, mine.Id, ct);
+        await store.MoveToItemOwnersAsync(ct); // the first version of the function: the rows end on B
+
+        await db.Database.MigrateAsync();
+
+        var ends = await db.Database.SqlQuery<string>($"SELECT to_id AS \"Value\" FROM links UNION ALL SELECT subject_entity_id FROM claims").ToListAsync(ct);
+        Assert.Equal([c.Id, c.Id], ends);
+    }
+
     /// <summary>Runs the Up() of one migration and reads the operations it builds, so a test can assert what the migration does.</summary>
     private static IReadOnlyList<MigrationOperation> UpOperationsOf(string migrationName)
     {

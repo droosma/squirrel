@@ -28,6 +28,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Fixed
 
+- Moving topics to the item owner is complete: a moved link or claim ends on the last entity of a merge chain, a digest run without a job no longer blocks a new digest, and every worker repeats the move at start (#567).
 - `GET /api/captures/{id}` and the MCP tool `get_item` no longer return `ownerProvider` and `ownerUserId`, as the capture contract says (#506).
 - `GET /api/captures`, `GET /api/captures/counts` and the MCP tool `search_items` cap a `pageSize` above the 32-bit integer range, as `GET /api/queue` and `GET /api/asks` do, instead of answering 400 `invalid-page-size` (#541).
 - Topics, entities and claims are per user: each item is distilled into the graph of its own owner, so another user's captures no longer show in the instance owner's topics. The update moves the existing rows to their owners and clears the digests of the affected topics; the next digest run builds them again (#560).

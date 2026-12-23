@@ -38,6 +38,26 @@ public abstract class KnowledgeStoreContract
     }
 
     [Fact]
+    public async Task Move_to_item_owners_ends_on_the_last_entity_of_a_merge_chain()
+    {
+        var (items, k) = await EmptyStoresAsync();
+        await items.CreateIfAbsentAsync(Item("theirs") with { Owner = new ItemOwner(Other.Provider, Other.UserId) }, Ct);
+        var a = await k.UpsertEntityAsync(Other, "person", "A", [], Ct);
+        var b = await k.UpsertEntityAsync(Other, "person", "B", [], Ct);
+        var c = await k.UpsertEntityAsync(Other, "person", "C", [], Ct);
+        Assert.True(await k.MergeEntityAsync(Other, a.Id, b.Id, Ct));
+        Assert.True(await k.MergeEntityAsync(Other, b.Id, c.Id, Ct));
+        var mine = await k.UpsertEntityAsync(Me, "person", "A", [], Ct);
+        Assert.True(await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "theirs", mine.Id, "model", "theirs"), Ct));
+        await k.AddClaimAsync(Me, "theirs", "their claim", null, mine.Id, Ct);
+
+        await k.MoveToItemOwnersAsync(Ct);
+
+        Assert.Equal(c.Id, Assert.Single(await k.NeighboursAsync(Other, KnowledgeModel.Item, "theirs", 1, Ct)).Id);
+        Assert.Equal(c.Id, Assert.Single(await k.ListClaimsAsync(Other, "theirs", Ct)).SubjectEntityId);
+    }
+
+    [Fact]
     public async Task Move_to_item_owners_gives_each_user_their_own_rows()
     {
         var (items, k) = await EmptyStoresAsync();
