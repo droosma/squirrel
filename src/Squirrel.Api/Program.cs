@@ -14,7 +14,7 @@ builder.Services.AddSingleton<ICaptureStore>(sp => new CosmosCaptureStore(Adapte
 builder.Services.AddSingleton<IProcessingQueue>(sp => AdapterConfiguration.StorageProcessingQueue(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<CaptureService>();
 builder.Services.AddSingleton<CaptureEndpoints>();
-builder.Services.AddSingleton(sp => AllowList.Parse(sp.GetRequiredService<IConfiguration>()["Auth:AllowedUsers"]));
+builder.Services.AddSingleton<IAccessPolicy>(sp => AllowList.Parse(sp.GetRequiredService<IConfiguration>()["Auth:AllowedUsers"]));
 // The instance owner for the read-time rule on items with no owner (D98, D99, D101); the shared endpoint code scopes its reads by it.
 builder.Services.AddSingleton(sp => OwnerPolicy.FromConfiguration(sp.GetRequiredService<IConfiguration>()["Auth:Owner"], sp.GetRequiredService<IConfiguration>()["Knowledge:Owner"]));
 

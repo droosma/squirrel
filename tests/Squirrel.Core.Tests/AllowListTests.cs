@@ -15,6 +15,12 @@ public class AllowListTests
     }
 
     [Fact]
+    public void User_on_the_list_is_not_an_administrator()
+    {
+        Assert.False(Me.IsAdmin(Caller("github", "12345678")));
+    }
+
+    [Fact]
     public void No_identity_is_unauthenticated()
     {
         Assert.Equal(Access.Unauthenticated, Me.Check(null));

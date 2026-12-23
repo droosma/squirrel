@@ -25,14 +25,14 @@ public sealed record AskView(
 public sealed record AskListResponse(IReadOnlyList<AskView> Items, string? ContinuationToken);
 
 /// <summary>The asks routes (capture contract v11), scoped to the caller. Self-hosted host only (D47).</summary>
-public sealed class AskEndpoints(IAskStore asks, IProcessingQueue queue, AllowList allowList, OwnerPolicy owners, ILogger<AskEndpoints> log)
+public sealed class AskEndpoints(IAskStore asks, IProcessingQueue queue, IAccessPolicy policy, OwnerPolicy owners, ILogger<AskEndpoints> log)
 {
     public const int DefaultPageSize = 20, MaxPageSize = 50, MaxQuestionLength = 500;
 
     /// <summary>POST /api/asks: 202 with the stored, queued ask.</summary>
     public async Task<EndpointResult> CreateAsync(CallerIdentity? caller, string body, CancellationToken ct)
     {
-        if (allowList.Deny(caller, log) is { } denied)
+        if (policy.Deny(caller, log) is { } denied)
         {
             return denied;
         }
@@ -51,7 +51,7 @@ public sealed class AskEndpoints(IAskStore asks, IProcessingQueue queue, AllowLi
     /// <summary>GET /api/asks. <paramref name="q"/> returns all query string values of a parameter by name (none when absent).</summary>
     public async Task<EndpointResult> ListAsync(CallerIdentity? caller, Func<string, IReadOnlyList<string>> q, CancellationToken ct)
     {
-        if (allowList.Deny(caller, log) is { } denied)
+        if (policy.Deny(caller, log) is { } denied)
         {
             return denied;
         }
@@ -78,7 +78,7 @@ public sealed class AskEndpoints(IAskStore asks, IProcessingQueue queue, AllowLi
     /// <summary>GET /api/asks/{id}: 200, or 404 when the ask is not the caller's.</summary>
     public async Task<EndpointResult> GetAsync(CallerIdentity? caller, string id, CancellationToken ct)
     {
-        if (allowList.Deny(caller, log) is { } denied)
+        if (policy.Deny(caller, log) is { } denied)
         {
             return denied;
         }
@@ -89,7 +89,7 @@ public sealed class AskEndpoints(IAskStore asks, IProcessingQueue queue, AllowLi
     /// <summary>POST /api/asks/{id}/rerun: 202 with a new ask of the same question, or 404.</summary>
     public async Task<EndpointResult> RerunAsync(CallerIdentity? caller, string id, CancellationToken ct)
     {
-        if (allowList.Deny(caller, log) is { } denied)
+        if (policy.Deny(caller, log) is { } denied)
         {
             return denied;
         }

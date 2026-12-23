@@ -8,11 +8,11 @@ var config = builder.Configuration;
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<CaptureService>();
 builder.Services.AddSingleton<CaptureEndpoints>();
-builder.Services.AddSingleton(AllowList.Parse(config["Auth:AllowedUsers"]));
+builder.Services.AddSingleton<IAccessPolicy>(AllowList.Parse(config["Auth:AllowedUsers"]));
 // The instance owner for the read-time rule on items with no owner (D98, D99); OwnerPolicy is also the caller's scope on the capture endpoints.
 builder.Services.AddSingleton(OwnerPolicy.FromConfiguration(config["Auth:Owner"], config["Knowledge:Owner"]));
 builder.Services.AddSingleton(ExtensionOrigins.Parse(config["Auth:ExtensionOrigins"]));
-builder.Services.AddSingleton<Func<AllowList>>(sp => () => sp.GetRequiredService<AllowList>());
+builder.Services.AddSingleton<Func<IAccessPolicy>>(sp => () => sp.GetRequiredService<IAccessPolicy>());
 builder.Services.AddSingleton<LiveProgressHub>();
 builder.Services.AddSquirrelAdapters(config);
 builder.Services.AddSquirrelDiskCheck(config);

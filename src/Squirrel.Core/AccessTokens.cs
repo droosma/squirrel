@@ -101,13 +101,13 @@ public sealed record CreatedToken(string Id, string Name, string CreatedAt, stri
 /// GET/POST/DELETE /api/tokens (docs/capture-contract.md, v6). Cookie session only: the host maps these routes under /api, which takes no bearer token.
 /// Every read and write filters on the caller, so a user sees and changes only their own tokens.
 /// </summary>
-public sealed class TokenEndpoints(AccessTokenService tokens, IAccessTokenStore store, AllowList allowList, TimeProvider time, ILogger<TokenEndpoints> logger)
+public sealed class TokenEndpoints(AccessTokenService tokens, IAccessTokenStore store, IAccessPolicy policy, TimeProvider time, ILogger<TokenEndpoints> logger)
 {
     public const int NameMax = 80;
 
     public async Task<EndpointResult> ListAsync(CallerIdentity? caller, CancellationToken cancellationToken)
     {
-        if (allowList.Deny(caller, logger) is { } denied)
+        if (policy.Deny(caller, logger) is { } denied)
         {
             return denied;
         }
@@ -118,7 +118,7 @@ public sealed class TokenEndpoints(AccessTokenService tokens, IAccessTokenStore 
 
     public async Task<EndpointResult> PostAsync(CallerIdentity? caller, string body, CancellationToken cancellationToken)
     {
-        if (allowList.Deny(caller, logger) is { } denied)
+        if (policy.Deny(caller, logger) is { } denied)
         {
             return denied;
         }
@@ -145,7 +145,7 @@ public sealed class TokenEndpoints(AccessTokenService tokens, IAccessTokenStore 
 
     public async Task<EndpointResult> DeleteAsync(CallerIdentity? caller, string id, CancellationToken cancellationToken)
     {
-        if (allowList.Deny(caller, logger) is { } denied)
+        if (policy.Deny(caller, logger) is { } denied)
         {
             return denied;
         }
