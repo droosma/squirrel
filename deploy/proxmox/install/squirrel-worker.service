@@ -1,6 +1,6 @@
 # Squirrel pipeline worker (DESIGN.md D45, D52). squirrel-update installs it as /etc/systemd/system/squirrel-worker.service.
 # Runs as the user squirrel-worker (no shell). Its home /var/lib/squirrel-worker holds the Claude Code state.
-# Config: /etc/squirrel/worker.env (root:squirrel-worker, 0640). The Claude Code token is in claude.env, for the child user only (D82).
+# Config: /etc/squirrel/worker.env (root:squirrel-worker, 0640). The Claude Code token is in claude.env, for the child user only (D82); a token stored in the app is in /run/squirrel-claude (D122).
 # No sandboxing options (ProtectSystem, PrivateTmp): in an unprivileged LXC without nesting they can fail with 226/NAMESPACE.
 [Unit]
 Description=Squirrel pipeline worker (fetch, extract, Claude Code summary)
@@ -19,6 +19,9 @@ StandardError=inherit
 ExecStartPre=+/usr/local/lib/squirrel/squirrel-onlink6.sh
 # The log file belongs to the service user, 0640 (INST-4).
 ExecStartPre=+/bin/sh -c 'chown squirrel-worker:squirrel-worker /var/log/squirrel/worker.log && chmod 0640 /var/log/squirrel/worker.log'
+# D122: the folder of a stored Claude token, in memory (/run). setgid: the token file gets the group squirrel-claude.
+# Not RuntimeDirectory=, which would give the folder the group of the service.
+ExecStartPre=+/usr/bin/install -d -o squirrel-worker -g squirrel-claude -m 2750 /run/squirrel-claude
 ExecStart=/usr/bin/dotnet /opt/squirrel/current/worker/Squirrel.Worker.dll
 Restart=always
 RestartSec=5

@@ -14,6 +14,7 @@ namespace Squirrel.Adapters;
 public static class StoredSettings
 {
     private const string DefaultKeyFile = "/etc/squirrel/settings.key";
+    private const long Unreadable = -1;
 
     /// <summary>
     /// Adds the stored settings as the last configuration source, so a stored value wins over every other source. Call it before the
@@ -29,6 +30,17 @@ public static class StoredSettings
 
         IConfigurationBuilder builder = config;
         builder.Add(await ReadAsync(connectionString, config["Settings:KeyFile"] is { Length: > 0 } path ? path : DefaultKeyFile, ct));
+    }
+
+    /// <summary>
+    /// The stored value of <paramref name="key"/>, never a value of another source; null when none is stored.
+    /// False when the stored settings cannot be read, so it is not known whether one is stored.
+    /// </summary>
+    public static bool TryGetStoredValue(this IConfiguration config, string key, out string? value)
+    {
+        var source = (config as IConfigurationBuilder)?.Sources.OfType<Source>().LastOrDefault();
+        value = source?.InitialData.GetValueOrDefault(key);
+        return source?.Version != Unreadable;
     }
 
     /// <summary>Logs what <see cref="AddStoredSettingsAsync"/> could not use. A warning names a setting, never a value.</summary>
@@ -76,8 +88,8 @@ public static class StoredSettings
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            // Version -1 is never stored: once the store can be read, the watcher restarts the process and the settings count.
-            return new Source(-1, [$"Stored settings are not used: they cannot be read ({ex.Message}). The configuration counts."]);
+            // This version is never stored: once the store can be read, the watcher restarts the process and the settings count.
+            return new Source(Unreadable, [$"Stored settings are not used: they cannot be read ({ex.Message}). The configuration counts."]);
         }
 
         var warnings = new List<string>();

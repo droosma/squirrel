@@ -32,7 +32,11 @@ public sealed class StoredSettingsStartupTests : IDisposable
 
         var store = new PostgresSettingsStore(contexts);
         var setting = new StoredSetting("media.enabled", new SettingsCipher(key).Protect("media.enabled", "true"), null, DateTimeOffset.UtcNow);
-        await store.WriteAsync(new Dictionary<string, StoredSetting?> { [setting.Name] = setting }, CancellationToken.None);
+        const string token = "sk-ant-oat01-stored-token";
+        var claude = new StoredSetting("claude.token", new SettingsCipher(key).Protect("claude.token", token), null, DateTimeOffset.UtcNow);
+        await store.WriteAsync(new Dictionary<string, StoredSetting?> { [setting.Name] = setting, [claude.Name] = claude }, CancellationToken.None);
+        var tokenFolder = Directory.CreateTempSubdirectory("squirrel-token-");
+        var tokenFile = Path.Combine(tokenFolder.FullName, "token");
 
         using var built = new BuiltHost(connectionString);
         var run = Task.Factory.StartNew(() => typeof(PipelineWorker).Assembly.EntryPoint!.Invoke(null,
@@ -40,7 +44,7 @@ public sealed class StoredSettingsStartupTests : IDisposable
             new[]
             {
                 "--Store:Provider=Postgres", "--Queue:Provider=Postgres", $"--Postgres:ConnectionString={connectionString}",
-                $"--Settings:KeyFile={keyFile}", "--Media:Enabled=false",
+                $"--Settings:KeyFile={keyFile}", "--Media:Enabled=false", $"--Claude:TokenFile={tokenFile}",
             },
         ]), TaskCreationOptions.LongRunning);
         var host = await await Task.WhenAny(built.Host, run.ContinueWith<IHost>(
@@ -51,6 +55,9 @@ public sealed class StoredSettingsStartupTests : IDisposable
 
         await store.WriteAsync(new Dictionary<string, StoredSetting?> { [setting.Name] = null }, CancellationToken.None);
         await run.WaitAsync(TimeSpan.FromSeconds(30));
+        // The host started, so the start of every service ran: the real registration wrote the stored token (D122).
+        Assert.Equal(token + "\n", await File.ReadAllTextAsync(tokenFile));
+        tokenFolder.Delete(recursive: true);
     }
 
     /// <summary>The host that the entry point builds, from the event that the host builder writes. Other tests build hosts too.</summary>
