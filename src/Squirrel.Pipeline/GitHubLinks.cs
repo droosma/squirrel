@@ -198,11 +198,16 @@ public sealed partial class GitHubLinks(IGitHubClient github) : IHandler
         ["the", "a", "an", "and", "or", "of", "to", "in", "on", "it", "is", "this", "that", "my", "our", "your", "his", "her", "its", "new", "open", "source", "open-source", "free", "design", "project", "repo", "tool", "here", "there", "let", "what", "who", "me", "you", "i", "we"],
         StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Page keywords that name a topic or a platform, not a repository (#641).</summary>
+    private static readonly HashSet<string> GenericKeywords = new(
+        ["ai", "app", "apps", "automation", "code", "coding", "developer", "developers", "git", "github", "instagram", "productivity", "programming", "reels", "software", "tech", "technology", "tools", "tutorial", "viral", "workflow", "workspace"],
+        StringComparer.OrdinalIgnoreCase);
+
     public string Step => PipelineSteps.Links;
 
     public string Name => "GitHubLinks";
 
-    public string Version => "4";
+    public string Version => "5";
 
     public string Configuration => "links=2";
 
@@ -285,17 +290,17 @@ public sealed partial class GitHubLinks(IGitHubClient github) : IHandler
 
         if (links.Count == 0 && html is not null)
         {
-            await FindByKeywordsAsync(html, links, cancellationToken);
+            await FindByKeywordsAsync(caption, html, links, cancellationToken);
         }
     }
 
     /// <summary>The page keywords (#348): owner/repo pairs of single keyword tokens, then one name search. Only meta[name=keywords] is read, never a comment.</summary>
-    private async Task FindByKeywordsAsync(string html, List<ItemLink> links, CancellationToken cancellationToken)
+    private async Task FindByKeywordsAsync(string caption, string html, List<ItemLink> links, CancellationToken cancellationToken)
     {
         var content = new HtmlParser().ParseDocument(html).QuerySelectorAll("meta[name]")
             .FirstOrDefault(m => string.Equals(m.GetAttribute("name"), "keywords", StringComparison.OrdinalIgnoreCase))?.GetAttribute("content");
         var candidates = (content ?? "").Split(',').Select(k => k.Trim()).Take(MaxKeywords)
-            .Where(k => KeywordName().IsMatch(k) && !StopWords.Contains(k)).Take(MaxKeywordCandidates).ToList();
+            .Where(k => KeywordName().IsMatch(k) && !StopWords.Contains(k) && !GenericKeywords.Contains(k)).Take(MaxKeywordCandidates).ToList();
         foreach (var owner in candidates)
         {
             foreach (var repo in candidates.Where(r => !r.Equals(owner, StringComparison.OrdinalIgnoreCase)))
@@ -308,8 +313,10 @@ public sealed partial class GitHubLinks(IGitHubClient github) : IHandler
             }
         }
 
-        if (candidates.Count > 0 && (await github.SearchReposAsync($"{candidates[0]} in:name", 5, cancellationToken))
-                .FirstOrDefault(r => r.FullName.Split('/')[^1].Equals(candidates[0], StringComparison.OrdinalIgnoreCase)) is { } match)
+        var words = WordsOf(caption);
+        if ((candidates.FirstOrDefault(words.Contains) ?? candidates.FirstOrDefault()) is { } name
+            && (await github.SearchReposAsync($"{name} in:name", 5, cancellationToken))
+                .FirstOrDefault(r => r.FullName.Split('/')[^1].Equals(name, StringComparison.OrdinalIgnoreCase)) is { } match)
         {
             Add(links, match, match.Stars >= MinKeywordStars ? LinkStatus.Confirmed : LinkStatus.Guess);
         }
@@ -318,13 +325,15 @@ public sealed partial class GitHubLinks(IGitHubClient github) : IHandler
     private async Task FindByAuthorAsync(string caption, string author, List<ItemLink> links, CancellationToken cancellationToken)
     {
         // The query holds only the author: GitHub search ANDs words, so caption words would find nothing.
-        var words = Token().Matches(caption).Select(m => m.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var words = WordsOf(caption);
         var repos = await github.SearchReposAsync($"user:{author}", MaxAuthorRepos, cancellationToken);
         foreach (var match in repos.Where(r => r.FullName.Split('/')[^1] is var name && !StopWords.Contains(name) && words.Contains(name)).Take(MaxAuthorMatches))
         {
             Add(links, match, LinkStatus.Confirmed);
         }
     }
+
+    private static HashSet<string> WordsOf(string caption) => Token().Matches(caption).Select(m => m.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private static void Add(List<ItemLink> links, GitHubRepo repo, string status)
     {
