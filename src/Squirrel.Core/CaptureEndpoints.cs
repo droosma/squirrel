@@ -85,7 +85,8 @@ public sealed class CaptureEndpoints(CaptureService service, AllowList allowList
             return denied;
         }
 
-        return await service.GetAsync(owners.ScopeFor(caller!), id, cancellationToken) is { } item ? new EndpointResult(200, item) : NotFound(id);
+        // The owner is stored, never returned (D97). Cosmos serializes the same record, so clear it on the response only.
+        return await service.GetAsync(owners.ScopeFor(caller!), id, cancellationToken) is { } item ? new EndpointResult(200, item with { Owner = null }) : NotFound(id);
     }
 
     /// <summary>PATCH /api/captures/{id}: 200 with the list item after the change. The body is validated before the item is looked up.</summary>
