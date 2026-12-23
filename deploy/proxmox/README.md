@@ -248,7 +248,7 @@ The script updates a container in these steps:
    The wait uses the install scripts of the new release, from `../install` next to `squirrel.sh` or else downloaded from the
    release tag. With `--tarball`, when they cannot be downloaded, it warns and updates without the wait.
 4. It runs `squirrel-backup`, checks again that no job runs, and takes a snapshot `squirrel_<yyyymmddHHMMSS>` (`pct snapshot`).
-   On a storage without snapshots, it warns and goes on.
+   On a storage without snapshots, it warns and goes on. When the snapshot fails for another reason, it stops before the update.
 5. It runs `squirrel-update`. After a good update it deletes the snapshot. After a failed one it keeps the snapshot and prints
    what to do: check `squirrel-status` first (`squirrel-update` switches back by itself), then `pct delsnapshot` or `pct rollback`.
 
