@@ -158,6 +158,7 @@ public static class SetupGate
         services.AddSingleton<SetupMode>();
         services.AddSingleton<SetupUnlock>();
         services.AddSingleton<SetupTickets>();
+        services.AddSingleton<SetupClaim>();
         services.PostConfigure<HostFilteringOptions>(options => options.AllowedHosts = ["*"]);
     }
 

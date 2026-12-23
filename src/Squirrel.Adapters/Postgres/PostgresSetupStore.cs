@@ -3,7 +3,7 @@ using Squirrel.Core;
 
 namespace Squirrel.Adapters.Postgres;
 
-/// <summary>SetupStore adapter: the one-row table setup_state (D124). Changes of one database are safe across processes.</summary>
+/// <summary>SetupStore adapter: the one-row table setup_state (D124); a claim also writes users and instance_settings (D127). Changes of one database are safe across processes.</summary>
 public sealed class PostgresSetupStore(IDbContextFactory<SquirrelDbContext> factory, TimeProvider time) : ISetupStore
 {
     public async Task<string> NewKeyAsync(TimeSpan lifetime, CancellationToken ct)
@@ -54,5 +54,37 @@ public sealed class PostgresSetupStore(IDbContextFactory<SquirrelDbContext> fact
             INSERT INTO setup_state (id, reopened, completed_at) VALUES (1, FALSE, {now})
             ON CONFLICT (id) DO UPDATE SET key_hash = NULL, key_expires_at = NULL, reopened = FALSE, completed_at = excluded.completed_at
             """, ct);
+    }
+
+    public async Task<bool> ClaimAsync(string epoch, AppUser admin, Func<StoredSetting?, StoredSetting?> instanceOwner, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        // The row stays locked until the commit, so a second claim waits and then sees that setup is completed.
+        var row = (await db.SetupStates.FromSql($"SELECT * FROM setup_state WHERE id = 1 FOR UPDATE").AsNoTracking().ToListAsync(ct)).SingleOrDefault();
+        if (row?.Epoch != epoch
+            || (!row.Reopened && await db.Users.AnyAsync(u => u.Role == UserRole.Admin && u.Status == UserStatus.Active, ct)))
+        {
+            return false;
+        }
+
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO users (provider, user_id, login, name, role, status, created_at)
+            VALUES ({admin.Provider}, {admin.UserId}, {admin.Login}, {admin.Name}, {PostgresUserStore.Text(UserRole.Admin)},
+                {PostgresUserStore.Text(UserStatus.Active)}, {admin.CreatedAt.ToUniversalTime()})
+            ON CONFLICT (provider, user_id) DO UPDATE SET role = excluded.role, status = excluded.status
+            """, ct);
+
+        var stored = await db.InstanceSettings.AsNoTracking().SingleOrDefaultAsync(r => r.Name == SettingsCatalogue.InstanceOwner, ct);
+        if (instanceOwner(stored is null ? null : new StoredSetting(stored.Name, stored.Data, stored.Last4, stored.UpdatedAt)) is { } setting)
+        {
+            await PostgresSettingsStore.NextVersionAsync(db, ct);
+            await PostgresSettingsStore.UpsertAsync(db, SettingsCatalogue.InstanceOwner, setting, ct);
+        }
+
+        var now = time.GetUtcNow().ToUniversalTime();
+        await db.Database.ExecuteSqlAsync($"UPDATE setup_state SET key_hash = NULL, key_expires_at = NULL, reopened = FALSE, completed_at = {now} WHERE id = 1", ct);
+        await transaction.CommitAsync(ct);
+        return true;
     }
 }

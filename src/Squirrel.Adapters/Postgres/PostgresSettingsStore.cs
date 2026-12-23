@@ -24,12 +24,8 @@ public sealed class PostgresSettingsStore(IDbContextFactory<SquirrelDbContext> f
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        // First: it locks the version row until the commit, so writes run one at a time. The first write creates the row.
-        var version = (await db.Database.SqlQuery<long>($"""
-            INSERT INTO instance_settings_version (id, version) VALUES (1, 1)
-            ON CONFLICT (id) DO UPDATE SET version = instance_settings_version.version + 1
-            RETURNING version AS "Value"
-            """).ToListAsync(ct)).Single();
+        // First: it locks the version row until the commit, so writes run one at a time.
+        var version = await NextVersionAsync(db, ct);
         foreach (var (name, setting) in changes)
         {
             if (setting is null)
@@ -38,15 +34,26 @@ public sealed class PostgresSettingsStore(IDbContextFactory<SquirrelDbContext> f
             }
             else
             {
-                await db.Database.ExecuteSqlAsync($"""
-                    INSERT INTO instance_settings (name, data, last4, updated_at)
-                    VALUES ({name}, {setting.Data}, {setting.Last4}, {setting.UpdatedAt.ToUniversalTime()})
-                    ON CONFLICT (name) DO UPDATE SET data = excluded.data, last4 = excluded.last4, updated_at = excluded.updated_at
-                    """, ct);
+                await UpsertAsync(db, name, setting, ct);
             }
         }
 
         await transaction.CommitAsync(ct);
         return version;
     }
+
+    /// <summary>Raises the version, which the first write creates, and locks its row until the commit of the transaction.</summary>
+    internal static async Task<long> NextVersionAsync(SquirrelDbContext db, CancellationToken ct) =>
+        (await db.Database.SqlQuery<long>($"""
+            INSERT INTO instance_settings_version (id, version) VALUES (1, 1)
+            ON CONFLICT (id) DO UPDATE SET version = instance_settings_version.version + 1
+            RETURNING version AS "Value"
+            """).ToListAsync(ct)).Single();
+
+    internal static Task UpsertAsync(SquirrelDbContext db, string name, StoredSetting setting, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync($"""
+            INSERT INTO instance_settings (name, data, last4, updated_at)
+            VALUES ({name}, {setting.Data}, {setting.Last4}, {setting.UpdatedAt.ToUniversalTime()})
+            ON CONFLICT (name) DO UPDATE SET data = excluded.data, last4 = excluded.last4, updated_at = excluded.updated_at
+            """, ct);
 }

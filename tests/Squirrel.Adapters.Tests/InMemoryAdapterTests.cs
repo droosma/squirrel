@@ -144,5 +144,10 @@ public class InMemorySettingsStoreTests : SettingsStoreContract
 
 public class InMemorySetupStoreTests : SetupStoreContract
 {
-    protected override Task<ISetupStore> EmptyStoreAsync(TimeProvider time) => Task.FromResult<ISetupStore>(new InMemorySetupStore(time));
+    protected override Task<(ISetupStore Setup, IUserStore Users, ISettingsStore Settings)> EmptyStoresAsync(TimeProvider time)
+    {
+        var users = new InMemoryUserStore();
+        var settings = new InMemorySettingsStore();
+        return Task.FromResult<(ISetupStore, IUserStore, ISettingsStore)>((new InMemorySetupStore(time, users, settings), users, settings));
+    }
 }

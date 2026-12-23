@@ -10,8 +10,126 @@ public abstract class SetupStoreContract
 
     private readonly FakeClock clock = new();
 
-    /// <summary>An empty setup store that reads the given clock.</summary>
-    protected abstract Task<ISetupStore> EmptyStoreAsync(TimeProvider time);
+    /// <summary>An empty setup store that reads the given clock, with the empty user and settings stores that its claim writes.</summary>
+    protected abstract Task<(ISetupStore Setup, IUserStore Users, ISettingsStore Settings)> EmptyStoresAsync(TimeProvider time);
+
+    protected async Task<ISetupStore> EmptyStoreAsync(TimeProvider time) => (await EmptyStoresAsync(time)).Setup;
+
+    private AppUser Person(string id) => new("github", id, null, null, UserRole.Admin, UserStatus.Active, clock.Now);
+
+    private StoredSetting Owner(string value) => new(SettingsCatalogue.InstanceOwner, System.Text.Encoding.UTF8.GetBytes(value), null, clock.Now);
+
+    private static async Task<string> OpenAsync(ISetupStore store)
+    {
+        await store.NewKeyAsync(Day, Ct);
+        return (await store.GetAsync(Ct)).Epoch!;
+    }
+
+    [Fact]
+    public async Task A_claim_adds_the_admin_stores_the_setting_and_completes_setup()
+    {
+        var (setup, users, settings) = await EmptyStoresAsync(clock);
+        var epoch = await OpenAsync(setup);
+        StoredSetting? seen = Owner("not called");
+
+        Assert.True(await setup.ClaimAsync(epoch, Person("1"), stored =>
+        {
+            seen = stored;
+            return Owner("github:1");
+        }, Ct));
+
+        Assert.Null(seen);
+        Assert.Equal([Person("1")], await users.ListAsync(Ct));
+        var (version, all) = await settings.ReadAsync(Ct);
+        Assert.Equal((1L, "github:1"), (version, System.Text.Encoding.UTF8.GetString(Assert.Single(all).Data)));
+        Assert.Equal(new SetupState(false, epoch, clock.Now), await setup.GetAsync(Ct));
+    }
+
+    [Theory]
+    [InlineData(UserRole.User, UserStatus.Active)]
+    [InlineData(UserRole.User, UserStatus.Blocked)]
+    [InlineData(UserRole.User, UserStatus.Requested)]
+    [InlineData(UserRole.Admin, UserStatus.Declined)]
+    public async Task A_claim_makes_a_stored_user_an_active_admin(UserRole role, UserStatus status)
+    {
+        var (setup, users, _) = await EmptyStoresAsync(clock);
+        var stored = new AppUser("github", "1", "octocat", "The Octocat", role, status, DateTimeOffset.UnixEpoch);
+        await users.AddAsync(stored, Ct);
+
+        Assert.True(await setup.ClaimAsync(await OpenAsync(setup), Person("1"), _ => null, Ct));
+
+        Assert.Equal([stored with { Role = UserRole.Admin, Status = UserStatus.Active }], await users.ListAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_second_claim_changes_nothing()
+    {
+        var (setup, users, settings) = await EmptyStoresAsync(clock);
+        var epoch = await OpenAsync(setup);
+        await setup.ClaimAsync(epoch, Person("1"), _ => Owner("github:1"), Ct);
+
+        Assert.False(await setup.ClaimAsync(epoch, Person("2"), _ => Owner("github:2"), Ct));
+
+        Assert.Equal([Person("1")], await users.ListAsync(Ct));
+        Assert.Equal(1L, (await settings.ReadAsync(Ct)).Version);
+    }
+
+    [Fact]
+    public async Task Two_claims_at_the_same_moment_make_one_admin()
+    {
+        var (setup, users, _) = await EmptyStoresAsync(clock);
+        for (var round = 0; round < 10; round++)
+        {
+            var epoch = await OpenAsync(setup);
+            var before = (await users.ListAsync(Ct)).Count;
+
+            var results = await Task.WhenAll(new[] { "a", "b" }.Select(id =>
+                Task.Run(() => setup.ClaimAsync(epoch, Person($"{id}{round}"), _ => null, Ct))));
+
+            Assert.Equal([false, true], results.Order());
+            Assert.Equal(before + 1, (await users.ListAsync(Ct)).Count);
+        }
+    }
+
+    [Fact]
+    public async Task A_claim_needs_the_epoch_of_the_current_key()
+    {
+        var (setup, users, _) = await EmptyStoresAsync(clock);
+        Assert.False(await setup.ClaimAsync("", Person("1"), _ => null, Ct));
+        var old = await OpenAsync(setup);
+        var epoch = await OpenAsync(setup);
+
+        Assert.False(await setup.ClaimAsync(old, Person("1"), _ => null, Ct));
+
+        Assert.Empty(await users.ListAsync(Ct));
+        Assert.True((await setup.GetAsync(Ct)).Reopened);
+        Assert.True(await setup.ClaimAsync(epoch, Person("1"), _ => null, Ct));
+    }
+
+    [Fact]
+    public async Task A_claim_after_completion_needs_a_server_without_an_admin()
+    {
+        var (setup, users, _) = await EmptyStoresAsync(clock);
+        var epoch = await OpenAsync(setup);
+        await setup.CompleteAsync(Ct);
+        Assert.True(await setup.ClaimAsync(epoch, Person("1"), _ => null, Ct));
+        Assert.False(await setup.ClaimAsync(epoch, Person("2"), _ => null, Ct));
+        Assert.Single(await users.ListAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_claim_that_fails_changes_nothing()
+    {
+        var (setup, users, settings) = await EmptyStoresAsync(clock);
+        var epoch = await OpenAsync(setup);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => setup.ClaimAsync(epoch, Person("1"), _ => throw new InvalidOperationException("stop"), Ct));
+
+        Assert.Empty(await users.ListAsync(Ct));
+        Assert.Equal(0L, (await settings.ReadAsync(Ct)).Version);
+        Assert.True((await setup.GetAsync(Ct)).Reopened);
+    }
 
     [Fact]
     public async Task An_empty_store_is_not_open_and_no_key_works()

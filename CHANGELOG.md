@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Added
 
+- `POST /setup/claim` of a self-hosted server gives a sign-in address with a ticket that works once for 10 minutes (#611). The person who signs in with it becomes an active admin, and the instance owner when none is set; setup is then closed and the server asks to close the setup port. A sign-in without a valid ticket gives no access. After the instance owner is stored, the web host and the worker restart. The setup steps are not on the page yet.
 - The setup routes of a self-hosted server save and check the settings one step at a time (#610). A check of the public address through nginx names what is wrong: the proxy address, HTTPS or the host name. `POST /setup/apply` restarts the web host, and the setup session stays valid. The setup steps are not on the page yet.
 - An admin of a self-hosted server changes the public address, the logins, the Claude token and the media settings on the Settings page (#603). Each section has Check and Save; after Save the page waits for the restart and shows the new state. A secret field is always empty.
 - An admin of a self-hosted server can read, check and save the settings with `GET` and `PUT /api/settings` and `POST /api/settings/check` (#602). No answer and no log line holds a secret. The check asks GitHub or Microsoft whether a client id and secret work, and a save that would leave no working login is refused. After a save the web host and the worker restart. There is no screen yet.

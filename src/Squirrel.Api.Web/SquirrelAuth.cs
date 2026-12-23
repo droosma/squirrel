@@ -113,7 +113,14 @@ public static class SquirrelAuth
             }
 #endif
 
-            return Results.Challenge(new AuthenticationProperties { RedirectUri = target }, [provider]);
+            var properties = new AuthenticationProperties { RedirectUri = target };
+            // The ticket of the setup wizard goes through the protected login state, not through a cookie (D127).
+            if (context.Request.Query[SetupClaim.Parameter].ToString() is { Length: > 0 } ticket)
+            {
+                properties.Items[SetupClaim.Parameter] = ticket;
+            }
+
+            return Results.Challenge(properties, [provider]);
         });
 
         // Logout changes state, so it is a POST from this site (SEC-3). GET shows a page with the logout button, so old links still work.
@@ -256,17 +263,25 @@ public static class SquirrelAuth
             CookieAuthenticationDefaults.AuthenticationScheme));
 
     /// <summary>Replaces the provider's claims with the immutable id and a display name, and makes the cookie persistent.</summary>
-    private static Task SignInAs(TicketReceivedContext context, string provider, string? userId, string? name)
+    private static async Task SignInAs(TicketReceivedContext context, string provider, string? userId, string? name)
     {
         if (string.IsNullOrEmpty(userId))
         {
             context.Fail($"The {provider} login returned no user id.");
-            return Task.CompletedTask;
+            return;
         }
 
         context.Principal = Principal(provider, userId, name);
         context.Properties!.IsPersistent = true;
-        return Task.CompletedTask;
+
+        // A host that cannot run setup has no SetupClaim.
+        if (context.Properties.Items.TryGetValue(SetupClaim.Parameter, out var ticket) && ticket is not null
+            && context.HttpContext.RequestServices.GetService<SetupClaim>() is { } claim)
+        {
+            // Not part of the login cookie.
+            context.Properties.Items.Remove(SetupClaim.Parameter);
+            await claim.RedeemAsync(ticket, new CallerIdentity(provider, userId, name), context.HttpContext.RequestAborted);
+        }
     }
 
     private static Task LoginFailed(RemoteFailureContext context)

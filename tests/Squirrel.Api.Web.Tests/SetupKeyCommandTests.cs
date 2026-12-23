@@ -10,7 +10,7 @@ namespace Squirrel.Tests;
 public sealed class SetupKeyCommandTests : IDisposable
 {
     private readonly ServiceProvider services = new ServiceCollection()
-        .AddSingleton<ISetupStore>(new InMemorySetupStore(TimeProvider.System))
+        .AddSingleton<ISetupStore>(new InMemorySetupStore(TimeProvider.System, new InMemoryUserStore(), new InMemorySettingsStore()))
         .AddSingleton<IUserStore, InMemoryUserStore>()
         .BuildServiceProvider();
 

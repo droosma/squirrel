@@ -203,10 +203,10 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
 [Trait("Backend", "Postgres")]
 public class PostgresSetupStoreTests(PostgresDatabase database) : SetupStoreContract, IClassFixture<PostgresDatabase>
 {
-    protected override async Task<ISetupStore> EmptyStoreAsync(TimeProvider time)
+    protected override async Task<(ISetupStore Setup, IUserStore Users, ISettingsStore Settings)> EmptyStoresAsync(TimeProvider time)
     {
         await database.TruncateAsync();
-        return new PostgresSetupStore(database.Contexts, time);
+        return (new PostgresSetupStore(database.Contexts, time), new PostgresUserStore(database.Contexts), new PostgresSettingsStore(database.Contexts));
     }
 
     [Fact]
