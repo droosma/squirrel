@@ -754,6 +754,14 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("beat_at");
 
+                    b.Property<string>("MediaReason")
+                        .HasColumnType("text")
+                        .HasColumnName("media_reason");
+
+                    b.Property<string>("MediaState")
+                        .HasColumnType("text")
+                        .HasColumnName("media_state");
+
                     b.HasKey("Worker")
                         .HasName("pk_worker_heartbeats");
 

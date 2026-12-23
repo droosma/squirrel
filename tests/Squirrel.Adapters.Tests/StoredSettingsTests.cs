@@ -86,6 +86,32 @@ public sealed class StoredSettingsTests : IDisposable
 
     [Theory]
     [Trait("Backend", "Postgres")]
+    [InlineData(null, "/opt/squirrel/current/whisper/whisper-cli", "/var/lib/squirrel-models/ggml-small.bin")]
+    [InlineData("/srv/model.bin", "/opt/squirrel/current/whisper/whisper-cli", "/srv/model.bin")]
+    public async Task A_stored_media_on_gives_the_whisper_paths_that_the_server_files_do_not_have(string? serverModel, string binary, string model)
+    {
+        var database = await DatabaseAsync(key, ("media.enabled", "true"), ("speech.endpoint", "https://speech.example.com"));
+
+        var config = await LoadAsync(database, serverModel is null ? [] : [("Media:WhisperModelPath", serverModel)]);
+
+        // A speech endpoint without its key counts as nothing, so the transcriber stays whisper.
+        Assert.Equal(("true", binary, model, (string?)null, (string?)null),
+            (config["Media:Enabled"], config["Media:WhisperPath"], config["Media:WhisperModelPath"], config["Media:Transcriber"], config["Media:AzureSpeech:Endpoint"]));
+    }
+
+    [Fact]
+    [Trait("Backend", "Postgres")]
+    public async Task A_stored_media_on_with_both_speech_values_gives_no_whisper_paths()
+    {
+        var database = await DatabaseAsync(key, ("media.enabled", "true"), ("speech.endpoint", "https://speech.example.com"), ("speech.key", "stored-key"));
+
+        var config = await LoadAsync(database);
+
+        Assert.Equal(("azure-speech", (string?)null), (config["Media:Transcriber"], config["Media:WhisperModelPath"]));
+    }
+
+    [Theory]
+    [Trait("Backend", "Postgres")]
     [InlineData(null)]
     [InlineData(16)]
     public async Task Without_a_usable_key_file_the_server_values_count_and_nothing_is_watched(int? length)

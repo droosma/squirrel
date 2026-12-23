@@ -111,6 +111,17 @@ The names and configuration keys are in `docs/capture-contract.md` "Setting name
 - A stored `claude.token` is not given to Claude Code through the environment of the worker. At start the worker writes it to `/run/squirrel-claude/token` (D122), and removes that file when no token is stored. When the stored settings cannot be read, it leaves the file as it is. `squirrel-claude-run.sh` uses the file when it exists, else `claude.env`. When a start changes the file (new, other or removed token), the worker queues a `reprocess` job for every item in `blocked-auth`, archived items included, with `fromStep` = the step of its latest problem result. Before it changes the file the worker writes the empty marker `token.requeue` next to it, and removes the marker when every item is queued; a start that finds the marker queues them again, so an error or a stop partway loses none. A reboot clears the file, so the first start after it counts a stored token as new.
 - For a root action the web host leaves an empty file in the request folder (D121).
 
+### Media and the speech model (D129)
+
+A stored `media.enabled` = `true` gives `Media:Enabled`. Unless both speech values are stored, it also gives `Media:WhisperPath` and `Media:WhisperModelPath` (the paths of the installer) where the configuration has none. The speech values count only when both are stored: they then give `Media:Transcriber` = `azure-speech`, the endpoint and the key.
+
+The model is **missing** when media is on, the transcriber is `whisper`, `Media:WhisperModelPath` is set and no file is there.
+
+- At start, a web host that finds the model missing leaves the request `whisper-model` in `Requests:Folder` (default `/var/lib/squirrel/requests`). A host without that folder leaves nothing.
+- A worker that finds the model missing runs as with media off: pages are processed and media items get the handlers without media. It looks for the model every 5 seconds. When the file is there, it finishes the current job and stops, and systemd starts it with media on.
+- The action `whisper-model` needs 1 GB of free disk space. When it fails, it writes the reason to `<model path>.failed`; a new attempt removes that file. The nightly OS update and the next web host start (also after a save) try again.
+- The worker heartbeat carries the media state ("Worker heartbeat").
+
 ## Owner backfill (D97 to D101)
 
 Job kind `owner-backfill` gives the items that were stored before item ownership (capture contract v8) the owner they get at read time. Like `distil-backfill`, it is not per item: `itemId` is the literal `owner-backfill`. It runs in the default lane:
@@ -576,5 +587,6 @@ Index `(owner_provider, owner_user_id, created_at desc)`. No foreign key to `cap
 
 ## Worker heartbeat (D37, BUG-8)
 
-The worker writes a heartbeat every 30 seconds: PostgreSQL table `worker_heartbeats` (`worker` = `pipeline`, `beat_at`).
-The web host's `/health` (on PostgreSQL) has a check `worker`: `Healthy` when the latest beat is at most 2 minutes old, else `Degraded` (the HTTP status stays 200). The detailed answer adds `worker` = `{ "lastBeatAt": "...", "ageSeconds": n }`, or null when no worker ever wrote one.
+The worker writes a heartbeat every 30 seconds: PostgreSQL table `worker_heartbeats` (`worker` = `pipeline`, `beat_at`, `media_state`, `media_reason`).
+`media_state` is `off` (media is off), `downloading` (the model is missing, D129), `ready` (the media handlers run) or `failed` (the model is missing and the download failed; `media_reason` says why). A beat of an older release has no state.
+The web host's `/health` (on PostgreSQL) has a check `worker`: `Healthy` when the latest beat is at most 2 minutes old, else `Degraded` (the HTTP status stays 200). The detailed answer adds `worker` = `{ "lastBeatAt": "...", "ageSeconds": n, "media": "off" }`, or null when no worker ever wrote one. `media` is the media state and is left out when the beat has none; with `failed`, `mediaReason` follows.

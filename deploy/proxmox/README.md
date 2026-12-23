@@ -205,6 +205,8 @@ The installer does not ask for the instance owner (`Auth:Owner`, D99). The worke
 
   The web host never runs as root (D121). It asks for a root action with an empty file in `/var/lib/squirrel/requests` (owner `squirrel`, 0700). `squirrel-requests.path` starts `squirrel-requests.service`, which removes the file and runs the action of its name: `whisper-model` or `close-setup` (nothing to close yet). It deletes any other name. Log: `journalctl -u squirrel-requests`.
 
+  The web host asks for `whisper-model` when media is on without Azure Speech and the model is missing (D129). The action needs 1 GB of free disk space. Meanwhile the worker processes pages without media, and it restarts when the model is there. A failed download leaves its reason in `/var/lib/squirrel-models/ggml-small.bin.failed` (also in the detailed `/health`); the nightly OS update and the next start of the web host try again.
+
 - Releases in `/opt/squirrel/releases/<version>/` (`app/` and `worker/`), owned by root and read-only for the services.
   `/opt/squirrel/current` is a symlink to the active release.
 - Firewall (nftables, `/etc/nftables.d/squirrel.nft`) with a base ruleset that the installer writes in `/etc/nftables.conf` (inbound policy drop, established traffic, loopback, ICMP):

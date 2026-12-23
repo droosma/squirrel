@@ -342,19 +342,43 @@ ensure_browser() {
     ensure_children
 }
 
-# D84: the pinned whisper model (sha256 from the current release). No-op when the file matches; fails closed and leaves no file on a mismatch.
+MODEL_DIR=/var/lib/squirrel-models
+MODEL_MIN_FREE_KB=1048576
+
+# The worker shows this reason (D129).
+model_failed() {
+    echo "$1" > "$MODEL_DIR/ggml-small.bin.failed"
+    chmod 0644 "$MODEL_DIR/ggml-small.bin.failed"
+    die "$1"
+}
+
+# D84: the pinned whisper model (sha256 from the current release). No-op when the file matches; fails closed and leaves no model on a mismatch.
+# A failure leaves ggml-small.bin.failed with the reason; a new attempt removes it (D129).
 # SQUIRREL_WHISPER_MODEL_URL is a test hook (a file:// URL works with curl).
 ensure_whisper_model() {
-    local dir=/var/lib/squirrel-models model want url="${SQUIRREL_WHISPER_MODEL_URL:-https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin}"
-    model="$dir/ggml-small.bin"
-    read -r want _ < "$ROOT/current/whisper/ggml-small.bin.sha256" || die "the current release has no ggml-small.bin.sha256"
+    local model="$MODEL_DIR/ggml-small.bin" want free url="${SQUIRREL_WHISPER_MODEL_URL:-https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin}"
+    mkdir -p "$MODEL_DIR"
+    chmod 0755 "$MODEL_DIR"
+    # The request unit and the nightly job can run at the same time.
+    exec 9> "$MODEL_DIR/.lock"
+    flock 9
+    rm -f "$model.failed"
+    read -r want _ < "$ROOT/current/whisper/ggml-small.bin.sha256" || model_failed "the current release has no ggml-small.bin.sha256"
     if [ -f "$model" ] && [ "$(sha256sum "$model" | cut -d ' ' -f 1)" = "$want" ]; then return 0; fi
-    mkdir -p "$dir"
+    free="$(df -Pk "$MODEL_DIR" | awk 'NR == 2 { print $4 }')"
+    [ "$free" -ge "$MODEL_MIN_FREE_KB" ] || model_failed "not enough free disk space for the model: $((free / 1024)) MB free, 1024 MB needed"
     echo "model:       downloading ggml-small.bin"
-    curl -fsSL --retry 3 -o "$model.part" "$url" || { rm -f "$model.part"; die "model download failed"; }
-    [ "$(sha256sum "$model.part" | cut -d ' ' -f 1)" = "$want" ] || { rm -f "$model.part"; die "ggml-small.bin does not match the pinned SHA-256"; }
+    # A stalled download fails, so that it can be tried again.
+    curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1000 --speed-time 120 -o "$model.part" "$url" || { rm -f "$model.part"; model_failed "model download failed"; }
+    [ "$(sha256sum "$model.part" | cut -d ' ' -f 1)" = "$want" ] || { rm -f "$model.part"; model_failed "ggml-small.bin does not match the pinned SHA-256"; }
     chmod 0644 "$model.part"
     mv "$model.part" "$model"
+}
+
+# D129: the nightly job tries a failed download again. A process of its own, so a failure does not stop the OS update.
+retry_whisper_model() {
+    [ -e "$MODEL_DIR/ggml-small.bin.failed" ] || return 0
+    bash "$LIB_DIR/squirrel.sh" whisper-model || echo "warning: the whisper model is still missing, the next nightly job retries" >&2
 }
 
 WORKER_ENV=/etc/squirrel/worker.env
@@ -764,6 +788,7 @@ cmd_backup() {
 # Claude Code is a pinned binary (#375), so apt upgrade does not touch it.
 cmd_os_upgrade() {
     local before after
+    retry_whisper_model
     before="$(dpkg-query -W | md5sum)"
     ensure_runtime
     apt_get update

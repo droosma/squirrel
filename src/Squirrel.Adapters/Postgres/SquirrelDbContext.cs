@@ -304,6 +304,10 @@ public sealed class WorkerHeartbeatRow
     public required string Worker { get; set; }
 
     public DateTimeOffset BeatAt { get; set; }
+
+    public string? MediaState { get; set; }
+
+    public string? MediaReason { get; set; }
 }
 
 /// <summary>One stored setting (SettingsStore).</summary>

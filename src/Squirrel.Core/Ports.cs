@@ -104,13 +104,36 @@ public static class WorkerHeartbeat
     public static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(2);
 }
 
-/// <summary>Outbound port: worker heartbeats (D37, BUG-8). One timestamp per worker name; a new beat replaces the old one.</summary>
+/// <summary>Whether the worker runs media (D129). <see cref="Downloading"/> and <see cref="Failed"/>: media is on, but the speech model is missing.</summary>
+public enum MediaState
+{
+    Off,
+    Downloading,
+    Ready,
+    Failed,
+}
+
+/// <summary>The media state of the worker. <paramref name="Reason"/> says why it is <see cref="MediaState.Failed"/>.</summary>
+public sealed record MediaStatus(MediaState State, string? Reason = null);
+
+/// <summary>The latest heartbeat of a worker. <paramref name="Media"/> is null for a beat without a media state.</summary>
+public sealed record Heartbeat(DateTimeOffset At, MediaStatus? Media = null);
+
+/// <summary>The local speech model of media (D84, D129).</summary>
+public static class SpeechModel
+{
+    /// <summary>True when media is on and its transcriber needs the model file at <paramref name="path"/>, which is not there.</summary>
+    public static bool IsMissing(bool mediaEnabled, string transcriber, string path) =>
+        mediaEnabled && transcriber == "whisper" && path.Length > 0 && !File.Exists(path);
+}
+
+/// <summary>Outbound port: worker heartbeats (D37, BUG-8). One beat per worker name; a new beat replaces the old one.</summary>
 public interface IHeartbeatStore
 {
-    Task BeatAsync(string worker, DateTimeOffset at, CancellationToken cancellationToken);
+    Task BeatAsync(string worker, Heartbeat beat, CancellationToken cancellationToken);
 
     /// <summary>The latest beat of the worker, or null when it never wrote one.</summary>
-    Task<DateTimeOffset?> LastBeatAsync(string worker, CancellationToken cancellationToken);
+    Task<Heartbeat?> LastBeatAsync(string worker, CancellationToken cancellationToken);
 }
 
 /// <summary>

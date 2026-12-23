@@ -209,13 +209,22 @@ public static class HostSetup
     {
         public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken)
         {
-            if (await heartbeats.LastBeatAsync(WorkerHeartbeat.Pipeline, cancellationToken) is not { } last)
+            if (await heartbeats.LastBeatAsync(WorkerHeartbeat.Pipeline, cancellationToken) is not { } beat)
             {
                 return HealthCheckResult.Degraded("No worker heartbeat.");
             }
 
-            var age = time.GetUtcNow() - last;
-            var data = new Dictionary<string, object> { ["lastBeatAt"] = CaptureValidator.FormatTimestamp(last), ["ageSeconds"] = (long)age.TotalSeconds };
+            var age = time.GetUtcNow() - beat.At;
+            var data = new Dictionary<string, object> { ["lastBeatAt"] = CaptureValidator.FormatTimestamp(beat.At), ["ageSeconds"] = (long)age.TotalSeconds };
+            if (beat.Media is { } media)
+            {
+                data["media"] = media.State.ToString().ToLowerInvariant();
+                if (media.Reason is { } reason)
+                {
+                    data["mediaReason"] = reason;
+                }
+            }
+
             return age <= WorkerHeartbeat.MaxAge ? HealthCheckResult.Healthy(data: data) : HealthCheckResult.Degraded("The worker heartbeat is stale.", data: data);
         }
     }

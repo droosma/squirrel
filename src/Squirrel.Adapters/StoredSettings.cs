@@ -15,6 +15,9 @@ public static class StoredSettings
 {
     private const string DefaultKeyFile = "/etc/squirrel/settings.key";
     private const long Unreadable = -1;
+    // As write_env of squirrel-install.sh writes them.
+    private const string InstalledWhisperPath = "/opt/squirrel/current/whisper/whisper-cli";
+    private const string InstalledWhisperModelPath = "/var/lib/squirrel-models/ggml-small.bin";
 
     /// <summary>
     /// Adds the stored settings as the last configuration source, so a stored value wins over every other source. Call it before the
@@ -29,7 +32,27 @@ public static class StoredSettings
         }
 
         IConfigurationBuilder builder = config;
-        builder.Add(await ReadAsync(connectionString, config["Settings:KeyFile"] is { Length: > 0 } path ? path : DefaultKeyFile, ct));
+        var source = await ReadAsync(connectionString, config["Settings:KeyFile"] is { Length: > 0 } path ? path : DefaultKeyFile, ct);
+        AddWhisperPaths(source.InitialData, config);
+        builder.Add(source);
+    }
+
+    /// <summary>D129: a stored "media on" without Azure Speech runs whisper, with the paths of the installer where the files have none.</summary>
+    private static void AddWhisperPaths(Dictionary<string, string?> values, IConfiguration server)
+    {
+        if (values.GetValueOrDefault("Media:Enabled") != "true" || values.ContainsKey("Media:AzureSpeech:Key"))
+        {
+            return;
+        }
+
+        foreach (var (name, installed) in new[] { ("WhisperPath", InstalledWhisperPath), ("WhisperModelPath", InstalledWhisperModelPath) })
+        {
+            // The old YouTube:* name counts too (D84).
+            if (string.IsNullOrEmpty(server["Media:" + name]) && string.IsNullOrEmpty(server["YouTube:" + name]))
+            {
+                values["Media:" + name] = installed;
+            }
+        }
     }
 
     /// <summary>
@@ -119,9 +142,15 @@ public static class StoredSettings
             }
         }
 
+        // The speech pair counts only whole: one value alone must not mix with the other from the files.
         if (values.ContainsKey("Media:AzureSpeech:Endpoint") && values.ContainsKey("Media:AzureSpeech:Key"))
         {
             values["Media:Transcriber"] = "azure-speech";
+        }
+        else
+        {
+            values.Remove("Media:AzureSpeech:Endpoint");
+            values.Remove("Media:AzureSpeech:Key");
         }
 
         return new Source(version, warnings) { InitialData = values };
