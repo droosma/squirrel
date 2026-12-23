@@ -1,10 +1,14 @@
-# Capture contract v11
+# Capture contract v12
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v12
+
+v12 adds highlight marks to recall excerpts: each entry of `items` in `GET /api/recall`, in the MCP tool `recall` and in the `evidence` of an ask gets the field `highlights` (see "Highlight marks (v12)"). It is additive: `excerpt` stays plain text, no route or request body changes, and the `schemaVersion` of capture bodies stays 2.
 
 ## What is new in v11
 
@@ -208,7 +212,7 @@ Response 200:
 {
   "query": "kleppmann retries",
   "items":    [ { "id": "…", "title": "…", "sourceType": "web", "capturedAt": "…", "archived": false,
-                  "score": 0.82, "matchedIn": ["text", "note"], "excerpt": "…" } ],
+                  "score": 0.82, "matchedIn": ["text", "note"], "excerpt": "…", "highlights": [ { "start": 4, "end": 13 } ] } ],
   "claims":   [ { "itemId": "…", "text": "…", "score": 0.6 } ],
   "entities": [ { "id": "…", "name": "Martin Kleppmann", "type": "person", "itemIds": ["…"], "score": 0.5 } ],
   "topics":   [ { "id": "…", "name": "Distributed systems", "itemCount": 12, "score": 0.4 } ]
@@ -218,7 +222,7 @@ Response 200:
 | Field | Meaning |
 |---|---|
 | `query` | The `q` as sent. |
-| `items` | The matching items, highest `score` first. `matchedIn` lists the fields that matched, each of `title`, `note`, `summary`, `tags`, `text`, `claim`, `entity` or `topic`; a `displayTitle` match is reported as `title`. `title` is the item's `displayTitle` when it has one, else its `title` (the name the item list shows). `excerpt` shows the match in context as plain text, with no highlight marks, and holds at most 200 characters. An item that only the graph found (an entity or topic match) carries half the score of that hit; an item that only a claim found carries the claim's score. A group holds at most `limit` items. A claim, entity or topic hit counts for its items also when `limit` leaves it out of its own group. |
+| `items` | The matching items, highest `score` first. `matchedIn` lists the fields that matched, each of `title`, `note`, `summary`, `tags`, `text`, `claim`, `entity` or `topic`; a `displayTitle` match is reported as `title`. `title` is the item's `displayTitle` when it has one, else its `title` (the name the item list shows). `excerpt` shows the match in context as plain text, with no markup, and holds at most 200 characters. `highlights` marks the matched words in it (below). An item that only the graph found (an entity or topic match) carries half the score of that hit; an item that only a claim found carries the claim's score. A group holds at most `limit` items. A claim, entity or topic hit counts for its items also when `limit` leaves it out of its own group. |
 | `claims` | The matching claims, highest `score` first, each with the `itemId` of its source item. Only claims whose source item is one of the caller's items (the owner rule above) are returned. |
 | `entities` | The matching entities, highest `score` first, with the ids of the items that name them. |
 | `topics` | The matching topics, highest `score` first, with the number of items they hold. |
@@ -230,9 +234,19 @@ Response 200:
 | 401 | Not logged in | none (no redirect) |
 | 403 | Logged in, but not on the allow-list | none |
 
+### Highlight marks (v12)
+
+The marks are positions beside the text, not markup inside it: an `excerpt` can hold any characters of a web page, also `<b>`, and a client renders all of them as text.
+
+- `highlights` is an array of `{ "start", "end" }`. Both count UTF-16 code units from the first character of `excerpt`; `end` is exclusive.
+- The ranges are in order, do not overlap, are not empty and lie inside `excerpt`.
+- A range covers one occurrence in `excerpt` of a term to match of `q`: a whole word (a run of letters and digits, compared without case), or a quoted phrase from its first word to its last. Excluded terms are not marked. Ranges that overlap are one range.
+- `highlights` is `[]` when `excerpt` is null or holds no term, for example when the cut to 200 characters removed it.
+- The evidence of an ask answered before v12 is stored without `highlights`: a client reads the missing field as `[]`.
+
 ### MCP tool `recall` (v9)
 
-The `recall` tool (Tools table, marked **(v9)**) returns this same shape for the token's caller. Its parameters are `q` and `limit`, the route's query parameter names as in the Tools rule below. Every title, excerpt, claim text and entity or topic name is wrapped in the untrusted-content envelope ("Untrusted-content envelope"); the ids, `sourceType`, `capturedAt`, `archived`, `matchedIn`, `itemId`, `itemIds`, `itemCount` and `score` stay outside the wrapper, as do the echoed `query` (the caller's own text) and the entity `type`.
+The `recall` tool (Tools table, marked **(v9)**) returns this same shape for the token's caller. Its parameters are `q` and `limit`, the route's query parameter names as in the Tools rule below. Every title, excerpt, claim text and entity or topic name is wrapped in the untrusted-content envelope ("Untrusted-content envelope"); the ids, `sourceType`, `capturedAt`, `archived`, `matchedIn`, `itemId`, `itemIds`, `itemCount` and `score` stay outside the wrapper, as do the echoed `query` (the caller's own text) and the entity `type`. **(v12)** `highlights` also stays outside: its positions count in the excerpt inside the wrapper. When the cleaning of the envelope removes characters from an excerpt, the positions no longer fit and `highlights` is `[]`.
 
 ## What is new in v8
 

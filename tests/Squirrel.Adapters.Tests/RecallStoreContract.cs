@@ -386,6 +386,67 @@ public abstract class RecallStoreContract
         Assert.NotNull(hit.Excerpt);
         Assert.True(hit.Excerpt.Length <= 200);
         Assert.Contains("quantum", hit.Excerpt, StringComparison.Ordinal);
+        Assert.Equal(["quantum"], Marked(hit));
+    }
+
+    /// <summary>The marked parts of the excerpt, after a check that the ranges are in order, apart and inside it.</summary>
+    private static List<string> Marked(RecallItemHit hit)
+    {
+        var done = 0;
+        foreach (var range in hit.Highlights)
+        {
+            Assert.True(range.Start >= done && range.End > range.Start && range.End <= hit.Excerpt!.Length);
+            done = range.End;
+        }
+
+        return [.. hit.Highlights.Select(range => hit.Excerpt![range.Start..range.End])];
+    }
+
+    [Fact]
+    public async Task Highlights_mark_every_occurrence_of_each_term_as_a_whole_word_without_case()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("item-x", note: "Kafka and replication, not kafkaesque: KAFKA."));
+
+        var result = await SearchAsync(stores, "kafka replication -noise");
+
+        Assert.Equal(["Kafka", "replication", "KAFKA"], Marked(Assert.Single(result.Items)));
+    }
+
+    [Fact]
+    public async Task A_phrase_is_one_highlight_and_an_overlapping_word_joins_it()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("item-x", note: "An exact phrase, then exact words."));
+
+        var result = await SearchAsync(stores, "\"exact phrase\" or phrase");
+
+        Assert.Equal(["exact phrase"], Marked(Assert.Single(result.Items)));
+    }
+
+    [Fact]
+    public async Task Markup_in_a_field_is_no_highlight()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("item-x", note: "<i>kafka</i> & more"));
+
+        var result = await SearchAsync(stores, "kafka");
+
+        Assert.Equal(["kafka"], Marked(Assert.Single(result.Items)));
+    }
+
+    [Fact]
+    public async Task An_item_without_an_excerpt_has_no_highlights()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("item-x"));
+        var entity = await stores.Knowledge.UpsertEntityAsync(KnowledgeA, "person", "Martin Kleppmann", [], Ct);
+        Assert.True(await stores.Knowledge.AddLinkAsync(KnowledgeA, new KnowledgeLink("item-entity", "item-x", entity.Id, "owner"), Ct));
+
+        var hit = Assert.Single((await SearchAsync(stores, "kleppmann")).Items);
+
+        Assert.Null(hit.Excerpt);
+        Assert.Empty(hit.Highlights);
     }
 
     [Fact]
@@ -476,6 +537,7 @@ public abstract class RecallStoreContract
         var hit = Assert.Single(result.Items);
         Assert.Equal(["claim"], hit.MatchedIn);
         Assert.Contains("event sourcing", hit.Excerpt);
+        Assert.Equal(["sourcing"], Marked(hit));
     }
 
     [Fact]

@@ -44,7 +44,15 @@ public sealed record RecallItemHit(
     bool Archived,
     double Score,
     IReadOnlyList<string> MatchedIn,
-    string? Excerpt);
+    string? Excerpt)
+{
+    /// <summary>Where the terms to match stand in <see cref="Excerpt"/>, in order and without overlap (capture contract v12
+    /// "Highlight marks"). Empty for an ask answered before v12.</summary>
+    public IReadOnlyList<RecallHighlight> Highlights { get; init; } = [];
+}
+
+/// <summary>One marked range of an excerpt, in UTF-16 code units; <see cref="End"/> is exclusive.</summary>
+public sealed record RecallHighlight(int Start, int End);
 
 /// <summary>One matching claim, with the id of the item it is a statement from.</summary>
 public sealed record RecallClaimHit(string ItemId, string Text, double Score);

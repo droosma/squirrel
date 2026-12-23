@@ -156,7 +156,8 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
                 .ThenBy(hit => hit.Item.Id, StringComparer.Ordinal)
                 .Take(query.Limit)
                 .Select(hit => new RecallItemHit(hit.Item.Id, hit.Item.DisplayTitle ?? hit.Item.Title, hit.Item.SourceType, hit.Item.CapturedAt,
-                    hit.Item.ArchivedAt is not null, hit.Score, hit.MatchedIn, hit.Excerpt))
+                    hit.Item.ArchivedAt is not null, hit.Score, hit.MatchedIn, hit.Excerpt)
+                { Highlights = terms.Highlight(hit.Excerpt) })
                 .ToList(),
             claimMatches.Take(query.Limit).Select(match => new RecallClaimHit(match.Claim.ItemId, match.Claim.Text, match.Score)).ToList(),
             entityMatches.Take(query.Limit).ToList(),
@@ -373,6 +374,38 @@ internal sealed class RecallTerms
 
             literals.Clear();
         }
+    }
+
+    /// <summary>The ranges of every occurrence of a term to match in the excerpt, overlapping ones joined. Both
+    /// adapters mark their excerpts here (capture contract v12 "Highlight marks").</summary>
+    public IReadOnlyList<RecallHighlight> Highlight(string? excerpt)
+    {
+        if (excerpt is null)
+        {
+            return [];
+        }
+
+        var tokens = Tokenize(excerpt);
+        var spans = new List<RecallHighlight>();
+        for (var at = 0; at < tokens.Count; at++)
+        {
+            foreach (var term in Required.Where(term => term.StartsAt(tokens, at)))
+            {
+                var last = tokens[at + term.Words.Count - 1];
+                var start = tokens[at].Start;
+                var end = last.Start + last.Word.Length;
+                if (spans.Count > 0 && start < spans[^1].End)
+                {
+                    spans[^1] = spans[^1] with { End = Math.Max(spans[^1].End, end) };
+                }
+                else
+                {
+                    spans.Add(new RecallHighlight(start, end));
+                }
+            }
+        }
+
+        return spans;
     }
 
     /// <summary>

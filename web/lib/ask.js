@@ -84,7 +84,21 @@ function itemRow(item) {
   const when = Date.parse(item.capturedAt);
   if (!Number.isNaN(when)) meta.append(el('time', '', new Date(when).toLocaleDateString()));
   if (item.archived) meta.append(el('span', 'badge archived', 'archived'));
-  return row(anchor(item.title || 'Untitled', itemHref(item.id)), meta, el('p', 'excerpt', item.excerpt ?? ''));
+  return row(anchor(item.title || 'Untitled', itemHref(item.id)), meta, excerptLine(item));
+}
+
+// The excerpt with its highlights (contract v12) as <mark>: only text nodes, never HTML. A range that does not fit is left out.
+function excerptLine({ excerpt, highlights }) {
+  const text = excerpt ?? '';
+  const p = el('p', 'excerpt');
+  let done = 0;
+  for (const { start, end } of highlights ?? []) {
+    if (!(start >= done && end > start && end <= text.length)) continue;
+    p.append(text.slice(done, start), el('mark', '', text.slice(start, end)));
+    done = end;
+  }
+  p.append(text.slice(done));
+  return p;
 }
 
 // A claim has no name of its own: the whole text is the link to its source item.
