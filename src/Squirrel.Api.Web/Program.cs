@@ -8,13 +8,26 @@ var config = builder.Configuration;
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<CaptureService>();
 builder.Services.AddSingleton<CaptureEndpoints>();
-builder.Services.AddSingleton<IAccessPolicy>(AllowList.Parse(config["Auth:AllowedUsers"]));
 // The instance owner for the read-time rule on items with no owner (D98, D99); OwnerPolicy is also the caller's scope on the capture endpoints.
 builder.Services.AddSingleton(OwnerPolicy.FromConfiguration(config["Auth:Owner"], config["Knowledge:Owner"]));
 builder.Services.AddSingleton(ExtensionOrigins.Parse(config["Auth:ExtensionOrigins"]));
 builder.Services.AddSingleton<Func<IAccessPolicy>>(sp => () => sp.GetRequiredService<IAccessPolicy>());
 builder.Services.AddSingleton<LiveProgressHub>();
 builder.Services.AddSquirrelAdapters(config);
+// The stored users decide who has access (D113). Cosmos has no user store (D47), so there the allow-list stays the rule.
+var allowList = AllowList.Parse(config["Auth:AllowedUsers"]);
+if (builder.Services.Any(d => d.ServiceType == typeof(IUserStore)))
+{
+    builder.Services.AddSingleton(allowList);
+    builder.Services.AddSingleton<UserAccess>();
+    builder.Services.AddSingleton<IAccessPolicy>(sp => sp.GetRequiredService<UserAccess>());
+    builder.Services.AddHostedService<UserAccessRefresh>();
+}
+else
+{
+    builder.Services.AddSingleton<IAccessPolicy>(allowList);
+}
+
 builder.Services.AddSquirrelDiskCheck(config);
 builder.Services.AddSquirrelDataProtection(config);
 builder.Services.AddSquirrelForwardedHeaders(config);

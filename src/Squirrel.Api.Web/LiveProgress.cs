@@ -53,7 +53,7 @@ public sealed record AskLiveMessage(string Type, string Id, string Status);
 /// One shared loop for all open sockets. It runs only while a socket is open. Once per second it reads, for each distinct caller scope, the items in status
 /// processing and the newest page of items, compares them with the last result of every socket of that scope and sends the changes to those sockets
 /// (progress, settled, created): a socket never learns of another caller's items (contract v8, D97), and several sockets of one scope share the read. A socket
-/// whose user left the allow-list closes with 1008. With an ask store, the loop also reads the newest page of the caller's asks and sends each new or
+/// whose user lost access (<see cref="IAccessPolicy"/>) closes with 1008. With an ask store, the loop also reads the newest page of the caller's asks and sends each new or
 /// changed status (ask, contract v11).
 /// </summary>
 /// <param name="asks">Null on a store with no asks (Cosmos, D47): no ask messages.</param>
@@ -90,7 +90,7 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
     /// <summary>The pages one tick read for one scope: the ids of the newest page and the progress of the processing items.</summary>
     private sealed record ScopePage(List<string> Newest, Dictionary<string, RunProgress?> Processing);
 
-    /// <summary>Returns when the socket closes or its user leaves the allow-list.</summary>
+    /// <summary>Returns when the socket closes or its user loses access.</summary>
     public async Task RunSocketAsync(WebSocket socket, CallerIdentity caller, CancellationToken ct)
     {
         var client = new Client(socket, caller, owners.ScopeFor(caller), new(TaskCreationOptions.RunContinuationsAsynchronously));
@@ -162,8 +162,8 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
             open = [.. clients];
         }
 
-        var list = policy();
-        foreach (var client in open.Where(c => list.Check(c.Caller) != Access.Allowed))
+        var access = policy();
+        foreach (var client in open.Where(c => access.Check(c.Caller) != Access.Allowed))
         {
             await TryAsync(() => client.Socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "not allowed", CancellationToken.None));
             client.Done.TrySetResult();

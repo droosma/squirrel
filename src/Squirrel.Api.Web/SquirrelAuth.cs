@@ -168,7 +168,7 @@ public static class SquirrelAuth
             return Results.Json(new { providers = enabled });
         });
 
-        app.MapGet("/.auth/me", (HttpContext context) =>
+        app.MapGet("/.auth/me", (HttpContext context, IAccessPolicy policy) =>
         {
             context.Response.Headers.CacheControl = "no-store";
             var caller = Caller(context.User);
@@ -179,7 +179,7 @@ public static class SquirrelAuth
                     identityProvider = caller.Provider,
                     userId = caller.UserId,
                     userDetails = caller.DisplayName,
-                    userRoles = new[] { "anonymous", "authenticated" },
+                    userRoles = policy.IsAdmin(caller) ? new[] { "anonymous", "authenticated", "admin" } : ["anonymous", "authenticated"],
                 },
             });
         });

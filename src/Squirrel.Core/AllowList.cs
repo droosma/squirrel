@@ -55,22 +55,29 @@ public sealed class AllowList : IAccessPolicy
 {
     private readonly HashSet<(string Provider, string UserId)> entries;
 
-    private AllowList(HashSet<(string, string)> entries) => this.entries = entries;
+    private AllowList(IReadOnlyList<ItemOwner> ordered)
+    {
+        Entries = ordered;
+        entries = [.. ordered.Select(e => (e.Provider, e.UserId))];
+    }
 
     public bool IsEmpty => entries.Count == 0;
 
+    /// <summary>The entries in the order of the setting, each once.</summary>
+    public IReadOnlyList<ItemOwner> Entries { get; }
+
     public static AllowList Parse(string? setting)
     {
-        var entries = new HashSet<(string, string)>();
+        var entries = new List<ItemOwner>();
         foreach (var entry in setting?.Split(',') ?? [])
         {
             if (entry.Split(':', 2, StringSplitOptions.TrimEntries) is [{ Length: > 0 } provider, { Length: > 0 } userId])
             {
-                entries.Add((provider, userId));
+                entries.Add(new ItemOwner(provider, userId));
             }
         }
 
-        return new AllowList(entries);
+        return new AllowList([.. entries.Distinct()]);
     }
 
     /// <summary>The provider and the user id must match exactly (ordinal, case-sensitive). Ids are opaque.</summary>
