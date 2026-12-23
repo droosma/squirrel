@@ -239,6 +239,39 @@ public sealed class SettingsTests : IDisposable
     }
 
     [Theory]
+    [InlineData("""{"settings":{"github.clientSecret":"typo"}}""", "stored-id", "typo")]
+    // The server id with the stored secret of another app.
+    [InlineData("""{"settings":{"github.clientId":null}}""", "server-id", StoredSecret)]
+    public async Task A_wrong_pair_for_the_only_login_is_409_and_nothing_is_stored(string change, string id, string secret)
+    {
+        var (host, client) = Start();
+        Assert.Equal(HttpStatusCode.Accepted,
+            (await Put(client, $$$"""{"settings":{"github.clientId":"stored-id","github.clientSecret":"{{{StoredSecret}}}"}}""")).Status);
+        var store = host.Services.GetRequiredService<ISettingsStore>();
+        var version = (await store.ReadAsync(default)).Version;
+        loginApps.Outcome = CheckOutcome.Wrong;
+        loginApps.Asked.Clear();
+
+        var (status, body) = await Put(client, change);
+
+        Assert.Equal((HttpStatusCode.Conflict, "no-login-left"), (status, Json(body).GetProperty("error").GetString()));
+        Assert.Equal([("github", id, secret)], loginApps.Asked);
+        Assert.Equal(version, (await store.ReadAsync(default)).Version);
+    }
+
+    [Fact]
+    public async Task A_save_that_keeps_the_login_pairs_asks_no_provider()
+    {
+        var (_, client) = Start();
+        loginApps.Outcome = CheckOutcome.Wrong;
+
+        var (status, _) = await Put(client, $$$"""{"settings":{"github.clientId":"server-id","claude.token":"{{{Token}}}"}}""");
+
+        Assert.Equal(HttpStatusCode.Accepted, status);
+        Assert.Empty(loginApps.Asked);
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("[]")]
     [InlineData("{}")]

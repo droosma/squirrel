@@ -717,9 +717,9 @@ The answer holds every name of the table except `instanceOwner`, and `Cache-Cont
 
 ### PUT /api/settings (v15)
 
-Body: `{ "settings": { "<name>": <value or null>, ... } }` with only the names to change. A value replaces the stored value. `null` removes it, so the server value counts again. The server applies all changes or none. It does not call Microsoft, GitHub or Anthropic here, and it writes the names, never the values, to the log.
+Body: `{ "settings": { "<name>": <value or null>, ... } }` with only the names to change. A value replaces the stored value. `null` removes it, so the server value counts again. The server applies all changes or none. It does not call Anthropic here, it calls Microsoft or GitHub only for the rule below, and it writes the names, never the values, to the log.
 
-The server refuses a change that would leave no working login. A login is complete when its client id and client secret both have a value (stored, else server). After the change at least one login is complete. The change also does not end the complete login that the caller uses, unless another admin uses a login that stays complete.
+The server refuses a change that would leave no working login. A login is complete when its client id and client secret both have a value (stored, else server). When the change alters the client id or the client secret that counts for a complete login, the server checks the new pair as `POST /api/settings/check` does, before it stores anything. A login works when it is complete and this check did not answer `wrong`: `unreachable` does not stop a save. After the change at least one login works. The change also does not end the login that the caller uses, unless another admin uses a login that still works.
 
 The server checks the caller first: 401, then 403 (no access, or not an admin), then the write checks of "Request checks".
 
