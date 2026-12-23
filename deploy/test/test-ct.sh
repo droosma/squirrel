@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Shell test for ct/squirrel.sh: select_template (pveam, pvesm, curl and dpkg stubbed), the Ubuntu-only checks and the release file
-# of build-ct.sh. No Docker, no Proxmox.
+# of build-ct.sh, and the menu for an installed Squirrel (pct and curl stubbed, the terminal from util-linux script).
+# No Docker, no Proxmox.
 # Usage: deploy/test/test-ct.sh
 # shellcheck disable=SC2329,SC2317,SC2034
 set -u
@@ -106,11 +107,99 @@ if [ "$rc" = 0 ] && grep -q -- '--version v1\.2\.3' <<<"$out" && ! grep -q 'v9\.
 out="$(release_dry --update 100)"; rc=$?
 if [ "$rc" = 0 ] && ! grep -q 'v9\.9\.9' <<<"$out"; then ok "12 update installs the latest"; else bad "12 update installs the latest ($rc: $out)"; fi
 
-out="$(bash "$script" --dry-run </dev/null 2>&1)"; rc=$?
-if [ "$rc" = 1 ] && grep -q 'give --version' <<<"$out"; then ok "13 no tag"; else bad "13 no tag ($rc: $out)"; fi
-
 sed -i '/^RELEASE_TAG=/d' "$rel/deploy/proxmox/ct/squirrel.sh"
 out="$(bash "$rel/deploy/build-ct.sh" 9.9.9 2>&1)"; rc=$?
 if [ "$rc" = 1 ] && grep -q 'has no line RELEASE_TAG' <<<"$out"; then ok "14 no stamp line"; else bad "14 no stamp line ($rc: $out)"; fi
+
+# The install without a tag, and the menu for an installed Squirrel. The stubs: pct reads "<ctid> <status> <name> <tags>
+# <release or ->" lines from $PCT_FIXTURE; curl answers for api.github.com with $GITHUB_JSON (empty: no answer).
+stubs="$TMP/stubs"
+mkdir -p "$stubs"
+cat > "$stubs/pct" <<'EOF'
+#!/usr/bin/env bash
+echo "pct $*" >> "$PCT_LOG"
+field() { awk -v id="$1" -v n="$2" '$1 == id {print $n}' "$PCT_FIXTURE"; }
+case "$1" in
+    list) echo "VMID       Status     Lock         Name"; awk '{printf "%-10s %-23s %s\n", $1, $2, $3}' "$PCT_FIXTURE" ;;
+    config) echo "hostname: $(field "$2" 3)"; echo "tags: $(field "$2" 4)" ;;
+    exec)
+        cat > /dev/null # like pct exec, it takes what is on stdin
+        release="$(field "$2" 5)"
+        [ "$release" != - ] || exit 1
+        if [ "$4" = cat ]; then echo "$release"; fi ;;
+    *) exit 1 ;;
+esac
+EOF
+cat > "$stubs/curl" <<'EOF'
+#!/usr/bin/env bash
+case "${*: -1}" in
+    https://api.github.com/*) [ -n "$GITHUB_JSON" ] || exit 22; echo "$GITHUB_JSON" ;;
+    *) exit 22 ;;
+esac
+EOF
+chmod +x "$stubs/pct" "$stubs/curl"
+export PCT_FIXTURE="$TMP/pct.list" PCT_LOG="$TMP/pct.log"
+export GITHUB_JSON='{"url": "x", "tag_name": "v7.8.9", "name": "Squirrel v7.8.9"}'
+run_env=(env "PATH=$stubs:$PATH" SQUIRREL_HOSTNAME=s.example SQUIRREL_NGINX_IP=10.0.0.1 var_backup=no)
+
+# on_terminal <answers>: a dry run on a terminal, with the typed answers. Sets out and rc.
+on_terminal() {
+    : > "$PCT_LOG"
+    # The empty lines answer the config questions of a new install.
+    out="$(set -o pipefail; printf '%b\n\n\n\n\n\n\n\n' "$1" | timeout 30 "${run_env[@]}" script -qec "bash $script --dry-run" /dev/null | tr -d '\r')"
+    rc=$?
+}
+installs() { grep -q '+ pct create' <<<"$out"; }
+updates() { [ "$rc" = 0 ] && grep -q "+ pct exec $1 .*squirrel-update" <<<"$out" && ! installs; }
+menu() { sed -n '/already on this host/,/\[c\]ancel/p' <<<"$out" | sed 's/\(\[c\]ancel: \).*/\1/'; }
+check() { # check <name> <command...>
+    local name="$1"; shift
+    if "$@"; then ok "$name"; else bad "$name ($rc: $out)"; fi
+}
+
+echo "101 running web web -" > "$PCT_FIXTURE"
+on_terminal ""
+no_menu() { [ "$rc" = 0 ] && installs && ! grep -q 'already on this host' <<<"$out"; }
+check "15 no tagged container: install without a menu" no_menu
+check "16 newest GitHub release" grep -q -- '--version v7\.8\.9' <<<"$out"
+
+echo "100 running squirrel squirrel 0.18.0" > "$PCT_FIXTURE"
+on_terminal ""
+check "17 one container: Enter updates it" updates 100
+menu
+on_terminal n
+new_install() { [ "$rc" = 0 ] && installs && ! grep -q squirrel-update <<<"$out"; }
+check "18 n installs a new one" new_install
+on_terminal c
+cancelled() { [ "$rc" = 0 ] && grep -q 'Cancelled' <<<"$out" && ! installs && ! grep -q '^pct create' "$PCT_LOG"; }
+check "19 c cancels" cancelled
+
+printf '%s\n' "100 running squirrel squirrel 0.18.0" "102 running squirrel2 prod;squirrel 0.17.0" \
+    "103 stopped old squirrel 0.16.0" "104 running empty squirrel -" > "$PCT_FIXTURE"
+on_terminal '\n102'
+check "20 two containers: the chosen one is updated" updates 102
+two_listed() { grep -q 'LXC 100  squirrel  v0\.18\.0' <<<"$out" && grep -q 'LXC 102  squirrel2  v0\.17\.0' <<<"$out"; }
+check "21 both listed with their release" two_listed
+menu
+check "22 stopped container named with pct start" grep -q "LXC 103 (old) .*pct start 103" <<<"$out"
+not_offered() { ! grep -q 'LXC 104' <<<"$out"; }
+check "23 no /opt/squirrel/current: not offered" not_offered
+
+GITHUB_JSON=""
+on_terminal n
+no_answer() { [ "$rc" = 1 ] && grep -q 'no answer from https://api.github.com' <<<"$out" && ! installs; }
+check "24 no answer from GitHub: stop before create" no_answer
+GITHUB_JSON='{"tag_name": "nightly"}'
+on_terminal n
+bad_tag() { [ "$rc" = 1 ] && grep -q 'names no release tag' <<<"$out" && ! installs; }
+check "25 a tag that is no version is refused" bad_tag
+
+: > "$PCT_LOG"
+out="$("${run_env[@]}" bash "$script" </dev/null 2>&1)"; rc=$?
+needs_yes() { [ "$rc" = 1 ] && grep -q 'give --yes' <<<"$out" && [ ! -s "$PCT_LOG" ]; }
+check "26 no terminal: install needs --yes" needs_yes
+out="$("${run_env[@]}" bash "$script" --dry-run </dev/null 2>&1)"; rc=$?
+no_terminal_menu() { [ ! -s "$PCT_LOG" ] && ! grep -q 'give --yes\|already on this host' <<<"$out"; }
+check "27 no terminal: no menu" no_terminal_menu
 
 exit "$fail"

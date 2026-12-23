@@ -2,7 +2,7 @@
 # Squirrel: Proxmox VE host script (DESIGN.md D32-D34, D37). Creates an unprivileged Ubuntu 24.04 LXC and installs Squirrel in it.
 # Run on the Proxmox host as root. Same UX as the community-scripts ct/*.sh helpers (var_* defaults), but standalone code.
 #
-#   squirrel.sh --version <tag> [--tarball <file>] [--skip-provenance] [--dry-run]       create a container and install
+#   squirrel.sh [--version <tag>] [--tarball <file>] [--skip-provenance] [--yes] [--dry-run]   create a container and install
 #   squirrel.sh --update <ctid> [--version <tag> | --tarball <file>] [--skip-provenance]   update the release in a container
 #
 # The host needs only what a Proxmox VE host has: bash, curl, coreutils, pct, pveam and pvesh. No GitHub CLI.
@@ -11,14 +11,16 @@
 # (deploy/proxmox/install/squirrel.sh): the .sha256 checksum, the version, and the build provenance with cosign against
 # the Sigstore bundle (<file>.sigstore.json) of this repository's release workflow at the release tag.
 # A failed check stops the install before any package is installed, so no app runs.
+# On a terminal, without --update: the script first lists the running containers with the tag squirrel that have Squirrel,
+# and offers update (default), new or cancel. Without a terminal there is no menu: an install needs --yes, an update --update.
+# Without --version, an install takes RELEASE_TAG, else the newest GitHub Release.
 # Install: the container downloads the GitHub Release with this tag, or gets --tarball (a local
 # squirrel-<version>-linux-<x64|arm64>.tar.gz with its .sha256 and .sigstore.json next to it). The two install scripts come
 # from the same tag on raw.githubusercontent.com, like this script, or from ../install next to this file.
 # Update: squirrel-update in the container. Without --version and --tarball, it installs the latest release.
 # --skip-provenance skips only the provenance check, for a tarball that you checked yourself (deploy/proxmox/README.md).
 # --dry-run prints every pct/pveam/pvesh command instead of running it.
-# The release file squirrel-lxc.sh (deploy/build-ct.sh) is this script with its release tag in RELEASE_TAG: there, an install
-# without --version uses that tag.
+# The release file squirrel-lxc.sh (deploy/build-ct.sh) is this script with its release tag in RELEASE_TAG.
 set -euo pipefail
 
 APP="Squirrel"
@@ -44,6 +46,7 @@ SQUIRREL_REPO="${SQUIRREL_REPO:-droosma/squirrel}"
 RELEASE_TAG=""   # build-ct.sh writes the tag here in the release file; empty in the repository
 
 DRY_RUN=0
+ASSUME_YES=0
 SKIP_PROVENANCE=0
 TARBALL=""
 TAG=""
@@ -66,7 +69,7 @@ pve() {
 }
 
 usage() {
-    echo "usage: squirrel.sh --version <tag> [--tarball <file>] [--skip-provenance] [--dry-run]"
+    echo "usage: squirrel.sh [--version <tag>] [--tarball <file>] [--skip-provenance] [--yes] [--dry-run]"
     echo "       squirrel.sh --update <ctid> [--version <tag> | --tarball <file>] [--skip-provenance] [--dry-run]"
     echo "Overrides: var_cpu var_ram var_disk var_version var_storage var_bridge var_net var_gateway var_ctid var_backup ..."
     exit "${1:-0}"
@@ -76,6 +79,7 @@ parse_args() {
     while [ $# -gt 0 ]; do
         case "$1" in
             --dry-run) DRY_RUN=1; shift ;;
+            --yes) ASSUME_YES=1; shift ;;
             --skip-provenance) SKIP_PROVENANCE=1; shift ;;
             --tarball) TARBALL="${2:?--tarball needs a file}"; shift 2 ;;
             --version) TAG="${2:?--version needs a tag}"; shift 2 ;;
@@ -85,10 +89,7 @@ parse_args() {
         esac
     done
     [ "$var_os" = ubuntu ] || die "var_os must be ubuntu (D87)"
-    # Not for --update: without --version, an update installs the latest release.
-    if [ -z "$TAG" ] && [ -z "$UPDATE_CTID" ]; then TAG="$RELEASE_TAG"; fi
     if [ -n "$UPDATE_CTID" ] && [ -n "$TAG" ] && [ -n "$TARBALL" ]; then die "--update takes --version or --tarball, not both"; fi
-    if [ -z "$UPDATE_CTID" ] && [ -z "$TAG" ]; then die "give --version <tag>, for example --version v0.1.0"; fi
     if [ -n "$TARBALL" ]; then check_tarball; fi
 }
 
@@ -99,6 +100,64 @@ check_tarball() {
     if [ "$SKIP_PROVENANCE" = 0 ] && [ ! -f "$TARBALL.sigstore.json" ]; then
         die "$TARBALL.sigstore.json is missing: the build provenance cannot be checked (download it from the same release)"
     fi
+}
+
+# The tag of the newest GitHub Release. The host has no jq.
+latest_tag() {
+    local url="https://api.github.com/repos/$SQUIRREL_REPO/releases/latest" json tag
+    json="$(curl -fsSL --max-time 30 "$url")" || die "no answer from $url: try again, or give --version <tag>"
+    tag="$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' <<<"$json")"
+    [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$url names no release tag: give --version <tag>"
+    echo "$tag"
+}
+
+# One line "<ctid> <name> <release>" per running container with the tag squirrel and /opt/squirrel/current.
+# A stopped container with the tag cannot be checked: its pct start command goes to stderr.
+# Each pct call reads /dev/null: pct exec would take the answers that the operator types.
+find_squirrel() {
+    local list ctid status name tags release
+    command -v pct >/dev/null || return 0 # --dry-run on a machine without Proxmox
+    list="$(pct list </dev/null)" || die "pct list failed"
+    while read -r ctid status name; do
+        tags="$(pct config "$ctid" </dev/null | sed -n 's/^tags: *//p')" || continue
+        [[ ";${tags//[, ]/;};" == *";squirrel;"* ]] || continue
+        if [ "$status" != running ]; then
+            echo "LXC $ctid ($name) has the tag squirrel but is $status. To update it, run 'pct start $ctid' first." >&2
+            continue
+        fi
+        pct exec "$ctid" -- test -e /opt/squirrel/current </dev/null || continue
+        release="$(pct exec "$ctid" -- cat /opt/squirrel/current/VERSION </dev/null | tr -cd 'A-Za-z0-9._+-')" || release=""
+        echo "$ctid $name ${release:+v}${release:-unknown}"
+    done < <(awk 'NR > 1 {print $1, $2, $NF}' <<<"$list") # the Lock column can be empty: the name is the last one
+}
+
+cancel() { msg "Cancelled: nothing changed"; exit 0; }
+
+# Offers an update of a Squirrel that is already on this host. Sets UPDATE_CTID, or returns for a new install, or exits 0.
+offer_existing() {
+    local found ctid name release answer ids=()
+    found="$(find_squirrel)"
+    [ -n "$found" ] || return 0
+    msg "$APP is already on this host:"
+    while read -r ctid name release; do
+        echo "    LXC $ctid  $name  $release"
+        ids+=("$ctid")
+    done <<<"$found"
+    while :; do
+        read -r -p "[U]pdate (default), [n]ew install or [c]ancel: " answer || cancel
+        case "$answer" in
+            "" | u | U) break ;;
+            n | N) return 0 ;;
+            c | C) cancel ;;
+        esac
+    done
+    while [ "${#ids[@]}" -gt 1 ]; do
+        read -r -p "Container to update [${ids[0]}]: " answer || cancel
+        for ctid in "${ids[@]}"; do
+            if [ "${answer:-${ids[0]}}" = "$ctid" ]; then UPDATE_CTID="$ctid"; return 0; fi
+        done
+    done
+    UPDATE_CTID="${ids[0]}"
 }
 
 # The two install scripts that run first in the container. They check the release, so they must not come from the
@@ -280,13 +339,25 @@ backup_job() {
 }
 
 start() {
+    # --dry-run changes nothing, so it needs no --yes.
+    if [ -z "$UPDATE_CTID" ] && [ ! -t 0 ] && [ "$ASSUME_YES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
+        die "no terminal: give --yes to install a new container, or --update <ctid> to update one"
+    fi
     [ "$DRY_RUN" = 1 ] || { command -v pct >/dev/null || die "run this on a Proxmox VE host"; [ "$(id -u)" = 0 ] || die "run as root"; }
+    if [ -z "$UPDATE_CTID" ] && [ -t 0 ]; then
+        offer_existing
+        # squirrel-update takes --version or --from, not both: the tarball is what gets installed.
+        if [ -n "$UPDATE_CTID" ] && [ -n "$TARBALL" ]; then TAG=""; fi
+    fi
     if [ -n "$UPDATE_CTID" ]; then
         CTID="$UPDATE_CTID"
         msg "Updating $APP in LXC $CTID"
         update_container
         return
     fi
+    # Not for an update: without --version, squirrel-update installs the latest release.
+    TAG="${TAG:-$RELEASE_TAG}"
+    if [ -z "$TAG" ]; then TAG="$(latest_tag)"; fi
     get_scripts
     ask_config
     select_template
