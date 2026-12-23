@@ -1,5 +1,8 @@
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Squirrel.Adapters;
+using Squirrel.Adapters.Postgres;
+using Squirrel.Core;
 
 namespace Squirrel.Tests;
 
@@ -44,5 +47,18 @@ public class AdapterConfigurationTests
         var storage = Assert.Throws<InvalidOperationException>(() => AdapterConfiguration.StorageQueue(Config(("Storage:ConnectionString", value))));
         Assert.Contains("'Cosmos:ConnectionString'", cosmos.Message);
         Assert.Contains("'Storage:ConnectionString'", storage.Message);
+    }
+
+    [Theory]
+    [InlineData("InMemory", typeof(InMemoryUserStore))]
+    [InlineData("Postgres", typeof(PostgresUserStore))]
+    [InlineData("Cosmos", null)]
+    public void The_user_store_follows_the_store_provider(string provider, Type? expected)
+    {
+        var services = new ServiceCollection();
+
+        services.AddSquirrelStorage(Config(("Store:Provider", provider), ("Queue:Provider", "InMemory"), ("Postgres:ConnectionString", "Host=localhost;Database=squirrel")));
+
+        Assert.Equal(expected, services.SingleOrDefault(s => s.ServiceType == typeof(IUserStore))?.ImplementationType);
     }
 }
