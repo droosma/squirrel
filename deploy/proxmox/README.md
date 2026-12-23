@@ -240,6 +240,18 @@ bash squirrel.sh --update <ctid> --version v0.18.0    # a given release
 bash squirrel.sh --update <ctid> --tarball /root/squirrel-0.18.0-linux-x64.tar.gz   # a local file, pushed in
 ```
 
+The script updates a container in these steps:
+
+1. It refuses a container without Squirrel. When the container already has the release, it stops with exit 0 and changes nothing.
+2. It shows the old and the new release and asks `Continue? [y/N]` (`--yes` skips the question; without a terminal there is none).
+3. It waits up to 500 seconds until no job runs (`wait-quiet`). A busy container is not updated (exit 1).
+   The wait uses the install scripts of the new release, from `../install` next to `squirrel.sh` or else downloaded from the
+   release tag. With `--tarball`, when they cannot be downloaded, it warns and updates without the wait.
+4. It runs `squirrel-backup`, checks again that no job runs, and takes a snapshot `squirrel_<yyyymmddHHMMSS>` (`pct snapshot`).
+   On a storage without snapshots, it warns and goes on.
+5. It runs `squirrel-update`. After a good update it deletes the snapshot. After a failed one it keeps the snapshot and prints
+   what to do: check `squirrel-status` first (`squirrel-update` switches back by itself), then `pct delsnapshot` or `pct rollback`.
+
 Get `squirrel.sh` for the host with
 `curl -fsSLO https://raw.githubusercontent.com/droosma/squirrel/<tag>/deploy/proxmox/ct/squirrel.sh`.
 Every update makes the same three checks as the install (checksum, version, provenance with `cosign`). `--skip-provenance` skips only
@@ -347,7 +359,8 @@ an anonymous `POST https://<host>/api/captures` → 401.
 `deploy/test/test-install.sh` runs the installer in a Docker container (Ubuntu 24.04, systemd as PID 1) that stands in for the LXC. See the comments in that script.
 
 - `ct/squirrel.sh` runs only with `--dry-run` (no Proxmox). The test checks that the install passes `--version <tag>` into the container
-  and that `--update` without `--version` runs `squirrel-update` for the latest release. `shellcheck` checks the rest.
+  and that `--update` without `--version` runs `squirrel-update` for the latest release. `deploy/test/test-ct.sh` checks the
+  update steps with a stubbed `pct`. `shellcheck` checks the rest.
 - The test tarballs are built locally, so they have no attestation. The test installs them with `--skip-provenance`.
   It checks with the real `cosign` and a real GitHub attestation bundle (`deploy/test/other-artifact.sigstore.json`, from a manual
   `release` run) that the install and `squirrel-update` refuse a tarball without a bundle or with the bundle of another file,
