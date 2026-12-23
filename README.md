@@ -309,7 +309,7 @@ The routes are in [docs/capture-contract.md](docs/capture-contract.md). Claude C
 The **Ask** link in the PWA header opens `/ask.html`: ask "what do I know about X" about your own store (self-hosted target only).
 A submit searches at once and also starts an ask, which the pipeline worker answers. The search looks for any of the words of your question, without common English and Dutch words.
 
-- The written answer shows above the search results. Each `[n]` cites a saved item. When the worker finds no matching items or claims, the answer says that nothing in your collection answers the question, without a model call.
+- The written answer shows above the search results. It is written from the saved summaries of the matching items, so it can say more than the excerpts below it. Each `[n]` cites a saved item. When the worker finds no matching items or claims, the answer says that nothing in your collection answers the question, without a model call.
 - An answer needs a running worker that serves the lane `ask` (`Worker:Lanes`). Until then the ask stays pending. After a Claude usage limit, the worker tries again later.
 - Each user sees only their own asks. **Recent asks** reopens a kept one. **Ask again** makes a new ask on the collection as it is now.
 

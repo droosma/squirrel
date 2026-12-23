@@ -32,7 +32,7 @@ public class AskAnswerJobTests
         queue = new InMemoryProcessingQueue(time);
         asks = new InMemoryAskStore(time);
         cli = new FakeClaudeCli(() => response());
-        job = new AskAnswerJob(asks, new InMemoryRecallStore(store, new InMemoryKnowledgeStore(store)), new OwnerPolicy(null), cli,
+        job = new AskAnswerJob(asks, new InMemoryRecallStore(store, new InMemoryKnowledgeStore(store)), store, new OwnerPolicy(null), cli,
             new ClaudeOptions(), NullLogger<AskAnswerJob>.Instance);
         var runner = new PipelineRunner(new HandlerRegistry([]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
         processor = new JobProcessor(queue, store, store, runner, options, time, NullLogger<JobProcessor>.Instance, [job]);
@@ -43,8 +43,9 @@ public class AskAnswerJobTests
 
     private static ProcessingMessage Message(string id) => new(id, ProcessingReason.Ask, Kind: JobKinds.Ask, Lane: QueueLanes.Ask);
 
-    private AskAnswerJob Job(IAskStore store_) => new(store_, new InMemoryRecallStore(store, new InMemoryKnowledgeStore(store)), new OwnerPolicy(null), cli,
-        new ClaudeOptions(), NullLogger<AskAnswerJob>.Instance);
+    private AskAnswerJob Job(IAskStore store_, IRecallStore? recall = null) =>
+        new(store_, recall ?? new InMemoryRecallStore(store, new InMemoryKnowledgeStore(store)), store, new OwnerPolicy(null), cli,
+            new ClaudeOptions(), NullLogger<AskAnswerJob>.Instance);
 
     /// <summary>The in-memory store with a hook after each worker read, for a second worker or a store error.</summary>
     private sealed class FlakyAskStore(IAskStore inner) : IAskStore
@@ -69,6 +70,58 @@ public class AskAnswerJobTests
 
         public Task<bool> CompleteAsync(string id, string answer, IReadOnlyList<string> citations, string evidenceJson, CancellationToken ct) =>
             inner.CompleteAsync(id, answer, citations, evidenceJson, ct);
+    }
+
+    /// <summary>A recall store that answers fixed item hits, whatever their owner.</summary>
+    private sealed class FixedRecallStore(params string[] ids) : IRecallStore
+    {
+        public Task<RecallResult> SearchAsync(OwnerScope scope, RecallQuery query, CancellationToken cancellationToken) =>
+            Task.FromResult(new RecallResult(
+                ids.Select(id => new RecallItemHit(id, id, "web", "2026-12-22T12:00:00Z", false, 1, [], "excerpt of " + id)).ToList(),
+                [], [], []));
+    }
+
+    /// <summary>The items of the EVIDENCE block of the only call.</summary>
+    private List<JsonElement> EvidenceItems()
+    {
+        var lines = Assert.Single(cli.Calls).Stdin.TrimEnd('\n').Split('\n');
+        Assert.StartsWith("<<<EVIDENCE-", lines[^3], StringComparison.Ordinal);
+        using var document = JsonDocument.Parse(lines[^2]);
+        return document.RootElement.GetProperty("items").EnumerateArray().Select(i => i.Clone()).ToList();
+    }
+
+    [Fact]
+    public async Task AskAnswer_puts_the_summaries_of_the_owners_items_only_in_the_evidence_block()
+    {
+        var summary = "Kafka is a distributed log. " + new string('x', 300) + " It keeps records for a retention time.";
+        await AddItemAsync("a", summary);
+        await AddItemAsync("b", "Secret of another user.", new ItemOwner("github", "2"));
+        var ask = await AskAsync();
+
+        await Job(asks, new FixedRecallStore("a", "b", "gone")).RunAsync(Message(ask.Id), finalAttempt: false, Ct);
+
+        Assert.Equal([summary, null, null], EvidenceItems().Select(i => i.GetProperty("summary").GetString()));
+        Assert.DoesNotContain("Secret of another user.", Assert.Single(cli.Calls).Stdin);
+        var done = (await asks.GetForWorkerAsync(ask.Id, Ct))!;
+        Assert.Equal(AskStatus.Answered, done.Status);
+        Assert.DoesNotContain("retention time", done.EvidenceJson);
+    }
+
+    [Fact]
+    public async Task AskAnswer_bounds_the_total_size_of_the_summaries()
+    {
+        var ids = Enumerable.Range(0, 13).Select(i => $"i{i:00}").ToArray();
+        foreach (var id in ids)
+        {
+            await AddItemAsync(id, new string('x', 1999));
+        }
+
+        var ask = await AskAsync();
+
+        await Job(asks, new FixedRecallStore(ids)).RunAsync(Message(ask.Id), finalAttempt: false, Ct);
+
+        var lengths = EvidenceItems().Select(i => i.GetProperty("summary").GetString()?.Length ?? 0).ToList();
+        Assert.Equal([.. Enumerable.Repeat(1999, 10), AskPrompt.MaxSummaryChars - 19_990, 0, 0], lengths);
     }
 
     private static ClaudeCliResult Failure(string result, int status) =>
