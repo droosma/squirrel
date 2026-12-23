@@ -229,21 +229,23 @@ public abstract class CaptureStoreContract
 
     /// <summary>
     /// A token whose timestamp carries a non-zero UTC offset is still the shape of a valid token (#450, finding 1): the
-    /// position is normalised to UTC, so the store answers with a normal page or 400 invalid-continuation-token, never
-    /// an exception. Npgsql rejects a timestamptz parameter that carries an offset, so an unnormalised offset would
-    /// surface as a 500 that a crafted token (the fingerprint is an unkeyed hash) could trigger.
+    /// position is converted to UTC, so the page starts after the instant the token names. Npgsql rejects a timestamptz
+    /// parameter that carries an offset, so an unconverted offset would surface as a 500 that a crafted token (the
+    /// fingerprint is an unkeyed hash) could trigger.
     /// </summary>
     [Fact]
-    public virtual async Task A_token_with_a_non_zero_utc_offset_timestamp_is_a_page_or_a_400_never_an_exception()
+    public virtual async Task A_token_with_a_non_zero_utc_offset_timestamp_pages_from_the_same_instant()
     {
         var store = await EmptyStoreAsync();
-        await store.CreateIfAbsentAsync(Item("a", Day(1)), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("older", "2026-11-27T21:00:00.000Z"), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("newer", "2026-11-27T23:00:00.000Z"), CancellationToken.None);
         var query = new CaptureQuery([], [], null, 50);
+        // 22:00 UTC, between the two items. A store that drops the offset reads 00:00 UTC and returns both.
         var token = KeysetToken.Encode(query, "2026-11-28T00:00:00+02:00", "00000000-0000-0000-0000-000000000001");
 
-        var error = await Record.ExceptionAsync(() => store.ListAsync(AnyScope, query with { ContinuationToken = token }, CancellationToken.None));
+        var page = await store.ListAsync(AnyScope, query with { ContinuationToken = token }, CancellationToken.None);
 
-        Assert.True(error is null or InvalidContinuationTokenException, $"Expected a page or invalid-continuation-token, but the store threw: {error}");
+        Assert.Equal(["older"], page.Items.Select(i => i.Id));
     }
 
     private static CaptureQuery All(int pageSize = 50) => new([], [], null, pageSize) { Archived = ArchivedFilter.All };
