@@ -21,6 +21,7 @@ test('fetch routing: API and auth never use the cache, in both modes', () => {
   for (const versioned of [true, false]) {
     assert.equal(route({ pathname: '/api/captures', versioned }), 'pass');
     assert.equal(route({ pathname: '/.auth/me', versioned }), 'pass');
+    assert.equal(route({ pathname: '/health', versioned }), 'pass');
   }
 });
 

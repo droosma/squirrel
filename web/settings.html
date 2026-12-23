@@ -42,6 +42,103 @@
         </div>
       </form>
     </section>
+    <div id="config" hidden>
+      <section aria-labelledby="address-heading">
+        <h2 id="address-heading">Public address</h2>
+        <form data-section="address" novalidate>
+          <div class="field">
+            <label for="f-publicAddress">Address of this server</label>
+            <input type="text" id="f-publicAddress" data-setting="publicAddress" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-publicAddress-state">
+            <p class="meta" id="f-publicAddress-state" data-state="publicAddress"></p>
+          </div>
+          <div class="actions">
+            <button type="submit">Save</button>
+            <button type="button" class="secondary" data-check>Check</button>
+          </div>
+          <p class="status" role="status" data-result></p>
+        </form>
+      </section>
+      <section aria-labelledby="signin-heading">
+        <h2 id="signin-heading">Sign-in</h2>
+        <form data-section="signin" novalidate>
+          <div id="callbacks">
+            <p>Register these callback addresses with the login providers:</p>
+            <ul class="links" id="callback-list"></ul>
+          </div>
+          <div class="field">
+            <label for="f-microsoft-clientId">Microsoft client ID</label>
+            <input type="text" id="f-microsoft-clientId" data-setting="microsoft.clientId" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-microsoft-clientId-state">
+            <p class="meta" id="f-microsoft-clientId-state" data-state="microsoft.clientId"></p>
+          </div>
+          <div class="field">
+            <label for="f-microsoft-clientSecret">Microsoft client secret</label>
+            <input type="password" id="f-microsoft-clientSecret" data-setting="microsoft.clientSecret" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-microsoft-clientSecret-state">
+            <p class="meta" id="f-microsoft-clientSecret-state" data-state="microsoft.clientSecret"></p>
+          </div>
+          <div class="field">
+            <label for="f-github-clientId">GitHub client ID</label>
+            <input type="text" id="f-github-clientId" data-setting="github.clientId" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-github-clientId-state">
+            <p class="meta" id="f-github-clientId-state" data-state="github.clientId"></p>
+          </div>
+          <div class="field">
+            <label for="f-github-clientSecret">GitHub client secret</label>
+            <input type="password" id="f-github-clientSecret" data-setting="github.clientSecret" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-github-clientSecret-state">
+            <p class="meta" id="f-github-clientSecret-state" data-state="github.clientSecret"></p>
+          </div>
+          <div class="actions">
+            <button type="submit">Save</button>
+            <button type="button" class="secondary" data-check>Check</button>
+          </div>
+          <p class="status" role="status" data-result></p>
+        </form>
+      </section>
+      <section aria-labelledby="claude-heading">
+        <h2 id="claude-heading">Claude</h2>
+        <form data-section="claude" novalidate>
+          <p>Make a token on a computer where you are signed in to Claude: <code>claude setup-token</code>. It is valid for one year.</p>
+          <p id="token-warning" class="warning" hidden></p>
+          <div class="field">
+            <label for="f-claude-token">Claude Code token</label>
+            <input type="password" id="f-claude-token" data-setting="claude.token" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-claude-token-state">
+            <p class="meta" id="f-claude-token-state" data-state="claude.token"></p>
+          </div>
+          <div class="actions">
+            <button type="submit">Save</button>
+            <button type="button" class="secondary" data-check>Check</button>
+          </div>
+          <p class="status" role="status" data-result></p>
+        </form>
+      </section>
+      <section aria-labelledby="media-heading">
+        <h2 id="media-heading">Media</h2>
+        <form data-section="media" novalidate>
+          <div class="field">
+            <label for="f-media-enabled">Audio and video</label>
+            <select id="f-media-enabled" data-setting="media.enabled" aria-describedby="f-media-enabled-state">
+              <option value="">Server setting</option>
+              <option value="true">On</option>
+              <option value="false">Off</option>
+            </select>
+            <p class="meta" id="f-media-enabled-state" data-state="media.enabled"></p>
+          </div>
+          <div class="field">
+            <label for="f-speech-endpoint">Azure Speech endpoint (optional)</label>
+            <input type="text" id="f-speech-endpoint" data-setting="speech.endpoint" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-speech-endpoint-state">
+            <p class="meta" id="f-speech-endpoint-state" data-state="speech.endpoint"></p>
+          </div>
+          <div class="field">
+            <label for="f-speech-key">Azure Speech key</label>
+            <input type="password" id="f-speech-key" data-setting="speech.key" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-speech-key-state">
+            <p class="meta" id="f-speech-key-state" data-state="speech.key"></p>
+          </div>
+          <div class="actions">
+            <button type="submit">Save</button>
+            <button type="button" class="secondary" data-check>Check</button>
+          </div>
+          <p class="status" role="status" data-result></p>
+        </form>
+      </section>
+    </div>
     <dialog id="delete-dialog" class="token-dialog" aria-labelledby="delete-question">
       <p id="delete-question"></p>
       <form method="dialog" class="actions">

@@ -251,6 +251,8 @@ that admin or to delete that admin, also when admins change their own row. A blo
 
 The routes are in [docs/capture-contract.md](docs/capture-contract.md), "Users and access".
 
+**Settings:** the same page changes the public address, the logins, the Claude Code token (the yearly change) and the media settings. A saved value wins over the files on the server, and the server restarts after each save. A secret is never shown again.
+
 The login cookie (`squirrel.auth`) is HttpOnly, Secure, SameSite=Lax, persistent, with a sliding expiry of 90 days.
 Behind nginx, send the forwarded headers, so that the host builds `https://<host>/signin-...` callback URLs:
 

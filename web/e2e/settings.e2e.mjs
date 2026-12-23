@@ -1,4 +1,4 @@
-// The Settings page, section Users (#591) in headless Chromium against the mock API.
+// The Settings page: the stored settings (#603) and the section Users (#591) in headless Chromium against the mock API.
 // Run: cd web && npm run e2e. SHOT=<path prefix> also writes the 390 px and 1280 px screenshots.
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,6 +13,19 @@ let p;
 
 const user = (userId, login, extra = {}) => ({ provider: 'github', userId, login, name: null, role: 'user', status: 'active', createdAt: '2026-12-01T10:00:00.000Z', isMe: false, ...extra });
 const ADMIN = () => user('1', 'tester', { role: 'admin', isMe: true });
+const TOKEN = 'sk-ant-oat01-test-only-not-a-real-token';
+// One stored and one server value.
+const SETTINGS = () => ({
+  publicAddress: { source: 'server', isSet: true, value: 'https://squirrel.example.com' },
+  'microsoft.clientId': { source: 'server', isSet: false },
+  'microsoft.clientSecret': { source: 'server', isSet: false },
+  'github.clientId': { source: 'server', isSet: true, value: 'Iv1.demo' },
+  'github.clientSecret': { source: 'server', isSet: true },
+  'claude.token': { source: 'stored', isSet: true, last4: '9f3a', updatedAt: '2026-12-23T12:00:00.000Z' },
+  'media.enabled': { source: 'server', isSet: null },
+  'speech.endpoint': { source: 'server', isSet: null },
+  'speech.key': { source: 'server', isSet: null },
+});
 const USERS = () => [ADMIN(), user('2', 'monalisa', { name: 'Mona <b>Lisa</b>' }), user('3', 'hubot', { status: 'requested' })];
 
 const width = (w) => browser.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false }, p.sessionId);
@@ -43,6 +56,10 @@ beforeEach(async () => {
   mock.state.userFailures = 0;
   mock.state.githubLogins = { octocat: '583231' };
   mock.state.requests.length = 0;
+  mock.state.settings = SETTINGS();
+  mock.state.settingsFailure = null;
+  mock.state.downFrom = 0;
+  mock.state.downUntil = 0;
   await width(390);
 });
 
@@ -170,5 +187,105 @@ test('proof shots at 390 px and 1280 px; nothing scrolls sideways', async () => 
     if (!process.env.SHOT) continue;
     const { data } = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true }, p.sessionId);
     await writeFile(`${process.env.SHOT}-${w}.png`, Buffer.from(data, 'base64'));
+  }
+});
+
+const form = (section) => `document.querySelector('form[data-section="${section}"]')`;
+const result = (section) => p.evaluate(`${form(section)}.querySelector('[data-result]').textContent`);
+const says = (section, part, options) => p.waitFor(`${form(section)}.querySelector('[data-result]').textContent.includes(${JSON.stringify(part)})`, { what: part, ...options });
+const save = (section) => p.evaluate(`${form(section)}.querySelector('[type="submit"]').click()`);
+const value = (id) => p.evaluate(`document.getElementById('${id}').value`);
+/** Every field value, all text and all markup of the page. */
+const everything = () => p.evaluate(`[...document.querySelectorAll('input, select')].map((i) => i.value).join() + document.documentElement.outerHTML`);
+
+async function openConfig() {
+  await open();
+  await shows(`!document.getElementById('config').hidden`, 'settings');
+}
+
+async function shot(name, w) {
+  if (!process.env.SHOT) return;
+  const { data } = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true }, p.sessionId);
+  await writeFile(`${process.env.SHOT}-${name}-${w}.png`, Buffer.from(data, 'base64'));
+}
+
+test('the sections show where each value comes from and no secret', async () => {
+  await openConfig();
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#config h2')].map((h) => h.textContent)`), ['Public address', 'Sign-in', 'Claude', 'Media']);
+  assert.equal(await text('f-claude-token-state'), 'set, ends in 9f3a, changed on 23 December 2026');
+  assert.equal(await text('f-github-clientSecret-state'), 'set on the server');
+  assert.equal(await value('f-claude-token'), '');
+  assert.equal(await value('f-publicAddress'), 'https://squirrel.example.com');
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#callback-list code')].map((c) => c.textContent)`),
+    ['https://squirrel.example.com/signin-oidc', 'https://squirrel.example.com/signin-github']);
+  assert.ok((await p.evaluate(`${form('claude')}.textContent`)).includes('claude setup-token'));
+});
+
+test('Save sends only the changed names, waits for the restart and shows the new state', async () => {
+  await openConfig();
+  await save('claude');
+  assert.equal(await result('claude'), 'Nothing changed.'); // an empty secret field sends nothing
+  assert.deepEqual(writes(), []);
+
+  await p.type('#f-github-clientId', 'x'); // typed in another section: the save must not take or lose it
+  await p.type('#f-claude-token', TOKEN);
+  await save('claude');
+  await says('claude', 'Restarting');
+  assert.equal(await value('f-claude-token'), '');
+  await says('claude', 'Saved and restarted', { timeout: 20000 });
+  assert.deepEqual(writes(), [['PUT', '/api/settings', { settings: { 'claude.token': TOKEN } }]]);
+  assert.ok((await text('f-claude-token-state')).includes('ends in oken'));
+  assert.match(await value('f-github-clientId'), /x/);
+  assert.equal((await everything()).includes(TOKEN), false);
+});
+
+test('Check sends the changed names and stores nothing', async () => {
+  await openConfig();
+  await p.type('#f-claude-token', TOKEN);
+  await p.evaluate(`${form('claude')}.querySelector('[data-check]').click()`);
+  await says('claude', 'right format');
+  assert.deepEqual(writes(), [['POST', '/api/settings/check', { settings: { 'claude.token': TOKEN } }]]);
+});
+
+test('409 no-login-left shows the reason and keeps the input', async () => {
+  await openConfig();
+  mock.state.settingsFailure = [409, { error: 'no-login-left', message: 'No login would work after this change.' }];
+  await p.type('#f-microsoft-clientSecret', 'new-secret');
+  await save('signin');
+  await says('signin', 'No login would work after this change.');
+  assert.equal(await value('f-microsoft-clientSecret'), 'new-secret');
+  assert.equal(await p.evaluate(`${form('signin')}.querySelector('[type="submit"]').disabled`), false);
+});
+
+test('a restart that takes longer than 60 seconds names the status command', async () => {
+  mock.state.restartDelayMs = 0;
+  mock.state.restartMs = 3_600_000;
+  try {
+    await openConfig();
+    await p.type('#f-claude-token', TOKEN);
+    await save('claude');
+    await says('claude', 'Restarting');
+    await p.evaluate(`{ const real = Date.now; Date.now = () => real() + 61000; }`); // the minute is over
+    await says('claude', 'systemctl status squirrel-web squirrel-worker');
+  } finally {
+    mock.state.restartDelayMs = 1200;
+    mock.state.restartMs = 2500;
+  }
+});
+
+test('proof shots of the Restarting state at 390 px and 1280 px; nothing scrolls sideways', async () => {
+  for (const w of [390, 1280]) {
+    mock.state.downFrom = 0;
+    mock.state.downUntil = 0;
+    mock.state.settings = SETTINGS();
+    await width(w);
+    await openConfig();
+    await shot('settings', w);
+    await p.type('#f-claude-token', TOKEN);
+    await save('claude');
+    await says('claude', 'Restarting');
+    assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= ${w}`), true, `${w}`);
+    await shot('restarting', w);
+    await says('claude', 'Saved and restarted', { timeout: 20000 });
   }
 });

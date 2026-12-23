@@ -37,6 +37,35 @@ export function createMockApi() {
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
   const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {} };
   const now = () => new Date(state.clock += 1000).toISOString();
+  Object.assign(state, {
+    // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
+    // `restartDelayMs` for `restartMs`, like the host that stops and starts again.
+    settings: {}, settingsFailure: null, restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0,
+  });
+
+  function settingsApi(req, res, url, body) {
+    if (!state.admin) return send(res, 403);
+    if (req.method === 'GET') return send(res, 200, { settings: state.settings });
+    if (req.method === 'POST' && url.pathname.endsWith('/check')) {
+      const checks = {};
+      for (const name of Object.keys(body.settings)) checks[name.startsWith('claude') ? 'claude' : name.split('.')[0]] = 'valid';
+      for (const key of Object.keys(checks)) if (!['claude', 'github', 'microsoft'].includes(key)) delete checks[key];
+      return send(res, 200, { checks });
+    }
+    if (state.settingsFailure) {
+      const [status, failure] = state.settingsFailure;
+      state.settingsFailure = null;
+      return send(res, status, failure);
+    }
+    for (const [name, value] of Object.entries(body.settings)) {
+      const secret = /Secret$|token$|\.key$/.test(name);
+      state.settings[name] = value === null ? { source: 'server', isSet: false }
+        : { source: 'stored', isSet: true, updatedAt: now(), ...(secret ? { last4: String(value).slice(-4) } : { value }) };
+    }
+    state.downFrom = Date.now() + state.restartDelayMs;
+    state.downUntil = state.downFrom + state.restartMs;
+    return send(res, 202, { restarting: true });
+  }
 
   function seed(items) {
     for (const item of items) {
@@ -202,6 +231,7 @@ export function createMockApi() {
     if (!state.auth || (state.requireCookie && !hasLoginCookie(req))) return send(res, 401);
     const id = decodeURIComponent(url.pathname.split('/')[3] ?? '');
     if (url.pathname === '/api/users' || url.pathname.startsWith('/api/users/')) return usersApi(req, res, url, body);
+    if (url.pathname === '/api/settings' || url.pathname === '/api/settings/check') return settingsApi(req, res, url, body);
     if (!state.tokensServed && url.pathname.startsWith('/api/tokens')) return send(res, 404, { error: 'not-found', message: 'No route.' }); // Cosmos/Functions host (D47)
     if (url.pathname === '/api/tokens' && req.method === 'GET') return send(res, 200, { tokens: state.tokens.map(({ secret, ...t }) => t) });
     if (url.pathname === '/api/tokens' && req.method === 'POST') {
@@ -359,6 +389,10 @@ export function createMockApi() {
       state.requests.push({ method: req.method, path: url.pathname, query: url.search, body, cookie: hasLoginCookie(req), origin: req.headers.origin ?? null });
       if (state.postDelay && req.method === 'POST' && url.pathname === '/api/captures') await new Promise((r) => setTimeout(r, state.postDelay)); // slow network
       return api(req, res, url, body);
+    }
+    if (url.pathname === '/health') {
+      const down = Date.now() >= state.downFrom && Date.now() < state.downUntil;
+      return send(res, down ? 503 : 200, { status: down ? 'unhealthy' : 'healthy' });
     }
     if (url.pathname === '/.auth/me') {
       const signedIn = state.auth && (!state.requireCookie || hasLoginCookie(req));
