@@ -7,10 +7,10 @@ using Squirrel.Core;
 namespace Squirrel.Pipeline;
 
 /// <summary>
-/// The ask job (D108 to D111; docs/pipeline-contract.md "Asks"): recall evidence for the question in the scope of the ask's owner, one Claude Code
-/// call without tools, and only citations of that evidence. Without evidence there is no call. The job has no item, history or follow-up.
+/// The ask job (D108 to D111; docs/pipeline-contract.md "Asks"): recall evidence for the question in the scope of the ask's owner, with the
+/// summaries of its items, one Claude Code call without tools, and only citations of that evidence. Without evidence there is no call. The job has no item, history or follow-up.
 /// </summary>
-public sealed partial class AskAnswerJob(IAskStore asks, IRecallStore recall, OwnerPolicy owners, IClaudeCli cli, ClaudeOptions claude, ILogger<AskAnswerJob> log) : IKindJob
+public sealed partial class AskAnswerJob(IAskStore asks, IRecallStore recall, ICaptureStore captures, OwnerPolicy owners, IClaudeCli cli, ClaudeOptions claude, ILogger<AskAnswerJob> log) : IKindJob
 {
     public const string NoEvidenceAnswer = "Nothing in your collection answers this question.";
 
@@ -97,9 +97,10 @@ public sealed partial class AskAnswerJob(IAskStore asks, IRecallStore recall, Ow
             return KindJobResult.Done;
         }
 
+        var summaries = await SummariesAsync(scope, evidence, ct);
         var output = await cli.RunAsync(
             SummaryPrompt.Arguments(claude.Model, AskPrompt.Request, AskPrompt.Schema, AskPrompt.SystemPrompt),
-            AskPrompt.Input(ask.Question, evidence, SummaryPrompt.NewNonce()), claude.Timeout, ct);
+            AskPrompt.Input(ask.Question, evidence, summaries, SummaryPrompt.NewNonce()), claude.Timeout, ct);
         var envelope = ClaudeOutput.ParseEnvelope(output);
         switch (envelope.Kind)
         {
@@ -117,6 +118,20 @@ public sealed partial class AskAnswerJob(IAskStore asks, IRecallStore recall, Ow
         var (answer, citations) = AskPrompt.Parse(output.Stdout, ids);
         await CompleteAsync(ask.Id, answer, citations, evidence, ct);
         return KindJobResult.Done;
+    }
+
+    private async Task<Dictionary<string, string>> SummariesAsync(OwnerScope scope, RecallResult evidence, CancellationToken ct)
+    {
+        var summaries = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var hit in evidence.Items)
+        {
+            if (await captures.GetAsync(scope, hit.Id, ct) is { Summary: { } summary })
+            {
+                summaries[hit.Id] = summary;
+            }
+        }
+
+        return summaries;
     }
 
     private Task<bool> CompleteAsync(string id, string answer, IReadOnlyList<string> citations, RecallResult evidence, CancellationToken ct) =>
