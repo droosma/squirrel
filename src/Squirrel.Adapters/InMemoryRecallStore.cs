@@ -61,17 +61,18 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
         // Claims: the claim text is one group B field. A claim hit scores its source item at full value.
         var claimMatches = snapshot.Claims
             .Where(claim => inScope.ContainsKey(claim.ItemId) && terms.Matches(claim.Text))
-            .Select(claim => new ClaimMatch(claim, WeightB * terms.CountOccurrences(claim.Text), terms.MatchField(claim.Text)))
+            .Select(claim => new ClaimMatch(claim, terms.CoverDensity([(claim.Text, WeightB)]), terms.MatchField(claim.Text)))
             .OrderByDescending(match => match.Score)
             .ThenBy(match => match.Claim.Id, StringComparer.Ordinal)
             .ToList();
 
-        // Entities: name and aliases are group A, each occurrence of a term adds its weight. The items linked to a hit take half its score.
+        // Entities: name and aliases are group A. The items linked to a hit take half its score.
         var entityMatches = snapshot.Entities
             .Select(entity => (Entity: entity, Hit: terms.MatchFields([entity.Name, ..entity.Aliases])))
             .Where(match => match.Hit.Matched)
             .Select(match => new RecallEntityHit(match.Entity.Id, match.Entity.Name, match.Entity.Type,
-                linkedItems.GetValueOrDefault(match.Entity.Id) ?? [], WeightA * terms.CountOccurrences([match.Entity.Name, ..match.Entity.Aliases])))
+                linkedItems.GetValueOrDefault(match.Entity.Id) ?? [],
+                terms.CoverDensity([(match.Entity.Name, WeightA), ..match.Entity.Aliases.Select(alias => ((string?)alias, WeightA))])))
             .OrderByDescending(hit => hit.Score)
             .ThenBy(hit => hit.Id, StringComparer.Ordinal)
             .ToList();
@@ -82,7 +83,7 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
             .Where(match => match.Hit.Matched)
             .Select(match => new RecallTopicHit(match.Topic.Id, match.Topic.Name,
                 linkedItems.GetValueOrDefault(match.Topic.Id)?.Count ?? 0,
-                WeightA * terms.CountOccurrences(match.Topic.Name) + WeightB * terms.CountOccurrences([match.Topic.Description, match.Topic.Digest])))
+                terms.CoverDensity([(match.Topic.Name, WeightA), (match.Topic.Description, WeightB), (match.Topic.Digest, WeightB)])))
             .OrderByDescending(hit => hit.Score)
             .ThenBy(hit => hit.Id, StringComparer.Ordinal)
             .ToList();
@@ -102,19 +103,21 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
 
             var title = MatchTitle(terms, item.Title, item.DisplayTitle);
             var tags = MatchTags(terms, item.Tags);
-            var fields = new List<(string Name, double Score, FieldHit Hit, string? Text)>
+            var fields = new List<(string Name, FieldHit Hit, string? Text)>
             {
-                (RecallFields.Title, WeightA * terms.CountOccurrences([item.Title, item.DisplayTitle]), title.Hit, title.Text),
-                (RecallFields.Note, WeightA * terms.CountOccurrences(item.Note), terms.MatchAny(item.Note), item.Note),
-                (RecallFields.Summary, WeightB * terms.CountOccurrences(item.Summary), terms.MatchAny(item.Summary), item.Summary),
-                (RecallFields.Tags, WeightB * terms.CountOccurrences(item.Tags), tags.Hit, tags.Tag),
-                (RecallFields.Text, WeightC * terms.CountOccurrences(row.Text), terms.MatchAny(row.Text), row.Text),
+                (RecallFields.Title, title.Hit, title.Text),
+                (RecallFields.Note, terms.MatchAny(item.Note), item.Note),
+                (RecallFields.Summary, terms.MatchAny(item.Summary), item.Summary),
+                (RecallFields.Tags, tags.Hit, tags.Tag),
+                (RecallFields.Text, terms.MatchAny(row.Text), row.Text),
             };
 
-            // Each occurrence of a term scores by the weight of its field, but only when the row itself matches.
-            List<(string Name, double Score, FieldHit Hit, string? Text)> matched =
-                ownMatch ? fields.Where(field => field.Hit.Matched).ToList() : [];
-            var score = matched.Sum(field => field.Score);
+            // The row scores over all of its fields as one run of words, but only when the row itself matches.
+            List<(string Name, FieldHit Hit, string? Text)> matched = ownMatch ? fields.Where(field => field.Hit.Matched).ToList() : [];
+            var score = ownMatch
+                ? terms.CoverDensity([(item.Title, WeightA), (item.DisplayTitle, WeightA), (item.Note, WeightA), (item.Summary, WeightB),
+                    ..item.Tags.Select(tag => ((string?)tag, WeightB)), (row.Text, WeightC)])
+                : 0;
             var matchedIn = matched.Select(field => field.Name).ToList();
 
             var itemClaims = claimMatches.Where(match => match.Claim.ItemId == item.Id).ToList();
@@ -213,7 +216,7 @@ public sealed class InMemoryRecallStore(InMemoryCaptureStore items, InMemoryKnow
     }
 
     /// <summary>The excerpt of the first matched field with text, else of the highest claim, around its match and at most 200 characters.</summary>
-    private static string? Excerpt(List<(string Name, double Score, FieldHit Hit, string? Text)> matched, List<ClaimMatch> claims)
+    private static string? Excerpt(List<(string Name, FieldHit Hit, string? Text)> matched, List<ClaimMatch> claims)
     {
         foreach (var field in matched)
         {
@@ -372,19 +375,66 @@ internal sealed class RecallTerms
         }
     }
 
-    /// <summary>How often the terms to match occur in the text: each occurrence adds the weight of its field.</summary>
-    public int CountOccurrences(string? text)
+    /// <summary>
+    /// The <c>ts_rank_cd</c> cover density of the weighted fields of one row (docs/pipeline-contract.md "Recall
+    /// store"): each shortest span of words that holds every term of a clause adds the harmonic mean of the weights
+    /// of its term occurrences, divided by 1 plus the number of other words in it.
+    /// </summary>
+    public double CoverDensity(IReadOnlyList<(string? Text, double Weight)> fields)
     {
-        if (text is null)
+        // The words that start a term, with their position in the run of all fields.
+        var hits = new List<(int Position, double Weight, RecallTerm[] Terms)>();
+        var position = 0;
+        foreach (var (text, weight) in fields)
         {
-            return 0;
+            var tokens = Tokenize(text ?? "");
+            for (var at = 0; at < tokens.Count; at++, position++)
+            {
+                RecallTerm[] found = [.. Required.Where(term => term.StartsAt(tokens, at))];
+                if (found.Length > 0)
+                {
+                    hits.Add((position, weight, found));
+                }
+            }
         }
 
-        var tokens = Tokenize(text);
-        return Enumerable.Range(0, tokens.Count).Count(at => Required.Any(term => term.StartsAt(tokens, at)));
-    }
+        var score = 0.0;
+        var next = 0;
+        while (true)
+        {
+            // The first hit from which on a clause is complete ends the cover; the latest start that keeps it
+            // complete begins it.
+            var seen = new HashSet<RecallTerm>();
+            var end = next;
+            while (end < hits.Count && !Completes(seen, hits[end].Terms))
+            {
+                end++;
+            }
 
-    public int CountOccurrences(IEnumerable<string?> fields) => fields.Sum(CountOccurrences);
+            if (end == hits.Count)
+            {
+                return score;
+            }
+
+            seen.Clear();
+            var begin = end;
+            while (!Completes(seen, hits[begin].Terms))
+            {
+                begin--;
+            }
+
+            var count = end - begin + 1;
+            var others = hits[end].Position - hits[begin].Position - (end - begin);
+            score += count / hits.GetRange(begin, count).Sum(hit => 1 / hit.Weight) / (1 + others);
+            next = begin + 1;
+        }
+
+        bool Completes(HashSet<RecallTerm> seen, RecallTerm[] terms)
+        {
+            seen.UnionWith(terms);
+            return Clauses.Any(clause => clause.Required.All(seen.Contains));
+        }
+    }
 
     /// <summary>True when the text satisfies a clause of the query.</summary>
     public bool Matches(string? text) => MatchFields([text]).Matched;

@@ -529,6 +529,52 @@ public abstract class RecallStoreContract
     }
 
     [Fact]
+    public async Task Terms_further_apart_score_lower_on_every_adapter()
+    {
+        var stores = await EmptyStoresAsync();
+        // "far" is the newest, so only its lower score puts it below "near".
+        await SeedAsync(stores, Item("far", capturedAt: "2026-12-02T00:00:00.000Z"), text: "fencing one two three token");
+        await SeedAsync(stores, Item("near"), text: "fencing token");
+        await SeedAsync(stores, Item("twice"), text: "fencing token fencing");
+
+        var result = await SearchAsync(stores, "fencing token");
+
+        // Each shortest span that holds both terms counts: its weight, divided by 1 plus the other words in it.
+        Assert.Equal(["twice", "near", "far"], result.Items.Select(item => item.Id));
+        Assert.Equal([0.4, 0.2, 0.05], result.Items.Select(item => Math.Round(item.Score, 5)));
+    }
+
+    [Fact]
+    public async Task Terms_in_different_fields_score_by_the_distance_across_them_on_every_adapter()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("adjacent", title: "fencing"), text: "token");
+        await SeedAsync(stores, Item("apart", title: "fencing", note: "one", summary: "two", tags: ["three"]), text: "token");
+
+        var result = await SearchAsync(stores, "fencing token");
+
+        // A span over weights A and C counts their harmonic mean, 1/3; three words lie between the terms of "apart".
+        Assert.Equal(["adjacent", "apart"], result.Items.Select(item => item.Id));
+        Assert.Equal([0.33333, 0.08333], result.Items.Select(item => Math.Round(item.Score, 5)));
+    }
+
+    [Fact]
+    public async Task Distant_terms_score_lower_in_claims_entities_and_topics_on_every_adapter()
+    {
+        var stores = await EmptyStoresAsync();
+        await SeedAsync(stores, Item("item-x"));
+        await stores.Knowledge.AddClaimAsync(KnowledgeA, "item-x", "fencing one two token", null, null, Ct);
+        await stores.Knowledge.UpsertEntityAsync(KnowledgeA, "person", "Fencing one token", [], Ct);
+        await stores.Knowledge.CreateTopicAsync(KnowledgeA, "Fencing", "topic", "active", "one token", null, Ct);
+
+        var result = await SearchAsync(stores, "fencing token");
+
+        Assert.Equal(0.13333, Math.Round(Assert.Single(result.Claims).Score, 5));
+        Assert.Equal(0.5, Math.Round(Assert.Single(result.Entities).Score, 5));
+        Assert.Equal(0.28571, Math.Round(Assert.Single(result.Topics).Score, 5));
+    }
+
+    [Fact]
     public async Task An_entity_or_topic_outside_its_group_limit_still_counts_for_its_item()
     {
         var stores = await EmptyStoresAsync();
