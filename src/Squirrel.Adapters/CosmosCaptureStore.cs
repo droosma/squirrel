@@ -253,10 +253,6 @@ public sealed class CosmosCaptureStore(Container container) : ICaptureStore
     public Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken) =>
         ReadTagsAsync(WithOwnerParameters(new QueryDefinition($"{TagSelect} AND ({OwnerClause})"), scope), cancellationToken);
 
-    /// <summary>Unscoped worker read: every tag in use across every item, whatever its owner (the summary prompt).</summary>
-    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken) =>
-        ReadTagsAsync(new QueryDefinition(TagSelect), cancellationToken);
-
     private const string TagSelect = "SELECT c.tags, c.url, c.updatedAt, c.receivedAt FROM c WHERE ARRAY_LENGTH(c.tags) > 0";
 
     private async Task<IReadOnlyList<TagSummary>> ReadTagsAsync(QueryDefinition definition, CancellationToken cancellationToken)

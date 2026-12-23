@@ -58,7 +58,10 @@ public class TopicsTests : IClassFixture<TopicsTests.Host>
 
         Assert.Equal(HttpStatusCode.NotFound, (await Get("/api/topics/nope")).Status);
         Assert.Equal(HttpStatusCode.NotFound, (await Get("/api/topics/" + theirs.Id)).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await Get("/api/topics?state=bogus")).Status);
+        var (badState, error) = await Get("/api/topics?state=bogus");
+        Assert.Equal(HttpStatusCode.BadRequest, badState);
+        Assert.Equal("invalid-state", error.GetProperty("error").GetString());
+        Assert.NotEqual("", error.GetProperty("message").GetString());
     }
 
     [Fact]

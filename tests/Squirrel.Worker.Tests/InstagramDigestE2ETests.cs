@@ -121,7 +121,7 @@ public class InstagramDigestE2ETests : IAsyncLifetime
         [
             fetch,
             new InstagramCaptionExtract(extractOptions),
-            new ClaudeCodeHeadless(claude, items, claudeOptions),
+            new ClaudeCodeHeadless(claude, items, new OwnerPolicy(new ItemOwner("github", "42")), claudeOptions),
             new GitHubLinks(github),
             new LinkFollow(fetch, new FollowOptions()),
             new KnowledgeDistil(claude, knowledge, Me, claudeOptions),

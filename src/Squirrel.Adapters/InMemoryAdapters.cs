@@ -208,9 +208,6 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
 
     public Task<IReadOnlyList<TagSummary>> ListTagsAsync(OwnerScope scope, CancellationToken cancellationToken) => ListTags(scope);
 
-    /// <summary>Unscoped worker read: every tag in use across every item, whatever its owner.</summary>
-    public Task<IReadOnlyList<TagSummary>> ListTagsAsync(CancellationToken cancellationToken) => ListTags(null);
-
     private Task<IReadOnlyList<TagSummary>> ListTags(OwnerScope? scope)
     {
         lock (gate)

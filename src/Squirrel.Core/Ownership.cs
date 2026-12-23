@@ -23,7 +23,7 @@ public readonly record struct ItemOwner(string Provider, string UserId)
 /// </summary>
 /// <remarks>
 /// A worker path that reads across items (the sweep, the summary prompt, the knowledge counts) does not take a scope:
-/// the store's unscoped list and tag reads answer every item, whatever its owner. A scope always names one owner, so it can never stand for
+/// the store's unscoped list read answers every item, whatever its owner. A scope always names one owner, so it can never stand for
 /// "every item": an owner with empty ids matches no item (D35, D99). The live socket is no such path: it reads its pages with the scope of
 /// its caller (docs/capture-contract.md "Live updates", v8), so it never reports another user's item.
 /// </remarks>

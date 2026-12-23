@@ -593,10 +593,10 @@ public abstract class CaptureStoreContract
 
     /// <summary>
     /// The worker reads (the sweep, the live progress, the summary prompt, the knowledge counts) are unscoped: they list every item
-    /// and every tag, whatever its owner. A scope names one owner, so it can never stand for "every item" (review of #460).
+    /// whatever its owner. A scope names one owner, so it can never stand for "every item" (review of #460).
     /// </summary>
     [Fact]
-    public async Task The_unscoped_worker_reads_list_every_item_and_tag_of_every_owner()
+    public async Task The_unscoped_worker_read_lists_every_item_of_every_owner()
     {
         var store = await EmptyStoreAsync();
         await store.CreateIfAbsentAsync(Item("mine", Day(1), tags: ["rust"], owner: OwnerA), CancellationToken.None);
@@ -619,7 +619,6 @@ public abstract class CaptureStoreContract
         }
 
         Assert.Equal(["old", "theirs", "mine"], ids);
-        Assert.Equal(["go", "rust"], (await store.ListTagsAsync(CancellationToken.None)).Select(t => t.Tag).Order(StringComparer.Ordinal));
     }
 
     /// <summary>Contract v8 (D97): an id of another owner is null, null, false for get, update and delete, and the item stays unchanged.</summary>
