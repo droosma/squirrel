@@ -104,7 +104,8 @@ Use it only when you checked the tarball in another way, for example with
 `gh attestation verify squirrel-0.18.0-linux-x64.tar.gz --repo droosma/squirrel` on your PC.
 A workflow artifact of a manual `release` run is attested for `refs/heads/main`, not for a tag, so the LXC refuses it.
 
-Add `--dry-run` to see every `pveam`, `pct` and `pvesh` command without running it.
+Add `--dry-run` to see every command that changes something without running it. A dry run still reads: it lists the containers,
+checks the answers with `pvesh` and `pvesm`, and downloads the install scripts.
 
 ### Defaults and overrides
 

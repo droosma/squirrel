@@ -141,7 +141,9 @@ case "$1" in
         esac ;;
     push) ;;
     snapshot) [ -z "${PCT_SNAPSHOT_ERROR:-}" ] || { echo "$PCT_SNAPSHOT_ERROR" >&2; exit 255; } ;;
-    delsnapshot) [ -z "${PCT_SIGNAL_DELSNAPSHOT:-}" ] || kill -"$PCT_SIGNAL_DELSNAPSHOT" "$PPID" ;;
+    delsnapshot)
+        [ -z "${PCT_SIGNAL_DELSNAPSHOT:-}" ] || kill -"$PCT_SIGNAL_DELSNAPSHOT" "$PPID"
+        exit "${PCT_DELSNAPSHOT_RC:-0}" ;;
     *) exit 1 ;;
 esac
 EOF
@@ -363,8 +365,8 @@ out="$("${guided_env[@]}" bash "$script" </dev/null 2>&1)"; rc=$?
 all_missing() { [ "$rc" = 1 ] && grep -q 'Missing: SQUIRREL_HOSTNAME SQUIRREL_NGINX_IP --yes' <<<"$out" && [ ! -s "$PCT_LOG" ]; }
 check "52 no terminal and no --yes: the missing names are listed" all_missing
 
-# The update (D130). The pct stub: PCT_BUSY_AT=<seconds> makes that wait-quiet call busy, PCT_WAIT_RC, PCT_BACKUP_RC
-# and PCT_UPDATE_RC set the exit status, PCT_SNAPSHOT_ERROR makes the snapshot fail with that text, PCT_SIGNAL_WAIT, PCT_SIGNAL_UPDATE and PCT_SIGNAL_DELSNAPSHOT send a signal to
+# The update (D132). The pct stub: PCT_BUSY_AT=<seconds> makes that wait-quiet call busy, PCT_WAIT_RC, PCT_BACKUP_RC
+# PCT_UPDATE_RC and PCT_DELSNAPSHOT_RC set the exit status, PCT_SNAPSHOT_ERROR makes the snapshot fail with that text, PCT_SIGNAL_WAIT, PCT_SIGNAL_UPDATE and PCT_SIGNAL_DELSNAPSHOT send a signal to
 # the script. id says root.
 printf '#!/bin/sh\necho 0\n' > "$stubs/id"
 chmod +x "$stubs/id"
@@ -432,7 +434,10 @@ update PCT_SIGNAL_WAIT=TERM
 stopped_early() { [ "$rc" = 143 ] && ran "check version mkdir push wait-500 rm"; }
 check "75 TERM before the update removes the pushed files" stopped_early
 update PCT_SIGNAL_UPDATE=INT
-stopped_late() { [ "$rc" = 130 ] && ran "$before update" && grep -q 'pct rollback 100 squirrel_' <<<"$out"; }
+stopped_late() {
+    [ "$rc" = 130 ] && ran "$before update" && grep -q 'failed or was interrupted. Check which release runs' <<<"$out" \
+        && grep -q 'pct rollback 100 squirrel_' <<<"$out"
+}
 check "76 INT during the update keeps the snapshot and prints the guidance" stopped_late
 
 mkdir -p "$TMP/tarball"
@@ -466,7 +471,7 @@ check "80 a failed backup: no snapshot, no update" no_backup
 update PCT_SIGNAL_DELSNAPSHOT=INT
 stopped_after() {
     [ "$rc" = 130 ] && ran "$before update delsnapshot" && grep -q 'the update succeeded' <<<"$out" \
-        && grep -q 'pct delsnapshot 100 squirrel_' <<<"$out" && ! grep -q 'did not finish\|pct rollback' <<<"$out"
+        && grep -q 'pct delsnapshot 100 squirrel_' <<<"$out" && ! grep -q 'failed or was interrupted\|pct rollback' <<<"$out"
 }
 check "81 INT during delsnapshot: the update succeeded, no rollback hint" stopped_after
 
@@ -504,6 +509,11 @@ no_wait_command() {
     [ "$rc" = 0 ] && grep -q 'has no wait-quiet command' <<<"$out" && ran "check version mkdir push backup snapshot update delsnapshot"
 }
 check "86 a release without wait-quiet: warns, then backup, snapshot and update" no_wait_command
+update PCT_DELSNAPSHOT_RC=1
+snapshot_stays() {
+    [ "$rc" = 0 ] && ran "$before update delsnapshot" && grep -q 'the snapshot stays. Delete it: pct delsnapshot 100 squirrel_' <<<"$out"
+}
+check "87 a failed delsnapshot after a good update: warns and exits 0" snapshot_stays
 rm "$stubs/id"
 
 exit "$fail"

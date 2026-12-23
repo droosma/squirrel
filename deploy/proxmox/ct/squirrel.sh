@@ -20,11 +20,12 @@
 # Install: the container downloads the GitHub Release with this tag, or gets --tarball (a local
 # squirrel-<version>-linux-<x64|arm64>.tar.gz with its .sha256 and .sigstore.json next to it). The two install scripts come
 # from the same tag on raw.githubusercontent.com, like this script, or from ../install next to this file.
-# Update (D130): without --version and --tarball, the latest release. Nothing to do when the container has it. Else the old
+# Update (D132): without --version and --tarball, the latest release. Nothing to do when the container has it. Else the old
 # and new release and "Continue? [y/N]", then: wait up to 500 s until no job runs, squirrel-backup, check for jobs again,
 # pct snapshot, squirrel-update in the container. The snapshot is deleted after a good update and kept after a failed one.
 # --skip-provenance skips only the provenance check, for a tarball that you checked yourself (deploy/proxmox/README.md).
-# --dry-run prints every pct/pveam/pvesh command instead of running it.
+# --dry-run prints every command that changes something instead of running it. It still reads: it lists containers, asks
+# pvesh and pvesm to check the answers, and downloads the install scripts.
 # The release file squirrel-lxc.sh (deploy/build-ct.sh) is this script with its release tag in RELEASE_TAG.
 set -euo pipefail
 
@@ -559,7 +560,7 @@ install_in_container() {
     fi
 }
 
-# Update (D130): squirrel-update in the container gets, checks and installs the release. Nothing is written in the
+# Update (D132): squirrel-update in the container gets, checks and installs the release. Nothing is written in the
 # container before the operator confirms, and nothing at all when it already has the release.
 update_container() {
     local old="" version
@@ -600,7 +601,8 @@ wait_quiet() {
 
 # What to do after an update that failed or was interrupted.
 release_guidance() {
-    echo "The update of LXC $CTID to $NEW_TAG did not finish. squirrel-update switches back to the old release by itself, so check first:"
+    echo "The update of LXC $CTID to $NEW_TAG failed or was interrupted. Check which release runs and that it is healthy"
+    echo "(after a failure squirrel-update switches back to the old release by itself):"
     echo "    pct exec $CTID -- /usr/local/bin/squirrel-status"
     if [ -n "$SNAPSHOT" ]; then
         echo "If Squirrel is healthy, delete the snapshot:"
