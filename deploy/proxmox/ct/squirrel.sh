@@ -3,7 +3,7 @@
 # Run on the Proxmox host as root. Same UX as the community-scripts ct/*.sh helpers (var_* defaults), but standalone code.
 #
 #   squirrel.sh [--version <tag>] [--tarball <file>] [--skip-provenance] [--yes] [--dry-run]   create a container and install
-#   squirrel.sh --update <ctid> [--version <tag> | --tarball <file>] [--skip-provenance]   update the release in a container
+#   squirrel.sh --update <ctid> [--version <tag> | --tarball <file>] [--skip-provenance] [--yes]   update the release in a container
 #
 # The host needs only what a Proxmox VE host has: bash, curl, coreutils, pct, pveam, pvesh and pvesm. No GitHub CLI.
 # pveam has no Ubuntu template for arm64: there the script also uses tar, xz and zstd (canonical_template).
@@ -20,7 +20,9 @@
 # Install: the container downloads the GitHub Release with this tag, or gets --tarball (a local
 # squirrel-<version>-linux-<x64|arm64>.tar.gz with its .sha256 and .sigstore.json next to it). The two install scripts come
 # from the same tag on raw.githubusercontent.com, like this script, or from ../install next to this file.
-# Update: squirrel-update in the container. Without --version and --tarball, it installs the latest release.
+# Update (D130): without --version and --tarball, the latest release. Nothing to do when the container has it. Else the old
+# and new release and "Continue? [y/N]", then: wait up to 500 s until no job runs, squirrel-backup, check for jobs again,
+# pct snapshot, squirrel-update in the container. The snapshot is deleted after a good update and kept after a failed one.
 # --skip-provenance skips only the provenance check, for a tarball that you checked yourself (deploy/proxmox/README.md).
 # --dry-run prints every pct/pveam/pvesh command instead of running it.
 # The release file squirrel-lxc.sh (deploy/build-ct.sh) is this script with its release tag in RELEASE_TAG.
@@ -54,8 +56,16 @@ SKIP_PROVENANCE=0
 TARBALL=""
 TAG=""
 UPDATE_CTID=""
+PUSHED_DIR=""   # a folder in the container to remove when an update stops before the release step
+SNAPSHOT=""     # the snapshot of the running update
+UPDATING=0      # 1: squirrel-update has started in the container; 2: it succeeded
+NEW_TAG=""
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+cleanup() {
+    if [ -n "$PUSHED_DIR" ]; then pve pct exec "$CTID" -- rm -rf "$PUSHED_DIR" </dev/null >/dev/null 2>&1 || true; fi
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
 
 msg() { echo -e "\e[1;32m==>\e[0m $*"; }
 die() { echo -e "\e[1;31merror:\e[0m $*" >&2; exit 1; }
@@ -73,7 +83,7 @@ pve() {
 
 usage() {
     echo "usage: squirrel.sh [--version <tag>] [--tarball <file>] [--skip-provenance] [--yes] [--dry-run]"
-    echo "       squirrel.sh --update <ctid> [--version <tag> | --tarball <file>] [--skip-provenance] [--dry-run]"
+    echo "       squirrel.sh --update <ctid> [--version <tag> | --tarball <file>] [--skip-provenance] [--yes] [--dry-run]"
     echo "Overrides: var_cpu var_ram var_disk var_version var_storage var_bridge var_net var_gateway var_ctid var_backup ..."
     exit "${1:-0}"
 }
@@ -122,6 +132,9 @@ latest_tag() {
     echo "$tag"
 }
 
+# The release in a running container, without the leading v.
+release_of() { pct exec "$1" -- cat /opt/squirrel/current/VERSION </dev/null | tr -cd 'A-Za-z0-9._+-'; }
+
 # One line "<ctid> <name> <release>" per running container with the tag squirrel and /opt/squirrel/current.
 # A stopped container with the tag cannot be checked: its pct start command goes to stderr, and $WORK/stopped is made.
 # Each pct call reads /dev/null: pct exec would take the answers that the operator types.
@@ -138,7 +151,7 @@ find_squirrel() {
             continue
         fi
         pct exec "$ctid" -- test -e /opt/squirrel/current </dev/null || continue
-        release="$(pct exec "$ctid" -- cat /opt/squirrel/current/VERSION </dev/null | tr -cd 'A-Za-z0-9._+-')" || release=""
+        release="$(release_of "$ctid")" || release=""
         echo "$ctid $name ${release:+v}${release:-unknown}"
     done < <(awk 'NR > 1 {print $1, $2, $NF}' <<<"$list") # the Lock column can be empty: the name is the last one
 }
@@ -546,18 +559,129 @@ install_in_container() {
     fi
 }
 
-# squirrel-update in the container gets, checks and installs the release: the latest, --version or the pushed --tarball.
+# Update (D130): squirrel-update in the container gets, checks and installs the release. Nothing is written in the
+# container before the operator confirms, and nothing at all when it already has the release.
 update_container() {
-    local dir=/root/squirrel-update
-    RELEASE_ARGS=()
-    if [ -n "$TAG" ]; then RELEASE_ARGS=(--version "$TAG"); fi
-    if [ -n "$TARBALL" ]; then
-        pve pct exec "$CTID" -- mkdir -p -m 0700 "$dir"
-        push_tarball "$dir"
+    local old="" version
+    if [ "$DRY_RUN" = 1 ]; then
+        pve pct exec "$CTID" -- test -e /opt/squirrel/current
+    else
+        pct exec "$CTID" -- test -e /opt/squirrel/current </dev/null \
+            || die "LXC $CTID has no Squirrel (/opt/squirrel/current): check the id, and that the container runs"
+        old="$(release_of "$CTID")" || old=""
     fi
+    NEW_TAG="$TAG"
+    if [ -n "$TARBALL" ]; then
+        version="$(tar -xzf "$TARBALL" -O VERSION 2>/dev/null)" || die "$TARBALL has no VERSION file"
+        [[ "$version" =~ ^[A-Za-z0-9._+-]+$ ]] || die "$TARBALL has an invalid VERSION file"
+        NEW_TAG="v$version"
+    fi
+    if [ -z "$NEW_TAG" ]; then NEW_TAG="$(latest_tag)"; fi
+    if [ "v$old" = "$NEW_TAG" ]; then
+        msg "$APP $NEW_TAG is already the current release in LXC $CTID: nothing to do"
+        return 0
+    fi
+    msg "Updating $APP in LXC $CTID: ${old:+v}${old:-unknown} -> $NEW_TAG"
+    confirm
+    safe_update "$NEW_TAG"
+}
+
+# Exit 0 of wait-quiet: no job runs. 1: still busy. Else the check failed. Both stop the update.
+wait_quiet() {
+    local rc=0
+    grep -q 'wait-quiet)' "$WORK/squirrel.sh" 2>/dev/null || return 0 # safe_update has warned
+    pve pct exec "$CTID" -- bash "$PUSHED_DIR/squirrel.sh" wait-quiet "$1" </dev/null || rc=$?
+    case "$rc" in
+        0) ;;
+        1) die "LXC $CTID is still busy: not updated. Run the update again when the jobs are done" ;;
+        *) die "cannot check the job queue of LXC $CTID (see above): not updated" ;;
+    esac
+}
+
+# What to do after an update that failed or was interrupted.
+release_guidance() {
+    echo "The update of LXC $CTID to $NEW_TAG did not finish. squirrel-update switches back to the old release by itself, so check first:"
+    echo "    pct exec $CTID -- /usr/local/bin/squirrel-status"
+    if [ -n "$SNAPSHOT" ]; then
+        echo "If Squirrel is healthy, delete the snapshot:"
+        echo "    pct delsnapshot $CTID $SNAPSHOT"
+        echo "If not, go back to the container as it was before the update (what was saved since then is lost):"
+        echo "    pct rollback $CTID $SNAPSHOT && pct start $CTID"
+    else
+        echo "There is no snapshot. The database backup from before the update is in /var/backups/squirrel in the container."
+    fi
+}
+
+# INT or TERM during an update: interrupted <exit status>.
+interrupted() {
+    trap '' INT TERM
+    if [ "$UPDATING" = 2 ]; then
+        echo "Interrupted: the update succeeded, $APP $NEW_TAG runs in LXC $CTID." >&2
+        if [ -n "$SNAPSHOT" ]; then echo "If 'pct listsnapshot $CTID' shows it, delete the snapshot: pct delsnapshot $CTID $SNAPSHOT" >&2; fi
+    elif [ "$UPDATING" = 1 ]; then
+        release_guidance >&2
+    else
+        echo "Interrupted: the update did not start." >&2
+        if [ -n "$SNAPSHOT" ]; then echo "If 'pct listsnapshot $CTID' shows it, delete the snapshot: pct delsnapshot $CTID $SNAPSHOT" >&2; fi
+    fi
+    exit "$1"
+}
+
+# safe_update <new tag>: quiet wait, backup, quiet check, snapshot, update. The wait-quiet command comes with the install
+# scripts of the new release (get_scripts), because the installed release can be too old to have it. A local tarball
+# also updates a host without internet: when the scripts cannot be fetched, the update goes on without the wait.
+safe_update() {
+    local dir=/root/squirrel-update name
+    TAG="$1"
+    if [ -z "$TARBALL" ]; then
+        get_scripts
+    elif ! (get_scripts); then # in a subshell, so its die does not stop the update
+        rm -f "$WORK/squirrel.sh"
+    fi
+    trap 'interrupted 130' INT
+    trap 'interrupted 143' TERM
+    PUSHED_DIR="$dir"
+    pve pct exec "$CTID" -- mkdir -p -m 0700 "$dir" </dev/null
+    if [ -f "$WORK/squirrel.sh" ]; then pve pct push "$CTID" "$WORK/squirrel.sh" "$dir/squirrel.sh" --perms 0700; fi
+    RELEASE_ARGS=(--version "$1")
+    if [ -n "$TARBALL" ]; then push_tarball "$dir"; fi
     if [ "$SKIP_PROVENANCE" = 1 ]; then RELEASE_ARGS+=(--skip-provenance); fi
+
+    if [ ! -f "$WORK/squirrel.sh" ]; then
+        echo "warning: no install scripts of $1: the update does not wait for running jobs" >&2
+    elif grep -q 'wait-quiet)' "$WORK/squirrel.sh"; then
+        msg "Waiting up to 500 s until no job runs"
+    else
+        echo "warning: $1 has no wait-quiet command: the update does not wait for running jobs" >&2
+    fi
+    wait_quiet 500
+    msg "Backing up the database"
+    pve pct exec "$CTID" -- /usr/local/bin/squirrel-backup </dev/null || die "the backup in LXC $CTID failed: not updated"
+    wait_quiet 0
+
+    name="squirrel_$(date +%Y%m%d%H%M%S)"
+    SNAPSHOT="$name"
+    msg "Taking the snapshot $name"
+    if ! pve pct snapshot "$CTID" "$name" </dev/null; then
+        SNAPSHOT=""
+        echo "warning: no snapshot (the storage may not support it): going on, the database backup exists" >&2
+    fi
+
+    UPDATING=1
+    PUSHED_DIR="" # from here the container removes the folder itself
     # shellcheck disable=SC2016 # $1, $@ and $? expand in the container's sh
-    pve pct exec "$CTID" -- sh -c 'dir="$1"; shift; /usr/local/bin/squirrel-update "$@"; rc=$?; rm -rf "$dir"; exit $rc' sh "$dir" "${RELEASE_ARGS[@]}"
+    if ! pve pct exec "$CTID" -- sh -c 'dir="$1"; shift; /usr/local/bin/squirrel-update "$@"; rc=$?; rm -rf "$dir"; exit $rc' \
+        sh "$dir" "${RELEASE_ARGS[@]}" </dev/null; then
+        release_guidance >&2
+        exit 1
+    fi
+    UPDATING=2
+    if [ -n "$SNAPSHOT" ]; then
+        pve pct delsnapshot "$CTID" "$SNAPSHOT" </dev/null \
+            || echo "warning: the snapshot stays. Delete it: pct delsnapshot $CTID $SNAPSHOT" >&2
+    fi
+    trap - INT TERM
+    msg "$APP $1 runs in LXC $CTID"
 }
 
 # A Proxmox backup job for the container (D37). The backups hold secrets: keep them on trusted storage.
@@ -583,7 +707,6 @@ start() {
     fi
     if [ -n "$UPDATE_CTID" ]; then
         CTID="$UPDATE_CTID"
-        msg "Updating $APP in LXC $CTID"
         update_container
         return
     fi
