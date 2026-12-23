@@ -122,6 +122,7 @@ public static class WorkerSetup
         services.AddSingleton(ownerPolicy);
         services.AddSingleton<IKindJob, OwnerBackfillJob>();
         services.AddSingleton<IKindJob, AskAnswerJob>();
+        services.AddHostedService<KnowledgeMoveStarter>();
         services.AddHostedService<OwnerBackfillStarter>();
         services.AddHostedService<PipelineWorker>();
         services.AddHostedService<HeartbeatWriter>();
@@ -251,6 +252,28 @@ public sealed class LegacyMediaKeysNotice(IReadOnlyList<string> keys, ILogger<Le
     {
         logger.LogWarning("Deprecated settings {Keys}: rename them to Media:*. The YouTube:* names stop working in a later release (D84).", string.Join(", ", keys));
         return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>
+/// Moves the knowledge rows of every item to the graph of its owner once at start (#567, docs/pipeline-contract.md "Knowledge owner"):
+/// rows that the previous release wrote after the migration, or that a failed move left behind. The move is idempotent. A failure is logged
+/// and the worker starts anyway; the next start tries again.
+/// </summary>
+public sealed class KnowledgeMoveStarter(IKnowledgeStore knowledge, ILogger<KnowledgeMoveStarter> logger) : IHostedService
+{
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await knowledge.MoveToItemOwnersAsync(cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(ex, "Moving the knowledge rows to their item owners failed; some rows may be in another user's graph. The next worker start tries again.");
+        }
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

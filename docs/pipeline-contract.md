@@ -414,7 +414,12 @@ Topics, entities, aliases, claims, links and digest runs belong to one user. The
 - The aliases of a deleted entity go to the new one only when it goes to exactly one user, so a name never reaches a second user's graph. An entity that stays in the old graph keeps its aliases; they are not copied.
 - The digest of a topic that lost or gained an item is cleared; the next digest run builds it again.
 
-It runs twice. The migration `KnowledgePerItemOwner` (no table change; it adds one database function, which the previous release ignores) runs it once, and also ends a digest run that is still open for a user without topics (no job can finish it) as `failed`. The migration reads only stored owners, so the rows of an item without one stay; the `owner-backfill` job runs the operation again when it has assigned the last owner.
+A move always ends on the last entity of a merge chain (A merged into B, B merged into C: the row goes to C). The same operation also repoints a link or a claim subject that still names a merged entity to the last entity of its chain; a link that then equals another one is dropped.
+
+It runs more than once, and a run with nothing to move changes nothing:
+- The migration `KnowledgePerItemOwner` (no table change; it adds one database function, which the previous release ignores) runs it once, and also ends a digest run that is still open for a user without topics as `failed`. The migration `KnowledgeMoveMergeChains` (no table change) replaces the function, runs it again, and ends every open digest run (`requested`, `running`) that has no `topic-digest` job in `queue_jobs` that is not poisoned: no job can finish it, and it would block the next one. A run with such a job stays open.
+- Every worker runs it once at start, before the first job. This catches the rows that the previous release wrote after the migration (a rollback and a new update, or an old worker during the update). A failure is logged as an error and the worker starts anyway.
+- The `owner-backfill` job runs it when it has assigned the last owner: the operation reads only stored owners, so the rows of an item without one stay until then.
 
 ## Recall store (D102, D103)
 
