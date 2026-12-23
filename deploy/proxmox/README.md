@@ -2,7 +2,7 @@
 
 One command on the Proxmox VE host creates an unprivileged Ubuntu 24.04 LTS LXC and installs Squirrel in it (DESIGN.md D32–D34, D37).
 The style follows the community-scripts Proxmox helpers, but the code is our own and loads nothing from them.
-The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`, `pveam` and `pvesh`. It needs no GitHub CLI and no token.
+The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`, `pveam` and `pvesh`. On arm64 it also uses `pvesm`, `tar`, `xz` and `zstd` (see "The template on arm64"). It needs no GitHub CLI and no token.
 
 | File | Runs on | Does |
 |---|---|---|
@@ -83,7 +83,7 @@ Set an environment variable before the command to change a default, for example 
 | `var_ram` | `4096` | Memory in MB. Claude Code needs at least 4 GB |
 | `var_swap` | `512` | Swap in MB |
 | `var_disk` | `8` | Root disk in GB |
-| `var_version` | `24.04` | Ubuntu version. The script uses the newest `ubuntu-24.04-standard` template for the host architecture (amd64 or arm64). If the storage has none, it downloads one with `pveam` |
+| `var_version` | `24.04` | Ubuntu version. The script uses the newest `ubuntu-24.04-standard` template for the host architecture (amd64 or arm64). If the storage has none, it downloads one with `pveam`. On arm64, where `pveam` has none, it makes one (see "The template on arm64") |
 | `var_unprivileged` | `1` | Unprivileged container. Nesting is always off (D32) |
 | `var_hostname` | `squirrel` | Container host name |
 | `var_ctid` | next free id | Container id |
@@ -95,6 +95,18 @@ Set an environment variable before the command to change a default, for example 
 | `var_backup` | `ask` | `yes`, `no` or `ask`: a daily vzdump job for the container |
 | `var_backup_storage` | `local` | Storage for the vzdump job |
 | `var_backup_schedule` | `03:00` | Schedule of the vzdump job |
+
+### The template on arm64
+
+`pveam` lists Ubuntu templates for amd64 only. On an arm64 host with no Ubuntu template on the storage, the script makes one:
+
+1. It downloads `ubuntu-<var_version>-server-cloudimg-arm64-root.tar.xz` from `https://cloud-images.ubuntu.com/releases/<var_version>/release/`.
+2. It checks the file against the `SHA256SUMS` of the same folder. The check relies on HTTPS: the script does not check the GPG signature of that file.
+3. It removes the `dev/*` entries (an unprivileged container cannot create device nodes) and saves the result as
+   `ubuntu-<var_version>-standard_<var_version>-canonical_arm64.tar.zst` in the template cache of `var_template_storage`.
+
+The next install uses that file and downloads nothing. To get a newer image, remove the file first (`pveam remove local:vztmpl/<file>`).
+To use your own template, put it in the template cache with a name `ubuntu-<var_version>-standard_<any>_arm64.tar.zst` before you run the script.
 
 ### Questions
 
