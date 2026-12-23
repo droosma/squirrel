@@ -100,6 +100,13 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
         return row is null ? null : ToRun(row);
     }
 
+    public async Task<KnowledgeOwner?> GetDigestRunOwnerAsync(string runId, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var row = await db.DigestRuns.AsNoTracking().FirstOrDefaultAsync(r => r.Id == runId, cancellationToken);
+        return row is null ? null : new KnowledgeOwner(row.Provider, row.UserId);
+    }
+
     public async Task<bool> StartDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
@@ -128,10 +135,12 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
             .OrderBy(x => x.Id).Select(x => x.Item).AsNoTracking().ToListAsync(cancellationToken);
     }
 
-    public async Task<int> CountItemsWithoutTopicAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
+    public async Task<int> CountItemsWithoutTopicAsync(OwnerScope scope, CancellationToken cancellationToken)
     {
+        var (owner, includeUnowned) = (scope.Owner, scope.IncludeUnowned);
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
         return await db.Captures.CountAsync(c => c.Summary != null
+            && ((c.OwnerProvider == owner.Provider && c.OwnerUserId == owner.UserId) || (includeUnowned && c.OwnerProvider == null))
             && !db.Links.Any(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.Kind == "item-topic" && l.FromId == c.Id), cancellationToken);
     }
 

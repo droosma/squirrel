@@ -14,7 +14,7 @@ public class DistilBackfillTests
     private readonly FakeTimeProvider time = new(new DateTimeOffset(2026, 12, 12, 12, 0, 0, TimeSpan.Zero));
     private readonly InMemoryCaptureStore store = new();
     private readonly InMemoryProcessingQueue queue;
-    private readonly KnowledgeOptions options = new(new KnowledgeOwner("github", "1")) { BackfillBatch = 2, BackfillPerDay = 3 };
+    private readonly KnowledgeOptions options = new() { BackfillBatch = 2, BackfillPerDay = 3 };
 
     public DistilBackfillTests() => queue = new InMemoryProcessingQueue(time);
 
@@ -55,6 +55,16 @@ public class DistilBackfillTests
         var second = await job.RunAsync(Message, false, Ct);
         Assert.Equal(KindJobStatus.Later, second.Status);
         Assert.Equal(["old", "d4", "d2"], Pending);
+    }
+
+    [Fact]
+    public async Task DistilBackfill_queues_the_items_of_every_owner()
+    {
+        await store.CreateIfAbsentAsync(Items.New("theirs", "summarised") with { Summary = "s", Owner = new ItemOwner("github", "2") }, Ct);
+
+        await NewJob().RunAsync(Message, false, Ct);
+
+        Assert.Equal(["theirs"], Pending);
     }
 
     [Fact]

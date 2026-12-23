@@ -11,7 +11,7 @@ public sealed record TopicDigestResult(int TopicsUpdated, int ItemsFolded, int S
 /// into the current digest. The input is the digest, the topic description and the summaries and claims of the new items, never the text of the old ones.
 /// At most <see cref="MaxItemsPerCall"/> items fold in per call; the next press continues. Item text is untrusted: it sits in blocks with a random marker.
 /// </summary>
-public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude, KnowledgeOptions options, ClaudeOptions claudeOptions) : IKindJob
+public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude, OwnerPolicy policy, ClaudeOptions claudeOptions) : IKindJob
 {
     public const int MaxDigestChars = 1500;
     public const int MaxItemsPerCall = 30;
@@ -29,8 +29,8 @@ public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude,
 
     public async Task<KindJobResult> RunAsync(ProcessingMessage message, bool finalAttempt, CancellationToken cancellationToken)
     {
-        var owner = options.Owner;
-        if (await knowledge.GetDigestRunAsync(owner, message.ItemId, cancellationToken) is not { } run || DigestRunStatus.Finished.Contains(run.Status))
+        if (await knowledge.GetDigestRunOwnerAsync(message.ItemId, cancellationToken) is not { } owner
+            || await knowledge.GetDigestRunAsync(owner, message.ItemId, cancellationToken) is not { } run || DigestRunStatus.Finished.Contains(run.Status))
         {
             return KindJobResult.Done; // an unknown or finished run: a duplicate job
         }
@@ -99,7 +99,9 @@ public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude,
             folded += added.Count;
         }
 
-        return new TopicDigestResult(updated, folded, await knowledge.CountItemsWithoutTopicAsync(owner, cancellationToken));
+        var caller = new ItemOwner(owner.Provider, owner.UserId);
+        var scope = new OwnerScope(caller, policy.InstanceOwner == caller);
+        return new TopicDigestResult(updated, folded, await knowledge.CountItemsWithoutTopicAsync(scope, cancellationToken));
     }
 
     private async Task<string> InputAsync(KnowledgeOwner owner, KnowledgeTopic topic, IReadOnlyList<CaptureItem> added, CancellationToken cancellationToken)
@@ -184,8 +186,8 @@ public sealed class DistilBackfillJob(ICaptureStore captures, IStepStore steps, 
         var query = new CaptureQuery([CaptureStatus.Summarised, CaptureStatus.Processed], [], null, CaptureQuery.MaxPageSize);
         do
         {
-            // The backfill queues the knowledge owner's items and the items with no owner (docs/pipeline-contract.md "Distil backfill"). The knowledge path is not item-scoped (DESIGN.md D97): items of other owners stay out until a reprocess asks for them.
-            var page = await captures.ListAsync(new OwnerScope(new ItemOwner(options.Owner.Provider, options.Owner.UserId), IncludeUnowned: true), query, cancellationToken);
+            // Items of every owner: distil writes each into its owner's graph (docs/pipeline-contract.md "Knowledge owner").
+            var page = await captures.ListAsync(query, cancellationToken);
             var ids = page.Items.Where(i => i.Summary is not null && !skip.Contains(i.Id)).Select(i => i.Id).ToList();
             var latest = await steps.LatestStepsAsync(ids, PipelineSteps.Distil, cancellationToken);
             chosen.AddRange(ids.Where(id => !(latest.TryGetValue(id, out var step) && step.Status == StepStatus.Done && step.Version == KnowledgeDistil.CurrentVersion)).Take(count - chosen.Count));

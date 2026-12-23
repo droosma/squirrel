@@ -18,11 +18,9 @@ public static class JobKinds
     public const string Ask = "ask";
 }
 
-/// <summary>Settings of the knowledge jobs (configuration section Knowledge, plus the owner).</summary>
-public sealed class KnowledgeOptions(KnowledgeOwner owner)
+/// <summary>Settings of the knowledge jobs (configuration section Knowledge).</summary>
+public sealed class KnowledgeOptions
 {
-    public KnowledgeOwner Owner { get; } = owner;
-
     /// <summary>The most items one day's backfill queues (Knowledge:BackfillPerDay).</summary>
     public int BackfillPerDay { get; set; } = 50;
 

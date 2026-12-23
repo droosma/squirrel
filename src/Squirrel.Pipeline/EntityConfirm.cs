@@ -6,9 +6,10 @@ using Squirrel.Core;
 namespace Squirrel.Pipeline;
 
 /// <summary>Settings of the confirm step (D92). The Google Books key comes from the environment variable <c>GoogleBooks__ApiKey</c>, never from a file.</summary>
-public sealed class ConfirmOptions(KnowledgeOwner owner)
+public sealed class ConfirmOptions(KnowledgeOwner instanceOwner)
 {
-    public KnowledgeOwner Owner { get; } = owner;
+    /// <summary>The owner of the knowledge of items without an owner.</summary>
+    public KnowledgeOwner InstanceOwner { get; } = instanceOwner;
 
     public string? GoogleBooksApiKey { get; init; }
 
@@ -183,7 +184,7 @@ public sealed class EntityConfirm(IKnowledgeStore knowledge, IReadOnlyList<IBook
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
         var item = context.Item;
-        var owner = options.Owner;
+        var owner = options.InstanceOwner.For(item);
         var results = new JsonArray();
         string? error = null;
         var neighbours = await knowledge.NeighboursAsync(owner, KnowledgeModel.Item, item.Id, 1, cancellationToken);

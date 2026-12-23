@@ -145,7 +145,7 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 `links` is an **optional** step: a plan has it only when a handler is registered. `GitHubLinks` handles every item, but does work only for `instagram` items.
 It does not change the item status. It never stops the run: a GitHub error gives a `done` step with `error` in the result. When the error comes with no links found, the step sets no links and the item keeps its stored links (a reprocess does not lose them). A successful search that finds nothing sets an empty list.
 
-`distil` is an **optional** step, like `links`: a plan has it only when a handler is registered. The worker registers `KnowledgeDistil` only on the self-hosted target and only when it knows the owner (`Knowledge:Owner`, `provider:userId`; the installer writes it from the first allowed user). Azure registers none (D47).
+`distil` is an **optional** step, like `links`: a plan has it only when a handler is registered. The worker registers `KnowledgeDistil` only on the self-hosted target and only when `Knowledge:Owner` (`provider:userId`; the installer writes it from the first allowed user) is set. It writes each item into the knowledge graph of that item's owner ("Knowledge owner"). Azure registers none (D47).
 
 ### Reel analysis steps (D89 to D94)
 
@@ -177,11 +177,12 @@ Port operations on `IKnowledgeStore`, each with shared-suite cases:
 - `RequestDigestRun`: returns the owner's run in status `requested` or `running` when there is one, else creates a `requested` run. The result says which.
 - `GetDigestRun` (by id, owner-filtered), `StartDigestRun`, `FinishDigestRun` (status, counts).
 - `ListItemsAfter` (topic id, item id or null): the items linked to a topic after item X, in the order they joined the topic (not capture order: a backfilled old item joins late), for the digest to fold in. All items when X is null or no longer linked.
-- `CountItemsWithoutTopic`: the items with a summary and no `item-topic` link.
+- `CountItemsWithoutTopic` (owner scope): the items of the scope with a summary and no `item-topic` link of that owner.
+- `GetDigestRunOwner` (by id, unscoped, worker path): the owner of the run, null for an unknown id. The digest job runs for that owner.
 
-`POST /api/topics/digest` calls `RequestDigestRun`. A new run also queues a job of kind `topic-digest` with the run id in `itemId`, lane `knowledge`. The job digests every `active` and `proposed` topic (curation stays in #19). Per topic, one Claude Code call folds in at most 30 items that joined since `digest_last_item_id` (the next press continues). Its input is the current digest (at most 1 500 characters), the topic description, and the summary (cut to 1 000 characters) and at most 5 claims of each new item. It never holds the text of an old item. The run records the topics updated, the items folded and `skipped`: the items with a summary and no topic yet (not a failure). `blocked-quota` releases the job with `Worker:QuotaDelay` and the run stays `running`; `blocked-auth` ends the run `failed`. A job that fails at its last attempt ends the run `failed`.
+`POST /api/topics/digest` calls `RequestDigestRun`. A new run also queues a job of kind `topic-digest` with the run id in `itemId`, lane `knowledge`. The job digests every `active` and `proposed` topic of the run's owner (curation stays in #19). Per topic, one Claude Code call folds in at most 30 items that joined since `digest_last_item_id` (the next press continues). Its input is the current digest (at most 1 500 characters), the topic description, and the summary (cut to 1 000 characters) and at most 5 claims of each new item. It never holds the text of an old item. The run records the topics updated, the items folded and `skipped`: the items with a summary and no topic yet (not a failure). `blocked-quota` releases the job with `Worker:QuotaDelay` and the run stays `running`; `blocked-auth` ends the run `failed`. A job that fails at its last attempt ends the run `failed`.
 
-Job kind `distil-backfill` selects the owner's items that have a summary and no `distil` result for the current distil handler version. It queues for each one `{ itemId, reason: "reprocess", fromStep: "follow", lane: "knowledge" }`, so saved reels get `follow`, the new `distil` and `confirm`. Until the `follow` step exists, `fromStep` is `distil`. It queues newest first, at most 20 items per batch and `Knowledge:BackfillPerDay` (default 50) per UTC day, and only while lanes `default` and `media` have no jobs: otherwise the job is released for 5 minutes (`distil-backfill` runs again until no item is left). The day's count is in worker memory. The button queues one backfill pass with each new digest run. `blocked-quota` of a queued item stops the backfill through the item job, as for any item (D52).
+Job kind `distil-backfill` selects the items of every owner (each one goes into its owner's graph) that have a summary and no `distil` result for the current distil handler version. It queues for each one `{ itemId, reason: "reprocess", fromStep: "follow", lane: "knowledge" }`, so saved reels get `follow`, the new `distil` and `confirm`. Until the `follow` step exists, `fromStep` is `distil`. It queues newest first, at most 20 items per batch and `Knowledge:BackfillPerDay` (default 50) per UTC day, and only while lanes `default` and `media` have no jobs: otherwise the job is released for 5 minutes (`distil-backfill` runs again until no item is left). The day's count is in worker memory. The button queues one backfill pass with each new digest run. `blocked-quota` of a queued item stops the backfill through the item job, as for any item (D52).
 
 ### The distil step and lane `knowledge` (D83)
 
@@ -388,6 +389,20 @@ The client sends no request to any host except `api.github.com`.
 | other error | anything else (for example `overloaded`) | the handler throws: a transient failure with back-off |
 
 ## Knowledge store (D80, D81)
+
+### Knowledge owner
+
+Topics, entities, aliases, claims, links and digest runs belong to one user. The knowledge owner of an item is the item's owner (capture contract "Item ownership"); an item without an owner belongs to the instance owner (`Auth:Owner`, falling back to `Knowledge:Owner`; D99). `distil` and `confirm` read and write only that graph, so one user's names, claims and topic list never reach another user's graph or model prompt. Every topic read is scoped to the caller.
+
+**Cleanup of earlier rows** (migration `KnowledgePerItemOwner`, data only, no schema change). Before this rule every item was distilled into the `Knowledge:Owner` graph. The migration moves each claim and link of an item whose stored owner differs from the row's owner into the item owner's graph:
+- A topic or entity is matched there by name (and type), else created: a topic as `proposed` without description, tag or digest; an entity with its URL and catalogue status.
+- A topic or entity that nothing in the old graph uses any more is deleted; its aliases go to the new one first. A topic that is curated (`active`, `archived`) or has a description or tag stays.
+- An entity that stays in the old graph keeps its aliases; they are not copied.
+- The digest of a topic that lost an item is cleared (it can hold text of that item); the next digest run builds it again.
+- A digest run that is still open for a user without topics (no job can finish it) ends `failed`.
+
+The migration reads only stored owners. Rows of an item that still has no owner stay where they are; a reprocess writes them into the instance owner's graph.
+
 
 Port `IKnowledgeStore`. Self-hosted targets only (D47). Every row carries the owner `(provider, user_id)`; every operation filters on it. Names match on a lower-case key (`name_key`). Ids are generated by the store. Only new tables (expand release); the previous release ignores them. Deleting an item deletes its claims and the links that name it as `source_item_id`.
 

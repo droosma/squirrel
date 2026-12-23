@@ -29,7 +29,7 @@ public class TopicDigestTests
         knowledge = new InMemoryKnowledgeStore(store);
         response = () => Digest($"digest {++builds}");
         cli = new FakeClaudeCli(() => response());
-        job = new TopicDigestJob(knowledge, cli, new KnowledgeOptions(Me), new ClaudeOptions());
+        job = new TopicDigestJob(knowledge, cli, new OwnerPolicy(new ItemOwner(Me.Provider, Me.UserId)), new ClaudeOptions());
         var runner = new PipelineRunner(new HandlerRegistry([]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
         processor = new JobProcessor(queue, store, store, runner, new WorkerOptions(), time, NullLogger<JobProcessor>.Instance, [job]);
     }
@@ -46,6 +46,24 @@ public class TopicDigestTests
         {
             await knowledge.AddLinkAsync(Me, new KnowledgeLink("item-topic", id, topic.Id, "model", id), Ct);
         }
+    }
+
+    [Fact]
+    public async Task TopicDigest_a_run_of_another_user_digests_that_users_topics_only()
+    {
+        var other = new KnowledgeOwner("github", "2");
+        await AddItemAsync("mine", "MINE-SUMMARY", await TopicAsync());
+        await store.CreateIfAbsentAsync(Items.New("theirs") with { Summary = "THEIRS-SUMMARY", Owner = new ItemOwner("github", "2") }, Ct);
+        var topic = (await knowledge.CreateTopicAsync(other, "Rust", "topic", "active", null, null, Ct))!;
+        await knowledge.AddLinkAsync(other, new KnowledgeLink("item-topic", "theirs", topic.Id, "model", "theirs"), Ct);
+        var (run, _) = await knowledge.RequestDigestRunAsync(other, Ct);
+
+        await job.RunAsync(new ProcessingMessage(run.Id, ProcessingReason.Reprocess, Kind: JobKinds.TopicDigest), false, Ct);
+
+        var finished = (await knowledge.GetDigestRunAsync(other, run.Id, Ct))!;
+        Assert.Equal((DigestRunStatus.Done, 1, 0), (finished.Status, finished.TopicsUpdated, finished.Skipped));
+        Assert.Contains("THEIRS-SUMMARY", Assert.Single(cli.Calls).Stdin);
+        Assert.DoesNotContain("MINE-SUMMARY", cli.Calls[0].Stdin);
     }
 
     [Fact]

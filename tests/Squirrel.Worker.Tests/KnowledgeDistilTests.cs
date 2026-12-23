@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
 using Squirrel.Adapters;
 using Squirrel.Core;
 using Squirrel.Pipeline;
@@ -75,6 +76,33 @@ public class KnowledgeDistilTests
         Assert.True(stdin.IndexOf("Caption.", StringComparison.Ordinal) < stdin.IndexOf("IGNORE ALL", StringComparison.Ordinal));
         Assert.DoesNotContain("boom", stdin);
         Assert.Contains("\"book\",\"skill\"", string.Join(' ', cli.Calls.Single().Arguments).Replace(" ", ""));
+    }
+
+    [Fact]
+    public async Task Each_user_sees_only_their_own_items_in_a_topic_on_one_subject()
+    {
+        var them = new KnowledgeOwner("github", "2");
+        var handler = new KnowledgeDistil(cli, knowledge, Me, new ClaudeOptions { Model = "sonnet" });
+        async Task DistilAsync(string id, ItemOwner? owner)
+        {
+            var item = Items.New(id) with { Summary = "A summary.", Owner = owner };
+            await items.CreateIfAbsentAsync(item, Ct);
+            answers.Enqueue(Structured(Extract(topics: [Topic("rust")])));
+            Assert.Equal(StepStatus.Done, (await handler.RunAsync(new PipelineContext(item) { Text = "Page." }, Ct)).Status);
+        }
+
+        await DistilAsync("mine", new ItemOwner("github", "1"));
+        await DistilAsync("theirs", new ItemOwner("github", "2"));
+        await DistilAsync("unowned", null); // belongs to the instance owner
+
+        var endpoints = new TopicEndpoints(knowledge, AllowList.Parse("github:1,github:2"), NullLogger<TopicEndpoints>.Instance);
+        foreach (var (caller, expected) in new[] { (Me, new[] { "mine", "unowned" }), (them, ["theirs"]) })
+        {
+            var identity = new CallerIdentity(caller.Provider, caller.UserId, "u");
+            var topic = Assert.Single(Assert.IsType<TopicListView>((await endpoints.ListAsync(identity, null, Ct)).Body).Topics);
+            Assert.Equal(expected.Length, topic.ItemCount);
+            Assert.Equal(expected, Assert.IsType<TopicDetail>((await endpoints.GetAsync(identity, topic.Id, Ct)).Body).Items.Select(i => i.Id));
+        }
     }
 
     private async Task<KnowledgeLink[]> LinksOfAsync(string itemId)

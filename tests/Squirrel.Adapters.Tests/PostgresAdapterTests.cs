@@ -26,7 +26,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await Contexts.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -421,6 +421,63 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         Assert.Equal("asks", index.Table);
         Assert.Equal(["owner_provider", "owner_user_id", "created_at"], index.Columns);
         Assert.Equal(new[] { false, false, true }, index.IsDescending);
+    }
+
+    /// <summary>#560: the knowledge rows of another user's item move to that user's graph; both users keep their data.</summary>
+    [Fact]
+    public async Task The_knowledge_per_item_owner_migration_moves_rows_to_the_item_owner()
+    {
+        var connection = await TestServers.NewPostgresDatabaseAsync();
+        await using var db = await TestServers.Contexts(connection).CreateDbContextAsync();
+        var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261222172734_Asks");
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, owner_provider, owner_user_id)
+            SELECT v.id, 2, 'https://example.com/' || v.id, 'web', 'summarised', now(), now(), 'pwa/1', v.p, v.u
+            FROM (VALUES ('mine', 'github', '1'), ('theirs', 'github', '2'), ('unowned', NULL, NULL)) AS v(id, p, u)
+            """);
+        var ct = CancellationToken.None;
+        var store = new PostgresKnowledgeStore(TestServers.Contexts(connection));
+        var me = new KnowledgeOwner("github", "1");
+        var them = new KnowledgeOwner("github", "2");
+
+        // The state the old release wrote: every item in the graph of the first user.
+        var shared = (await store.CreateTopicAsync(me, "rust", "topic", "active", null, null, ct))!;
+        var onlyTheirs = (await store.CreateTopicAsync(me, "bees", "topic", "proposed", null, null, ct))!;
+        var both = await store.UpsertEntityAsync(me, "person", "Both", [], ct);
+        var theirEntity = await store.UpsertEntityAsync(me, "person", "Theirs Only", ["T. Only"], ct);
+        foreach (var (item, topic) in new[] { ("mine", shared), ("unowned", shared), ("theirs", shared), ("theirs", onlyTheirs) })
+        {
+            await store.AddLinkAsync(me, new KnowledgeLink("item-topic", item, topic.Id, "model", item), ct);
+        }
+
+        foreach (var (item, entity) in new[] { ("mine", both), ("theirs", both), ("theirs", theirEntity) })
+        {
+            await store.AddLinkAsync(me, new KnowledgeLink("item-entity", item, entity.Id, "model", item), ct);
+        }
+
+        await store.AddClaimAsync(me, "mine", "my claim", null, both.Id, ct);
+        await store.AddClaimAsync(me, "theirs", "their claim", null, theirEntity.Id, ct);
+        await store.SetDigestAsync(me, shared.Id, "holds text of all items", "theirs", 3, ct);
+        var (stuck, _) = await store.RequestDigestRunAsync(them, ct);
+
+        await db.Database.MigrateAsync();
+
+        var mine = Assert.Single(await store.ListTopicsAsync(me, null, ct));
+        Assert.Equal((shared.Id, 2, "active", null, null), (mine.Topic.Id, mine.ItemCount, mine.Topic.State, mine.Topic.Digest, mine.Topic.DigestLastItemId));
+        Assert.Equal(["mine", "unowned"], (await store.ListItemsAfterAsync(me, shared.Id, null, ct)).Select(i => i.Id));
+        var theirTopics = await store.ListTopicsAsync(them, null, ct);
+        Assert.Equal([("bees", "proposed", 1), ("rust", "proposed", 1)], theirTopics.Select(t => (t.Topic.Name, t.Topic.State, t.ItemCount)));
+
+        Assert.Equal("my claim", Assert.Single(await store.ListClaimsAsync(me, "mine", ct)).Text);
+        Assert.Empty(await store.ListClaimsAsync(me, "theirs", ct));
+        var claim = Assert.Single(await store.ListClaimsAsync(them, "theirs", ct));
+        var moved = (await store.GetEntityAsync(them, claim.SubjectEntityId!, ct))!;
+        Assert.Equal(("Theirs Only", "T. Only"), (moved.Name, Assert.Single(moved.Aliases)));
+        Assert.Null(await store.GetEntityAsync(me, theirEntity.Id, ct));
+        Assert.NotNull(await store.GetEntityAsync(me, both.Id, ct));
+        Assert.Equal(2, (await store.NeighboursAsync(them, KnowledgeModel.Item, "theirs", 1, ct)).Count(n => n.Type == KnowledgeModel.Entity));
+        Assert.Equal(DigestRunStatus.Failed, (await store.GetDigestRunAsync(them, stuck.Id, ct))!.Status);
     }
 
     /// <summary>Runs the Up() of one migration and reads the operations it builds, so a test can assert what the migration does.</summary>

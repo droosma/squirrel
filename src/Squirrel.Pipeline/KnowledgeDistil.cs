@@ -12,7 +12,7 @@ namespace Squirrel.Pipeline;
 /// and a second small call only when known entities are candidates for an extracted one. Every model string is validated before it is stored.
 /// An auth failure gives blocked-auth, a usage limit gives blocked-quota; both come before any write. Any other CLI failure throws, so the worker retries.
 /// </summary>
-public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore knowledge, KnowledgeOwner owner, ClaudeOptions options) : IHandler
+public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore knowledge, KnowledgeOwner instanceOwner, ClaudeOptions options) : IHandler
 {
     /// <summary>The page text goes to the model cut to this many characters.</summary>
     public const int MaxTextChars = 8_000;
@@ -87,6 +87,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
         var item = context.Item;
+        var owner = instanceOwner.For(item);
         var text = context.Text ?? throw new InvalidOperationException("The distil step needs extracted text.");
         var summary = context.Summary ?? item.Summary ?? throw new InvalidOperationException("The distil step needs a summary.");
         var topics = await knowledge.ListTopicsAsync(owner, null, cancellationToken);
@@ -165,7 +166,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
         var topicIds = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var topic in picked)
         {
-            if (await LinkTopicAsync(item.Id, topic, topics, cancellationToken) is { } written)
+            if (await LinkTopicAsync(owner, item.Id, topic, topics, cancellationToken) is { } written)
             {
                 topicResults.Add(written.Result);
                 topicIds[SummaryPrompt.VariantKey(topic.Name)] = written.TopicId;
@@ -176,7 +177,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
         var ids = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var entity in entities)
         {
-            var (stored, resolution) = await StoreEntityAsync(item.Id, entity, candidates.GetValueOrDefault(entity), decisions.GetValueOrDefault(entity.Name), cancellationToken);
+            var (stored, resolution) = await StoreEntityAsync(owner, item.Id, entity, candidates.GetValueOrDefault(entity), decisions.GetValueOrDefault(entity.Name), cancellationToken);
             ids[KnowledgeModel.Key(entity.Name)] = stored.Id;
             entityResults.Add(new JsonObject { ["name"] = stored.Name, ["type"] = stored.Type, ["resolution"] = resolution });
             if (entity.Type == "project" && topicIds.TryGetValue(SummaryPrompt.VariantKey(TagRules.Normalize(entity.Name)), out var topicId) && picked.Any(t => t.Kind == "project" && t.FromNote && SummaryPrompt.VariantKey(t.Name) == SummaryPrompt.VariantKey(TagRules.Normalize(entity.Name))))
@@ -225,7 +226,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
     }
 
     /// <summary>Links the item to the topic: an existing one (case, hyphen, plural) or a new topic in state proposed. Null when the topic cannot be stored.</summary>
-    private async Task<(JsonObject Result, string TopicId)?> LinkTopicAsync(string itemId, Topic topic, IReadOnlyList<KnowledgeTopicSummary> existing, CancellationToken cancellationToken)
+    private async Task<(JsonObject Result, string TopicId)?> LinkTopicAsync(KnowledgeOwner owner, string itemId, Topic topic, IReadOnlyList<KnowledgeTopicSummary> existing, CancellationToken cancellationToken)
     {
         var key = SummaryPrompt.VariantKey(topic.Name);
         var match = existing.Select(t => t.Topic).FirstOrDefault(t => SummaryPrompt.VariantKey(TagRules.Normalize(t.Name)) == key);
@@ -246,7 +247,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
     /// below it, the entity stays separate and a same-as link proposes the merge. A candidate that was not offered, or has another type, is ignored.
     /// </summary>
     private async Task<(KnowledgeEntity Entity, string Resolution)> StoreEntityAsync(
-        string itemId, Entity entity, IReadOnlyList<KnowledgeEntity>? offered, Decision? decision, CancellationToken cancellationToken)
+        KnowledgeOwner owner, string itemId, Entity entity, IReadOnlyList<KnowledgeEntity>? offered, Decision? decision, CancellationToken cancellationToken)
     {
         var candidate = decision is null ? null : offered?.FirstOrDefault(c => c.Id == decision.Candidate && c.Type == entity.Type);
         KnowledgeEntity stored;

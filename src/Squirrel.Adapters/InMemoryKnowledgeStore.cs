@@ -106,6 +106,14 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         }
     }
 
+    public Task<KnowledgeOwner?> GetDigestRunOwnerAsync(string runId, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult(runs.Where(r => r.Run.Id == runId).Select(r => (KnowledgeOwner?)r.Owner).FirstOrDefault());
+        }
+    }
+
     public Task<bool> StartDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken) =>
         Task.FromResult(UpdateRun(owner, runId, r => DigestRunStatus.Finished.Contains(r.Status) ? null : r with { Status = DigestRunStatus.Running, StartedAt = r.StartedAt ?? Now() }));
 
@@ -151,8 +159,9 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         return result;
     }
 
-    public async Task<int> CountItemsWithoutTopicAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
+    public async Task<int> CountItemsWithoutTopicAsync(OwnerScope scope, CancellationToken cancellationToken)
     {
+        var owner = new KnowledgeOwner(scope.Owner.Provider, scope.Owner.UserId);
         HashSet<string> linked;
         lock (gate)
         {
@@ -163,8 +172,7 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         var query = new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
         do
         {
-            // A knowledge-path read across items of every owner (D97): unscoped, until the knowledge path is item-scoped.
-            var page = await items.ListAsync(query, cancellationToken);
+            var page = await items.ListAsync(scope, query, cancellationToken);
             count += page.Items.Count(i => i.Summary is not null && !linked.Contains(i.Id));
             query = query with { ContinuationToken = page.ContinuationToken };
         }
