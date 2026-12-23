@@ -32,18 +32,26 @@ public static class RequestGuards
     /// <summary>
     /// The /api checks, before the endpoint reads the body: 401/403 for the caller (contract), then for a request that changes data
     /// 403 forbidden-origin, 415 unsupported-media-type (a body that is not JSON) and 413 body-too-large.
+    /// With <paramref name="adminOnly"/>, a caller who is not an admin also gets 403 without a body, before the write checks.
     /// </summary>
-    public static RouteGroupBuilder WithApiGuards(this RouteGroupBuilder api) =>
+    public static RouteGroupBuilder WithApiGuards(this RouteGroupBuilder api, bool adminOnly = false) =>
         api.AddEndpointFilter(async (invocation, next) =>
         {
             var context = invocation.HttpContext;
             var request = context.Request;
-            switch (context.RequestServices.GetRequiredService<IAccessPolicy>().Check(SquirrelAuth.Caller(context.User)))
+            var policy = context.RequestServices.GetRequiredService<IAccessPolicy>();
+            var caller = SquirrelAuth.Caller(context.User);
+            switch (policy.Check(caller))
             {
                 case Access.Unauthenticated:
                     return Results.StatusCode(StatusCodes.Status401Unauthorized);
                 case Access.Forbidden:
                     return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
+            if (adminOnly && !policy.IsAdmin(caller))
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
 
             if (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method))
