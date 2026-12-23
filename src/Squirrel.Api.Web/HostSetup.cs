@@ -144,7 +144,7 @@ public static class HostSetup
         [.. (config.GetSection("ReverseProxy:KnownProxies").Get<string[]>() ?? []).Select(IPAddress.Parse)];
 
     /// <summary>
-    /// GET /health: 200 when every check passes or is degraded, else 503. Body: {"status":"healthy"}. A caller on loopback or on the allow-list
+    /// GET /health: 200 when every check passes or is degraded, else 503. Body: {"status":"healthy"}. A caller on loopback or with access
     /// also gets the checks (SEC-6), the check data (disk; on Postgres the queue depth and pending migrations) and, on Postgres,
     /// the worker heartbeat (D37; null when no worker ever wrote one or the store is down):
     /// {"status":"healthy","checks":{"store":"healthy","queue":"healthy","migrations":"healthy","worker":"healthy","disk":"healthy"},
@@ -173,7 +173,7 @@ public static class HostSetup
         return body;
     }
 
-    /// <summary>Loopback (the installer and update scripts on the LXC) or a logged-in user on the allow-list.</summary>
+    /// <summary>Loopback (the installer and update scripts on the LXC) or a logged-in user with access.</summary>
     private static bool ShowHealthDetails(HttpContext context) =>
         context.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip)
         || context.RequestServices.GetRequiredService<IAccessPolicy>().Check(SquirrelAuth.Caller(context.User)) == Access.Allowed;
