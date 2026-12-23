@@ -259,6 +259,43 @@ public sealed class SettingsTests : IDisposable
         Assert.Equal(version, (await store.ReadAsync(default)).Version);
     }
 
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"typo\"")]
+    public async Task A_wrong_unchanged_second_login_does_not_count(string secret)
+    {
+        var (host, client) = Start(("Auth:GitHub:ClientId", ""), ("Auth:GitHub:ClientSecret", ""));
+        Assert.Equal(HttpStatusCode.Accepted, (await Put(client,
+            """{"settings":{"github.clientId":"stored-id","github.clientSecret":"s","microsoft.clientId":"11111111-1111-1111-1111-111111111111","microsoft.clientSecret":"m"}}""")).Status);
+        await host.Services.GetRequiredService<IUserStore>().AddAsync(
+            new AppUser("aad", "tid:oid", null, null, UserRole.Admin, UserStatus.Active, DateTimeOffset.UnixEpoch), default);
+        loginApps.WrongProviders.UnionWith(["aad", "github"]);
+        loginApps.Asked.Clear();
+
+        var (status, body) = await Put(client, $$$"""{"settings":{"github.clientSecret":{{{secret}}}}}""");
+
+        Assert.Equal((HttpStatusCode.Conflict, "no-login-left"), (status, Json(body).GetProperty("error").GetString()));
+        Assert.Contains(("aad", "11111111-1111-1111-1111-111111111111", "m"), loginApps.Asked);
+        Assert.Equal(1, (await host.Services.GetRequiredService<ISettingsStore>().ReadAsync(default)).Version);
+    }
+
+    [Fact]
+    public async Task A_speech_row_of_an_old_key_does_not_complete_the_pair()
+    {
+        var (host, client) = Start();
+        var old = new SettingsCipher(Enumerable.Repeat((byte)1, 32).ToArray());
+        var store = host.Services.GetRequiredService<ISettingsStore>();
+        await store.WriteAsync(new Dictionary<string, StoredSetting?>
+        {
+            ["speech.key"] = new("speech.key", old.Protect("speech.key", "old-key"), null, DateTimeOffset.UnixEpoch),
+        }, default);
+
+        var (status, body) = await Put(client, """{"settings":{"speech.endpoint":"https://speech.example.com"}}""");
+
+        Assert.Equal((HttpStatusCode.BadRequest, "speech.endpoint"), (status, Json(body).GetProperty("name").GetString()));
+        Assert.Equal(1, (await store.ReadAsync(default)).Version);
+    }
+
     [Fact]
     public async Task A_save_that_keeps_the_login_pairs_asks_no_provider()
     {
@@ -393,12 +430,15 @@ public sealed class SettingsTests : IDisposable
     {
         public CheckOutcome Outcome { get; set; } = CheckOutcome.Valid;
 
+        /// <summary>Providers whose pair is wrong, whatever <see cref="Outcome"/> says.</summary>
+        public HashSet<string> WrongProviders { get; } = [];
+
         public List<(string, string, string)> Asked { get; } = [];
 
         public Task<CheckOutcome> CheckAsync(string provider, string clientId, string clientSecret, CancellationToken ct)
         {
             Asked.Add((provider, clientId, clientSecret));
-            return Task.FromResult(Outcome);
+            return Task.FromResult(WrongProviders.Contains(provider) ? CheckOutcome.Wrong : Outcome);
         }
     }
 
