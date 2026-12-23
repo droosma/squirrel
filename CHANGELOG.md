@@ -27,6 +27,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Fixed
 
+- The Ask view searches with the words of your question, as the ask job does, so a plain question finds its evidence at once. A question takes up to 500 characters. Quotes and `-word` no longer act as search operators in the Ask view (#530).
 - Archive keeps the reading queue consistent when the client leaves: the server marks the entry done also after a disconnect, and the PWA finishes the Archive request when the page is left (#485).
 - `GET /api/captures` on the self-hosted store answers 400 `invalid-continuation-token` for every continuation token it cannot use, never a 500: the token binds the filter set it came from, so a token from a different filter set is rejected instead of returning a wrong page, and its timestamp is normalised to UTC, so a crafted token with a time-zone offset pages correctly instead of causing a 500. The Azure (Cosmos) store keeps the service's native continuation token (#447, #450).
 

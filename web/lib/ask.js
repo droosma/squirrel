@@ -22,6 +22,41 @@ export async function recall(q, { limit = 20, fetchImpl = fetch } = {}) {
   return { error: { status, message } };
 }
 
+/** The stop words of the ask job (docs/pipeline-contract.md "Recall query"). */
+export const STOP_WORDS = new Set((
+  'a about am an and any are as at be been but by can could did do does for from had has have how i if in into is it its '
+  + 'know me my no not of on or our s saved should so some t tell than that the their them then there these they this '
+  + 'those to was we were what when where which who why will with would you your aan al als bij dan dat de deze die dit '
+  + 'doen door een en er had hadden heb hebben hebt heeft het hij hoe ik in is je jij kan kun kunnen maar me meer met mij '
+  + 'mijn na naar niet nog nu of om omdat ons onze ook op over te tot uit van veel voor waar waarom wanneer was wat we '
+  + 'welke wel werd wie wij wil worden wordt zal ze zich zij zijn zo zou '
+).split(' ').filter(Boolean));
+
+const MAX_QUERY = 200;
+
+/**
+ * The recall query of a question, by the rule of the ask job: its words (letters and digits), lowercase, without
+ * duplicates and stop words, joined with " or ", whole words in question order while the query fits the recall limit.
+ * Recall needs every term, so a plain question as `q` often finds nothing.
+ */
+export function searchText(question) {
+  let query = '';
+  const words = new Set((question.match(/[\p{L}\p{Nd}]+/gu) ?? []).map((word) => word.toLowerCase()));
+  for (const word of words) {
+    if (STOP_WORDS.has(word)) continue;
+    const next = query ? `${query} or ${word}` : word;
+    if (next.length > MAX_QUERY) break;
+    query = next;
+  }
+  return query;
+}
+
+/** The evidence for a question: { result } or { error } as recall(). A question without a search word finds nothing. */
+export async function recallQuestion(question, options) {
+  const query = searchText(question);
+  return query ? recall(query, options) : { result: { items: [], claims: [], entities: [], topics: [] } };
+}
+
 const el = (tag, className, value) => {
   const node = document.createElement(tag);
   if (className) node.className = className;

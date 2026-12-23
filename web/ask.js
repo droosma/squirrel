@@ -1,6 +1,6 @@
 // Ask page. A submit searches and asks at once. The URL holds the search (?q=) or the ask (?ask=), so Back returns to
 // the results, and a reload of a submitted question opens the stored ask instead of asking again.
-import { followAsks, getAsk, listAsks, recall, renderAnswer, renderEvidence, renderRecentAsks, rerunAsk, startAsk } from './lib/ask.js';
+import { followAsks, getAsk, listAsks, recallQuestion, renderAnswer, renderEvidence, renderRecentAsks, rerunAsk, startAsk } from './lib/ask.js';
 import { connectLive } from './lib/live.js';
 import { renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
 
@@ -87,7 +87,7 @@ function show(ask) {
 
 async function search(q, current) {
   $('ask-status').textContent = 'Searching...';
-  const { result, error } = await recall(q);
+  const { result, error } = await recallQuestion(q);
   if (current !== view || shown?.evidence) return;
   $('ask-status').textContent = error?.message ?? '';
   if (result) renderEvidence($('evidence'), result);

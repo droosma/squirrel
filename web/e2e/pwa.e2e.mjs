@@ -1706,7 +1706,7 @@ test('topics: Build digest shows a busy state, then the topic page shows the dig
   }
 });
 
-test('ask: type a query, see four groups; tap an item and land on it; a 400 shows an inline message (#471)', async () => {
+test('ask: type a query, see four groups; tap an item and land on it; a long question searches its words (#471, #530)', async () => {
   mock.seed([{ id: 'r1', url: 'https://example.com/ddia', title: 'Designing Data-Intensive Applications', status: 'summarised' }]);
   const headings = `[...document.querySelectorAll('#evidence h2')].map((h) => h.textContent)`;
   const columns = `new Set([...document.querySelectorAll('#evidence > section')].map((s) => s.offsetLeft)).size`;
@@ -1742,8 +1742,10 @@ test('ask: type a query, see four groups; tap an item and land on it; a 400 show
     assert.deepEqual(await serverTitles(), ['Designing Data-Intensive Applications']);
     assert.equal(await p.evaluate(`document.getElementById('filters').hidden`), true);
 
-    await p.goto(`${base}/ask.html?q=${'x'.repeat(201)}`);
-    await p.waitFor(`document.getElementById('ask-status').textContent === 'q must be 1 to 200 characters.'`, { what: 'inline message' });
+    // A plain question above the recall limit of 200 characters searches with its words (#530).
+    await p.goto(`${base}/ask.html?${new URLSearchParams({ q: `What did I save from Kleppmann? ${'and what is it about '.repeat(12)}` })}`);
+    await p.waitFor(`document.querySelectorAll('#evidence > section').length === 4`, { what: 'evidence for a long question' });
+    assert.equal(new URLSearchParams(requests('GET', '/api/recall').at(-1).query).get('q'), 'save or kleppmann');
   } finally {
     await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
     mock.state.items.delete('r1');
