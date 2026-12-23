@@ -49,6 +49,7 @@ code, kbd {
   overflow-wrap: anywhere;
 }
 kbd { border: 1px solid var(--border); }
+pre code { display: block; padding: 0.75rem; white-space: pre-wrap; }
 
 .wrap { max-width: 64rem; margin: 0 auto; padding: 0 1rem; }
 
