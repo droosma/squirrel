@@ -13,10 +13,10 @@ public enum Access
     /// <summary>No identity: respond 401.</summary>
     Unauthenticated,
 
-    /// <summary>Logged in, but not on the allow-list (or the list is empty): respond 403.</summary>
+    /// <summary>Logged in, but without access under the host's <see cref="IAccessPolicy"/>: respond 403.</summary>
     Forbidden,
 
-    /// <summary>Logged in and on the allow-list.</summary>
+    /// <summary>Logged in and with access.</summary>
     Allowed,
 }
 

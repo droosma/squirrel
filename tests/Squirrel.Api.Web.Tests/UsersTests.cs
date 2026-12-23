@@ -33,6 +33,18 @@ public sealed class UsersTests : IDisposable
         factory.Dispose();
     }
 
+    [Fact]
+    public async Task An_admin_sees_no_item_of_another_user()
+    {
+        var id = Guid.NewGuid().ToString();
+        var capture = $$"""{"id":"{{id}}","schemaVersion":2,"url":"https://example.org/private","capturedAt":"2026-12-23T10:00:00Z","client":"extension/1"}""";
+        Assert.Equal(HttpStatusCode.Created, (await Send("POST", "/api/captures", Plain, capture)).Status);
+
+        Assert.Equal(HttpStatusCode.OK, (await Send("GET", "/api/captures/" + id, Plain)).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send("GET", "/api/captures/" + id, Admin)).Status);
+        Assert.DoesNotContain(id, (await Send("GET", "/api/captures", Admin)).Body);
+    }
+
     private async Task<(HttpStatusCode Status, string Body)> Send(string method, string path, string? user, string? body = null, string? origin = null)
     {
         var request = new HttpRequestMessage(new HttpMethod(method), path);

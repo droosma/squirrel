@@ -58,7 +58,7 @@ public static class SquirrelAuth
         {
             auth.AddOpenIdConnect(MicrosoftProvider, "Microsoft", options =>
             {
-                // /common: personal Microsoft accounts and work or school accounts. The allow-list decides who gets in.
+                // /common: personal Microsoft accounts and work or school accounts. The access policy decides who gets in.
                 options.Authority = MicrosoftAuthority;
                 options.ClientId = microsoftId;
                 options.ClientSecret = microsoftSecret;

@@ -22,7 +22,7 @@ public sealed class SetupMode(ISetupStore setup, IUserStore users, ILogger<Setup
                 return null;
             }
 
-            var hasAdmin = (await users.ListAsync(ct)).Any(u => u.IsAdmin && u.Status == UserStatus.Active);
+            var hasAdmin = (await users.ListAsync(ct)).Any(u => u.IsAdmin);
             return !hasAdmin || state.Reopened ? new OpenSetup(epoch, hasAdmin) : null;
         }
         catch (Exception e) when (!ct.IsCancellationRequested)

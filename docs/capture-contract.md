@@ -616,7 +616,7 @@ PATCH /api/users/github/12345678 { "role": "user" }
 
 ### DELETE /api/users/{provider}/{userId} (v14)
 
-Deletes the user with their items and everything else they own (see "Block and delete"). No request body. A refused delete (404 or 409) changes nothing. Else the server first blocks the user, then deletes. When the delete then fails, it answers 500, the user stays `blocked` and the call can be repeated.
+Deletes the user with their items and everything else they own (see "Block and delete"). No request body. A refused delete (404 or 409) changes nothing. Else the server first blocks the user, then deletes. When the delete then fails, it answers 500, the user stays `blocked` and the call can be repeated. One exception to "changes nothing": when other requests make the blocked user the last admin while the delete runs, it answers 409 `last-admin` after the user's data is deleted, and the user row stays.
 
 | Status | When | Body |
 |---|---|---|
