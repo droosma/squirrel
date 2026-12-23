@@ -62,7 +62,8 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
             }
 
             var (_, all) = await store.ReadAsync(ct);
-            var names = all.Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+            // Only the rows that the key decrypts count, as in Read.
+            var names = all.Where(s => cipher.TryUnprotect(s.Name, s.Data) is not null).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
             foreach (var (name, value) in changes)
             {
                 _ = value is null ? names.Remove(name) : names.Add(name);
@@ -128,7 +129,8 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
 
     /// <summary>
     /// After the change at least one login works, and the login of the caller still works unless another admin uses one that
-    /// does. A login works when it is complete and, when the change alters its pair, the provider does not call the pair wrong.
+    /// does. A login works when it is complete and the provider does not call its pair wrong. The provider is asked for a pair
+    /// that the change alters, and for the other pairs only when the change removes or breaks a login that was complete.
     /// </summary>
     private async Task<bool> KeepsALoginAsync(CallerIdentity caller, IReadOnlyDictionary<string, (StoredSetting Setting, string Value)> stored,
         IReadOnlyDictionary<string, string?> changes, CancellationToken ct)
@@ -137,8 +139,13 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
         (string Id, string Secret)? Pair(string idName, string secretName, IReadOnlyDictionary<string, string?> changed) =>
             Value(idName, stored, changed) is { Length: > 0 } id && Value(secretName, stored, changed) is { Length: > 0 } secret ? (id, secret) : null;
 
+        async Task<bool> Wrong(string provider, (string Id, string Secret) pair) =>
+            await loginApps.CheckAsync(provider, pair.Id, pair.Secret, ct) == CheckOutcome.Wrong;
+
         var before = new HashSet<string>();
         var after = new HashSet<string>();
+        var unchanged = new List<(string Provider, (string Id, string Secret) Pair)>();
+        var lost = false;
         foreach (var login in Logins)
         {
             var old = Pair(login.Id, login.Secret, none);
@@ -147,10 +154,31 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
                 before.Add(login.Provider);
             }
 
-            if (Pair(login.Id, login.Secret, changes) is { } next
-                && (next == old || await loginApps.CheckAsync(login.Provider, next.Id, next.Secret, ct) != CheckOutcome.Wrong))
+            var next = Pair(login.Id, login.Secret, changes);
+            if (next is { } same && same == old)
+            {
+                unchanged.Add((login.Provider, same));
+                after.Add(login.Provider);
+            }
+            else if (next is { } altered && !await Wrong(login.Provider, altered))
             {
                 after.Add(login.Provider);
+            }
+            else
+            {
+                lost |= old is not null;
+            }
+        }
+
+        // The answer then depends on the other logins, which can be wrong since an earlier save.
+        if (lost)
+        {
+            foreach (var (provider, pair) in unchanged)
+            {
+                if (await Wrong(provider, pair))
+                {
+                    after.Remove(provider);
+                }
             }
         }
 
