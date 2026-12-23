@@ -29,6 +29,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 ### Fixed
 
 - `GET /api/captures/{id}` and the MCP tool `get_item` no longer return `ownerProvider` and `ownerUserId`, as the capture contract says (#506).
+- `GET /api/captures`, `GET /api/captures/counts` and the MCP tool `search_items` cap a `pageSize` above the 32-bit integer range, as `GET /api/queue` and `GET /api/asks` do, instead of answering 400 `invalid-page-size` (#541).
 - Recall with an excluded term (`-word`) is no longer slow on a large library: the items that only a claim, entity or topic found are ranked first, and their text is read only until the result list is full (#520).
 - Tag suggestions of the summary offer only the tags of the item owner. Before, a second user's tags could show as suggestions (#497).
 - `GET /api/topics` and `GET /api/topics/{id}` errors carry the contract `message`, so the MCP tools `list_topics` and `get_topic` report the reason (#497).

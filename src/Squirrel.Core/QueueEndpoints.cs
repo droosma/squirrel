@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Numerics;
 using Microsoft.Extensions.Logging;
 
 namespace Squirrel.Core;
@@ -36,16 +34,9 @@ public sealed class QueueEndpoints(IReadingQueueStore queue, ICaptureStore captu
             return Invalid("invalid-filter", "tag can be given once and must contain a letter or digit.");
         }
 
-        var size = DefaultPageSize;
-        if (First("pageSize") is { } pageSize)
+        if (PageSize.Parse(q, DefaultPageSize, MaxPageSize, out var error) is not { } size)
         {
-            // Digits only; BigInteger so that a huge number is capped, not refused.
-            if (!BigInteger.TryParse(pageSize, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number < 1)
-            {
-                return Invalid("invalid-page-size", $"pageSize must be a whole number from 1 to {MaxPageSize}.");
-            }
-
-            size = (int)BigInteger.Min(number, MaxPageSize);
+            return new EndpointResult(400, error);
         }
 
         var query = new QueueQuery(sort, First("topic"), tag, First("continuationToken"), size);

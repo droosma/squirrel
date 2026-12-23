@@ -60,14 +60,14 @@ When the job cannot be queued, the server sets the ask to `failed` and answers 5
 
 ### GET /api/asks (v11)
 
-The caller's asks, newest first by `createdAt`, ties by `id` ascending (ordinal). Query parameters, both optional: `pageSize` (default 20, a value above 50 is capped at 50) and `continuationToken` (opaque, from an earlier response). An empty value counts as absent.
+The caller's asks, newest first by `createdAt`, ties by `id` ascending (ordinal). Query parameters, both optional: `pageSize` (default 20, a value above 50 is capped at 50, however large) and `continuationToken` (opaque, from an earlier response). An empty value counts as absent.
 
 Response 200: `{ "items": [ <ask>, ... ], "continuationToken": null }`. Each entry is the full ask shape. A null `continuationToken` means there are no more asks.
 
 | Status | When | Body |
 |---|---|---|
 | 200 | Always, unless a row below applies | the list above |
-| 400 | `pageSize` is not a number or is below 1 | `{ "error": "invalid-page-size", "message": "<text>" }` |
+| 400 | `pageSize` is not a positive whole number (digits only, at least 1) | `{ "error": "invalid-page-size", "message": "<text>" }` |
 | 400 | `continuationToken` is malformed | `{ "error": "invalid-continuation-token", "message": "<text>" }` |
 | 401 | Not logged in | none (no redirect) |
 | 403 | Logged in, but not on the allow-list | none |
@@ -129,7 +129,7 @@ The caller's unread, settled entries. Query parameters, all optional:
 | `sort` | `newest` (default) or `oldest` | By `queuedAt`. Ties sort by `id` ascending (ordinal). |
 | `topic` | a topic id of `GET /api/topics` | Only items linked to this topic of the caller. An unknown id matches nothing. |
 | `tag` | one tag | Only items with this tag. The server normalizes it (see "Tags"). |
-| `pageSize` | number | Default 50. A value above 100 is capped at 100. |
+| `pageSize` | number | Default 50. A value above 100 is capped at 100, however large. |
 | `continuationToken` | opaque | From an earlier response with the same `sort`, `topic` and `tag`. |
 
 An empty value counts as absent, except `tag=`. Different filters combine with AND.
@@ -162,7 +162,7 @@ A page can hold fewer than `pageSize` items, also when `continuationToken` is no
 |---|---|---|
 | 200 | Always, unless a row below applies | the shape above |
 | 400 | `sort` is not `newest` or `oldest`, `tag` normalizes to empty, or `tag` is given more than once | `{ "error": "invalid-filter", "message": "<text that names the parameter>" }` |
-| 400 | `pageSize` is not a number or is below 1 | `{ "error": "invalid-page-size", "message": "<text>" }` |
+| 400 | `pageSize` is not a positive whole number (digits only, at least 1) | `{ "error": "invalid-page-size", "message": "<text>" }` |
 | 400 | `continuationToken` is malformed, or comes from other filters | `{ "error": "invalid-continuation-token", "message": "<text>" }` |
 | 401 | Not logged in | none (no redirect) |
 | 403 | Logged in, but not on the allow-list | none |
@@ -632,14 +632,14 @@ Response 200:
 
 **(v3)** Each item is a `CaptureListItem`: the `CaptureItem` fields without `text` and `steps`. Use `GET /api/captures/{id}` for those.
 
-Items are sorted by `capturedAt`, newest first. `pageSize` above 100 is capped at 100.
+Items are sorted by `capturedAt`, newest first. `pageSize` above 100 is capped at 100, however large (also above the 32-bit integer range).
 `continuationToken` is opaque. Send back only a value from an earlier response with the same filter parameters (`status`, `sourceType`, **(v2)** `q`, `tag`, `untagged`, `archived`). A token the store cannot read gets 400 `invalid-continuation-token`, never a 500. On the self-hosted stores (in-memory and Postgres), a token belongs to the filter set it came from: `pageSize` is not a filter, so one token works with any page size, but a different `status`, `sourceType`, `q`, `tag`, `untagged` or `archived` invalidates it, with the same 400. On Azure (D47) the token is the Cosmos service's native continuation token and is not bound to a filter set: the result of a token from a different filter set is undefined.
 A page can hold fewer than `pageSize` items, also when `continuationToken` is not null. A null `continuationToken` means there are no more items.
 
 | Status | When | Body |
 |---|---|---|
 | 200 | Always, unless a row below applies | the list above |
-| 400 | `pageSize` is not a number or is below 1 | `{ "error": "invalid-page-size", "message": "<text>" }` |
+| 400 | `pageSize` is not a positive whole number (digits only, at least 1) | `{ "error": "invalid-page-size", "message": "<text>" }` |
 | 400 | `continuationToken` is malformed, or (self-hosted stores) was not returned by an earlier response for the same filters | `{ "error": "invalid-continuation-token", "message": "<text>" }` |
 | 400 | **(v2)** A filter value is not valid (list below) | `{ "error": "invalid-filter", "message": "<text that names the parameter>" }` |
 | 401 | Not logged in | none (no redirect) |

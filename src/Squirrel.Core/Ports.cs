@@ -1,4 +1,3 @@
-using System.Globalization;
 
 namespace Squirrel.Core;
 
@@ -224,16 +223,9 @@ public sealed record CaptureQuery(IReadOnlyList<string> Statuses, IReadOnlyList<
 
         List<string> Multi(string name) => values(name).Where(v => v.Length > 0).ToList();
 
-        var size = DefaultPageSize;
-        if (First("pageSize") is { } pageSize)
+        if (Core.PageSize.Parse(values, DefaultPageSize, MaxPageSize, out error) is not { } size)
         {
-            if (!int.TryParse(pageSize, NumberStyles.None, CultureInfo.InvariantCulture, out size) || size < 1)
-            {
-                error = new ErrorResponse("invalid-page-size", $"pageSize must be a whole number from 1 to {MaxPageSize}.");
-                return null;
-            }
-
-            size = Math.Min(size, MaxPageSize);
+            return null;
         }
 
         var statuses = Multi("status");
