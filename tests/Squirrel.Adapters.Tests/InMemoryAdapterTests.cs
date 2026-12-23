@@ -114,3 +114,8 @@ public class InMemoryAccessTokenStoreTests : AccessTokenStoreContract
 {
     protected override Task<IAccessTokenStore> EmptyStoreAsync() => Task.FromResult<IAccessTokenStore>(new InMemoryAccessTokenStore());
 }
+
+public class InMemoryUserStoreTests : UserStoreContract
+{
+    protected override Task<IUserStore> EmptyStoreAsync() => Task.FromResult<IUserStore>(new InMemoryUserStore());
+}
