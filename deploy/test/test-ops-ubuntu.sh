@@ -89,6 +89,29 @@ for user in squirrel-media squirrel-browser squirrel-claude; do
 done
 check "requests: both units installed, the path unit enabled" '[ -f /etc/systemd/system/squirrel-requests.path ] && [ -f /etc/systemd/system/squirrel-requests.service ] && grep -qx "enable --now squirrel-requests.path" /tmp/systemctl.log'
 
+# A stored Claude token (D122): the folder as the worker unit makes it, the file as the worker writes it, the installed launcher.
+TOKEN=/run/squirrel-claude/token
+LAUNCHER=/usr/local/lib/squirrel/squirrel-claude-run.sh
+prestart="$(sed -n 's/^ExecStartPre=+\(.*squirrel-claude.*\)$/\1/p' "$REPO/squirrel-worker.service")"
+eval "$prestart"
+printf '#!/bin/sh\nprintf "%%s\\n" "$CLAUDE_CODE_OAUTH_TOKEN"\n' > /usr/local/bin/fake-claude
+chmod 0755 /usr/local/bin/fake-claude
+claude_sees() { su -s /bin/sh squirrel-worker -c "doas -u squirrel-claude $LAUNCHER /usr/local/bin/fake-claude"; }
+check "token: no stored token, claude gets the value of claude.env" '[ "$(claude_sees)" = tok-test ]'
+stored='sk-ant-a'\''b"c$HOME$(id)`id`\n-end'
+printf '%s\n' "$stored" | su -s /bin/sh squirrel-worker -c "umask 027; cat > $TOKEN"
+check "token: claude gets the stored token unchanged" '[ "$(claude_sees)" = "$stored" ]'
+stat -c '     %U:%G %a %n' /run/squirrel-claude $TOKEN
+check "token: folder is squirrel-worker:squirrel-claude 2750" '[ "$(stat -c "%U:%G %a" /run/squirrel-claude)" = "squirrel-worker:squirrel-claude 2750" ]'
+check "token: file is squirrel-worker:squirrel-claude 0640" '[ "$(stat -c "%U:%G %a" $TOKEN)" = "squirrel-worker:squirrel-claude 640" ]'
+check "token: squirrel-claude can read the file" 'su -s /bin/sh squirrel-claude -c "cat $TOKEN" >/dev/null'
+for user in squirrel-media squirrel-browser; do
+    check "token: $user cannot read the file" 'id $user >/dev/null && ! su -s /bin/sh $user -c "cat $TOKEN" >/dev/null 2>&1'
+done
+eval "$prestart"
+check "token: the next service start keeps the file" '[ "$(claude_sees)" = "$stored" ]'
+rm $TOKEN
+
 # A fake release and model, so the action whisper-model needs no download.
 mkdir -p /opt/squirrel/current/whisper
 echo fake-model > /tmp/model.bin

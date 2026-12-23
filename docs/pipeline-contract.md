@@ -108,7 +108,7 @@ The names and configuration keys are in `docs/capture-contract.md` "Setting name
 - The web host and the worker read the stored settings before they register their services.
 - Each write raises the version of the settings store by one. Both hosts read the version every 5 seconds. When it differs from the version they started with, the process stops, and systemd starts it again. There is no live reload.
 - The worker restarts between jobs: after it sees the change it claims no new job, finishes the current job and then stops. So a change interrupts no job and counts no attempt. The web host stops at once and lets running requests end.
-- A stored `claude.token` is not given to Claude Code through the environment of the worker. At start the worker writes it to `/run/squirrel-claude/token` (D122), and removes that file when no token is stored. `squirrel-claude-run.sh` uses the file when it exists, else `claude.env`. After a restart with a new token, the items in `blocked-auth` run again.
+- A stored `claude.token` is not given to Claude Code through the environment of the worker. At start the worker writes it to `/run/squirrel-claude/token` (D122), and removes that file when no token is stored. When the stored settings cannot be read, it leaves the file as it is. `squirrel-claude-run.sh` uses the file when it exists, else `claude.env`. When a start changes the file (new, other or removed token), the worker queues a `reprocess` job for every item in `blocked-auth`, archived items included, with `fromStep` = the step of its latest problem result. A reboot clears the file, so the first start after it counts a stored token as new.
 - For a root action the web host leaves an empty file in the request folder (D121).
 
 ## Owner backfill (D97 to D101)

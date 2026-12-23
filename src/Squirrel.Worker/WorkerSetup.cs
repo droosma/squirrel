@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Squirrel.Adapters;
 using Squirrel.Core;
 using Squirrel.Pipeline;
 
@@ -125,6 +126,14 @@ public static class WorkerSetup
         services.AddSingleton<IKindJob, AskAnswerJob>();
         services.AddHostedService<KnowledgeMoveStarter>();
         services.AddHostedService<OwnerBackfillStarter>();
+        // D122: before the worker loop, so the first job already runs with the stored token.
+        if (config.TryGetStoredValue("CLAUDE_CODE_OAUTH_TOKEN", out var storedToken))
+        {
+            var tokenFile = config["Claude:TokenFile"] is { Length: > 0 } path ? path : ClaudeTokenFile.DefaultPath;
+            services.AddHostedService(sp => new ClaudeTokenFile(tokenFile, storedToken, sp.GetRequiredService<ICaptureStore>(),
+                sp.GetRequiredService<IStepStore>(), sp.GetRequiredService<IProcessingQueue>(), sp.GetRequiredService<ILogger<ClaudeTokenFile>>()));
+        }
+
         services.AddSingleton<PipelineWorker>();
         services.AddHostedService(sp => sp.GetRequiredService<PipelineWorker>());
         services.AddHostedService<HeartbeatWriter>();

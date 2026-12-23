@@ -199,6 +199,7 @@ The installer does not ask for the instance owner (`Auth:Owner`, D99). The worke
   | `squirrel.env` | `root:squirrel` 0640 | web host config, OAuth secrets, the `squirrel_app` password, `AllowedHosts` = the host name, `localhost` and `127.0.0.1`, `Auth__ExtensionOrigins` |
   | `worker.env` | `root:squirrel-worker` 0640 | worker config (`Media__YtDlpPath` for the media tools, D84), the `squirrel_app` password |
   | `claude.env` | `root:squirrel-claude` 0640 | the Claude Code token (D82). The CLI runs as `squirrel-claude` through `doas` |
+  | `/run/squirrel-claude/token` | `squirrel-worker:squirrel-claude` 0640 | a Claude Code token that is stored in the app (D122). Memory only. It wins over `claude.env` |
   | `settings.key` | `root:squirrel-settings` 0640 | the key of the stored settings (D119), readable by `squirrel` and `squirrel-worker` only. Made once, never replaced |
   | `migrate.env` | `root:root` 0600 | the `squirrel` owner password for the migration bundle |
 
