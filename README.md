@@ -211,7 +211,7 @@ with user secrets: `dotnet user-secrets set "Auth:GitHub:ClientSecret" "<value>"
 
 | Key | Meaning |
 |---|---|
-| `Auth:AllowedUsers` | Comma-separated `provider:userId` entries (contract, "Allow-list"). It only fills an empty user table (contract, "First fill"): after that, the stored users decide who has access and a change of this setting does nothing. With an empty table, an empty setting denies everyone. An admin manages the stored users on the Settings page (`/settings.html`, linked in the header). |
+| `Auth:AllowedUsers` | Comma-separated `provider:userId` entries (contract, "Allow-list"). It only fills an empty user table (contract, "First fill"): after that, the stored users decide who has access and a change of this setting does nothing. With an empty table, an empty setting denies everyone. On the Azure target the allow-list stays the access rule. See "Users and roles". |
 | `Auth:Owner` | The instance owner, `provider:userId` in the format of the allow-list entries (D99). Items stored before item ownership (capture contract v8) have no owner and count as the instance owner's: only the instance owner sees them (D98). Falls back to `Knowledge:Owner` (D83); `Auth:Owner` wins when both are set. With neither set, items with no owner are visible to nobody and the host logs a warning at startup. |
 | `Auth:Microsoft:ClientId`, `Auth:Microsoft:ClientSecret` | Enables Microsoft login (`/.auth/login/aad`). Without both, the route returns 404. |
 | `Auth:GitHub:ClientId`, `Auth:GitHub:ClientSecret` | Enables GitHub login (`/.auth/login/github`). Without both, the route returns 404. |
@@ -225,7 +225,31 @@ with user secrets: `dotnet user-secrets set "Auth:GitHub:ClientSecret" "<value>"
 | `Web:Root` | The PWA folder, relative to the content root. Default `wwwroot` (a publish copies `web/` there). |
 | `Health:MinimumFreeDiskMegabytes` | `/health` reports the disk as unhealthy below this free space on the root file system. Default `512`. |
 
-Items belong to the user who captured them (contract v8, D97): every item route, the live socket and the MCP item tools answer in the caller's scope. A second allow-listed user sees only their own captures and none of the items with no owner; an item id that is not theirs answers 404 `not-found`, the same body as an unknown id (docs/capture-contract.md).
+Items belong to the user who captured them (contract v8, D97): every item route, the live socket and the MCP item tools answer in the caller's scope. A second user sees only their own captures and none of the items with no owner; an item id that is not theirs answers 404 `not-found`, the same body as an unknown id (docs/capture-contract.md).
+
+### Users and roles
+
+The self-hosted target stores its users. Only an `active` user has access; everyone else who is logged in gets 403.
+A user has the role `user` or `admin`. A role gives no access to the items of another user.
+
+At the first start, the host copies `Auth:AllowedUsers` into the empty user table. The instance owner (`Auth:Owner`, else `Knowledge:Owner`)
+becomes `admin` when the list holds it, else the first entry does. All other entries become `user`.
+
+An admin opens **Settings** in the header (`/settings.html`). The link shows the number of open access requests. There the admin can:
+
+- Accept or decline an access request.
+- Add a GitHub user by GitHub name. A Microsoft user cannot be added by name: that user logs in and asks for access.
+- Turn the admin role on or off.
+- Block or unblock a user. A blocked user loses access, also for their access tokens, and keeps their data.
+- Delete a user. This also deletes everything that the user owns, and it cannot be undone. The instance owner cannot be deleted while items without an owner exist.
+
+A person without access who logs in can press **Ask for access** on the start page. A server with no admin takes no requests, and at most 100 requests can be open.
+A declined person cannot ask again until an admin deletes them on the Settings page.
+
+**The last admin:** the server always keeps at least one admin once it has one. It refuses to remove the role of the last admin, to block
+that admin or to delete that admin, also when admins change their own row. A blocked admin does not count.
+
+The routes are in [docs/capture-contract.md](docs/capture-contract.md), "Users and access".
 
 The login cookie (`squirrel.auth`) is HttpOnly, Secure, SameSite=Lax, persistent, with a sliding expiry of 90 days.
 Behind nginx, send the forwarded headers, so that the host builds `https://<host>/signin-...` callback URLs:
@@ -262,7 +286,7 @@ The host sets `Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Opti
 2. Open `https://<host>/.auth/me` and copy `identityProvider` and `userId`.
 3. Set `Auth__AllowedUsers` to `<identityProvider>:<userId>` and restart the host.
 
-Step 3 works while the user table is empty. When the table already holds a wrong id, delete its rows (`DELETE FROM users;` in the Squirrel database) before the restart.
+Step 3 works while the user table is empty. After that, an admin adds users on the Settings page (see "Users and roles"). When the table holds only a wrong id, delete its rows (`DELETE FROM users;` in the Squirrel database) before the restart.
 
 Microsoft ids look like `aad:<tenant id>:<object id>` (`tid` and `oid` from the ID token). GitHub ids look like `github:12345678` (the numeric user id).
 
@@ -270,7 +294,7 @@ Microsoft ids look like `aad:<tenant id>:<object id>` (`tid` and `oid` from the 
 
 1. Open https://entra.microsoft.com → **App registrations** → **New registration**.
 2. Name: `Squirrel`. Supported account types: **Accounts in any organizational directory and personal Microsoft accounts**.
-   The host signs in through the `/common` endpoint, so work, school and personal accounts can log in. The allow-list decides who gets access.
+   The host signs in through the `/common` endpoint, so work, school and personal accounts can log in. Who gets access is a separate choice (see "Users and roles").
 3. Redirect URI: platform **Web**, `https://<host>/signin-oidc`.
    To test real login on your PC, also add `http://localhost:5080/signin-oidc` and turn off fake login.
 4. **Certificates & secrets** → **New client secret**. Copy the value at once. Record its expiry date (at most 24 months, D37).

@@ -151,7 +151,7 @@ Without a terminal, an install needs `--yes`. The script stops and lists the mis
 | `SQUIRREL_HOSTNAME` | Public host name, for example `squirrel.example.com`. Required |
 | `SQUIRREL_NGINX_IP` | nginx IPv4 address. Required |
 | `SQUIRREL_PORT` | App port. Default `8080` |
-| `SQUIRREL_ALLOWED_USERS` | Allow-list, comma-separated immutable ids such as `github:12345678` (D35). Empty is allowed: log in once, read your id at `/.auth/me`, then set it (see "Change the config"). It only fills an empty user table: once the table holds a user, a change does nothing |
+| `SQUIRREL_ALLOWED_USERS` | Allow-list, comma-separated immutable ids such as `github:12345678` (D35). Empty is allowed: log in once, read your id at `/.auth/me`, then set it (see "Change the config"). It only fills an empty user table, and the first entry becomes admin: once the table holds a user, a change does nothing (see "Add a user") |
 | `SQUIRREL_MS_CLIENT_ID`, `SQUIRREL_MS_CLIENT_SECRET` | Microsoft login. Empty: no Microsoft login |
 | `SQUIRREL_GH_CLIENT_ID`, `SQUIRREL_GH_CLIENT_SECRET` | GitHub login. Empty: no GitHub login |
 | `SQUIRREL_AZURE_SPEECH_ENDPOINT`, `SQUIRREL_AZURE_SPEECH_KEY` | Optional, both or neither (D85). Transcribe audio with your own Azure AI Speech resource instead of local whisper.cpp. The audio file leaves the guest. The key goes to `worker.env` only |
@@ -276,10 +276,20 @@ Run the installer again in the container with the changed values. Values you do 
 Without `--from`, the release does not change. The installer restarts `squirrel-web` and `squirrel-worker` and waits for `/health`.
 
 ```bash
-pct exec <ctid> -- env SQUIRREL_ALLOWED_USERS=github:12345678 bash /usr/local/lib/squirrel/squirrel-install.sh
+pct exec <ctid> -- env SQUIRREL_HOSTNAME=squirrel.example.com bash /usr/local/lib/squirrel/squirrel-install.sh
 ```
 
 In `pct enter <ctid>`, the same command without `env` asks every question and shows the current value as the default.
+
+## Add a user
+
+`SQUIRREL_ALLOWED_USERS` only fills the empty user table. After that, an admin adds users in the app, with no restart and no file on the server.
+Log in as an admin and open **Settings** in the header.
+
+- **GitHub user:** type the GitHub name in **Add by GitHub name** and press **Add**. The server looks the name up at GitHub.
+- **Microsoft user (or a GitHub user):** the person logs in at `https://<host>/` and presses **Ask for access**. Then press **Accept** under **Requests**.
+
+For roles, block, delete and the last-admin rule, see README.md, "Users and roles".
 
 ## Backups (D37)
 
