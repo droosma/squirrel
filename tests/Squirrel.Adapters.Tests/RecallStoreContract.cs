@@ -135,6 +135,23 @@ public abstract class RecallStoreContract
     }
 
     [Fact]
+    public async Task Excluded_graph_items_that_rank_first_do_not_take_places_in_the_limit()
+    {
+        var stores = await EmptyStoresAsync();
+        // The claims score alike, so the newer items rank first; an excluded term in their text puts them out.
+        for (var day = 1; day <= 9; day++)
+        {
+            var id = "item-" + day;
+            await SeedAsync(stores, Item(id, capturedAt: $"2026-12-0{day}T00:00:00.000Z"), text: day > 2 ? "An obsolete draft." : "A current draft.");
+            await stores.Knowledge.AddClaimAsync(KnowledgeA, id, "The service uses event sourcing", null, null, Ct);
+        }
+
+        var result = await SearchAsync(stores, "sourcing -obsolete", limit: 2);
+
+        Assert.Equal(["item-2", "item-1"], result.Items.Select(item => item.Id));
+    }
+
+    [Fact]
     public async Task An_item_the_claim_found_outside_the_item_limit_keeps_its_own_fields()
     {
         var stores = await EmptyStoresAsync();
