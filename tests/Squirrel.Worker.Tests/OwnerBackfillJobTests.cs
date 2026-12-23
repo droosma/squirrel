@@ -24,7 +24,7 @@ public class OwnerBackfillJobTests
     private readonly InMemoryProcessingQueue queue = new();
 
     private OwnerBackfillJob NewJob(ICaptureStore? store = null, IProcessingQueue? queue = null, OwnerPolicy? policy = null, ILogger<OwnerBackfillJob>? log = null) =>
-        new(store ?? this.store, policy ?? new OwnerPolicy(InstanceOwner), queue ?? this.queue, log ?? NullLogger<OwnerBackfillJob>.Instance);
+        new(store ?? this.store, new InMemoryKnowledgeStore(this.store), policy ?? new OwnerPolicy(InstanceOwner), queue ?? this.queue, log ?? NullLogger<OwnerBackfillJob>.Instance);
 
     private OwnerBackfillStarter NewStarter(OwnerPolicy? policy = null, WorkerOptions? options = null) =>
         new(store, policy ?? new OwnerPolicy(InstanceOwner), queue, options ?? new WorkerOptions(), NullLogger<OwnerBackfillStarter>.Instance);
@@ -86,6 +86,23 @@ public class OwnerBackfillJobTests
         Assert.Equal(KindJobStatus.Done, result.Status);
         Assert.Equal(1200, await OwnedCountAsync(ids, InstanceOwner));
         Assert.Empty(again.Messages);
+    }
+
+    /// <summary>#560: Auth:Owner and Knowledge:Owner name different users, and the items were distilled before they had an owner.</summary>
+    [Fact]
+    public async Task OwnerBackfill_moves_the_knowledge_of_the_items_it_assigns_to_their_owner()
+    {
+        await AddAsync(1, "u");
+        var knowledge = new InMemoryKnowledgeStore(store);
+        var knowledgeOwner = new KnowledgeOwner(OtherOwner.Provider, OtherOwner.UserId);
+        var instance = new KnowledgeOwner(InstanceOwner.Provider, InstanceOwner.UserId);
+        var topic = (await knowledge.CreateTopicAsync(knowledgeOwner, "rust", "topic", "proposed", null, null, Ct))!;
+        await knowledge.AddLinkAsync(knowledgeOwner, new KnowledgeLink("item-topic", "u0", topic.Id, "model", "u0"), Ct);
+
+        await new OwnerBackfillJob(store, knowledge, new OwnerPolicy(InstanceOwner), queue, NullLogger<OwnerBackfillJob>.Instance).RunAsync(Message, false, Ct);
+
+        Assert.Empty(await knowledge.ListTopicsAsync(knowledgeOwner, null, Ct));
+        Assert.Equal(1, Assert.Single(await knowledge.ListTopicsAsync(instance, null, Ct)).ItemCount);
     }
 
     [Fact]

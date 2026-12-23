@@ -3,10 +3,10 @@ namespace Squirrel.Core;
 /// <summary>The owner of knowledge rows: the host's <c>(provider, userId)</c> (CLAUDE.md). Every <see cref="IKnowledgeStore"/> operation is scoped to one.</summary>
 public readonly record struct KnowledgeOwner(string Provider, string UserId)
 {
-    /// <summary>Reads <c>provider:userId</c> (the user id is the text after the first colon). Null when either part is missing.</summary>
     /// <summary>The owner of the knowledge of an item: the item's owner, else this instance owner (docs/pipeline-contract.md "Knowledge owner").</summary>
     public KnowledgeOwner For(CaptureItem item) => item.Owner is { } owner ? new KnowledgeOwner(owner.Provider, owner.UserId) : this;
 
+    /// <summary>Reads <c>provider:userId</c> (the user id is the text after the first colon). Null when either part is missing.</summary>
     public static KnowledgeOwner? Parse(string? setting) =>
         setting?.Split(':', 2, StringSplitOptions.TrimEntries) is [{ Length: > 0 } provider, { Length: > 0 } userId] ? new KnowledgeOwner(provider, userId) : null;
 }
@@ -134,10 +134,10 @@ public interface IKnowledgeStore
     /// <summary>The owner's newest run by request time, or null when there is none. The PWA reads it for the busy state.</summary>
     Task<DigestRun?> GetLatestDigestRunAsync(KnowledgeOwner owner, CancellationToken cancellationToken);
 
-    /// <summary>Sets the run to running (started_at is set once). False when the owner has no such run or it is finished.</summary>
     /// <summary>The owner of the run, null for an unknown id. Unscoped: the digest job gets only the run id.</summary>
     Task<KnowledgeOwner?> GetDigestRunOwnerAsync(string runId, CancellationToken cancellationToken);
 
+    /// <summary>Sets the run to running (started_at is set once). False when the owner has no such run or it is finished.</summary>
     Task<bool> StartDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken);
 
     /// <summary>Sets the status (<see cref="DigestRunStatus.Done"/> or <see cref="DigestRunStatus.Failed"/>), the counts and finished_at. False when the owner has no such run.</summary>
@@ -182,4 +182,10 @@ public interface IKnowledgeStore
 
     /// <summary>The claims of an item, oldest first.</summary>
     Task<IReadOnlyList<KnowledgeClaim>> ListClaimsAsync(KnowledgeOwner owner, string itemId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Moves every claim and link of an item whose stored owner differs from the row's owner into the item owner's graph
+    /// (docs/pipeline-contract.md "Knowledge owner"). Unscoped and idempotent. Items without an owner are left.
+    /// </summary>
+    Task MoveToItemOwnersAsync(CancellationToken cancellationToken);
 }

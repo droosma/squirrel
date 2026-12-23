@@ -463,6 +463,176 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         }
     }
 
+    public async Task MoveToItemOwnersAsync(CancellationToken cancellationToken)
+    {
+        await PurgeAsync(cancellationToken);
+        string[] ids;
+        lock (gate)
+        {
+            ids = claims.Select(c => c.Claim.ItemId).Concat(links.Select(l => ItemOf(l.Link)).OfType<string>()).Distinct().ToArray();
+        }
+
+        var owners = new Dictionary<string, KnowledgeOwner>();
+        foreach (var id in ids)
+        {
+            if ((await items.GetAsync(id, cancellationToken))?.Owner is { } owner)
+            {
+                owners[id] = new KnowledgeOwner(owner.Provider, owner.UserId);
+            }
+        }
+
+        lock (gate)
+        {
+            Move(owners);
+        }
+    }
+
+    /// <summary>The item a link comes from: its evidence, else the item it starts at.</summary>
+    private static string? ItemOf(KnowledgeLink link) =>
+        link.SourceItemId ?? (KnowledgeModel.LinkKinds[link.Kind].From == KnowledgeModel.Item ? link.FromId : null);
+
+    private void Move(Dictionary<string, KnowledgeOwner> owners)
+    {
+        KnowledgeOwner? TargetOf(string? item, KnowledgeOwner row) => item is not null && owners.TryGetValue(item, out var o) && o != row ? o : null;
+        var movingLinks = links.Select(l => (Row: l, To: TargetOf(ItemOf(l.Link), l.Owner))).Where(m => m.To is not null).Select(m => (m.Row, To: m.To!.Value)).ToList();
+        var movingClaims = claims.Select(c => (Row: c, To: TargetOf(c.Claim.ItemId, c.Owner))).Where(m => m.To is not null).Select(m => (m.Row, To: m.To!.Value)).ToList();
+        var newTopics = new Dictionary<(string Old, KnowledgeOwner To), string>();
+        var newEntities = new Dictionary<(string Old, KnowledgeOwner To), string>();
+
+        string Counterpart(string type, string id, KnowledgeOwner to)
+        {
+            if (type == KnowledgeModel.Topic)
+            {
+                if (!newTopics.TryGetValue((id, to), out var topicId))
+                {
+                    var old = topics[id].Topic;
+                    topicId = topics.Values.FirstOrDefault(t => t.Owner == to && KnowledgeModel.Key(t.Topic.Name) == KnowledgeModel.Key(old.Name))?.Topic.Id;
+                    if (topicId is null)
+                    {
+                        topicId = Guid.NewGuid().ToString("N");
+                        topics[topicId] = new TopicData { Owner = to, Topic = new KnowledgeTopic(topicId, old.Name, old.Kind, "proposed", null, null, null, old.CreatedAt, Now()) };
+                    }
+
+                    newTopics[(id, to)] = topicId;
+                }
+
+                return topicId;
+            }
+
+            if (type != KnowledgeModel.Entity)
+            {
+                return id;
+            }
+
+            if (!newEntities.TryGetValue((id, to), out var entityId))
+            {
+                var old = entities[id];
+                var found = entities.Values.FirstOrDefault(e => e.Owner == to && e.Type == old.Type && KnowledgeModel.Key(e.Name) == KnowledgeModel.Key(old.Name));
+                if (found is null)
+                {
+                    var created = Guid.NewGuid().ToString("N");
+                    found = entities[created] = new EntityData { Id = created, Owner = to, Type = old.Type, Name = old.Name, Url = old.Url, Status = old.Status, CheckedAt = old.CheckedAt };
+                }
+
+                newEntities[(id, to)] = entityId = Resolve(found).Id;
+            }
+
+            return entityId;
+        }
+
+        var changedTopics = new HashSet<string>();
+        foreach (var (row, to) in movingLinks)
+        {
+            var (fromType, toType) = KnowledgeModel.LinkKinds[row.Link.Kind];
+            var link = row.Link with { FromId = Counterpart(fromType, row.Link.FromId, to), ToId = Counterpart(toType, row.Link.ToId, to) };
+            if (link.Kind == "item-topic")
+            {
+                changedTopics.Add(row.Link.ToId);
+                changedTopics.Add(link.ToId);
+            }
+
+            var index = links.FindIndex(l => ReferenceEquals(l, row));
+            if (links.Any(l => l.Owner == to && l.Link.Kind == link.Kind && l.Link.FromId == link.FromId && l.Link.ToId == link.ToId))
+            {
+                links.RemoveAt(index);
+            }
+            else
+            {
+                links[index] = new LinkData(to, link);
+            }
+        }
+
+        foreach (var (row, to) in movingClaims)
+        {
+            var subject = row.Claim.SubjectEntityId is { } id ? Counterpart(KnowledgeModel.Entity, id, to) : null;
+            var index = claims.IndexOf(row);
+            if (claims.Any(c => c.Owner == to && c.Claim.ItemId == row.Claim.ItemId && c.Claim.Text == row.Claim.Text))
+            {
+                claims.RemoveAt(index);
+            }
+            else
+            {
+                claims[index] = (to, row.Claim with { SubjectEntityId = subject });
+            }
+        }
+
+        // A link between topics and entities is one row for all items that support it: the old graph keeps a copy when its items still use both ends.
+        string? UsedBy(KnowledgeOwner owner, string node) =>
+            links.FirstOrDefault(l => l.Owner == owner && l.Link.ToId == node && KnowledgeModel.LinkKinds[l.Link.Kind].From == KnowledgeModel.Item)?.Link.FromId
+            ?? claims.FirstOrDefault(c => c.Owner == owner && c.Claim.SubjectEntityId == node).Claim?.ItemId;
+        foreach (var (row, _) in movingLinks)
+        {
+            var (fromType, toType) = KnowledgeModel.LinkKinds[row.Link.Kind];
+            if (fromType != KnowledgeModel.Item && toType != KnowledgeModel.Item
+                && UsedBy(row.Owner, row.Link.FromId) is { } item && UsedBy(row.Owner, row.Link.ToId) is not null
+                && !links.Any(l => l.Owner == row.Owner && l.Link.Kind == row.Link.Kind && l.Link.FromId == row.Link.FromId && l.Link.ToId == row.Link.ToId))
+            {
+                links.Add(new LinkData(row.Owner, row.Link with { Origin = "model", SourceItemId = item }));
+            }
+        }
+
+        foreach (var id in changedTopics)
+        {
+            var data = topics[id];
+            data.Topic = data.Topic with { Digest = null, DigestLastItemId = null, BuiltFromItemCount = null, UpdatedAt = Now() };
+        }
+
+        foreach (var id in newTopics.Keys.Select(k => k.Old).Distinct())
+        {
+            var topic = topics[id].Topic;
+            if (topic is { State: "proposed", Description: null, Tag: null }
+                && !links.Any(l => (KnowledgeModel.LinkKinds[l.Link.Kind].From == KnowledgeModel.Topic && l.Link.FromId == id)
+                    || (KnowledgeModel.LinkKinds[l.Link.Kind].To == KnowledgeModel.Topic && l.Link.ToId == id)))
+            {
+                topics.Remove(id);
+            }
+        }
+
+        // An entity and the entities merged into it are used, or not, as one.
+        foreach (var targets in newEntities.GroupBy(p => p.Key.Old, p => p.Value))
+        {
+            var group = entities.Values.Where(e => Resolve(e).Id == targets.Key).ToList();
+            if (group.Any(e => links.Any(l => (KnowledgeModel.LinkKinds[l.Link.Kind].From == KnowledgeModel.Entity && l.Link.FromId == e.Id)
+                    || (KnowledgeModel.LinkKinds[l.Link.Kind].To == KnowledgeModel.Entity && l.Link.ToId == e.Id))
+                || claims.Any(c => c.Claim.SubjectEntityId == e.Id)))
+            {
+                continue;
+            }
+
+            // Only when the entity goes to one user: an alias from one user's item must not reach another user's graph.
+            if (targets.Count() == 1)
+            {
+                var target = entities[targets.Single()];
+                target.Aliases.AddRange(entities[targets.Key].Aliases.Where(a => !Keys(target).Contains(KnowledgeModel.Key(a))).ToList());
+            }
+
+            foreach (var entity in group)
+            {
+                entities.Remove(entity.Id);
+            }
+        }
+    }
+
     private EntityData Resolve(EntityData e)
     {
         while (e.MergedInto is { } next)

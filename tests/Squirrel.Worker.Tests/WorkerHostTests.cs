@@ -228,6 +228,24 @@ public class WorkerHostTests
         }
     }
 
+    /// <summary>#560: an item without an owner belongs to Auth:Owner, also when Knowledge:Owner names another user.</summary>
+    [Fact]
+    public async Task The_distil_step_puts_an_item_without_an_owner_in_the_graph_of_the_auth_owner()
+    {
+        var cli = new FakeClaudeCli(() => new ClaudeCliResult(0,
+            """{"type":"result","is_error":false,"result":"","structured_output":{"topics":[{"name":"rust","fromNote":false}],"entities":[],"claims":[],"questions":[]}}""", ""));
+        using var host = Build(cli, new Dictionary<string, string?>(Settings) { ["Auth:Owner"] = "github:1", ["Knowledge:Owner"] = "github:2" });
+        var item = Items.New("a") with { Summary = "A summary." };
+        await host.Services.GetRequiredService<ICaptureStore>().CreateIfAbsentAsync(item, CancellationToken.None);
+        var distil = host.Services.GetServices<IHandler>().OfType<KnowledgeDistil>().Single();
+
+        await distil.RunAsync(new PipelineContext(item) { Text = "Page." }, CancellationToken.None);
+
+        var knowledge = host.Services.GetRequiredService<IKnowledgeStore>();
+        Assert.Single(await knowledge.ListTopicsAsync(new KnowledgeOwner("github", "1"), null, CancellationToken.None));
+        Assert.Empty(await knowledge.ListTopicsAsync(new KnowledgeOwner("github", "2"), null, CancellationToken.None));
+    }
+
     [Fact]
     public void The_youtube_fetch_handler_comes_before_the_generic_one_and_its_settings_bind()
     {
