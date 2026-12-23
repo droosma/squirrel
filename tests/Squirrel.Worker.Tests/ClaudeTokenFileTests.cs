@@ -21,8 +21,8 @@ public sealed class ClaudeTokenFileTests : IDisposable
 
     public void Dispose() => folder.Delete(recursive: true);
 
-    private Task StartAsync(string? token, string? path = null) =>
-        new ClaudeTokenFile(path ?? TokenPath, token, store, store, queue, NullLogger<ClaudeTokenFile>.Instance).StartAsync(Ct);
+    private Task StartAsync(string? token, string? path = null, IProcessingQueue? requeueTo = null) =>
+        new ClaudeTokenFile(path ?? TokenPath, token, store, store, requeueTo ?? queue, NullLogger<ClaudeTokenFile>.Instance).StartAsync(Ct);
 
     [Fact]
     public async Task A_token_is_written_unchanged_for_the_owner_and_the_group_only()
@@ -100,6 +100,18 @@ public sealed class ClaudeTokenFileTests : IDisposable
     }
 
     [Fact]
+    public async Task A_failed_requeue_is_done_at_the_next_start_with_the_same_token()
+    {
+        await store.CreateIfAbsentAsync(Items.New("blocked") with { Status = CaptureStatus.BlockedAuth }, Ct);
+
+        await StartAsync(Token, requeueTo: new FailingEnqueueQueue());
+        await StartAsync(Token);
+
+        Assert.Equal("blocked", (await queue.ClaimAsync(TimeSpan.FromMinutes(1), null, Ct))!.Message.ItemId);
+        Assert.Equal([TokenPath], Directory.GetFiles(folder.FullName));
+    }
+
+    [Fact]
     public void A_token_of_another_configuration_source_is_not_a_stored_token()
     {
         var config = new ConfigurationManager();
@@ -125,5 +137,25 @@ public sealed class ClaudeTokenFileTests : IDisposable
         await config.AddStoredSettingsAsync(Ct);
 
         Assert.False(config.TryGetStoredValue("CLAUDE_CODE_OAUTH_TOKEN", out _));
+    }
+
+    /// <summary>A queue whose database is down when a job is added.</summary>
+    private sealed class FailingEnqueueQueue : IProcessingQueue
+    {
+        public Task EnqueueAsync(ProcessingMessage message, CancellationToken cancellationToken) => throw new InvalidOperationException("database down");
+
+        public Task<QueueJob?> ClaimAsync(TimeSpan lease, string? lane, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<QueueJob?> RenewAsync(QueueJob job, TimeSpan lease, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<bool> CompleteAsync(QueueJob job, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<bool> AbandonAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<bool> ReleaseAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<bool> IsEmptyAsync(IReadOnlyList<string?> lanes, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }
