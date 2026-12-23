@@ -8,7 +8,7 @@ Targets: the self-hosted host implements every endpoint. Azure is a capture-only
 
 ## What is new in v16
 
-v16 adds the setup in the browser for a new self-hosted server (DESIGN.md D124 to D128): the routes under `/setup`, a `setup` parameter on `GET /.auth/login/{provider}`, and 503 `setup-not-finished` on `/api/*` while a server has no admin yet. A server with an admin that does not open setup again sees no change, and the `schemaVersion` of capture bodies stays 2. See "Setup (self-hosted host only)".
+v16 adds the setup in the browser for a new self-hosted server (DESIGN.md D124 to D128): the routes under `/setup`, a `setup` parameter on `GET /.auth/login/{provider}`, and 503 `setup-not-finished` on `/api/*` for the local network while a server has no admin yet. A server with an admin that does not open setup again sees no change, and the `schemaVersion` of capture bodies stays 2. See "Setup (self-hosted host only)".
 
 ## What is new in v15
 
@@ -458,10 +458,10 @@ Setting `Auth:AllowedUsers` (environment variable `Auth__AllowedUsers`): comma-s
 |---|---|---|
 | 401 | Not logged in | none. Never a redirect, and no `Location` header. |
 | 403 | Logged in, but not on the allow-list | none |
-| 503 | **(v16)** Setup is open and there is no active admin yet (self-hosted host) | `{ "error": "setup-not-finished", "message": "<text>" }` |
+| 503 | **(v16)** Setup is open, there is no active admin yet and the request is from the local network (self-hosted host) | `{ "error": "setup-not-finished", "message": "<text>" }` |
 
 **(v2)** These rules apply to every endpoint in this file, also the new ones. **(v14)** The one exception is `/api/access-request`, which is for a caller without access.
-The server checks authentication and the allow-list first. It answers 401 or 403 before it reads the body, validates parameters or looks up an item. So a 404 never tells an unauthorized caller that an id exists.
+The server checks authentication and the allow-list first. It answers 401 or 403 before it reads the body, validates parameters or looks up an item. So a 404 never tells an unauthorized caller that an id exists. **(v16)** The other exception is 503 `setup-not-finished`, which comes before this check (see "Setup (self-hosted host only)").
 
 ### Request checks (both hosts)
 
@@ -763,7 +763,7 @@ A server with an active admin on which nobody ran `squirrel-setup` never has set
 
 While setup is open and there is no active admin:
 
-- Every `/api/*` request answers 503 `setup-not-finished`, before the caller check.
+- Every `/api/*` request from the local network (see below) answers 503 `setup-not-finished`, before the caller check. Every other `/api/*` request gets the same answer as while setup is closed.
 - A direct request from the local network for `/` answers 302 to `/setup`.
 
 A server that has an active admin keeps serving `/` and `/api/*` as before while setup is open again.
@@ -779,6 +779,8 @@ A request is **from the local network** when all of these hold (D125):
 
 The host checks the peer as it is, before it applies forwarded headers.
 
+The firewall is narrower than this definition: it lets only the IPv4 subnet of the container reach the app port (D126). A client on another private subnet, or with IPv6 only, cannot connect.
+
 | Route | Who can reach it |
 |---|---|
 | `GET /setup` | The local network |
@@ -792,14 +794,16 @@ The host checks the peer as it is, before it applies forwarded headers.
 | `POST /setup/claim` | The local network, with a setup session |
 | `GET /.auth/login/{provider}?setup=<ticket>` | Anyone, also through nginx. Only an unused ticket gives more than a normal sign-in |
 
-The host checks in this order:
+For the routes under `/setup`, the host checks in this order:
 
 1. Setup is open and the caller can reach the route. Else 404, the same answer as for a path that does not exist. This also holds for `/setup.html` and every other path under `/setup/`.
 2. The setup session, where the table asks for one. Else 401 without a body.
 3. For POST and PUT, the checks of "Request checks": 403 `forbidden-origin`, 415, 413.
 4. The rules of the route.
 
-So every route below can also answer 404, a route with a session can answer 401, and a POST or PUT can answer 403, 415 or 413. The scripts of the page (`setup.js`, `lib/setup.js`) are static files like the other scripts and hold no secret.
+These checks do not apply to `GET /.auth/login/{provider}`. That route never answers 404 or 401 because of setup: it ignores an invalid ticket, and every ticket while setup is closed, and does a normal sign-in.
+
+So every `/setup` route below can also answer 404, a route with a session can answer 401, and a POST or PUT can answer 403, 415 or 413. The scripts of the page (`setup.js`, `lib/setup.js`) are static files like the other scripts and hold no secret.
 
 The host never writes the key, the session cookie, a nonce, a ticket or a secret value to a log. Every answer under `/setup` has `Cache-Control: no-store`.
 
@@ -902,7 +906,7 @@ A sign-in with a valid ticket ends setup (below). A sign-in with a used, expired
 
 **End.** The first sign-in with a valid ticket does three things in one transaction: it uses up the ticket, it makes the user an active admin, and it completes setup. It also stores `instanceOwner` when none is set, and it asks for the root action `close-setup` (D121), which closes the firewall (D126). From then on every `/setup` route answers 404.
 
-**Without a sign-in.** The firewall closes 24 hours after `squirrel-setup` opened it. The server then cannot be reached from the local network. Run `squirrel-setup` again.
+**Without a sign-in.** The firewall closes 24 hours after `squirrel-setup` opened it. The setup page can then no longer be reached directly from the local network. Run `squirrel-setup` again.
 
 **Open again.** `squirrel-setup` on the server makes a new key, opens the firewall and prints the address and the key. On a server with an admin it asks for a confirmation first. This is the way back in when no admin can sign in. A new key ends all older sessions and tickets. The sign-in with a ticket adds or activates an admin; other users and `instanceOwner` stay as they are.
 
