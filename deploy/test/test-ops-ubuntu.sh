@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Docker test: the update CLI on Ubuntu 24.04 (runtime, QuickJS, cosign, children, yt-dlp). Needs Docker and network, no systemd.
+# Docker test: the update CLI on Ubuntu 24.04 (runtime, QuickJS, cosign, children, yt-dlp, wait-quiet). Needs Docker and network, no systemd.
 # Usage: deploy/test/test-ops-ubuntu.sh
 # shellcheck disable=SC2016,SC2034 # the checks are eval'd strings
 set -u
@@ -80,4 +80,34 @@ before="$(sha256sum /usr/local/lib/squirrel/ytdlp/yt-dlp)"
 out="$(YTDLP_RELEASE_URL=file:///tmp/ytrel bash "$REPO/squirrel-ytdlp-update.sh" 2>&1)"; rc=$?
 check "yt-dlp tamper: refused" '[ $rc = 1 ] && grep -q "SHA-256 of $asset" <<< "$out"'
 check "yt-dlp tamper: old binary stays" '[ "$(sha256sum /usr/local/lib/squirrel/ytdlp/yt-dlp)" = "$before" ]'
+
+# wait-quiet: a queue_jobs table with the columns that the command reads
+{ DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql && pg_ctlcluster 16 main start; } > /tmp/pg.log 2>&1 || { tail -n 20 /tmp/pg.log; fail=1; }
+sql() { su -s /bin/sh postgres -c "psql -q -v ON_ERROR_STOP=1 -d ${2:-squirrel} -c \"$1\"" || { echo "FAIL sql: $1"; fail=1; }; }
+quiet() { start=$SECONDS; out="$(bash "$SH" wait-quiet "$1" 2>&1)"; rc=$?; took=$((SECONDS - start)); echo "     wait-quiet $1: exit $rc after $took s: $out"; }
+sql "CREATE DATABASE squirrel" postgres
+sql "CREATE TABLE queue_jobs (id bigint GENERATED ALWAYS AS IDENTITY, kind text, lease_token uuid, visible_at timestamptz NOT NULL DEFAULT now(), poisoned_at timestamptz, enqueued_at timestamptz NOT NULL DEFAULT now())"
+quiet 0
+check "wait-quiet: empty queue is quiet at once" '[ $rc = 0 ] && [ -z "$out" ] && [ $took -le 2 ]'
+# Waiting, expired lease and poisoned: none of them runs.
+sql "INSERT INTO queue_jobs (kind) VALUES ('waiting')"
+sql "INSERT INTO queue_jobs (kind, lease_token, visible_at) VALUES ('expired', gen_random_uuid(), now() - interval '1 second')"
+sql "INSERT INTO queue_jobs (kind, lease_token, visible_at, poisoned_at) VALUES ('poisoned', gen_random_uuid(), now() + interval '1 hour', now())"
+sql "INSERT INTO queue_jobs (kind, visible_at) VALUES ('delayed', now() + interval '1 hour')"
+quiet 0
+check "wait-quiet: waiting, expired and poisoned jobs do not count" '[ $rc = 0 ] && [ -z "$out" ]'
+sql "INSERT INTO queue_jobs (kind, lease_token, visible_at, enqueued_at) VALUES ('topic-digest', gen_random_uuid(), now() + interval '1 hour', now() - interval '1 hour')"
+quiet 0
+check "wait-quiet 0: a leased job is busy, with kind and age" '[ $rc = 1 ] && grep -Eqx "running: topic-digest job, queued 36[0-9]{2} s ago" <<< "$out"'
+sql "UPDATE queue_jobs SET kind = NULL WHERE kind = 'topic-digest'"
+quiet 2
+check "wait-quiet 2: still busy after the time" '[ $rc = 1 ] && [ $took -ge 2 ] && grep -q "^running: pipeline job" <<< "$out"'
+sql "UPDATE queue_jobs SET visible_at = now() + interval '3 seconds' WHERE kind IS NULL"
+quiet 60
+check "wait-quiet: the lease ends during the wait" '[ $rc = 0 ] && [ $took -ge 2 ] && [ $took -lt 30 ]'
+quiet soon
+check "wait-quiet: a bad argument is a failed check" '[ $rc = 2 ]'
+pg_ctlcluster 16 main stop || fail=1
+quiet 0
+check "wait-quiet: PostgreSQL stopped is a failed check" '[ $rc = 2 ] && grep -q "cannot read the job queue" <<< "$out"'
 exit $fail

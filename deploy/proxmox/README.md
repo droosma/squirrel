@@ -223,6 +223,7 @@ an update makes one.
 | `squirrel-rollback` | Switches back to the previous release. Run it again to go forward |
 | `squirrel-status` | Release, services, `/health`, newest backup, the OAuth callback URLs |
 | `squirrel-backup` | A `pg_dump` now |
+| `bash /usr/local/lib/squirrel/squirrel.sh wait-quiet <seconds>` | Waits until no job runs, for example before an update (`0` = check once). Exit 0 quiet, 1 still busy (prints the kind of each running job and the time since it was queued), 2 the check failed |
 
 From the host, `pct exec <ctid> --` has no `/usr/local/bin` in its PATH. Use the full path, for example `pct exec <ctid> -- /usr/local/bin/squirrel-status`.
 
