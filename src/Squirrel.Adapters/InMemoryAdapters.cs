@@ -559,6 +559,100 @@ public sealed class InMemoryAccessTokenStore : IAccessTokenStore
     }
 }
 
+/// <summary>UserStore adapter in process memory, for development and tests. Thread-safe. Data is lost on restart.</summary>
+public sealed class InMemoryUserStore : IUserStore
+{
+    private readonly Lock gate = new();
+    private readonly Dictionary<(string Provider, string UserId), AppUser> users = [];
+
+    public Task<IReadOnlyList<AppUser>> ListAsync(CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult<IReadOnlyList<AppUser>>(users.Values
+                .OrderBy(u => u.CreatedAt)
+                .ThenBy(u => u.Provider, StringComparer.Ordinal)
+                .ThenBy(u => u.UserId, StringComparer.Ordinal)
+                .ToList());
+        }
+    }
+
+    public Task<int> SeedAsync(IReadOnlyList<AppUser> users, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            if (this.users.Count > 0)
+            {
+                return Task.FromResult(0);
+            }
+
+            foreach (var user in users)
+            {
+                this.users.TryAdd((user.Provider, user.UserId), user);
+            }
+
+            return Task.FromResult(this.users.Count);
+        }
+    }
+
+    public Task<bool> AddAsync(AppUser user, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            if (users.TryAdd((user.Provider, user.UserId), user))
+            {
+                return Task.FromResult(true);
+            }
+
+            var stored = users[(user.Provider, user.UserId)];
+            if (user.Status == UserStatus.Active && stored.Status is UserStatus.Requested or UserStatus.Declined)
+            {
+                users[(user.Provider, user.UserId)] = stored with { Status = UserStatus.Active };
+            }
+
+            return Task.FromResult(false);
+        }
+    }
+
+    public Task<UserChange> SetRoleAsync(string provider, string userId, UserRole role, CancellationToken cancellationToken) =>
+        Change(provider, userId, user => user with { Role = role });
+
+    public Task<UserChange> SetStatusAsync(string provider, string userId, UserStatus status, CancellationToken cancellationToken) =>
+        Change(provider, userId, user => user with { Status = status });
+
+    public Task<UserChange> DeleteAsync(string provider, string userId, CancellationToken cancellationToken) =>
+        Change(provider, userId, _ => null);
+
+    /// <summary>Applies <paramref name="change"/> (null: delete) unless it removes the last admin.</summary>
+    private Task<UserChange> Change(string provider, string userId, Func<AppUser, AppUser?> change)
+    {
+        lock (gate)
+        {
+            if (!users.TryGetValue((provider, userId), out var user))
+            {
+                return Task.FromResult(UserChange.NotFound);
+            }
+
+            var changed = change(user);
+            if (user.IsAdmin && changed is not { IsAdmin: true } && users.Values.Count(u => u.IsAdmin) == 1)
+            {
+                return Task.FromResult(UserChange.LastAdmin);
+            }
+
+            if (changed is null)
+            {
+                users.Remove((provider, userId));
+            }
+            else
+            {
+                users[(provider, userId)] = changed;
+            }
+
+            return Task.FromResult(UserChange.Done);
+        }
+    }
+}
+
 /// <summary>ProcessingQueue adapter in process memory, for development and tests. Thread-safe. Data is lost on restart.</summary>
 public sealed class InMemoryProcessingQueue(TimeProvider time) : IProcessingQueue
 {
