@@ -54,6 +54,19 @@ public class CaptureEndpointsOwnerTests
     }
 
     [Fact]
+    public async Task Get_returns_no_owner_fields_and_keeps_the_stored_owner()
+    {
+        await Post(A, IdA);
+
+        var body = Json(await endpoints.GetAsync(A, IdA, CancellationToken.None));
+
+        Assert.Equal(IdA, body.GetProperty("id").GetString());
+        Assert.False(body.TryGetProperty("ownerProvider", out _));
+        Assert.False(body.TryGetProperty("ownerUserId", out _));
+        Assert.Equal(new ItemOwner("github", "11111111"), (await store.GetAsync(IdA, CancellationToken.None))!.Owner);
+    }
+
+    [Fact]
     public async Task B_lists_zero_items_when_only_A_has_captured()
     {
         Assert.Equal(201, (await Post(A, IdA)).StatusCode);
