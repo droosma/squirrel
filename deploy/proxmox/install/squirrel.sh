@@ -453,6 +453,9 @@ ensure_children() {
 # shortcut: the token then sits in both files until the next update or a rollback forward; upgrade if a release must never see it in worker.env.
 match_claude_env() {
     local release="$1" token
+    # D122: a launcher from before stored settings knows no token file, and its worker never removes it. A rollback keeps the new
+    # launcher installed, so the file goes now. A release that knows the file writes it again when its worker starts.
+    grep -qsF /run/squirrel-claude/token "$release/deploy/proxmox/install/squirrel-claude-run.sh" || rm -f /run/squirrel-claude/token
     if [ -f "$release/deploy/proxmox/install/squirrel-claude-run.sh" ]; then ensure_children; return 0; fi
     [ -f "$WORKER_ENV" ] || return 0
     token="$(env_value "$CLAUDE_ENV" CLAUDE_CODE_OAUTH_TOKEN)"
