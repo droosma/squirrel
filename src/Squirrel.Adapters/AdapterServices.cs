@@ -17,6 +17,7 @@ public static class AdapterServices
     /// InMemory and Postgres also register IRecallStore (D102, D103); Cosmos has none: Azure is a capture-only target (D47).
     /// InMemory and Postgres also register IReadingQueueStore (D104).
     /// InMemory and Postgres also register IAskStore (D108).
+    /// InMemory and Postgres also register IUserStore (D113).
     /// No host changes the schema: the migration bundle does (D30).
     /// </summary>
     public static void AddSquirrelStorage(this IServiceCollection services, IConfiguration config)
@@ -42,6 +43,7 @@ public static class AdapterServices
                 services.AddSingleton<IAskStore>(sp => new InMemoryAskStore(sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IHeartbeatStore, InMemoryHeartbeatStore>();
                 services.AddSingleton<IAccessTokenStore, InMemoryAccessTokenStore>();
+                services.AddSingleton<IUserStore, InMemoryUserStore>();
                 break;
             case "Cosmos":
                 services.AddSingleton(_ => AdapterConfiguration.CosmosContainer(config));
@@ -59,6 +61,7 @@ public static class AdapterServices
                     sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IHeartbeatStore, PostgresHeartbeatStore>();
                 services.AddSingleton<IAccessTokenStore, PostgresAccessTokenStore>();
+                services.AddSingleton<IUserStore, PostgresUserStore>();
                 break;
             default:
                 throw new InvalidOperationException($"Store:Provider '{config["Store:Provider"]}' is not supported. Use InMemory, Cosmos or Postgres.");

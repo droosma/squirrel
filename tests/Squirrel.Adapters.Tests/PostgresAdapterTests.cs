@@ -38,7 +38,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await owner.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, users");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -295,7 +295,7 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         added.Remove("entities.search"); // added by RecallSearch, a later migration
         added.Remove("entity_aliases.search"); // added by RecallSearch, a later migration
         added.Remove("topics.search"); // added by RecallSearch, a later migration
-        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks" }));
+        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users" }));
         var store = new PostgresKnowledgeStore(TestServers.Contexts(db.Database.GetConnectionString()!));
         await store.AddClaimAsync(new KnowledgeOwner("github", "1"), "a", "x", null, null, CancellationToken.None);
         // The previous release deletes an item with a plain DELETE.
@@ -465,6 +465,17 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         Assert.Equal(new[] { false, false, true }, index.IsDescending);
     }
 
+    /// <summary>#585 (expand release, CLAUDE.md): the Users migration adds one table without a foreign key, and nothing else, so the previous release works on the new schema.</summary>
+    [Fact]
+    public void The_users_migration_adds_the_users_table_only()
+    {
+        var table = Assert.IsType<CreateTableOperation>(Assert.Single(UpOperationsOf("Users")));
+
+        Assert.Equal("users", table.Name);
+        Assert.Empty(table.ForeignKeys);
+        Assert.Equal(["provider", "user_id"], table.PrimaryKey!.Columns);
+    }
+
     /// <summary>#560: the knowledge rows of another user's item move to that user's graph; both users keep their data.</summary>
     [Fact]
     public async Task The_knowledge_per_item_owner_migration_moves_rows_to_the_item_owner()
@@ -631,5 +642,46 @@ public class PostgresAccessTokenStoreTests(PostgresDatabase database) : AccessTo
     {
         await database.TruncateAsync();
         return new PostgresAccessTokenStore(database.Contexts);
+    }
+}
+
+[Trait("Backend", "Postgres")]
+public class PostgresUserStoreTests(PostgresDatabase database) : UserStoreContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<IUserStore> EmptyStoreAsync()
+    {
+        await database.TruncateAsync();
+        return new PostgresUserStore(database.Contexts);
+    }
+
+    [Fact]
+    public async Task Role_and_status_are_stored_as_lower_case_text()
+    {
+        var store = await EmptyStoreAsync();
+        await store.AddAsync(new AppUser("github", "1", null, null, UserRole.Admin, UserStatus.Requested, DateTimeOffset.UnixEpoch), CancellationToken.None);
+
+        await using var db = await database.Contexts.CreateDbContextAsync();
+        Assert.Equal("admin requested", await db.Database.SqlQuery<string>($"SELECT role || ' ' || status AS \"Value\" FROM users").SingleAsync());
+    }
+
+    [Fact]
+    public async Task Two_seeds_at_the_same_moment_fill_the_store_once()
+    {
+        // Repeated, because one run can miss a race.
+        for (var run = 0; run < 25; run++)
+        {
+            var store = await EmptyStoreAsync();
+            using var start = new Barrier(2);
+            Task<int> Seed(string id) => Task.Run(async () =>
+            {
+                start.SignalAndWait();
+                return await store.SeedAsync([new AppUser("github", id, null, null, UserRole.Admin, UserStatus.Active, DateTimeOffset.UnixEpoch)], CancellationToken.None);
+            });
+
+            var stored = await Task.WhenAll(Seed("1"), Seed("2"));
+
+            Assert.Equal(1, stored.Sum());
+            Assert.Single(await store.ListAsync(CancellationToken.None));
+        }
     }
 }
