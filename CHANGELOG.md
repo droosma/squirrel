@@ -28,6 +28,7 @@ This release adds recall search, written answers with citations and a reading qu
 
 ### Fixed
 
+- The worker can move topics to their owner on an installed server: the move no longer needs a database right that the services do not have (#570).
 - The Proxmox install works on arm64. `ct/squirrel.sh` makes the Ubuntu template from Canonical's cloud image, checked by SHA-256 (#547).
 - `squirrel-media-selftest` reports the peak RAM of `whisper-cli`, not of its `su` wrapper, and checks the no-captions case with a video that has no captions (#548).
 - `GET /api/captures/{id}` and the MCP tool `get_item` no longer return the owner fields (#506).
