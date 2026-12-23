@@ -75,11 +75,12 @@ public sealed class InstagramReelTranscriptTests : IDisposable
 
     [Theory]
     [InlineData("instagram", "https://www.instagram.com/reel/Dgkmm3yIXNy/", true)]
-    [InlineData("instagram", "https://www.instagram.com/p/AbC/", false)]
+    [InlineData("instagram", "https://www.instagram.com/p/AbC/", true)]
+    [InlineData("instagram", "https://www.instagram.com/someone/", false)]
     [InlineData("web", "https://example.com/reel/x/", false)]
-    public void Only_instagram_reels_are_handled_and_go_to_lane_media(string sourceType, string url, bool reel)
+    public void Only_instagram_urls_that_may_be_a_reel_are_handled_and_go_to_lane_media(string sourceType, string url, bool reel)
     {
-        Assert.Equal(reel, QueueLanes.IsReel(sourceType, url));
+        Assert.Equal(reel, QueueLanes.MayBeReel(sourceType, url));
         Assert.Equal(reel ? "media" : null, QueueLanes.For(sourceType, url));
     }
 
@@ -150,6 +151,44 @@ public sealed class InstagramReelTranscriptTests : IDisposable
         var outcome = await Run(fake, Context());
 
         Assert.Equal("instagram-extractor-failed: over 180 s", AudioError(outcome));
+    }
+
+    private const string PostUrl = "https://www.instagram.com/p/DhQYMHcvjAz/";
+
+    private static PipelineContext PostContext(string ogUrl, string caption = Caption) => new(Items.New("a", url: PostUrl))
+    {
+        Page = new FetchedPage(new Uri(PostUrl), "text/html", $"""<html><head><meta property="og:title" content="ann on Instagram: &quot;{caption}&quot;"><meta property="og:url" content="{ogUrl}"></head></html>"""),
+    };
+
+    [Fact]
+    public async Task A_p_link_whose_og_url_is_a_reel_gets_the_transcript_from_the_shortcode_only()
+    {
+        var fake = Ytdlp();
+        var context = PostContext("https://elsewhere.example/nick/reel/Dgkmm3yIXNy/?x=1");
+
+        var outcome = await Run(fake, context);
+
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        Assert.Equal($"Instagram reel by ann\n\n{Caption}\n\nTranscript:\nit is openai slash mcpfs", context.Text);
+        Assert.Equal("https://www.instagram.com/reel/Dgkmm3yIXNy/", fake.Calls[0][^1]);
+    }
+
+    [Theory]
+    [InlineData("https://www.instagram.com/ann/p/DhQYMHcvjAz/", Caption, StepStatus.Done)]
+    [InlineData("not a url", Caption, StepStatus.Done)]
+    [InlineData("https://www.instagram.com/ann/p/DhQYMHcvjAz/", "wow", StepStatus.NeedsExtractor)]
+    public async Task A_p_link_to_a_photo_post_stays_a_post_and_downloads_nothing(string ogUrl, string caption, string status)
+    {
+        var fake = Ytdlp();
+        var context = PostContext(ogUrl, caption);
+
+        var outcome = await Run(fake, context);
+
+        Assert.Equal(status, outcome.Status);
+        Assert.Equal(status == StepStatus.Done ? $"Instagram post by ann\n\n{caption}" : null, context.Text);
+        Assert.Null(AudioError(outcome));
+        Assert.False(JsonSerializer.SerializeToElement(outcome.Result).TryGetProperty("caption", out _));
+        Assert.Empty(fake.Calls);
     }
 
     private const string ThinPage = """<html><head><meta property="og:title" content="ann on Instagram: &quot;wow&quot;"></head></html>""";
@@ -236,6 +275,7 @@ public sealed class InstagramReelTranscriptTests : IDisposable
         Assert.Equal([Artifacts.Html, Artifacts.Page], handler.Inputs);
         Assert.Equal([Artifacts.Text, Artifacts.Title], handler.Outputs);
         Assert.True(handler.CanHandle(Items.New("a", url: ReelUrl)));
-        Assert.False(handler.CanHandle(Items.New("a", url: "https://www.instagram.com/p/AbCdE/")));
+        Assert.True(handler.CanHandle(Items.New("a", url: "https://www.instagram.com/p/AbCdE/")));
+        Assert.False(handler.CanHandle(Items.New("a", url: "https://www.instagram.com/someone/")));
     }
 }

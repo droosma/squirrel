@@ -34,6 +34,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Fixed
 
+- An Instagram reel saved with a `/p/` link gets its transcript and author comments, like a `/reel/` link (#642). A `/p/` link now waits in the `media` lane, also when it is a photo post. Reprocess an item that was saved before to get them.
 - The GitHub link step no longer links an unrelated repository because of a generic page keyword such as `github` or `workspace`, and it searches the keyword that the caption also names (#641). Reprocess an item to correct a wrong link.
 
 ## [0.18.0] - 2026-12-23

@@ -36,10 +36,12 @@ public class QueueLanesTests
     [Theory]
     [InlineData("instagram", "https://www.instagram.com/reel/abc/", "media")]
     [InlineData("instagram", "https://www.instagram.com/reels/abc/", "media")]
-    [InlineData("instagram", "https://www.instagram.com/p/abc/", null)]
+    [InlineData("instagram", "https://www.instagram.com/p/abc/", "media")]
+    [InlineData("instagram", "https://www.instagram.com/nick/p/abc/", "media")]
+    [InlineData("instagram", "https://www.instagram.com/someone/", null)]
     [InlineData("instagram", "not a url", null)]
     [InlineData("web", "https://example.com/reel/abc/", null)]
-    public void Only_instagram_reel_urls_get_lane_media(string sourceType, string url, string? lane) => Assert.Equal(lane, QueueLanes.For(sourceType, url));
+    public void Only_instagram_urls_that_may_be_a_reel_get_lane_media(string sourceType, string url, string? lane) => Assert.Equal(lane, QueueLanes.For(sourceType, url));
 
     [Fact]
     public void The_worker_polls_ask_then_default_then_media_unless_configured()

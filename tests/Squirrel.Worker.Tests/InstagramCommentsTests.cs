@@ -51,6 +51,26 @@ public sealed class InstagramCommentsTests : IDisposable
         Assert.Equal(context.Text!.Length, JsonSerializer.SerializeToElement(outcome.Result).GetProperty("contentLength").GetInt32());
     }
 
+    [Theory]
+    [InlineData("https://www.instagram.com/ann/reel/Dgkmm3yIXNy/", true)]
+    [InlineData("https://www.instagram.com/ann/p/Dgkmm3yIXNy/", false)]
+    public async Task A_p_link_gets_author_comments_only_when_its_og_url_is_a_reel(string ogUrl, bool reel)
+    {
+        const string url = "https://www.instagram.com/p/Dgkmm3yIXNy/";
+        var page = Page.Replace("<head>", $"""<head><meta property="og:url" content="{ogUrl}">""");
+        var context = new PipelineContext(Items.New("a", url: url)) { Page = new FetchedPage(new Uri(url), "text/html", page) };
+        var fake = new FakeYtDlp(_ => new YtDlpResult(0, Fixture(), ""));
+        var handler = new InstagramComments(new InstagramCaptionExtract(new ExtractOptions()), fake, proxy);
+        Assert.True(handler.CanHandle(context.Item));
+
+        var outcome = await handler.RunAsync(context, CancellationToken.None);
+
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        Assert.Equal(reel, context.Text!.Contains("Author comments:"));
+        Assert.Equal(reel, context.Get(Artifacts.Comments) is not null);
+        Assert.Equal(reel ? ["https://www.instagram.com/reel/Dgkmm3yIXNy/"] : [], fake.Calls.Select(c => c[^1]));
+    }
+
     [Fact]
     public async Task A_reel_without_author_replies_gets_an_empty_artifact_and_no_error()
     {

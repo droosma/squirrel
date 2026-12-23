@@ -17,7 +17,7 @@ public sealed partial class InstagramCaptionExtract(ExtractOptions options) : IH
 
     public string Name => "InstagramCaption";
 
-    public string Version => "1";
+    public string Version => "2";
 
     public string Configuration => $"minCaptionLength={options.InstagramMinCaptionLength};{PageMetadata.Version}";
 
@@ -34,7 +34,7 @@ public sealed partial class InstagramCaptionExtract(ExtractOptions options) : IH
 
         var (account, caption) = Parse(metadata);
         caption = ReadabilityExtract.CleanText(caption);
-        var kind = page.FinalUrl.AbsolutePath.Contains("/reel", StringComparison.OrdinalIgnoreCase) ? "reel" : "post";
+        var kind = InstagramReel.Url(page) is null ? "post" : "reel";
         var result = new JsonObject { ["author"] = account, ["type"] = kind, ["textLength"] = caption.Length };
 
         if (account is null || caption.Length < options.InstagramMinCaptionLength)
