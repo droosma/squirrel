@@ -17,6 +17,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Changed
 
+- A self-hosted server now decides access from its user table (#587). At the first start it copies `Auth__AllowedUsers` into the empty table, so nobody loses access; the instance owner becomes admin, else the first entry. After that, a change of the setting does nothing, and there is no screen or API to manage users yet.
 - Without a terminal, the Proxmox host script installs only with `--yes`. Add `--yes` to an unattended install (#576).
 
 ## [0.18.0] - 2026-12-23
