@@ -24,7 +24,7 @@ const offline = async () => { throw new Error('offline'); };
 test('loadQueue sends sort, topic, tag and token; errors come back as { error }', async () => {
   const urls = [];
   const ok = async (url) => { urls.push(url); return { ok: true, status: 200, json: async () => ({ items: [], continuationToken: null }) }; };
-  assert.deepEqual(await loadQueue(undefined, ok), { items: [], continuationToken: null });
+  assert.deepEqual(await loadQueue(undefined, ok), { items: [], continuationToken: null, unreadCount: undefined });
   await loadQueue({ sort: 'oldest', topic: 't 1', tag: 'ml', token: 'x|y' }, ok);
   assert.deepEqual(urls, ['/api/queue?sort=newest', '/api/queue?sort=oldest&topic=t+1&tag=ml&continuationToken=x%7Cy']);
   assert.equal((await loadQueue({}, reply(500, null))).error.status, 500);
@@ -48,9 +48,13 @@ test('Done and Archive both finish when the page is left (keepalive)', async () 
   assert.deepEqual(sent, [['POST', true], ['PATCH', true]]);
 });
 
-test('unreadCount: the number, with "+" when there are more pages, empty on an error', async () => {
-  assert.equal(await unreadCount(reply(200, { items: [{}, {}], continuationToken: null })), '2');
-  assert.equal(await unreadCount(reply(200, { items: [{}], continuationToken: 'more' })), '1+');
+test('unreadCount: the count of the server from a page of one, empty when it cannot be read', async () => {
+  const urls = [];
+  const ok = async (url) => { urls.push(url); return { ok: true, status: 200, json: async () => ({ items: [{}], continuationToken: 'more', unreadCount: 137 }) }; };
+  assert.equal(await unreadCount(ok), '137');
+  assert.deepEqual(urls, ['/api/queue?sort=newest&pageSize=1']);
+  assert.equal(await unreadCount(reply(200, { items: [], continuationToken: null, unreadCount: 0 })), '0');
+  assert.equal(await unreadCount(reply(200, { items: [], continuationToken: null })), '');
   assert.equal(await unreadCount(reply(404, null)), '');
 });
 

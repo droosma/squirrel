@@ -17,7 +17,8 @@ public sealed record QueueQuery(string Sort, string? TopicId, string? Tag, strin
 public sealed record QueueEntryView(string Id, string? Title, string? DisplayTitle, string SourceType, string? Summary,
                                     IReadOnlyList<string> Tags, string QueuedAt, ReadingEstimate? Estimate);
 
-public sealed record QueuePage(IReadOnlyList<QueueEntryView> Items, string? ContinuationToken);
+/// <summary>One page. <see cref="UnreadCount"/> counts all unread entries of settled items of the owner, whatever the filters and the page.</summary>
+public sealed record QueuePage(IReadOnlyList<QueueEntryView> Items, string? ContinuationToken, int UnreadCount);
 
 /// <summary>
 /// Outbound port: the reading queue, one entry per owner and item (D104, docs/pipeline-contract.md "Reading queue").

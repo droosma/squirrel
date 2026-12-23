@@ -440,7 +440,7 @@ Primary key `(owner_provider, owner_user_id, item_id)`. Index `(owner_provider, 
 | `AddAsync(owner, itemId)` | Inserts an unread entry, or clears `done_at` of the existing one (`queued_at` and the estimate stay). False when the item does not exist. The store does not check who owns the item: the endpoint does, before the call (D97, D98) |
 | `AddIfMissingAsync(owner, itemId)` | Inserts an unread entry when the owner has none for the item. An existing entry, unread or done, stays unchanged. True only when it inserted |
 | `MarkDoneAsync(owner, itemId)` | Sets `done_at` on the owner's unread entry. False when there is none |
-| `ListAsync(owner, query)` | One page of the owner's entries with `done_at` null whose item is settled (status not `captured` or `processing`), joined with the item. `query`: sort (`newest` or `oldest` by `queued_at`, ties by item id ascending, ordinal), topic id (the owner's `item-topic` links), tag, continuation token, page size. A token the store cannot read, or of another sort, topic or tag, throws `InvalidContinuationTokenException` |
+| `ListAsync(owner, query)` | One page of the owner's entries with `done_at` null whose item is settled (status not `captured` or `processing`), joined with the item. `query`: sort (`newest` or `oldest` by `queued_at`, ties by item id ascending, ordinal), topic id (the owner's `item-topic` links), tag, continuation token, page size. A token the store cannot read, or of another sort, topic or tag, throws `InvalidContinuationTokenException`. The result also holds `unreadCount`: the number of all of the owner's unread entries of settled items, whatever the sort, filters, token and page size |
 | `SetEstimateAsync(itemId, estimate)` | Writes the estimate to every entry of the item, of every owner, done entries included. Returns the number of entries |
 
 Deleting an item deletes its entries.
@@ -456,7 +456,7 @@ After a run sets a status other than `captured` or `processing`, the worker comp
 | Text | the `text` artifact is not empty | characters / 6 (per word) / 230 (words per minute) x 60, that is, characters / 23 | `read` |
 | None | anything else | no estimate | |
 
-`seconds` is rounded down to a whole number and is then at least 60, for every kind. With no estimate the worker makes no call, so an earlier estimate stays. There is no model call. Other media, such as an Instagram reel, has no duration artifact and gets the text rule. An entry added after its item settled has no estimate until a later run of the item settles.
+`seconds` is rounded down to a whole number and is then at least 60, for every kind. With no estimate the worker makes no call, so an earlier estimate stays. There is no model call. Other media, such as an Instagram reel, has no duration artifact and gets the text rule. An entry added after its item settled gets the estimate at once: after the add route, or a capture retry that inserts the entry, the server reads the item again and, when it is settled, computes the estimate with the same rules from the stored artifacts and calls `SetEstimateAsync`. The read comes after the add, so a run that settles in between finds the entry. A failure is logged and does not fail the request. There is no backfill: an entry that has no estimate gets one from the next add of the item or the next run that settles it.
 
 ## Asks (D108 to D111)
 

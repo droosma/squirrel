@@ -1,10 +1,14 @@
-# Capture contract v12
+# Capture contract v13
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v13
+
+v13 completes the reading queue. `GET /api/queue` and the MCP tool `list_queue` get the field `unreadCount`, and an item that enters the queue after it settled gets a time estimate at once. It is additive: no route or request body changes, and the `schemaVersion` of capture bodies stays 2.
 
 ## What is new in v12
 
@@ -138,17 +142,19 @@ Response 200:
     { "id": "…", "title": "…", "displayTitle": "…", "sourceType": "youtube", "summary": "…",
       "tags": ["…"], "queuedAt": "…", "estimate": { "seconds": 2520, "kind": "watch" } }
   ],
-  "continuationToken": null
+  "continuationToken": null,
+  "unreadCount": 1
 }
 ```
 
 | Field | Meaning |
 |---|---|
+| `unreadCount` | **(v13)** The number of all unread, settled entries of the caller (see "The settled rule"). `sort`, `topic`, `tag`, `pageSize` and `continuationToken` do not change it, so it is the length of the whole unfiltered list. It is computed for each request, apart from the page: a change between the two reads can make them differ for one response. |
 | `id` | The item id. A client reads the URL and the rest of the item with `GET /api/captures/{id}`. |
 | `title`, `displayTitle`, `summary` | As on the item (see "CaptureItem"); each can be null. A client shows `displayTitle`, else `title`. |
 | `sourceType`, `tags` | As on the item. |
 | `queuedAt` | When the item first entered the caller's queue, in the timestamp format of `capturedAt`. |
-| `estimate` | `{ "seconds", "kind" }` or null. `kind` is `read`, `listen` or `watch`; `seconds` is a whole number of at least 60. The worker sets it when a pipeline run settles the item, so it is null when no run has settled since the item was queued, and when there is nothing to measure. Rules: `docs/pipeline-contract.md` "Reading queue". |
+| `estimate` | `{ "seconds", "kind" }` or null. `kind` is `read`, `listen` or `watch`; `seconds` is a whole number of at least 60. The worker sets it when a pipeline run settles the item. **(v13)** The server also sets it when an item that is already settled enters the queue (`POST /api/captures/{id}/queue`, or a retried capture that adds the entry). It is null when there is nothing to measure, when the server could not compute it, and for an entry that was added to a settled item before v13 until the add route or a pipeline run sets it. Rules: `docs/pipeline-contract.md` "Reading queue". |
 
 A page can hold fewer than `pageSize` items, also when `continuationToken` is not null. A null `continuationToken` means there are no more items.
 
@@ -163,7 +169,7 @@ A page can hold fewer than `pageSize` items, also when `continuationToken` is no
 
 ### POST /api/captures/{id}/queue (v10)
 
-Adds the item to the caller's queue. No request body. An item that is already unread stays unchanged. A done entry becomes unread again and keeps its `queuedAt` and `estimate`. The route does not change the item: an archived item stays archived, and nothing is enqueued for the pipeline.
+Adds the item to the caller's queue. No request body. An item that is already unread stays unread and keeps its `queuedAt`. A done entry becomes unread again and keeps its `queuedAt`. **(v13)** When the item is settled, the server then writes the estimate from the stored data of the item, also for an entry that was already there; when that data gives none, an earlier estimate stays. A failure to compute it is logged and still gives 204. The route does not change the item: an archived item stays archived, and nothing is enqueued for the pipeline.
 
 | Status | When | Body |
 |---|---|---|
@@ -187,7 +193,7 @@ A client treats 404 as done.
 
 ### MCP tool `list_queue` (v10)
 
-The `list_queue` tool (Tools table, marked **(v10)**) returns the shape of `GET /api/queue` for the token's caller. Its parameters are `topic`, `tag` (one string), `sort` and `continuationToken`; a page has at most 50 items. An error of the route comes back as an MCP tool error with its `message`. Every `title`, `displayTitle`, `summary` and every entry of `tags` is wrapped in the untrusted-content envelope; `id`, `sourceType`, `queuedAt`, `estimate` and `continuationToken` stay outside. The tool is read-only: it cannot add or mark done.
+The `list_queue` tool (Tools table, marked **(v10)**) returns the shape of `GET /api/queue` for the token's caller. Its parameters are `topic`, `tag` (one string), `sort` and `continuationToken`; a page has at most 50 items. An error of the route comes back as an MCP tool error with its `message`. Every `title`, `displayTitle`, `summary` and every entry of `tags` is wrapped in the untrusted-content envelope; `id`, `sourceType`, `queuedAt`, `estimate`, `continuationToken` and `unreadCount` stay outside. The tool is read-only: it cannot add or mark done.
 
 ## What is new in v9
 

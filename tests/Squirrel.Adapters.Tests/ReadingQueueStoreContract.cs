@@ -233,4 +233,27 @@ public abstract class ReadingQueueStoreContract
         Assert.True(await stores.Queue.AddAsync(OwnerB, "one", Ct));
         Assert.Equal(estimate, Assert.Single((await stores.Queue.ListAsync(OwnerB, Query(), Ct)).Items).Estimate);
     }
+
+    [Fact]
+    public async Task The_unread_count_covers_the_unread_settled_entries_of_the_owner_whatever_the_filters_and_the_page()
+    {
+        var stores = await StoresAsync();
+        Assert.Equal(0, (await stores.Queue.ListAsync(OwnerA, Query(), Ct)).UnreadCount);
+        await QueueAsync(stores, Item("one", tags: ["books"]));
+        await QueueAsync(stores, Item("two"));
+        await QueueAsync(stores, Item("three"));
+        await QueueAsync(stores, Item("running", "processing"));
+        await QueueAsync(stores, Item("new", "captured"));
+        await QueueAsync(stores, Item("done"));
+        Assert.True(await stores.Queue.MarkDoneAsync(OwnerA, "done", Ct));
+        Assert.True(await stores.Queue.AddAsync(OwnerB, "one", Ct));
+
+        var first = await stores.Queue.ListAsync(OwnerA, Query(pageSize: 2), Ct);
+
+        Assert.Equal(3, first.UnreadCount);
+        Assert.Equal(3, (await stores.Queue.ListAsync(OwnerA, Query(token: first.ContinuationToken, pageSize: 2), Ct)).UnreadCount);
+        Assert.Equal(3, (await stores.Queue.ListAsync(OwnerA, Query(tag: "books"), Ct)).UnreadCount);
+        Assert.Equal(3, (await stores.Queue.ListAsync(OwnerA, Query(topicId: "unknown"), Ct)).UnreadCount);
+        Assert.Equal(1, (await stores.Queue.ListAsync(OwnerB, Query(), Ct)).UnreadCount);
+    }
 }

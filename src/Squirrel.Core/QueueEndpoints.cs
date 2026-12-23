@@ -7,7 +7,8 @@ namespace Squirrel.Core;
 /// <summary>
 /// The reading queue routes (capture contract v10), scoped to the caller. Self-hosted host only (D47).
 /// </summary>
-public sealed class QueueEndpoints(IReadingQueueStore queue, ICaptureStore captures, AllowList allowList, OwnerPolicy owners, ILogger<QueueEndpoints> log)
+public sealed class QueueEndpoints(IReadingQueueStore queue, ICaptureStore captures, AllowList allowList, OwnerPolicy owners, ILogger<QueueEndpoints> log,
+    IContentStore content)
 {
     public const int DefaultPageSize = 50, MaxPageSize = 100;
 
@@ -68,9 +69,13 @@ public sealed class QueueEndpoints(IReadingQueueStore queue, ICaptureStore captu
 
         // The store does not check the owner. It answers false when the item was deleted after the check.
         var scope = owners.ScopeFor(caller!);
-        return await captures.GetAsync(scope, itemId, ct) is not null && await queue.AddAsync(scope.Owner, itemId, ct)
-            ? new EndpointResult(204, null)
-            : NotFound($"No item with id '{itemId}'.");
+        if (await captures.GetAsync(scope, itemId, ct) is null || !await queue.AddAsync(scope.Owner, itemId, ct))
+        {
+            return NotFound($"No item with id '{itemId}'.");
+        }
+
+        await ReadingEstimator.WriteIfSettledAsync(captures, scope, itemId, content, queue, log);
+        return new EndpointResult(204, null);
     }
 
     /// <summary>POST /api/captures/{id}/done: 204, or 404 when the caller has no unread entry for this id.</summary>

@@ -23,9 +23,9 @@ public class QueueEndpointsTests
         queue = new FakeReadingQueueStore(store, processing);
         var allowList = AllowList.Parse("github:11111111,github:22222222");
         var owners = OwnerPolicy.FromConfiguration("github:11111111", null);
-        var service = new CaptureService(store, processing, new FixedTimeProvider(DateTimeOffset.UnixEpoch), logger, store, queue);
+        var service = new CaptureService(store, processing, new FixedTimeProvider(DateTimeOffset.UnixEpoch), logger, store, queue, store);
         captures = new CaptureEndpoints(service, allowList, owners, new ListLogger<CaptureEndpoints>());
-        endpoints = new QueueEndpoints(queue, store, allowList, owners, new ListLogger<QueueEndpoints>());
+        endpoints = new QueueEndpoints(queue, store, allowList, owners, new ListLogger<QueueEndpoints>(), store);
     }
 
     /// <summary>One entry per owner and item; lists unread entries of existing items and records the queries.</summary>
@@ -85,10 +85,23 @@ public class QueueEndpointsTests
             var views = Entries.Where(e => e.Key.Owner == owner && !e.Value && items.Items.ContainsKey(e.Key.ItemId))
                 .Select(e => new QueueEntryView(e.Key.ItemId, null, null, "web", null, [], "2026-12-01T00:00:00.000Z", null))
                 .ToList();
-            return Task.FromResult(new QueuePage(views, null));
+            return Task.FromResult(new QueuePage(views, null, views.Count));
         }
 
-        public Task<int> SetEstimateAsync(string itemId, ReadingEstimate estimate, CancellationToken ct) => throw new NotSupportedException();
+        public Dictionary<string, ReadingEstimate> Estimates { get; } = [];
+
+        public Task<int> SetEstimateAsync(string itemId, ReadingEstimate estimate, CancellationToken ct)
+        {
+            if (FailEstimateWith is not null)
+            {
+                throw FailEstimateWith;
+            }
+
+            Estimates[itemId] = estimate;
+            return Task.FromResult(1);
+        }
+
+        public Exception? FailEstimateWith { get; set; }
     }
 
     private static string Body(string id, string extra = "", int version = 2) =>
@@ -281,6 +294,79 @@ public class QueueEndpointsTests
         Assert.False(Assert.Single(queue.Entries).Value);
     }
 
+    /// <summary>A capture with 2300 characters of page text, that is 100 seconds of reading.</summary>
+    private async Task<string> CaptureWithText(string status, string extra = "")
+    {
+        var id = await Capture(A, extra);
+        Assert.True(await store.SaveAsync(id, Artifacts.Text, new string('x', 2300), default));
+        await store.UpdatePipelineAsync(id, item => item with { Status = status }, default);
+        return id;
+    }
+
+    [Theory]
+    [InlineData(CaptureStatus.Summarised)]
+    [InlineData(CaptureStatus.Failed)]
+    public async Task Adding_a_settled_item_writes_its_estimate(string status)
+    {
+        var id = await CaptureWithText(status, ""","queue":false""");
+
+        Assert.Equal(204, (await endpoints.AddAsync(A, id, default)).StatusCode);
+
+        Assert.Equal(new ReadingEstimate(100, "read"), queue.Estimates[id]);
+    }
+
+    [Theory]
+    [InlineData(CaptureStatus.Captured)]
+    [InlineData(CaptureStatus.Processing)]
+    public async Task Adding_an_item_that_is_not_settled_writes_no_estimate(string status)
+    {
+        var id = await CaptureWithText(status);
+
+        Assert.Equal(204, (await endpoints.AddAsync(A, id, default)).StatusCode);
+
+        Assert.Empty(queue.Estimates);
+    }
+
+    [Fact]
+    public async Task Adding_a_settled_item_with_nothing_to_measure_writes_no_estimate()
+    {
+        var id = await Capture(A);
+        await store.UpdatePipelineAsync(id, item => item with { Status = CaptureStatus.Summarised }, default);
+
+        Assert.Equal(204, (await endpoints.AddAsync(A, id, default)).StatusCode);
+
+        Assert.Empty(queue.Estimates);
+    }
+
+    [Fact]
+    public async Task A_failed_estimate_write_does_not_fail_the_add()
+    {
+        var id = await CaptureWithText(CaptureStatus.Summarised);
+        queue.FailEstimateWith = new InvalidOperationException("down");
+
+        Assert.Equal(204, (await endpoints.AddAsync(A, id, default)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_retry_that_adds_the_entry_of_a_settled_item_writes_its_estimate()
+    {
+        var id = await CaptureWithText(CaptureStatus.Summarised, ""","queue":false""");
+
+        Assert.Equal(200, (await captures.PostAsync(A, Body(id), default)).StatusCode);
+
+        Assert.Equal(new ReadingEstimate(100, "read"), queue.Estimates[id]);
+    }
+
+    [Fact]
+    public async Task A_retry_that_finds_the_entry_writes_no_estimate()
+    {
+        var id = await CaptureWithText(CaptureStatus.Summarised);
+
+        Assert.Equal(200, (await captures.PostAsync(A, Body(id), default)).StatusCode);
+
+        Assert.Empty(queue.Estimates);
+    }
+
     [Fact]
     public async Task No_login_gives_401_and_an_unlisted_user_403_on_every_route()
     {
@@ -345,7 +431,7 @@ public class QueueEndpointsTests
 
         var json = JsonSerializer.SerializeToElement((await List(A)).Body, SquirrelJson.Options);
 
-        Assert.Equal(["items", "continuationToken"], json.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["items", "continuationToken", "unreadCount"], json.EnumerateObject().Select(p => p.Name));
         Assert.Equal(["id", "title", "displayTitle", "sourceType", "summary", "tags", "queuedAt", "estimate"],
             json.GetProperty("items")[0].EnumerateObject().Select(p => p.Name));
     }

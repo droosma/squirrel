@@ -297,10 +297,10 @@ The reading queue holds your new items until you mark them done (self-hosted tar
 
 - A new capture enters your queue. On the note page, turn off **Add to reading queue** to keep it out; a share that waits offline keeps your choice. The browser extension has no switch, so its captures always enter the queue.
 - Items saved before the queue existed are not added. **Queue this** on an item in the list adds any of your items.
-- The **Queue** link in the PWA header opens `/queue.html`. An item shows there when its processing has ended, also when it ended with a problem status.
+- The **Queue** link in the PWA header shows the number of unread items and opens `/queue.html`. An item shows there when its processing has ended, also when it ended with a problem status.
 - Sort by newest or oldest first, and filter by topic or tag. On a wide screen, a click on a title shows the item next to the list.
 - **Done** takes the item out of the queue and keeps the item. **Archive** archives the item and takes it out too; **Unarchive** does not put it back.
-- An item can show a time estimate: the video or episode length, else the reading time of the page text. The worker sets it when processing ends, so an old item that you add has none until it is processed again.
+- An item can show a time estimate: the video or episode length, else the reading time of the page text. The worker sets it when processing ends, and an item that you add later gets it at once. An old item that was added to the queue before this and shows no estimate gets one when you use **Queue this** on it again or process it again.
 
 The routes are in [docs/capture-contract.md](docs/capture-contract.md). Claude Code can read the queue with the MCP tool `list_queue` (below).
 

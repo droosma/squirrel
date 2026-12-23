@@ -293,32 +293,11 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         await LeaseResultAsync(queue.PoisonAsync(job, cancellationToken), job, "poison");
     }
 
-    /// <summary>
-    /// Writes the time estimate of a settled item to its queue entries (docs/pipeline-contract.md "Estimate rules").
-    /// A failure is logged and does not fail the job: a retry would run the pipeline again for a figure that a later run writes too.
-    /// </summary>
     private async Task SetEstimateAsync(CaptureItem item, CancellationToken cancellationToken)
     {
-        if (content is null || readingQueue is null)
+        if (content is not null && readingQueue is not null)
         {
-            return;
-        }
-
-        try
-        {
-            var estimate = ReadingEstimates.From(
-                item.SourceType,
-                await content.ReadAsync(item.Id, Artifacts.VideoJson, cancellationToken),
-                await content.ReadAsync(item.Id, Artifacts.EpisodeJson, cancellationToken),
-                (await content.ReadAsync(item.Id, Artifacts.Text, cancellationToken))?.Length);
-            if (estimate is not null)
-            {
-                await readingQueue.SetEstimateAsync(item.Id, estimate, cancellationToken);
-            }
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            logger.LogWarning(ex, "{ItemId}: the time estimate could not be written.", item.Id);
+            await ReadingEstimator.WriteAsync(item, content, readingQueue, logger, cancellationToken);
         }
     }
 
