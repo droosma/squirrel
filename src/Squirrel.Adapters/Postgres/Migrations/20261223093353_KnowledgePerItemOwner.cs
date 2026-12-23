@@ -5,8 +5,8 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Squirrel.Adapters.Postgres.Migrations
 {
     /// <summary>
-    /// Data only (#560): moves the knowledge rows of an item to the graph of the item's owner (docs/pipeline-contract.md "Knowledge owner").
-    /// No schema change, so the previous release runs on the result.
+    /// Moves the knowledge rows of an item to the graph of the item's owner (#560, docs/pipeline-contract.md "Knowledge owner").
+    /// No table change; it adds one function, which the owner backfill calls again, so the previous release runs on the result.
     /// </summary>
     public partial class KnowledgePerItemOwner : Migration
     {
@@ -18,9 +18,12 @@ namespace Squirrel.Adapters.Postgres.Migrations
 UPDATE digest_runs r SET status = 'failed', finished_at = now()
 WHERE r.status IN ('requested', 'running') AND NOT EXISTS (SELECT 1 FROM topics t WHERE t.provider = r.provider AND t.user_id = r.user_id);
 
+CREATE FUNCTION squirrel_move_knowledge_to_item_owners() RETURNS void LANGUAGE plpgsql AS $move$
+BEGIN
 -- The links and claims of an item whose owner is not the owner of the row.
 CREATE TEMP TABLE kg_links AS
-SELECT l.id, c.owner_provider AS to_provider, c.owner_user_id AS to_user, l.kind, l.from_type, l.from_id, l.to_type, l.to_id
+SELECT l.id, c.owner_provider AS to_provider, c.owner_user_id AS to_user, l.kind, l.from_type, l.from_id, l.to_type, l.to_id,
+  l.provider, l.user_id, l.confidence, l.created_at
 FROM links l JOIN captures c ON c.id = COALESCE(l.source_item_id, CASE WHEN l.from_type = 'item' THEN l.from_id END)
 WHERE c.owner_provider IS NOT NULL AND c.owner_user_id IS NOT NULL AND (c.owner_provider <> l.provider OR c.owner_user_id <> l.user_id);
 
@@ -61,10 +64,6 @@ ON CONFLICT (provider, user_id, type, name_key) DO NOTHING;
 UPDATE kg_entities m SET new_id = COALESCE(n.merged_into, n.id) FROM entities o, entities n
 WHERE o.id = m.old_id AND n.provider = m.to_provider AND n.user_id = m.to_user AND n.type = o.type AND n.name_key = o.name_key;
 
--- A digest can hold text of an item that leaves the topic: the next digest run builds it again.
-UPDATE topics SET digest = NULL, digest_last_item_id = NULL, built_from_item_count = NULL, updated_at = now()
-WHERE id IN (SELECT to_id FROM kg_links WHERE kind = 'item-topic');
-
 CREATE TEMP TABLE kg_moves AS
 SELECT k.id, k.to_provider, k.to_user, k.kind,
   COALESCE(ft.new_id, fe.new_id, k.from_id) AS from_id, COALESCE(tt.new_id, te.new_id, k.to_id) AS to_id
@@ -73,6 +72,10 @@ LEFT JOIN kg_topics ft ON k.from_type = 'topic' AND ft.old_id = k.from_id AND ft
 LEFT JOIN kg_entities fe ON k.from_type = 'entity' AND fe.old_id = k.from_id AND fe.to_provider = k.to_provider AND fe.to_user = k.to_user
 LEFT JOIN kg_topics tt ON k.to_type = 'topic' AND tt.old_id = k.to_id AND tt.to_provider = k.to_provider AND tt.to_user = k.to_user
 LEFT JOIN kg_entities te ON k.to_type = 'entity' AND te.old_id = k.to_id AND te.to_provider = k.to_provider AND te.to_user = k.to_user;
+
+-- A digest can hold text of an item that leaves the topic, and never folds in a moved link older than its last one: build both again.
+UPDATE topics SET digest = NULL, digest_last_item_id = NULL, built_from_item_count = NULL, updated_at = now()
+WHERE id IN (SELECT to_id FROM kg_links WHERE kind = 'item-topic' UNION SELECT to_id FROM kg_moves WHERE kind = 'item-topic');
 
 -- A link that the item owner's graph has already is dropped, not moved.
 DELETE FROM links WHERE id IN (
@@ -83,31 +86,57 @@ DELETE FROM links WHERE id IN (
 
 UPDATE links l SET provider = m.to_provider, user_id = m.to_user, from_id = m.from_id, to_id = m.to_id FROM kg_moves m WHERE l.id = m.id;
 
+DELETE FROM claims c USING kg_claims k WHERE c.id = k.id
+  AND EXISTS (SELECT 1 FROM claims o WHERE o.provider = k.to_provider AND o.user_id = k.to_user AND o.item_id = c.item_id AND o.text = c.text);
+
 UPDATE claims c SET provider = k.to_provider, user_id = k.to_user, subject_entity_id = e.new_id
 FROM kg_claims k LEFT JOIN kg_entities e ON e.old_id = k.subject_entity_id AND e.to_provider = k.to_provider AND e.to_user = k.to_user
 WHERE c.id = k.id;
+
+-- A link between topics and entities is one row for all items that support it: the old graph keeps a copy when its items still use both ends.
+CREATE TEMP TABLE kg_uses AS
+SELECT provider, user_id, to_id AS node_id, from_id AS item_id FROM links WHERE from_type = 'item'
+UNION ALL SELECT provider, user_id, subject_entity_id, item_id FROM claims WHERE subject_entity_id IS NOT NULL;
+
+INSERT INTO links (provider, user_id, kind, from_type, from_id, to_type, to_id, origin, source_item_id, confidence, created_at)
+SELECT k.provider, k.user_id, k.kind, k.from_type, k.from_id, k.to_type, k.to_id, 'model', f.item_id, k.confidence, k.created_at
+FROM kg_links k
+CROSS JOIN LATERAL (SELECT u.item_id FROM kg_uses u WHERE u.provider = k.provider AND u.user_id = k.user_id AND u.node_id = k.from_id ORDER BY u.item_id LIMIT 1) f
+WHERE k.from_type <> 'item' AND k.to_type <> 'item'
+  AND EXISTS (SELECT 1 FROM kg_uses u WHERE u.provider = k.provider AND u.user_id = k.user_id AND u.node_id = k.to_id)
+ON CONFLICT (provider, user_id, kind, from_id, to_id) DO NOTHING;
 
 -- Topics and entities that nothing in the old graph uses any more. A curated or described topic stays.
 DELETE FROM topics t WHERE t.id IN (SELECT old_id FROM kg_topics) AND t.state = 'proposed' AND t.description IS NULL AND t.tag IS NULL
   AND NOT EXISTS (SELECT 1 FROM links l WHERE l.provider = t.provider AND l.user_id = t.user_id
     AND ((l.from_type = 'topic' AND l.from_id = t.id) OR (l.to_type = 'topic' AND l.to_id = t.id)));
 
-CREATE TEMP TABLE kg_orphans AS
-SELECT e.id FROM entities e WHERE e.id IN (SELECT old_id FROM kg_entities)
-  AND NOT EXISTS (SELECT 1 FROM links l WHERE l.provider = e.provider AND l.user_id = e.user_id
-    AND ((l.from_type = 'entity' AND l.from_id = e.id) OR (l.to_type = 'entity' AND l.to_id = e.id)))
-  AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.subject_entity_id = e.id)
-  AND NOT EXISTS (SELECT 1 FROM entities m WHERE m.merged_into = e.id);
+-- An entity and the entities merged into it are used, or not, as one.
+CREATE TEMP TABLE kg_groups AS
+WITH RECURSIVE g(root, id) AS (
+  SELECT old_id, old_id FROM kg_entities
+  UNION SELECT g.root, e.id FROM g JOIN entities e ON e.merged_into = g.id)
+SELECT root, id FROM g;
 
+CREATE TEMP TABLE kg_orphans AS
+SELECT g.root, g.id FROM kg_groups g WHERE NOT EXISTS (SELECT 1 FROM kg_groups u WHERE u.root = g.root AND (
+  EXISTS (SELECT 1 FROM links l WHERE (l.from_type = 'entity' AND l.from_id = u.id) OR (l.to_type = 'entity' AND l.to_id = u.id))
+  OR EXISTS (SELECT 1 FROM claims c WHERE c.subject_entity_id = u.id)));
+
+-- Only when the entity goes to one user: an alias from one user's item must not reach another user's graph.
 INSERT INTO entity_aliases (entity_id, alias_key, alias)
 SELECT m.new_id, a.alias_key, a.alias
 FROM kg_orphans o JOIN kg_entities m ON m.old_id = o.id JOIN entity_aliases a ON a.entity_id = o.id JOIN entities n ON n.id = m.new_id
-WHERE a.alias_key <> n.name_key
+WHERE a.alias_key <> n.name_key AND (SELECT count(*) FROM kg_entities x WHERE x.old_id = o.id) = 1
 ON CONFLICT (entity_id, alias_key) DO NOTHING;
 
 DELETE FROM entities WHERE id IN (SELECT id FROM kg_orphans);
 
-DROP TABLE kg_links, kg_claims, kg_topics, kg_entities, kg_moves, kg_orphans;
+DROP TABLE kg_links, kg_claims, kg_topics, kg_entities, kg_moves, kg_uses, kg_groups, kg_orphans;
+END
+$move$;
+
+SELECT squirrel_move_knowledge_to_item_owners();
 """);
         }
 
@@ -115,6 +144,7 @@ DROP TABLE kg_links, kg_claims, kg_topics, kg_entities, kg_moves, kg_orphans;
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             // The rows stay with their owners: that state is valid for the previous schema.
+            migrationBuilder.Sql("DROP FUNCTION IF EXISTS squirrel_move_knowledge_to_item_owners();");
         }
     }
 }

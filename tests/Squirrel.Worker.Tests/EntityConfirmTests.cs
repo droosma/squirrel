@@ -49,6 +49,34 @@ public class EntityConfirmTests
         return (outcome, (await knowledge.GetEntityAsync(Me, entity.Id, Ct))!, item);
     }
 
+    [Theory]
+    [InlineData("2")]
+    [InlineData(null)]
+    public async Task Only_the_entities_of_the_item_owner_are_read_and_updated(string? userId)
+    {
+        var them = new KnowledgeOwner("github", "2");
+        var item = Items.New("a") with { Owner = userId is null ? null : new ItemOwner("github", userId) };
+        await items.CreateIfAbsentAsync(item, Ct);
+        var owner = userId is null ? Me : them;
+        var other = userId is null ? them : Me;
+        async Task<KnowledgeEntity> LinkedAsync(KnowledgeOwner graph, string name)
+        {
+            var entity = await knowledge.UpsertEntityAsync(graph, "skill", name, [], Ct);
+            await knowledge.AddLinkAsync(graph, new KnowledgeLink("item-entity", item.Id, entity.Id, "model", item.Id), Ct);
+            return entity;
+        }
+
+        var theirs = await LinkedAsync(owner, "Pairing");
+        var foreign = await LinkedAsync(other, "Mobbing");
+        var step = new EntityConfirm(knowledge, [], new StubGitHub(null), options);
+
+        var outcome = await step.RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal("Pairing", Assert.Single(outcome.Result!["entities"]!.AsArray())!["name"]!.GetValue<string>());
+        Assert.Equal("unverified", (await knowledge.GetEntityAsync(owner, theirs.Id, Ct))!.Status);
+        Assert.Null((await knowledge.GetEntityAsync(other, foreign.Id, Ct))!.Status);
+    }
+
     [Fact]
     public async Task An_open_library_match_on_title_and_first_author_is_confirmed_with_its_url_and_identifies_the_client()
     {

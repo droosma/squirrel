@@ -107,6 +107,13 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
         return row is null ? null : new KnowledgeOwner(row.Provider, row.UserId);
     }
 
+    public async Task MoveToItemOwnersAsync(CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        // The function of the migration KnowledgePerItemOwner: one statement, so one transaction.
+        await db.Database.ExecuteSqlRawAsync("SELECT squirrel_move_knowledge_to_item_owners()", cancellationToken);
+    }
+
     public async Task<bool> StartDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);

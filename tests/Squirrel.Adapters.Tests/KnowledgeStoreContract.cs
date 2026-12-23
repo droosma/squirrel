@@ -37,6 +37,76 @@ public abstract class KnowledgeStoreContract
         Assert.Equal(1, await k.CountItemsWithoutTopicAsync(Scope(Other) with { IncludeUnowned = false }, Ct));
     }
 
+    [Fact]
+    public async Task Move_to_item_owners_gives_each_user_their_own_rows()
+    {
+        var (items, k) = await EmptyStoresAsync();
+        var third = new KnowledgeOwner("github", "3");
+        foreach (var (id, owner) in new (string, KnowledgeOwner?)[] { ("mine", Me), ("theirs", Other), ("third", third), ("unowned", null) })
+        {
+            await items.CreateIfAbsentAsync(Item(id) with { Owner = owner is { } o ? new ItemOwner(o.Provider, o.UserId) : null }, Ct);
+        }
+
+        // Every row starts in the graph of one user.
+        var rust = await TopicAsync(k, "rust");
+        var theirRust = await TopicAsync(k, "Rust", Other);
+        var tokio = await k.UpsertEntityAsync(Me, "concept", "Tokio", [], Ct);
+        var shared = await k.UpsertEntityAsync(Me, "person", "Shared", ["Secret Alias"], Ct);
+        var single = await k.UpsertEntityAsync(Me, "person", "Single", ["S. One"], Ct);
+        var old = await k.UpsertEntityAsync(Me, "person", "Old Name", [], Ct);
+        Assert.True(await k.MergeEntityAsync(Me, old.Id, single.Id, Ct));
+        foreach (var item in new[] { "theirs", "mine", "unowned" })
+        {
+            await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", item, rust.Id, "model", item), Ct);
+            await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", item, tokio.Id, "model", item), Ct);
+        }
+
+        // The other user's item made the shared relation first.
+        Assert.True(await k.AddLinkAsync(Me, new KnowledgeLink("entity-topic", tokio.Id, rust.Id, "owner", "theirs"), Ct));
+        foreach (var (item, entity) in new[] { ("theirs", shared), ("third", shared), ("theirs", single) })
+        {
+            await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", item, entity.Id, "model", item), Ct);
+        }
+
+        await k.AddClaimAsync(Me, "theirs", "their claim", null, single.Id, Ct);
+        await k.AddClaimAsync(Me, "mine", "my claim", null, tokio.Id, Ct);
+        await k.SetDigestAsync(Me, rust.Id, "all", "unowned", 3, Ct);
+        await k.SetDigestAsync(Other, theirRust.Id, "theirs", "later", 1, Ct);
+
+        await k.MoveToItemOwnersAsync(Ct);
+        await k.MoveToItemOwnersAsync(Ct);
+
+        Assert.Equal(["mine", "unowned"], (await k.ListItemsAfterAsync(Me, rust.Id, null, Ct)).Select(i => i.Id));
+        Assert.Equal(["theirs"], (await k.ListItemsAfterAsync(Other, theirRust.Id, null, Ct)).Select(i => i.Id));
+        foreach (var (owner, id) in new[] { (Me, rust.Id), (Other, theirRust.Id) })
+        {
+            var topic = (await k.GetTopicAsync(owner, id, Ct))!;
+            Assert.Equal((null, null, null), (topic.Digest, topic.DigestLastItemId, topic.BuiltFromItemCount));
+        }
+
+        // Both users keep the relation between the topic and the entity.
+        Assert.Contains(await k.NeighboursAsync(Me, KnowledgeModel.Entity, tokio.Id, 1, Ct), n => n.Id == rust.Id);
+        var theirTokio = Assert.Single(await k.FindEntityCandidatesAsync(Other, "Tokio", 5, Ct));
+        Assert.Contains(await k.NeighboursAsync(Other, KnowledgeModel.Entity, theirTokio.Id, 1, Ct), n => n.Id == theirRust.Id);
+
+        // A merged pair that nothing here uses goes; its aliases follow to the one user.
+        Assert.Null(await k.GetEntityAsync(Me, single.Id, Ct));
+        Assert.Null(await k.GetEntityAsync(Me, old.Id, Ct));
+        var theirSingle = Assert.Single(await k.FindEntityCandidatesAsync(Other, "Single", 5, Ct));
+        Assert.Equal(["Old Name", "S. One"], theirSingle.Aliases);
+
+        // An entity that goes to two users takes no alias along.
+        Assert.Null(await k.GetEntityAsync(Me, shared.Id, Ct));
+        foreach (var owner in new[] { Other, third })
+        {
+            Assert.Empty(Assert.Single(await k.FindEntityCandidatesAsync(owner, "Shared", 5, Ct)).Aliases);
+        }
+
+        Assert.Empty(await k.ListClaimsAsync(Me, "theirs", Ct));
+        Assert.Equal(theirSingle.Id, Assert.Single(await k.ListClaimsAsync(Other, "theirs", Ct)).SubjectEntityId);
+        Assert.Equal("my claim", Assert.Single(await k.ListClaimsAsync(Me, "mine", Ct)).Text);
+    }
+
     private static CaptureItem Item(string id) => new(id, 2, "https://example.com/" + id, null, null, null, "web", "captured", "2026-11-01T00:00:00.000Z",
         "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z");
 
