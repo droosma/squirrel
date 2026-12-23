@@ -70,7 +70,7 @@ export function callbackUrls(publicAddress) {
 
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
-async function healthy() {
+export async function healthy() {
   try {
     return (await fetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(2000) })).ok;
   } catch {

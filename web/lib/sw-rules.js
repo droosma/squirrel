@@ -18,7 +18,7 @@ export function cacheNameFor(version) {
 /**
  * The route for one request:
  * - 'share': POST /share-target (save to IndexedDB first, D11).
- * - 'pass': not handled by the worker (other origins, API, login, /health, every other method).
+ * - 'pass': not handled by the worker (other origins, API, login, /health, /setup, every other method).
  * - 'network-first': with an unknown version, navigations and static files, so an unversioned host never serves stale code.
  * - 'cache-first': with a known version, navigations and static files from the versioned cache, network when not cached.
  *   The page and its scripts then always come from one version (BUG-6). A new version takes over only through the
@@ -28,5 +28,6 @@ export function routeFor({ method, pathname, sameOrigin, versioned }) {
   if (!sameOrigin) return 'pass';
   if (method === 'POST' && pathname === '/share-target') return 'share';
   if (method !== 'GET' || pathname.startsWith('/api/') || pathname.startsWith('/.auth/') || pathname === '/health') return 'pass';
+  if (pathname === '/setup' || pathname.startsWith('/setup/')) return 'pass'; // capture contract v16: never from a cache
   return versioned ? 'cache-first' : 'network-first';
 }
