@@ -79,8 +79,9 @@ export function createMockApi() {
       .sort(order)
       .filter((row) => !after || order(after, row) < 0);
     const items = rows.slice(0, Math.min(size, 100));
+    const unreadCount = [...state.queue].filter(([id, e]) => !e.done && state.items.has(id) && !['captured', 'processing'].includes(state.items.get(id).status)).length;
     const last = items.at(-1);
-    return send(res, 200, { items, continuationToken: rows.length > items.length ? [sort, topic ?? '', tag ?? '', last.queuedAt, last.id].join('|') : null });
+    return send(res, 200, { items, continuationToken: rows.length > items.length ? [sort, topic ?? '', tag ?? '', last.queuedAt, last.id].join('|') : null, unreadCount });
   }
 
   function tally(items, key) {

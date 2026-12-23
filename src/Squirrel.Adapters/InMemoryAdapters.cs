@@ -318,6 +318,18 @@ public sealed class InMemoryReadingQueueStore : IReadingQueueStore
             unread = entries.Where(e => e.Key.Owner == owner && !e.Value.Done).Select(e => (e.Key.ItemId, e.Value)).ToList();
         }
 
+        // The count covers every settled entry; the token and the filters only limit the page.
+        var settled = new List<(CaptureItem Item, Entry Entry)>();
+        foreach (var (itemId, entry) in unread)
+        {
+            if (await items.GetAsync(itemId, ct) is { } item && item.Status is not (CaptureStatus.Captured or CaptureStatus.Processing))
+            {
+                settled.Add((item, entry));
+            }
+        }
+
+        var unreadCount = settled.Count;
+
         // queuedAt is fixed-width UTC, so ordinal order is time order.
         int Compare((string QueuedAt, string Id) left, (string QueuedAt, string Id) right)
         {
@@ -328,41 +340,28 @@ public sealed class InMemoryReadingQueueStore : IReadingQueueStore
         if (after is not null)
         {
             var position = (CaptureValidator.FormatTimestamp(after.CapturedAt), after.Id);
-            unread.RemoveAll(e => Compare((e.Entry.QueuedAt, e.ItemId), position) <= 0);
+            settled.RemoveAll(e => Compare((e.Entry.QueuedAt, e.Item.Id), position) <= 0);
         }
 
-        unread.Sort((left, right) => Compare((left.Entry.QueuedAt, left.ItemId), (right.Entry.QueuedAt, right.ItemId)));
+        settled.Sort((left, right) => Compare((left.Entry.QueuedAt, left.Item.Id), (right.Entry.QueuedAt, right.Item.Id)));
 
         var inTopic = query.TopicId is null ? null : knowledge.Snapshot(new KnowledgeOwner(owner.Provider, owner.UserId)).Links
             .Where(l => l.Kind == "item-topic" && l.ToId == query.TopicId)
             .Select(l => l.FromId)
             .ToHashSet(StringComparer.Ordinal);
 
-        var matches = new List<QueueEntryView>();
-        foreach (var (itemId, entry) in unread)
-        {
-            if (inTopic?.Contains(itemId) == false
-                || await items.GetAsync(itemId, ct) is not { } item
-                || item.Status is "captured" or "processing"
-                || (query.Tag is not null && !item.Tags.Contains(query.Tag, StringComparer.Ordinal)))
-            {
-                continue;
-            }
-
-            matches.Add(new QueueEntryView(item.Id, item.Title, item.DisplayTitle, item.SourceType, item.Summary, item.Tags, entry.QueuedAt, entry.Estimate));
-            if (matches.Count > query.PageSize)
-            {
-                break;
-            }
-        }
-
+        var matches = settled
+            .Where(e => inTopic?.Contains(e.Item.Id) != false && (query.Tag is null || e.Item.Tags.Contains(query.Tag, StringComparer.Ordinal)))
+            .Take(query.PageSize + 1)
+            .Select(e => new QueueEntryView(e.Item.Id, e.Item.Title, e.Item.DisplayTitle, e.Item.SourceType, e.Item.Summary, e.Item.Tags, e.Entry.QueuedAt, e.Entry.Estimate))
+            .ToList();
         if (matches.Count <= query.PageSize)
         {
-            return new QueuePage(matches, null);
+            return new QueuePage(matches, null, unreadCount);
         }
 
         var page = matches.Take(query.PageSize).ToList();
-        return new QueuePage(page, KeysetToken.Encode(query, page[^1].QueuedAt, page[^1].Id));
+        return new QueuePage(page, KeysetToken.Encode(query, page[^1].QueuedAt, page[^1].Id), unreadCount);
     }
 
     public Task<int> SetEstimateAsync(string itemId, ReadingEstimate estimate, CancellationToken ct)

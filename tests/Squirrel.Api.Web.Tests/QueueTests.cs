@@ -54,6 +54,26 @@ public class QueueTests
         Assert.Empty(await Queued());
     }
 
+    [Fact]
+    public async Task An_item_added_after_it_settled_is_counted_and_gets_an_estimate()
+    {
+        using var factory = new WebHostFactory("Development", true);
+        var client = factory.Client();
+        var id = Guid.NewGuid().ToString();
+        var capture = $$"""{"schemaVersion":2,"id":"{{id}}","url":"https://example.com/a","capturedAt":"2026-12-01T00:00:00Z","client":"pwa/1","queue":false}""";
+        Assert.Equal(HttpStatusCode.Created, (await Send(client, HttpMethod.Post, "/api/captures", capture)).Status);
+        Assert.True(await factory.Services.GetRequiredService<IContentStore>().SaveAsync(id, Artifacts.Text, new string('x', 2300), default));
+        await factory.Services.GetRequiredService<ICaptureStore>()
+            .UpdatePipelineAsync(id, item => item with { Status = CaptureStatus.Summarised }, default);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Send(client, HttpMethod.Post, $"/api/captures/{id}/queue")).Status);
+
+        var body = JsonDocument.Parse((await Send(client, HttpMethod.Get, "/api/queue")).Body).RootElement;
+        Assert.Equal(1, body.GetProperty("unreadCount").GetInt32());
+        var estimate = Assert.Single(body.GetProperty("items").EnumerateArray()).GetProperty("estimate");
+        Assert.Equal((100, "read"), (estimate.GetProperty("seconds").GetInt32(), estimate.GetProperty("kind").GetString()));
+    }
+
     [Theory]
     [InlineData("queue")]
     [InlineData("done")]

@@ -392,7 +392,9 @@ public class McpTests : IClassFixture<McpTests.Host>
 
         Assert.False(isError);
         Assert.StartsWith(UntrustedContent.Preface, output);
-        var entry = Assert.Single(JsonDocument.Parse(output.Split('\n', 2)[1]).RootElement.GetProperty("items").EnumerateArray());
+        var page = JsonDocument.Parse(output.Split('\n', 2)[1]).RootElement;
+        Assert.True(page.GetProperty("unreadCount").GetInt32() >= 1);
+        var entry = Assert.Single(page.GetProperty("items").EnumerateArray());
         foreach (var (value, field, source) in new[]
         {
             (entry.GetProperty("title"), "title", "shared-title"),

@@ -16,7 +16,7 @@ const statusOf = (res) => (res.type === 'opaqueredirect' ? 401 : res.status);
 
 export { markDone };
 
-/** GET /api/queue. Returns { items, continuationToken }, or { error } for failureMessage() (lib/list-api.js). */
+/** GET /api/queue. Returns { items, continuationToken, unreadCount }, or { error } for failureMessage() (lib/list-api.js). */
 export async function loadQueue({ sort = 'newest', topic, tag, token, pageSize } = {}, fetchImpl = fetch) {
   const query = new URLSearchParams({ sort });
   if (topic) query.set('topic', topic);
@@ -31,7 +31,7 @@ export async function loadQueue({ sort = 'newest', topic, tag, token, pageSize }
   }
   const body = await res.json().catch(() => null);
   if (!res.ok || !Array.isArray(body?.items)) return { error: { status: statusOf(res), error: body } };
-  return { items: body.items, continuationToken: body.continuationToken ?? null };
+  return { items: body.items, continuationToken: body.continuationToken ?? null, unreadCount: body.unreadCount };
 }
 
 const VERBS = { read: 'read', listen: 'listen', watch: 'watch' };
@@ -47,11 +47,10 @@ export function formatEstimate(estimate) {
   return `${time} ${verb}`;
 }
 
-/** The number for the "Queue" navigation entry: "3", "100+" when there are more pages, '' when it cannot be read. */
+/** The number for the "Queue" navigation entry (unreadCount of GET /api/queue), '' when it cannot be read. */
 export async function unreadCount(fetchImpl = fetch) {
-  const { items, continuationToken, error } = await loadQueue({ pageSize: 100 }, fetchImpl);
-  if (error) return '';
-  return `${items.length}${continuationToken ? '+' : ''}`;
+  const { unreadCount: count } = await loadQueue({ pageSize: 1 }, fetchImpl);
+  return Number.isInteger(count) ? String(count) : '';
 }
 
 /** The list order of the contract: by queuedAt, newest or oldest first, ties by id ascending (ordinal). */

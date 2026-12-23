@@ -47,6 +47,10 @@ public sealed class PostgresReadingQueueStore(IDbContextFactory<SquirrelDbContex
 
         var entries = db.ReadingQueue.Where(q => q.OwnerProvider == owner.Provider && q.OwnerUserId == owner.UserId && q.DoneAt == null);
 
+        var settled = db.Captures.Where(c => c.Status != "captured" && c.Status != "processing");
+        // Before the token and the filters: they limit the page, not the count.
+        var unreadCount = await entries.CountAsync(q => settled.Any(c => c.Id == q.ItemId), ct);
+
         // Ids compare and sort in the "C" collation: the contract orders ties by ordinal item id.
         if (after is not null)
         {
@@ -62,7 +66,7 @@ public sealed class PostgresReadingQueueStore(IDbContextFactory<SquirrelDbContex
                 l.Provider == owner.Provider && l.UserId == owner.UserId && l.Kind == "item-topic" && l.FromId == q.ItemId && l.ToId == topicId));
         }
 
-        var items = db.Captures.Where(c => c.Status != "captured" && c.Status != "processing");
+        var items = settled;
         if (query.Tag is { } tag)
         {
             items = items.Where(c => c.Tags.Contains(tag));
@@ -82,7 +86,7 @@ public sealed class PostgresReadingQueueStore(IDbContextFactory<SquirrelDbContex
             .Select(x => new QueueEntryView(x.Id, x.Title, x.DisplayTitle, x.SourceType, x.Summary, x.Tags, CaptureValidator.FormatTimestamp(x.QueuedAt),
                 x.EstimateSeconds is { } seconds && x.EstimateKind is { } kind ? new ReadingEstimate(seconds, kind) : null))
             .ToList();
-        return new QueuePage(page, matches.Count > query.PageSize ? KeysetToken.Encode(query, page[^1].QueuedAt, page[^1].Id) : null);
+        return new QueuePage(page, matches.Count > query.PageSize ? KeysetToken.Encode(query, page[^1].QueuedAt, page[^1].Id) : null, unreadCount);
     }
 
     public async Task<int> SetEstimateAsync(string itemId, ReadingEstimate estimate, CancellationToken ct)

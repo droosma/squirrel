@@ -21,7 +21,7 @@ public sealed record CaptureResult(CaptureOutcome Outcome, CaptureResponse? Resp
 /// <paramref name="readingQueue"/> is the reading queue (D104); the Azure host has none, and then <c>queue</c> is ignored.
 /// </summary>
 public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, TimeProvider time, ILogger<CaptureService> logger, IStepStore? steps = null,
-    IReadingQueueStore? readingQueue = null)
+    IReadingQueueStore? readingQueue = null, IContentStore? content = null)
 {
     /// <summary>
     /// Captures an item. <paramref name="owner"/> is the caller's (provider, userId): the server sets it on the item
@@ -47,7 +47,14 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
             }
 
             // Repairs a queue add that failed on the first attempt. A done entry stays done.
-            await QueueNewCaptureAsync(request!, item.Id, queue => queue.AddIfMissingAsync(owner, item.Id, CancellationToken.None));
+            await QueueNewCaptureAsync(request!, item.Id, async queue =>
+            {
+                // A new entry of an item that already settled: no run is due that would write its estimate.
+                if (await queue.AddIfMissingAsync(owner, item.Id, CancellationToken.None) && content is not null)
+                {
+                    await ReadingEstimator.WriteIfSettledAsync(store, new OwnerScope(owner, IncludeUnowned: false), item.Id, content, queue, logger);
+                }
+            });
             return new CaptureResult(CaptureOutcome.Existing, new CaptureResponse(item.Id, created.Status), null);
         }
 
