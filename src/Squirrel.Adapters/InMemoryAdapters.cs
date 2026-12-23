@@ -668,6 +668,24 @@ public sealed class InMemoryUserStore : IUserStore
         }
     }
 
+    internal bool HasAdmin()
+    {
+        lock (gate)
+        {
+            return users.Values.Any(u => u.IsAdmin);
+        }
+    }
+
+    /// <summary>Adds <paramref name="admin"/>, or makes the stored user with that key an active admin.</summary>
+    internal void MakeAdmin(AppUser admin)
+    {
+        lock (gate)
+        {
+            var key = (admin.Provider, admin.UserId);
+            users[key] = users.GetValueOrDefault(key, admin) with { Role = UserRole.Admin, Status = UserStatus.Active };
+        }
+    }
+
     public Task<UserChange> SetRoleAsync(string provider, string userId, UserRole role, CancellationToken cancellationToken) =>
         Change(provider, userId, user => user with { Role = role });
 
@@ -883,12 +901,25 @@ public sealed class InMemorySettingsStore : ISettingsStore
         }
     }
 
+    /// <summary>Writes what <paramref name="change"/> returns for the stored setting, as one write. Null writes nothing.</summary>
+    internal void Change(string name, Func<StoredSetting?, StoredSetting?> change)
+    {
+        lock (gate)
+        {
+            if (change(settings.TryGetValue(name, out var stored) ? Copy(stored) : null) is { } next)
+            {
+                settings[name] = Copy(next);
+                version++;
+            }
+        }
+    }
+
     // A database gives its own bytes, so a caller that changes an array does not change the store.
     private static StoredSetting Copy(StoredSetting setting) => setting with { Data = [.. setting.Data] };
 }
 
 /// <summary>SetupStore adapter in process memory, for development and tests. Thread-safe. Data is lost on restart.</summary>
-public sealed class InMemorySetupStore(TimeProvider time) : ISetupStore
+public sealed class InMemorySetupStore(TimeProvider time, InMemoryUserStore users, InMemorySettingsStore settings) : ISetupStore
 {
     private readonly Lock gate = new();
     private byte[]? hash;
@@ -935,10 +966,33 @@ public sealed class InMemorySetupStore(TimeProvider time) : ISetupStore
     {
         lock (gate)
         {
-            (hash, expiresAt) = (null, null);
-            state = state with { Reopened = false, CompletedAt = time.GetUtcNow() };
+            Complete();
         }
 
         return Task.CompletedTask;
+    }
+
+    // The lock of this store, then that of the users or the settings; those stores take no other lock.
+    public Task<bool> ClaimAsync(string epoch, AppUser admin, Func<StoredSetting?, StoredSetting?> instanceOwner, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            if (state.Epoch != epoch || (!state.Reopened && users.HasAdmin()))
+            {
+                return Task.FromResult(false);
+            }
+
+            // First: it is the only step that can throw, and then nothing has changed.
+            settings.Change(SettingsCatalogue.InstanceOwner, instanceOwner);
+            users.MakeAdmin(admin);
+            Complete();
+            return Task.FromResult(true);
+        }
+    }
+
+    private void Complete()
+    {
+        (hash, expiresAt) = (null, null);
+        state = state with { Reopened = false, CompletedAt = time.GetUtcNow() };
     }
 }

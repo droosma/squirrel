@@ -24,6 +24,16 @@ public interface ISetupStore
 
     /// <summary>Completes setup: an unused key stops working and <see cref="SetupState.Reopened"/> is false. The epoch stays.</summary>
     Task CompleteAsync(CancellationToken ct);
+
+    /// <summary>
+    /// The end of setup by the first admin (D127), in one atomic step over the setup state, the users and the settings. Only while setup
+    /// is open with <paramref name="epoch"/> (a new key opened it and it was not completed, or there is no active admin):
+    /// <paramref name="admin"/> is added, or the stored user with that key becomes an active admin and keeps its names and time;
+    /// <paramref name="instanceOwner"/> gets the stored setting <see cref="SettingsCatalogue.InstanceOwner"/> (null when there is none)
+    /// and the setting that it returns is written, which raises the settings version (null: nothing is written); and setup is completed
+    /// as by <see cref="CompleteAsync"/>. False: nothing changed.
+    /// </summary>
+    Task<bool> ClaimAsync(string epoch, AppUser admin, Func<StoredSetting?, StoredSetting?> instanceOwner, CancellationToken ct);
 }
 
 /// <summary>The rules of the setup key (D124), the same for every store.</summary>

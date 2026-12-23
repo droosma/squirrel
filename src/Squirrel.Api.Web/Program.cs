@@ -153,6 +153,7 @@ if (hasSetup)
 {
     SetupUnlock.Map(app, webRoot);
     SetupEndpoints.Map(app);
+    SetupClaim.Map(app);
 }
 
 if (hasUsers)

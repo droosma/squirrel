@@ -47,7 +47,8 @@ public static class AdapterServices
                 services.AddSingleton<IAccessTokenStore, InMemoryAccessTokenStore>();
                 services.AddSingleton<IUserStore, InMemoryUserStore>();
                 services.AddSingleton<ISettingsStore, InMemorySettingsStore>();
-                services.AddSingleton<ISetupStore>(sp => new InMemorySetupStore(sp.GetService<TimeProvider>() ?? TimeProvider.System));
+                services.AddSingleton<ISetupStore>(sp => new InMemorySetupStore(sp.GetService<TimeProvider>() ?? TimeProvider.System,
+                    (InMemoryUserStore)sp.GetRequiredService<IUserStore>(), (InMemorySettingsStore)sp.GetRequiredService<ISettingsStore>()));
                 services.AddSingleton<IUserDataStore>(sp => new InMemoryUserDataStore(sp.GetRequiredService<InMemoryCaptureStore>(),
                     sp.GetRequiredService<InMemoryKnowledgeStore>(), (InMemoryReadingQueueStore)sp.GetRequiredService<IReadingQueueStore>(),
                     (InMemoryAskStore)sp.GetRequiredService<IAskStore>(), (InMemoryAccessTokenStore)sp.GetRequiredService<IAccessTokenStore>(),

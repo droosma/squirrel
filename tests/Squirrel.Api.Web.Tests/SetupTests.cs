@@ -667,6 +667,9 @@ public sealed class SetupTests : IDisposable
 
     private sealed class BrokenSetupStore : ISetupStore
     {
+        public Task<bool> ClaimAsync(string epoch, AppUser admin, Func<StoredSetting?, StoredSetting?> instanceOwner, CancellationToken ct) =>
+            throw new InvalidOperationException("The store is down.");
+
         public Task<string> NewKeyAsync(TimeSpan lifetime, CancellationToken ct) => throw new InvalidOperationException("down");
 
         public Task<(KeyResult Result, string? Epoch)> UnlockAsync(string key, CancellationToken ct) => throw new InvalidOperationException("down");
