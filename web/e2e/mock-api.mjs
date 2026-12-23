@@ -17,8 +17,8 @@ const TYPES = {
 /** GET /api/recall for "kleppmann": two items, one claim, one entity and one topic. */
 export const RECALL_FIXTURE = {
   items: [
-    { id: 'r1', title: 'Designing Data-Intensive Applications', sourceType: 'web', capturedAt: '2026-12-01T10:00:00.000Z', archived: false, score: 0.82, matchedIn: ['title', 'text'], excerpt: 'Martin Kleppmann on replication, partitioning and why retries need idempotence.' },
-    { id: 'r2', title: 'How to do distributed locking', sourceType: 'web', capturedAt: '2026-10-12T10:00:00.000Z', archived: true, score: 0.55, matchedIn: ['text'], excerpt: 'Kleppmann argues that a lock without a fencing token is <script>window.pwned=1</script> not safe.' },
+    { id: 'r1', title: 'Designing Data-Intensive Applications', sourceType: 'web', capturedAt: '2026-12-01T10:00:00.000Z', archived: false, score: 0.82, matchedIn: ['title', 'text'], excerpt: 'Martin Kleppmann on replication, partitioning and why retries need idempotence.', highlights: [{ start: 7, end: 16 }] },
+    { id: 'r2', title: 'How to do distributed locking', sourceType: 'web', capturedAt: '2026-10-12T10:00:00.000Z', archived: true, score: 0.55, matchedIn: ['text'], excerpt: 'Kleppmann argues that a lock without a fencing token is <script>window.pwned=1</script> not safe.', highlights: [{ start: 0, end: 9 }] },
   ],
   claims: [{ itemId: 'r2', text: 'A lock with a timeout needs a fencing token to be safe.', score: 0.6 }],
   entities: [{ id: 'e1', name: 'Martin Kleppmann', type: 'person', itemIds: ['r1', 'r2'], score: 0.5 }],

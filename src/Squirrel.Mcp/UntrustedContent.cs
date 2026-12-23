@@ -70,6 +70,12 @@ public static partial class UntrustedContent
                     };
                     if (source is not null && value is JsonValue v && v.TryGetValue<string>(out var text))
                     {
+                        // The positions of the highlights no longer fit a changed excerpt (capture contract v12).
+                        if (name == "excerpt" && Clean(text) != text && obj["highlights"] is JsonArray highlights)
+                        {
+                            highlights.Clear();
+                        }
+
                         obj[name] = Envelope(item ?? "", name, source, text, boundary);
                     }
                     else

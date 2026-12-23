@@ -170,8 +170,10 @@ public sealed class PostgresRecallStore(IDbContextFactory<SquirrelDbContext> con
                 matchedIn.Add(RecallFields.Topic);
             }
 
+            var excerpt = ClipExcerpt(itemExcerpt);
             hits.Add(new RecallItemHit(row.Id, row.DisplayTitle ?? row.Title, row.SourceType, CaptureValidator.FormatTimestamp(row.CapturedAt),
-                row.ArchivedAt is not null, scores[id], matchedIn, ClipExcerpt(itemExcerpt)));
+                row.ArchivedAt is not null, scores[id], matchedIn, excerpt)
+            { Highlights = terms.Highlight(excerpt) });
         }
 
         var claimHits = new List<RecallClaimHit>();

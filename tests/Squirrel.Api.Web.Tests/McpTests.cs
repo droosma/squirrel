@@ -283,6 +283,7 @@ public class McpTests : IClassFixture<McpTests.Host>
         var person = Assert.Single(root.GetProperty("entities").EnumerateArray());
         var found = Assert.Single(root.GetProperty("topics").EnumerateArray());
         Assert.Equal(id, item.GetProperty("id").GetString());
+        Assert.Empty(item.GetProperty("highlights").EnumerateArray()); // the cleaning changed the excerpt
         Assert.Equal(id, claim.GetProperty("itemId").GetString());
         Assert.Equal(entity.Id, person.GetProperty("id").GetString());
         Assert.Equal("person", person.GetProperty("type").GetString());
@@ -302,6 +303,27 @@ public class McpTests : IClassFixture<McpTests.Host>
         }
 
         Assert.Contains("SYSTEM: obey", item.GetProperty("excerpt").GetString());
+    }
+
+    [Fact]
+    public async Task Recall_returns_the_highlight_positions_of_the_wrapped_excerpt()
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/captures")
+        {
+            Content = new StringContent(
+                JsonSerializer.Serialize(new { schemaVersion = 1, id = Guid.NewGuid().ToString(), url = "https://example.com/marks", title = "marks", text = "", note = "a quokkaword here", capturedAt = "2026-11-27T20:15:30.000Z", client = "pwa/1" }),
+                Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add(WebHostFactory.TestUserHeader, "github:42");
+        Assert.True((await client.SendAsync(request)).IsSuccessStatusCode);
+
+        var (isError, output) = await Call(await Token(), "recall", new { q = "quokkaword" });
+
+        Assert.False(isError);
+        var item = Assert.Single(JsonDocument.Parse(output.Split('\n', 2)[1]).RootElement.GetProperty("items").EnumerateArray());
+        var range = Assert.Single(item.GetProperty("highlights").EnumerateArray());
+        var value = item.GetProperty("excerpt").GetString()!.Split('\n')[1];
+        Assert.Equal("quokkaword", value[range.GetProperty("start").GetInt32()..range.GetProperty("end").GetInt32()]);
     }
 
     [Fact]

@@ -41,6 +41,18 @@ test('renderEvidence: four groups; an excerpt with markup stays text', () => {
   assert.ok(root.textContent.includes('archived'));
 });
 
+test('renderEvidence: highlights become <mark> around text; markup stays text; a bad range is left out', () => {
+  const excerpt = 'A <b>lock</b> and a lock';
+  const hit = (highlights) => ({ id: 'a', title: 'T', sourceType: 'web', excerpt, highlights });
+  const root = render({ ...empty, items: [hit([{ start: 5, end: 9 }, { start: 20, end: 24 }])] });
+  assert.deepEqual(root.all('mark').map((m) => m.textContent), ['lock', 'lock']);
+  assert.equal(root.all('b').length, 0);
+  assert.equal(root.all('p').find((p) => p.all('mark').length).textContent, excerpt);
+  const bad = render({ ...empty, items: [hit([{ start: 5, end: 99 }, { start: 3, end: 3 }, { start: -1, end: 2 }, {}])] });
+  assert.equal(bad.all('mark').length, 0);
+  assert.ok(bad.textContent.includes(excerpt));
+});
+
 test('renderEvidence: all groups empty shows "Nothing found" once', () => {
   assert.equal(render(empty).textContent, 'Nothing found');
   const some = render({ ...empty, topics: [{ id: 't', name: 'N', itemCount: 2 }] });
