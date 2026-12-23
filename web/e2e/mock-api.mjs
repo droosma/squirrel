@@ -35,7 +35,7 @@ export const ASK_FIXTURE = {
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0 };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {} };
   const now = () => new Date(state.clock += 1000).toISOString();
 
   function seed(items) {
@@ -164,10 +164,44 @@ export function createMockApi() {
     Object.assign(state.asks.find((a) => a.id === id), { status: 'answered', answer, citations, evidence: state.recall, answeredAt: now() });
   }
 
+  // Contract v14 users, for the signed-in admin (`state.admin`). `state.githubLogins`: login -> numeric id.
+  function usersApi(req, res, url, body) {
+    if (!state.admin) return send(res, 403);
+    const [, , , provider, userId] = url.pathname.split('/').map(decodeURIComponent);
+    if (req.method === 'GET' && !provider) return send(res, 200, { users: state.users });
+    if (state.userFailures > 0) { state.userFailures--; return send(res, 500, { error: 'server-error', message: 'Test failure.' }); }
+    if (req.method === 'POST' && !provider) {
+      const id = Object.hasOwn(state.githubLogins, body?.login) ? state.githubLogins[body.login] : null;
+      if (!id) return send(res, 404, { error: 'unknown-login', message: 'GitHub has no user with this login.' });
+      const known = state.users.find((u) => u.provider === 'github' && u.userId === id);
+      if (known) {
+        if (['requested', 'declined'].includes(known.status)) known.status = 'active';
+        return send(res, 200, known);
+      }
+      const user = { provider: 'github', userId: id, login: body.login, name: null, role: 'user', status: 'active', createdAt: now(), isMe: false };
+      state.users.push(user);
+      return send(res, 201, user);
+    }
+    const user = state.users.find((u) => u.provider === provider && u.userId === userId);
+    if (!user) return send(res, 404, { error: 'not-found', message: 'No such user.' });
+    const change = req.method === 'DELETE' ? { status: 'deleted' } : body;
+    const admins = state.users.filter((u) => u.role === 'admin' && u.status === 'active');
+    if (admins.length === 1 && admins[0] === user && (change.role === 'user' || (change.status && change.status !== 'active'))) {
+      return send(res, 409, { error: 'last-admin', message: 'The last admin cannot be changed.' });
+    }
+    if (req.method === 'DELETE') {
+      state.users.splice(state.users.indexOf(user), 1);
+      return send(res, 204);
+    }
+    Object.assign(user, change);
+    return send(res, 200, user);
+  }
+
   async function api(req, res, url, body) {
     if (state.forbidden) return send(res, 403);
     if (!state.auth || (state.requireCookie && !hasLoginCookie(req))) return send(res, 401);
     const id = decodeURIComponent(url.pathname.split('/')[3] ?? '');
+    if (url.pathname === '/api/users' || url.pathname.startsWith('/api/users/')) return usersApi(req, res, url, body);
     if (!state.tokensServed && url.pathname.startsWith('/api/tokens')) return send(res, 404, { error: 'not-found', message: 'No route.' }); // Cosmos/Functions host (D47)
     if (url.pathname === '/api/tokens' && req.method === 'GET') return send(res, 200, { tokens: state.tokens.map(({ secret, ...t }) => t) });
     if (url.pathname === '/api/tokens' && req.method === 'POST') {
@@ -328,7 +362,7 @@ export function createMockApi() {
     }
     if (url.pathname === '/.auth/me') {
       const signedIn = state.auth && (!state.requireCookie || hasLoginCookie(req));
-      return send(res, 200, { clientPrincipal: signedIn ? { identityProvider: 'github', userId: '1', userDetails: 'tester', userRoles: ['authenticated'] } : null });
+      return send(res, 200, { clientPrincipal: signedIn ? { identityProvider: 'github', userId: '1', userDetails: 'tester', userRoles: state.admin ? ['authenticated', 'admin'] : ['authenticated'] } : null });
     }
     if (url.pathname === '/.auth/providers') return send(res, 200, { providers: state.providers });
     if (url.pathname.startsWith('/.auth/login/')) { // like the host: sign in, then go back to post_login_redirect_uri
