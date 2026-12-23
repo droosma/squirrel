@@ -91,6 +91,7 @@ if (hasAsks)
 
 var app = builder.Build();
 builder.Configuration.LogStoredSettingsWarnings(app.Logger);
+SpeechModelRequest.Leave(config, app.Logger);
 
 // D98: with neither instance-owner setting, items stored without an owner are visible to nobody. The operator must notice.
 InstanceOwnerNotice.WarnIfNoInstanceOwner(app.Services.GetRequiredService<OwnerPolicy>(), app.Logger);

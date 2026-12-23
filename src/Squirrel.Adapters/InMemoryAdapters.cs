@@ -526,16 +526,16 @@ public sealed class InMemoryAskStore(TimeProvider time) : IAskStore
 /// <summary>HeartbeatStore adapter in process memory, for development and tests.</summary>
 public sealed class InMemoryHeartbeatStore : IHeartbeatStore
 {
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> beats = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Heartbeat> beats = new(StringComparer.Ordinal);
 
-    public Task BeatAsync(string worker, DateTimeOffset at, CancellationToken cancellationToken)
+    public Task BeatAsync(string worker, Heartbeat beat, CancellationToken cancellationToken)
     {
-        beats[worker] = at;
+        beats[worker] = beat;
         return Task.CompletedTask;
     }
 
-    public Task<DateTimeOffset?> LastBeatAsync(string worker, CancellationToken cancellationToken) =>
-        Task.FromResult(beats.TryGetValue(worker, out var at) ? at : (DateTimeOffset?)null);
+    public Task<Heartbeat?> LastBeatAsync(string worker, CancellationToken cancellationToken) =>
+        Task.FromResult(beats.GetValueOrDefault(worker));
 }
 
 /// <summary>AccessTokenStore adapter in process memory, for development and tests.</summary>

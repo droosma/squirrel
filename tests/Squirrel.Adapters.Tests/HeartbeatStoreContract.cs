@@ -23,11 +23,25 @@ public abstract class HeartbeatStoreContract
     {
         var store = await EmptyStoreAsync();
 
-        await store.BeatAsync("pipeline", First, CancellationToken.None);
-        await store.BeatAsync("other", First.AddHours(1), CancellationToken.None);
-        await store.BeatAsync("pipeline", First.AddMinutes(1).ToOffset(TimeSpan.FromHours(2)), CancellationToken.None);
+        await store.BeatAsync("pipeline", new Heartbeat(First), CancellationToken.None);
+        await store.BeatAsync("other", new Heartbeat(First.AddHours(1)), CancellationToken.None);
+        await store.BeatAsync("pipeline", new Heartbeat(First.AddMinutes(1).ToOffset(TimeSpan.FromHours(2))), CancellationToken.None);
 
-        Assert.Equal(First.AddMinutes(1), await store.LastBeatAsync("pipeline", CancellationToken.None));
-        Assert.Equal(First.AddHours(1), await store.LastBeatAsync("other", CancellationToken.None));
+        Assert.Equal(new Heartbeat(First.AddMinutes(1)), await store.LastBeatAsync("pipeline", CancellationToken.None));
+        Assert.Equal(new Heartbeat(First.AddHours(1)), await store.LastBeatAsync("other", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_beat_keeps_its_media_state_until_the_next_one()
+    {
+        var store = await EmptyStoreAsync();
+        var failed = new Heartbeat(First, new MediaStatus(MediaState.Failed, "no space"));
+
+        await store.BeatAsync("pipeline", failed, CancellationToken.None);
+        Assert.Equal(failed, await store.LastBeatAsync("pipeline", CancellationToken.None));
+
+        var ready = new Heartbeat(First.AddMinutes(1), new MediaStatus(MediaState.Ready));
+        await store.BeatAsync("pipeline", ready, CancellationToken.None);
+        Assert.Equal(ready, await store.LastBeatAsync("pipeline", CancellationToken.None));
     }
 }

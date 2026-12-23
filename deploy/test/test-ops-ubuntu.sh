@@ -141,6 +141,24 @@ ask "touch $REQ/close-setup $REQ/whisper-model"
 echo "0000000000000000000000000000000000000000000000000000000000000000  ggml-small.bin" > /opt/squirrel/current/whisper/ggml-small.bin.sha256
 requests
 check "requests: a failed action fails the run, the other request still runs" '[ $rc = 1 ] && grep -q "nothing to close" <<< "$out" && [ -z "$(ls -A $REQ)" ] && [ ! -e $MODEL ]'
+check "model: the failure reason is readable by the worker" 'su -s /bin/sh squirrel-worker -c "cat $MODEL.failed" | grep -q "does not match the pinned SHA-256"'
+
+# Too little disk space: a df stub that reports 500 MB free. Nothing is downloaded.
+echo "$(sha256sum /tmp/model.bin | cut -d " " -f 1)  ggml-small.bin" > /opt/squirrel/current/whisper/ggml-small.bin.sha256
+printf '#!/bin/sh\necho header\necho "disk 1000000 488000 512000 49%% /"\n' > /usr/local/sbin/df
+chmod 0755 /usr/local/sbin/df
+ask "touch $REQ/whisper-model"
+requests
+check "model: too little disk space fails with the reason and downloads nothing" '[ $rc = 1 ] && grep -qx "not enough free disk space for the model: 500 MB free, 1024 MB needed" $MODEL.failed && ! grep -q downloading <<< "$out" && [ ! -e $MODEL ]'
+rm /usr/local/sbin/df
+
+# The nightly job (cmd_os_upgrade) calls retry_whisper_model; the script without its last line defines the functions.
+retry() { SQUIRREL_WHISPER_MODEL_URL=file:///tmp/model.bin bash -c 'eval "$(sed "\$d" /usr/local/lib/squirrel/squirrel.sh)"; retry_whisper_model' 2>&1; }
+out="$(retry)"
+check "model: the nightly retry downloads it and removes the reason" 'cmp /tmp/model.bin $MODEL && [ ! -e $MODEL.failed ]'
+rm -f $MODEL
+out="$(retry)"
+check "model: the nightly retry does nothing without a failed download" '[ -z "$out" ] && [ ! -e $MODEL ]'
 
 # yt-dlp
 bash "$REPO/squirrel-ytdlp-update.sh" > /tmp/ytdlp.log 2>&1 || { tail -n 20 /tmp/ytdlp.log; fail=1; }

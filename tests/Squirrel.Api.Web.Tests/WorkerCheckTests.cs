@@ -20,7 +20,7 @@ public class WorkerCheckTests
         var heartbeats = new InMemoryHeartbeatStore();
         if (age is { } a)
         {
-            await heartbeats.BeatAsync(WorkerHeartbeat.Pipeline, Now - a, CancellationToken.None);
+            await heartbeats.BeatAsync(WorkerHeartbeat.Pipeline, new Heartbeat(Now - a), CancellationToken.None);
         }
 
         return await new HostSetup.WorkerCheck(heartbeats, new FixedTime(Now)).CheckHealthAsync(new HealthCheckContext(), CancellationToken.None);
@@ -52,5 +52,18 @@ public class WorkerCheckTests
 
         Assert.Equal(HealthStatus.Degraded, result.Status);
         Assert.Empty(result.Data);
+    }
+
+    [Fact]
+    public async Task The_media_state_and_its_reason_follow_the_time_and_age()
+    {
+        var heartbeats = new InMemoryHeartbeatStore();
+        await heartbeats.BeatAsync(WorkerHeartbeat.Pipeline, new Heartbeat(Now, new MediaStatus(MediaState.Failed, "no space")), CancellationToken.None);
+
+        var result = await new HostSetup.WorkerCheck(heartbeats, new FixedTime(Now)).CheckHealthAsync(new HealthCheckContext(), CancellationToken.None);
+
+        // lastBeatAt stays first: wait_healthy of squirrel.sh reads it there.
+        Assert.Equal(["lastBeatAt", "ageSeconds", "media", "mediaReason"], result.Data.Keys);
+        Assert.Equal(("failed", "no space"), ((string)result.Data["media"], (string)result.Data["mediaReason"]));
     }
 }

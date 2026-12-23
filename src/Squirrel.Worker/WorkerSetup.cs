@@ -47,6 +47,14 @@ public static class WorkerSetup
         }
 
         services.AddSingleton(media);
+        // D129: without its speech model the worker runs as with media off, and restarts when the model is there.
+        var modelMissing = SpeechModel.IsMissing(media.Enabled, media.Transcriber, media.WhisperModelPath);
+        services.AddSingleton(new WorkerMedia(media.Enabled, modelMissing, media.WhisperModelPath));
+        if (media.Enabled)
+        {
+            services.AddHostedService<MediaModelWatcher>();
+        }
+
         services.AddSingleton(config.GetSection("YouTube").Get<YouTubeOptions>() ?? new YouTubeOptions());
         services.AddSingleton<IYtDlpRunner>(new YtDlpRunner(media.YtDlpPath));
         services.AddSingleton(new PublicAddressProxy(SafeConnect.For(fetch)));
@@ -54,7 +62,7 @@ public static class WorkerSetup
         services.AddSingleton<IHandler>(sp => new InstagramComments(
             (IHandler?)sp.GetService<InstagramReelTranscript>() ?? sp.GetRequiredService<InstagramCaptionExtract>(),
             sp.GetRequiredService<IYtDlpRunner>(), sp.GetRequiredService<PublicAddressProxy>()));
-        if (media.Enabled)
+        if (media.Enabled && !modelMissing)
         {
             services.AddSingleton<IHandler, YouTubeMetadata>();
             services.AddSingleton<IAudioConverter>(new FfmpegConverter(media.FfmpegPath));
@@ -177,7 +185,7 @@ public static class WorkerSetup
 /// Writes the worker heartbeat every <see cref="WorkerHeartbeat.Interval"/> (D37, BUG-8), also while a long job runs. The web host's /health reads it.
 /// A failed write is logged and tried again at the next interval.
 /// </summary>
-public sealed class HeartbeatWriter(IHeartbeatStore heartbeats, TimeProvider time, ILogger<HeartbeatWriter> logger) : BackgroundService
+public sealed class HeartbeatWriter(IHeartbeatStore heartbeats, WorkerMedia media, TimeProvider time, ILogger<HeartbeatWriter> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -186,7 +194,7 @@ public sealed class HeartbeatWriter(IHeartbeatStore heartbeats, TimeProvider tim
         {
             try
             {
-                await heartbeats.BeatAsync(WorkerHeartbeat.Pipeline, time.GetUtcNow(), stoppingToken);
+                await heartbeats.BeatAsync(WorkerHeartbeat.Pipeline, new Heartbeat(time.GetUtcNow(), media.Status()), stoppingToken);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
