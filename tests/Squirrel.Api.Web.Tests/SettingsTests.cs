@@ -1,0 +1,391 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Squirrel.Api.Web;
+using Squirrel.Core;
+
+namespace Squirrel.Tests;
+
+/// <summary>GET and PUT /api/settings and POST /api/settings/check (capture contract v15).</summary>
+public sealed class SettingsTests : IDisposable
+{
+    private const string Admin = "github:42";
+    private const string Plain = "github:43";
+
+    private const string ServerGitHubSecret = "server-github-secret-value";
+    private const string ServerMicrosoftSecret = "server-microsoft-secret-value";
+    private const string StoredSecret = "stored-github-secret-9f3a";
+    private const string Token = "sk-ant-stored-token-value-7c1d";
+
+    private readonly string keyFile = Path.GetTempFileName();
+    private readonly FakeLoginApps loginApps = new();
+    private readonly Logs logs = new();
+    private readonly List<IDisposable> hosts = [];
+
+    public SettingsTests() => File.WriteAllBytes(keyFile, new byte[32]);
+
+    public void Dispose()
+    {
+        hosts.ForEach(h => h.Dispose());
+        File.Delete(keyFile);
+    }
+
+    /// <summary>A host with a GitHub login in the server files, and more settings on top.</summary>
+    private (WebApplicationFactory<Program> Host, HttpClient Client) Start(params (string, string?)[] more)
+    {
+        var factory = new WebHostFactory("Development", true,
+        [
+            ("Auth:AllowedUsers", $"{Admin},{Plain}"),
+            ("Settings:KeyFile", keyFile),
+            ("Auth:GitHub:ClientId", "server-id"),
+            ("Auth:GitHub:ClientSecret", ServerGitHubSecret),
+            .. more,
+        ]);
+        var host = factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureTestServices(services => services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(logs)));
+            builder.ConfigureTestServices(services => services.AddSingleton<ILoginAppCheck>(loginApps));
+        });
+        hosts.Add(host);
+        hosts.Add(factory);
+        return (host, host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false }));
+    }
+
+    private static async Task<(HttpStatusCode Status, string Body)> Send(HttpClient client, string method, string path, string? user,
+        string? body = null, string? origin = null)
+    {
+        var request = new HttpRequestMessage(new HttpMethod(method), path);
+        if (user is not null)
+        {
+            request.Headers.Add(WebHostFactory.TestUserHeader, user);
+        }
+
+        if (origin is not null)
+        {
+            request.Headers.Add("Origin", origin);
+        }
+
+        if (body is not null)
+        {
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        }
+
+        var response = await client.SendAsync(request);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    private static Task<(HttpStatusCode Status, string Body)> Put(HttpClient client, string body, string user = Admin) =>
+        Send(client, "PUT", "/api/settings", user, body);
+
+    private static JsonElement Json(string body) => JsonDocument.Parse(body).RootElement;
+
+    private static async Task<IReadOnlyList<StoredSetting>> Stored(WebApplicationFactory<Program> host) =>
+        (await host.Services.GetRequiredService<ISettingsStore>().ReadAsync(default)).Settings;
+
+    private static async Task<JsonElement> Get(HttpClient client)
+    {
+        var (status, body) = await Send(client, "GET", "/api/settings", Admin);
+        Assert.Equal(HttpStatusCode.OK, status);
+        return Json(body).GetProperty("settings");
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/settings")]
+    [InlineData("PUT", "/api/settings")]
+    [InlineData("POST", "/api/settings/check")]
+    public async Task Only_an_admin_reaches_the_settings_routes(string method, string path)
+    {
+        var (host, client) = Start();
+        var body = method == "GET" ? null : $$$"""{"settings":{"github.clientSecret":"{{{StoredSecret}}}"}}""";
+
+        Assert.Equal((HttpStatusCode.Unauthorized, ""), await Send(client, method, path, null, body));
+        Assert.Equal((HttpStatusCode.Forbidden, ""), await Send(client, method, path, Plain, body));
+        Assert.Equal((HttpStatusCode.Forbidden, ""), await Send(client, method, path, "github:99", body));
+        Assert.Empty(await Stored(host));
+        Assert.Empty(loginApps.Asked);
+    }
+
+    [Fact]
+    public async Task A_cross_site_write_is_refused()
+    {
+        var (host, client) = Start();
+
+        foreach (var (method, path) in new[] { ("PUT", "/api/settings"), ("POST", "/api/settings/check") })
+        {
+            var (status, body) = await Send(client, method, path, Admin, """{"settings":{"github.clientId":"other"}}""", "https://evil.example");
+
+            Assert.Equal(HttpStatusCode.Forbidden, status);
+            Assert.Equal("forbidden-origin", Json(body).GetProperty("error").GetString());
+        }
+
+        Assert.Empty(await Stored(host));
+    }
+
+    [Fact]
+    public async Task Get_has_no_secret_in_the_body()
+    {
+        var (_, client) = Start(("Auth:Microsoft:ClientId", "11111111-1111-1111-1111-111111111111"),
+            ("Auth:Microsoft:ClientSecret", ServerMicrosoftSecret), ("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-server-token-value-0000"),
+            ("Media:AzureSpeech:Key", "server-speech-key-value"), ("AllowedHosts", "localhost;squirrel.example.com"));
+        Assert.Equal(HttpStatusCode.Accepted, (await Put(client,
+            $$$"""{"settings":{"github.clientSecret":"{{{StoredSecret}}}","claude.token":"{{{Token}}}","media.enabled":true}}""")).Status);
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/api/settings");
+        request.Headers.Add(WebHostFactory.TestUserHeader, Admin);
+        var response = await client.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal("no-store", response.Headers.CacheControl!.ToString());
+        foreach (var secret in new[] { StoredSecret, Token, ServerGitHubSecret, ServerMicrosoftSecret, "sk-ant-server-token-value-0000", "server-speech-key-value" })
+        {
+            Assert.DoesNotContain(secret, body);
+        }
+
+        var settings = Json(body).GetProperty("settings");
+        Assert.Equal(
+            ["claude.token", "github.clientId", "github.clientSecret", "media.enabled", "microsoft.clientId", "microsoft.clientSecret",
+                "publicAddress", "speech.endpoint", "speech.key"],
+            settings.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        var secretView = settings.GetProperty("github.clientSecret");
+        Assert.Equal(("stored", true, "9f3a"), (secretView.GetProperty("source").GetString()!,
+            secretView.GetProperty("isSet").GetBoolean(), secretView.GetProperty("last4").GetString()!));
+        Assert.EndsWith("Z", secretView.GetProperty("updatedAt").GetString());
+        Assert.False(secretView.TryGetProperty("value", out _));
+        Assert.Equal("""{"source":"server","isSet":true,"value":"server-id"}""", settings.GetProperty("github.clientId").GetRawText());
+        Assert.Equal("""{"source":"server","isSet":true}""", settings.GetProperty("microsoft.clientSecret").GetRawText());
+        Assert.Equal("""{"source":"server","isSet":true,"value":"https://squirrel.example.com"}""", settings.GetProperty("publicAddress").GetRawText());
+        Assert.Equal("""{"source":"server","isSet":null}""", settings.GetProperty("speech.key").GetRawText());
+        Assert.True(settings.GetProperty("media.enabled").GetProperty("value").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_save_stores_encrypted_values_and_null_gives_the_server_value_again()
+    {
+        var (host, client) = Start();
+
+        var (status, body) = await Put(client, $$$"""{"settings":{"github.clientId":"stored-id","claude.token":"{{{Token}}}"}}""");
+
+        Assert.Equal((HttpStatusCode.Accepted, """{"restarting":true}"""), (status, body));
+        var token = (await Stored(host)).Single(s => s.Name == "claude.token");
+        Assert.Equal(Token, new SettingsCipher(new byte[32]).TryUnprotect(token.Name, token.Data));
+        Assert.Equal("7c1d", token.Last4);
+        Assert.Equal("stored-id", (await Get(client)).GetProperty("github.clientId").GetProperty("value").GetString());
+
+        Assert.Equal(HttpStatusCode.Accepted, (await Put(client, """{"settings":{"github.clientId":null}}""")).Status);
+
+        Assert.Equal("server-id", (await Get(client)).GetProperty("github.clientId").GetProperty("value").GetString());
+        Assert.Equal(["claude.token"], (await Stored(host)).Select(s => s.Name));
+    }
+
+    [Fact]
+    public async Task The_logs_of_a_save_have_the_names_and_no_values()
+    {
+        var (_, client) = Start();
+
+        await Put(client, $$$"""{"settings":{"github.clientSecret":"{{{StoredSecret}}}","claude.token":"{{{Token}}}"}}""");
+        await Send(client, "POST", "/api/settings/check", Admin, $$$"""{"settings":{"github.clientSecret":"{{{StoredSecret}}}"}}""");
+        await Put(client, $$$"""{"settings":{"claude.token":"{{{Token}}} with space"}}""");
+
+        Assert.Contains(logs.Lines, l => l.Contains("github:42 saved the settings github.clientSecret, claude.token."));
+        foreach (var secret in new[] { StoredSecret, Token, ServerGitHubSecret })
+        {
+            Assert.DoesNotContain(logs.Lines, l => l.Contains(secret));
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"settings":{"github.clientSecret":null}}""")]
+    [InlineData("""{"settings":{"github.clientId":null}}""")]
+    [InlineData("""{"settings":{"github.clientSecret":null,"claude.token":"sk-ant-stored-token-value-7c1d"}}""")]
+    public async Task Removing_the_only_login_is_409_and_nothing_is_stored(string change)
+    {
+        // The only login is a stored one, so null removes it.
+        var (host, client) = Start(("Auth:GitHub:ClientId", ""), ("Auth:GitHub:ClientSecret", ""));
+        var store = host.Services.GetRequiredService<ISettingsStore>();
+        var cipher = new SettingsCipher(new byte[32]);
+        await store.WriteAsync(new Dictionary<string, StoredSetting?>
+        {
+            ["github.clientId"] = new("github.clientId", cipher.Protect("github.clientId", "stored-id"), null, DateTimeOffset.UnixEpoch),
+            ["github.clientSecret"] = new("github.clientSecret", cipher.Protect("github.clientSecret", StoredSecret), "9f3a", DateTimeOffset.UnixEpoch),
+        }, default);
+
+        var (status, body) = await Put(client, change);
+
+        Assert.Equal((HttpStatusCode.Conflict, "no-login-left"), (status, Json(body).GetProperty("error").GetString()));
+        Assert.Equal(1, (await store.ReadAsync(default)).Version);
+        Assert.Equal(["github.clientId", "github.clientSecret"], (await Stored(host)).Select(s => s.Name));
+    }
+
+    [Fact]
+    public async Task The_login_of_the_caller_goes_only_when_another_admin_uses_another_one()
+    {
+        var (host, client) = Start(("Auth:GitHub:ClientId", ""), ("Auth:GitHub:ClientSecret", ""));
+        Assert.Equal(HttpStatusCode.Accepted, (await Put(client,
+            """{"settings":{"github.clientId":"stored-id","github.clientSecret":"s","microsoft.clientId":"11111111-1111-1111-1111-111111111111","microsoft.clientSecret":"m"}}""")).Status);
+        const string removeOwn = """{"settings":{"github.clientSecret":null}}""";
+
+        Assert.Equal(HttpStatusCode.Conflict, (await Put(client, removeOwn)).Status);
+
+        var users = host.Services.GetRequiredService<IUserStore>();
+        await users.AddAsync(new AppUser("aad", "tid:oid", null, null, UserRole.User, UserStatus.Active, DateTimeOffset.UnixEpoch), default);
+        Assert.Equal(HttpStatusCode.Conflict, (await Put(client, removeOwn)).Status);
+
+        await users.SetRoleAsync("aad", "tid:oid", UserRole.Admin, default);
+        Assert.Equal(HttpStatusCode.Accepted, (await Put(client, removeOwn)).Status);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("""{"settings":{}}""")]
+    [InlineData("""{"settings":[]}""")]
+    [InlineData("""{"settings":{"claude.token":"\ud800"}}""")]
+    public async Task A_bad_body_is_400(string sent)
+    {
+        var (_, client) = Start();
+
+        foreach (var (method, path) in new[] { ("PUT", "/api/settings"), ("POST", "/api/settings/check") })
+        {
+            var (status, body) = await Send(client, method, path, Admin, sent);
+
+            Assert.Equal((HttpStatusCode.BadRequest, "invalid-body"), (status, Json(body).GetProperty("error").GetString()));
+        }
+    }
+
+    [Theory]
+    [InlineData("instanceOwner", "\"github:42\"")]
+    [InlineData("unknown", "\"x\"")]
+    [InlineData("claude.token", "\"not-a-token\"")]
+    [InlineData("media.enabled", "\"true\"")]
+    [InlineData("github.clientId", "7")]
+    [InlineData("speech.key", "\"only-one-of-the-pair\"")]
+    public async Task A_bad_setting_is_400_with_its_name_and_nothing_is_stored(string name, string value)
+    {
+        var (host, client) = Start();
+
+        var (status, body) = await Put(client, $$$"""{"settings":{"github.clientId":"new-id","{{{name}}}":{{{value}}}}}""");
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal(("invalid-setting", name), (Json(body).GetProperty("error").GetString(), Json(body).GetProperty("name").GetString()));
+        Assert.Empty(await Stored(host));
+    }
+
+    [Fact]
+    public async Task Without_a_usable_key_file_a_save_is_503_and_nothing_is_stored()
+    {
+        var (host, client) = Start(("Settings:KeyFile", keyFile + ".missing"));
+
+        var (status, body) = await Put(client, """{"settings":{"github.clientId":"new-id"}}""");
+
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, "no-settings-key"), (status, Json(body).GetProperty("error").GetString()));
+        Assert.Empty(await Stored(host));
+    }
+
+    [Fact]
+    public async Task A_check_uses_the_new_value_with_the_current_one_and_stores_nothing()
+    {
+        var (host, client) = Start();
+        loginApps.Outcome = CheckOutcome.Wrong;
+
+        var (status, body) = await Send(client, "POST", "/api/settings/check", Admin,
+            $$$"""{"settings":{"github.clientSecret":"wrong-secret","microsoft.clientSecret":"no-id","claude.token":"{{{Token}}}"}}""");
+
+        Assert.Equal((HttpStatusCode.OK, """{"checks":{"github":"wrong","claude":"valid"}}"""), (status, body));
+        Assert.Equal([("github", "server-id", "wrong-secret")], loginApps.Asked);
+        Assert.Empty(await Stored(host));
+    }
+
+    [Fact]
+    public async Task With_the_provider_down_the_check_warns_and_saving_is_possible()
+    {
+        var (_, client) = Start();
+        loginApps.Outcome = CheckOutcome.Unreachable;
+        const string change = """{"settings":{"github.clientSecret":"new-secret"}}""";
+
+        Assert.Equal("""{"checks":{"github":"unreachable"}}""", (await Send(client, "POST", "/api/settings/check", Admin, change)).Body);
+        Assert.Equal(HttpStatusCode.Accepted, (await Put(client, change)).Status);
+    }
+
+    [Theory]
+    [InlineData("github", 200, """{"error":"bad_verification_code"}""", CheckOutcome.Valid)]
+    [InlineData("github", 200, """{"error":"incorrect_client_credentials"}""", CheckOutcome.Wrong)]
+    [InlineData("github", 404, """{"error":"Not Found"}""", CheckOutcome.Wrong)]
+    [InlineData("github", 503, "down", CheckOutcome.Unreachable)]
+    [InlineData("github", 200, """{"error":"slow_down"}""", CheckOutcome.Unreachable)]
+    [InlineData("github", 200, "[]", CheckOutcome.Unreachable)]
+    [InlineData("aad", 400, """{"error":"invalid_grant","error_codes":[70000]}""", CheckOutcome.Valid)]
+    [InlineData("aad", 400, """{"error":"invalid_grant","error_codes":[9002313]}""", CheckOutcome.Unreachable)]
+    [InlineData("aad", 401, """{"error":"invalid_client","error_codes":[7000215]}""", CheckOutcome.Wrong)]
+    [InlineData("aad", 400, """{"error":"unauthorized_client","error_codes":[700016]}""", CheckOutcome.Wrong)]
+    [InlineData("aad", 500, """{"error":"server_error"}""", CheckOutcome.Unreachable)]
+    public async Task The_answer_of_the_provider_gives_the_outcome(string provider, int status, string answer, CheckOutcome expected)
+    {
+        var handler = new Answering(() => new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(answer) });
+        using var http = new HttpClient(handler);
+
+        Assert.Equal(expected, await new LoginAppCheck(http).CheckAsync(provider, "id", "secret", default));
+
+        Assert.Equal(provider == "github" ? "github.com" : "login.microsoftonline.com", handler.Url!.Host);
+        Assert.Contains("client_id=id&client_secret=secret&code=", handler.Sent);
+    }
+
+    [Fact]
+    public async Task A_provider_that_cannot_be_reached_is_unreachable()
+    {
+        using var http = new HttpClient(new Answering(() => throw new HttpRequestException("no route")));
+
+        Assert.Equal(CheckOutcome.Unreachable, await new LoginAppCheck(http).CheckAsync("github", "id", "secret", default));
+    }
+
+    private sealed class Answering(Func<HttpResponseMessage> answer) : HttpMessageHandler
+    {
+        public Uri? Url { get; private set; }
+
+        public string Sent { get; private set; } = "";
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Url = request.RequestUri;
+            Sent = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return answer();
+        }
+    }
+
+    private sealed class FakeLoginApps : ILoginAppCheck
+    {
+        public CheckOutcome Outcome { get; set; } = CheckOutcome.Valid;
+
+        public List<(string, string, string)> Asked { get; } = [];
+
+        public Task<CheckOutcome> CheckAsync(string provider, string clientId, string clientSecret, CancellationToken ct)
+        {
+            Asked.Add((provider, clientId, clientSecret));
+            return Task.FromResult(Outcome);
+        }
+    }
+
+    private sealed class Logs : ILoggerProvider, ILogger
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> lines = new();
+
+        public IEnumerable<string> Lines => lines;
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            lines.Enqueue(formatter(state, exception) + exception);
+
+        public void Dispose()
+        {
+        }
+    }
+}

@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Squirrel.Adapters;
 using Squirrel.Adapters.Postgres;
 using Squirrel.Core;
 using Testcontainers.PostgreSql;
@@ -48,6 +50,9 @@ public sealed class StoredSettingsWiringTests : IAsyncLifetime
         var response = await factory.Client().GetAsync("/.auth/login/github?post_login_redirect_uri=/index.html");
 
         Assert.Contains("client_id=stored-id", response.Headers.Location!.Query);
+        var configuration = factory.Services.GetRequiredService<IConfiguration>();
+        Assert.Equal("stored-id", configuration["Auth:GitHub:ClientId"]);
+        Assert.Equal("server-id", configuration.ServerValue("Auth:GitHub:ClientId"));
 
         var stopping = new TaskCompletionSource();
         using var registration = factory.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(() => stopping.TrySetResult());

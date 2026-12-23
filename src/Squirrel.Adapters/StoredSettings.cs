@@ -32,10 +32,43 @@ public static class StoredSettings
         }
 
         IConfigurationBuilder builder = config;
-        var source = await ReadAsync(connectionString, config["Settings:KeyFile"] is { Length: > 0 } path ? path : DefaultKeyFile, ct);
+        var source = await ReadAsync(connectionString, KeyFile(config), ct);
         AddWhisperPaths(source.InitialData, config);
         builder.Add(source);
     }
+
+    /// <summary>The cipher of the key file (Settings:KeyFile, D119), or null when the file is missing or not usable.</summary>
+    public static async Task<SettingsCipher?> ReadCipherAsync(IConfiguration config, CancellationToken ct)
+    {
+        try
+        {
+            return await CipherAsync(KeyFile(config), ct);
+        }
+        catch (Exception ex) when (IsUnusableKey(ex))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The value of <paramref name="key"/> without the stored settings: what the server files and the environment give.</summary>
+    public static string? ServerValue(this IConfiguration config, string key)
+    {
+        foreach (var provider in ((IConfigurationRoot)config).Providers.Reverse())
+        {
+            if (provider is not StoredProvider && provider.TryGet(key, out var value))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
+
+    private static string KeyFile(IConfiguration config) => config["Settings:KeyFile"] is { Length: > 0 } path ? path : DefaultKeyFile;
+
+    private static async Task<SettingsCipher> CipherAsync(string keyFile, CancellationToken ct) => new(await File.ReadAllBytesAsync(keyFile, ct));
+
+    private static bool IsUnusableKey(Exception ex) => ex is IOException or UnauthorizedAccessException or ArgumentException;
 
     /// <summary>D129: a stored "media on" without Azure Speech runs whisper, with the paths of the installer where the files have none.</summary>
     private static void AddWhisperPaths(Dictionary<string, string?> values, IConfiguration server)
@@ -94,9 +127,9 @@ public static class StoredSettings
         SettingsCipher cipher;
         try
         {
-            cipher = new SettingsCipher(await File.ReadAllBytesAsync(keyFile, ct));
+            cipher = await CipherAsync(keyFile, ct);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (IsUnusableKey(ex))
         {
             return new Source(null, [$"Stored settings are not used: the key file {keyFile} is not usable ({ex.Message}). The configuration counts."]);
         }
@@ -164,8 +197,11 @@ public static class StoredSettings
         public Dictionary<string, string?> InitialData { get; init; } = [];
 
         public IConfigurationProvider Build(IConfigurationBuilder builder) =>
-            new MemoryConfigurationProvider(new MemoryConfigurationSource { InitialData = InitialData });
+            new StoredProvider(new MemoryConfigurationSource { InitialData = InitialData });
     }
+
+    /// <summary>Its own type, so <see cref="ServerValue"/> can leave it out.</summary>
+    private sealed class StoredProvider(MemoryConfigurationSource source) : MemoryConfigurationProvider(source);
 }
 
 /// <summary>

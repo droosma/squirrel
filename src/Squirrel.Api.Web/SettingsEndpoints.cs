@@ -1,0 +1,286 @@
+using System.Text.Json;
+using Squirrel.Adapters;
+using Squirrel.Core;
+
+namespace Squirrel.Api.Web;
+
+/// <summary>
+/// GET and PUT /api/settings and POST /api/settings/check (docs/capture-contract.md, v15). The host maps them behind the admin
+/// guard (<see cref="RequestGuards.WithApiGuards"/>), so each caller here is an admin. No answer and no log line holds a value
+/// of a secret.
+/// </summary>
+public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IConfiguration config, ILoginAppCheck loginApps,
+    TimeProvider time, ILogger<SettingsEndpoints> logger)
+{
+    private const string PublicAddress = "publicAddress";
+    private const string MediaEnabled = "media.enabled";
+    private const string ClaudeToken = "claude.token";
+    private const string SpeechEndpoint = "speech.endpoint";
+    private const string SpeechKey = "speech.key";
+
+    /// <summary>Settings that the server files of the worker give, which the web host cannot read.</summary>
+    private static readonly string[] WorkerSettings = [ClaudeToken, MediaEnabled, SpeechEndpoint, SpeechKey];
+
+    private static readonly (string Provider, string Entry, string Id, string Secret)[] Logins =
+    [
+        (SquirrelAuth.MicrosoftProvider, "microsoft", "microsoft.clientId", "microsoft.clientSecret"),
+        (SquirrelAuth.GitHubProvider, "github", "github.clientId", "github.clientSecret"),
+    ];
+
+    private static readonly IReadOnlyDictionary<string, SettingDefinition> Definitions =
+        SettingsCatalogue.All.Where(d => d.Name != SettingsCatalogue.InstanceOwner).ToDictionary(d => d.Name, StringComparer.Ordinal);
+
+    // One save at a time: two saves must not each remove one of the last two logins.
+    private readonly SemaphoreSlim gate = new(1, 1);
+
+    public async Task<EndpointResult> GetAsync(CancellationToken ct)
+    {
+        var stored = Read(await store.ReadAsync(ct), await StoredSettings.ReadCipherAsync(config, ct));
+        var settings = new Dictionary<string, object>();
+        foreach (var name in Definitions.Keys)
+        {
+            settings[name] = View(name, stored);
+        }
+
+        return new EndpointResult(200, new { settings });
+    }
+
+    public async Task<EndpointResult> PutAsync(CallerIdentity caller, string body, CancellationToken ct)
+    {
+        var (changes, refused) = Parse(body);
+        if (changes is null)
+        {
+            return refused!;
+        }
+
+        await gate.WaitAsync(ct);
+        try
+        {
+            if (await StoredSettings.ReadCipherAsync(config, ct) is not { } cipher)
+            {
+                return Error(503, "no-settings-key", "The key file for stored settings is missing or not usable.");
+            }
+
+            var (_, all) = await store.ReadAsync(ct);
+            var names = all.Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+            foreach (var (name, value) in changes)
+            {
+                _ = value is null ? names.Remove(name) : names.Add(name);
+            }
+
+            if (names.Contains(SpeechEndpoint) != names.Contains(SpeechKey)
+                && new[] { SpeechEndpoint, SpeechKey }.FirstOrDefault(changes.ContainsKey) is { } speech)
+            {
+                return InvalidSetting(speech, "Store speech.endpoint and speech.key both, or neither.");
+            }
+
+            var stored = Read((0, all), cipher);
+            if (!await KeepsALoginAsync(caller, stored, changes, ct))
+            {
+                return Error(409, "no-login-left", "The change would leave no working login.");
+            }
+
+            var now = time.GetUtcNow();
+            await store.WriteAsync(
+                changes.ToDictionary(
+                    c => c.Key,
+                    c => c.Value is null ? null : new StoredSetting(c.Key, cipher.Protect(c.Key, c.Value), Definitions[c.Key].Last4(c.Value), now)),
+                ct);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        // Users by id and settings by name only: a value can be a secret.
+        logger.LogInformation("{Provider}:{UserId} saved the settings {Names}.", caller.Provider, caller.UserId, string.Join(", ", changes.Keys));
+        return new EndpointResult(202, new { restarting = true });
+    }
+
+    public async Task<EndpointResult> CheckAsync(string body, CancellationToken ct)
+    {
+        var (changes, refused) = Parse(body);
+        if (changes is null)
+        {
+            return refused!;
+        }
+
+        var stored = Read(await store.ReadAsync(ct), await StoredSettings.ReadCipherAsync(config, ct));
+        var checks = new Dictionary<string, string>();
+        foreach (var login in Logins)
+        {
+            if ((changes.ContainsKey(login.Id) || changes.ContainsKey(login.Secret))
+                && Value(login.Id, stored, changes) is { Length: > 0 } id && Value(login.Secret, stored, changes) is { Length: > 0 } secret)
+            {
+                var outcome = await loginApps.CheckAsync(login.Provider, id, secret, ct);
+                checks[login.Entry] = outcome.ToString().ToLowerInvariant();
+            }
+        }
+
+        // Only the format, which Parse checked.
+        if (changes.GetValueOrDefault(ClaudeToken) is not null)
+        {
+            checks["claude"] = "valid";
+        }
+
+        return new EndpointResult(200, new { checks });
+    }
+
+    /// <summary>
+    /// After the change at least one login is complete, and the complete login of the caller stays complete unless another
+    /// admin uses one that does.
+    /// </summary>
+    private async Task<bool> KeepsALoginAsync(CallerIdentity caller, IReadOnlyDictionary<string, (StoredSetting Setting, string Value)> stored,
+        IReadOnlyDictionary<string, string?> changes, CancellationToken ct)
+    {
+        var none = new Dictionary<string, string?>();
+        HashSet<string> Complete(IReadOnlyDictionary<string, string?> changed) =>
+            [.. Logins.Where(l => Value(l.Id, stored, changed) is { Length: > 0 } && Value(l.Secret, stored, changed) is { Length: > 0 }).Select(l => l.Provider)];
+
+        var after = Complete(changes);
+        if (after.Count == 0)
+        {
+            return false;
+        }
+
+        if (after.Contains(caller.Provider) || !Complete(none).Contains(caller.Provider))
+        {
+            return true;
+        }
+
+        return (await users.ListAsync(ct)).Any(u => u.IsAdmin && (u.Provider, u.UserId) != (caller.Provider, caller.UserId) && after.Contains(u.Provider));
+    }
+
+    /// <summary>The stored values that count: those that the key decrypts (D119), the speech pair only whole.</summary>
+    private static Dictionary<string, (StoredSetting Setting, string Value)> Read(
+        (long Version, IReadOnlyList<StoredSetting> Settings) read, SettingsCipher? cipher)
+    {
+        var values = new Dictionary<string, (StoredSetting, string)>(StringComparer.Ordinal);
+        foreach (var setting in read.Settings)
+        {
+            if (Definitions.ContainsKey(setting.Name) && cipher?.TryUnprotect(setting.Name, setting.Data) is { } value)
+            {
+                values[setting.Name] = (setting, value);
+            }
+        }
+
+        if (!values.ContainsKey(SpeechEndpoint) || !values.ContainsKey(SpeechKey))
+        {
+            values.Remove(SpeechEndpoint);
+            values.Remove(SpeechKey);
+        }
+
+        return values;
+    }
+
+    /// <summary>The value that counts after <paramref name="changes"/>: the new one, else the stored one, else the server value.</summary>
+    private string? Value(string name, IReadOnlyDictionary<string, (StoredSetting Setting, string Value)> stored, IReadOnlyDictionary<string, string?> changes)
+    {
+        if (changes.TryGetValue(name, out var changed))
+        {
+            return changed ?? ServerValue(name);
+        }
+
+        return stored.TryGetValue(name, out var kept) ? kept.Value : ServerValue(name);
+    }
+
+    /// <summary>The value from the server files, never a stored one, also while the process still runs with a removed one.</summary>
+    private string? ServerValue(string name)
+    {
+        var value = config.ServerValue(Definitions[name].ConfigurationKey);
+        if (name != PublicAddress || !string.IsNullOrEmpty(value))
+        {
+            return value;
+        }
+
+        var host = config.ServerValue("AllowedHosts")?.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault(h => h is not ("localhost" or "127.0.0.1" or "*"));
+        return host is null ? null : "https://" + host;
+    }
+
+    private Dictionary<string, object?> View(string name, IReadOnlyDictionary<string, (StoredSetting Setting, string Value)> stored)
+    {
+        var secret = Definitions[name].Secret;
+        var isStored = stored.TryGetValue(name, out var kept);
+        var unknown = !isStored && WorkerSettings.Contains(name);
+        var value = isStored ? kept.Value : unknown ? null : ServerValue(name);
+        var view = new Dictionary<string, object?>
+        {
+            ["source"] = isStored ? "stored" : "server",
+            ["isSet"] = unknown ? null : !string.IsNullOrEmpty(value),
+        };
+        if (!secret && !string.IsNullOrEmpty(value))
+        {
+            view["value"] = name == MediaEnabled ? value == "true" : value;
+        }
+
+        if (isStored)
+        {
+            if (secret && kept.Setting.Last4 is { } last4)
+            {
+                view["last4"] = last4;
+            }
+
+            view["updatedAt"] = CaptureValidator.FormatTimestamp(kept.Setting.UpdatedAt);
+        }
+
+        return view;
+    }
+
+    /// <summary>The changes of a body, by name; a null value removes the stored one. Else the 400 answer, which holds no value.</summary>
+    private static (Dictionary<string, string?>? Changes, EndpointResult? Refused) Parse(string body)
+    {
+        const string shape = "The body must be a JSON object with a non-empty object settings.";
+        try
+        {
+            using var json = JsonDocument.Parse(body);
+            if (json.RootElement.ValueKind != JsonValueKind.Object || !json.RootElement.TryGetProperty("settings", out var settings)
+                || settings.ValueKind != JsonValueKind.Object || !settings.EnumerateObject().Any())
+            {
+                return (null, Error(400, "invalid-body", shape));
+            }
+
+            var changes = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var property in settings.EnumerateObject())
+            {
+                if (!Definitions.TryGetValue(property.Name, out var definition))
+                {
+                    return (null, InvalidSetting(property.Name, "There is no setting with this name."));
+                }
+
+                var element = property.Value;
+                if (element.ValueKind == JsonValueKind.Null)
+                {
+                    changes[property.Name] = null;
+                    continue;
+                }
+
+                var text = property.Name == MediaEnabled
+                    ? element.ValueKind is JsonValueKind.True or JsonValueKind.False ? element.GetRawText() : null
+                    : element.ValueKind == JsonValueKind.String ? element.GetString() : null;
+                if (text is null)
+                {
+                    return (null, InvalidSetting(property.Name, property.Name == MediaEnabled ? "Use true or false." : "Use a text."));
+                }
+
+                if (definition.Check(text) is { } reason)
+                {
+                    return (null, InvalidSetting(property.Name, reason));
+                }
+
+                changes[property.Name] = text;
+            }
+
+            return (changes, null);
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
+        {
+            // InvalidOperationException: a lone surrogate in the text.
+            return (null, Error(400, "invalid-body", shape));
+        }
+    }
+
+    private static EndpointResult InvalidSetting(string name, string message) => new(400, new { error = "invalid-setting", name, message });
+
+    private static EndpointResult Error(int status, string code, string message) => new(status, new ErrorResponse(code, message));
+}
