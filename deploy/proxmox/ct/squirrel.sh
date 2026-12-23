@@ -13,7 +13,8 @@
 # A failed check stops the install before any package is installed, so no app runs.
 # On a terminal, without --update: the script first lists the running containers with the tag squirrel that have Squirrel,
 # and offers update (default), new or cancel. Without a terminal there is no menu: an install needs --yes, an update --update.
-# Without --version, an install takes RELEASE_TAG, else the newest GitHub Release.
+# Without --version, an install with --tarball takes the tag from the file name. Without --tarball it takes RELEASE_TAG,
+# else the newest GitHub Release.
 # Install: the container downloads the GitHub Release with this tag, or gets --tarball (a local
 # squirrel-<version>-linux-<x64|arm64>.tar.gz with its .sha256 and .sigstore.json next to it). The two install scripts come
 # from the same tag on raw.githubusercontent.com, like this script, or from ../install next to this file.
@@ -102,6 +103,14 @@ check_tarball() {
     fi
 }
 
+# The release tag in the file name of a local tarball, so the install scripts come from the same release.
+tarball_tag() {
+    local name="${TARBALL##*/}"
+    [[ "$name" =~ ^squirrel-([0-9]+\.[0-9]+\.[0-9]+)-linux-(x64|arm64)\.tar\.gz$ ]] \
+        || die "$name is not named squirrel-<version>-linux-<x64|arm64>.tar.gz: give --version <tag>"
+    echo "v${BASH_REMATCH[1]}"
+}
+
 # The tag of the newest GitHub Release. The host has no jq.
 latest_tag() {
     local url="https://api.github.com/repos/$SQUIRREL_REPO/releases/latest" json tag
@@ -112,7 +121,7 @@ latest_tag() {
 }
 
 # One line "<ctid> <name> <release>" per running container with the tag squirrel and /opt/squirrel/current.
-# A stopped container with the tag cannot be checked: its pct start command goes to stderr.
+# A stopped container with the tag cannot be checked: its pct start command goes to stderr, and $WORK/stopped is made.
 # Each pct call reads /dev/null: pct exec would take the answers that the operator types.
 find_squirrel() {
     local list ctid status name tags release
@@ -123,6 +132,7 @@ find_squirrel() {
         [[ ";${tags//[, ]/;};" == *";squirrel;"* ]] || continue
         if [ "$status" != running ]; then
             echo "LXC $ctid ($name) has the tag squirrel but is $status. To update it, run 'pct start $ctid' first." >&2
+            : > "$WORK/stopped"
             continue
         fi
         pct exec "$ctid" -- test -e /opt/squirrel/current </dev/null || continue
@@ -137,7 +147,16 @@ cancel() { msg "Cancelled: nothing changed"; exit 0; }
 offer_existing() {
     local found ctid name release answer ids=()
     found="$(find_squirrel)"
-    [ -n "$found" ] || return 0
+    if [ -z "$found" ]; then
+        [ -e "$WORK/stopped" ] || return 0
+        while :; do # no default: Enter must not install a second Squirrel
+            read -r -p "[n]ew install or [c]ancel: " answer || cancel
+            case "$answer" in
+                n | N) return 0 ;;
+                c | C) cancel ;;
+            esac
+        done
+    fi
     msg "$APP is already on this host:"
     while read -r ctid name release; do
         echo "    LXC $ctid  $name  $release"
@@ -356,6 +375,7 @@ start() {
         return
     fi
     # Not for an update: without --version, squirrel-update installs the latest release.
+    if [ -z "$TAG" ] && [ -n "$TARBALL" ]; then TAG="$(tarball_tag)"; fi
     TAG="${TAG:-$RELEASE_TAG}"
     if [ -z "$TAG" ]; then TAG="$(latest_tag)"; fi
     get_scripts
