@@ -1,0 +1,222 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Squirrel.Api.Web;
+using Squirrel.Core;
+
+namespace Squirrel.Tests;
+
+/// <summary>GET, POST and PATCH /api/users (capture contract v14): the guards, the answers and the GitHub lookup.</summary>
+public sealed class UsersTests : IDisposable
+{
+    private const string Admin = "github:42";
+    private const string Plain = "github:43";
+
+    private readonly FakeGitHub gitHub = new();
+    private readonly WebHostFactory factory = new("Development", true, ("Auth:AllowedUsers", $"{Admin},{Plain}"));
+    private readonly WebApplicationFactory<Program> host;
+    private readonly HttpClient client;
+
+    public UsersTests()
+    {
+        host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton<IGitHubUsers>(gitHub)));
+        client = host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
+    }
+
+    public void Dispose()
+    {
+        client.Dispose();
+        host.Dispose();
+        factory.Dispose();
+    }
+
+    private async Task<(HttpStatusCode Status, string Body)> Send(string method, string path, string? user, string? body = null, string? origin = null)
+    {
+        var request = new HttpRequestMessage(new HttpMethod(method), path);
+        if (user is not null)
+        {
+            request.Headers.Add(WebHostFactory.TestUserHeader, user);
+        }
+
+        if (origin is not null)
+        {
+            request.Headers.Add("Origin", origin);
+        }
+
+        if (body is not null)
+        {
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        }
+
+        var response = await client.SendAsync(request);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    private static string Error(string body) => JsonDocument.Parse(body).RootElement.GetProperty("error").GetString()!;
+
+    private Task<IReadOnlyList<AppUser>> Stored() => host.Services.GetRequiredService<IUserStore>().ListAsync(default);
+
+    [Theory]
+    [InlineData("GET", "/api/users")]
+    [InlineData("POST", "/api/users")]
+    [InlineData("PATCH", "/api/users/github/42")]
+    public async Task Only_an_admin_reaches_the_users_routes(string method, string path)
+    {
+        var body = method == "GET" ? null : """{"login":"octocat","role":"user"}""";
+
+        Assert.Equal((HttpStatusCode.Unauthorized, ""), await Send(method, path, null, body));
+        Assert.Equal((HttpStatusCode.Forbidden, ""), await Send(method, path, Plain, body));
+        Assert.Equal((HttpStatusCode.Forbidden, ""), await Send(method, path, "github:99", body));
+        // The admin check comes before the write checks, so a user learns nothing from another site either.
+        Assert.Equal((HttpStatusCode.Forbidden, ""), await Send(method, path, Plain, body, "https://evil.example"));
+        Assert.Empty(gitHub.Asked);
+    }
+
+    [Fact]
+    public async Task A_cross_site_write_is_refused()
+    {
+        foreach (var (method, path) in new[] { ("POST", "/api/users"), ("PATCH", "/api/users/github/43") })
+        {
+            var (status, body) = await Send(method, path, Admin, """{"login":"octocat","role":"admin"}""", "https://evil.example");
+
+            Assert.Equal(HttpStatusCode.Forbidden, status);
+            Assert.Equal("forbidden-origin", Error(body));
+        }
+
+        Assert.Equal(2, (await Stored()).Count);
+    }
+
+    [Fact]
+    public async Task The_list_holds_every_user_and_marks_only_the_caller()
+    {
+        var (status, body) = await Send("GET", "/api/users", Admin);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        var users = JsonDocument.Parse(body).RootElement.GetProperty("users").EnumerateArray().ToList();
+        Assert.Equal(
+            [("42", "admin", "active", true), ("43", "user", "active", false)],
+            users.Select(u => (u.GetProperty("userId").GetString()!, u.GetProperty("role").GetString()!,
+                u.GetProperty("status").GetString()!, u.GetProperty("isMe").GetBoolean())));
+        Assert.Equal("github", users[0].GetProperty("provider").GetString());
+        Assert.Equal(JsonValueKind.Null, users[0].GetProperty("login").ValueKind);
+        Assert.EndsWith("Z", users[0].GetProperty("createdAt").GetString());
+    }
+
+    [Fact]
+    public async Task An_added_user_has_access_at_once_and_adding_again_changes_nothing()
+    {
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send("GET", "/api/captures", "github:583231")).Status);
+
+        var (status, body) = await Send("POST", "/api/users", Admin, """{"login":"octocat"}""");
+
+        Assert.Equal(HttpStatusCode.Created, status);
+        var user = JsonDocument.Parse(body).RootElement;
+        Assert.Equal("583231", user.GetProperty("userId").GetString());
+        Assert.Equal("octocat", user.GetProperty("login").GetString());
+        Assert.Equal("The Octocat", user.GetProperty("name").GetString());
+        Assert.Equal("user", user.GetProperty("role").GetString());
+        Assert.Equal("active", user.GetProperty("status").GetString());
+        Assert.False(user.GetProperty("isMe").GetBoolean());
+        Assert.Equal(HttpStatusCode.OK, (await Send("GET", "/api/captures", "github:583231")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await Send("POST", "/api/users", Admin, """{"login":"octocat"}""")).Status);
+        Assert.Equal(3, (await Stored()).Count);
+    }
+
+    [Fact]
+    public async Task A_role_or_status_change_counts_at_once()
+    {
+        var (status, body) = await Send("PATCH", "/api/users/github/43", Admin, """{"role":"admin"}""");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("\"role\":\"admin\"", body);
+        Assert.Equal(HttpStatusCode.OK, (await Send("GET", "/api/users", Plain)).Status);
+
+        Assert.Equal(HttpStatusCode.OK, (await Send("PATCH", "/api/users/github/43", Admin, """{"status":"blocked"}""")).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send("GET", "/api/captures", Plain)).Status);
+
+        Assert.Equal(HttpStatusCode.OK, (await Send("PATCH", "/api/users/github/43", Admin, """{"status":"declined"}""")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await Send("PATCH", "/api/users/github/43", Admin, """{"status":"active"}""")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await Send("GET", "/api/captures", Plain)).Status);
+    }
+
+    [Fact]
+    public async Task A_percent_encoded_id_with_a_colon_is_found()
+    {
+        await host.Services.GetRequiredService<IUserStore>()
+            .AddAsync(new AppUser("aad", "tid:oid", null, null, UserRole.User, UserStatus.Requested, DateTimeOffset.UnixEpoch), default);
+
+        var (status, body) = await Send("PATCH", "/api/users/aad/tid%3Aoid", Admin, """{"status":"active"}""");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("\"userId\":\"tid:oid\"", body);
+    }
+
+    [Theory]
+    [InlineData("""{"role":"user"}""")]
+    [InlineData("""{"status":"blocked"}""")]
+    public async Task The_last_admin_gets_409(string change)
+    {
+        var (status, body) = await Send("PATCH", "/api/users/github/42", Admin, change);
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal("last-admin", Error(body));
+        Assert.Equal((UserRole.Admin, UserStatus.Active), (await Stored()).Where(u => u.UserId == "42").Select(u => (u.Role, u.Status)).Single());
+    }
+
+    [Theory]
+    [InlineData("POST", "")]
+    [InlineData("POST", "[]")]
+    [InlineData("POST", "{}")]
+    [InlineData("POST", """{"login":1}""")]
+    [InlineData("POST", """{"login":"\ud800"}""")]
+    [InlineData("PATCH", "nonsense")]
+    [InlineData("PATCH", "{}")]
+    [InlineData("PATCH", """{"role":"admin","status":"active"}""")]
+    [InlineData("PATCH", """{"role":null,"status":"active"}""")]
+    [InlineData("PATCH", """{"role":"owner"}""")]
+    [InlineData("PATCH", """{"status":"requested"}""")]
+    public async Task A_bad_body_is_400(string method, string sent)
+    {
+        var (status, body) = await Send(method, method == "POST" ? "/api/users" : "/api/users/github/43", Admin, sent);
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("invalid-body", Error(body));
+    }
+
+    [Fact]
+    public async Task An_unknown_user_or_login_is_404()
+    {
+        var (status, body) = await Send("PATCH", "/api/users/github/99", Admin, """{"role":"admin"}""");
+        Assert.Equal((HttpStatusCode.NotFound, "not-found"), (status, Error(body)));
+
+        (status, body) = await Send("POST", "/api/users", Admin, """{"login":"nobody"}""");
+        Assert.Equal((HttpStatusCode.NotFound, "unknown-login"), (status, Error(body)));
+    }
+
+    [Fact]
+    public async Task With_GitHub_down_nothing_is_stored()
+    {
+        gitHub.Down = true;
+
+        var (status, body) = await Send("POST", "/api/users", Admin, """{"login":"octocat"}""");
+
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, "github-unavailable"), (status, Error(body)));
+        Assert.Equal(2, (await Stored()).Count);
+    }
+
+    private sealed class FakeGitHub : IGitHubUsers
+    {
+        public bool Down { get; set; }
+
+        public List<string> Asked { get; } = [];
+
+        public Task<GitHubUser?> FindAsync(string login, CancellationToken ct)
+        {
+            Asked.Add(login);
+            return Down ? throw new GitHubUnavailableException("down")
+                : Task.FromResult(login == "octocat" ? new GitHubUser("583231", "octocat", "The Octocat") : null);
+        }
+    }
+}

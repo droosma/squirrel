@@ -11,7 +11,8 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Added
 
-- A signed-in user without access to a self-hosted server can press "Ask for access" on the start page and sees the state of the request (#589). There is no screen or API to accept a request yet.
+- An admin of a self-hosted server can list users, add a GitHub user by login, and change a role or block a user with `GET`, `POST` and `PATCH /api/users` (#588). The last admin cannot be changed. There is no screen for this yet.
+- A signed-in user without access to a self-hosted server can press "Ask for access" on the start page and sees the state of the request (#589). An admin accepts or declines it with `PATCH /api/users`; there is no screen for that yet.
 - Each release has the Proxmox host script as the file `squirrel-lxc.sh`, with its tag written into it, and its checksum. One address installs the newest release: `bash -c "$(curl -fsSL https://github.com/droosma/squirrel/releases/latest/download/squirrel-lxc.sh)"` (#575).
 - `squirrel.sh wait-quiet <seconds>` waits until no job runs, so you can update without cutting off a long transcription (#578).
 - The Proxmox host script checks every install answer and variable, shows a summary without secrets and asks `Continue? [y/N]` before it changes anything. It also asks for the container id, storage and network. `--yes` skips the confirmation (#577).
@@ -19,7 +20,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Changed
 
-- A self-hosted server now decides access from its user table (#587). At the first start it copies `Auth__AllowedUsers` into the empty table, so nobody loses access; the instance owner becomes admin, else the first entry. After that, a change of the setting does nothing, and there is no screen or API to manage users yet.
+- A self-hosted server now decides access from its user table (#587). At the first start it copies `Auth__AllowedUsers` into the empty table, so nobody loses access; the instance owner becomes admin, else the first entry. After that, a change of the setting does nothing, and there is no screen to manage users yet.
 - The Proxmox host script refuses a bad variable, a static `var_net` without `var_gateway`, and a client id without its secret on an unattended install (#577).
 - Without a terminal, the Proxmox host script installs only with `--yes`. Add `--yes` to an unattended install (#576).
 

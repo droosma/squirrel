@@ -24,6 +24,9 @@ if (hasUsers)
     builder.Services.AddSingleton<IAccessPolicy>(sp => sp.GetRequiredService<UserAccess>());
     builder.Services.AddHostedService<UserAccessRefresh>();
     builder.Services.AddSingleton<AccessRequests>();
+    // No HttpClient loggers: they would write the looked-up login, and users are logged by id only.
+    builder.Services.AddHttpClient<IGitHubUsers, GitHubUsers>(GitHubUsers.Configure).RemoveAllLoggers();
+    builder.Services.AddTransient<UserEndpoints>();
 }
 else
 {
@@ -129,6 +132,18 @@ api.MapPost("/captures/{id}/reprocess", (HttpContext context, string id, Capture
     WithBody(context, body => endpoints.ReprocessAsync(SquirrelAuth.Caller(context.User), id, body, context.RequestAborted)));
 api.MapGet("/tags", async (HttpContext context, CaptureEndpoints endpoints) =>
     ToResult(await endpoints.ListTagsAsync(SquirrelAuth.Caller(context.User), context.RequestAborted)));
+
+// Admins manage users (D113, D114). Only with a user store; a path id is percent-encoded by the client.
+if (hasUsers)
+{
+    var users = app.MapGroup("/api/users").WithApiGuards(adminOnly: true);
+    users.MapGet("", async (HttpContext context, UserEndpoints endpoints) =>
+        ToResult(await endpoints.ListAsync(SquirrelAuth.Caller(context.User)!, context.RequestAborted)));
+    users.MapPost("", (HttpContext context, UserEndpoints endpoints) =>
+        WithBody(context, body => endpoints.PostAsync(SquirrelAuth.Caller(context.User)!, body, context.RequestAborted)));
+    users.MapPatch("/{provider}/{userId}", (HttpContext context, string provider, string userId, UserEndpoints endpoints) =>
+        WithBody(context, body => endpoints.PatchAsync(SquirrelAuth.Caller(context.User)!, provider, userId, body, context.RequestAborted)));
+}
 
 if (hasReadingQueue)
 {
