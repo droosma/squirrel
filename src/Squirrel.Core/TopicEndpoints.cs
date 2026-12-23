@@ -16,13 +16,13 @@ public sealed record TopicDetail(string Id, string Name, string Kind, string Sta
     IReadOnlyDictionary<string, IReadOnlyList<TopicEntityView>> Entities);
 
 /// <summary>GET /api/topics and GET /api/topics/{id} (docs/capture-contract.md, v7). Read only, scoped to the caller. Self-hosted host only (D47).</summary>
-public sealed class TopicEndpoints(IKnowledgeStore knowledge, AllowList allowList, ILogger<TopicEndpoints> logger)
+public sealed class TopicEndpoints(IKnowledgeStore knowledge, IAccessPolicy policy, ILogger<TopicEndpoints> logger)
 {
     public const int PreviewLength = 200;
 
     public async Task<EndpointResult> ListAsync(CallerIdentity? caller, string? state, CancellationToken cancellationToken)
     {
-        if (allowList.Deny(caller, logger) is { } denied)
+        if (policy.Deny(caller, logger) is { } denied)
         {
             return denied;
         }
@@ -49,7 +49,7 @@ public sealed class TopicEndpoints(IKnowledgeStore knowledge, AllowList allowLis
 
     public async Task<EndpointResult> GetAsync(CallerIdentity? caller, string id, CancellationToken cancellationToken)
     {
-        if (allowList.Deny(caller, logger) is { } denied)
+        if (policy.Deny(caller, logger) is { } denied)
         {
             return denied;
         }

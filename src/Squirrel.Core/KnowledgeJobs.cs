@@ -76,11 +76,11 @@ public sealed record DigestRunView(string RunId, string Status);
 /// POST /api/topics/digest (docs/capture-contract.md, v7). Cookie session only, like the token routes. A second press while a run is open returns that run.
 /// A new run queues a digest job and one backfill pass, both in lane knowledge (D93, D94).
 /// </summary>
-public sealed class DigestEndpoints(IKnowledgeStore knowledge, IProcessingQueue queue, AllowList allowList, ILogger<DigestEndpoints> logger)
+public sealed class DigestEndpoints(IKnowledgeStore knowledge, IProcessingQueue queue, IAccessPolicy policy, ILogger<DigestEndpoints> logger)
 {
     public async Task<EndpointResult> PostAsync(CallerIdentity? caller, CancellationToken cancellationToken)
     {
-        if (allowList.Deny(caller, logger) is { } denied)
+        if (policy.Deny(caller, logger) is { } denied)
         {
             return denied;
         }

@@ -31,7 +31,7 @@ public sealed class LiveTests : IDisposable
             services.AddSingleton<TimeProvider>(time);
             services.AddSingleton<ICaptureStore>(store);
             services.AddSingleton<IAskStore>(askStore);
-            services.AddSingleton<Func<AllowList>>(_ => () => allowList);
+            services.AddSingleton<Func<IAccessPolicy>>(_ => () => allowList);
         })));
     }
 

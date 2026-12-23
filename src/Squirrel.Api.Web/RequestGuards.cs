@@ -38,7 +38,7 @@ public static class RequestGuards
         {
             var context = invocation.HttpContext;
             var request = context.Request;
-            switch (context.RequestServices.GetRequiredService<AllowList>().Check(SquirrelAuth.Caller(context.User)))
+            switch (context.RequestServices.GetRequiredService<IAccessPolicy>().Check(SquirrelAuth.Caller(context.User)))
             {
                 case Access.Unauthenticated:
                     return Results.StatusCode(StatusCodes.Status401Unauthorized);

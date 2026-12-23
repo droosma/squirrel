@@ -20,11 +20,38 @@ public enum Access
     Allowed,
 }
 
+/// <summary>Who may use the API. The endpoints ask this; the host chooses the implementation.</summary>
+public interface IAccessPolicy
+{
+    Access Check(CallerIdentity? caller);
+
+    bool IsAdmin(CallerIdentity? caller);
+}
+
+public static class AccessPolicyExtensions
+{
+    /// <summary>Returns 401 or 403 without a body, or null when the caller is allowed.</summary>
+    public static EndpointResult? Deny(this IAccessPolicy policy, CallerIdentity? caller, ILogger logger)
+    {
+        if (policy is AllowList { IsEmpty: true })
+        {
+            logger.LogWarning("Auth:AllowedUsers is empty, so every request is denied.");
+        }
+
+        return policy.Check(caller) switch
+        {
+            Access.Allowed => null,
+            Access.Forbidden => new EndpointResult(403, null),
+            _ => new EndpointResult(401, null),
+        };
+    }
+}
+
 /// <summary>
 /// The users who may use the API, from the setting Auth:AllowedUsers: comma-separated <c>provider:userId</c> entries,
 /// for example <c>github:12345678</c>. The user id is the text after the first colon. Entries without a provider or a user id are ignored.
 /// </summary>
-public sealed class AllowList
+public sealed class AllowList : IAccessPolicy
 {
     private readonly HashSet<(string Provider, string UserId)> entries;
 
@@ -52,19 +79,6 @@ public sealed class AllowList
         : entries.Contains((caller.Provider, caller.UserId)) ? Access.Allowed
         : Access.Forbidden;
 
-    /// <summary>Returns 401 or 403 without a body, or null when the caller is on the allow-list.</summary>
-    public EndpointResult? Deny(CallerIdentity? caller, ILogger logger)
-    {
-        if (IsEmpty)
-        {
-            logger.LogWarning("Auth:AllowedUsers is empty, so every request is denied.");
-        }
-
-        return Check(caller) switch
-        {
-            Access.Allowed => null,
-            Access.Forbidden => new EndpointResult(403, null),
-            _ => new EndpointResult(401, null),
-        };
-    }
+    /// <summary>The setting names no administrators.</summary>
+    public bool IsAdmin(CallerIdentity? caller) => false;
 }

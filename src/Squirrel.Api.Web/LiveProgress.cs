@@ -18,7 +18,7 @@ public static class LiveEndpoints
         app.Map("/api/live", async (HttpContext context, LiveProgressHub hub) =>
         {
             var caller = SquirrelAuth.Caller(context.User);
-            switch (context.RequestServices.GetRequiredService<AllowList>().Check(caller))
+            switch (context.RequestServices.GetRequiredService<IAccessPolicy>().Check(caller))
             {
                 case Access.Unauthenticated:
                     return Results.StatusCode(StatusCodes.Status401Unauthorized);
@@ -57,7 +57,7 @@ public sealed record AskLiveMessage(string Type, string Id, string Status);
 /// changed status (ask, contract v11).
 /// </summary>
 /// <param name="asks">Null on a store with no asks (Cosmos, D47): no ask messages.</param>
-public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, Func<AllowList> allowList, OwnerPolicy owners, ILogger<LiveProgressHub> logger,
+public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, Func<IAccessPolicy> policy, OwnerPolicy owners, ILogger<LiveProgressHub> logger,
     IAskStore? asks = null)
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
@@ -162,7 +162,7 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
             open = [.. clients];
         }
 
-        var list = allowList();
+        var list = policy();
         foreach (var client in open.Where(c => list.Check(c.Caller) != Access.Allowed))
         {
             await TryAsync(() => client.Socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "not allowed", CancellationToken.None));

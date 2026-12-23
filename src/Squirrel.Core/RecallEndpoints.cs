@@ -39,12 +39,12 @@ public sealed class RecallService(IRecallStore store)
 }
 
 /// <summary>GET /api/recall (capture contract v9), scoped to the caller. Self-hosted host only (D47).</summary>
-public sealed class RecallEndpoints(RecallService service, AllowList allowList, OwnerPolicy owners, ILogger<RecallEndpoints> log)
+public sealed class RecallEndpoints(RecallService service, IAccessPolicy policy, OwnerPolicy owners, ILogger<RecallEndpoints> log)
 {
     /// <summary><paramref name="queryValues"/> returns all query string values of a parameter by name (none when absent).</summary>
     public async Task<EndpointResult> SearchAsync(CallerIdentity? caller, Func<string, IReadOnlyList<string>> queryValues, CancellationToken ct)
     {
-        if (allowList.Deny(caller, log) is { } denied)
+        if (policy.Deny(caller, log) is { } denied)
         {
             return denied;
         }

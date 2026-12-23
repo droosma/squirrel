@@ -172,7 +172,7 @@ public static class HostSetup
     /// <summary>Loopback (the installer and update scripts on the LXC) or a logged-in user on the allow-list.</summary>
     private static bool ShowHealthDetails(HttpContext context) =>
         context.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip)
-        || context.RequestServices.GetRequiredService<AllowList>().Check(SquirrelAuth.Caller(context.User)) == Access.Allowed;
+        || context.RequestServices.GetRequiredService<IAccessPolicy>().Check(SquirrelAuth.Caller(context.User)) == Access.Allowed;
 
     private static string Name(HealthStatus status) => status.ToString().ToLowerInvariant();
 

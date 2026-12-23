@@ -5,7 +5,7 @@ namespace Squirrel.Core;
 /// <summary>
 /// The reading queue routes (capture contract v10), scoped to the caller. Self-hosted host only (D47).
 /// </summary>
-public sealed class QueueEndpoints(IReadingQueueStore queue, ICaptureStore captures, AllowList allowList, OwnerPolicy owners, ILogger<QueueEndpoints> log,
+public sealed class QueueEndpoints(IReadingQueueStore queue, ICaptureStore captures, IAccessPolicy policy, OwnerPolicy owners, ILogger<QueueEndpoints> log,
     IContentStore content)
 {
     public const int DefaultPageSize = 50, MaxPageSize = 100;
@@ -13,7 +13,7 @@ public sealed class QueueEndpoints(IReadingQueueStore queue, ICaptureStore captu
     /// <summary>GET /api/queue. <paramref name="q"/> returns all query string values of a parameter by name (none when absent).</summary>
     public async Task<EndpointResult> ListAsync(CallerIdentity? caller, Func<string, IReadOnlyList<string>> q, CancellationToken ct)
     {
-        if (allowList.Deny(caller, log) is { } denied)
+        if (policy.Deny(caller, log) is { } denied)
         {
             return denied;
         }
@@ -53,7 +53,7 @@ public sealed class QueueEndpoints(IReadingQueueStore queue, ICaptureStore captu
     /// <summary>POST /api/captures/{id}/queue: 204, or 404 when the item is not the caller's.</summary>
     public async Task<EndpointResult> AddAsync(CallerIdentity? caller, string itemId, CancellationToken ct)
     {
-        if (allowList.Deny(caller, log) is { } denied)
+        if (policy.Deny(caller, log) is { } denied)
         {
             return denied;
         }
@@ -72,7 +72,7 @@ public sealed class QueueEndpoints(IReadingQueueStore queue, ICaptureStore captu
     /// <summary>POST /api/captures/{id}/done: 204, or 404 when the caller has no unread entry for this id.</summary>
     public async Task<EndpointResult> DoneAsync(CallerIdentity? caller, string itemId, CancellationToken ct)
     {
-        if (allowList.Deny(caller, log) is { } denied)
+        if (policy.Deny(caller, log) is { } denied)
         {
             return denied;
         }

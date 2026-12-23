@@ -65,7 +65,7 @@ public static class McpSetup
 
             // The cookie principal that UseAuthentication set is replaced: /mcp takes the token only.
             context.User = result.Principal!;
-            if (context.RequestServices.GetRequiredService<AllowList>().Check(SquirrelAuth.Caller(context.User)) != Access.Allowed)
+            if (context.RequestServices.GetRequiredService<IAccessPolicy>().Check(SquirrelAuth.Caller(context.User)) != Access.Allowed)
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return;
