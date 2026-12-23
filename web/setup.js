@@ -1,0 +1,282 @@
+// Setup page of a new server (capture contract v16): the key, then one step at a time. The steps save to the server;
+// this tab only remembers which steps were passed (no values). Text is set with textContent (D21).
+import { failureText } from './lib/users.js';
+import { callbackUrls, changedSettings, fieldValue, SECRETS, STATUS_COMMAND, stateText } from './lib/settings.js';
+import {
+  APP_PAGES, applySettings, claim, firstOpenStep, hasLogin, nginxBlock, publicCheckText, readState, readyLogins, saveStep,
+  startPublicCheck, STEPS, unlock, unlockFailure,
+} from './lib/setup.js';
+
+const $ = (id) => document.getElementById(id);
+const PASSED = 'squirrel.setup.passed';
+const APPLIED = 'squirrel.setup.applied';
+
+let settings = {};
+let lastCheck = null;
+let watching = 0; // only the newest public check is polled
+const passed = new Set(JSON.parse(sessionStorage.getItem(PASSED) ?? '[]'));
+
+const el = (tag, className, value) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (value !== undefined) node.textContent = value;
+  return node;
+};
+const section = (step) => document.querySelector(`[data-step="${step}"]`);
+const inputs = (form) => [...form.querySelectorAll('[data-setting]')];
+const fields = (form) => Object.fromEntries(inputs(form).map((i) => [i.dataset.setting, i.value]));
+const result = (step) => section(step).querySelector('[data-result]');
+
+function keep(step) {
+  passed.add(step);
+  sessionStorage.setItem(PASSED, JSON.stringify([...passed]));
+}
+
+function show(step) {
+  watching++;
+  for (const node of document.querySelectorAll('[data-step]')) node.hidden = node.dataset.step !== step;
+  const number = STEPS.indexOf(step);
+  $('progress').textContent = step === 'closed' ? '' : `Step ${number + 2} of ${STEPS.length + 1}`;
+  if (step === 'key') return $('f-key').focus();
+  if (step === 'closed') return;
+  result(step).textContent = '';
+  if (step === 'check') renderCheck();
+  if (step === 'finish') renderLinks();
+  gate();
+  section(step).querySelector('h2').focus();
+}
+
+/** Next is off while the step lacks what it needs. */
+function gate() {
+  const signin = section('signin').querySelector('form');
+  signin.querySelector('[type="submit"]').disabled = !hasLogin(settings, fields(signin));
+  section('address').querySelector('[type="submit"]').disabled = !$('f-publicAddress').value.trim();
+  section('claude').querySelector('[type="submit"]').disabled = !$('f-claude-token').value.trim() && settings['claude.token']?.source !== 'stored';
+}
+
+/** Answers that end the step: the session or the setup is over. */
+function ended(status) {
+  if (status === 401) {
+    show('key');
+    $('key-result').textContent = 'The session ended. Run squirrel-setup on the server for a new key.';
+    return true;
+  }
+  if (status === 404) {
+    show('closed');
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Reads the state and fills the fields. Secrets never come back, so their fields stay empty.
+ * `first`: the read on page load, where 401 only says that the key is not entered yet.
+ */
+async function load({ first = false } = {}) {
+  const { status, body } = await readState();
+  if (status !== 200 || !body?.settings) {
+    if (first && status === 401) show('key');
+    else if (!ended(status)) $('banner').textContent = 'Could not reach the server. Reload the page.';
+    $('banner').hidden = status === 401 || status === 404;
+    return false;
+  }
+  settings = body.settings;
+  lastCheck = body.publicCheck;
+  for (const input of document.querySelectorAll('[data-setting]')) input.value = fieldValue(input.dataset.setting, settings[input.dataset.setting]);
+  for (const line of document.querySelectorAll('[data-state]')) line.textContent = stateText(line.dataset.state, settings[line.dataset.state]);
+  renderCallbacks();
+  return true;
+}
+
+const resume = () => show(firstOpenStep(settings, passed));
+
+function renderCallbacks() {
+  $('callback-list').replaceChildren(...callbackUrls(settings.publicAddress?.value).map(([provider, url]) => {
+    const li = el('li', 'callback');
+    const app = el('a', '', `Make the ${provider} app`);
+    app.href = APP_PAGES[provider];
+    app.target = '_blank';
+    app.rel = 'noreferrer';
+    li.append(el('span', '', `${provider}: `), el('code', '', url), copyButton(`Copy the ${provider} callback address`, () => url), app);
+    return li;
+  }));
+}
+
+function copyButton(label, read) {
+  const copy = el('button', 'secondary small', 'Copy');
+  copy.type = 'button';
+  copy.setAttribute('aria-label', label);
+  // Setup runs over plain HTTP (D128), where a browser has no clipboard.
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(read());
+      copy.textContent = 'Copied';
+    } catch {
+      copy.textContent = 'Select and copy it';
+    }
+  });
+  return copy;
+}
+
+function renderCheck() {
+  $('nginx').textContent = nginxBlock(settings.publicAddress?.value, location.host);
+  $('open-check').hidden = true;
+  showCheck(lastCheck);
+}
+
+function showCheck(check) {
+  lastCheck = check;
+  const { text, error } = publicCheckText(check);
+  $('check-outcome').textContent = text;
+  $('check-outcome').className = error ? 'error' : 'status';
+}
+
+async function runCheck() {
+  // Opened before the request: a browser blocks a tab that opens later.
+  const tab = window.open('', '_blank');
+  if (tab) tab.opener = null;
+  const { status, body } = await startPublicCheck();
+  if (status !== 200) {
+    tab?.close();
+    if (!ended(status)) result('check').textContent = failureText({ status, body });
+    return;
+  }
+  result('check').textContent = '';
+  if (tab) tab.location = body.url;
+  $('open-check').href = body.url;
+  $('open-check').hidden = false;
+  showCheck({ result: 'pending' });
+  const run = ++watching;
+  while (run === watching && lastCheck?.result === 'pending') {
+    await new Promise((resolve) => { setTimeout(resolve, 1000); });
+    const state = await readState();
+    if (run !== watching) return;
+    if (ended(state.status)) return;
+    if (state.status === 200) showCheck(state.body.publicCheck);
+  }
+}
+
+function busy(value, step) {
+  for (const control of section(step).querySelectorAll('button, input, select')) control.disabled = value;
+  if (!value) gate();
+}
+
+async function submit(event, step) {
+  event.preventDefault();
+  const form = event.target;
+  const changes = changedSettings(settings, fields(form));
+  if (Object.keys(changes).length > 0) {
+    busy(true, step);
+    const response = await saveStep(changes);
+    busy(false, step);
+    if (response.status !== 200) {
+      if (!ended(response.status)) {
+        const label = document.querySelector(`[data-setting="${response.body?.name}"]`)?.labels[0].textContent;
+        result(step).textContent = label ? `${label}: ${failureText(response)}` : failureText(response);
+      }
+      return;
+    }
+    sessionStorage.removeItem(APPLIED);
+    for (const input of inputs(form)) if (SECRETS.has(input.dataset.setting)) input.value = '';
+    if (!await load()) return;
+  }
+  next(step);
+}
+
+function next(step) {
+  keep(step);
+  show(STEPS[STEPS.indexOf(step) + 1]);
+}
+
+/** Restarts the server with the saved values, when something was saved since the last restart. */
+async function restart(step) {
+  if (sessionStorage.getItem(APPLIED)) return true;
+  busy(true, step);
+  result(step).textContent = 'Restarting\u2026 this takes up to a minute.';
+  const applied = await applySettings();
+  busy(false, step);
+  if (applied.ok) {
+    sessionStorage.setItem(APPLIED, '1');
+    result(step).textContent = '';
+    return true;
+  }
+  if (!ended(applied.status)) {
+    result(step).textContent = applied.status === 202
+      ? `The restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.`
+      : failureText(applied);
+  }
+  return false;
+}
+
+/** One sign-in link per provider. Its ticket makes the person who signs in the admin (D127). */
+async function renderLinks() {
+  const links = $('sign-in-links');
+  links.replaceChildren();
+  let inactive = false;
+  for (const { provider, label } of readyLogins(settings)) {
+    let response = await claim(provider);
+    // The saved login is not active yet, for example after a reload before the restart.
+    if (response.status === 409 && !inactive) {
+      inactive = true;
+      sessionStorage.removeItem(APPLIED);
+      if (!await restart('finish')) return;
+      response = await claim(provider);
+    }
+    if (ended(response.status)) return;
+    if (response.status !== 200) {
+      result('finish').textContent = `${label}: ${failureText(response)}`;
+      continue;
+    }
+    const link = el('a', `oauth${provider === 'github' ? ' oauth-github' : ''}`, `Sign in with ${label}`);
+    link.href = response.body.url;
+    links.append(link);
+  }
+}
+
+function setUp() {
+  $('key-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const key = $('f-key').value.trim();
+    if (!key) return $('f-key').focus();
+    const button = event.target.querySelector('button');
+    button.disabled = true;
+    $('key-result').textContent = '';
+    const response = await unlock(key);
+    button.disabled = false;
+    if (response.status !== 200) {
+      $('key-result').textContent = unlockFailure(response);
+      $('f-key').focus();
+      return;
+    }
+    // A new key starts a new setup.
+    passed.clear();
+    sessionStorage.removeItem(PASSED);
+    sessionStorage.removeItem(APPLIED);
+    $('f-key').value = '';
+    if (await load()) resume();
+  });
+  for (const step of ['address', 'signin', 'claude', 'media']) {
+    const form = section(step).querySelector('form');
+    form.addEventListener('submit', (event) => submit(event, step));
+    form.addEventListener('input', gate);
+  }
+  for (const button of document.querySelectorAll('[data-skip]')) {
+    button.addEventListener('click', () => next(button.closest('[data-step]').dataset.step));
+  }
+  for (const button of document.querySelectorAll('[data-back]')) {
+    button.addEventListener('click', () => show(STEPS[STEPS.indexOf(button.closest('[data-step]').dataset.step) - 1]));
+  }
+  $('run-check').addEventListener('click', runCheck);
+  section('check').querySelector('[data-next]').addEventListener('click', async () => {
+    watching++;
+    if (await restart('check')) next('check');
+  });
+  $('copy-nginx').append(copyButton('Copy the nginx block', () => $('nginx').textContent));
+}
+
+async function start() {
+  setUp();
+  if (await load({ first: true })) resume();
+}
+
+start();

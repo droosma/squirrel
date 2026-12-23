@@ -41,6 +41,8 @@ export function createMockApi() {
     // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
     // `restartDelayMs` for `restartMs`, like the host that stops and starts again.
     settings: {}, settingsFailure: null, restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0,
+    // Contract v16. null: setup is closed, so every /setup path answers 404. Else { key, wrong, unsaved, publicCheck, checkResult }.
+    setup: null,
   });
 
   function settingsApi(req, res, url, body) {
@@ -57,14 +59,62 @@ export function createMockApi() {
       state.settingsFailure = null;
       return send(res, status, failure);
     }
-    for (const [name, value] of Object.entries(body.settings)) {
+    store(body.settings);
+    restart();
+    return send(res, 202, { restarting: true });
+  }
+
+  function store(settings) {
+    for (const [name, value] of Object.entries(settings)) {
       const secret = /Secret$|token$|\.key$/.test(name);
       state.settings[name] = value === null ? { source: 'server', isSet: false }
         : { source: 'stored', isSet: true, updatedAt: now(), ...(secret ? { last4: String(value).slice(-4) } : { value }) };
     }
+  }
+
+  function restart() {
     state.downFrom = Date.now() + state.restartDelayMs;
     state.downUntil = state.downFrom + state.restartMs;
-    return send(res, 202, { restarting: true });
+  }
+
+  // Contract v16 "Setup": the session cookie, five wrong keys lock the address, and apply restarts after a save.
+  function setupApi(req, res, url, body) {
+    const setup = state.setup;
+    if (url.pathname === '/setup/unlock') {
+      if (setup.wrong >= 5) return send(res, 429, { error: 'locked', message: 'Too many wrong keys.' }, 'application/json', { 'retry-after': '900' });
+      if (String(body?.key).trim().toLowerCase() !== setup.key) {
+        setup.wrong++;
+        return send(res, 400, { error: 'wrong-key', message: 'The key is wrong or was already used.' });
+      }
+      res.setHeader('set-cookie', 'squirrel.setup=ok; Path=/setup; HttpOnly; SameSite=Strict');
+      return send(res, 200);
+    }
+    if (!/(^|;\s*)squirrel\.setup=ok(;|$)/.test(req.headers.cookie ?? '')) return send(res, 401);
+    const complete = (p) => state.settings[`${p}.clientId`]?.isSet && state.settings[`${p}.clientSecret`]?.isSet;
+    switch (`${req.method} ${url.pathname}`) {
+      case 'GET /setup/state': return send(res, 200, { settings: state.settings, publicCheck: setup.publicCheck });
+      case 'PUT /setup/settings':
+        store(body.settings);
+        setup.unsaved = true;
+        return send(res, 200, { restarting: false });
+      case 'POST /setup/public-check':
+        setup.publicCheck = { result: 'pending', detail: null };
+        return send(res, 200, { url: `http://${req.headers.host}/setup/public-check/n1` });
+      case 'GET /setup/public-check/n1':
+        setup.publicCheck = setup.checkResult;
+        return send(res, 200, '<!doctype html><title>Squirrel: public check</title><p>Go back to the setup page.</p>', 'text/html');
+      case 'POST /setup/apply':
+        if (!complete('github') && !complete('microsoft')) return send(res, 409, { error: 'no-login', message: 'Save a login first.' });
+        if (setup.unsaved) restart();
+        setup.unsaved = false;
+        return send(res, 202, { restarting: true });
+      case 'POST /setup/claim': {
+        if (setup.unsaved) return send(res, 409, { error: 'no-login', message: 'This login is not active yet.' });
+        const address = state.settings.publicAddress.value;
+        return send(res, 200, { url: `${address}/.auth/login/${body.provider}?setup=ticket-${body.provider}` });
+      }
+      default: return send(res, 404);
+    }
   }
 
   function seed(items) {
@@ -389,6 +439,12 @@ export function createMockApi() {
       state.requests.push({ method: req.method, path: url.pathname, query: url.search, body, cookie: hasLoginCookie(req), origin: req.headers.origin ?? null });
       if (state.postDelay && req.method === 'POST' && url.pathname === '/api/captures') await new Promise((r) => setTimeout(r, state.postDelay)); // slow network
       return api(req, res, url, body);
+    }
+    if (url.pathname === '/setup' || url.pathname.startsWith('/setup/')) {
+      if (!state.setup) return send(res, 404);
+      if (url.pathname === '/setup') return staticFile(res, new URL('/setup.html', url));
+      state.requests.push({ method: req.method, path: url.pathname, query: url.search, body });
+      return setupApi(req, res, url, body);
     }
     if (url.pathname === '/health') {
       const down = Date.now() >= state.downFrom && Date.now() < state.downUntil;

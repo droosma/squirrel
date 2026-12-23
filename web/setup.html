@@ -9,11 +9,154 @@
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/squirrel.css">
+  <script type="module" src="/setup.js"></script>
 </head>
-<body>
+<body class="settings setup">
+  <header>
+    <span class="brand"><img src="/icons/icon.svg" alt="" width="28" height="28">Squirrel</span>
+  </header>
   <main>
+    <p id="banner" class="banner" hidden></p>
     <h1>Setup</h1>
-    <p>This server is not set up yet. The setup steps are not on this page yet.</p>
+    <p class="meta" id="progress"></p>
+    <section data-step="key" aria-labelledby="key-heading" hidden>
+      <h2 id="key-heading">Setup key</h2>
+      <form id="key-form" novalidate>
+        <p>Enter the key that the installer or <code>squirrel-setup</code> printed in the terminal of the server.</p>
+        <div class="field">
+          <label for="f-key">Setup key</label>
+          <input type="text" id="f-key" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="key-result">
+        </div>
+        <div class="actions">
+          <button type="submit">Next</button>
+        </div>
+        <p class="status" role="status" id="key-result"></p>
+      </form>
+    </section>
+    <section data-step="address" aria-labelledby="address-heading" hidden>
+      <h2 id="address-heading" tabindex="-1">Public address</h2>
+      <form novalidate>
+        <p>The <code>https</code> address at which you and your devices open Squirrel.</p>
+        <div class="field">
+          <label for="f-publicAddress">Address of this server</label>
+          <input type="text" id="f-publicAddress" data-setting="publicAddress" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-publicAddress-state">
+          <p class="meta" id="f-publicAddress-state" data-state="publicAddress"></p>
+        </div>
+          <div class="actions">
+            <button type="submit">Next</button>
+          </div>
+          <p class="status" role="status" data-result></p>
+      </form>
+    </section>
+    <section data-step="signin" aria-labelledby="signin-heading" hidden>
+      <h2 id="signin-heading" tabindex="-1">Sign-in</h2>
+      <form novalidate>
+        <p>Make an app at Microsoft, GitHub or both, give it the callback address and enter its client id and secret here.</p>
+        <ul class="links" id="callback-list"></ul>
+        <div class="field">
+          <label for="f-microsoft-clientId">Microsoft client ID</label>
+          <input type="text" id="f-microsoft-clientId" data-setting="microsoft.clientId" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-microsoft-clientId-state">
+          <p class="meta" id="f-microsoft-clientId-state" data-state="microsoft.clientId"></p>
+        </div>
+        <div class="field">
+          <label for="f-microsoft-clientSecret">Microsoft client secret</label>
+          <input type="password" id="f-microsoft-clientSecret" data-setting="microsoft.clientSecret" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-microsoft-clientSecret-state">
+          <p class="meta" id="f-microsoft-clientSecret-state" data-state="microsoft.clientSecret"></p>
+        </div>
+        <div class="field">
+          <label for="f-github-clientId">GitHub client ID</label>
+          <input type="text" id="f-github-clientId" data-setting="github.clientId" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-github-clientId-state">
+          <p class="meta" id="f-github-clientId-state" data-state="github.clientId"></p>
+        </div>
+        <div class="field">
+          <label for="f-github-clientSecret">GitHub client secret</label>
+          <input type="password" id="f-github-clientSecret" data-setting="github.clientSecret" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-github-clientSecret-state">
+          <p class="meta" id="f-github-clientSecret-state" data-state="github.clientSecret"></p>
+        </div>
+          <div class="actions">
+            <button type="submit">Next</button>
+            <button type="button" class="secondary" data-back>Back</button>
+          </div>
+          <p class="status" role="status" data-result></p>
+      </form>
+    </section>
+    <section data-step="claude" aria-labelledby="claude-heading" hidden>
+      <h2 id="claude-heading" tabindex="-1">Claude</h2>
+      <form novalidate>
+        <p>Run <code>claude setup-token</code> where you are signed in to Claude. Without a token, items are saved but not summarised, and Ask and topic digests do not work.</p>
+        <div class="field">
+          <label for="f-claude-token">Claude Code token</label>
+          <input type="password" id="f-claude-token" data-setting="claude.token" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-claude-token-state">
+          <p class="meta" id="f-claude-token-state" data-state="claude.token"></p>
+        </div>
+          <div class="actions">
+            <button type="submit">Next</button>
+            <button type="button" class="secondary" data-skip>Skip</button>
+            <button type="button" class="secondary" data-back>Back</button>
+          </div>
+          <p class="status" role="status" data-result></p>
+      </form>
+    </section>
+    <section data-step="media" aria-labelledby="media-heading" hidden>
+      <h2 id="media-heading" tabindex="-1">Media</h2>
+      <form novalidate>
+        <p>Transcripts of reels, podcasts and videos. Without media, these links are saved but their audio is not turned into text.</p>
+        <div class="field">
+          <label for="f-media-enabled">Audio and video</label>
+          <select id="f-media-enabled" data-setting="media.enabled" aria-describedby="f-media-enabled-state">
+            <option value="">Server setting</option>
+            <option value="true">On</option>
+            <option value="false">Off</option>
+          </select>
+          <p class="meta" id="f-media-enabled-state" data-state="media.enabled"></p>
+        </div>
+        <div class="field">
+          <label for="f-speech-endpoint">Azure Speech endpoint (optional)</label>
+          <input type="text" id="f-speech-endpoint" data-setting="speech.endpoint" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-speech-endpoint-state">
+          <p class="meta" id="f-speech-endpoint-state" data-state="speech.endpoint"></p>
+        </div>
+        <div class="field">
+          <label for="f-speech-key">Azure Speech key</label>
+          <input type="password" id="f-speech-key" data-setting="speech.key" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-speech-key-state">
+          <p class="meta" id="f-speech-key-state" data-state="speech.key"></p>
+        </div>
+          <div class="actions">
+            <button type="submit">Next</button>
+            <button type="button" class="secondary" data-skip>Skip</button>
+            <button type="button" class="secondary" data-back>Back</button>
+          </div>
+          <p class="status" role="status" data-result></p>
+      </form>
+    </section>
+    <section data-step="check" aria-labelledby="check-heading" hidden>
+      <h2 id="check-heading" tabindex="-1">Check</h2>
+      <p>Add this block to nginx and reload nginx. Then check that the public address reaches this server.</p>
+      <pre id="nginx" tabindex="0" aria-label="nginx block"></pre>
+      <div class="actions" id="copy-nginx"></div>
+      <div class="actions">
+        <button type="button" class="secondary" id="run-check">Check the public address</button>
+        <a id="open-check" target="_blank" rel="noreferrer" hidden>Open the check again</a>
+      </div>
+      <p id="check-outcome" role="status"></p>
+      <div class="actions">
+        <button type="button" data-next>Next</button>
+        <button type="button" class="secondary" data-back>Back</button>
+      </div>
+      <p class="status" role="status" data-result></p>
+    </section>
+    <section data-step="finish" aria-labelledby="finish-heading" hidden>
+      <h2 id="finish-heading" tabindex="-1">Sign in</h2>
+      <p>The person who signs in with this link becomes the admin. A link works once, for 10 minutes; reload the page for a new one.</p>
+      <div class="oauth-buttons" id="sign-in-links"></div>
+      <div class="actions">
+        <button type="button" class="secondary" data-back>Back</button>
+      </div>
+      <p class="status" role="status" data-result></p>
+    </section>
+    <section data-step="closed" aria-labelledby="closed-heading" hidden>
+      <h2 id="closed-heading">Setup is not open</h2>
+      <p>Run <code>squirrel-setup</code> on the server to open it again, or <a href="/">open Squirrel</a>.</p>
+    </section>
   </main>
 </body>
 </html>

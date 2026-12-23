@@ -1,0 +1,247 @@
+// The setup page of a new server (#612) in headless Chromium against the mock API with setup open. No real secret.
+// Run: cd web && npm run e2e. SHOT=<path prefix> also writes the 390 px and 1280 px screenshots.
+import { after, before, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { launch } from './browser.mjs';
+import { createMockApi } from './mock-api.mjs';
+
+let mock;
+let base;
+let browser;
+let p;
+
+const KEY = 'test-setup-key';
+const SECRET = 'test-only-client-secret';
+const TOKEN = 'sk-ant-oat01-test-only-not-a-real-token';
+// A new server: the installer gave the public address and nothing else.
+const SETTINGS = () => ({
+  publicAddress: { source: 'server', isSet: true, value: 'https://squirrel.example.com' },
+  'microsoft.clientId': { source: 'server', isSet: false },
+  'microsoft.clientSecret': { source: 'server', isSet: false },
+  'github.clientId': { source: 'server', isSet: false },
+  'github.clientSecret': { source: 'server', isSet: false },
+  'claude.token': { source: 'server', isSet: null },
+  'media.enabled': { source: 'server', isSet: null },
+  'speech.endpoint': { source: 'server', isSet: null },
+  'speech.key': { source: 'server', isSet: null },
+});
+
+const width = (w) => browser.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false }, p.sessionId);
+const current = () => p.evaluate(`document.querySelector('[data-step]:not([hidden])')?.dataset.step`);
+const on = (step, options) => p.waitFor(`document.querySelector('[data-step="${step}"]')?.hidden === false`, { what: `step ${step}`, ...options });
+const inStep = (step, selector) => `document.querySelector('[data-step="${step}"] ${selector}')`;
+const nextButton = (step) => inStep(step, step === 'check' ? '[data-next]' : '[type="submit"]');
+const next = (step) => p.evaluate(`${nextButton(step)}.click()`);
+const disabled = (step) => p.evaluate(`${nextButton(step)}.disabled`);
+const skip = (step) => p.evaluate(`${inStep(step, '[data-skip]')}.click()`);
+const says = (expression, part) => p.waitFor(`${expression}.textContent.includes(${JSON.stringify(part)})`, { what: part });
+const value = (id) => p.evaluate(`document.getElementById('${id}').value`);
+const writes = () => mock.state.requests.filter((r) => r.method !== 'GET').map((r) => [r.method, r.path, r.body]);
+const sideways = () => p.evaluate(`document.documentElement.scrollWidth > innerWidth`);
+const everything = () => p.evaluate(`[...document.querySelectorAll('input, select')].map((i) => i.value).join() + document.documentElement.outerHTML + JSON.stringify(sessionStorage)`);
+
+async function shot(name, w) {
+  assert.equal(await sideways(), false, `${name} at ${w}`);
+  if (!process.env.SHOT) return;
+  await browser.send('Page.bringToFront', {}, p.sessionId); // the check opens a tab, and a hidden tab takes no screenshot
+  const { data } = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true }, p.sessionId);
+  await writeFile(`${process.env.SHOT}-${name}-${w}.png`, Buffer.from(data, 'base64'));
+}
+
+/** A clean tab: no session cookie and nothing remembered. */
+async function open() {
+  await p.goto(`${base}/__mock/blank`);
+  await browser.send('Network.clearBrowserCookies', {}, p.sessionId);
+  await p.evaluate(`sessionStorage.clear()`);
+  await p.goto(`${base}/setup`);
+  await on('key');
+}
+
+async function enterKey(key = KEY) {
+  await p.evaluate(`document.getElementById('f-key').value = ''`);
+  await p.type('#f-key', key);
+  await p.press('Enter');
+}
+
+/** From the key to the check step, with a GitHub login, no Claude token and no media. */
+async function toCheck() {
+  await enterKey();
+  await on('address');
+  await next('address');
+  await on('signin');
+  await p.type('#f-github-clientId', 'Iv1.demo');
+  await p.type('#f-github-clientSecret', SECRET);
+  await next('signin');
+  await on('claude');
+  await skip('claude');
+  await on('media');
+  await skip('media');
+  await on('check');
+}
+
+before(async () => {
+  mock = createMockApi();
+  base = await mock.listen();
+  browser = await launch({ extraArgs: process.env.CI ? ['--no-sandbox'] : [] });
+  p = await browser.newPage();
+});
+
+beforeEach(async () => {
+  mock.state.settings = SETTINGS();
+  mock.state.setup = { key: KEY, wrong: 0, unsaved: false, publicCheck: null, checkResult: { result: 'ok', detail: null } };
+  mock.state.requests.length = 0;
+  mock.state.downFrom = 0;
+  mock.state.downUntil = 0;
+  await width(390);
+});
+
+after(async () => {
+  await browser?.close();
+  await mock?.close();
+});
+
+test('a wrong key shows a message and the field keeps the focus; a locked address shows the waiting time', async () => {
+  await open();
+  assert.equal(await p.evaluate(`document.getElementById('key-result').textContent`), ''); // no session yet is no error
+  await enterKey('wrong');
+  await says(`document.getElementById('key-result')`, 'The key is wrong or was already used.');
+  assert.equal(await p.evaluate(`document.activeElement.id`), 'f-key');
+  assert.equal(await value('f-key'), 'wrong');
+  mock.state.setup.wrong = 5;
+  await enterKey();
+  await says(`document.getElementById('key-result')`, 'Try again in 15 minutes.');
+  assert.equal(await current(), 'key');
+});
+
+test('the steps go from the key to the sign-in link, with Restarting on the way', async () => {
+  await open();
+  await enterKey();
+  await on('address');
+  assert.equal(await value('f-publicAddress'), 'https://squirrel.example.com');
+  await next('address');
+  await on('signin');
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#callback-list code')].map((c) => c.textContent)`),
+    ['https://squirrel.example.com/signin-oidc', 'https://squirrel.example.com/signin-github']);
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#callback-list a')].map((a) => new URL(a.href).hostname)`),
+    ['entra.microsoft.com', 'github.com']);
+
+  // Both providers empty, then only one half: Next is not possible.
+  assert.equal(await disabled('signin'), true);
+  await p.press('Enter');
+  await p.type('#f-github-clientId', 'Iv1.demo');
+  assert.equal(await disabled('signin'), true);
+  assert.deepEqual(writes().filter(([method]) => method === 'PUT'), []);
+  await p.type('#f-github-clientSecret', SECRET);
+  assert.equal(await disabled('signin'), false);
+  await next('signin');
+
+  await on('claude');
+  await says(inStep('claude', 'p'), 'not summarised');
+  assert.equal(await disabled('claude'), true);
+  await p.type('#f-claude-token', TOKEN);
+  await next('claude');
+  await on('media');
+  await says(inStep('media', 'p'), 'not turned into text');
+  await skip('media');
+
+  await on('check');
+  await says(`document.getElementById('nginx')`, 'server_name squirrel.example.com;');
+  await says(`document.getElementById('nginx')`, `proxy_pass ${base};`);
+  await next('check');
+  await says(inStep('check', '[data-result]'), 'Restarting');
+  await on('finish', { timeout: 20000 });
+  const link = `document.querySelector('#sign-in-links a')`;
+  await p.waitFor(`${link} !== null`, { what: 'sign-in link' });
+  assert.equal(await p.evaluate(`${link}.textContent`), 'Sign in with GitHub');
+  assert.equal(await p.evaluate(`${link}.href`), 'https://squirrel.example.com/.auth/login/github?setup=ticket-github');
+
+  assert.deepEqual(writes(), [
+    ['POST', '/setup/unlock', { key: KEY }],
+    ['PUT', '/setup/settings', { settings: { 'github.clientId': 'Iv1.demo', 'github.clientSecret': SECRET } }],
+    ['PUT', '/setup/settings', { settings: { 'claude.token': TOKEN } }],
+    ['POST', '/setup/apply', null],
+    ['POST', '/setup/claim', { provider: 'github' }],
+  ]);
+});
+
+test('a reload keeps the finished steps, shows the saved values and no secret', async () => {
+  await open();
+  await enterKey();
+  await on('address');
+  await next('address');
+  await on('signin');
+  await p.type('#f-github-clientId', 'Iv1.demo');
+  await p.type('#f-github-clientSecret', SECRET);
+  await next('signin');
+  await on('claude');
+  await skip('claude'); // a skipped step stores nothing and stays finished too
+
+  await p.goto(`${base}/setup`);
+  await on('media');
+  await p.evaluate(`${inStep('media', '[data-back]')}.click()`);
+  await on('claude');
+  await p.evaluate(`${inStep('claude', '[data-back]')}.click()`);
+  await on('signin');
+  assert.equal(await value('f-github-clientId'), 'Iv1.demo');
+  assert.equal(await value('f-github-clientSecret'), '');
+  assert.equal(await disabled('signin'), false); // the saved secret counts
+  const all = await everything();
+  assert.equal(all.includes(SECRET), false);
+  assert.equal(all.includes(KEY), false);
+
+  // A new tab has nothing remembered: the saved steps still count.
+  await p.evaluate(`sessionStorage.clear()`);
+  mock.state.settings.publicAddress = { source: 'stored', isSet: true, value: 'https://squirrel.example.com', updatedAt: '2026-12-23T12:00:00.000Z' };
+  await p.goto(`${base}/setup`);
+  await on('claude');
+});
+
+test('an ended session goes back to the key', async () => {
+  await open();
+  await enterKey();
+  await on('address');
+  await browser.send('Network.clearBrowserCookies', {}, p.sessionId);
+  await p.type('#f-publicAddress', '/');
+  await next('address');
+  await on('key');
+  await says(`document.getElementById('key-result')`, 'The session ended.');
+});
+
+test('the check opens the public address and shows the result', async () => {
+  await open();
+  await toCheck();
+  await p.evaluate(`document.getElementById('run-check').click()`);
+  // Headless Chromium may refuse the new tab for a scripted click: the link does the same.
+  await p.waitFor(`!document.getElementById('open-check').hidden`, { what: 'check link' });
+  await p.evaluate(`fetch(document.getElementById('open-check').href).then(() => true)`);
+  await says(`document.getElementById('check-outcome')`, 'The public address works');
+});
+
+test('proof shots at 390 px and 1280 px: the key, the sign-in step and a check with an error', async () => {
+  for (const w of [390, 1280]) {
+    mock.state.settings = SETTINGS();
+    mock.state.setup = { key: KEY, wrong: 0, unsaved: false, publicCheck: null, checkResult: { result: 'no-https', detail: 'proxy_set_header X-Forwarded-Proto $scheme;' } };
+    await width(w);
+    await open();
+    await shot('key', w);
+    await enterKey();
+    await on('address');
+    await next('address');
+    await on('signin');
+    await shot('signin', w);
+    await p.type('#f-github-clientId', 'Iv1.demo');
+    await p.type('#f-github-clientSecret', SECRET);
+    await next('signin');
+    await on('claude');
+    await skip('claude');
+    await on('media');
+    await skip('media');
+    await on('check');
+    await p.evaluate(`document.getElementById('run-check').click()`);
+    await p.waitFor(`!document.getElementById('open-check').hidden`, { what: 'check link' });
+    await p.evaluate(`fetch(document.getElementById('open-check').href).then(() => true)`);
+    await says(`document.getElementById('check-outcome')`, 'Add this line to nginx');
+    await shot('check-error', w);
+  }
+});
