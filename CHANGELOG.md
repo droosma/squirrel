@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Added
 
+- On a self-hosted server the web host and the worker use settings that are stored in the database, and a stored value wins over the env files (#599). After a change both restart by themselves; the worker finishes its job first. Without the key file or the settings table they use the env files and log one warning. There is no screen or route to save a setting yet.
 - A self-hosted server gets the key file for stored settings, `/etc/squirrel/settings.key`, which only the web host and the worker can read, and the unit `squirrel-requests.path` through which the web host asks for a fixed root action without having root (#598). The app does not use them yet. Include the key file when you copy a server: a database dump does not hold it.
 - An admin of a self-hosted server can list users, add a GitHub user by login, and change a role or block a user with `GET`, `POST` and `PATCH /api/users` (#588). The last admin cannot be changed. There is no screen for this yet.
 - A signed-in user without access to a self-hosted server can press "Ask for access" on the start page and sees the state of the request (#589). An admin accepts or declines it with `PATCH /api/users`; there is no screen for that yet.
