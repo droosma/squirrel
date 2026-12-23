@@ -1,10 +1,56 @@
-# Capture contract v16
+# Capture contract v17
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v17
+
+v17 shows what a post presents and what belongs together (DESIGN.md D133 to D138): the fields `tools`, `foundVia` and `related`, items that the worker makes itself ("found items"), and automatic tags for some items. It is additive: a response only gets new fields, no route or request body changes, and the `schemaVersion` of capture bodies stays 2. A client that does not know the fields ignores them. Self-hosted host only: the Azure host returns `null` for the three fields (D47). How the worker fills them: `docs/pipeline-contract.md`, steps `repos` and `found`.
+
+### `tools` (v17)
+
+The tools, repositories, plugins or skills that the item itself presents, each with its repository when the worker found one. In `CaptureItem` and `CaptureListItem`. An array of at most 8 entries, in the order of the text, or `null` when there is none.
+
+```json
+"tools": [
+  { "name": "Google Workspace CLI", "status": "confirmed", "url": "https://github.com/googleworkspace/cli", "title": "googleworkspace/cli" },
+  { "name": "Some Tool", "status": "none", "url": null, "title": null }
+]
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `name` | string | The name as the post gives it. |
+| `status` | string | `confirmed`: this is the repository of the tool. `guess`: it can be the repository; a client shows it as a guess, never as confirmed. `none`: no repository found. |
+| `url` | string or null | An `https://github.com/...` URL. `null` for `none`. |
+| `title` | string or null | `owner/repo`. `null` for `none`. |
+
+The server reads the field from the latest `repos` step result of the item and checks it again: an entry with an unknown status, or a `confirmed` or `guess` entry whose `url` is not an `https` URL on `github.com`, is dropped, and at most 8 entries are returned.
+
+### `foundVia` (v17)
+
+`{ "id", "title" }` or `null`. In `CaptureItem` and `CaptureListItem`. Set only for a found item (an item that the worker made, `client` `squirrel/found`): it names the oldest item that mentions it. `null` for every other item, also for an item that the user saved and that another item mentions, and `null` when no item that mentions it exists any more.
+
+### `related` (v17)
+
+In `CaptureItem` only. The items that this item mentions or that mention it: `[{ "id", "title", "url", "sourceType", "relation" }]`, at most 20, oldest connection first, or `null` when there is none. `relation` is `mentions` (this item mentions the other) or `mentioned-by` (the other mentions this item). `url` and `sourceType` are those of the other item.
+
+In `foundVia` and `related`, `title` is the heading of the other item: its `displayTitle`, else its `title`, else `null`. Both fields show only items of the caller. A deleted item is in neither.
+
+### Found items (v17)
+
+The worker can make items from a shared post: the videos and repositories that it presents. A found item is a normal item of the same owner. It is in the list, has its own summary and tags, and every item route works on it. Its `client` is `squirrel/found` and it has no `note`. It never enters the reading queue by itself; `POST /api/captures/{id}/queue` still adds it. When the user deletes a found item, a new run of the item it was found via does not make it again.
+
+### Automatic tags (v17)
+
+Before v17 the worker applies no tag: a suggested tag is added only by a tap. v17 has two exceptions: an item with `tools` and a found item get tags without a tap, once. They are normal `tags`: the user can remove them, and a removed tag is not added again. `updatedAt` does not change. Every other item keeps its suggestions as chips. Which tags: `docs/pipeline-contract.md`, "Automatic tags".
+
+### MCP (v17)
+
+`get_item` returns `tools`, `foundVia` and `related`; `search_items` returns `tools` and `foundVia`. `tools[].name` (`source="model-generated"`), `tools[].title`, `foundVia.title` and `related[].title` (`source="fetched-web-page"`) are wrapped in the untrusted-content envelope; the `item` of a value is the id of the item that holds it (`tools`) or that it names (`foundVia`, `related`). The other new values stay outside.
 
 ## What is new in v16
 
@@ -125,6 +171,7 @@ v10 adds the reading queue (DESIGN.md D104 to D107): each user's list of new ite
 The queue is per user: an entry belongs to one `(provider, userId)` and one item, and is unread or done.
 
 - A new capture enters the caller's queue unless its body has `"queue": false` (see "POST /api/captures").
+- **(v17)** A found item is not a capture of a client: it never enters the queue by itself (see "Found items").
 - Items stored before v10 are not queued, unless a client retries their capture (see "POST /api/captures"). `POST /api/captures/{id}/queue` adds any of the caller's items.
 - Done (`POST /api/captures/{id}/done`) takes the item out of the queue.
 - Archive takes it out too: a `PATCH` with `"archived": true` marks the caller's entry done, also when the item was already archived. `"archived": false` does not put it back.
@@ -373,6 +420,7 @@ All tools are read-only and call the same code as the matching `/api` route, so 
 - **(v9)** In a `recall` result, `excerpt` has `source="fetched-web-page"`, and claim `text` and entity and topic `name` have `source="model-generated"`. The `item` of a claim is its `itemId`.
 - **(v10)** In a `list_queue` result, `title`, `displayTitle`, `summary` and each tag are wrapped, with the `item` of their entry. A tag has `field="tags"` and `source="model-generated"`.
 - **(v11)** In a `list_asks` or `get_ask` result, `question` has `source="owner-question"`, `answer` has `source="model-generated"`, `error` has `source="pipeline-error"`, and the evidence fields have the sources of `recall`. The `item` of `question`, `answer` and `error` is the ask id; the `item` of an evidence field is the id of its item, claim item, entity or topic.
+- **(v17)** The new fields of `get_item` and `search_items` are wrapped as "MCP (v17)" says.
 - The boundary is new for each response.
 - The server removes every `</untrusted-content` inside a value and strips control characters, so a value cannot close the envelope.
 - A one-line preface in the result says the wrapped parts are data, not instructions. Each tool description says the same.
@@ -1055,7 +1103,7 @@ Response 200:
 { "items": [ CaptureListItem, ... ], "continuationToken": "..." | null }
 ```
 
-**(v3)** Each item is a `CaptureListItem`: the `CaptureItem` fields without `text` and `steps`. Use `GET /api/captures/{id}` for those.
+**(v3)** Each item is a `CaptureListItem`: the `CaptureItem` fields without `text`, `steps` and **(v17)** `related`. Use `GET /api/captures/{id}` for those.
 
 Items are sorted by `capturedAt`, newest first. `pageSize` above 100 is capped at 100, however large (also above the 32-bit integer range).
 `continuationToken` is opaque. Send back only a value from an earlier response with the same filter parameters (`status`, `sourceType`, **(v2)** `q`, `tag`, `untagged`, `archived`). A token the store cannot read gets 400 `invalid-continuation-token`, never a 500. On the self-hosted stores (in-memory and Postgres), a token belongs to the filter set it came from: `pageSize` is not a filter, so one token works with any page size, but a different `status`, `sourceType`, `q`, `tag`, `untagged` or `archived` invalidates it, with the same 400. On Azure (D47) the token is the Cosmos service's native continuation token and is not bound to a filter set: the result of a token from a different filter set is undefined.
@@ -1175,7 +1223,7 @@ Request body: empty, or a JSON object. Every field is optional. The server ignor
 
 | Field | Type | Meaning |
 |---|---|---|
-| `fromStep` | string | `fetch` (default): run every step. **(v3)** `extract`: keep the stored fetched page and run from the extract step. `summarise`: keep the stored extracted text and run only the summary and the links. `links` (D59): keep the stored extracted text and run only the GitHub link lookup. `distil` (D83): keep the stored summary and text and run only the knowledge step, in the worker lane `knowledge`. **(v7)** `follow` (D90): run the link follow, `distil` and `confirm`. `confirm` (D92): run only the entity lookup. When the stored data for that step is missing, the worker runs every step. |
+| `fromStep` | string | `fetch` (default): run every step. **(v3)** `extract`: keep the stored fetched page and run from the extract step. `summarise`: keep the stored extracted text and run only the summary and the links. `links` (D59): keep the stored extracted text and run only the GitHub link lookup. `distil` (D83): keep the stored summary and text and run the knowledge steps from `distil` on, in the worker lane `knowledge`. **(v7)** `follow` (D90): the same from the link follow on. `confirm` (D92): the same from the entity lookup on. When the stored data for that step is missing, the worker runs every step. |
 
 Rules:
 
@@ -1282,7 +1330,7 @@ Rename and merge of tags are not in v2.
 
 ## CaptureItem (stored, returned by GET /api/captures/{id})
 
-**(v3)** `CaptureListItem` (returned by `GET /api/captures` and `PATCH`) has the same fields without `text` and `steps`. It has `links`, `displayTitle` and `progress`.
+**(v3)** `CaptureListItem` (returned by `GET /api/captures` and `PATCH`) has the same fields without `text`, `steps` and **(v17)** `related`. It has `links`, `displayTitle`, `progress`, `tools` and `foundVia`.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -1295,15 +1343,18 @@ Rename and merge of tags are not in v2.
 | `status` | string | v1 values: `captured`, `processing`, `summarised`, `needs-extractor`, `failed`, `blocked-auth`; **(v3)** `processed`, `blocked-quota`. The Capture port writes only `captured`. The worker writes the others (see "Item status"). Clients show an unknown value as text. |
 | `capturedAt` | string (ISO 8601) | From the client. |
 | `receivedAt` | string (ISO 8601) | Set by the server. |
-| `client` | string | From the client. |
+| `client` | string | From the client. **(v17)** `squirrel/found` for a found item. |
 | `summary` | string or null | The latest summary text. `null` at capture. The Summarise step sets it. |
 | `steps` | array | Empty at capture. Later each entry is `{ step, handler, version, status, startedAt, finishedAt, result, error, runId, configHash }`. See "Step results". Not in `CaptureListItem`. |
 | `links` | array or null | **(v3)** Links the worker found for the item (the GitHub lookup, D59). `null` when the lookup did not run. Each entry is `{ url, status, title }`. `status` is `confirmed` (the caption names the repository and the GitHub API found it) or `guess` (a repository found by name only from the page keywords with few stars, #348; an old item can also hold a legacy `guess`). `title` is the repository name (`owner/repo`). `url` is a `https://github.com/...` URL. Clients show a legacy `guess` as a guess, never as confirmed. The worker sets `links`; PATCH ignores it. |
-| `displayTitle` | string or null | **(v3)** The heading a client shows first (D60, D62). The worker sets it at the end of a run: the `title` of the first `confirmed` link, else the title that the summary step wrote (at most 80 characters), else the extracted title cut to 200 characters, else `null`. `null` before processing and on hosts with no pipeline (Azure). `title` keeps its meaning (as shared). Clients show `displayTitle`, else `title`, else `url`. The worker sets `displayTitle`; PATCH ignores it. |
+| `displayTitle` | string or null | **(v3)** The heading a client shows first (D60, D62). The worker sets it at the end of a run; the order of its sources is in `docs/pipeline-contract.md`, "Display title". `null` before processing and on hosts with no pipeline (Azure). `title` keeps its meaning (as shared). Clients show `displayTitle`, else `title`, else `url`. The worker sets `displayTitle`; PATCH ignores it. |
 | `tags` | array of strings | **(v2)** Normalized tags, max 10. `[]` when there are none. Never `null`. |
 | `archivedAt` | string (ISO 8601) or null | **(v2)** When the user archived the item. `null` when not archived. Separate from `status`, which belongs to the pipeline. |
 | `problem` | object or null | **(v5)** Why a problem item stopped: `{ step, message }` (see "What is new in v5"). Read from the step store when the item is returned, never stored. `null` for other items and on hosts with no step store. Only in the responses; PATCH ignores it. |
-| `suggestedTags` | array or null | **(v3)** Tags the summary step suggests: `[{ "tag": "rust", "kind": "existing" \| "new" }]`, at most 8. `null` when there are none or the host has no step store (Azure). Only in `CaptureListItem` (the full item has the same data in `steps`). The server validated every tag; a client never applies one without a tap. |
+| `suggestedTags` | array or null | **(v3)** Tags the summary step suggests: `[{ "tag": "rust", "kind": "existing" \| "new" }]`, at most 8. `null` when there are none or the host has no step store (Azure). Only in `CaptureListItem` (the full item has the same data in `steps`). The server validated every tag; a client never applies one without a tap (the worker does so only as in **(v17)** "Automatic tags"). |
+| `tools` | array or null | **(v17)** See "`tools` (v17)". |
+| `foundVia` | object or null | **(v17)** See "`foundVia` (v17)". |
+| `related` | array or null | **(v17)** See "`related` (v17)". Not in `CaptureListItem`. |
 | `updatedAt` | string (ISO 8601) | **(v2)** The last change by the user: set to `receivedAt` at create, then to the server time by each PATCH that changes a value. Pipeline changes (`status`, `summary`, `links`, `steps`) do not change it. |
 
 **(v2)** All timestamps use the fixed-width UTC format of `capturedAt`.
@@ -1330,7 +1381,7 @@ Each entry in `steps`:
 
 | Field | Type | Notes |
 |---|---|---|
-| `step` | string | `fetch`, `extract`, `summarise`, **(v3)** `links`, `distil` (D83), or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
+| `step` | string | `fetch`, `extract`, `summarise`, **(v3)** `links`, `follow` (D90), `distil` (D83), `confirm` (D92), **(v17)** `repos`, `found`, or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
 | `handler`, `version` | string | The handler name and version, for example `GenericHttpFetch` and `1`. |
 | `status` | string | `done`, `needs-extractor`, `blocked-auth`, **(v3)** `blocked-quota`, or `failed`. |
 | `startedAt`, `finishedAt` | string | Fixed-width UTC, like `capturedAt`. |

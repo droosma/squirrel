@@ -39,7 +39,7 @@ Plain JSON, UTF-8, no base64 wrapping. Message TTL is `-1` (never expires).
 |---|---|---|
 | `itemId` | string | The item id. A job with a `kind` can hold another value (below). |
 | `reason` | string | `captured`, `reprocess`, `sweep` or `ask` (only with `kind` `ask`, D109). |
-| `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract`, `summarise`, `links`, `follow`, `distil` or `confirm`. Absent means `fetch`. See "Runs and resume". |
+| `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `repos`, `confirm` or `found`. Absent means `fetch`. The reprocess route does not accept `repos` or `found`. See "Runs and resume". |
 | `kind` | string, optional | What the job does. Absent (null) means `pipeline`: run the item's plan. Other kinds (D93, D94, D97 to D101): `topic-digest` (`itemId` is the digest run id) and `distil-backfill` (`itemId` is the literal `distil-backfill`), both in lane `knowledge`, `owner-backfill` (`itemId` is the literal `owner-backfill`, default lane), and `ask` (D109; `itemId` is the ask id, lane `ask`). See "Digest runs and backfill", "Owner backfill" and "Asks". A worker that does not know the kind poisons the job. |
 | `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. Items with `sourceType` `youtube` or `podcast`, and `instagram` items whose URL path has a `/reel/`, `/reels/` or `/p/` segment, get lane `media` (D77, D86, D95, D130); every other item gets null. Lane `knowledge` (D83) holds the follow-up jobs of items and the digest and backfill jobs. Lane `ask` (D109) holds only jobs of kind `ask`. |
 
@@ -72,12 +72,12 @@ The lease is lost when a later claim or an abandon, release or poison has the jo
 
 `priorAttempts` (integer, optional) is the Storage Queue adapter's own field in the message body: the claims of an earlier copy of the message. Other adapters and the worker ignore it.
 
-## Display title (D60, amended by D62)
+## Display title (D60, amended by D62 and D138)
 
 At the end of a run that reaches the `summarised` status (also a `fromStep: links` run), the runner sets the item field `displayTitle`:
 
-1. the `title` of the first link with status `confirmed` (the repository name), else
-2. the `summary-title` artifact (the summary step's title, D62; ignored when blank), else
+1. the `summary-title` artifact (the summary step's title, D62; ignored when blank), else
+2. the `title` of the first link with status `confirmed` (the repository name), else
 3. the extracted `title` artifact, trimmed and cut to 200 characters, else
 4. `null`.
 
@@ -142,7 +142,7 @@ Azure has no worker (D47): nothing fills old rows there (D101). Cosmos items sta
 
 ## Plan (D51)
 
-The handler registry gives each item an ordered **plan**: for each step in the step order (`fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `confirm`), the first registered handler that can handle the item (by `sourceType` and URL).
+The handler registry gives each item an ordered **plan**: for each step in the step order (`fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `repos`, `confirm`, `found`), the first registered handler that can handle the item (by `sourceType` and URL).
 A step with no handler is still in the plan, without a handler: the run stops there with `needs-extractor`. There is no DAG engine: the plan is a list, and the runner runs it in order.
 
 Each handler declares the artifacts it reads (inputs) and writes (outputs):
@@ -161,18 +161,21 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `summarise` | `ClaudeCodeHeadless` | `text`, `title`, and the item `note` (D79) | `summary-title` (always written; empty when the title is empty after cleaning, so an earlier title does not stay; the summary goes into the item). A `text` longer than `Claude:MaxInputChars` is split at spaces into parts of at most that size (at most 8 parts; the rest is cut). Each part gets its own call, and the last call reads the part summaries, so the summary covers the whole text. |
 | `links` | `GitHubLinks` (D59) | `text`, `title`, `page.html` (only its `meta[name=keywords]`, #348) | none (the links go into the item) |
 | `follow` | `LinkFollow` (D90) | `text` | `followed` |
-| `distil` | `KnowledgeDistil` (D83) | `text`, `title`, `followed` (when stored), and the item `note` and summary | none (topics, entities, links and claims go into the knowledge store; the questions go into the step result) |
+| `distil` | `KnowledgeDistil` (D83) | `text`, `title`, `followed` (when stored), and the item `note` and summary | `tools` (topics, entities, links and claims go into the knowledge store; the questions go into the step result) |
+| `repos` | `ToolRepos` (D133) | `tools`, `text`, and the item summary | none (the result goes into the step store and the entities) |
+| `confirm` | `EntityConfirm` (D92) | none | none (the status goes into the entities) |
+| `found` | `FoundItems` (D134) | `text`, `video.json` (only `youtube`, when stored), the item links and the `repos` result | none (items, edges and tags go into their stores) |
 
 `links` is an **optional** step: a plan has it only when a handler is registered. `GitHubLinks` handles every item, but does work only for `instagram` items.
 It does not change the item status. It never stops the run: a GitHub error gives a `done` step with `error` in the result. When the error comes with no links found, the step sets no links and the item keeps its stored links (a reprocess does not lose them). A successful search that finds nothing sets an empty list.
 
-`distil` is an **optional** step, like `links`: a plan has it only when a handler is registered. The worker registers `KnowledgeDistil` only on the self-hosted target and only when `Knowledge:Owner` (`provider:userId`; the installer writes it from the first allowed user) is set. It writes each item into the knowledge graph of that item's owner ("Knowledge owner"). Azure registers none (D47).
+`distil`, `repos` and `found` are **optional** steps, like `links`. For `distil`: a plan has it only when a handler is registered. The worker registers `KnowledgeDistil` only on the self-hosted target and only when `Knowledge:Owner` (`provider:userId`; the installer writes it from the first allowed user) is set. It writes each item into the knowledge graph of that item's owner ("Knowledge owner"). Azure registers none (D47). The worker registers `ToolRepos` and `FoundItems` only where it registers `KnowledgeDistil`.
 
 ### Reel analysis steps (D89 to D94)
 
 Claude never gets tools (D21). The worker does all fetching through `SafeConnect` (D66); Claude only reads the result.
 
-**`follow`** (handler `LinkFollow`, D90) is an optional step after `links` and before `distil`. It runs in lane `knowledge` with `distil` (the follow-up job of D83 runs `follow`, `distil`, `confirm` in order). It is in the optional-step rule of the registry: a plan has it only when a handler is registered, on the self-hosted target only (D47).
+**`follow`** (handler `LinkFollow`, D90) is an optional step after `links` and before `distil`. It runs in lane `knowledge` with `distil` (the follow-up job of D83 runs `follow`, `distil`, `repos`, `confirm`, `found` in order). It is in the optional-step rule of the registry: a plan has it only when a handler is registered, on the self-hosted target only (D47).
 - It finds http(s) URLs in `text`. It drops the item's own URL, `instagram.com` hosts and duplicates. It fetches at most `Follow:MaxLinks` (default 3 [estimate]) with the `GenericHttpFetch` path.
 - One hop: it never follows the links of a followed page.
 - It writes the artifact `followed`. The excerpt is cut to `Follow:MaxChars` (default 4000 [estimate]).
@@ -180,11 +183,60 @@ Claude never gets tools (D21). The worker does all fetching through `SafeConnect
 
 **`distil`** (D91) reads `followed` after the item text, inside the same untrusted block. Its schema gains the entity types `book` and `skill`. Repos stay entity type `project` (D80). Item `links` (D59) stay the source of confirmed GitHub repos: distil links a `project` entity to such a link by URL. The handler version rises, so an existing item gets the new output on reprocess or backfill.
 
-**`confirm`** (handler `EntityConfirm`, D92) is an optional step after `distil`, in lane `knowledge`.
+**Tools** (D133, handler version 3). The structured output of `distil` also has `tools`: `{ "name", "hint" }` for each tool, repository, plugin or skill that the item itself presents or recommends, in the order of the text. A name that is only mentioned in passing is not a tool. The number is limited as the client field `tools` (capture contract "`tools` (v17)"); the rest is cut. A name is cleaned like an entity name; a blank one is dropped, and names that differ only in case are one. `hint` is the owner, maker or star count as the text gives it, at most 100 characters, or null. Each tool is also an entity: one that the model did not list becomes an entity of type `project`. The step writes the artifact `tools`: `[{ "name", "entityId", "hint" }]`, `[]` when there are none.
+
+**`repos`** (handler `ToolRepos`, D133) is an optional step after `distil` and before `confirm`, in lane `knowledge`. It gives each tool of an `instagram` or `youtube` item its repository. With no tools, or for another source type, it is `done` with an empty list and makes no request and no call.
+- A `github.com` repository URL that the text names for the tool wins without a search, after `GET /repos/<owner>/<repo>` answers 200: `confirmed`.
+- For the other tools it asks GitHub twice per name: the name as one word with dashes `in:name`, and the words `in:name,description`. Only letters, digits, spaces and `-` of the name enter a query, so a name cannot add a search qualifier; a name with nothing left gives no request. It keeps at most 8 different candidates, those of the first query first: full name, description (cut to 200 characters) and stars. The client rules of "GitHub links" apply.
+- One Claude Code call for all tools together (no tools, `--json-schema`). The input block holds the summary, each tool with its hint, and its candidates; all of it is untrusted data between per-run random markers. Claude returns for each tool a candidate of that tool's list or "none", with a confidence. A name that was not offered counts as none.
+- A confidence of at least 0.8 gives `confirmed`, at least 0.5 gives `guess`, else `none` (the statuses of the client field `tools`).
+- For `confirmed` and `guess` it writes `url` to the entity with `SetEntityCheckAsync`, with entity status `confirmed` or `unconfirmed`. A guess is never stored as `confirmed`.
+- A GitHub error ends the step `done` with `error`; a tool without an answer is `none`. A login or usage-limit failure of the call gives `blocked-auth` or `blocked-quota`, as for `distil`.
+
+**`confirm`** (handler `EntityConfirm`, D92) is an optional step after `repos`, in lane `knowledge`. It does not change an entity whose `url` and status `repos` set in this run, also not a `skill` or `concept`.
 - `book`: Open Library and Google Books (key from the environment variable `GoogleBooks__ApiKey`; Open Library gets a descriptive User-Agent; verified 2026-12-11: unidentified 1 request/s, identified 3/s).
 - `project` with a GitHub URL: the GitHub API, as `GitHubLinks` does.
 - `skill`: status `unverified`.
 - It sets the entity `url`, `status` (`confirmed`, `unconfirmed`, `unverified`) and `checked_at`. It retries with backoff on 429 and 5xx, with at least 1 s between requests. A failed lookup leaves `status` as it was and never fails the item.
+
+### Found items (step `found`, D134, D135)
+
+**`found`** (handler `FoundItems`) is the last step, after `confirm`, in lane `knowledge`. It makes items of the videos and repositories that a post presents and connects them.
+
+| Source item | Addresses |
+|---|---|
+| `instagram` | its `confirmed` tools, its `confirmed` links, and the YouTube video and GitHub repository URLs in `text` |
+| `youtube` | its `confirmed` tools and the GitHub repository URLs in the video description |
+| any other | none |
+
+A `guess` gives no item. Addresses are made canonical: `https://github.com/<owner>/<repo>` and `https://www.youtube.com/watch?v=<id>`. Other GitHub and YouTube pages are ignored, and so is the source item's own address. For each address:
+
+1. Use the item of the same owner with that canonical address (owner-scoped list search, exact compare, archived items too). Such an item stays unchanged.
+2. Else, when an earlier `found` result of the source item lists the address, the user deleted that item: skip it (`deleted`), do not make it again.
+3. Else make an item: `client` `squirrel/found`, the owner of the source item, no note, `capturedAt` now, and an id made from owner and address, so a second run or a parallel one makes no double.
+
+Then add the `mentions` edge from the source item to that item ("Knowledge store"), and queue a new item. The order of writes is that of a capture (store, then queue in the lane of its source type), but it **never** adds a reading queue entry.
+
+| Limit | Config | Default | `skipped` |
+|---|---|---|---|
+| Items made for one source item, over all its runs | `Found:MaxPerItem` | 8 | `limit` |
+| Items made per UTC day (the count is in worker memory, as for the backfill) | `Found:MaxPerDay` | 40 | `daily-limit` |
+
+`Found:Enabled` (default `true`): when `false`, the step makes no item and no edge. Automatic tags still apply.
+
+There are at most two hops (reel to video to repository): a repository gives no addresses, so nothing is found from it.
+
+#### Automatic tags (D136)
+
+The `found` step also applies tags without a tap (capture contract "Automatic tags (v17)"):
+
+| Item | Tags it adds |
+|---|---|
+| An item with tools | the tool names, then up to 3 of its suggested tags |
+| A found item | the name of its tool (from the `found` result of the item it was found via; none when the address was no tool), then up to 3 of its suggested tags |
+| Any other | none |
+
+Each tag goes through the tag rules of the capture contract and the variant rule against the owner's existing tags (see `ClaudeCodeHeadless` under "Step results and history"). The tags of the user stay and come first, and the total is at most the tag limit of an item; what does not fit is dropped. The write uses the user-field update of the store, so a tag that the user adds at the same time is kept; `updatedAt` does not change. It happens once for each item: the `found` result records `tagsApplied`, and a later run adds nothing. So a removed tag stays away. The summary prompt asks for the broad subject tags first (for example `ai-skills`, `development`); this raises the version of `ClaudeCodeHeadless`.
 
 ### Digest runs and backfill (D93, D94)
 
@@ -207,12 +259,12 @@ Job kind `distil-backfill` selects the items of every owner (each one goes into 
 
 ### The distil step and lane `knowledge` (D83)
 
-`distil` (with `follow` before it and `confirm` after it, D90, D92) runs in its own job in lane `knowledge`, so a capture-time summary never waits for it:
+The steps `follow`, `distil`, `repos`, `confirm` and `found` (D83, D90, D92, D133, D134) run in their own job in lane `knowledge`; `links` does not. So a capture-time summary never waits for them:
 
-1. A run in any other lane runs the plan up to `distil`, sets the status `summarised`, and ends with the follow-up `distil`. Before it completes its job, the worker enqueues `{ itemId, reason: "reprocess", fromStep: "distil", lane: "knowledge" }`. This holds also for a `fromStep` run that reaches `distil`.
-2. The follow-up job runs only `distil`. While it runs, the item has status `processing` and `progress` `{ step: "distil", index, total }`; at the end the status is `summarised` again, with the summary and links of the item unchanged.
+1. A run in any other lane runs the plan up to the first of these steps, sets the status `summarised`, and ends with that step as follow-up. Before it completes its job, the worker enqueues `{ itemId, reason: "reprocess", fromStep: "<that step>", lane: "knowledge" }`. This holds also for a `fromStep` run that reaches such a step.
+2. The follow-up job runs the plan from that step on. While it runs, the item has status `processing` and `progress` `{ step, index, total }` of the running step; at the end the status is `summarised` again, with the summary and links of the item unchanged.
 3. `POST /api/captures/{id}/reprocess` with `fromStep` `distil` queues the job in lane `knowledge`. A plan with no `distil` handler has no follow-up and no such step.
-4. `blocked-quota`: the step result has status `blocked-quota`, the item gets status `blocked-quota`, and the worker releases the job with `Worker:QuotaDelay` (the attempt does not count), as for `summarise`. `blocked-auth` completes the job; reprocess after the token is renewed.
+4. `blocked-quota`: the step result has status `blocked-quota`, the item gets status `blocked-quota`, and the worker releases the job with `Worker:QuotaDelay` (the attempt does not count), as for `summarise` (the same for `repos`). `blocked-auth` completes the job; reprocess after the token is renewed.
 
 `KnowledgeDistil` makes one structured Claude Code call per item (`--json-schema`, no tools, as `summarise`). Its input is the URL, the summary, the note in its own `<<<NOTE-nonce START>>>`/`END` block (D79), the page text in a `<<<PAGE-nonce START>>>`/`END` block cut to 8 000 characters, and nothing else. The output has at most 3 topics (each with `fromNote` and a `kind` of `topic` or `project`; a project the owner names in the note is a `project` topic), entities (`person`, `organisation`, `project`, `concept`), short claims with an optional quote, and at most 5 questions.
 **Entity resolution** needs the entity names, which come from that call. So when `FindEntityCandidates` (prefix match, D81) finds candidates for at least one entity (at most 5 per entity), the handler makes a second, small call that gets the entities with their candidates and returns for each a candidate id or `new` with a confidence. The step makes at most 2 calls, and the result records the number.
@@ -248,8 +300,8 @@ The step result of `KnowledgeDistil`: `topics` (array of `{ name, state, existin
 | `summarised` | Every step of the plan is done, the plan has a `summarise` step, and it gave a summary. `summary` holds the text. |
 | `processed` | Every step of the plan is done and the plan has no `summarise` step. No plan does this yet. |
 | `needs-extractor` | A step has no handler, the fetch is blocked (401, 403, 429 after one retry, a login page), the content type is not HTML, the page is too large, the extracted text is shorter than the minimum length (D22), or the `extract` step hits a limit (see "Extract limits": `extract-too-deep`, `extract-timeout`). For an `instagram` item the `InstagramCaption` handler stops here when the page has no caption, the account is unknown (a login page), or the caption is shorter than its own minimum (`Extract:InstagramMinCaptionLength`, default 40). No summary. For a `youtube` item see "YouTube handlers": `YouTubeMetadata` and `YouTubeTranscript` stop here with `youtube-too-long` or `youtube-extractor-failed`. |
-| `blocked-auth` | The summary step cannot log in to Claude Code (D20). Reprocess after the token is renewed. |
-| `blocked-quota` | The summary step (or `distil`, D83) hit the Claude Code usage or rate limit (BUG-3). The worker releases the job (the attempt does not count) with the delay `Worker:QuotaDelay` (default 1 hour). The next run starts at the first step, or at `fromStep`. |
+| `blocked-auth` | The summary step (or `distil` or `repos`) cannot log in to Claude Code (D20). Reprocess after the token is renewed. |
+| `blocked-quota` | The summary step (or `distil`, D83, or `repos`, D133) hit the Claude Code usage or rate limit (BUG-3). The worker releases the job (the attempt does not count) with the delay `Worker:QuotaDelay` (default 1 hour). The next run starts at the first step, or at `fromStep`. |
 | `failed` | A step failed for good (for example 404), the plan has a `summarise` step that gave no summary, or the worker stopped after its maximum number of attempts (D18). Also when the URL, or a redirect target, is not a public address: the fetch step error starts with `blocked-address:` (SEC-1). The same prefix is used by `YouTubeMetadata` and `YouTubeTranscript` when the loopback proxy refuses a host (D75). |
 
 The worker never changes `summary` except when the summary step is done.
@@ -275,9 +327,10 @@ Large or intermediate data is not in the item. It is in the content store, one t
 | `page.json` | `{ "finalUrl": "...", "contentType": "..." }` of the fetch. |
 | `text` | The extracted main text. |
 | `title` | The page title from the extract step, else the shared title, else empty. |
-| `video.json` | `{ "id", "title", "uploader", "duration" (seconds), "captionLanguages" (array), "isLive" }` from `yt-dlp --dump-single-json` (D71). Written by `YouTubeMetadata`; read by `YouTubeTranscript`. |
+| `video.json` | `{ "id", "title", "uploader", "duration" (seconds), "captionLanguages" (array), "isLive", "description" (see "YouTube handlers") }` from `yt-dlp --dump-single-json` (D71). Written by `YouTubeMetadata`; read by `YouTubeTranscript`. |
 | `episode.json` | `{ "feedUrl" (or null), "guid" (or null), "title", "enclosureUrl", "enclosureType", "enclosureLength" (bytes, or null), "duration" (seconds, or null), "transcripts" (array of `{ "url", "type" }`, from `podcast:transcript`), "resolvedBy" (array of the resolution steps, in order), "notes" (show notes as text, at most 20 000 characters, or null) }`. Written by `PodcastFeed` (D86); read by `PodcastTranscript`. |
 | `followed` | `[{ "url", "finalUrl", "title", "excerpt", "error" }]` from the `follow` step (D90): one entry per fetched link, at most `Follow:MaxLinks`. `excerpt` is cut to `Follow:MaxChars`. `error` is null on success. Read by `distil`. |
+| `tools` | `[{ "name", "entityId", "hint" }]` from the `distil` step (D133), `[]` when there are none. Read by `repos`. |
 | `summary-title` | The title from the summary step (D62): plain text, at most 80 characters. Stored as an empty text when the title is empty after cleaning. A run from `links` reads it when stored. |
 
 Later handlers add artifacts with new names. Audio is not an artifact: the content store holds text only, and the audio lives in a per-run temp folder that the step deletes.
@@ -295,12 +348,14 @@ Each step result has the fields in the client contract ("Step results"), includi
 | `Readability` | minimum text length, metadata extraction version (`metadata=3`) |
 | `InstagramCaption` | minimum caption length, metadata extraction version (`metadata=3`) |
 | `InstagramReelTranscript` | the `InstagramCaption` values, yt-dlp flags version, `Media:MaxAudioMegabytes`, transcriber description |
-| `YouTubeMetadata` | yt-dlp flags version, `Media:MaxDurationMinutes` |
-| `YouTubeTranscript` | `YouTube:Captions`, transcription model and language, `Media:MaxDurationMinutes` |
+| `YouTubeMetadata` | yt-dlp flags version, `Media:MaxDurationMinutes`, description cut (5000) |
+| `YouTubeTranscript` | `YouTube:Captions`, transcription model and language, `Media:MaxDurationMinutes`, description part (version) |
 | `PodcastFeed` | user agent, browser-agent host list, hop cap, `Media:MaxDurationMinutes`, `Media:MaxAudioMegabytes` |
 | `PodcastTranscript` | transcription model and language, `Media:MaxDurationMinutes`, `Media:MaxAudioMegabytes` |
 | `GitHubLinks` | `links=2` |
 | `KnowledgeDistil` | model, text cut (`maxTextChars=8000`), candidate limit (5), merge threshold (0.8), both system prompts, both JSON schemas |
+| `ToolRepos` | model, system prompt, JSON schema, candidate limit (8), thresholds (0.8, 0.5) |
+| `FoundItems` | `Found:Enabled`, `Found:MaxPerItem`, `Found:MaxPerDay` |
 | `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt, maximum new tags (`maxNewTags=3`). Handler version 4 (D79) adds the note block to the input, so items get a new config hash. The note goes into the input in its own `<<<NOTE-nonce START>>>`/`END` block after the page block, with the same nonce. It is user data and never changes the task. An item without a note (or a blank one) gets the input without the block. A note edited by PATCH is read on the next run; nothing re-runs by itself |
 
 A `pipeline` result (a worker-level result) has no handler configuration: `configHash` is null.
@@ -330,7 +385,9 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 | `PodcastTranscript` | `source` (`published-transcript`, `whisper`, `azure-speech` or `show-notes`), `transcriptType` (`vtt`, `srt`, `json` or `text`, for a published transcript), `durationSeconds`, `transcriptionSeconds` (for `whisper`), `textLength`, and when text is stored: `contentRef` and `contentLength` |
 | `GitHubLinks` | `skipped` (true for a source type that is not `instagram`), `confirmed` (count), `links` (the same entries as the item field), and `error` when GitHub could not be asked (rate limit, network) |
 | `KnowledgeDistil` | See "The distil step and lane `knowledge`" |
-| `ClaudeCodeHeadless` | `summary`, `title` (D62), `suggestedTags`, `model`. `suggestedTags` is an array of `{ "tag", "kind" }` (D39, amended 2026-12-02): `kind` is `existing` (at most 5) or `new` (at most 3). The prompt offers only the existing tags of the item owner's items (D97; an item with no owner counts as the instance owner's, and with no instance owner none are offered), so a suggestion never carries another user's tag. Claude may return any tag. The worker normalizes each one with the tag rules and drops the empty ones and the duplicates. A tag that equals an existing tag after a variant rule (the same without `-`, or with or without a final `s`) becomes that existing tag. The worker applies none of them: the user adds one by a tap (PATCH of `tags`). Older results hold plain strings; a reader treats a string as `existing`. |
+| `ToolRepos` | `tools` (array of `{ "name", "status", "url", "title" }`, the values of the client field `tools`), `calls` (0 or 1), and `error` when GitHub could not be asked |
+| `FoundItems` | `found` (array of `{ "url", "itemId", "tool" (tool name or null), "created", "skipped" }`; `skipped` is null, `limit`, `daily-limit` or `deleted`; `itemId` is null when there is no item), and `tagsApplied` (true once the step applied the automatic tags of this item; a later result keeps it) |
+| `ClaudeCodeHeadless` | `summary`, `title` (D62), `suggestedTags`, `model`. `suggestedTags` is an array of `{ "tag", "kind" }` (D39, amended 2026-12-02): `kind` is `existing` (at most 5) or `new` (at most 3). The prompt offers only the existing tags of the item owner's items (D97; an item with no owner counts as the instance owner's, and with no instance owner none are offered), so a suggestion never carries another user's tag. Claude may return any tag. The worker normalizes each one with the tag rules and drops the empty ones and the duplicates. A tag that equals an existing tag after a variant rule (the same without `-`, or with or without a final `s`) becomes that existing tag. The worker applies none of them: the user adds one by a tap (PATCH of `tags`). The exception is "Automatic tags" (D136). Older results hold plain strings; a reader treats a string as `existing`. |
 
 ### Instagram reels (D130)
 
@@ -344,6 +401,7 @@ Only for `sourceType` `youtube` with a video id in the URL (a watch, shorts, emb
 2. `YouTubeTranscript` (`extract`). Order: manual captions, then auto-captions, then audio transcription (D72). `YouTube:Captions` = `manual-then-auto` (default), `manual` or `off`. `YouTube:CaptionLanguage` (default `en`) picks the caption language; no caption in it means audio transcription. A VTT caption becomes plain text and the repeated lines of rolling auto-captions are dropped. The text goes into the artifact `text`. Audio transcription downloads the audio, converts it to 16 kHz mono WAV and calls `ITranscriber` (whisper.cpp, D73). The temp folder `<Media:TempRoot>/squirrel-yt-<runId>/` (the guest sets `/var/lib/squirrel-worker/tmp`; empty means the system temp folder) is deleted when the step ends, also on failure and cancel. Folders older than 1 hour are deleted at worker start. Settings of the audio path: `Media:FfmpegPath`, `Media:WhisperPath`, `Media:WhisperModelPath`, `Media:WhisperLanguage` (default `auto`), `Media:DownloadTimeout`, `Media:ConvertTimeout`, `Media:TranscriptionTimeoutFactor` (default 2), `Media:MaxAudioMegabytes` (default 200). whisper.cpp runs under `nice -n 10`.
 3. Every yt-dlp request goes through the loopback proxy of D75. No cookies, no login.
 4. The step result records `source`, `durationSeconds` and `ytDlpVersion`, so the history shows which version and which source made a transcript.
+5. **Video description.** `YouTubeMetadata` writes `description` into `video.json`, cut to 5000 characters, `""` when there is none; it needs no extra request. `YouTubeTranscript` then starts `text` with `Description:`, the description and an empty line, then the transcript. An empty description, or a `video.json` without the field, gives the transcript only. A description alone is not a transcript. The reading time still comes from the duration. The description is untrusted text. Both handler versions rise.
 
 | Case | Status | `error` of the step |
 |---|---|---|
@@ -423,7 +481,9 @@ Port `IKnowledgeStore`. Self-hosted targets only (D47). Every row carries the ow
 | `entities` | `id`, owner, `type` (`person`, `organisation`, `project`, `concept`, `book`, `skill`), `name`, `name_key`, `merged_into`, `created_at`, `url`, `status` (`confirmed`, `unconfirmed`, `unverified`), `checked_at` | Unique on (owner, `type`, `name_key`). Never deleted. `merged_into` is the merge target. `url`, `status`, `checked_at` are nullable (D92, expand only) |
 | `entity_aliases` | `entity_id`, `alias_key`, `alias` | Key (`entity_id`, `alias_key`) |
 | `claims` | `id`, owner, `item_id` (required), `text`, `quote`, `subject_entity_id`, `created_at` | Foreign key to `captures` (delete cascades) |
-| `links` | `id`, owner, `kind`, `from_type`, `from_id`, `to_type`, `to_id`, `origin` (`owner`, `model`, `tag`), `source_item_id`, `confidence`, `created_at` | Unique on (owner, `kind`, `from_id`, `to_id`). Kinds and ends: `item-topic` (item, topic), `item-entity` (item, entity), `entity-topic` (entity, topic), `related` and `part-of` (topic, topic), `same-as` (entity, entity: a proposed merge, D83) |
+| `links` | `id`, owner, `kind`, `from_type`, `from_id`, `to_type`, `to_id`, `origin` (`owner`, `model`, `tag`), `source_item_id`, `confidence`, `created_at` | Unique on (owner, `kind`, `from_id`, `to_id`). Kinds and ends: `item-topic` (item, topic), `item-entity` (item, entity), `entity-topic` (entity, topic), `related` and `part-of` (topic, topic), `same-as` (entity, entity: a proposed merge, D83), `mentions` (item, item: D135) |
+
+**Edges between items** (`mentions`, D135). No migration: `links` holds the kind as text. The source item of an edge is its `from` item (origin `model`), so deleting that item removes the edge. The `to` item has no foreign key: a read ignores an edge with a missing end. `AddLink` refuses an edge from an item to itself or to an item of another owner. `ListItemEdges` (owner, item ids) returns the `mentions` edges from or to any of the items (`fromId`, `toId`, `createdAt`), oldest first. `Neighbours` from an item does not change for its callers, which keep only entities and topics. `MoveToItemOwners` keeps an edge whose ends have the same owner.
 
 Operations: `CreateTopic` (null when the name exists), `SetTopicState`, `ListTopics` (with item counts, optional state), `GetTopic`, `SetDigest` (digest, last item id, item count; `digest_version` + 1), `UpsertEntity` (match on name or alias, any case; adds aliases; a merged entity resolves to its target), `GetEntity`, `MergeEntity` (names become aliases, links and claim subjects move to the target, duplicate links are dropped; false for unknown, different types or the same entity), `FindEntityCandidates` (prefix of a name or alias, case-insensitive; no trigram because `pg_trgm` is not installed), `AddLink` (false for a duplicate or an unknown node, item or source item; entity ends resolve to merge targets), `Neighbours` (depth 1 or 2, both directions, nearest first), `AddClaim` (null for an unknown item or a subject of another owner), `ListClaims`, `MoveToItemOwners` ("Knowledge owner"; the one operation that is not scoped to an owner). An invalid state, type, kind or origin throws `ArgumentException`. A link to an item is not removed when the item is deleted unless the item is its `source_item_id`.
 
