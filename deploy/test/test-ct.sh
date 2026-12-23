@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Shell test for ct/squirrel.sh: select_template (pveam, pvesm, curl and dpkg stubbed) and the Ubuntu-only checks. No Docker, no Proxmox.
+# Shell test for ct/squirrel.sh: select_template (pveam, pvesm, curl and dpkg stubbed), the Ubuntu-only checks and the release file
+# of build-ct.sh. No Docker, no Proxmox.
 # Usage: deploy/test/test-ct.sh
 # shellcheck disable=SC2329,SC2317,SC2034
 set -u
@@ -80,5 +81,36 @@ if [ "$rc" = 1 ] && grep -q 'var_os must be ubuntu (D87)' <<<"$out"; then ok "7 
 
 out="$(SQUIRREL_HOSTNAME=s.example SQUIRREL_NGINX_IP=10.0.0.1 var_backup=no bash "$script" --dry-run --version v0.0.0 </dev/null 2>&1)"; rc=$?
 if [ "$rc" = 0 ] && grep -q -- '--ostype ubuntu' <<<"$out" && grep -q 'nesting=0' <<<"$out" && grep -q 'getent.*hosts' <<<"$out" && ! grep -qi 'apk\|alpine' <<<"$out"; then ok "8 dry run"; else bad "8 dry run ($rc)"; fi
+
+# The release file (build-ct.sh), built in a copy of the tree so the test does not write to dist/.
+rel="$TMP/release"
+mkdir -p "$rel/deploy/proxmox/ct" "$rel/bin"
+cp deploy/build-ct.sh "$rel/deploy/"
+cp "$script" "$rel/deploy/proxmox/ct/"
+out="$(bash "$rel/deploy/build-ct.sh" 9.9.9 2>&1)"; rc=$?
+if [ "$rc" = 0 ] && grep -qx 'RELEASE_TAG="v9.9.9"' "$rel/dist/squirrel-lxc.sh" && bash -n "$rel/dist/squirrel-lxc.sh" \
+    && (cd "$rel/dist" && sha256sum --check --status squirrel-lxc.sh.sha256); then ok "9 release file"; else bad "9 release file ($rc: $out)"; fi
+
+# Run it as the one-line install does (bash -c, no file next to it), with curl stubbed for the two install scripts.
+# shellcheck disable=SC2016 # $3 expands in the stub
+printf '#!/bin/sh\ntouch "$3"\n' > "$rel/bin/curl"
+chmod +x "$rel/bin/curl"
+release_dry() {
+    PATH="$rel/bin:$PATH" SQUIRREL_HOSTNAME=s.example SQUIRREL_NGINX_IP=10.0.0.1 var_backup=no \
+        bash -c "$(cat "$rel/dist/squirrel-lxc.sh")" _ --dry-run "$@" </dev/null 2>&1
+}
+out="$(release_dry)"; rc=$?
+if [ "$rc" = 0 ] && grep -q 'install scripts of v9\.9\.9' <<<"$out" && grep -q -- '--version v9\.9\.9' <<<"$out"; then ok "10 stamped tag"; else bad "10 stamped tag ($rc: $out)"; fi
+out="$(release_dry --version v1.2.3)"; rc=$?
+if [ "$rc" = 0 ] && grep -q -- '--version v1\.2\.3' <<<"$out" && ! grep -q 'v9\.9\.9' <<<"$out"; then ok "11 --version wins"; else bad "11 --version wins ($rc: $out)"; fi
+out="$(release_dry --update 100)"; rc=$?
+if [ "$rc" = 0 ] && ! grep -q 'v9\.9\.9' <<<"$out"; then ok "12 update installs the latest"; else bad "12 update installs the latest ($rc: $out)"; fi
+
+out="$(bash "$script" --dry-run </dev/null 2>&1)"; rc=$?
+if [ "$rc" = 1 ] && grep -q 'give --version' <<<"$out"; then ok "13 no tag"; else bad "13 no tag ($rc: $out)"; fi
+
+sed -i '/^RELEASE_TAG=/d' "$rel/deploy/proxmox/ct/squirrel.sh"
+out="$(bash "$rel/deploy/build-ct.sh" 9.9.9 2>&1)"; rc=$?
+if [ "$rc" = 1 ] && grep -q 'has no line RELEASE_TAG' <<<"$out"; then ok "14 no stamp line"; else bad "14 no stamp line ($rc: $out)"; fi
 
 exit "$fail"

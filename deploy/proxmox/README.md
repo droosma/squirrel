@@ -30,8 +30,9 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
    | `squirrel-<version>-linux-x64.tar.gz` | the server for x86-64 hosts: web host, worker, migration bundle, these scripts |
    | `squirrel-<version>-linux-arm64.tar.gz` | the same for arm64 hosts (Proxmox VE for arm64) |
    | `squirrel-extension-<version>.zip` | the browser extension (`extension/README.md`) |
+   | `squirrel-lxc.sh` | the host script with the release tag written into it |
    | `<file>.sha256` | the SHA-256 checksum of the file |
-   | `<file>.sigstore.json` | the build provenance attestation of the file (a Sigstore bundle) |
+   | `<file>.sigstore.json` | the build provenance attestation of a tarball or zip (a Sigstore bundle) |
 
 4. Create a Claude Code token on a machine where you are logged in to Claude: `claude setup-token`. It is valid for one year (D20).
 
@@ -54,6 +55,13 @@ The trust chain (INST-1, D55):
 ```bash
 TAG=v0.18.0
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/droosma/squirrel/$TAG/deploy/proxmox/ct/squirrel.sh)" _ --version "$TAG"
+```
+
+Each release after v0.18.0 also has the script as the file `squirrel-lxc.sh`. It holds its own tag, so this one address
+always installs the newest release, and you give no `--version`:
+
+```bash
+bash -c "$(curl -fsSL https://github.com/droosma/squirrel/releases/latest/download/squirrel-lxc.sh)"
 ```
 
 **B. A tarball that you downloaded.** Put the tarball, its `.sha256` and its `.sigstore.json` in one folder on the host, then:
