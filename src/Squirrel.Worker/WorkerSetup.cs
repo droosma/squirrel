@@ -89,11 +89,14 @@ public static class WorkerSetup
         services.AddSingleton<IGitHubClient>(sp => new GitHubClient(CreateGitHubHttp(), github, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IHandler, GitHubLinks>();
         services.AddSingleton<IHandler>(sp => new LinkFollow(sp.GetRequiredService<GenericHttpFetch>(), config.GetSection("Follow").Get<FollowOptions>() ?? new FollowOptions()));
-        if (KnowledgeOwner.Parse(config["Knowledge:Owner"]) is { } owner)
+        // D99: one instance owner rule (Auth:Owner, falling back to Knowledge:Owner) for the backfill and for the knowledge of items with no owner.
+        var ownerPolicy = OwnerPolicy.FromConfiguration(config["Auth:Owner"], config["Knowledge:Owner"]);
+        if (KnowledgeOwner.Parse(config["Knowledge:Owner"]) is not null && ownerPolicy.InstanceOwner is { } instance)
         {
-            // Without an owner (Knowledge:Owner, provider:userId) there is no distil step (D83).
+            // Without Knowledge:Owner (provider:userId) there is no distil step (D83).
+            var owner = new KnowledgeOwner(instance.Provider, instance.UserId);
             services.AddSingleton<IHandler>(sp => new KnowledgeDistil(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<IKnowledgeStore>(), owner, sp.GetRequiredService<ClaudeOptions>()));
-            var knowledgeOptions = new KnowledgeOptions(owner);
+            var knowledgeOptions = new KnowledgeOptions();
             if (int.TryParse(config["Knowledge:BackfillPerDay"], out var perDay) && perDay >= 0)
             {
                 knowledgeOptions.BackfillPerDay = perDay;
@@ -114,10 +117,9 @@ public static class WorkerSetup
         services.AddSingleton<PipelineRunner>();
         services.AddSingleton<JobProcessor>();
         services.AddSingleton<Sweeper>();
-        // D98, D99: the owner-backfill job fills the owner of the items stored before ownership. The instance owner is one rule for the
-        // worker too (Auth:Owner, falling back to Knowledge:Owner). The job is registered even without an instance owner: a queued job then
-        // completes with a warning instead of being poisoned as an unknown kind.
-        services.AddSingleton(OwnerPolicy.FromConfiguration(config["Auth:Owner"], config["Knowledge:Owner"]));
+        // D98, D99: the owner-backfill job fills the owner of the items stored before ownership. The job is registered even without an
+        // instance owner: a queued job then completes with a warning instead of being poisoned as an unknown kind.
+        services.AddSingleton(ownerPolicy);
         services.AddSingleton<IKindJob, OwnerBackfillJob>();
         services.AddSingleton<IKindJob, AskAnswerJob>();
         services.AddHostedService<OwnerBackfillStarter>();

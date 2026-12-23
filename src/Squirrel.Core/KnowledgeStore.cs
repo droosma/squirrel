@@ -4,6 +4,9 @@ namespace Squirrel.Core;
 public readonly record struct KnowledgeOwner(string Provider, string UserId)
 {
     /// <summary>Reads <c>provider:userId</c> (the user id is the text after the first colon). Null when either part is missing.</summary>
+    /// <summary>The owner of the knowledge of an item: the item's owner, else this instance owner (docs/pipeline-contract.md "Knowledge owner").</summary>
+    public KnowledgeOwner For(CaptureItem item) => item.Owner is { } owner ? new KnowledgeOwner(owner.Provider, owner.UserId) : this;
+
     public static KnowledgeOwner? Parse(string? setting) =>
         setting?.Split(':', 2, StringSplitOptions.TrimEntries) is [{ Length: > 0 } provider, { Length: > 0 } userId] ? new KnowledgeOwner(provider, userId) : null;
 }
@@ -132,6 +135,9 @@ public interface IKnowledgeStore
     Task<DigestRun?> GetLatestDigestRunAsync(KnowledgeOwner owner, CancellationToken cancellationToken);
 
     /// <summary>Sets the run to running (started_at is set once). False when the owner has no such run or it is finished.</summary>
+    /// <summary>The owner of the run, null for an unknown id. Unscoped: the digest job gets only the run id.</summary>
+    Task<KnowledgeOwner?> GetDigestRunOwnerAsync(string runId, CancellationToken cancellationToken);
+
     Task<bool> StartDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken);
 
     /// <summary>Sets the status (<see cref="DigestRunStatus.Done"/> or <see cref="DigestRunStatus.Failed"/>), the counts and finished_at. False when the owner has no such run.</summary>
@@ -140,8 +146,8 @@ public interface IKnowledgeStore
     /// <summary>The items linked to the topic (<c>item-topic</c>) after the item <paramref name="afterItemId"/>, in the order they joined the topic. All of them when it is null or no longer linked.</summary>
     Task<IReadOnlyList<CaptureItem>> ListItemsAfterAsync(KnowledgeOwner owner, string topicId, string? afterItemId, CancellationToken cancellationToken);
 
-    /// <summary>The number of items with a summary that have no <c>item-topic</c> link of the owner.</summary>
-    Task<int> CountItemsWithoutTopicAsync(KnowledgeOwner owner, CancellationToken cancellationToken);
+    /// <summary>The items of the scope with a summary and no <c>item-topic</c> link of the scope's owner.</summary>
+    Task<int> CountItemsWithoutTopicAsync(OwnerScope scope, CancellationToken cancellationToken);
 
     /// <summary>
     /// Finds the entity of this type by name or alias (case-insensitive) or creates it, and adds the aliases it lacks. A merged entity resolves to its target.

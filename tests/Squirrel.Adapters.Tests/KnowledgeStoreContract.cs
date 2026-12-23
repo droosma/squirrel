@@ -20,14 +20,33 @@ public abstract class KnowledgeStoreContract
 
     private ICaptureStore items = null!;
 
+    private static OwnerScope Scope(KnowledgeOwner o) => new(new ItemOwner(o.Provider, o.UserId), IncludeUnowned: true);
+
+    [Fact]
+    public async Task A_digest_run_names_its_owner_and_items_of_another_user_are_not_counted()
+    {
+        var (items, k) = await EmptyStoresAsync();
+        await items.CreateIfAbsentAsync(Item("mine") with { Summary = "s", Owner = new ItemOwner(Me.Provider, Me.UserId) }, Ct);
+        await items.CreateIfAbsentAsync(Item("theirs") with { Summary = "s", Owner = new ItemOwner(Other.Provider, Other.UserId) }, Ct);
+        await items.CreateIfAbsentAsync(Item("unowned") with { Summary = "s" }, Ct);
+        var (run, _) = await k.RequestDigestRunAsync(Other, Ct);
+
+        Assert.Equal(Other, await k.GetDigestRunOwnerAsync(run.Id, Ct));
+        Assert.Null(await k.GetDigestRunOwnerAsync("unknown", Ct));
+        Assert.Equal(2, await k.CountItemsWithoutTopicAsync(Scope(Me), Ct));
+        Assert.Equal(1, await k.CountItemsWithoutTopicAsync(Scope(Other) with { IncludeUnowned = false }, Ct));
+    }
+
+    private static CaptureItem Item(string id) => new(id, 2, "https://example.com/" + id, null, null, null, "web", "captured", "2026-11-01T00:00:00.000Z",
+        "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z");
+
     private async Task<IKnowledgeStore> StoreWithItemsAsync(params string[] ids)
     {
         var (store, knowledge) = await EmptyStoresAsync();
         items = store;
         foreach (var id in ids)
         {
-            await items.CreateIfAbsentAsync(new CaptureItem(id, 2, "https://example.com/" + id, null, null, null, "web", "captured", "2026-11-01T00:00:00.000Z",
-                "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z"), Ct);
+            await items.CreateIfAbsentAsync(Item(id), Ct);
         }
 
         return knowledge;
@@ -125,12 +144,12 @@ public abstract class KnowledgeStoreContract
         }
 
         var topic = await TopicAsync(k, "Rust");
-        Assert.Equal(2, await k.CountItemsWithoutTopicAsync(Me, Ct));
+        Assert.Equal(2, await k.CountItemsWithoutTopicAsync(Scope(Me), Ct));
 
         await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "a", topic.Id, "model", "a"), Ct);
 
-        Assert.Equal(1, await k.CountItemsWithoutTopicAsync(Me, Ct));
-        Assert.Equal(2, await k.CountItemsWithoutTopicAsync(Other, Ct)); // the link is the owner's
+        Assert.Equal(1, await k.CountItemsWithoutTopicAsync(Scope(Me), Ct));
+        Assert.Equal(2, await k.CountItemsWithoutTopicAsync(Scope(Other), Ct)); // the link is the owner's
     }
 
     [Fact]

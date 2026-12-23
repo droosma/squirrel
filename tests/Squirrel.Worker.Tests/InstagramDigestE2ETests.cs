@@ -129,7 +129,7 @@ public class InstagramDigestE2ETests : IAsyncLifetime
         ]);
         var runner = new PipelineRunner(registry, items, content, steps, TimeProvider.System, NullLogger<PipelineRunner>.Instance);
         var processor = new JobProcessor(queue, items, steps, runner, new WorkerOptions(), TimeProvider.System, NullLogger<JobProcessor>.Instance,
-            [new TopicDigestJob(knowledge, claude, new KnowledgeOptions(Me), claudeOptions)]);
+            [new TopicDigestJob(knowledge, claude, new OwnerPolicy(new ItemOwner("github", "1")), claudeOptions)]);
         return new Rig
         {
             Processor = processor,
