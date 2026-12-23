@@ -193,7 +193,7 @@ Claude never gets tools (D21). The worker does all fetching through `SafeConnect
 - For `confirmed` and `guess` it writes `url` to the entity with `SetEntityCheckAsync`, with entity status `confirmed` or `unconfirmed`. A guess is never stored as `confirmed`.
 - A GitHub error ends the step `done` with `error`; a tool without an answer is `none`. A login or usage-limit failure of the call gives `blocked-auth` or `blocked-quota`, as for `distil`.
 
-**`confirm`** (handler `EntityConfirm`, D92) is an optional step after `repos`, in lane `knowledge`. It does not change an entity whose `url` and status `repos` set in this run, also not a `skill` or `concept`.
+**`confirm`** (handler `EntityConfirm`, D92) is an optional step after `repos`, in lane `knowledge`. It never changes an entity that has a `url` and status `unconfirmed`, or a `skill` that has a `url`. So a guess of `repos` stays a guess and a `skill` keeps its repository, also in a run that does not run `repos` (`fromStep: confirm`).
 - `book`: Open Library and Google Books (key from the environment variable `GoogleBooks__ApiKey`; Open Library gets a descriptive User-Agent; verified 2026-12-11: unidentified 1 request/s, identified 3/s).
 - `project` with a GitHub URL: the GitHub API, as `GitHubLinks` does.
 - `skill`: status `unverified`.
@@ -212,7 +212,7 @@ Claude never gets tools (D21). The worker does all fetching through `SafeConnect
 A `guess` gives no item. Addresses are made canonical: `https://github.com/<owner>/<repo>` and `https://www.youtube.com/watch?v=<id>`. Other GitHub and YouTube pages are ignored, and so is the source item's own address. For each address:
 
 1. Use the item of the same owner with that canonical address (owner-scoped list search, exact compare, archived items too). Such an item stays unchanged.
-2. Else, when an earlier `found` result of the source item lists the address, the user deleted that item: skip it (`deleted`), do not make it again.
+2. Else, when an earlier `found` result of the source item lists the address with an `itemId` or as `deleted`, the user deleted that item: skip it (`deleted`), do not make it again. An address that was only skipped for a limit (`limit`, `daily-limit`) never had an item and is tried again.
 3. Else make an item: `client` `squirrel/found`, the owner of the source item, no note, `capturedAt` now, and an id made from owner and address, so a second run or a parallel one makes no double.
 
 Then add the `mentions` edge from the source item to that item ("Knowledge store"), and queue a new item. The order of writes is that of a capture (store, then queue in the lane of its source type), but it **never** adds a reading queue entry.
