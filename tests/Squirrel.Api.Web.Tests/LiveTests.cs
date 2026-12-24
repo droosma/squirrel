@@ -184,6 +184,20 @@ public sealed class LiveTests : IDisposable
         }
     }
 
+    /// <summary>The calls once no tick is still due. <see cref="AdvanceUntil"/> can leave one behind, and only an idle loop gives an exact count.</summary>
+    private async Task<int> IdleCalls()
+    {
+        using var cts = new CancellationTokenSource(5000);
+        int calls;
+        do
+        {
+            calls = store.Calls;
+            await Task.Delay(100, cts.Token);
+        }
+        while (store.Calls != calls);
+        return calls;
+    }
+
     [Theory]
     [InlineData(null, "https://localhost", "401")]
     [InlineData("github:7", "https://localhost", "403")]
@@ -311,23 +325,24 @@ public sealed class LiveTests : IDisposable
     [Fact]
     public async Task Two_sockets_of_one_user_share_the_reads_and_both_hear_of_a_capture()
     {
+        // An item that already runs gives each socket one progress message on its first tick: it shows that the socket is on the loop.
+        var running = Item("p", "processing", new("summarise", 1, 2));
+        const string runningMessage = """{"type":"progress","id":"p","status":"processing","progress":{"step":"summarise","index":1,"total":2}}""";
+        SetItems(running);
         using var socketA = await Connect("github:42");
-        await WaitForCalls(1); // A is on the loop; its first tick only fills its seen set
+        Assert.Equal(runningMessage, await Receive(socketA));
         using var socketB = await Connect("github:42");
+        var firstOfB = Receive(socketB);
+        await AdvanceUntil(() => firstOfB.IsCompleted);
+        Assert.Equal(runningMessage, await firstOfB);
 
-        // Two ticks put B on the loop even when the first tick after its connect missed it. The scope is read once
-        // per tick, not once per socket: the two sockets of one user share the read pair.
-        var calls = store.Calls;
-        time.Advance(LiveProgressHub.Interval);
-        await WaitForCalls(calls + 1);
-        time.Advance(LiveProgressHub.Interval);
-        await WaitForCalls(calls + 2);
-        Assert.Equal(calls + 2, store.Calls);
-
-        SetItems(Item("a1", "captured", null, new ItemOwner("github", "42")));
-        await Tick(calls + 3);
+        // The scope is read once per tick, not once per socket: the two sockets of one user share the read pair.
+        var calls = await IdleCalls();
+        SetItems(Item("a1", "captured", null, new ItemOwner("github", "42")), running);
+        await Tick(calls + 1);
         Assert.Equal("""{"type":"created","id":"a1"}""", await Receive(socketA));
         Assert.Equal("""{"type":"created","id":"a1"}""", await Receive(socketB));
+        Assert.Equal(calls + 1, store.Calls); // the sends come after all reads of a tick
     }
 
     private IAskStore Asks => host.Factory.Services.GetRequiredService<IAskStore>();
