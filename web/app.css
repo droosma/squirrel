@@ -344,7 +344,7 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
 /* Welcome page and sign-in buttons. */
 .welcome { text-align: center; padding: 1.5rem 0; }
 .welcome h1 { font-family: Fraunces, Georgia, serif; font-weight: 600; font-size: 2.2rem; margin: 0.25rem 0; }
-.welcome svg { display: block; margin: 0 auto; }
+.welcome .squirrel img { margin: 0 auto; }
 .welcome .voice { font-size: 1.1rem; }
 .saved-row { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.5rem; }
 .saved-row .voice { margin: 0; }
@@ -365,7 +365,7 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
 }
 .oauth-github { background: #24292f; border-color: #57606a; color: #fff; }
 
-.run-progress, .run-art { display: flex; align-items: center; gap: 12px; margin-top: 4px; color: var(--muted); }
+.run-progress, .run-art { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--muted); }
 .run-col { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 5px; }
 .step-label { font-size: 14px; font-weight: 600; color: var(--fg); }
 .run-col .voice { font-size: 14px; }

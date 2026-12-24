@@ -408,7 +408,7 @@ function serverItem(item) {
   const links = linksList(item);
   if (links) li.append(links);
   li.append(itemActions(item, li));
-  if (isProblem(item.status)) setRowArt(li, 'stuck', 56, item);
+  if (isProblem(item.status)) setRowArt(li, 'stuck', item);
   showSuggestions(li, item);
   if (!isFinal(item.status)) watchItem(li, item);
   return li;
@@ -570,14 +570,16 @@ function tagsAfterSummary(li) {
 const QUEUED_VOICE = 'Queued… got it.';
 const tail = (li) => li.querySelector(':scope > .row-tail'); // the insert point: everything above it is the card body
 
+const ROW_ART_WIDTH = 158;
+
 // The art box: the squirrel on the left, one column on its right. A problem row adds the help text and Retry to the column.
-function artBox(state, width, item, li) {
+function artBox(state, item, li) {
   const box = line('run-art', '', 'div');
   box.dataset.state = state;
   const col = line('run-col', '', 'div');
   col.append(line('voice', VOICE[state]));
   if (state === 'stuck') col.append(...reasonLines(item), ...(showsRetry(item.status) ? [retryButton(item, li, li.querySelector('p.status'))] : []));
-  box.append(...(state === 'stuck' ? [col] : [squirrelArt(document, state, width), col])); // a problem row has no squirrel
+  box.append(squirrelArt(document, state, ROW_ART_WIDTH), col);
   return box;
 }
 
@@ -607,7 +609,7 @@ async function startReprocess(item, li, message, from) {
 }
 
 // The art that sits on the row itself, outside the run box: Stuck for a problem row, Stashed for a row that just settled.
-function setRowArt(li, state, width, item) {
+function setRowArt(li, state, item) {
   const old = li.querySelector(':scope > .run-art');
   if (old?.dataset.state === state) {
     if (item) {
@@ -617,11 +619,11 @@ function setRowArt(li, state, width, item) {
     return;
   }
   old?.remove();
-  if (state) tail(li).before(artBox(state, width, item, li));
+  if (state) tail(li).before(artBox(state, item, li));
 }
 
 function showStashed(li) {
-  setRowArt(li, 'stashed', 78);
+  setRowArt(li, 'stashed');
   setTimeout(() => li.querySelector(':scope > .run-art[data-state="stashed"]')?.remove(), STASH_MS);
 }
 
@@ -641,8 +643,8 @@ function showBar(li, item) {
   const state = [null, 'stuck'].includes(squirrelFor(item.status)) ? 'holding' : squirrelFor(item.status); // a queued retry of a problem row is not stuck
   if (box.dataset.state !== state) {
     box.dataset.state = state;
-    box.querySelector('svg')?.remove();
-    box.prepend(squirrelArt(document, state, state === 'holding' ? 56 : 78)); // a queued row gets the small Holding squirrel
+    box.querySelector('.squirrel')?.remove();
+    box.prepend(squirrelArt(document, state, ROW_ART_WIDTH));
   }
   const queued = item.status === 'captured';
   box.querySelector('.voice').textContent = queued ? QUEUED_VOICE : VOICE[state];
@@ -690,7 +692,7 @@ function applyItem(li, item) {
   else if (fresh) (li.querySelector(':scope > .url') ?? heading).after(fresh);
   tagsAfterSummary(li);
   showSuggestions(li, item);
-  if (isProblem(item.status)) setRowArt(li, 'stuck', 56, item);
+  if (isProblem(item.status)) setRowArt(li, 'stuck', item);
   const panel = li.querySelector('.step-details');
   if (panel && !panel.hidden) panel.replaceChildren(...stepLines(item.steps).map((text) => line('', text, 'li')));
 }
