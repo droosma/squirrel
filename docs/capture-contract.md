@@ -748,14 +748,15 @@ The answer holds every name of the table except `instanceOwner`, and `Cache-Cont
 { "settings": {
     "claude.token":  { "source": "stored", "isSet": true, "last4": "9f3a", "updatedAt": "2026-12-23T12:00:00.000Z" },
     "publicAddress": { "source": "server", "isSet": true, "value": "https://squirrel.example.com" },
-    "media.enabled": { "source": "server", "isSet": null } } }
+    "media.enabled": { "source": "server", "isSet": true },
+    "speech.key":    { "source": "server", "isSet": null } } }
 ```
 
 | Field | Meaning |
 |---|---|
 | `source` | `stored`: a stored value counts. `server`: no stored value counts, so the server value does. |
-| `isSet` | Whether there is a value. With `server`, the web host cannot read the files of the worker: for `claude.token`, `media.enabled`, `speech.endpoint` and `speech.key` it is `null` (unknown). |
-| `value` | Only for a name that is not secret, when `isSet` is true: a string, or a boolean for `media.enabled`. |
+| `isSet` | Whether there is a value. With `server`, the web host cannot read the files of the worker, so for `claude.token`, `media.enabled`, `speech.endpoint` and `speech.key` it is what the worker reports with its heartbeat (docs/pipeline-contract.md "Worker heartbeat"): `true`, `false`, or `null` (unknown) when there is no heartbeat of at most 2 minutes old, or it does not say. |
+| `value` | Only for a name that is not secret, when `isSet` is true: a string, or a boolean for `media.enabled`. Absent when the worker reports `isSet`: it never sends a value. |
 | `last4` | Only for a stored secret of at least 12 characters: its last 4 characters. |
 | `updatedAt` | Only with `stored`: when the value was saved, in the timestamp format of `capturedAt`. |
 

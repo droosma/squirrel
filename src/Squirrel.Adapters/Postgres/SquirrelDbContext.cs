@@ -311,6 +311,14 @@ public sealed class WorkerHeartbeatRow
     public string? MediaState { get; set; }
 
     public string? MediaReason { get; set; }
+
+    public bool? ClaudeTokenSet { get; set; }
+
+    public bool? MediaEnabledSet { get; set; }
+
+    public bool? SpeechEndpointSet { get; set; }
+
+    public bool? SpeechKeySet { get; set; }
 }
 
 /// <summary>One stored setting (SettingsStore).</summary>

@@ -662,6 +662,12 @@ Index `(owner_provider, owner_user_id, created_at desc)`. No foreign key to `cap
 
 ## Worker heartbeat (D37, BUG-8)
 
-The worker writes a heartbeat every 30 seconds: PostgreSQL table `worker_heartbeats` (`worker` = `pipeline`, `beat_at`, `media_state`, `media_reason`).
+The worker writes a heartbeat every 30 seconds: PostgreSQL table `worker_heartbeats` (`worker` = `pipeline`, `beat_at`, `media_state`, `media_reason`, and the four columns below).
+The beat also says, without any value, whether the server configuration of the worker sets each of these, stored settings not counted: `claude_token_set`, `media_enabled_set`, `speech_endpoint_set`, `speech_key_set` (nullable boolean, null = unknown). The web host shows them in `GET /api/settings` (capture contract "Settings"). The worker reads them once at start; a settings change restarts it, so they are read again then.
+
+- Media and speech: whether `Media:Enabled`, `Media:AzureSpeech:Endpoint` and `Media:AzureSpeech:Key` (or the older `YouTube:*` keys, D84) have a value.
+- Claude token, with a Claude user (`SQUIRREL_CLAUDE_USER`, D82): the worker cannot read `claude.env`, so it runs `squirrel-claude-run.sh --check-token` as that user. It reads `claude.env` only, never the token file of a stored token, and prints only `set` or `not set`. A check that fails, takes more than 10 seconds or prints anything else gives null.
+- Claude token without a Claude user (a dev PC): whether `CLAUDE_CODE_OAUTH_TOKEN` has a value.
+
 `media_state` is `off` (media is off), `downloading` (the model is missing, D129), `ready` (the media handlers run) or `failed` (the model is missing and the download failed; `media_reason` says why). A beat of an older release has no state.
 The web host's `/health` (on PostgreSQL) has a check `worker`: `Healthy` when the latest beat is at most 2 minutes old, else `Degraded` (the HTTP status stays 200). The detailed answer adds `worker` = `{ "lastBeatAt": "...", "ageSeconds": n, "media": "off" }`, or null when no worker ever wrote one. `media` is the media state and is left out when the beat has none; with `failed`, `mediaReason` follows.

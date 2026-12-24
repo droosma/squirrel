@@ -10,7 +10,7 @@ namespace Squirrel.Api.Web;
 /// of a secret. The setup routes (<see cref="SetupEndpoints"/>) use the same methods.
 /// </summary>
 public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IConfiguration config, ILoginAppCheck loginApps,
-    RestartHold restart, TimeProvider time, ILogger<SettingsEndpoints> logger)
+    RestartHold restart, IHeartbeatStore heartbeats, TimeProvider time, ILogger<SettingsEndpoints> logger)
 {
     private const string PublicAddress = "publicAddress";
     private const string MediaEnabled = "media.enabled";
@@ -18,7 +18,7 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
     private const string SpeechEndpoint = "speech.endpoint";
     private const string SpeechKey = "speech.key";
 
-    /// <summary>Settings that the server files of the worker give, which the web host cannot read.</summary>
+    /// <summary>Settings that the server files of the worker give, which the web host cannot read; the worker says whether they are set.</summary>
     private static readonly string[] WorkerSettings = [ClaudeToken, MediaEnabled, SpeechEndpoint, SpeechKey];
 
     private static readonly (string Provider, string Entry, string Id, string Secret)[] Logins =
@@ -39,7 +39,10 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
     public async Task<IReadOnlyDictionary<string, object>> ViewAllAsync(CancellationToken ct)
     {
         var stored = await ReadStoredAsync(ct);
-        return Definitions.Keys.ToDictionary(name => name, name => (object)View(name, stored));
+        // What the worker says of its server files. A stale beat says nothing: the files can have changed since.
+        var beat = await heartbeats.LastBeatAsync(WorkerHeartbeat.Pipeline, ct);
+        var worker = beat is not null && time.GetUtcNow() - beat.At <= WorkerHeartbeat.MaxAge ? beat.Server : null;
+        return Definitions.Keys.ToDictionary(name => name, name => (object)View(name, stored, worker));
     }
 
     /// <summary>The public address that counts: the stored one, else the server value.</summary>
@@ -274,16 +277,23 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
         return host is null ? null : "https://" + host;
     }
 
-    private Dictionary<string, object?> View(string name, IReadOnlyDictionary<string, (StoredSetting Setting, string Value)> stored)
+    private Dictionary<string, object?> View(string name, IReadOnlyDictionary<string, (StoredSetting Setting, string Value)> stored,
+        ServerSettings? worker)
     {
         var secret = Definitions[name].Secret;
         var isStored = stored.TryGetValue(name, out var kept);
-        var unknown = !isStored && WorkerSettings.Contains(name);
-        var value = isStored ? kept.Value : unknown ? null : ServerValue(name);
+        var fromWorker = !isStored && WorkerSettings.Contains(name);
+        var value = isStored ? kept.Value : fromWorker ? null : ServerValue(name);
         var view = new Dictionary<string, object?>
         {
             ["source"] = isStored ? "stored" : "server",
-            ["isSet"] = unknown ? null : !string.IsNullOrEmpty(value),
+            ["isSet"] = fromWorker ? name switch
+            {
+                ClaudeToken => worker?.ClaudeToken,
+                MediaEnabled => worker?.MediaEnabled,
+                SpeechEndpoint => worker?.SpeechEndpoint,
+                _ => worker?.SpeechKey,
+            } : !string.IsNullOrEmpty(value),
         };
         if (!secret && !string.IsNullOrEmpty(value))
         {

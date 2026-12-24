@@ -126,6 +126,12 @@ chmod 0755 /usr/local/bin/fake-claude
 claude_sees() { su -s /bin/sh squirrel-worker -c "doas -u squirrel-claude $LAUNCHER /usr/local/bin/fake-claude"; }
 seen="$(claude_sees)"
 check "token: no stored token, claude gets the value of claude.env" '[ "$seen" = tok-test ]'
+token_check() { su -s /bin/sh squirrel-worker -c "doas -u squirrel-claude $LAUNCHER --check-token"; }
+check "token check: claude.env with a token is set" '[ "$(token_check)" = set ]'
+cp -p /etc/squirrel/claude.env /tmp/claude.env.keep
+sed -i '/^CLAUDE_CODE_OAUTH_TOKEN=/d' /etc/squirrel/claude.env
+check "token check: claude.env without a token is not set" '[ "$(token_check)" = "not set" ]'
+cp -p /tmp/claude.env.keep /etc/squirrel/claude.env
 stored='sk-ant-a'\''b"c$HOME$(id)`id`\n-end'
 printf '%s\n' "$stored" | su -s /bin/sh squirrel-worker -c "umask 027; cat > $TOKEN"
 seen="$(claude_sees)"
