@@ -305,6 +305,29 @@ public class WorkerHostTests
         }
     }
 
+    [Theory]
+    [InlineData("github:1", true)]
+    [InlineData(null, false)]
+    public void The_found_step_is_last_needs_a_knowledge_owner_and_binds_its_options(string? owner, bool registered)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Settings)
+        {
+            ["Knowledge:Owner"] = owner, ["Found:Enabled"] = "false", ["Found:MaxPerItem"] = "2", ["Found:MaxPerDay"] = "3",
+        });
+        builder.Services.AddSquirrelStorage(builder.Configuration);
+        builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
+        using var host = builder.Build();
+        var last = new HandlerRegistry(host.Services.GetServices<IHandler>()).Plan(Items.New("a"))[^1];
+
+        Assert.Equal(registered, last.Step == PipelineSteps.Found);
+        if (registered)
+        {
+            Assert.IsType<FoundItems>(last.Handler);
+            Assert.Equal("enabled=False\nmaxPerItem=2\nmaxPerDay=3", last.Handler!.Configuration);
+        }
+    }
+
     /// <summary>#560: an item without an owner belongs to Auth:Owner, also when Knowledge:Owner names another user.</summary>
     [Fact]
     public async Task The_distil_step_puts_an_item_without_an_owner_in_the_graph_of_the_auth_owner()

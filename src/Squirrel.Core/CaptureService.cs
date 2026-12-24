@@ -179,7 +179,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
             return null;
         }
 
-        await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Reprocess, fromStep, Lane: fromStep is PipelineSteps.Follow or PipelineSteps.Distil or PipelineSteps.Repos or PipelineSteps.Confirm ? QueueLanes.Knowledge : QueueLanes.For(item.SourceType, item.Url)), cancellationToken);
+        await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Reprocess, fromStep, Lane: PipelineSteps.IsKnowledge(fromStep) ? QueueLanes.Knowledge : QueueLanes.For(item.SourceType, item.Url)), cancellationToken);
         return new CaptureResponse(id, item.Status);
     }
 

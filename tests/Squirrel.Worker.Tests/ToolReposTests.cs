@@ -350,7 +350,7 @@ public class ToolReposTests
 
         Assert.Equal(PipelineSteps.Repos, step.Step);
         Assert.Equal([Artifacts.Tools, Artifacts.Text], step.Inputs);
-        Assert.Equal([PipelineSteps.Distil, PipelineSteps.Repos, PipelineSteps.Confirm], PipelineSteps.InOrder.TakeLast(3));
+        Assert.Equal([PipelineSteps.Distil, PipelineSteps.Repos, PipelineSteps.Confirm, PipelineSteps.Found], PipelineSteps.InOrder.TakeLast(4));
         Assert.Contains(new HandlerRegistry([step]).Plan(Items.New("a")), p => p.Step == PipelineSteps.Repos);
         Assert.DoesNotContain(new HandlerRegistry([]).Plan(Items.New("a")), p => p.Step == PipelineSteps.Repos);
     }

@@ -352,9 +352,13 @@ public static class PipelineSteps
     public const string Distil = "distil";
     public const string Repos = "repos";
     public const string Confirm = "confirm";
+    public const string Found = "found";
     public const string Pipeline = "pipeline";
 
-    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links, Follow, Distil, Repos, Confirm];
+    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links, Follow, Distil, Repos, Confirm, Found];
+
+    /// <summary>The steps that run only in a job of lane <see cref="QueueLanes.Knowledge"/> (D83).</summary>
+    public static bool IsKnowledge(string? step) => step is Follow or Distil or Repos or Confirm or Found;
 }
 
 /// <summary>Artifact names in the content store (docs/pipeline-contract.md, "Artifacts").</summary>

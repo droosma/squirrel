@@ -118,6 +118,10 @@ public static class WorkerSetup
                 return new ToolRepos(sp.GetRequiredService<IClaudeCli>(), client, new RepoCandidates(client), sp.GetRequiredService<IKnowledgeStore>(),
                     owner, sp.GetRequiredService<ClaudeOptions>());
             });
+            var found = config.GetSection("Found").Get<FoundOptions>() ?? new FoundOptions();
+            services.AddSingleton<IHandler>(sp => new FoundItems(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
+                sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IProcessingQueue>(), sp.GetRequiredService<IKnowledgeStore>(), owner,
+                found, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<FoundItems>>()));
             services.AddSingleton(knowledgeOptions);
             services.AddSingleton<IKindJob, TopicDigestJob>();
             services.AddSingleton<IKindJob, DistilBackfillJob>();

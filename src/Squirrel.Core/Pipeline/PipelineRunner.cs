@@ -33,7 +33,7 @@ public sealed class PipelineRunner(
 
     /// <summary>
     /// Runs the plan for the item. <paramref name="fromStep"/> starts at that step when the content store holds what it needs.
-    /// The steps <see cref="PipelineSteps.Follow"/>, <see cref="PipelineSteps.Distil"/>, <see cref="PipelineSteps.Repos"/> and <see cref="PipelineSteps.Confirm"/> run only in a job of lane <see cref="QueueLanes.Knowledge"/>: any other run stops before it and returns it as the follow-up step (D83).
+    /// The steps <see cref="PipelineSteps.Follow"/>, <see cref="PipelineSteps.Distil"/>, <see cref="PipelineSteps.Repos"/>, <see cref="PipelineSteps.Confirm"/> and <see cref="PipelineSteps.Found"/> run only in a job of lane <see cref="QueueLanes.Knowledge"/>: any other run stops before it and returns it as the follow-up step (D83).
     /// </summary>
     public async Task<PipelineResult> RunAsync(CaptureItem item, string? fromStep, CancellationToken cancellationToken, string? lane = null)
     {
@@ -51,7 +51,7 @@ public sealed class PipelineRunner(
         for (var index = start; index < plan.Count; index++)
         {
             var (step, handler) = plan[index];
-            if (step is PipelineSteps.Follow or PipelineSteps.Distil or PipelineSteps.Repos or PipelineSteps.Confirm && lane != QueueLanes.Knowledge)
+            if (PipelineSteps.IsKnowledge(step) && lane != QueueLanes.Knowledge)
             {
                 followUp = step;
                 break;
