@@ -263,10 +263,12 @@ public class DisplayTitleTests
     }
 
     [Fact]
-    public void The_first_confirmed_link_title_wins_over_the_extracted_title()
+    public void The_summary_title_wins_over_the_first_confirmed_link_title_and_that_over_the_extracted_title()
     {
         ItemLink[] links = [new("https://a", "rejected", "skip"), new("https://b", LinkStatus.Confirmed, "repo")];
-        Assert.Equal("repo", PipelineRunner.DisplayTitleFor(links, "summary", "page"));
+        Assert.Equal("summary", PipelineRunner.DisplayTitleFor(links, "summary", "page"));
+        Assert.Equal("repo", PipelineRunner.DisplayTitleFor(links, "   ", "page"));
+        Assert.Equal("repo", PipelineRunner.DisplayTitleFor(links, null, "page"));
         Assert.Equal("page", PipelineRunner.DisplayTitleFor(links[..1], null, " page "));
     }
 

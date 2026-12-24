@@ -34,6 +34,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Changed
 
+- The heading of an item is the title from the summary, also when the post links a repository (#674). The repository name is the heading only when the summary gives no title. Stored headings stay until the next run of the item.
 - `squirrel.sh --update <ctid>` on the Proxmox host now protects your data: it waits until no job runs, makes a database backup and takes a container snapshot before it updates. It deletes the snapshot after a good update and keeps it, with instructions, after a failed one. It does nothing when the release is current, and on a terminal it asks `Continue?` first; `--yes` skips that (#579).
 - A self-hosted server now decides access from its user table (#587). At the first start it copies `Auth__AllowedUsers` into the empty table, so nobody loses access; the instance owner becomes admin, else the first entry. After that, a change of the setting does nothing; an admin manages users on the Settings page.
 - The Proxmox host script refuses a bad variable, a static `var_net` without `var_gateway`, and a client id without its secret on an unattended install (#577).
