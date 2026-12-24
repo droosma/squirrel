@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Security.Cryptography;
-using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Squirrel.Adapters;
@@ -37,16 +36,17 @@ public sealed class SetupClaim(ISetupStore setup, IDataProtectionProvider protec
                 return RequestGuards.TooLarge();
             }
 
-            if (Provider(body) is not { } provider)
+            var provider = SetupUnlock.TextProperty(body, "provider");
+            if (provider is not (SquirrelAuth.MicrosoftProvider or SquirrelAuth.GitHubProvider))
             {
-                return Error(StatusCodes.Status400BadRequest, "invalid-body", "The body must be a JSON object with the provider \"aad\" or \"github\".");
+                return SetupUnlock.Error(StatusCodes.Status400BadRequest, "invalid-body", "The body must be a JSON object with the provider \"aad\" or \"github\".");
             }
 
             var address = await settings.PublicAddressAsync(ct);
             if (await schemes.GetSchemeAsync(provider) is null
                 || !Uri.TryCreate(address, UriKind.Absolute, out var parsed) || parsed.Scheme != Uri.UriSchemeHttps)
             {
-                return Error(StatusCodes.Status409Conflict, "no-login", "This login or the public address is not active yet.");
+                return SetupUnlock.Error(StatusCodes.Status409Conflict, "no-login", "This login or the public address is not active yet.");
             }
 
             // The setup gate set the feature: setup is open.
@@ -119,25 +119,4 @@ public sealed class SetupClaim(ISetupStore setup, IDataProtectionProvider protec
             return null;
         }
     }
-
-    private static string? Provider(string body)
-    {
-        try
-        {
-            using var json = JsonDocument.Parse(body);
-            return json.RootElement.ValueKind == JsonValueKind.Object
-                && json.RootElement.TryGetProperty("provider", out var provider) && provider.ValueKind == JsonValueKind.String
-                && provider.GetString() is SquirrelAuth.MicrosoftProvider or SquirrelAuth.GitHubProvider
-                    ? provider.GetString()
-                    : null;
-        }
-        catch (Exception e) when (e is JsonException or InvalidOperationException)
-        {
-            // InvalidOperationException: a lone surrogate in the text.
-            return null;
-        }
-    }
-
-    private static IResult Error(int status, string code, string message) =>
-        Results.Json(new ErrorResponse(code, message), SquirrelJson.Options, statusCode: status);
 }
