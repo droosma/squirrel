@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Squirrel.Adapters;
 using Squirrel.Api.Web;
 using Squirrel.Core;
 
@@ -206,6 +207,31 @@ public sealed class SetupClaimTests : IDisposable
             .ToDictionary(u => u.GetProperty("userId").GetString()!, u => u.GetProperty("login").GetString());
         Assert.Equal("octocat", users["42"]);
         Assert.Null(users["43"]); // not signed in yet
+    }
+
+    [Fact]
+    public async Task A_failed_write_of_the_login_keeps_the_sign_in_and_the_next_one_stores_it()
+    {
+        var store = new UserAccessTests.SwitchStore { FailLogin = true };
+        var host = Host(("Auth:AllowedUsers", "github:42")).WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<IUserStore>(store);
+                // The in-memory setup store needs the in-memory user store itself; this sign-in does not use setup.
+                services.AddSingleton<ISetupStore>(new InMemorySetupStore(clock, new InMemoryUserStore(), new InMemorySettingsStore()));
+            }));
+        disposables.Add(host);
+
+        var client = await SignIn(host, "/.auth/login/github", "42");
+
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/captures")).StatusCode);
+        Assert.Null(Assert.Single(await Users(host)).Login);
+        Assert.Contains(logs.Lines, line => line.Contains("Storing the login of github:42 failed."));
+
+        store.FailLogin = false;
+        await SignIn(host, "/.auth/login/github", "42");
+
+        Assert.Equal("octocat", Assert.Single(await Users(host)).Login);
     }
 
     [Fact]

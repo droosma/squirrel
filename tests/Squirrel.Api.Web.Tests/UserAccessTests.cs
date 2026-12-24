@@ -206,14 +206,16 @@ public sealed class UserAccessTests
         Assert.Equal("OK", await Get("/api/captures", "github:42"));
     }
 
-    /// <summary>The in-memory user store, with switches that make the list read throw or hang.</summary>
-    private sealed class SwitchStore : IUserStore
+    /// <summary>The in-memory user store, with switches that make the list read throw or hang, or the login write throw.</summary>
+    internal sealed class SwitchStore : IUserStore
     {
         private readonly InMemoryUserStore inner = new();
 
         public bool Fail { get; set; }
 
         public bool Hang { get; set; }
+
+        public bool FailLogin { get; set; }
 
         public async Task<IReadOnlyList<AppUser>> ListAsync(CancellationToken ct)
         {
@@ -227,7 +229,8 @@ public sealed class UserAccessTests
 
         public Task<int> SeedAsync(IReadOnlyList<AppUser> users, CancellationToken ct) => inner.SeedAsync(users, ct);
         public Task<bool> AddAsync(AppUser user, CancellationToken ct) => inner.AddAsync(user, ct);
-        public Task FillLoginAsync(string provider, string userId, string login, CancellationToken ct) => inner.FillLoginAsync(provider, userId, login, ct);
+        public Task FillLoginAsync(string provider, string userId, string login, CancellationToken ct) =>
+            FailLogin ? throw new InvalidOperationException("user store down") : inner.FillLoginAsync(provider, userId, login, ct);
         public Task<UserChange> SetRoleAsync(string provider, string userId, UserRole role, CancellationToken ct) => inner.SetRoleAsync(provider, userId, role, ct);
         public Task<UserChange> SetStatusAsync(string provider, string userId, UserStatus status, CancellationToken ct) => inner.SetStatusAsync(provider, userId, status, ct);
         public Task<UserChange> DeleteAsync(string provider, string userId, CancellationToken ct) => inner.DeleteAsync(provider, userId, ct);
