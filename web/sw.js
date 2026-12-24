@@ -8,7 +8,7 @@
 // 3. Updates (D44): a new version waits. The page decides when it activates (SKIP_WAITING, see lib/update.js).
 // 4. Sync: post records in state pending-sync to /api/captures (see lib/sync.js).
 //    A synced record is deleted locally. The list page shows it from the server from then on.
-import { artResponse, isStaleCache } from './lib/art-cache.js';
+import { ART_NUMBER, artCacheName, artResponse, isStaleCache } from './lib/art-cache.js';
 import { buildCapture, STATE } from './lib/capture.js';
 import { idbStore, putRecord } from './lib/db.js';
 import { cacheNameFor, isVersioned, routeFor } from './lib/sw-rules.js';
@@ -83,17 +83,33 @@ const NAVIGATION_TIMEOUT_MS = 3000;
 // /icons/ holds only the favicon and the manifest icons.
 const NETWORK_ROUTES = ['/api/*', '/.auth/*', '/health', '/icons/*'];
 
-function addNetworkRoutes(event) {
+// The requests this worker answers from a cache must not start it during a switch either (D53). While it does not
+// run, the browser takes them from that cache itself; on a miss, from the network. Not the pages: a navigation starts
+// the worker, so on a normal load it runs and the rules of the fetch handler apply.
+const CACHE_ROUTES = [
+  // Only with a known version: with an unknown one the network comes first. search '': the cache has bare paths.
+  ...(VERSIONED ? SHELL_FILES.filter((path) => path !== '/' && !path.endsWith('.html'))
+    .map((pathname) => ({ urlPattern: { pathname, search: '' }, cacheName: SHELL_CACHE })) : []),
+  { urlPattern: { pathname: `/art/${ART_NUMBER}/*`, search: '' }, cacheName: artCacheName(ART_NUMBER) },
+];
+
+function addStaticRoutes(event) {
   if (typeof event.addRoutes !== 'function' || typeof URLPattern !== 'function') return Promise.resolve();
-  return event.addRoutes(NETWORK_ROUTES.map((pathname) => ({ condition: { urlPattern: new URLPattern({ pathname }) }, source: 'network' })))
-    .catch((err) => console.warn('service worker: static routes not added', err));
+  // Two calls: a browser that refuses one kind of route still gets the other.
+  const add = (rules) => event.addRoutes(rules).catch((err) => console.warn('service worker: static routes not added', err));
+  return Promise.all([
+    add(NETWORK_ROUTES.map((pathname) => ({ condition: { urlPattern: new URLPattern({ pathname }) }, source: 'network' }))),
+    add(CACHE_ROUTES.map(({ urlPattern, cacheName }) => ({
+      condition: { urlPattern: new URLPattern(urlPattern), runningStatus: 'not-running' }, source: { cacheName },
+    }))),
+  ]);
 }
 
 // No skipWaiting here: pages loaded with the old version must not end up controlled by this one (D44).
 // cache: 'reload' skips the HTTP cache, so the new cache never gets a stale copy of a file.
 self.addEventListener('install', (event) => {
   event.waitUntil(Promise.all([
-    addNetworkRoutes(event),
+    addStaticRoutes(event),
     caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_FILES.map((path) => new Request(path, { cache: 'reload' })))),
   ]));
 });
