@@ -238,7 +238,7 @@ The `found` step also applies tags without a tap (capture contract "Automatic ta
 | A found item | the name of its tool (from the `found` result of the item it was found via; none when the address was no tool), then up to 3 of its suggested tags |
 | Any other | none |
 
-Each tag goes through the tag rules of the capture contract and the variant rule against the owner's existing tags (see `ClaudeCodeHeadless` under "Step results and history"). The tags of the user stay and come first, and the total is at most the tag limit of an item; what does not fit is dropped. The write uses the user-field update of the store, so a tag that the user adds at the same time is kept; `updatedAt` does not change. It happens once for each item: the `found` result records `tagsApplied`, and a later run adds nothing. So a removed tag stays away. The summary prompt asks for the broad subject tags first (for example `ai-skills`, `development`); this raises the version of `ClaudeCodeHeadless`.
+Each tag goes through the tag rules of the capture contract and the variant rule against the owner's existing tags (see `ClaudeCodeHeadless` under "Step results and history"). The tags of the user stay and come first, and the total is at most the tag limit of an item; what does not fit is dropped. The write uses the user-field update of the store, so a tag that the user adds at the same time is kept; `updatedAt` does not change. The step applies no tag, the tool names included, while the latest `summarise` result of the item is missing or not `done`; a later run applies them. It happens once for each item: the `found` result records `tagsApplied`, and a later run adds nothing. So a removed tag stays away. The summary prompt asks for the broad subject tags first (for example `ai-skills`, `development`); this raises the version of `ClaudeCodeHeadless`.
 
 ### Digest runs and backfill (D93, D94)
 
@@ -357,7 +357,7 @@ Each step result has the fields in the client contract ("Step results"), includi
 | `GitHubLinks` | `links=2` |
 | `KnowledgeDistil` | model, text cut (`maxTextChars=8000`), candidate limit (5), merge threshold (0.8), both system prompts, both JSON schemas |
 | `ToolRepos` | model, system prompt, JSON schema, candidate limit (8), thresholds (0.8, 0.5) |
-| `FoundItems` | `Found:Enabled`, `Found:MaxPerItem`, `Found:MaxPerDay` |
+| `FoundItems` | `Found:Enabled`, `Found:MaxPerItem`, `Found:MaxPerDay`. Handler version 2 (D136): the step applies the automatic tags and records `tagsApplied` |
 | `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt, maximum new tags (`maxNewTags=3`). Handler version 4 (D79) adds the note block to the input, so items get a new config hash. The note goes into the input in its own `<<<NOTE-nonce START>>>`/`END` block after the page block, with the same nonce. It is user data and never changes the task. An item without a note (or a blank one) gets the input without the block. A note edited by PATCH is read on the next run; nothing re-runs by itself. Handler version 6 (D136): the prompt asks for the broad subject tags first |
 
 A `pipeline` result (a worker-level result) has no handler configuration: `configHash` is null.

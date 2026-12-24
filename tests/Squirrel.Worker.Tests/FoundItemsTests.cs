@@ -309,6 +309,7 @@ public class FoundItemsTests
         string[] mine = [.. Enumerable.Range(1, 9).Select(i => $"t{i}")];
         var reel = await SaveTaggedAsync("reel", Reel, mine);
         await FourToolsAsync("reel");
+        await SuggestAsync("reel");
 
         await RunAsync(reel);
 
@@ -320,6 +321,7 @@ public class FoundItemsTests
     {
         var reel = await SaveAsync("reel", Reel);
         await FourToolsAsync("reel");
+        await SuggestAsync("reel");
         await items.UpdateAsync(new OwnerScope(Mine, IncludeUnowned: false), "reel", i => i with { Tags = ["mine"] }, Ct);
 
         // The run holds the item from before the edit.
@@ -333,6 +335,7 @@ public class FoundItemsTests
     {
         var reel = await SaveAsync("reel", Reel);
         await FourToolsAsync("reel");
+        await SuggestAsync("reel");
         await RunAsync(reel);
         await items.UpdateAsync(new OwnerScope(Mine, IncludeUnowned: false), "reel", i => i with { Tags = [.. i.Tags.Where(t => t != "gemini")] }, Ct);
 
@@ -358,6 +361,29 @@ public class FoundItemsTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData(StepStatus.BlockedQuota)]
+    [InlineData(StepStatus.BlockedAuth)]
+    [InlineData(StepStatus.Failed)]
+    public async Task The_tags_wait_for_a_summary_that_is_done(string? status)
+    {
+        var reel = await SaveAsync("reel", Reel);
+        await ToolsAsync("reel", ("icm", ToolStatus.None, null));
+        if (status is not null)
+        {
+            await items.AddAsync("reel", new CaptureStep(PipelineSteps.Summarise, "s", "1", status, null, null, null, "no", "failed-run"), Ct);
+        }
+
+        await RunAsync(reel);
+        Assert.Empty(await TagsAsync("reel"));
+
+        await SuggestAsync("reel", "development");
+        await RunAsync(reel);
+
+        Assert.Equal(["icm", "development"], await TagsAsync("reel"));
+    }
+
+    [Theory]
     [InlineData("https://example.com/article")]
     [InlineData(Reel)]
     public async Task An_item_without_tools_gets_no_tag(string url)
@@ -376,6 +402,7 @@ public class FoundItemsTests
         options.Enabled = false;
         var item = await SaveAsync("a", "https://example.com/article");
         await ToolsAsync("a", ("icm", ToolStatus.Confirmed, Repo));
+        await SuggestAsync("a");
 
         Assert.Empty(await RunAsync(item));
 
