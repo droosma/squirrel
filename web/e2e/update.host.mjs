@@ -27,6 +27,7 @@ let p;
 let shareId;
 const workerErrors = [];
 const workerStates = []; // what each worker did and when, for the report of a failed switch (#714)
+let appWorker; // the last reported state of the app's own worker
 
 async function start() {
   host = await startHost(base, { Web__Root: root, DataProtection__KeysPath: join(temp, 'keys') });
@@ -139,7 +140,10 @@ before(async () => {
   browser = await launch({ extraArgs: process.env.CI ? ['--no-sandbox'] : [] });
   browser.onEvent((msg) => {
     if (msg.method === 'ServiceWorker.workerVersionUpdated') {
-      for (const v of msg.params.versions) workerStates.push(`${Date.now()} ${v.versionId} ${v.status}/${v.runningStatus} clients=${v.controlledClients?.length ?? 0}`);
+      for (const v of msg.params.versions) {
+        workerStates.push(`${Date.now()} ${v.versionId} ${v.status}/${v.runningStatus} clients=${v.controlledClients?.length ?? 0}`);
+        if (v.scriptURL.startsWith(base) && v.status === 'activated') appWorker = v;
+      }
     }
     if (msg.method === 'ServiceWorker.workerErrorReported') workerErrors.push(msg.params.errorMessage);
   });
@@ -281,4 +285,21 @@ test('Update ready bar: Reload on the note page runs the new version and keeps t
   assert.equal(await p.evaluate(`document.querySelector('.update-bar')`), null);
   await p.goto(`${base}/index.html`);
   assert.equal(await build(), 'v4');
+});
+
+// D53: Chromium stops the old worker to activate the new one. A request that starts it again holds the new version back.
+test('a cached file is served without starting a stopped worker', async () => {
+  await p.goto(`${base}/index.html`);
+  await p.evaluate(`fetch('/art/1/wood.webp').then((r) => r.blob()).then(() => true)`);
+  await p.waitFor(`caches.match('/art/1/wood.webp').then(Boolean)`, { what: 'picture in the art cache' });
+  await p.goto(`${base}/version.json`); // a page that runs no app code, so nothing else talks to the worker
+  await browser.send('ServiceWorker.stopAllWorkers', {}, p.sessionId);
+  for (let i = 0; appWorker.runningStatus !== 'stopped' && i < 100; i++) await sleep(50);
+  assert.equal(appWorker.runningStatus, 'stopped');
+
+  const from = workerStates.length;
+  const paths = ['/app.css', '/lib/update.js', '/fonts/fraunces-400-italic.woff2', '/art/1/wood.webp'];
+  assert.deepEqual(await p.evaluate(`Promise.all(${js(paths)}.map((path) => fetch(path).then((r) => r.status)))`), [200, 200, 200, 200]);
+  await sleep(500); // the worker reports arrive after the responses
+  assert.deepEqual(workerStates.slice(from).filter((state) => /\/(starting|running) /.test(state)), [], 'the worker stays stopped');
 });
