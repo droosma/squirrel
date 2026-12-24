@@ -1162,8 +1162,8 @@ test('list: with reduced motion the page requests only the stills (#697)', async
     await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, page.sessionId);
     await page.goto(`${base}/index.html?q=Motionless`);
     await page.waitFor(`document.querySelectorAll('#server-list picture.squirrel img').length === 2 && [...document.querySelectorAll('#server-list picture.squirrel img')].every((i) => i.complete && i.naturalWidth > 0)`, { what: 'both pictures' });
-    // dapple.webp is the page background (D139) and wood and paper are materials (D140): one frame each, not a squirrel.
-    assert.deepEqual([...new Set(art)].filter((path) => !/\/art\/1\/(dapple|wood|paper)\.webp$/.test(path)).sort(), ['/art/1/holding-still.webp', '/art/1/stuck-still.webp']);
+    // dapple.webp is the page background (D139), wood and paper are materials (D140) and pan-day is the scene (D142): one frame each, not a squirrel.
+    assert.deepEqual([...new Set(art)].filter((path) => !/\/art\/1\/(dapple|wood|paper|pan-day)\.webp$/.test(path)).sort(), ['/art/1/holding-still.webp', '/art/1/stuck-still.webp']);
   } finally {
     await page.close();
     mock.state.items.delete('m1');

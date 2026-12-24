@@ -1,0 +1,67 @@
+/* The forest scene above the list (#700, lib/scene.js). The classes follow the prototype of D139. */
+.scene {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  min-height: 222px; /* more navigation rows than fit make it higher: the squirrel stays under them */
+  padding: 8px 12px 0;
+  border: 0;
+  background: url("art/1/pan-day.webp") center bottom / cover no-repeat var(--bg2);
+}
+@media (prefers-color-scheme: dark) { .scene { background-image: url("art/1/pan-night.webp"); } }
+
+.scene .bar { position: relative; display: flex; align-items: center; gap: 0.5rem; }
+/* Text on the picture sits on paper, so it keeps its contrast. */
+.scene .brand, .scene .tabs a, .scene #auth-link summary {
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: 0 2px 6px -2px var(--lift);
+}
+.scene .brand { min-height: 44px; padding: 0 0.8rem 0 0.5rem; }
+.scene #auth-link summary { padding: 0 0.3rem; }
+.scene .header-button { position: relative; }
+/* The navigation: paper tabs. header.scene beats the phone rule of app.css for other headers. */
+header.scene:has(.tabs) .tabs { position: relative; order: 0; flex: none; flex-wrap: wrap; gap: 6px; }
+.scene .tabs a { padding: 0 0.8rem; text-decoration: none; }
+.scene .tabs a:hover { text-decoration: underline; }
+
+.scene .mate { position: relative; display: flex; flex: 1; align-items: flex-end; justify-content: center; min-height: 116px; pointer-events: none; }
+
+/* The air: 9 small lights. Pollen drifts by day; fireflies glow by night. */
+.scene .air { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.air i {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #fff6c2;
+  box-shadow: 0 0 5px 1px rgba(255, 240, 170, 0.9);
+  animation: drift 11s ease-in-out infinite alternate;
+}
+.air i:nth-child(1) { left: 8%; top: 42%; }
+.air i:nth-child(2) { left: 18%; top: 76%; animation-delay: -3s; animation-duration: 13s; }
+.air i:nth-child(3) { left: 27%; top: 30%; animation-delay: -7s; }
+.air i:nth-child(4) { left: 39%; top: 62%; animation-delay: -1s; animation-duration: 9s; }
+.air i:nth-child(5) { left: 52%; top: 24%; animation-delay: -5s; animation-duration: 14s; }
+.air i:nth-child(6) { left: 63%; top: 70%; animation-delay: -9s; }
+.air i:nth-child(7) { left: 72%; top: 40%; animation-delay: -2s; animation-duration: 12s; }
+.air i:nth-child(8) { left: 84%; top: 66%; animation-delay: -6s; animation-duration: 10s; }
+.air i:nth-child(9) { left: 93%; top: 34%; animation-delay: -4s; }
+@keyframes drift { from { transform: translate(-10px, 8px); } to { transform: translate(14px, -12px); } }
+@keyframes blink { 0%, 100% { opacity: 0.15; } 50% { opacity: 1; } }
+@media (prefers-color-scheme: dark) {
+  .air i { background: #e9ff9a; box-shadow: 0 0 9px 3px rgba(200, 255, 90, 0.75); animation-name: drift, blink; animation-duration: 11s, 3.4s; }
+}
+@media (prefers-reduced-motion: reduce) { .air i { animation: none; } }
+
+/* Desktop: a band over the full width, with the search field in it and the filter pane below it. */
+@media (min-width: 1024px) {
+  .scene { height: 180px; min-height: 180px; padding: 8px 24px 0; background-position: center 62%; }
+  .scene .mate { position: absolute; right: 24px; bottom: 0; min-height: 0; }
+  /* Fixed as before: in the lower part of the band, then at the top of the window when the band has scrolled away. */
+  .search-box { top: max(12px, calc(var(--scene-shown, 180px) - 56px)); }
+  #filter-panel { top: var(--scene-shown, 180px); }
+}
