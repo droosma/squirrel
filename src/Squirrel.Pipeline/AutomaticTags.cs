@@ -13,8 +13,8 @@ internal sealed class AutomaticTags(ICaptureStore items, IStepStore steps, IKnow
     private const int MaxTools = 8;
 
     /// <summary>
-    /// Adds the tags after those of the user, up to the tag limit. False when the item gets no automatic tags: it has no tools and is no
-    /// found item, or there is no tag to take. Then a later run tries again.
+    /// Adds the tags after those of the user, up to the tag limit. False when nothing is applied: the item has no tools and is no found
+    /// item, its latest summary is not done, or there is no tag to take. Then a later run tries again.
     /// </summary>
     public async Task<bool> ApplyAsync(CaptureItem item, KnowledgeOwner owner, OwnerScope scope, CancellationToken cancellationToken)
     {
@@ -25,15 +25,19 @@ internal sealed class AutomaticTags(ICaptureStore items, IStepStore steps, IKnow
             return false;
         }
 
+        // Tags are applied once, so the tool names wait for the suggestions.
+        var latest = await steps.LatestStepsAsync([item.Id], PipelineSteps.Summarise, cancellationToken);
+        if (!latest.TryGetValue(item.Id, out var summary) || summary.Status != StepStatus.Done)
+        {
+            return false;
+        }
+
         if (isFound && await ViaToolAsync(item.Id, owner, cancellationToken) is { } via)
         {
             tools.Insert(0, via);
         }
 
-        var latest = await steps.LatestStepsAsync([item.Id], PipelineSteps.Summarise, cancellationToken);
-        var suggested = latest.TryGetValue(item.Id, out var summary) && summary.Status == StepStatus.Done
-            ? SuggestedTag.FromResult(summary.Result) ?? []
-            : [];
+        var suggested = SuggestedTag.FromResult(summary.Result) ?? [];
 
         var match = SummaryPrompt.ExistingTagMatcher((await items.ListTagsAsync(scope, cancellationToken)).Select(t => t.Tag).ToList());
         List<string> Matched(IEnumerable<string> raw) =>
