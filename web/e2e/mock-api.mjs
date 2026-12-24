@@ -468,12 +468,12 @@ export function createMockApi() {
   // /api/live (contract: Live updates): a bare WebSocket server. `state.live` is false by default, so the poll watch runs at its fast delays; a test sets it to true to accept the upgrade.
   const sockets = new Set();
   server.on('upgrade', (req, socket) => {
+    socket.on('error', () => {}); // a browser that ends can reset the connection, also after a rejected upgrade
     if (new URL(req.url, 'http://localhost').pathname !== '/api/live' || !state.live) return socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
     const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
-    socket.on('error', () => {});
   });
   function push(message) { // server to client text frame (payload under 64 KiB)
     const payload = Buffer.from(JSON.stringify(message));
