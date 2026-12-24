@@ -911,6 +911,8 @@ The body, the names and the checks of `PUT /api/settings`, with the same code. D
 
 The body, the answers and the 200 and 400 rows of `POST /api/settings/check`, with the same code.
 
+The setup page calls it before it saves the step Sign-in. On a `wrong` entry it says so at the field and saves only when the operator chooses to go on. `unreachable` does not stop the step.
+
 ### POST /setup/public-check and GET /setup/public-check/{nonce}
 
 The server cannot call its own public address, so the browser does. `POST` has no body. The page opens the address from the answer in a new tab, and reads the result from `GET /setup/state`.

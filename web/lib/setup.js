@@ -19,6 +19,7 @@ export const LOGINS = [
 
 export const readState = () => call('/setup/state');
 export const saveStep = (settings) => call('/setup/settings', 'PUT', { settings });
+export const checkStep = (settings) => call('/setup/check', 'POST', { settings });
 export const startPublicCheck = () => call('/setup/public-check', 'POST');
 export const claim = (provider) => call('/setup/claim', 'POST', { provider });
 
@@ -52,6 +53,9 @@ export function hasLogin(settings, fields) {
 
 /** The providers that have a client id and a secret on the server, stored or not. */
 export const readyLogins = (settings) => LOGINS.filter(({ id, secret }) => settings[id]?.isSet && settings[secret]?.isSet);
+
+/** The logins that a check calls wrong. `unreachable` is only a warning of the Settings page: it does not hold a step. */
+export const wrongLogins = (checks) => LOGINS.filter(({ label }) => checks?.[label.toLowerCase()] === 'wrong');
 
 /**
  * The first step that is not done. Done: passed in this tab (`passed`), or its values are saved. So a reload keeps the
