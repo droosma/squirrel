@@ -380,9 +380,19 @@ ensure_whisper_model() {
     mv "$model.part" "$model"
 }
 
+# D85: Azure AI Speech needs no model. The worker env turns it on, or the stored settings when they hold both halves (D118; only
+# the names are read). Without a readable database only the worker env counts.
+uses_azure_speech() {
+    local stored
+    [ "$(env_value "$WORKER_ENV" Media__Transcriber)" != azure-speech ] || return 0
+    stored="$(su -s /bin/sh postgres -c "psql -XtAq -v ON_ERROR_STOP=1 -d squirrel -c 'SELECT name FROM instance_settings'" 2>/dev/null)" || return 1
+    grep -qxF speech.endpoint <<<"$stored" && grep -qxF speech.key <<<"$stored"
+}
+
 # D129: the nightly job tries a failed download again. A process of its own, so a failure does not stop the OS update.
 retry_whisper_model() {
     [ -e "$MODEL_DIR/ggml-small.bin.failed" ] || return 0
+    ! uses_azure_speech || return 0
     bash "$LIB_DIR/squirrel.sh" whisper-model || echo "warning: the whisper model is still missing, the next nightly job retries" >&2
 }
 
