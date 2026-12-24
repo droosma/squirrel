@@ -13,7 +13,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 - With a knowledge owner set, a shared Instagram post saves the videos and repositories that it presents, and a shared YouTube video saves its repositories, as items of their own that are connected to it (#672). At most 8 per post and 40 per day (`Found:MaxPerItem`, `Found:MaxPerDay`); `Found:Enabled=false` turns it off. They do not enter the reading queue.
 - The app and the extension have the colours of the forest: a light theme by day, with dappled light on the page, and a lantern-lit theme by night (#696).
-- The app has the files of the new art, in a cache of their own that stays through updates (#695). Nothing shows the art yet.
+- The app has the files of the new art, in a cache of their own that stays through updates (#695).
 - The Proxmox install asks only for the container, the nginx address, the port and the backup job, and ends with the setup address and key (#614). No login, host name or Claude token is typed in the terminal. The `SQUIRREL_*` variables still work: with a complete login and an allowed user no setup opens. Without `SQUIRREL_HOSTNAME` every `Host` header passes until the public address is stored.
 - With media on, the text of a YouTube video starts with its description, cut to 5000 characters, so the summary and the links can use the repository or paper it names (#670). Reprocess an older video from the fetch step to add it.
 - The page `/setup` of a new self-hosted server leads through the setup: key, public address, sign-in, Claude, media, a check of the public address with the nginx block to copy, and the sign-in that makes you the admin (#612). Claude and media can be skipped. A reload returns to the first step that is not done.
@@ -38,6 +38,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Changed
 
+- The drawn squirrel is now the furry one, in an animation per state, and a still picture when your device asks for less motion. A link with a problem shows its squirrel again (#697).
 - The heading of an item is the title from the summary, also when the post links a repository (#674). The repository name is the heading only when the summary gives no title. Stored headings stay until the next run of the item.
 - `squirrel.sh --update <ctid>` on the Proxmox host now protects your data: it waits until no job runs, makes a database backup and takes a container snapshot before it updates. It deletes the snapshot after a good update and keeps it, with instructions, after a failed one. It does nothing when the release is current, and on a terminal it asks `Continue?` first; `--yes` skips that (#579).
 - A self-hosted server now decides access from its user table (#587). At the first start it copies `Auth__AllowedUsers` into the empty table, so nobody loses access; the instance owner becomes admin, else the first entry. After that, a change of the setting does nothing; an admin manages users on the Settings page.
