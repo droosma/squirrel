@@ -6,6 +6,8 @@
 
 export const CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const INTERACTIONS = ['pointerdown', 'keydown', 'input'];
+/** The waits before each nudge of activate(). Few and spaced, so the nudges cannot keep the old worker running. */
+export const NUDGE_DELAYS_MS = [1000, 2000, 4000, 8000];
 
 /**
  * What to do with the waiting worker: 'now' (activate and reload), 'prompt' (show the Update ready bar)
@@ -14,6 +16,26 @@ const INTERACTIONS = ['pointerdown', 'keydown', 'input'];
 export function updateAction({ waiting, hidden, interacted }) {
   if (!waiting) return 'not-yet';
   return hidden || !interacted ? 'now' : 'prompt';
+}
+
+/**
+ * Tells the waiting worker to take over. Chromium then stops the old worker and checks again only when that one stops
+ * or ends an event. A page request that arrives while it stops starts it again, and the switch can then wait about
+ * 30 s (#791). So while the new worker still waits, the old one gets a message it ignores: a new event that ends.
+ */
+export function activate(registration, delays = NUDGE_DELAYS_MS) {
+  const worker = registration.waiting;
+  if (!worker) return;
+  worker.postMessage({ type: 'SKIP_WAITING' });
+  const nudge = ([delay, ...rest]) => {
+    if (delay === undefined) return;
+    setTimeout(() => {
+      if (registration.waiting !== worker) return;
+      registration.active?.postMessage({ type: 'nudge' });
+      nudge(rest);
+    }, delay);
+  };
+  nudge(delays);
 }
 
 /** Appends the Update ready bar (one at most). Text is static; styles are in app.css (CSP). */
@@ -71,11 +93,11 @@ export async function watchForUpdates(registered, { beforeReload = async () => {
       hidden: document.visibilityState === 'hidden',
       interacted,
     });
-    if (action === 'now') registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+    if (action === 'now') activate(registration);
     if (action === 'prompt') {
       showUpdateBar(async () => {
         await beforeReload();
-        registration.waiting?.postMessage({ type: 'SKIP_WAITING' });
+        activate(registration);
       });
     }
     return action === 'now';

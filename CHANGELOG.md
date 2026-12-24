@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Fixed
+
+- An app update no longer waits about 30 seconds now and then because a page request started the old service worker again during the switch (#791).
+
 ## [0.20.0] - 2026-12-24
 
 This release completes the new look: the app is a forest that moves, on every page, and stays quick on a slow phone. Updates no longer stop when Ubuntu checks for packages at the same time.
