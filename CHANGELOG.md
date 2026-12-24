@@ -11,6 +11,18 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.20.1] - 2026-12-24
+
+This release makes app updates take over at once, and shows on the Settings page which values are already set on the server.
+
+### Changed
+
+- The Settings page now says "set on the server" or "not set" for the Claude token, audio and video, and the Azure speech values, when they are not saved in the app. It never shows their values. Without a running worker it says as before that a value on the server counts. (#689)
+
+### Fixed
+
+- An app update no longer waits about 30 seconds now and then because a page request started the old service worker again during the switch (#791).
+
 ## [0.20.0] - 2026-12-24
 
 This release completes the new look: the app is a forest that moves, on every page, and stays quick on a slow phone. Updates no longer stop when Ubuntu checks for packages at the same time.
