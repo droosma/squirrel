@@ -184,6 +184,7 @@ button.link:active:not(:disabled) { transform: none; }
   flex-direction: column;
   gap: 5px;
   position: relative;
+  transform-origin: 50% 0;
 }
 .item h3 { font: 600 19px/1.25 Fraunces, Georgia, serif; overflow-wrap: anywhere; }
 
