@@ -26,6 +26,7 @@ let browser;
 let p;
 let shareId;
 const workerErrors = [];
+const workerStates = []; // what each worker did and when, for the report of a failed switch (#714)
 
 async function start() {
   host = await startHost(base, { Web__Root: root, DataProtection__KeysPath: join(temp, 'keys') });
@@ -33,6 +34,17 @@ async function start() {
 
 async function version() {
   return (await (await fetch(`${base}/version.json`)).json()).version;
+}
+
+/** The page, its registration and the worker states: why the new version did not take over (#714). */
+async function switchReport() {
+  const page = await p.evaluate(`navigator.serviceWorker.getRegistration().then(async (r) => ({
+    href: location.href, ready: document.readyState, controller: navigator.serviceWorker.controller?.state,
+    active: r?.active?.state, waiting: r?.waiting?.state ?? null, installing: r?.installing?.state ?? null,
+    caches: await caches.keys(), loads: localStorage.getItem('${LOADS}'),
+    requests: performance.getEntriesByType('resource').map((e) => [e.name.slice(location.origin.length), Math.round(e.startTime), Math.round(e.responseEnd)]),
+  }))`).catch((err) => err.message);
+  return `page at failure: ${JSON.stringify(page)}\nworker states:\n${workerStates.join('\n')}`;
 }
 
 /**
@@ -129,6 +141,9 @@ before(async () => {
   await start();
   browser = await launch({ extraArgs: process.env.CI ? ['--no-sandbox'] : [] });
   browser.onEvent((msg) => {
+    if (msg.method === 'ServiceWorker.workerVersionUpdated') {
+      for (const v of msg.params.versions) workerStates.push(`${Date.now()} ${v.versionId} ${v.status}/${v.runningStatus} clients=${v.controlledClients?.length ?? 0}`);
+    }
     if (msg.method === 'ServiceWorker.workerErrorReported') workerErrors.push(msg.params.errorMessage);
   });
   p = await browser.newPage();
@@ -168,7 +183,8 @@ test('path A: after a deploy, the new version activates at startup without user 
   // list.js with data-build comes only from the new version's cache, so this proves the new worker controls the page.
   // Before the static network routes in sw.js, a page request during the switch restarted the old worker and Chromium
   // then held the activation until that worker stopped again (about 30 s): this wait timed out in about 1 of 3 CI runs.
-  await p.waitFor(`document.documentElement.dataset.build === 'v2'`, { timeout: 20000, what: 'new version active after reload' });
+  await p.waitFor(`document.documentElement.dataset.build === 'v2'`, { timeout: 20000, what: 'new version active after reload' })
+    .catch(async (err) => { throw new Error(`${err.message}\n${await switchReport()}`); });
   assert.deepEqual(await cacheNames(), [`squirrel-${v2}`], 'activate deletes the old cache');
   // BUG-6: the first load after the deploy ran on the old version: old HTML with old JS, not new HTML with old JS.
   assert.deepEqual(await loads(), [{ html: null, js: null }, { html: 'v2', js: 'v2' }]);
