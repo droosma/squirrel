@@ -135,10 +135,10 @@ export function createTagEditor({ tagList = [], url = null, initial = [], initia
     getDraft() {
       return { tags: [...chosen], tagInput: input.value };
     },
-    /** New suggestions from a fresh GET /api/tags. Visible chips change only if the user has not started yet. */
+    /** A later tag list (cache or fresh GET /api/tags). Visible chips do not change after the user started. */
     setTagList(list) {
       known = list;
-      if (!touched) renderSuggestions();
+      if (!touched || suggestionRow.childElementCount === 0) renderSuggestions();
     },
   };
 }

@@ -346,7 +346,10 @@ export function createMockApi() {
       entry.done = true;
       return send(res, 204);
     }
-    if (req.method === 'GET' && url.pathname === '/api/tags') return send(res, 200, { tags: tagList() });
+    if (req.method === 'GET' && url.pathname === '/api/tags') {
+      await state.tagsGate; // a test can hold the tag list back
+      return send(res, 200, { tags: tagList() });
+    }
     if (req.method === 'GET' && url.pathname === '/api/captures/counts') {
       const items = listItems(url.searchParams);
       if (items.invalid) return send(res, 400, { error: 'invalid-filter', message: items.invalid });

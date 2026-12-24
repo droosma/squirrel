@@ -383,6 +383,34 @@ test('list: edit note and tags with the chip editor; PATCH sends only the change
   assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#server-list .item-tags button')].map((b) => b.textContent)`), ['rust', 'go']);
 });
 
+test('list: an edit form that opens before the tag list is there gets the suggestions when it arrives (#745)', async () => {
+  let release;
+  mock.state.tagsGate = new Promise((resolve) => { release = resolve; });
+  await p.goto(`${base}/index.html`);
+  await p.evaluate(`new Promise((resolve, reject) => {
+    const r = indexedDB.open('squirrel');
+    r.onsuccess = () => {
+      const tx = r.result.transaction('kv', 'readwrite');
+      tx.objectStore('kv').delete('tags');
+      tx.oncomplete = () => { r.result.close(); resolve(true); };
+      tx.onerror = () => reject(tx.error);
+    };
+    r.onerror = () => reject(r.error);
+  })`);
+  try {
+    await p.goto(`${base}/index.html?q=Another`);
+    await clickButton('Edit');
+    await clickChip('rust \u00d7', `document.querySelector('.edit-form')`); // the user starts before the list arrives
+    assert.equal(await p.evaluate(`document.querySelectorAll('.edit-form .chips.suggestions button').length`), 0);
+    release();
+    await clickChip('+ rust', `document.querySelector('.edit-form')`);
+    await clickButton('Cancel');
+  } finally {
+    release();
+    mock.state.tagsGate = undefined;
+  }
+});
+
 test('list: archive shows "Archived." then removes the item; the archived view restores it the same way', async () => {
   await p.goto(`${base}/index.html?q=Plain`);
   await clickButton('Archive');
