@@ -31,7 +31,7 @@ public sealed partial class FoundItems(
     FoundOptions options, TimeProvider time, ILogger<FoundItems> logger) : IHandler
 {
     /// <summary>The <c>client</c> of a found item.</summary>
-    public const string Client = "squirrel/found";
+    public const string Client = CaptureClients.Found;
 
     private const string Limit = "limit";
     private const string DailyLimit = "daily-limit";

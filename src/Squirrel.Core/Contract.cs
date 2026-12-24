@@ -54,6 +54,12 @@ public sealed record CaptureListItem(
     RunProgress? Progress = null,
     ProblemInfo? Problem = null)
 {
+    /// <summary>Contract v17: read when the item is returned, never stored.</summary>
+    public IReadOnlyList<ToolInfo>? Tools { get; init; }
+
+    /// <summary>Contract v17: the oldest item that mentions a found item.</summary>
+    public FoundVia? FoundVia { get; init; }
+
     public static CaptureListItem From(CaptureItem item) =>
         new(item.Id, item.SchemaVersion, item.Url, item.Title, item.Note, item.SourceType, item.Status, item.CapturedAt, item.ReceivedAt, item.Client,
             item.Summary, item.Tags, item.ArchivedAt, item.UpdatedAt, item.Links, DisplayTitle: item.DisplayTitle, Progress: item.Progress);
@@ -72,6 +78,70 @@ public sealed record ProblemInfo(string Step, string Message)
         var message = step.Error ?? step.Status;
         return new(step.Step, message.Length > MaxMessage ? message[..MaxMessage] : message);
     }
+}
+
+/// <summary>A tool that an item presents (capture contract "`tools` (v17)"). Status is a <see cref="ToolStatus"/>.</summary>
+public sealed record ToolInfo(string Name, string Status, string? Url, string? Title)
+{
+    public const int MaxTools = 8;
+
+    /// <summary>
+    /// Reads <c>tools</c> of a repos result. Untrusted: stored data is checked again (a name, a known status, an https URL on github.com
+    /// unless the status is <c>none</c>, at most <see cref="MaxTools"/>). Null when there is nothing to show.
+    /// </summary>
+    public static IReadOnlyList<ToolInfo>? FromResult(JsonElement? result)
+    {
+        if (result is not { ValueKind: JsonValueKind.Object } root || !root.TryGetProperty("tools", out var array) || array.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var tools = new List<ToolInfo>();
+        foreach (var element in array.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object))
+        {
+            var name = Text(element, "name");
+            var status = Text(element, "status");
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+
+            if (status == ToolStatus.None)
+            {
+                tools.Add(new ToolInfo(name, status, null, null));
+            }
+            else if (status is ToolStatus.Confirmed or ToolStatus.Guess
+                && Uri.TryCreate(Text(element, "url"), UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps && url.Host == "github.com")
+            {
+                tools.Add(new ToolInfo(name, status, url.AbsoluteUri, Text(element, "title")));
+            }
+        }
+
+        return tools.Count == 0 ? null : tools.Take(MaxTools).ToList();
+    }
+
+    private static string? Text(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+}
+
+/// <summary>The item that a found item was found via (capture contract "`foundVia` (v17)").</summary>
+public sealed record FoundVia(string Id, string? Title);
+
+/// <summary>An item that an item mentions or that mentions it (capture contract "`related` (v17)"). Relation is a <see cref="ItemRelation"/>.</summary>
+public sealed record RelatedItem(string Id, string? Title, string Url, string SourceType, string Relation);
+
+public static class ItemRelation
+{
+    public const string Mentions = "mentions";
+    public const string MentionedBy = "mentioned-by";
+    public const int MaxRelated = 20;
+}
+
+/// <summary>The <c>client</c> values that the server itself writes.</summary>
+public static class CaptureClients
+{
+    /// <summary>A found item (D134): the worker made it.</summary>
+    public const string Found = "squirrel/found";
 }
 
 /// <summary>The step a run works on now (D61). Index is 1-based.</summary>
@@ -150,6 +220,15 @@ public sealed record CaptureItem(
 {
     /// <summary>Contract v5 (D65): read when the item is returned, never stored. An init property, not a constructor parameter, so stores bind the record without it.</summary>
     public ProblemInfo? Problem { get; init; }
+
+    /// <summary>Contract v17: read when the item is returned, never stored.</summary>
+    public IReadOnlyList<ToolInfo>? Tools { get; init; }
+
+    /// <summary>Contract v17: read when the item is returned, never stored.</summary>
+    public FoundVia? FoundVia { get; init; }
+
+    /// <summary>Contract v17: read when the item is returned, never stored.</summary>
+    public IReadOnlyList<RelatedItem>? Related { get; init; }
 
     /// <summary>
     /// The owner of the item (contract v8, D97): the (provider, userId) of the user who captured it, set by the server

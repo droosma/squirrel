@@ -74,6 +74,9 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
         {
             // Stored as timestamptz; read back in the contract's fixed-width UTC form.
             capture.Ignore(c => c.Problem); // read-time field (D65), not stored
+            capture.Ignore(c => c.Tools); // read-time fields (contract v17), not stored
+            capture.Ignore(c => c.FoundVia);
+            capture.Ignore(c => c.Related);
             capture.Property(c => c.CapturedAt).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
             capture.Property(c => c.ReceivedAt).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
             // v2 columns (expand only): rows of the previous release get tags '{}' by default and updated_at null.

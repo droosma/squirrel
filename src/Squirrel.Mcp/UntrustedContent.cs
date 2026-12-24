@@ -65,6 +65,8 @@ public static partial class UntrustedContent
                     {
                         "suggestedTags" when name == "tag" => ModelGenerated,
                         "claims" when name == "text" => ModelGenerated,
+                        // Contract v17: the repository name of a tool, and the heading of a connected item.
+                        "tools" or "foundVia" or "related" when name == "title" && forced is null => "fetched-web-page",
                         "problem" when name == "message" => "pipeline-error",
                         _ => Sources.GetValueOrDefault(name) ?? forced,
                     };
