@@ -38,7 +38,7 @@ public sealed record ClaudeCliResult(int ExitCode, string Stdout, string Stderr)
 /// <summary>
 /// Summarise v1 (D12, D21): `claude -p` with the page on stdin, no tools, no settings files, no MCP servers, no slash commands,
 /// permission mode dontAsk, in an empty working directory (the CLI runner makes it). Not --bare: bare mode ignores the OAuth login.
-/// Output is untrusted text. Tag suggestions prefer existing tags and may hold up to 3 new ones (D39); they are stored, not applied.
+/// Output is untrusted text. Tag suggestions prefer existing tags and may hold up to 3 new ones (D39); they are stored, not applied here (the found step applies some, D136).
 /// Text longer than MaxInputChars is summarised in parts of at most that size, and the final call reads the part summaries, so the
 /// summary covers the whole text (at most MaxParts parts; design 2.2).
 /// An auth failure gives blocked-auth (D20), a usage limit gives blocked-quota (BUG-3); any other CLI failure throws, so the worker retries.
@@ -54,7 +54,7 @@ public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, Owne
 
     public string Name => "ClaudeCodeHeadless";
 
-    public string Version => "5";
+    public string Version => "6";
 
     public string Configuration =>
         $"model={options.Model}\nmaxInputChars={options.MaxInputChars}\nmaxTagsInPrompt={options.MaxTagsInPrompt}\nmaxNewTags={SuggestedTagKinds.MaxNew}\n"
@@ -183,6 +183,7 @@ public static class SummaryPrompt
         No markdown, no HTML, no links, no preamble.
         Write a title of at most 80 characters that says what the page is about, not how it asks for attention. Name the author or creator only when it helps. No quotes, no emoji, no trailing period.
         Then suggest up to 8 short lower-case tags for the page: one or two words, no spaces inside a tag (use a dash).
+        Put the tags of the broad subject first (for example `ai-skills`, `development`), then the specific ones.
         Prefer tags from the list of existing tags in the request, copied exactly. You may add at most 3 tags that are not in the list.
         If nothing fits, return an empty tag list.
         Return the result only as the structured output.
@@ -265,12 +266,11 @@ public static class SummaryPrompt
     /// </summary>
     public static IReadOnlyList<SuggestedTag> ClassifyTags(IReadOnlyList<string> suggested, IReadOnlyList<string> existingTags)
     {
-        var existing = existingTags.ToHashSet(StringComparer.Ordinal);
-        var byKey = existingTags.GroupBy(VariantKey).ToDictionary(g => g.Key, g => g.First());
+        var matchExisting = ExistingTagMatcher(existingTags);
         var found = new List<SuggestedTag>();
         foreach (var tag in suggested.Select(TagRules.Normalize).Where(t => t.Length > 0))
         {
-            var match = existing.Contains(tag) ? tag : byKey.GetValueOrDefault(VariantKey(tag));
+            var match = matchExisting(tag);
             var item = match is null ? new SuggestedTag(tag, SuggestedTagKinds.New) : new SuggestedTag(match, SuggestedTagKinds.Existing);
             if (found.All(f => f.Tag != item.Tag))
             {
@@ -280,6 +280,14 @@ public static class SummaryPrompt
 
         return found.Where(t => t.Kind == SuggestedTagKinds.Existing).Take(SuggestedTagKinds.MaxExisting)
             .Concat(found.Where(t => t.Kind == SuggestedTagKinds.New).Take(SuggestedTagKinds.MaxNew)).ToList();
+    }
+
+    /// <summary>For a normalized tag: the existing tag that it is, also after a variant rule (the most used one first), or null.</summary>
+    internal static Func<string, string?> ExistingTagMatcher(IReadOnlyList<string> existingTags)
+    {
+        var existing = existingTags.ToHashSet(StringComparer.Ordinal);
+        var byKey = existingTags.GroupBy(VariantKey).ToDictionary(g => g.Key, g => g.First());
+        return tag => existing.Contains(tag) ? tag : byKey.GetValueOrDefault(VariantKey(tag));
     }
 
     /// <summary>shortcut: plural is only a final "s" (no "ies"), upgrade when real near-duplicates show up.</summary>

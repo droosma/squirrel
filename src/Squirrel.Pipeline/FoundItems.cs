@@ -24,7 +24,7 @@ public sealed class FoundOptions
 /// <summary>
 /// Found step (D134, docs/pipeline-contract.md "Found items"): makes items of the videos and repositories that an <c>instagram</c> or
 /// <c>youtube</c> item presents, and adds a <c>mentions</c> edge to each. An item of the owner with the same address is used as it is.
-/// A found item never enters the reading queue. A guess makes no item.
+/// A found item never enters the reading queue. A guess makes no item. It also applies the automatic tags, once for each item (D136).
 /// </summary>
 public sealed partial class FoundItems(
     ICaptureStore items, IStepStore steps, IContentStore content, IProcessingQueue queue, IKnowledgeStore knowledge, KnowledgeOwner instanceOwner,
@@ -44,6 +44,8 @@ public sealed partial class FoundItems(
         "notifications", "orgs", "pricing", "readme", "search", "security", "settings", "site", "solutions", "sponsors", "topics", "trending", "users",
     };
 
+    private readonly AutomaticTags automaticTags = new(items, steps, knowledge);
+
     private DateOnly day;
     private int madeToday;
 
@@ -51,7 +53,7 @@ public sealed partial class FoundItems(
 
     public string Name => "FoundItems";
 
-    public string Version => "1";
+    public string Version => "2";
 
     public string Configuration => $"enabled={options.Enabled}\nmaxPerItem={options.MaxPerItem}\nmaxPerDay={options.MaxPerDay}";
 
@@ -62,24 +64,21 @@ public sealed partial class FoundItems(
     /// <summary>A canonical address. <c>Key</c> is what two addresses of the same page share; <c>Term</c> finds stored URLs of it.</summary>
     private sealed record Address(string Url, string Key, string Term);
 
-    private sealed record Earlier(HashSet<string> Known, HashSet<string> Made);
+    private sealed record Earlier(HashSet<string> Known, HashSet<string> Made, bool TagsApplied);
 
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
         var source = context.Item;
         var results = new JsonArray();
-        if (!options.Enabled || source.SourceType is not (SourceTypes.Instagram or SourceTypes.YouTube))
-        {
-            return StepOutcome.Done(new JsonObject { ["found"] = results });
-        }
-
-        var addresses = await AddressesAsync(context, cancellationToken);
+        var finds = options.Enabled && source.SourceType is SourceTypes.Instagram or SourceTypes.YouTube;
+        var addresses = finds ? await AddressesAsync(context, cancellationToken) : [];
         var knowledgeOwner = instanceOwner.For(source);
         var owner = new ItemOwner(knowledgeOwner.Provider, knowledgeOwner.UserId);
         // D98: the items with no owner belong to the instance owner.
         var scope = new OwnerScope(owner, IncludeUnowned: knowledgeOwner == instanceOwner);
         var earlier = await EarlierAsync(source.Id, cancellationToken);
         var made = earlier.Made;
+        var tagsApplied = earlier.TagsApplied;
 
         try
         {
@@ -133,28 +132,42 @@ public sealed partial class FoundItems(
                     await EnqueueAsync(id!, address, cancellationToken);
                 }
             }
+
+            // Last, so a run that stops before this leaves the tags to the retry.
+            tagsApplied = tagsApplied || await automaticTags.ApplyAsync(source, knowledgeOwner, scope, cancellationToken);
         }
         catch (Exception ex)
         {
-            await KeepProgressAsync(source.Id, results, ex);
+            await KeepProgressAsync(source.Id, Result(results, tagsApplied), results.Count, ex);
             throw;
         }
 
-        return StepOutcome.Done(new JsonObject { ["found"] = results });
+        return StepOutcome.Done(Result(results, tagsApplied));
+    }
+
+    private static JsonObject Result(JsonArray found, bool tagsApplied)
+    {
+        var result = new JsonObject { ["found"] = found };
+        if (tagsApplied)
+        {
+            result["tagsApplied"] = true;
+        }
+
+        return result;
     }
 
     /// <summary>
     /// A run that stops half way, also by a cancel, stores what it did as a failed result. So a retry counts the items made for the limit of the item.
     /// </summary>
-    private async Task KeepProgressAsync(string itemId, JsonArray results, Exception error)
+    private async Task KeepProgressAsync(string itemId, JsonObject progress, int count, Exception error)
     {
-        if (results.Count == 0)
+        if (count == 0)
         {
             return;
         }
 
         var now = CaptureValidator.FormatTimestamp(time.GetUtcNow());
-        var result = JsonSerializer.SerializeToElement(new JsonObject { ["found"] = results });
+        var result = JsonSerializer.SerializeToElement(progress);
         try
         {
             await steps.AddAsync(itemId, new CaptureStep(Step, Name, Version, StepStatus.Failed, null, now, result, error.Message), CancellationToken.None);
@@ -198,9 +211,9 @@ public sealed partial class FoundItems(
         var latest = await steps.LatestStepsAsync([item.Id], PipelineSteps.Repos, cancellationToken);
         if (latest.TryGetValue(item.Id, out var repos) && repos.Status == StepStatus.Done)
         {
-            found.AddRange(Entries(repos.Result, "tools")
-                .Where(t => Text(t, "status") == ToolStatus.Confirmed && Text(t, "url") is not null)
-                .Select(t => (Text(t, "url")!, Text(t, "name"))));
+            found.AddRange(AutomaticTags.Entries(repos.Result, "tools")
+                .Where(t => AutomaticTags.Text(t, "status") == ToolStatus.Confirmed && AutomaticTags.Text(t, "url") is not null)
+                .Select(t => (AutomaticTags.Text(t, "url")!, AutomaticTags.Text(t, "name"))));
         }
 
         if (item.SourceType == SourceTypes.Instagram)
@@ -227,17 +240,22 @@ public sealed partial class FoundItems(
     /// <summary>The addresses that earlier results of this item list with an item or as deleted, and those it made an item for.</summary>
     private async Task<Earlier> EarlierAsync(string itemId, CancellationToken cancellationToken)
     {
-        var earlier = new Earlier(new(StringComparer.Ordinal), new(StringComparer.Ordinal));
+        var earlier = new Earlier(new(StringComparer.Ordinal), new(StringComparer.Ordinal), false);
         foreach (var step in (await steps.ListAsync(itemId, cancellationToken)).Where(s => s.Step == PipelineSteps.Found))
         {
-            foreach (var entry in Entries(step.Result, "found"))
+            if (step.Result is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("tagsApplied", out var applied) && applied.ValueKind == JsonValueKind.True)
             {
-                if (Canonical(Text(entry, "url")) is not { } address)
+                earlier = earlier with { TagsApplied = true };
+            }
+
+            foreach (var entry in AutomaticTags.Entries(step.Result, "found"))
+            {
+                if (Canonical(AutomaticTags.Text(entry, "url")) is not { } address)
                 {
                     continue;
                 }
 
-                if (Text(entry, "itemId") is not null || Text(entry, "skipped") == Deleted)
+                if (AutomaticTags.Text(entry, "itemId") is not null || AutomaticTags.Text(entry, "skipped") == Deleted)
                 {
                     earlier.Known.Add(address.Key);
                 }
@@ -338,16 +356,8 @@ public sealed partial class FoundItems(
         }
 
         using var video = JsonDocument.Parse(videoJson);
-        return Text(video.RootElement, "description");
+        return AutomaticTags.Text(video.RootElement, "description");
     }
-
-    private static IEnumerable<JsonElement> Entries(JsonElement? result, string name) =>
-        result is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty(name, out var array) && array.ValueKind == JsonValueKind.Array
-            ? array.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object)
-            : [];
-
-    private static string? Text(JsonElement element, string name) =>
-        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     [GeneratedRegex(@"(?<![A-Za-z0-9.@/_-])(?:https?://)?(?:(?:www|m|music)\.)?(?:github\.com|youtube\.com|youtu\.be)/[^\s""'<>()\[\]{}|`]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PageUrl();

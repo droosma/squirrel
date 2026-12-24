@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Added
 
+- With a knowledge owner set, a post with tools and a saved found video or repository get tags without a tap: the tool names and up to 3 suggested tags, after your own tags (#673). This happens once, so a tag that you remove stays away. The summary now suggests broad subject tags first.
 - With a knowledge owner set, a shared Instagram post saves the videos and repositories that it presents, and a shared YouTube video saves its repositories, as items of their own that are connected to it (#672). At most 8 per post and 40 per day (`Found:MaxPerItem`, `Found:MaxPerDay`); `Found:Enabled=false` turns it off. They do not enter the reading queue.
 - The app and the extension have the colours of the forest: a light theme by day, with dappled light on the page, and a lantern-lit theme by night (#696).
 - The app has the files of the new art, in a cache of their own that stays through updates (#695). Nothing shows the art yet.

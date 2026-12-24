@@ -208,10 +208,11 @@ public class SummaryPromptTests
     }
 
     [Fact]
-    public void The_version_is_5_and_the_note_prompt_is_in_the_config_hash_text()
+    public void The_version_is_6_and_the_note_prompt_is_in_the_config_hash_text()
     {
         var handler = new ClaudeCodeHeadless(null!, null!, null!, new ClaudeOptions());
-        Assert.Equal("5", handler.Version);
+        Assert.Equal("6", handler.Version);
+        Assert.Contains("broad subject first", handler.Configuration);
         Assert.Contains("NOTE-nonce", handler.Configuration);
     }
 
