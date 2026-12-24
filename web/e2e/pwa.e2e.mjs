@@ -1305,6 +1305,35 @@ test('list: the menu button is reachable with Tab and opens with Enter (#228)', 
   }
 });
 
+test('list: each Tab stop can be seen, and Enter in the search field still searches (#778)', async () => {
+  const key = async (name, code, extra = {}) => {
+    for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code, ...(type === 'keyDown' ? extra : {}) }, p.sessionId);
+  };
+  await p.goto(`${base}/index.html`);
+  await p.waitFor(`document.querySelectorAll('#server-list li').length > 0`, { what: 'rows' });
+  const stops = [];
+  const unseen = [];
+  for (let i = 0; i < 300; i++) {
+    await key('Tab', 9);
+    const stop = await p.evaluate(`(() => {
+      const e = document.activeElement;
+      if (!e || e === document.body || e.dataset.tabbed) return null;
+      e.dataset.tabbed = '1';
+      const r = e.getBoundingClientRect();
+      return { name: e.outerHTML.slice(0, 120), seen: e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && r.width > 1 && r.height > 1 && !e.closest('.visually-hidden') };
+    })()`);
+    if (!stop) break;
+    stops.push(stop.name);
+    if (!stop.seen) unseen.push(stop.name);
+  }
+  assert.ok(stops.some((s) => s.includes('name="q"')) && stops.some((s) => s.includes('filter-')), `the walk passed the search row: ${stops}`);
+  assert.deepEqual(unseen, []);
+
+  await p.evaluate(`(() => { const q = document.querySelector('#filters input[name=q]'); q.value = 'needle'; q.focus(); })()`);
+  await key('Enter', 13, { text: '\r' });
+  await listLoaded('?q=needle');
+});
+
 test('list: a failed row shows Retry in the art column; it posts fetch and the row holds the nut (#228)', async () => {
   mock.seed([{ id: 'r1', url: 'https://example.com/r1', title: 'Retry one', capturedAt: '2026-11-30T10:00:00.000Z', status: 'failed' }]);
   try {
