@@ -207,7 +207,18 @@ async function renderLocal() {
   // Local items have no server status, source type or archived state, so they show only without filters.
   const records = hasFilters(filters) || itemId !== null ? [] : (await listAll()).filter((r) => r.state in LOCAL_LABEL);
   records.sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
-  $('local-list').replaceChildren(...records.map(localItem));
+  // A sync result renders again at any time. The row of an unchanged record stays in place, so its open Remove
+  // confirm and the focus in it are not lost (#766).
+  const list = $('local-list');
+  const shown = new Map([...list.children].map((li) => [li.dataset.record, li]));
+  const rows = records.map((record) => {
+    const key = JSON.stringify(record);
+    const li = shown.get(key) ?? localItem(record);
+    li.dataset.record = key;
+    return li;
+  });
+  for (const li of [...list.children]) if (!rows.includes(li)) li.remove();
+  rows.forEach((li, i) => { if (list.children[i] !== li) list.insertBefore(li, list.children[i] ?? null); });
   $('local').hidden = records.length === 0;
 }
 

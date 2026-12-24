@@ -457,6 +457,24 @@ test('list: Remove on a rejected share asks first; Cancel keeps the record, Yes 
   await p.waitFor(`${idbValue('captures', rec.id)}.then((r) => r === null)`, { what: 'record removed' });
 });
 
+test('list: an open Remove confirm stays when a sync result renders the device list again (#766)', async () => {
+  const rec = (n, title) => ({ schemaVersion: 2, id: `${n}-3333-4333-8333-333333333333`, url: null, title, text: 'https://bad.example/b', note: '', tags: [], capturedAt: '2026-11-01T08:00:00.000Z', client: 'pwa/1', state: 'rejected', error: { message: 'No.' }, updatedAt: 'x' });
+  const first = rec('33333333', 'Open confirm');
+  const second = rec('44444444', 'Arrives later');
+  const put = (record) => p.evaluate(`import('/lib/db.js').then((db) => db.putRecord(${js(record)}))`);
+  await p.goto(`${base}/index.html`);
+  await put(first);
+  await p.goto(`${base}/index.html`);
+  await clickButton('Remove');
+  // The second record proves that the list was rendered again.
+  await put(second);
+  await p.evaluate(`navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'sync-result', synced: 0 } }))`);
+  await p.waitFor(`document.querySelectorAll('#local-list > li').length === 2`, { what: 'the list rendered again' });
+  assert.equal(await p.evaluate(`document.getElementById('local-list').textContent.includes('This is the only copy')`), true);
+  assert.equal(await p.evaluate(`document.activeElement.textContent`), 'Cancel', 'the focus stays');
+  await p.evaluate(`import('/lib/db.js').then((db) => Promise.all(${js([first.id, second.id])}.map((id) => db.deleteRecord(id))))`);
+});
+
 test('list: Reprocess from a chosen step sends POST /reprocess and returns focus to the row actions', async () => {
   await p.goto(`${base}/index.html?q=Plain`);
   await clickButton('Reprocess');
