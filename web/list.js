@@ -131,10 +131,10 @@ async function loadTags() {
   }
 }
 
-// An edit form can open before the tag list is there: give it the list too.
+// An edit form or the Add dialog can open before the tag list is there: give it the list too.
 function showTags() {
   renderTagFilter();
-  for (const form of document.querySelectorAll('.edit-form')) form.setTagList(tagList);
+  for (const form of document.querySelectorAll('.edit-form, .add-dialog')) form.setTagList(tagList);
 }
 
 function setUpFilters() {

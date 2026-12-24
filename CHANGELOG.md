@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Fixed
 
+- On the list page, the Add dialog that opens before the tag list is loaded now gets the tag suggestions when the list arrives (#768).
 - On the list page, the "Remove this share?" question of a rejected share no longer disappears when a sync renders the list again (#762).
 - All pipeline steps now read GitHub repository addresses by one rule (#736). Look-alike hosts such as `notgithub.com`, cut URLs and GitHub pages such as `/topics/x` are no longer taken for a repository. A reprocess of an item applies the rule.
 - With a dark colour scheme, the browser now uses the dark theme colour on the app pages, not the light one (#771).

@@ -44,6 +44,7 @@ export function openAddDialog({ opener, tagList = [], onSaved = () => {} }) {
   Object.assign(note, { name: 'note', rows: 3 });
   noteLabel.append(note);
   const editor = createTagEditor({ tagList });
+  dialog.setTagList = editor.setTagList;
   const save = el('button', '', 'Save');
   save.type = 'submit';
   const cancel = el('button', 'secondary', 'Cancel');
