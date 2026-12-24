@@ -1997,3 +1997,53 @@ test('controls (#698): a pressed button moves 3 px down and comes back; no butto
     statuses.forEach((_, i) => mock.state.items.delete(`k${i}`));
   }
 });
+
+test('controls (#698): with a mouse a pressed link chip moves down, a click on the top edge is kept, and reduced motion stops every key', async () => {
+  const mouse = (type, x, y, buttons = 0) => browser.send('Input.dispatchMouseEvent', { type, x, y, button: buttons || type === 'mouseReleased' ? 'left' : 'none', buttons, clickCount: 1 }, p.sessionId);
+  const box = (id) => p.evaluate(`(() => { const r = document.getElementById('${id}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y, height: r.height }; })()`);
+  await browser.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }, p.sessionId);
+  try {
+    await p.goto(`${base}/index.html`);
+    await p.waitFor(`!!document.getElementById('add-link')`, { what: 'list' });
+    // One control of each kind, away from the page content. Each counts its clicks.
+    await p.evaluate(`(() => {
+      const host = document.body.appendChild(document.createElement('div'));
+      host.style.cssText = 'position: fixed; left: 100px; top: 300px; z-index: 100; display: flex; gap: 40px';
+      host.innerHTML = '<a class="chip" id="t-link" href="#t">link chip</a><button type="button" class="chip" id="t-chip">chip</button><button type="button" id="t-key">key</button><button type="button" class="secondary" id="t-quiet">quiet</button>';
+      window.clicks = {};
+      for (const e of host.children) e.addEventListener('click', (event) => { event.preventDefault(); window.clicks[e.id] = (window.clicks[e.id] ?? 0) + 1; });
+    })()`);
+    assert.equal(await p.evaluate(`matchMedia('(hover: hover)').matches`), true, 'a device with a mouse');
+
+    const rest = await box('t-link');
+    await mouse('mouseMoved', rest.x, rest.y + rest.height / 2);
+    await sleep(400);
+    assert.ok((await box('t-link')).y < rest.y - 1, 'hover raises the chip');
+    await mouse('mousePressed', rest.x, rest.y + rest.height / 2, 1);
+    await sleep(400);
+    assert.ok((await box('t-link')).y > rest.y + 1, 'press moves the chip down');
+    await mouse('mouseReleased', rest.x, rest.y + rest.height / 2);
+
+    for (const id of ['t-link', 't-chip', 't-key', 't-quiet']) {
+      await mouse('mouseMoved', 5, 500);
+      await sleep(400);
+      const { x, y } = await box(id);
+      const edge = id === 't-link' || id === 't-chip' ? y - 1 : y + 1; // a chip is 2 px higher under the pointer
+      await p.evaluate(`window.clicks = {}`);
+      await mouse('mouseMoved', x, y + 1);
+      await sleep(400);
+      await mouse('mouseMoved', x, edge);
+      await mouse('mousePressed', x, edge, 1);
+      await sleep(400);
+      await mouse('mouseReleased', x, edge);
+      assert.equal(await p.evaluate(`window.clicks['${id}'] ?? 0`), 1, `${id}: click on the top edge`);
+    }
+
+    await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, p.sessionId);
+    assert.deepEqual(await p.evaluate(`['#t-link', '#t-chip', '#t-key', '#t-quiet', '#filter-pane-toggle']
+      .filter((s) => getComputedStyle(document.querySelector(s)).transitionDuration !== '0s')`), [], 'no transition with reduced motion');
+  } finally {
+    await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] }, p.sessionId);
+    await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
+  }
+});
