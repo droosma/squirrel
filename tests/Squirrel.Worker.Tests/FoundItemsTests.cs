@@ -132,6 +132,36 @@ public class FoundItemsTests
     }
 
     [Fact]
+    public async Task A_description_gives_repositories_only_also_when_a_video_URL_names_github()
+    {
+        var video = await SaveAsync("video", Video);
+        await items.SaveAsync(video.Id, Artifacts.VideoJson, JsonSerializer.Serialize(new { description = "Next: https://youtu.be/aaaaaaaaaaa?ref=github.com" }), Ct);
+
+        Assert.Empty(await RunAsync(video));
+        Assert.Equal(1, await CountAsync());
+        Assert.Empty(await JobsAsync());
+    }
+
+    /// <summary>D116: a delete of the user that starts while an item is written waits, and removes it too.</summary>
+    [Fact]
+    public async Task A_user_deleted_during_the_run_keeps_no_found_item()
+    {
+        var reel = await SaveAsync("reel", Reel);
+        var users = new InMemoryUserDataStore(items, knowledge, readingQueue, new InMemoryAskStore(time), new InMemoryAccessTokenStore(), queue);
+        Task? delete = null;
+        var store = DispatchProxy.Create<ICaptureStore, BeforeCreate>();
+        ((BeforeCreate)store).Inner = items;
+        ((BeforeCreate)store).Before = () => delete ??= users.DeleteAllAsync(Mine, Ct);
+        var racing = new FoundItems(store, items, items, queue, knowledge, Me, options, time, NullLogger<FoundItems>.Instance);
+
+        await racing.RunAsync(new PipelineContext(reel) { Text = Repo }, Ct);
+        await delete!;
+
+        Assert.Equal(0, await CountAsync());
+        Assert.Empty(await JobsAsync());
+    }
+
+    [Fact]
     public async Task An_item_the_owner_saved_before_gets_only_an_edge_and_stays_as_it_is()
     {
         var saved = await SaveAsync("saved", "https://github.com/RinDig/icm-architect/");
@@ -428,13 +458,36 @@ public class FoundItemsTests
         Assert.Equal(expected, await TagsAsync(id));
     }
 
-    /// <summary>A knowledge store that stops the run at the first call: a cancel when <see cref="Cancel"/> is set, else an error.</summary>
+    /// <summary>A capture store that runs <see cref="Before"/> right before it creates an item.</summary>
+    public class BeforeCreate : DispatchProxy
+    {
+        public ICaptureStore Inner { get; set; } = null!;
+
+        public Action Before { get; set; } = null!;
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod!.Name == nameof(ICaptureStore.CreateIfAbsentAsync))
+            {
+                Before();
+            }
+
+            return targetMethod.Invoke(Inner, args);
+        }
+    }
+
+    /// <summary>A knowledge store that stops the run at the first edge: a cancel when <see cref="Cancel"/> is set, else an error.</summary>
     public class StoppingLinks : DispatchProxy
     {
         public CancellationTokenSource? Cancel { get; set; }
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
+            if (targetMethod!.Name == nameof(IKnowledgeStore.HoldItemAsync))
+            {
+                return Task.FromResult<IAsyncDisposable?>(new MemoryStream());
+            }
+
             Cancel?.Cancel();
             throw Cancel is null ? new InvalidOperationException("The store is down.") : new OperationCanceledException(Cancel.Token);
         }

@@ -36,6 +36,7 @@ public sealed partial class FoundItems(
     private const string Limit = "limit";
     private const string DailyLimit = "daily-limit";
     private const string Deleted = "deleted";
+    private const string GitHubKey = "github:";
 
     /// <summary>First path segments of github.com that are pages of GitHub, not owners.</summary>
     private static readonly HashSet<string> GitHubPages = new(StringComparer.OrdinalIgnoreCase)
@@ -84,6 +85,14 @@ public sealed partial class FoundItems(
         {
             foreach (var (address, tool) in addresses)
             {
+                // D116: a delete of the user waits until the item, its edge and its job are written, and then removes them too.
+                // A source item that is gone gets nothing new. The hold ends before the tags, which update the source item.
+                await using var hold = await knowledge.HoldItemAsync(source.Id, cancellationToken);
+                if (hold is null)
+                {
+                    break;
+                }
+
                 var created = false;
                 string? skipped = null;
                 var id = await ExistingAsync(scope, address, source.Id, cancellationToken);
@@ -95,12 +104,6 @@ public sealed partial class FoundItems(
                         : null;
                     if (skipped is null)
                     {
-                        // A source item deleted during the run gets no new items.
-                        if (await items.GetAsync(source.Id, cancellationToken) is null)
-                        {
-                            break;
-                        }
-
                         var item = NewItem(owner, address);
                         var result = await items.CreateIfAbsentAsync(item, cancellationToken);
                         if (!result.Created && result.ExistingOwner != owner)
@@ -225,7 +228,8 @@ public sealed partial class FoundItems(
         {
             // Only the description, not the transcript.
             found.AddRange(Urls(Description(await content.ReadAsync(item.Id, Artifacts.VideoJson, cancellationToken)))
-                .Where(u => u.Contains("github.com", StringComparison.OrdinalIgnoreCase))
+                // By the parsed address: a video URL can name github.com in its query, and a description gives no further video (two hops).
+                .Where(u => Canonical(u)?.Key.StartsWith(GitHubKey, StringComparison.Ordinal) == true)
                 .Select(u => (u, (string?)null)));
         }
 
@@ -323,7 +327,7 @@ public sealed partial class FoundItems(
 
             var repo = name.RemoveSuffix(".git");
             return RepoName().IsMatch(repo) && repo is not ("." or "..")
-                ? new Address($"https://github.com/{owner}/{repo}", $"github:{owner}/{repo}".ToLowerInvariant(), $"github.com/{owner}/{repo}")
+                ? new Address($"https://github.com/{owner}/{repo}", $"{GitHubKey}{owner}/{repo}".ToLowerInvariant(), $"github.com/{owner}/{repo}")
                 : null;
         }
 

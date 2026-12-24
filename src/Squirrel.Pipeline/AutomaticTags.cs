@@ -10,7 +10,6 @@ namespace Squirrel.Pipeline;
 internal sealed class AutomaticTags(ICaptureStore items, IStepStore steps, IKnowledgeStore knowledge)
 {
     private const int MaxSuggested = 3;
-    private const int MaxTools = 8;
 
     /// <summary>
     /// Adds the tags after those of the user, up to the tag limit. False when nothing is applied: the item has no tools and is no found
@@ -66,7 +65,7 @@ internal sealed class AutomaticTags(ICaptureStore items, IStepStore steps, IKnow
     {
         var latest = await steps.LatestStepsAsync([itemId], PipelineSteps.Repos, cancellationToken);
         return latest.TryGetValue(itemId, out var repos) && repos.Status == StepStatus.Done
-            ? Entries(repos.Result, "tools").Select(t => Text(t, "name")).OfType<string>().Take(MaxTools).ToList()
+            ? Entries(repos.Result, "tools").Select(t => Text(t, "name")).OfType<string>().Take(ToolInfo.MaxTools).ToList()
             : [];
     }
 
