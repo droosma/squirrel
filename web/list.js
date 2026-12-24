@@ -213,7 +213,11 @@ async function renderLocal() {
   // Local items have no server status, source type or archived state, so they show only without filters.
   const records = hasFilters(filters) || itemId !== null ? [] : (await listAll()).filter((r) => r.state in LOCAL_LABEL);
   records.sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
-  $('local-list').replaceChildren(...records.map(localItem));
+  // A sync result renders again at any time. A row that asks "Remove this share?" stays, so the question does not vanish.
+  const asking = new Map([...$('local-list').children].filter((li) => li.querySelector('.confirm')).map((li) => [li.dataset.id, li]));
+  const focused = document.activeElement;
+  $('local-list').replaceChildren(...records.map((r) => asking.get(r.id) ?? localItem(r)));
+  if (focused?.isConnected) focused.focus(); // moving a kept row takes the focus away
   $('local').hidden = records.length === 0;
 }
 
@@ -228,6 +232,7 @@ function localItem(record) {
     tags: record.tags,
     capturedAt: record.capturedAt,
   });
+  li.dataset.id = record.id;
   if (record.state === STATE.rejected) {
     li.append(line('error', record.error?.message ?? 'The server rejected this capture.'));
     if (record.text) li.append(line('shared-text', record.text));

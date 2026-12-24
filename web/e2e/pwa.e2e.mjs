@@ -459,19 +459,28 @@ test('list: delete asks for confirmation, then sends DELETE', async () => {
 test('list: Remove on a rejected share asks first; Cancel keeps the record, Yes removes it', async () => {
   const rec = { schemaVersion: 2, id: '22222222-2222-4222-8222-222222222222', url: null, title: 'Bad share', text: 'https://bad.example/a', note: '', tags: [], capturedAt: '2026-11-01T08:00:00.000Z', client: 'pwa/1', state: 'rejected', error: { message: 'No.' }, updatedAt: 'x' };
   await p.goto(`${base}/index.html`);
-  await p.evaluate(`new Promise((resolve, reject) => {
+  const put = (record) => p.evaluate(`new Promise((resolve, reject) => {
     const r = indexedDB.open('squirrel');
     r.onsuccess = () => {
       const tx = r.result.transaction('captures', 'readwrite');
-      tx.objectStore('captures').put(${js(rec)});
+      tx.objectStore('captures').put(${js(record)});
       tx.oncomplete = () => { r.result.close(); resolve(true); };
       tx.onerror = () => reject(tx.error);
     };
     r.onerror = () => reject(r.error);
   })`);
+  await put(rec);
   await p.goto(`${base}/index.html`);
   await clickButton('Remove');
   await p.waitFor(`document.body.textContent.includes('This is the only copy')`, { what: 'confirm' });
+  // A sync result renders the local list again (#762). The new record shows that the render happened.
+  const later = { ...rec, id: '33333333-3333-4333-8333-333333333333', title: 'Later share', capturedAt: '2026-10-01T08:00:00.000Z' };
+  await put(later);
+  await p.evaluate(`navigator.serviceWorker.ready.then((r) => r.active.postMessage({ type: 'sync' }))`);
+  await p.waitFor(`document.getElementById('local-list').textContent.includes('Later share')`, { what: 'list rendered again' });
+  assert.equal(await p.evaluate(`document.body.textContent.includes('This is the only copy')`), true, 'the confirm stays');
+  assert.equal(await p.evaluate(`document.activeElement.textContent`), 'Cancel', 'the focus stays');
+  await p.evaluate(`new Promise((resolve) => { const r = indexedDB.open('squirrel'); r.onsuccess = () => { const tx = r.result.transaction('captures', 'readwrite'); tx.objectStore('captures').delete(${js(later.id)}); tx.oncomplete = () => { r.result.close(); resolve(true); }; }; })`);
   await p.waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent === 'Copy link')`, { what: 'Copy link' });
   if (process.env.SHOT) { // optional: save a phone-width screenshot as PR proof
     await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 520, deviceScaleFactor: 2, mobile: true }, p.sessionId);

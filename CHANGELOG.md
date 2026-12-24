@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Fixed
 
+- On the list page, the "Remove this share?" question of a rejected share no longer disappears when a sync renders the list again (#762).
 - All pipeline steps now read GitHub repository addresses by one rule (#736). Look-alike hosts such as `notgithub.com`, cut URLs and GitHub pages such as `/topics/x` are no longer taken for a repository. A reprocess of an item applies the rule.
 - The list of users of an updated server shows a name for a user that the first start copied from `Auth__AllowedUsers`, not only an id: the server stores the GitHub login or the Microsoft user name when that user signs in (#738). A user who is still signed in logs out and in again to get it.
 - When a client closes the live updates socket, the server now answers with its own close frame, so the client sees a normal closure (#730).
