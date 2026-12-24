@@ -1,0 +1,1 @@
+- An app update no longer waits about 30 seconds now and then because a page request started the old service worker again during the switch (#791).

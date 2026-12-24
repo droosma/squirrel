@@ -453,11 +453,13 @@ The release notes are the section `## [<version>]` of [CHANGELOG.md](CHANGELOG.m
 
 To publish a release:
 
-1. Move the changes from `## [Unreleased]` in `CHANGELOG.md` to a new section `## [<version>] - <yyyy-mm-dd>`, and add its compare link
-   at the end of the file. Commit and push to `main`.
-2. Update the landing page in `site/index.html`: set the version in the element with `id="version"` and bring "What it does today" and "Later" up to the new section. A web test fails when the page version is not the newest `## [x.y.z]` in `CHANGELOG.md`. To make new screenshots, run `node --experimental-websocket web/tools/site-shots.mjs`.
+1. On a release branch, run `bash deploy/release-prepare.sh <version> <yyyy-mm-dd> "<one sentence>"`. It writes the section
+   `## [<version>] - <date>` in `CHANGELOG.md` from the files in [changelog.d/](changelog.d/README.md), deletes them and sets the
+   version in `site/index.html`. Then add the compare link of the version at the end of `CHANGELOG.md`.
+2. Bring "What it does today" and "Later" in `site/index.html` up to the new section. To make new screenshots, run
+   `node --experimental-websocket web/tools/site-shots.mjs`. Open the release pull request and merge it.
 3. Check the notes: `bash deploy/release-notes.sh <version>`.
-4. Tag and push: `git tag v<version> && git push origin v<version>`.
+4. On the merged `main`, tag and push: `git tag v<version> && git push origin v<version>`.
 
 The release fails, and publishes nothing, when `CHANGELOG.md` has no section for the version. The build writes the version into the
 extension manifest, so you do not change `extension/manifest.json` for a release.

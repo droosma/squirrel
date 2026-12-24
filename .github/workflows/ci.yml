@@ -19,7 +19,7 @@ env:
 
 jobs:
   changes:
-    # Docs-only PRs: this one job reports success and every other job is skipped (a skipped job counts as passed).
+    # Docs-only PRs: this job reports success and every job that needs it is skipped (a skipped job counts as passed).
     # A workflow-level paths-ignore would leave a docs PR with no checks at all.
     name: changes (code or docs only)
     runs-on: ubuntu-24.04
@@ -39,6 +39,19 @@ jobs:
           if [ "$EVENT" = pull_request ] && ! git diff --name-only "$BASE...HEAD" | grep -qv -E '\.md$|^docs/|^\.factory/'; then code=false; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "code=$code"
+
+  changelog:
+    # #792: outside the `changes` filter, because an entry in the old place can come with a docs-only pull request.
+    name: changelog entries (changelog.d/)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Check
+        run: node --test web/tests/changelog.test.js
 
   build-test:
     needs: changes
