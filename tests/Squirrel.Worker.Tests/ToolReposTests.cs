@@ -123,6 +123,38 @@ public class ToolReposTests
     }
 
     [Theory]
+    [InlineData(0.6, "acme/alpha")]
+    [InlineData(0.9, "other/alpha")]
+    public async Task Only_a_sure_choice_replaces_a_confirmed_repository_of_a_shared_entity(double confidence, string kept)
+    {
+        var github = new StubGitHub();
+        github.Repos.Add(Repo("acme/alpha"));
+        await RunAsync(github, NoCall(), ["alpha"], "github.com/acme/alpha");
+        github.Repos.Add(Repo("other/alpha"));
+        var cli = new FakeClaudeCli(() => Answer(("alpha", "other/alpha", confidence)));
+
+        var (outcome, entities, _) = await RunAsync(github, cli, ["alpha"]);
+
+        Assert.Equal("https://github.com/other/alpha", Results(outcome)[0].Url);
+        Assert.Equal(("confirmed", $"https://github.com/{kept}"), (entities[0].Status, entities[0].Url));
+    }
+
+    [Theory]
+    [InlineData("alpha (github.com/acme/alpha) works with beta\ngithub.com/fork/alpha")]
+    [InlineData("github.com/Acme/alpha\nalpha: github.com/acme/alpha\ngithub.com/fork/alpha")]
+    public async Task Of_two_URLs_with_the_name_the_one_on_a_line_that_names_the_tool_wins(string text)
+    {
+        var github = new StubGitHub();
+        github.Repos.AddRange([Repo("acme/alpha"), Repo("Acme/alpha"), Repo("fork/alpha")]);
+
+        // "beta" has no search candidate, so there is no call.
+        var (outcome, _, _) = await RunAsync(github, NoCall(), ["alpha", "beta"], text);
+
+        Assert.Equal("confirmed", Results(outcome)[0].Status);
+        Assert.Equal("https://github.com/acme/alpha", Results(outcome)[0].Url, ignoreCase: true);
+    }
+
+    [Theory]
     [InlineData("evil/repo")]
     [InlineData("acme/beta")]
     [InlineData("none")]
