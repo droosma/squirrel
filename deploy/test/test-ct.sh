@@ -283,12 +283,13 @@ echo "101 running web web -" > "$PCT_FIXTURE"
 GITHUB_JSON='{"tag_name": "v7.8.9"}'
 
 # guided <answer>: a new install on a terminal where every question is typed, some wrong first. The last one is "Continue?".
+# The GitHub client id comes from a variable, so its secret is asked.
 guided() {
     : > "$PCT_LOG"
-    local answers=(100 "" old tank 192.168.1.50/33 192.168.1.50/24 192.168.1.1 https://x s.example 10.0.0.999 10.0.0.1 80a 8081
-        "" client-id "" typed-secret me@example.com github:42 maybe "" ask yes "$1")
+    local answers=(100 "" old tank 192.168.1.50/33 192.168.1.50/24 192.168.1.1 10.0.0.999 10.0.0.1 80a 8081
+        "" typed-secret ask yes "$1")
     out="$(set -o pipefail; printf '%s\n' "${answers[@]}" \
-        | timeout 30 "${guided_env[@]}" SQUIRREL_CLAUDE_TOKEN=token-value script -qec "bash $script --dry-run" /dev/null | tr -d '\r')"
+        | timeout 30 "${guided_env[@]}" SQUIRREL_GH_CLIENT_ID=client-id SQUIRREL_CLAUDE_TOKEN=token-value script -qec "bash $script --dry-run" /dev/null | tr -d '\r')"
     rc=$?
 }
 asked_again() { grep -q -- "$1" <<<"$out"; }
@@ -300,11 +301,9 @@ check "35 an inactive storage is asked again" asked_again 'is not an active stor
 free_shown() { grep -q 'local-lvm  50\.0 GB free' <<<"$out" && grep -q 'tank  10\.0 GB free' <<<"$out"; }
 check "36 storages listed with their free space" free_shown
 check "37 a bad network is asked again" asked_again 'must be dhcp or a static address'
-check "38 host https://x is asked again" asked_again 'must be a host name'
 check "39 address 10.0.0.999 is asked again" asked_again 'must be an IPv4 address'
 check "40 port 80a is asked again" asked_again 'must be a number from 1 to 65535'
 check "41 an empty client secret is asked again" asked_again 'is required with a client id'
-check "42 user me@example.com is asked again" asked_again 'not a name or an email address'
 check "53 a typed ask to the backup question is asked again" asked_again 'must be yes or no'
 summary_right() {
     local sum; sum="$(summary_of)"
@@ -319,6 +318,34 @@ check "44 nothing before Continue: no template, no container" untouched
 guided y
 confirmed() { [ "$rc" = 0 ] && installs && grep -q -- '+ pct create 105 .*--rootfs tank:8' <<<"$out" && grep -q '+ pvesh create /cluster/backup' <<<"$out"; }
 check "45 y at Continue creates the container" confirmed
+
+# Without SQUIRREL_* variables: only the container, nginx, port and backup questions, and the end names the setup key.
+: > "$PCT_LOG"
+out="$(set -o pipefail; printf '%s\n' "" "" "" 10.0.0.1 "" "" y | timeout 30 "${guided_env[@]}" script -qec "bash $script --dry-run" /dev/null | tr -d '\r')"; rc=$?
+only_container() {
+    [ "$rc" = 0 ] && installs && ! grep -q 'host name (\|client id\|client secret\|Allowed users,\|on or off\|setup-token' <<<"$out" \
+        && grep -q 'Setup page *yes' <<<"$out" && grep -q 'open the setup address above and enter the key' <<<"$out"
+}
+check "38 no login and no host name are asked, the end names the setup key" only_container
+out="$("${guided_env[@]}" SQUIRREL_NGINX_IP=10.0.0.1 SQUIRREL_GH_CLIENT_ID=id SQUIRREL_GH_CLIENT_SECRET=s SQUIRREL_ALLOWED_USERS=github:42 \
+    var_backup=no bash "$script" --dry-run </dev/null 2>&1)"; rc=$?
+no_setup() { [ "$rc" = 0 ] && installs && grep -q 'Setup page *no' <<<"$out" && ! grep -q 'enter the key' <<<"$out"; }
+check "42 a login with an allowed user: no setup" no_setup
+out="$("${guided_env[@]}" SQUIRREL_NGINX_IP=10.0.0.1 SQUIRREL_GH_CLIENT_ID=id SQUIRREL_GH_CLIENT_SECRET=s var_backup=no \
+    bash "$script" --dry-run </dev/null 2>&1)"; rc=$?
+setup_opens() { [ "$rc" = 0 ] && grep -q 'Setup page *yes' <<<"$out" && grep -q 'enter the key' <<<"$out"; }
+check "88 a login without an allowed user: setup" setup_opens
+# The installer has the same rule: every combination of a login and allowed users.
+rule() { # rule <file> <users> <github id> <github secret>: prints setup or none
+    ( eval "$(sed -n '/^needs_setup() {/,/^}/p' "$1")"
+      SQUIRREL_ALLOWED_USERS="$2" SQUIRREL_GH_CLIENT_ID="$3" SQUIRREL_GH_CLIENT_SECRET="$4" SQUIRREL_MS_CLIENT_ID="" SQUIRREL_MS_CLIENT_SECRET=""
+      if needs_setup; then echo setup; else echo none; fi )
+}
+rules() { local f; for f in "$script" deploy/proxmox/install/squirrel-install.sh; do
+    [ "$(rule "$f" "" "" "") $(rule "$f" github:42 "" "") $(rule "$f" "" id s) $(rule "$f" github:42 id "") $(rule "$f" github:42 id s)" \
+        = "setup setup setup setup none" ] || return 1
+done; }
+check "89 setup opens unless a complete login and an allowed user are given" rules
 
 # refused <text> <var=value...>: without a terminal, with --yes, the script stops with the text and creates nothing.
 refused() {
@@ -362,7 +389,7 @@ check "66 Proxmox schedules are accepted" schedules 03:00 'sat 02:00' 'mon..fri 
 
 : > "$PCT_LOG"
 out="$("${guided_env[@]}" bash "$script" </dev/null 2>&1)"; rc=$?
-all_missing() { [ "$rc" = 1 ] && grep -q 'Missing: SQUIRREL_HOSTNAME SQUIRREL_NGINX_IP --yes' <<<"$out" && [ ! -s "$PCT_LOG" ]; }
+all_missing() { [ "$rc" = 1 ] && grep -q 'Missing: SQUIRREL_NGINX_IP --yes' <<<"$out" && [ ! -s "$PCT_LOG" ]; }
 check "52 no terminal and no --yes: the missing names are listed" all_missing
 
 # The update (D132). The pct stub: PCT_BUSY_AT=<seconds> makes that wait-quiet call busy, PCT_WAIT_RC, PCT_BACKUP_RC
