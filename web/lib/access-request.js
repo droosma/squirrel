@@ -50,7 +50,10 @@ function render(panel, status, reload, problem = '') {
   const card = element('div', '');
   card.className = 'hello-card';
   card.append(...parts);
-  panel.replaceChildren(helloPicture(document), card);
+  // A later render replaces only the card: a new picture would start its rays and lights again.
+  const shown = panel.querySelector('.hello-card');
+  if (shown) panel.replaceChild(card, shown);
+  else panel.replaceChildren(helloPicture(document), card);
   panel.hidden = false;
   if (status === 'requested') schedule(panel, reload);
 }

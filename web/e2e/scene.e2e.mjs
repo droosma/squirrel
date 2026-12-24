@@ -217,7 +217,10 @@ test('signed out with reduced motion: the rays and the lights of the welcome vie
       await emulate(scheme, 'reduce');
       await p.goto(`${base}/index.html`);
       await p.waitFor(`!document.getElementById('welcome').hidden`, { what: 'welcome' });
-      assert.equal(await p.evaluate(`[...document.querySelectorAll('#welcome :is(.rays, .air) > i')].every((i) => getComputedStyle(i).animationName === 'none')`), true, scheme);
+      // 3 rays and 14 lights: every() alone is also true for none.
+      const names = await p.evaluate(`[...document.querySelectorAll('#welcome :is(.rays, .air) > i')].map((i) => getComputedStyle(i).animationName)`);
+      assert.deepEqual(names, Array(17).fill('none'), scheme);
+      assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('#welcome .rays > i')).opacity`), '0.45', scheme);
     }
   } finally {
     mock.state.auth = true;
