@@ -1746,8 +1746,10 @@ test('topics: Build digest shows a busy state, then the topic page shows the dig
     await p.waitFor(`document.querySelectorAll('#topics > li').length === 1`, { what: 'topic card' });
     await clickButton('Build digest');
     await p.waitFor(`document.getElementById('build-digest').disabled && document.getElementById('topics-status').textContent === 'Building the digest...'`, { what: 'busy state' });
-    assert.equal(requests('POST', '/api/topics/digest').length, 1);
+    // The page shows the busy state before it sends the request, so wait for the request.
+    await until(() => requests('POST', '/api/topics/digest').length > 0, 'POST digest');
     await p.waitFor(`!document.getElementById('build-digest').disabled && document.querySelector('#topics .summary')?.textContent.startsWith('Rust ownership')`, { what: 'digest preview after the run' });
+    assert.equal(requests('POST', '/api/topics/digest').length, 1);
     await shot('topics');
 
     await p.evaluate(`document.querySelector('#topics a').click()`);
