@@ -11,7 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Added
 
-- With a knowledge owner set, a shared Instagram post or YouTube video saves the videos and repositories that it presents as items of their own, connected to it (#672). At most 8 per post and 40 per day (`Found:MaxPerItem`, `Found:MaxPerDay`); `Found:Enabled=false` turns it off. They do not enter the reading queue.
+- With a knowledge owner set, a shared Instagram post saves the videos and repositories that it presents, and a shared YouTube video saves its repositories, as items of their own that are connected to it (#672). At most 8 per post and 40 per day (`Found:MaxPerItem`, `Found:MaxPerDay`); `Found:Enabled=false` turns it off. They do not enter the reading queue.
 - The app has the files of the new art, in a cache of their own that stays through updates (#695). Nothing shows the art yet.
 - With media on, the text of a YouTube video starts with its description, cut to 5000 characters, so the summary and the links can use the repository or paper it names (#670). Reprocess an older video from the fetch step to add it.
 - The page `/setup` of a new self-hosted server leads through the setup: key, public address, sign-in, Claude, media, a check of the public address with the nginx block to copy, and the sign-in that makes you the admin (#612). Claude and media can be skipped. A reload returns to the first step that is not done.

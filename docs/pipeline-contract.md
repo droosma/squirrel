@@ -209,7 +209,7 @@ Claude never gets tools (D21). The worker does all fetching through `SafeConnect
 | `youtube` | its `confirmed` tools and the GitHub repository URLs in the video description |
 | any other | none |
 
-A `guess` gives no item. Addresses are made canonical: `https://github.com/<owner>/<repo>` and `https://www.youtube.com/watch?v=<id>`. Other GitHub and YouTube pages are ignored, and so is the source item's own address. For each address:
+A `guess` gives no item. Addresses are made canonical: `https://github.com/<owner>/<repo>` and `https://www.youtube.com/watch?v=<id>`. Other GitHub and YouTube pages are ignored, and so is the source item's own address. A URL of the text or description that ends in `…` or `...` was cut short and is ignored. For each address:
 
 1. Use the item of the same owner with that canonical address (owner-scoped list search, exact compare, archived items too). Such an item stays unchanged.
 2. Else, when an earlier `found` result of the source item lists the address with an `itemId` or as `deleted`, the user deleted that item: skip it (`deleted`), do not make it again. An address that was only skipped for a limit (`limit`, `daily-limit`) never had an item and is tried again.
@@ -221,6 +221,8 @@ Then add the `mentions` edge from the source item to that item ("Knowledge store
 |---|---|---|---|
 | Items made for one source item, over all its runs | `Found:MaxPerItem` | 8 | `limit` |
 | Items made per UTC day (the count is in worker memory, as for the backfill) | `Found:MaxPerDay` | 40 | `daily-limit` |
+
+An item counts for both limits as soon as it is stored. A run that stops after that (an error or a cancel) adds a `found` result with status `failed` that lists what it did, so a retry counts those items.
 
 `Found:Enabled` (default `true`): when `false`, the step makes no item and no edge. Automatic tags still apply.
 
