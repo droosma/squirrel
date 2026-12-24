@@ -46,7 +46,10 @@ function render(panel, status, reload, problem = '') {
   const note = element('p', problem);
   note.setAttribute('role', 'status');
   parts.push(note, logoutForm('Log out'));
-  panel.replaceChildren(...parts);
+  const card = element('div', '');
+  card.className = 'hello-card';
+  card.append(...parts);
+  panel.replaceChildren(card);
   panel.hidden = false;
   if (status === 'requested') schedule(panel, reload);
 }

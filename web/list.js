@@ -49,7 +49,6 @@ const LOCAL_LABEL = {
 // replaces them, on a host that has one. The outbox ("On this device") stays.
 async function showAuthProblem(banner) {
   const welcome = await showAuth(banner, $('welcome'));
-  if (welcome) $('welcome-art').replaceChildren(squirrelArt(document, 'burying', 240));
   const noAccess = !welcome && await showAccessRequest($('access-request'));
   if (noAccess) banner.hidden = true;
   $('filters').hidden = welcome || noAccess || itemId !== null;

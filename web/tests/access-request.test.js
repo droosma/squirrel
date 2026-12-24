@@ -10,7 +10,7 @@ class El {
   setAttribute() {}
   addEventListener(type, fn) { this.listeners[type] = fn; }
   text() { return [this.textContent ?? '', ...this.children.map((c) => c.text())].join(' '); }
-  button(label) { return this.children.find((c) => c.tag === 'button' && c.textContent === label); }
+  button(label) { return this.children.find((c) => c.tag === 'button' && c.textContent === label) ?? this.children.map((c) => c.button?.(label)).find(Boolean); }
 }
 globalThis.document = { createElement: (t) => new El(t) };
 

@@ -135,3 +135,43 @@ test('proof shots at 390, 720 and 1280 px, light and dark (SHOT only)', async (t
     }
   }
 });
+
+const picture = (selector, pseudo) => p.evaluate(`getComputedStyle(document.querySelector('${selector}'), ${JSON.stringify(pseudo)}).backgroundImage`);
+
+test('signed out: the welcome view has a button per provider, visible at 390 x 660 px without scrolling (#701)', async () => {
+  Object.assign(mock.state, { auth: false, providers: ['github', 'aad'] });
+  try {
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 660, deviceScaleFactor: 1, mobile: false }, p.sessionId);
+    for (const [scheme, art] of [['light', 'hero-day'], ['dark', 'hero-night']]) {
+      await emulate(scheme);
+      await p.goto(`${base}/index.html`);
+      await p.waitFor(`!document.getElementById('welcome').hidden`, { what: 'welcome' });
+      assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#welcome a.oauth')].map((a) => a.textContent)`), ['Sign in with GitHub', 'Sign in with Microsoft']);
+      assert.ok((await box('#welcome a.oauth:last-child')).bottom <= 660, scheme);
+      assert.equal(await p.evaluate(`window.scrollY`), 0);
+      assert.match(await picture('#welcome', '::before'), new RegExp(art));
+      assert.equal((await box('.scene .tabs')).height, 0);
+      assert.ok((await box('#add-link')).height >= 44);
+      assert.ok((await box('#add-link')).right > 370, 'Add sits in the corner, not over the squirrel');
+    }
+  } finally {
+    Object.assign(mock.state, { auth: true, providers: ['github'] });
+  }
+});
+
+test('signed out from 700 px: the wide picture with the text on the right side (#701)', async () => {
+  mock.state.auth = false;
+  try {
+    for (const [scheme, art] of [['light', 'wide-day'], ['dark', 'wide-night']]) {
+      await view(1280);
+      await emulate(scheme);
+      await p.goto(`${base}/index.html`);
+      await p.waitFor(`!document.getElementById('welcome').hidden`, { what: 'welcome' });
+      assert.match(await picture('#welcome', null), new RegExp(art));
+      assert.ok((await box('#welcome .hello-card')).left > 640, scheme);
+      assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 1280`), true);
+    }
+  } finally {
+    mock.state.auth = true;
+  }
+});

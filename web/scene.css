@@ -1,4 +1,4 @@
-/* The forest scene above the list (#700, lib/scene.js). The classes follow the prototype of D139. */
+/* The forest scene above the list (#700, lib/scene.js) and the first screens (#701). The classes follow the prototype of D139. */
 .scene {
   position: relative;
   display: flex;
@@ -65,3 +65,61 @@ header.scene:has(.tabs) .tabs { position: relative; order: 0; flex: none; flex-w
   .search-box { top: max(12px, calc(var(--scene-shown, 180px) - 56px)); }
   #filter-panel { top: var(--scene-shown, 180px); }
 }
+
+/* The first screen (#701): the welcome view and the "ask for access" view. A phone shows the upright picture with the
+   text on a paper card below it. From 700 px the wide picture fills the screen and the card sits on the right side. */
+.hello { position: relative; display: flex; flex-direction: column; min-height: 100vh; min-height: 100svh; text-align: center; }
+.hello::before { content: ""; flex: 1 0 200px; background: url("art/1/hero-day.webp") center 55% / cover no-repeat var(--bg2); }
+.hello-card {
+  position: relative;
+  z-index: 1;
+  margin: -20px 12px 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: linear-gradient(var(--card), var(--card2));
+  box-shadow: inset 0 1.5px 0 var(--shine), 0 16px 22px -15px var(--lift);
+}
+.hello-card p { margin: 0.4rem 0; }
+.hello-card h1 { margin: 0; font: 600 2.2rem/1.2 Fraunces, Georgia, serif; }
+.hello-card .voice { font-size: 1.1rem; line-height: 1.35; }
+/* Light rays through the leaves; by night, pale moonlight. */
+.hello::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(112deg, transparent 0 60px, rgba(255, 246, 194, 0.3) 90px, transparent 125px 190px);
+  -webkit-mask-image: linear-gradient(#000, transparent 70%);
+  mask-image: linear-gradient(#000, transparent 70%);
+  mix-blend-mode: screen;
+  animation: rays 9s ease-in-out infinite alternate;
+}
+@keyframes rays { from { opacity: 0.45; } to { opacity: 1; } }
+@media (prefers-color-scheme: dark) {
+  .hello::before { background-image: url("art/1/hero-night.webp"); }
+  .hello::after { background: repeating-linear-gradient(112deg, transparent 0 60px, rgba(160, 200, 255, 0.14) 90px, transparent 125px 190px); }
+}
+@media (prefers-reduced-motion: reduce) { .hello::after { animation: none; } }
+@media (min-width: 700px) {
+  .hello { justify-content: center; align-items: flex-end; background: url("art/1/wide-day.webp") 65% 70% / cover no-repeat var(--bg2); }
+  .hello::before { display: none; }
+  .hello-card { width: min(24rem, 46%); margin: 24px; padding: 24px 16px; }
+}
+@media (min-width: 700px) and (prefers-color-scheme: dark) { .hello { background-image: url("art/1/wide-night.webp"); } }
+
+/* With such a view the picture is the whole screen: of the scene above the list only the buttons stay, on top of it. */
+body:has(.hello:not([hidden])) .scene { position: absolute; z-index: 2; inset: 0 0 auto; height: auto; min-height: 0; padding-bottom: 0; background: none; pointer-events: none; }
+body:has(.hello:not([hidden])) .scene :is(.brand, .tabs, .mate, .air) { display: none; }
+body:has(.hello:not([hidden])) .scene .bar { justify-content: flex-end; }
+body:has(.hello:not([hidden])) .scene :is(button, #auth-link) { pointer-events: auto; }
+body:has(.hello:not([hidden])) .scene #auth-link { margin-left: 0; }
+body:has(.hello:not([hidden])) main { max-width: none; padding: 0; }
+body:has(.hello:not([hidden])) main > :is(#banner, #local) { max-width: 44rem; margin-inline: auto; padding-inline: 1rem; }
+
+/* The setup page (#701): a low strip of the same picture above its steps. All of it comes from this server. */
+header.strip { height: 160px; padding: 12px 16px; align-items: flex-start; border: 0; background: url("art/1/hero-day.webp") center 42% / cover no-repeat var(--bg2); }
+.strip .brand { padding: 0 0.8rem 0 0.5rem; min-height: 44px; border-radius: 999px; background: var(--card); box-shadow: 0 2px 6px -2px var(--lift); }
+@media (prefers-color-scheme: dark) { header.strip { background-image: url("art/1/hero-night.webp"); } }
+@media (min-width: 700px) { header.strip { height: 200px; background-image: url("art/1/wide-day.webp"); background-position: center 28%; } }
+@media (min-width: 700px) and (prefers-color-scheme: dark) { header.strip { background-image: url("art/1/wide-night.webp"); } }

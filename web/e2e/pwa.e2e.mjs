@@ -1074,7 +1074,7 @@ test('welcome page: signed out shows one GitHub button; the login returns to the
     await p.waitFor(`!document.getElementById('welcome').hidden`, { what: 'welcome page' });
     assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#welcome a.oauth')].map((a) => [a.textContent, a.getAttribute('href')])`),
       [['Sign in with GitHub', '/.auth/login/github?post_login_redirect_uri=%2Findex.html%3Fq%3Drust']]);
-    assert.equal(await p.evaluate(`!!document.querySelector('#welcome picture.squirrel-burying')`), true);
+    assert.match(await p.evaluate(`getComputedStyle(document.getElementById('welcome'), '::before').backgroundImage`), /hero-day\.webp/);
     await pageShots('welcome');
     assert.equal(await text('#welcome .voice'), "Share a link. I'll bury it, and dig it up when you need it.");
     assert.equal(await p.evaluate(`document.getElementById('filters').hidden`), true);
