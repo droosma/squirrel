@@ -162,6 +162,17 @@ test('1280 px: a band of 180 px with the search field in it and the filter pane 
   assert.equal((await box('.search-box')).top, 12);
 });
 
+// A write on <html> restyles every card, which stalls the scroll of a long list on a slow phone (#780).
+test('390 px: a scroll writes no style on the page; a window that grows wide gets the lower edge of the scene', async () => {
+  mock.seed(Array.from({ length: 30 }, (_, i) => item('summarised', `s${i}`)));
+  await open(30);
+  const written = () => p.evaluate(`document.documentElement.style.getPropertyValue('--scene-shown')`);
+  await p.evaluate(`new Promise((done) => { addEventListener('scroll', () => requestAnimationFrame(done), { once: true }); window.scrollTo(0, 100); })`);
+  assert.equal(await written(), '');
+  await view(1280);
+  await p.waitFor(`document.documentElement.style.getPropertyValue('--scene-shown') !== ''`, { what: 'the lower edge' });
+});
+
 test('proof shots at 390, 720 and 1280 px, light and dark (SHOT only)', async (t) => {
   if (!process.env.SHOT) return t.skip('SHOT is not set');
   mock.seed(STATUSES.map((s) => item(s)));
