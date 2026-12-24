@@ -483,11 +483,11 @@ test('list: a captured item updates by itself when the worker finishes it; only 
     const item = mock.state.items.get('w1');
     item.status = 'processing';
     await p.waitFor(`${rowText}.includes('Processing…')`, { what: 'processing label' });
-    assert.equal(await p.evaluate(`document.querySelector('#server-list .badge[data-status]').className`), 'badge tone-info');
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .gem[data-status]').classList.contains('tone-info')`), true);
     Object.assign(item, { status: 'summarised', summary: 'Done by the worker.', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }] });
     await p.waitFor(`${rowText}.includes('Done by the worker.') && !${rowText}.includes('Processing…')`, { what: 'summary', timeout: 10000 });
-    assert.equal(await p.evaluate(`document.querySelector('#server-list .badge[data-status]').textContent`), 'summarised');
-    assert.equal(await p.evaluate(`document.querySelector('#server-list .badge[data-status]').className`), 'badge tone-ok');
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .gem[data-status]').textContent`), 'summarised');
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .gem[data-status]').classList.contains('tone-ok')`), true);
     assert.equal(requests('GET', '/api/captures').length, listGets, 'the list is not fetched again');
   } finally {
     mock.state.items.delete('w1');
@@ -733,12 +733,12 @@ test('list: a 401 while polling shows the sign-in state', async () => {
   }
 });
 
-test('list: a failed row has the danger tone on its status badge', async () => {
+test('list: a failed row has the danger tone on its status gem', async () => {
   mock.seed([{ id: 'tf1', url: 'https://example.com/tf1', title: 'Tone failed', status: 'failed', capturedAt: '2026-11-30T10:00:00.000Z' }]);
   try {
     await p.goto(`${base}/index.html?q=Tone`);
-    await p.waitFor(`document.querySelector('#server-list .badge')`, { what: 'badge' });
-    assert.equal(await p.evaluate(`document.querySelector('#server-list .badge[data-status]').className`), 'badge tone-danger');
+    await p.waitFor(`document.querySelector('#server-list .gem')`, { what: 'gem' });
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .gem[data-status]').className`), 'gem tone-danger');
   } finally {
     mock.state.items.delete('tf1');
   }
@@ -1180,11 +1180,12 @@ test('list: a queued row holds the nut with a waiting bar; reduced motion stops 
     assert.equal(await p.evaluate(`document.querySelector('#server-list .run-progress[data-state="holding"] .voice').textContent`), 'Queued… got it.');
     assert.equal(await p.evaluate(`document.querySelector('#server-list .run-progress[data-state="holding"] .step-label').hidden`), true);
     await shotRows('captured');
-    const name = (sel) => p.evaluate(`getComputedStyle(document.querySelector('${sel}')).animationName`);
+    const name = (sel, pseudo = '') => p.evaluate(`getComputedStyle(document.querySelector('${sel}'), '${pseudo}').animationName`);
     assert.notEqual(await name('#server-list .step-bar'), 'none');
+    assert.equal(await name('#server-list .seg.now', '::before'), 'brew');
     await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, p.sessionId);
     assert.equal(await name('#server-list .step-bar'), 'none');
-    assert.equal(await name('#server-list .seg.now'), 'none');
+    assert.equal(await name('#server-list .seg.now', '::before'), 'none');
     await p.waitFor(`[...document.querySelectorAll('#server-list picture.squirrel img')].every((i) => i.currentSrc.endsWith('-still.webp'))`, { what: 'stills' });
     await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] }, p.sessionId);
   } finally {
