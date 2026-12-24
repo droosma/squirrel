@@ -23,6 +23,9 @@ public static class KnowledgeModel
     public const string Topic = "topic";
     public const string Entity = "entity";
 
+    /// <summary>The link kind of an edge between two items (D135).</summary>
+    public const string Mentions = "mentions";
+
     /// <summary>Link kind to its (from, to) node types.</summary>
     public static readonly IReadOnlyDictionary<string, (string From, string To)> LinkKinds = new Dictionary<string, (string, string)>
     {
@@ -32,6 +35,7 @@ public static class KnowledgeModel
         ["related"] = (Topic, Topic),
         ["part-of"] = (Topic, Topic),
         ["same-as"] = (Entity, Entity),
+        [Mentions] = (Item, Item),
     };
 
     /// <summary>The longest path <see cref="IKnowledgeStore.NeighboursAsync"/> follows.</summary>
@@ -96,6 +100,9 @@ public static class EntityStatus
 
 /// <summary>A typed edge between two nodes. <c>SourceItemId</c> is the item that is the evidence, null for an owner action.</summary>
 public sealed record KnowledgeLink(string Kind, string FromId, string ToId, string Origin, string? SourceItemId = null, double? Confidence = null);
+
+/// <summary>A <c>mentions</c> edge between two items (D135).</summary>
+public sealed record ItemEdge(string FromId, string ToId, DateTimeOffset CreatedAt);
 
 /// <summary>A node reached by <see cref="IKnowledgeStore.NeighboursAsync"/>, with the number of links from the start.</summary>
 public sealed record KnowledgeNeighbour(string Type, string Id, int Depth);
@@ -171,8 +178,12 @@ public interface IKnowledgeStore
     /// </summary>
     Task<IReadOnlyList<KnowledgeEntity>> FindEntityCandidatesAsync(KnowledgeOwner owner, string text, int limit, CancellationToken cancellationToken);
 
-    /// <summary>Adds a link. False when the same link (kind, from, to) exists or a node or the source item is unknown. Entity ends resolve to merge targets.</summary>
+    /// <summary>Adds a link. False when the same link (kind, from, to) exists or a node or the source item is unknown. Entity ends resolve to merge targets.
+    /// A <c>mentions</c> edge has its <c>from</c> item as source item; false for an item itself or an item of another owner.</summary>
     Task<bool> AddLinkAsync(KnowledgeOwner owner, KnowledgeLink link, CancellationToken cancellationToken);
+
+    /// <summary>The <c>mentions</c> edges from or to any of the items, oldest first. An edge with an end that does not exist is not returned.</summary>
+    Task<IReadOnlyList<ItemEdge>> ListItemEdgesAsync(KnowledgeOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken);
 
     /// <summary>The nodes within <paramref name="depth"/> (1 or 2) links of the node, following links in both directions, nearest first. The node itself is not returned.</summary>
     Task<IReadOnlyList<KnowledgeNeighbour>> NeighboursAsync(KnowledgeOwner owner, string nodeType, string nodeId, int depth, CancellationToken cancellationToken);

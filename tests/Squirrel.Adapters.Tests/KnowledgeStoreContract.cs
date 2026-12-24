@@ -500,4 +500,75 @@ public abstract class KnowledgeStoreContract
         Assert.Empty(await k.NeighboursAsync(Me, "item", "d", 2, Ct));
         Assert.Empty(await k.NeighboursAsync(Other, "item", "a", 2, Ct));
     }
+
+    private static async Task<IEnumerable<(string, string)>> EdgesAsync(IKnowledgeStore k, KnowledgeOwner owner, params string[] ids) =>
+        (await k.ListItemEdgesAsync(owner, ids, Ct)).Select(e => (e.FromId, e.ToId));
+
+    private static KnowledgeLink Mention(string from, string to) => new(KnowledgeModel.Mentions, from, to, "model");
+
+    [Fact]
+    public async Task An_edge_between_items_is_added_once_and_listed_from_either_end_oldest_first()
+    {
+        var k = await StoreWithItemsAsync("a", "b", "c", "d");
+
+        Assert.True(await k.AddLinkAsync(Me, Mention("b", "c"), Ct));
+        Assert.False(await k.AddLinkAsync(Me, Mention("b", "c"), Ct));
+        Assert.True(await k.AddLinkAsync(Me, Mention("a", "b"), Ct));
+        Assert.False(await k.AddLinkAsync(Me, Mention("a", "missing"), Ct));
+        Assert.False(await k.AddLinkAsync(Me, Mention("missing", "a"), Ct));
+
+        Assert.Equal([("b", "c")], await EdgesAsync(k, Me, "c"));
+        Assert.Equal([("b", "c"), ("a", "b")], await EdgesAsync(k, Me, "b"));
+        Assert.Equal([("b", "c"), ("a", "b")], await EdgesAsync(k, Me, "a", "b", "c"));
+        Assert.Empty(await EdgesAsync(k, Me, "d"));
+        Assert.Empty(await EdgesAsync(k, Me));
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("b")]
+    public async Task An_edge_is_not_returned_after_either_item_is_deleted(string deleted)
+    {
+        var k = await StoreWithItemsAsync("a", "b");
+        Assert.True(await k.AddLinkAsync(Me, Mention("a", "b"), Ct));
+
+        await items.DeleteAsync(UnownedScope, deleted, Ct);
+
+        Assert.Empty(await EdgesAsync(k, Me, "a", "b"));
+    }
+
+    [Fact]
+    public async Task An_edge_to_itself_or_to_an_item_of_another_owner_is_refused_and_edges_stay_with_the_owner()
+    {
+        var (items, k) = await EmptyStoresAsync();
+        foreach (var id in new[] { "a", "b" })
+        {
+            await items.CreateIfAbsentAsync(Item(id) with { Owner = new ItemOwner(Me.Provider, Me.UserId) }, Ct);
+        }
+
+        await items.CreateIfAbsentAsync(Item("theirs") with { Owner = new ItemOwner(Other.Provider, Other.UserId) }, Ct);
+
+        Assert.False(await k.AddLinkAsync(Me, Mention("a", "a"), Ct));
+        Assert.False(await k.AddLinkAsync(Me, Mention("a", "theirs"), Ct));
+        Assert.False(await k.AddLinkAsync(Me, Mention("theirs", "a"), Ct));
+        Assert.False(await k.AddLinkAsync(Other, Mention("a", "b"), Ct));
+        Assert.True(await k.AddLinkAsync(Me, Mention("a", "b"), Ct));
+        Assert.Empty(await EdgesAsync(k, Other, "a", "b"));
+    }
+
+    [Fact]
+    public async Task Move_to_item_owners_keeps_an_edge_whose_ends_have_the_same_owner()
+    {
+        var (items, k) = await EmptyStoresAsync();
+        await items.CreateIfAbsentAsync(Item("a"), Ct);
+        await items.CreateIfAbsentAsync(Item("b"), Ct);
+        Assert.True(await k.AddLinkAsync(Me, Mention("a", "b"), Ct));
+        var before = Assert.Single(await k.ListItemEdgesAsync(Me, ["a"], Ct));
+        await items.AssignMissingOwnerAsync(new ItemOwner(Other.Provider, Other.UserId), 10, Ct);
+
+        await k.MoveToItemOwnersAsync(Ct);
+
+        Assert.Equal(before, Assert.Single(await k.ListItemEdgesAsync(Other, ["b"], Ct)));
+        Assert.Empty(await EdgesAsync(k, Me, "a", "b"));
+    }
 }

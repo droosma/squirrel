@@ -13,7 +13,7 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         public List<string> Aliases = []; public string? MergedInto; public string? Url; public string? Status; public string? CheckedAt;
     }
 
-    private sealed record LinkData(KnowledgeOwner Owner, KnowledgeLink Link);
+    private sealed record LinkData(KnowledgeOwner Owner, KnowledgeLink Link, DateTimeOffset CreatedAt);
 
     private readonly Lock gate = new();
     private readonly Dictionary<string, TopicData> topics = [];
@@ -371,6 +371,16 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         }
 
         KnowledgeModel.Require(KnowledgeModel.Origins, link.Origin, "origin");
+        if (link.Kind == KnowledgeModel.Mentions)
+        {
+            if (link.FromId == link.ToId || !await IsOwnItemAsync(owner, link.FromId, cancellationToken) || !await IsOwnItemAsync(owner, link.ToId, cancellationToken))
+            {
+                return false;
+            }
+
+            link = link with { SourceItemId = link.FromId };
+        }
+
         if (link.SourceItemId is not null && await items.GetAsync(link.SourceItemId, cancellationToken) is null
             || types.From == KnowledgeModel.Item && await items.GetAsync(link.FromId, cancellationToken) is null
             || types.To == KnowledgeModel.Item && await items.GetAsync(link.ToId, cancellationToken) is null)
@@ -393,9 +403,35 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
                 return false;
             }
 
-            links.Add(new LinkData(owner, link));
+            links.Add(new LinkData(owner, link, DateTimeOffset.UtcNow));
             return true;
         }
+    }
+
+    /// <summary>True when the item exists and has no other owner.</summary>
+    private async Task<bool> IsOwnItemAsync(KnowledgeOwner owner, string id, CancellationToken cancellationToken) =>
+        await items.GetAsync(id, cancellationToken) is { } item && (item.Owner is null || owner.For(item) == owner);
+
+    public async Task<IReadOnlyList<ItemEdge>> ListItemEdgesAsync(KnowledgeOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken)
+    {
+        var wanted = itemIds.ToHashSet(StringComparer.Ordinal);
+        LinkData[] found;
+        lock (gate)
+        {
+            found = links.Where(l => l.Owner == owner && l.Link.Kind == KnowledgeModel.Mentions && (wanted.Contains(l.Link.FromId) || wanted.Contains(l.Link.ToId)))
+                .OrderBy(l => l.CreatedAt).ToArray();
+        }
+
+        var edges = new List<ItemEdge>();
+        foreach (var l in found)
+        {
+            if (await items.GetAsync(l.Link.FromId, cancellationToken) is not null && await items.GetAsync(l.Link.ToId, cancellationToken) is not null)
+            {
+                edges.Add(new ItemEdge(l.Link.FromId, l.Link.ToId, l.CreatedAt));
+            }
+        }
+
+        return edges;
     }
 
     /// <summary>The id to store for a node: an entity resolves to its merge target. Null when a topic or entity is not the owner's. Items are checked by the caller.</summary>
@@ -581,7 +617,7 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
             }
             else
             {
-                links[index] = new LinkData(to, link);
+                links[index] = row with { Owner = to, Link = link };
             }
         }
 
@@ -610,7 +646,7 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
                 && UsedBy(row.Owner, row.Link.FromId) is { } item && UsedBy(row.Owner, row.Link.ToId) is not null
                 && !links.Any(l => l.Owner == row.Owner && l.Link.Kind == row.Link.Kind && l.Link.FromId == row.Link.FromId && l.Link.ToId == row.Link.ToId))
             {
-                links.Add(new LinkData(row.Owner, row.Link with { Origin = "model", SourceItemId = item }));
+                links.Add(row with { Link = row.Link with { Origin = "model", SourceItemId = item } });
             }
         }
 

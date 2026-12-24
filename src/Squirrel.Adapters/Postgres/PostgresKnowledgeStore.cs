@@ -300,6 +300,18 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
 
         KnowledgeModel.Require(KnowledgeModel.Origins, link.Origin, "origin");
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        if (link.Kind == KnowledgeModel.Mentions)
+        {
+            // Two different items that exist and have no other owner.
+            if (link.FromId == link.ToId || await db.Captures.CountAsync(c => (c.Id == link.FromId || c.Id == link.ToId)
+                    && (c.OwnerProvider == null || (c.OwnerProvider == owner.Provider && c.OwnerUserId == owner.UserId)), cancellationToken) != 2)
+            {
+                return false;
+            }
+
+            link = link with { SourceItemId = link.FromId };
+        }
+
         var from = await NodeIdAsync(db, owner, types.From, link.FromId, cancellationToken);
         var to = await NodeIdAsync(db, owner, types.To, link.ToId, cancellationToken);
         if (from is null || to is null || link.SourceItemId is not null && !await db.Captures.AnyAsync(c => c.Id == link.SourceItemId, cancellationToken))
@@ -312,6 +324,18 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
             VALUES ({owner.Provider}, {owner.UserId}, {link.Kind}, {types.From}, {from}, {types.To}, {to}, {link.Origin}, {link.SourceItemId}, {link.Confidence}, now())
             ON CONFLICT (provider, user_id, kind, from_id, to_id) DO NOTHING
             """, cancellationToken) == 1;
+    }
+
+    public async Task<IReadOnlyList<ItemEdge>> ListItemEdgesAsync(KnowledgeOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken)
+    {
+        var ids = itemIds.ToArray();
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        return await db.Links
+            .Where(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.Kind == KnowledgeModel.Mentions && (ids.Contains(l.FromId) || ids.Contains(l.ToId))
+                && db.Captures.Any(c => c.Id == l.FromId) && db.Captures.Any(c => c.Id == l.ToId))
+            .OrderBy(l => l.CreatedAt).ThenBy(l => l.Id)
+            .Select(l => new ItemEdge(l.FromId, l.ToId, l.CreatedAt))
+            .ToListAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<KnowledgeNeighbour>> NeighboursAsync(KnowledgeOwner owner, string nodeType, string nodeId, int depth, CancellationToken cancellationToken)
