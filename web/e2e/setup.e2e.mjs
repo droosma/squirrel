@@ -114,6 +114,16 @@ test('a wrong key shows a message and the field keeps the focus; a locked addres
   assert.equal(await current(), 'key');
 });
 
+test('a strip of the welcome picture is above the steps, from this server (#701)', async () => {
+  for (const [w, art] of [[390, 'hero-day'], [1280, 'wide-day']]) {
+    await width(w);
+    await open();
+    const strip = await p.evaluate(`getComputedStyle(document.querySelector('header')).backgroundImage`);
+    assert.equal(strip, `url("${base}/art/1/${art}.webp")`);
+    assert.equal(await p.evaluate(`fetch('/art/1/${art}.webp').then((r) => r.status)`), 200);
+  }
+});
+
 test('the steps go from the key to the sign-in link, with Restarting on the way', async () => {
   await open();
   await enterKey();
