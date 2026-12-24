@@ -109,7 +109,7 @@ function requestCard(user) {
 }
 
 function userCard(user) {
-  const facts = [user.role, user.status === 'active' ? null : user.status, user.isMe ? 'you' : null].filter(Boolean);
+  const facts = [user.role, user.status, user.isMe ? 'you' : null].filter(Boolean);
   const li = card(user, facts);
   const actions = el('div', 'actions');
   if (user.status === 'declined') {

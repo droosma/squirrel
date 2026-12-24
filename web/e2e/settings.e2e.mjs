@@ -130,6 +130,14 @@ test('an admin adds, changes, blocks and unblocks a user; a name with <b> shows 
   ]);
 });
 
+test('every card in the list shows the status of the user', async () => {
+  mock.state.users.push(user('4', 'spam', { status: 'blocked' }));
+  await open();
+  const facts = (id) => p.evaluate(`${card(id)}.querySelector('.meta').textContent.split(' · ')`);
+  assert.ok((await facts('2')).includes('active'));
+  assert.ok((await facts('4')).includes('blocked'));
+});
+
 test('an unknown GitHub name shows the message and keeps the input', async () => {
   await open();
   await p.type('#add-login', 'nobody');
