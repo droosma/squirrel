@@ -2,35 +2,49 @@
 @font-face { font-family: Fraunces; font-weight: 400; font-style: italic; font-display: swap; src: url("fonts/fraunces-400-italic.woff2") format("woff2"); }
 
 :root {
-  --bg: #fbf6ee;
-  --fg: #2b1d10;
-  --muted: #6f604f;
-  --card: #ffffff;
-  --border: #e4d8c6;
-  --accent: #6b4423;
-  --accent-fg: #ffffff;
+  --bg: #eceed0;
+  --bg2: #dfe5b8;
+  --fg: #26200f;
+  --muted: #5d5a3c;
+  --card: #fffdf5;
+  --card2: #fbf2dc;
+  --border: rgba(104, 78, 34, 0.24);
+  --lift: rgba(58, 52, 12, 0.42);
+  --shine: #ffffff;
+  --groove: #cfc296;
+  --fill: #e39a2b;
+  --accent: #6b3f1f;
+  --accent-fg: #fff8e6;
   --warn: #9b2c1c;
-  --info-bg: #efe3cf; --info-fg: #5a3a1c;
-  --ok-bg: #e3efd9; --ok-fg: #2f5a1f;
-  --attn-bg: #f8e6c4; --attn-fg: #7a4a00;
-  --danger-bg: #f6dcd6; --danger-fg: #9b2c1c;
+  --info-bg: #ffe39a; --info-fg: #6b3f1f;
+  --ok-bg: #c9f08f; --ok-fg: #3c6a27;
+  --attn-bg: #e39a2b; --attn-fg: #26200f;
+  --danger-bg: #ffb59a; --danger-fg: #26200f;
+  --dap: 0.5;
   color-scheme: light dark;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1c1610;
-    --fg: #f1e8dc;
-    --muted: #b3a491;
-    --card: #2a2119;
-    --border: #44372a;
-    --accent: #d9a35f;
-    --accent-fg: #1c1610;
-    --warn: #f08a76;
-    --info-bg: #3a2d20; --info-fg: #e8cfa6;
-    --ok-bg: #26331f; --ok-fg: #b9d9a0;
-    --attn-bg: #3d2f14; --attn-fg: #f0c879;
-    --danger-bg: #3f211b; --danger-fg: #f08a76;
+    --bg: #101b20;
+    --bg2: #0b1318;
+    --fg: #f0ead8;
+    --muted: #a9b3a4;
+    --card: #22302f;
+    --card2: #1b2728;
+    --border: rgba(170, 205, 190, 0.16);
+    --lift: rgba(0, 0, 0, 0.7);
+    --shine: rgba(214, 240, 226, 0.2);
+    --groove: #0d1619;
+    --fill: #f0a033;
+    --accent: #f3b862;
+    --accent-fg: #101b20;
+    --warn: #ffc2a8;
+    --info-bg: #524b2f; --info-fg: #ffe7a8;
+    --ok-bg: #314e34; --ok-fg: #d8ffa6;
+    --attn-bg: #745d31; --attn-fg: #ffe08a;
+    --danger-bg: #503a32; --danger-fg: #ffc2a8;
+    --dap: 0;
   }
 }
 
@@ -39,9 +53,25 @@
 /* Classes like .actions set display, which would beat the hidden attribute. */
 [hidden] { display: none !important; }
 
+/* The page background (D139): a soft gradient, with the dappled light of the forest above it by day. */
+html { background: linear-gradient(var(--bg), var(--bg2)) fixed var(--bg2); }
+body::before {
+  content: "";
+  position: fixed;
+  inset: -60px;
+  z-index: -1;
+  background: url("art/1/dapple.webp");
+  opacity: var(--dap);
+  pointer-events: none;
+  animation: sway 17s ease-in-out infinite alternate;
+}
+@keyframes sway { from { transform: translate(-26px, -10px); } to { transform: translate(26px, 16px); } }
+/* No light at night, so the picture is not downloaded. */
+@media (prefers-color-scheme: dark) { body::before { display: none; } }
+@media (prefers-reduced-motion: reduce) { body::before { animation: none; } }
+
 body {
   margin: 0;
-  background: var(--bg);
   color: var(--fg);
   font: 16px/1.5 system-ui, sans-serif;
 }
