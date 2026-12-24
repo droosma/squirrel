@@ -418,7 +418,7 @@ function serverItem(item) {
   tagsAfterSummary(li);
   li.append(itemActions(item, li));
   showFound(li, item);
-  if (isProblem(item.status)) setRowArt(li, 'stuck', item);
+  if (isProblem(item.status)) setRowArt(li, 'stuck', item, { still: true });
   showSuggestions(li, item);
   if (!isFinal(item.status)) watchItem(li, item);
   return li;
@@ -593,13 +593,13 @@ const tail = (li) => li.querySelector(':scope > .row-tail'); // the insert point
 const ROW_ART_WIDTH = 158;
 
 // The art box: the squirrel on the left, one column on its right. A problem row adds the help text and Retry to the column.
-function artBox(state, item, li) {
+function artBox(state, item, li, still) {
   const box = line('run-art', '', 'div');
   box.dataset.state = state;
   const col = line('run-col', '', 'div');
   col.append(line('voice', VOICE[state]));
   if (state === 'stuck') col.append(...reasonLines(item), ...(showsRetry(item.status) ? [retryButton(item, li, li.querySelector('p.status'))] : []));
-  box.append(squirrelArt(document, state, ROW_ART_WIDTH), col);
+  box.append(squirrelArt(document, state, ROW_ART_WIDTH, { still }), col);
   return box;
 }
 
@@ -629,7 +629,8 @@ async function startReprocess(item, li, message, from) {
 }
 
 // The art that sits on the row itself, outside the run box: Stuck for a problem row, Stashed for a row that just settled.
-function setRowArt(li, state, item) {
+// still: a row that already had the problem when it was drawn does not move, so its animation is not downloaded.
+function setRowArt(li, state, item, { still = false } = {}) {
   const old = li.querySelector(':scope > .run-art');
   if (old?.dataset.state === state) {
     if (item) {
@@ -639,7 +640,7 @@ function setRowArt(li, state, item) {
     return;
   }
   old?.remove();
-  if (state) tail(li).before(artBox(state, item, li));
+  if (state) tail(li).before(artBox(state, item, li, still));
 }
 
 function showStashed(li) {

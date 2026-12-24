@@ -175,3 +175,13 @@ test('signed out from 700 px: the wide picture with the text on the right side (
     mock.state.auth = true;
   }
 });
+
+test('390 px: Add sits next to the account menu, and large text does not scroll sideways', async () => {
+  mock.state.admin = true;
+  mock.seed(STATUSES.map((s) => item(s)));
+  await open(STATUSES.length);
+  await p.waitFor(`document.querySelector('.account-menu') && document.getElementById('settings-link')`, { what: 'the account menu' });
+  assert.ok((await box('#auth-link')).left - (await box('#add-link')).right <= 16);
+  await p.evaluate(`document.documentElement.style.fontSize = '200%'`);
+  assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 390`), true);
+});

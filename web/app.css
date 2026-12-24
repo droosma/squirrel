@@ -23,9 +23,6 @@
   --accent-fg: #fff8e6;
   --warn: #9b2c1c;
   --info-bg: #ffe39a; --info-fg: #6b3f1f;
-  --ok-bg: #c9f08f; --ok-fg: #3c6a27;
-  --attn-bg: #e39a2b; --attn-fg: #26200f;
-  --danger-bg: #ffb59a; --danger-fg: #26200f;
   /* The gems of a status (--ok, --info, --bad and their light side) and the light side of --fill. */
   --ok: #4f9a2e; --ok2: #c9f08f; --info: #d08a22; --info2: #ffe39a; --bad: #c23f26; --bad2: #ffb59a; --fill2: #ffd778;
   --dap: 0.5;
@@ -51,9 +48,6 @@
     --accent-fg: #101b20;
     --warn: #ffc2a8;
     --info-bg: #524b2f; --info-fg: #ffe7a8;
-    --ok-bg: #314e34; --ok-fg: #d8ffa6;
-    --attn-bg: #745d31; --attn-fg: #ffe08a;
-    --danger-bg: #503a32; --danger-fg: #ffc2a8;
     --ok: #5fa843; --ok2: #d8ffa6; --info: #e09a2f; --info2: #ffe7a8; --bad: #d9573a; --bad2: #ffc2a8; --fill2: #ffe08a;
     --dap: 0;
   }
@@ -87,15 +81,6 @@ body {
   font: 16px/1.5 system-ui, sans-serif;
 }
 
-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 1rem;
-  padding: 0.75rem 1rem;
-  border-bottom: 1px solid var(--border);
-}
-
 .brand { display: inline-flex; align-items: center; gap: 0.5rem; font-family: Fraunces, Georgia, serif; font-weight: 600; font-size: 1.4rem; color: var(--fg); text-decoration: none; }
 .voice { font-family: Fraunces, Georgia, serif; font-style: italic; font-weight: 400; color: var(--muted); }
 
@@ -103,6 +88,7 @@ main { max-width: 44rem; margin: 0 auto; padding: 1rem; }
 
 a { color: var(--accent); }
 
+h1, h2 { font-family: Fraunces, Georgia, serif; font-weight: 600; }
 h1 { font-size: 1.3rem; margin: 0 0 0.25rem; overflow-wrap: anywhere; }
 h2 { font-size: 1rem; color: var(--muted); margin: 1.5rem 0 0.5rem; }
 h3 { font-size: 1rem; margin: 0; overflow-wrap: break-word; }
@@ -186,7 +172,7 @@ button.link:active:not(:disabled) { transform: none; }
   position: relative;
   transform-origin: 50% 0;
 }
-.item h3 { font: 600 19px/1.25 Fraunces, Georgia, serif; overflow-wrap: anywhere; }
+.item h3 { font: 600 1.1875rem/1.25 Fraunces, Georgia, serif; overflow-wrap: anywhere; }
 
 .item p { margin: 0; }
 
@@ -213,7 +199,7 @@ button.link:active:not(:disabled) { transform: none; }
 .url { display: block; color: var(--muted); font: 0.85rem ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: none; }
 a.url:hover, a.url:focus-visible { text-decoration: underline; }
 
-.meta { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 14px; color: var(--muted); }
+.meta { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 0.875rem; color: var(--muted); }
 
 /* The overflow menu: a native details. The 44 px button sits at the end of the chip row without making the row taller. */
 /* The menu sits top right of the card, out of the flow: the chips and the date wrap beside it, the menu never wraps. */
@@ -347,7 +333,8 @@ span.chip.tag { display: inline-flex; align-items: center; min-height: 0; paddin
 #filter-summary { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 44px; padding: 0 0.5rem; border-radius: 12px; cursor: pointer; white-space: nowrap; list-style: none; }
 #filter-summary::-webkit-details-marker { display: none; }
 .filter-body { flex-basis: 100%; display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.25rem; padding: 0.75rem; }
-.saved-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.saved-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-top: 0.75rem; }
+#saved-heading { margin: 0; font: 600 1.6875rem/1.2 Fraunces, Georgia, serif; color: var(--fg); }
 .link-count { color: var(--muted); font-size: 0.9rem; }
 .account-menu { position: relative; }
 .account-menu summary { display: inline-flex; align-items: center; gap: 0.15rem; min-width: 44px; min-height: 44px; cursor: pointer; list-style: none; color: var(--fg); }
@@ -443,12 +430,12 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
 }
 .oauth-github { background: #24292f; border-color: #57606a; color: #fff; }
 
-.run-progress, .run-art { display: flex; align-items: center; gap: 6px; margin: 4px -8px 0; color: var(--muted); }
+.run-progress, .run-art { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px -8px 0; color: var(--muted); }
 :is(.run-progress, .run-art) picture { flex: none; margin: -6px 0 -4px; }
-.run-col { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
-.step-label { font-size: 15px; font-weight: 600; color: var(--fg); }
-.run-col .voice { font-size: 15.5px; line-height: 1.35; }
-.status-help { font-size: 14px; color: var(--warn); }
+.run-col { flex: 1 1 6rem; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.step-label { font-size: 0.9375rem; font-weight: 600; color: var(--fg); }
+.run-col .voice { font-size: 0.96875rem; line-height: 1.35; }
+.status-help { font-size: 0.875rem; color: var(--warn); }
 .run-col button { align-self: flex-start; min-height: 44px; }
 /* The progress bar: hollows that an orange fill slides into. */
 .step-bar { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 5px; }
@@ -476,7 +463,6 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
 
 /* Desktop (D: "List on desktop"): the filter panel is a left pane and the list is a card grid. Below 1024 px nothing changes. */
 @media (min-width: 1024px) {
-  header { height: 68px; padding: 0 24px; }
   .search-box { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: min(560px, 40vw); z-index: 5; }
   #filters, .search-row { display: contents; }
   #filter-panel > #filter-summary { display: none; }
@@ -490,7 +476,7 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
   body.filters-collapsed main { margin-left: 64px; }
   body.filters-collapsed .pane-head h2, body.filters-collapsed .filter-body { display: none; }
   body.filters-collapsed .pane-head { justify-content: center; }
-  #saved-heading { margin: 0; font: 600 32px/1.2 Fraunces, Georgia, serif; color: var(--fg); }
+  #saved-heading { font-size: 2rem; }
   .saved-head { justify-content: flex-start; margin-bottom: 16px; }
   .items { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
 }
@@ -540,13 +526,6 @@ a.chip { display: inline-flex; align-items: center; min-height: 0; padding: 0.1r
   .queue-detail { display: block; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); }
   .queue-detail h2 { margin-top: 0; }
 }
-/* With the Queue entry the header does not fit on a phone: the navigation gets its own row. */
-@media (max-width: 479px) {
-  header:has(a[href="/queue.html"]) { flex-wrap: wrap; row-gap: 0; }
-  header:has(a[href="/queue.html"]) .site-nav { order: 1; flex-basis: 100%; }
-  header:has(a[href="/queue.html"]) #auth-link { margin-left: auto; }
-}
-
 /* The matched words of a recall excerpt. */
 .excerpt mark { background: none; color: var(--accent); font-weight: 600; }
 

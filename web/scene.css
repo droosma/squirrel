@@ -9,9 +9,10 @@
   min-height: 222px; /* more navigation rows than fit make it higher: the squirrel stays under them */
   padding: 8px 12px 0;
   border: 0;
-  background: url("art/1/pan-day.webp") center bottom / cover no-repeat var(--bg2);
+  /* The lower edge fades into the page. */
+  background: linear-gradient(transparent, var(--bg)) left bottom / 100% 84px no-repeat, url("art/1/pan-day.webp") center bottom / cover no-repeat var(--bg2);
 }
-@media (prefers-color-scheme: dark) { .scene { background-image: url("art/1/pan-night.webp"); } }
+@media (prefers-color-scheme: dark) { .scene { background-image: linear-gradient(transparent, var(--bg)), url("art/1/pan-night.webp"); } }
 
 .scene .bar { position: relative; display: flex; align-items: center; gap: 0.5rem; }
 /* Text on the picture sits on paper, so it keeps its contrast. */
@@ -20,11 +21,12 @@
   background: var(--card);
   box-shadow: 0 2px 6px -2px var(--lift);
 }
+.scene .bar, .scene .tabs { flex-wrap: wrap; } /* large text */
 .scene .brand { min-height: 44px; padding: 0 0.8rem 0 0.5rem; }
 .scene #auth-link summary { padding: 0 0.3rem; }
 .scene .header-button { position: relative; }
-/* The navigation: paper tabs. header.scene beats the phone rule of app.css for other headers. */
-header.scene:has(.tabs) .tabs { position: relative; order: 0; flex: none; flex-wrap: wrap; gap: 6px; }
+/* The navigation: paper tabs. */
+.scene .tabs { position: relative; flex: none; gap: 6px; }
 .scene .tabs a { padding: 0 0.8rem; text-decoration: none; }
 .scene .tabs a:hover { text-decoration: underline; }
 
@@ -68,7 +70,7 @@ header.scene:has(.tabs) .tabs { position: relative; order: 0; flex: none; flex-w
 
 /* Desktop: a band over the full width, with the search field in it and the filter pane below it. */
 @media (min-width: 1024px) {
-  .scene { height: 180px; min-height: 180px; padding: 8px 24px 0; background-position: center 62%; }
+  .scene { height: 180px; min-height: 180px; padding: 8px 24px 0; background-position: left bottom, center 62%; }
   .scene.low { height: 120px; min-height: 120px; }
   .scene .mate { position: absolute; right: 24px; bottom: 0; min-height: 0; }
   /* Fixed as before: in the lower part of the band, then at the top of the window when the band has scrolled away. */
@@ -79,7 +81,7 @@ header.scene:has(.tabs) .tabs { position: relative; order: 0; flex: none; flex-w
 /* The first screen (#701): the welcome view and the "ask for access" view. A phone shows the upright picture with the
    text on a paper card below it. From 700 px the wide picture fills the screen and the card sits on the right side. */
 .hello { position: relative; display: flex; flex-direction: column; min-height: 100vh; min-height: 100svh; text-align: center; }
-.hello::before { content: ""; flex: 1 0 200px; background: url("art/1/hero-day.webp") center 55% / cover no-repeat var(--bg2); }
+.hello::before { content: ""; flex: 1 0 200px; background: linear-gradient(transparent, var(--bg)) left bottom / 100% 120px no-repeat, url("art/1/hero-day.webp") center 55% / cover no-repeat var(--bg2); }
 .hello-card {
   position: relative;
   z-index: 1;
@@ -107,7 +109,7 @@ header.scene:has(.tabs) .tabs { position: relative; order: 0; flex: none; flex-w
 }
 @keyframes rays { from { opacity: 0.45; } to { opacity: 1; } }
 @media (prefers-color-scheme: dark) {
-  .hello::before { background-image: url("art/1/hero-night.webp"); }
+  .hello::before { background-image: linear-gradient(transparent, var(--bg)), url("art/1/hero-night.webp"); }
   .hello::after { background: repeating-linear-gradient(112deg, transparent 0 60px, rgba(160, 200, 255, 0.14) 90px, transparent 125px 190px); }
 }
 @media (prefers-reduced-motion: reduce) { .hello::after { animation: none; } }
@@ -128,7 +130,7 @@ body:has(.hello:not([hidden])) main { max-width: none; padding: 0; }
 body:has(.hello:not([hidden])) main > :is(#banner, #local) { max-width: 44rem; margin-inline: auto; padding-inline: 1rem; }
 
 /* The setup page (#701): a low strip of the same picture above its steps. All of it comes from this server. */
-header.strip { height: 160px; padding: 12px 16px; align-items: flex-start; border: 0; background: url("art/1/hero-day.webp") center 42% / cover no-repeat var(--bg2); }
+header.strip { display: flex; height: 160px; padding: 12px 16px; align-items: flex-start; border: 0; background: url("art/1/hero-day.webp") center 42% / cover no-repeat var(--bg2); }
 .strip .brand { padding: 0 0.8rem 0 0.5rem; min-height: 44px; border-radius: 999px; background: var(--card); box-shadow: 0 2px 6px -2px var(--lift); }
 @media (prefers-color-scheme: dark) { header.strip { background-image: url("art/1/hero-night.webp"); } }
 @media (min-width: 700px) { header.strip { height: 200px; background-image: url("art/1/wide-day.webp"); background-position: center 28%; } }

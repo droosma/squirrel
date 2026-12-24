@@ -16,7 +16,7 @@ const PAIRS = [
   ...['fg', 'muted'].map((text) => [text, 'well']), // fields
   ...['card', 'card2'].map((back) => ['leaf', back]), // chips
   ...['wood1', 'wood2'].map((back) => ['wood-fg', back]), // wooden buttons
-  ...['info', 'ok', 'attn', 'danger'].map((tone) => [`${tone}-fg`, `${tone}-bg`]),
+  ['info-fg', 'info-bg'], // queue count
 ];
 
 function luminance(hex) {
