@@ -248,6 +248,14 @@ public static class LinkStatus
     public const string Guess = "guess";
 }
 
+/// <summary>The status of the repository of a tool (capture contract "`tools` (v17)", D133).</summary>
+public static class ToolStatus
+{
+    public const string Confirmed = "confirmed";
+    public const string Guess = "guess";
+    public const string None = "none";
+}
+
 /// <summary>Body of the 200 response of GET /api/tags.</summary>
 public sealed record TagListResponse(IReadOnlyList<TagSummary> Tags);
 
@@ -342,10 +350,11 @@ public static class PipelineSteps
     public const string Links = "links";
     public const string Follow = "follow";
     public const string Distil = "distil";
+    public const string Repos = "repos";
     public const string Confirm = "confirm";
     public const string Pipeline = "pipeline";
 
-    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links, Follow, Distil, Confirm];
+    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links, Follow, Distil, Repos, Confirm];
 }
 
 /// <summary>Artifact names in the content store (docs/pipeline-contract.md, "Artifacts").</summary>
