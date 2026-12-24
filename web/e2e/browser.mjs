@@ -149,10 +149,14 @@ export async function launch({ extraArgs = [], pipe = false } = {}) {
     const id = nextId++;
     transport.send(JSON.stringify({ id, method, params, sessionId }));
     return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
-      setTimeout(() => {
+      // Cleared with the answer: a timer that stays would hold the test process open for 15 s after its last test.
+      const timer = setTimeout(() => {
         if (pending.delete(id)) reject(new Error(`CDP ${method} timed out`));
       }, 15000);
+      pending.set(id, {
+        resolve: (value) => { clearTimeout(timer); resolve(value); },
+        reject: (err) => { clearTimeout(timer); reject(err); },
+      });
     });
   }
 
