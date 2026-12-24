@@ -13,10 +13,9 @@ public sealed class YtDlpRunnerTests : IDisposable
     private YtDlpRunner Script(string body)
     {
         var path = Path.Combine(folder.FullName, "yt-dlp");
-        File.WriteAllText(path, "#!/bin/sh\n" + body + "\n");
         if (!OperatingSystem.IsWindows())
         {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            FakeExecutable.Write(path, "#!/bin/sh\n" + body + "\n");
         }
         return new YtDlpRunner(path);
     }
