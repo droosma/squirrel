@@ -128,9 +128,10 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
         {
             await CloseGoingAwayAsync(socket, reader);
         }
-        else if (socket.State == WebSocketState.Open)
+        else if (socket.State == WebSocketState.CloseReceived)
         {
-            await TryAsync(() => socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None));
+            // Answers the client's close frame: without ours the client sees an abnormal closure.
+            await TryAsync(() => socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None));
         }
     }
 

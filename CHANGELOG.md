@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+### Fixed
+
+- When a client closes the live updates socket, the server now answers with its own close frame, so the client sees a normal closure (#730).
+
 ### Changed
 
 - The welcome and "ask for access" views are a picture of the forest, by day or by night, with the text on a card: below the picture on a phone, on the right side on a wider screen. Of the header only the Add button and the account menu stay on these views. The setup page shows a strip of the same picture above its steps (#701).
