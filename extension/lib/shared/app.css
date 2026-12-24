@@ -243,7 +243,7 @@ a.url:hover, a.url:focus-visible { text-decoration: underline; }
 .row-menu-panel button { text-align: left; }
 
 /* A card of the list, a dialog and an open menu: a sheet of thick paper (D140). By night the plain gradient. */
-.item, .row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog {
+.preview, .settings #config > section, .settings #user-list, .settings #request-list, .item, .row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog {
   border: 1px solid var(--border);
   border-radius: 18px;
   background: url("art/1/paper.webp"), linear-gradient(var(--card), var(--card2));
@@ -251,7 +251,7 @@ a.url:hover, a.url:focus-visible { text-decoration: underline; }
   box-shadow: inset 0 1.5px 0 var(--shine), 0 2px 0 var(--border), 0 16px 22px -15px var(--lift), 0 4px 8px -4px var(--lift);
 }
 @media (prefers-color-scheme: dark) {
-  .item, .row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog { background: linear-gradient(var(--card), var(--card2)); }
+  .preview, .settings #config > section, .settings #user-list, .settings #request-list, .item, .row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog { background: linear-gradient(var(--card), var(--card2)); }
 }
 
 .badge { border: 1px solid var(--border); border-radius: 999px; padding: 0 0.5rem; }
@@ -298,7 +298,7 @@ a.url:hover, a.url:focus-visible { text-decoration: underline; }
 /* Capture polish (C1): previews, tag chips, filters, item actions. */
 .label { font-weight: 600; margin: 0.75rem 0 0.25rem; }
 .saved-hint { color: var(--muted); margin: 0 0 0.5rem; }
-.preview { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 0.75rem 1rem; }
+.preview { padding: 0.75rem 1rem; }
 .preview p { margin: 0.25rem 0 0; }
 .preview-text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 
@@ -561,6 +561,13 @@ a.chip { display: inline-flex; align-items: center; min-height: 0; padding: 0.1r
 .settings #add-user { margin-top: 1.5rem; }
 .settings #add-user input { flex: 1; min-width: 0; }
 .settings #requests { margin-bottom: 1.5rem; }
+/* The users are plain rows on one card, not a card each (#703). */
+.settings #user-list, .settings #request-list { gap: 0; }
+.settings #user-list:empty, .settings #request-list:empty { display: none; }
+.settings #users .item { border: 0; border-radius: 0; background: none; box-shadow: none; }
+.settings #users .item + .item { border-top: 1px solid var(--border); }
+.settings #config > section { margin-top: 1rem; padding: 0 16px 8px; }
+.settings #config h2 { padding-top: 12px; margin-top: 0; }
 .settings .field { margin: 0.75rem 0; }
 .settings .field input, .settings .field select { width: 100%; min-height: 44px; }
 .settings .field .meta { margin: 0.25rem 0 0; min-height: 0; }

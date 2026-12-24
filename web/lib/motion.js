@@ -2,7 +2,7 @@
 // shows its tags and summary, an archived card flies into the satchel of the squirrel.
 // Each movement resolves to true when it ran, and to false when it did not: reduced motion, a hidden page, more than
 // MAX_MOVING cards at the same time, or (tuck) a squirrel out of sight. Web Animations only, so no inline style stays.
-import { COLLAPSE_MS, FLY_MS, HOP_MS, LAND_MS, LEAVES_AT_MS, POP_MS, UNFOLD_MS } from './remove-item.js';
+import { COLLAPSE_MS, fadeMs, FLY_MS, HOP_MS, LAND_MS, LEAVES_AT_MS, POP_MS, UNFOLD_MS } from './remove-item.js';
 
 export const MAX_MOVING = 3;
 const LEAVES = 12;
@@ -41,6 +41,15 @@ function leaves(li) {
       { transform: `translate(${dx * 1.7}px, 22px) rotate(${dx * 13}deg)`, opacity: 0 },
     ], { delay: LEAVES_AT_MS, duration: 900 + ((i * 70) % 300), easing: 'ease-out' })).then(() => leaf.remove());
   });
+}
+
+/** Starts the fade of a card that leaves its list (.item.removing). Returns its length in ms, 0 with reduced motion. */
+export function fadeOut(li) {
+  const ms = fadeMs(matchMedia('(prefers-reduced-motion: reduce)').matches);
+  li.style.maxHeight = `${li.scrollHeight}px`; // max-height needs a start value to animate from
+  li.getBoundingClientRect();
+  li.classList.add('removing');
+  return ms;
 }
 
 /** A new card drops into the list with a small bounce and a puff of leaves. */

@@ -10,17 +10,20 @@
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/squirrel.css">
+  <link rel="stylesheet" href="/scene.css">
   <script type="module" src="/settings.js"></script>
 </head>
 <body class="settings">
-  <header>
-    <a class="brand" href="/index.html"><img src="/icons/icon.svg" alt="" width="28" height="28">Squirrel</a>
-    <nav class="site-nav" aria-label="Pages">
+  <header class="scene low">
+    <div class="bar">
+      <a class="brand" href="/index.html"><img src="/icons/icon.svg" alt="" width="28" height="28">Squirrel</a>
+      <span id="auth-link"></span>
+    </div>
+    <nav class="site-nav tabs" aria-label="Pages">
       <a href="/queue.html">Queue</a>
       <a href="/topics.html">Topics</a>
       <a href="/ask.html">Ask</a>
     </nav>
-    <span id="auth-link"></span>
   </header>
   <main>
     <p id="banner" class="banner" hidden></p>
