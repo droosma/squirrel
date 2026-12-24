@@ -80,7 +80,7 @@ body::before {
 body {
   margin: 0;
   color: var(--fg);
-  font: 16px/1.5 system-ui, sans-serif;
+  font: 1rem/1.5 system-ui, sans-serif;
 }
 
 .brand { display: inline-flex; align-items: center; gap: 0.5rem; font-family: Fraunces, Georgia, serif; font-weight: 600; font-size: 1.4rem; color: var(--fg); text-decoration: none; }
@@ -224,7 +224,7 @@ a.url:hover, a.url:focus-visible { text-decoration: underline; }
   right: 0;
   top: 100%;
   z-index: 2;
-  min-width: 13rem;
+  min-width: min(13rem, calc(100vw - 4.5rem));
   padding: 0.5rem;
 }
 .row-menu-panel .actions { flex-direction: column; align-items: stretch; gap: 0.35rem; margin: 0; }
@@ -322,9 +322,11 @@ span.chip.tag { display: inline-flex; align-items: center; min-height: 0; paddin
 .item-tags button.chip::after, #tag-filter .chip::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 2.75rem; transform: translateY(-50%); }
 
 .tag-input-row, .search-row { display: flex; gap: 0.5rem; margin-top: 0.25rem; }
-.tag-input-row input { flex: 1; }
+/* A field keeps room for text: with large text the buttons of its row go below it (#777). */
+.tag-input-row { flex-wrap: wrap; }
+.tag-input-row input { flex: 1 1 8rem; min-width: 0; }
 .search-row { align-items: center; gap: 0.25rem; }
-.search-box { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+.search-box { position: relative; flex: 1 1 8rem; min-width: 0; display: flex; align-items: center; }
 .search-box svg { position: absolute; left: 0.6rem; color: var(--muted); pointer-events: none; }
 .search-box input { width: 100%; padding-inline: 2.25rem 0.5rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; padding: 0; border: 0; }
@@ -342,19 +344,19 @@ span.chip.tag { display: inline-flex; align-items: center; min-height: 0; paddin
 .account-menu summary { display: inline-flex; align-items: center; gap: 0.15rem; min-width: 44px; min-height: 44px; cursor: pointer; list-style: none; color: var(--fg); }
 .account-menu summary::-webkit-details-marker { display: none; }
 .avatar { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); }
-.account-panel { position: absolute; right: 0; top: 100%; z-index: 10; min-width: 12rem; padding: 0.75rem; }
+.account-panel { position: absolute; right: 0; top: 100%; z-index: 10; min-width: min(12rem, calc(100vw - 4.5rem)); padding: 0.75rem; }
 .account-name { margin: 0 0 0.5rem; overflow-wrap: anywhere; font-weight: 600; }
 .account-panel button.link, .account-panel form.logout { display: block; min-height: 44px; }
 .token-dialog { width: min(34rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 1rem; }
 .token-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 .token-dialog h2 { margin-top: 0; }
-.token-form { display: flex; gap: 0.5rem; }
-.token-form input { flex: 1; }
+.token-form { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.token-form input { flex: 1 1 8rem; min-width: 0; }
 .token-secret { margin: 0.75rem 0; padding: 0.75rem; border: 1px solid var(--accent); border-radius: 10px; }
 .token-value { display: block; overflow-wrap: anywhere; user-select: all; }
-.token-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+.token-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
 .token-list { margin: 0.75rem 0; padding: 0; list-style: none; }
-.token-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.5rem 0; border-top: 1px solid var(--border); }
+.token-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.5rem 0; border-top: 1px solid var(--border); }
 .token-info { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .token-meta { color: var(--muted); font-size: 0.9rem; }
 .token-revoked strong, .token-expired strong { text-decoration: line-through; }
@@ -424,7 +426,7 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
   align-items: center;
   gap: 0.6rem;
   justify-content: center;
-  min-width: 15rem;
+  min-width: min(15rem, 100%);
   padding: 0.65rem 1rem;
   border-radius: 12px;
   text-decoration: none;
@@ -489,7 +491,8 @@ a.chip { display: inline-flex; align-items: center; min-height: 0; padding: 0.1r
 .site-nav { display: flex; gap: 0.25rem; }
 .site-nav a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
 .site-nav a[aria-current] { font-weight: 600; }
-#ask-form input { flex: 1; min-height: 44px; }
+#ask-form { flex-wrap: wrap; }
+#ask-form input { flex: 1 1 8rem; min-width: 0; min-height: 44px; }
 .evidence { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 1rem; align-items: start; }
 .evidence > .status { grid-column: 1 / -1; }
 .evidence .items { grid-template-columns: minmax(0, 1fr); }
@@ -540,7 +543,7 @@ a.chip { display: inline-flex; align-items: center; min-height: 0; padding: 0.1r
 .settings .actions button, .settings .actions label, .settings #add-user button, .settings #add-user input { min-height: 44px; }
 .settings .actions label { display: inline-flex; align-items: center; gap: 0.3rem; }
 .settings #add-user { margin-top: 1.5rem; }
-.settings #add-user input { flex: 1; min-width: 0; }
+.settings #add-user input { min-width: 0; }
 .settings #requests { margin-bottom: 1.5rem; }
 /* The users are plain rows on one card, not a card each (#703). */
 .settings #user-list, .settings #request-list { gap: 0; }
