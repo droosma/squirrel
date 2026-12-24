@@ -152,7 +152,7 @@ jobs:
           cd dist
           sha256sum -c "squirrel-extension-$VERSION.zip.sha256"
           files="$(unzip -Z1 "squirrel-extension-$VERSION.zip")"
-          for file in manifest.json popup.html options.html lib/capture.js lib/shared/tags.js lib/shared/tag-editor.js lib/shared/app.css icons/icon-192.png; do
+          for file in manifest.json popup.html options.html lib/capture.js lib/shared/tags.js lib/shared/tag-editor.js lib/shared/app.css lib/shared/art/1/wood.webp lib/shared/art/1/paper.webp icons/icon-192.png; do
             grep -qx "$file" <<< "$files" || { echo "the zip has no $file" >&2; exit 1; }
           done
           if grep -E '^(e2e|tests|tools|node_modules)/|^package\.json$' <<< "$files"; then echo "the zip has test or tool files" >&2; exit 1; fi

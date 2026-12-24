@@ -13,6 +13,9 @@ const PAIRS = [
   ['accent-fg', 'accent'], // primary button, chosen chip, avatar
   ['accent-fg', 'warn'], // danger button
   ['accent', 'info-bg'], // open row menu
+  ...['fg', 'muted'].map((text) => [text, 'well']), // fields
+  ...['card', 'card2'].map((back) => ['leaf', back]), // chips
+  ...['wood1', 'wood2'].map((back) => ['wood-fg', back]), // wooden buttons
   ...['info', 'ok', 'attn', 'danger'].map((tone) => [`${tone}-fg`, `${tone}-bg`]),
 ];
 
@@ -26,6 +29,18 @@ function ratio(a, b) {
   const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (high + 0.05) / (low + 0.05);
 }
+
+for (const scope of ['button:disabled', 'button.danger', 'button.secondary.danger', ':focus-visible']) {
+  // One rule for both themes: its colours are tokens, so it exists by day and by night.
+  test(`${scope} has a rule outside the theme blocks`, () => {
+    assert.ok(css.split('\n').some((line) => line.startsWith(`${scope} {`)));
+  });
+}
+
+test('the focus ring is 3 px; the danger key keeps its red', () => {
+  assert.match(css, /^:focus-visible \{ outline: 3px solid var\(--fill\);/m);
+  assert.match(/^button\.danger \{[^}]*\}/m.exec(css)[0], /background: var\(--warn\);/);
+});
 
 for (const [name, theme] of Object.entries(themes)) {
   test(`${name}: every text and background pair is at least 4.5:1`, () => {

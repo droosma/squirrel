@@ -1160,8 +1160,8 @@ test('list: with reduced motion the page requests only the stills (#697)', async
     await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, page.sessionId);
     await page.goto(`${base}/index.html?q=Motionless`);
     await page.waitFor(`document.querySelectorAll('#server-list picture.squirrel img').length === 2 && [...document.querySelectorAll('#server-list picture.squirrel img')].every((i) => i.complete && i.naturalWidth > 0)`, { what: 'both pictures' });
-    // dapple.webp is the page background (D139): one frame, not a squirrel.
-    assert.deepEqual([...new Set(art)].filter((path) => path !== '/art/1/dapple.webp').sort(), ['/art/1/holding-still.webp', '/art/1/stuck-still.webp']);
+    // dapple.webp is the page background (D139) and wood and paper are materials (D140): one frame each, not a squirrel.
+    assert.deepEqual([...new Set(art)].filter((path) => !/\/art\/1\/(dapple|wood|paper)\.webp$/.test(path)).sort(), ['/art/1/holding-still.webp', '/art/1/stuck-still.webp']);
   } finally {
     await page.close();
     mock.state.items.delete('m1');
@@ -1956,4 +1956,44 @@ test('reading queue: the switch off sends queue false, also offline, and "Queue 
   await p.waitFor(`!${queueButton} && ${row}.querySelector('p.status').textContent === 'Added to the queue.'`, { what: 'action hidden' });
   assert.equal(requests('POST', `/api/captures/${post.body.id}/queue`).length, 1);
   assert.equal(mock.state.queue.get(post.body.id).done, false);
+});
+
+test('controls (#698): a pressed button moves 3 px down and comes back; no button, field or menu entry is smaller than 44 px', async () => {
+  const statuses = ['captured', 'processing', 'summarised', 'processed', 'needs-extractor', 'blocked', 'failed'];
+  mock.seed(statuses.map((status, i) => ({ id: `k${i}`, url: `https://example.com/k${i}`, title: `Control ${status}`, tags: ['rust'], status, capturedAt: `2026-11-30T1${i}:00:00.000Z` })));
+  await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }, p.sessionId);
+  const top = (selector) => p.evaluate(`document.querySelector(${js(selector)}).getBoundingClientRect().top`);
+  const mouse = (type, x, y) => browser.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 }, p.sessionId);
+  // Every visible control. Not here: the small tag pills (their ::after is the 44 px area) and the inline text link buttons.
+  const small = () => p.evaluate(`[...document.querySelectorAll('button, select, textarea, input:not([type=checkbox], [type=radio]), summary:is(#filter-summary, .row-menu summary)')]
+    .filter((e) => !e.closest('.item-tags, #tag-filter-options, #tag-filter-chosen, .visually-hidden') && !e.matches('.link, .visually-hidden'))
+    .filter((e) => e.checkVisibility() && e.getBoundingClientRect().height < 44)
+    .map((e) => e.tagName + ' ' + (e.textContent || e.name) + ' ' + e.getBoundingClientRect().height)`);
+  try {
+    await p.goto(`${base}/index.html?q=Control`);
+    await p.waitFor(`document.querySelectorAll('#server-list li').length === ${statuses.length} && !!document.getElementById('add-link')`, { what: 'one row of each status' });
+    const rest = await top('#add-link');
+    const { x, y } = await p.evaluate(`(() => { const r = document.getElementById('add-link').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    await mouse('mousePressed', x, y);
+    await sleep(300);
+    assert.equal(Math.round(await top('#add-link') - rest), 3, 'pressed');
+    await mouse('mouseMoved', 5, 500); // release elsewhere: no click
+    await mouse('mouseReleased', 5, 500);
+    await sleep(300);
+    assert.equal(await top('#add-link'), rest, 'released');
+
+    await p.evaluate(`document.getElementById('filter-summary').click()`);
+    assert.deepEqual(await small(), [], 'list with the filters open');
+    await pageShots('controls-filters', 844);
+    await p.evaluate(`document.getElementById('filter-summary').click(); document.querySelector('#server-list li .row-menu').open = true`);
+    assert.deepEqual(await small(), [], 'row menu');
+    await pageShots('controls-row-menu', 844);
+    await p.evaluate(`document.querySelector('#server-list li .row-menu').open = false; document.getElementById('add-link').click()`);
+    await p.waitFor(`document.querySelector('dialog.add-dialog')?.open`, { what: 'Add dialog' });
+    assert.deepEqual(await small(), [], 'Add dialog');
+    await pageShots('controls-add-dialog', 844);
+  } finally {
+    await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
+    statuses.forEach((_, i) => mock.state.items.delete(`k${i}`));
+  }
 });
