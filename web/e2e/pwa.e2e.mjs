@@ -495,6 +495,9 @@ test('list: a captured item updates by itself when the worker finishes it; only 
 });
 
 test('list: the live socket moves the step bar and a settled message loads the final item (#191)', async () => {
+  // Leave the earlier page first: it retries /api/live and can connect once `live` is true. Its socket would then count as
+  // this page's socket, and the push below would be lost (#725).
+  await p.goto('about:blank');
   mock.state.live = true;
   mock.seed([{ id: 'l1', url: 'https://example.com/l1', title: 'Live me', capturedAt: '2026-11-30T10:00:00.000Z', status: 'processing' }]);
   try {
