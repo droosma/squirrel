@@ -25,6 +25,15 @@ const ENTRIES = [
 const cards = () => p.evaluate(`[...document.querySelectorAll('#queue-list li')].map((li) => li.dataset.id)`);
 const shows = (ids) => p.waitFor(`[...document.querySelectorAll('#queue-list li')].map((li) => li.dataset.id).join() === '${ids.join()}'`, { what: `cards ${ids}` });
 const press = (id, label) => p.evaluate(`[...document.querySelectorAll('#queue-list li[data-id="${id}"] button')].find((b) => b.textContent === '${label}').click()`);
+async function until(fn, what, timeout = 10000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const value = fn();
+    if (value) return value;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`Timed out waiting for: ${what}`);
+}
 const width = (w) => browser.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false }, p.sessionId);
 const statusHas = (text) => p.waitFor(`document.getElementById('queue-status').textContent.includes('${text}')`, { what: `status ${text}` });
 
@@ -80,11 +89,13 @@ test('Done removes one card; Archive removes another and sends the PATCH', async
   assert.deepEqual(await cards(), ['q-pod', 'q-web']); // at once
   await press('q-web', 'Archive');
   await shows(['q-pod']);
+  // The cards leave before the page sends the requests, so wait for both: a reload can drop an unsent one.
+  const sent = (method, path) => mock.state.requests.find((r) => r.method === method && r.path === path);
+  await until(() => sent('POST', '/api/captures/q-yt/done'), 'POST done');
+  const patch = await until(() => sent('PATCH', '/api/captures/q-web'), 'PATCH archive');
   await open(); // the server has both
   await shows(['q-pod']);
-  const patch = mock.state.requests.find((r) => r.method === 'PATCH');
-  assert.deepEqual([patch.path, patch.body], ['/api/captures/q-web', { archived: true }]);
-  assert.ok(mock.state.requests.some((r) => r.method === 'POST' && r.path === '/api/captures/q-yt/done'));
+  assert.deepEqual(patch.body, { archived: true });
 });
 
 test('a failed Done and a failed Archive bring the card back in its place', async () => {
