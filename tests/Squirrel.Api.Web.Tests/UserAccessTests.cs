@@ -227,6 +227,7 @@ public sealed class UserAccessTests
 
         public Task<int> SeedAsync(IReadOnlyList<AppUser> users, CancellationToken ct) => inner.SeedAsync(users, ct);
         public Task<bool> AddAsync(AppUser user, CancellationToken ct) => inner.AddAsync(user, ct);
+        public Task FillLoginAsync(string provider, string userId, string login, CancellationToken ct) => inner.FillLoginAsync(provider, userId, login, ct);
         public Task<UserChange> SetRoleAsync(string provider, string userId, UserRole role, CancellationToken ct) => inner.SetRoleAsync(provider, userId, role, ct);
         public Task<UserChange> SetStatusAsync(string provider, string userId, UserStatus status, CancellationToken ct) => inner.SetStatusAsync(provider, userId, status, ct);
         public Task<UserChange> DeleteAsync(string provider, string userId, CancellationToken ct) => inner.DeleteAsync(provider, userId, ct);

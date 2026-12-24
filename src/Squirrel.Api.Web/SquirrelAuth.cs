@@ -282,6 +282,29 @@ public static class SquirrelAuth
             context.Properties.Items.Remove(SetupClaim.Parameter);
             await claim.RedeemAsync(ticket, new CallerIdentity(provider, userId, name), context.HttpContext.RequestAborted);
         }
+
+        // After the claim, which can store the user.
+        await FillLoginAsync(context.HttpContext, provider, userId, name);
+    }
+
+    /// <summary>A user from the first fill has no login (D115). The list of users needs one to tell the users apart.</summary>
+    private static async Task FillLoginAsync(HttpContext context, string provider, string userId, string? name)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            return;
+        }
+
+        try
+        {
+            await context.RequestServices.GetRequiredService<IUserStore>().FillLoginAsync(provider, userId, name, context.RequestAborted);
+        }
+        catch (Exception e) when (!context.RequestAborted.IsCancellationRequested)
+        {
+            // The name is for display only, so a failed write does not stop the login.
+            context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SquirrelAuth))
+                .LogWarning(e, "Storing the login of {Provider}:{UserId} failed.", provider, userId);
+        }
     }
 
     private static Task LoginFailed(RemoteFailureContext context)
