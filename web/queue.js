@@ -1,11 +1,13 @@
 // Queue view (capture contract v10): the unread, settled items of GET /api/queue with Done and Archive.
-// Both remove the card at once and put it back when the request fails.
+// Both fade the card out, as Archive does on the list, and put it back when the request fails.
 // Sort and filters are in the page URL. Every value from the API is set with textContent (D21).
 // list.js imports unreadCount from here, so the page code only runs on queue.html.
 import { isHttpUrl, summaryOf } from './lib/capture.js';
 import { failureMessage, markDone, patchCapture } from './lib/list-api.js';
+import { fadeOut } from './lib/motion.js';
 import { renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { focusTarget } from './lib/remove-item.js';
+import { mountAir } from './lib/scene.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { renderTagChips } from './lib/tag-filter.js';
 import { normalizeTags } from './lib/tags.js';
@@ -181,20 +183,31 @@ function startPage() {
     return li;
   }
 
-  // The card leaves at once. On a failure it goes back to its place and the page says why.
+  // The card fades out while the request runs. On a failure it comes back to its place and the page says why.
   async function remove(li, send, label) {
     const entry = entries.get(li);
-    const target = focusTarget({ next: li.nextElementSibling, previous: li.previousElementSibling, heading: null });
+    const stays = (row, side) => (row?.classList.contains('removing') ? stays(row[side], side) : row);
+    const target = focusTarget({ next: stays(li.nextElementSibling, 'nextElementSibling'), previous: stays(li.previousElementSibling, 'previousElementSibling'), heading: null });
     const wasSelected = selected === entry.id;
-    li.remove();
     target?.querySelector('button.primary').focus();
+    li.inert = true; // no second press while it leaves
     if (wasSelected) clearDetail();
     $('queue-status').textContent = '';
-    showEmpty();
+    const leave = () => {
+      li.remove();
+      showEmpty();
+    };
+    const fade = fadeOut(li);
+    const timer = fade ? setTimeout(leave, fade) : leave();
 
     const result = await send();
     // 404 on the PATCH: the item is deleted, so its entry is gone too.
     if (result.ok || result.status === 404) return;
+    clearTimeout(timer);
+    li.classList.remove('removing');
+    li.removeAttribute('style');
+    li.inert = false;
+    li.remove();
     const after = [...list.children].find((row) => compareEntries(entry, entries.get(row), filters.sort) < 0);
     list.insertBefore(li, after ?? null);
     $('queue-status').textContent = `${titleOf(entry)}: ${failureMessage(result, `${label} failed`)}`;
@@ -274,6 +287,7 @@ function startPage() {
   }
 
   startServiceWorker();
+  mountAir(document.querySelector('header'));
   renderAuthLink($('auth-link'));
   const sortRadios = [...$('queue-sort').querySelectorAll('input')];
   // Also on pageshow: Back can restore this page from the back/forward cache with the radio that was clicked to leave it.

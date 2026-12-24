@@ -77,7 +77,7 @@ test('Done removes one card; Archive removes another and sends the PATCH', async
   await open();
   await shows(['q-pod', 'q-yt', 'q-web']);
   await press('q-yt', 'Done');
-  assert.deepEqual(await cards(), ['q-pod', 'q-web']); // at once
+  await shows(['q-pod', 'q-web']); // after the fade
   await press('q-web', 'Archive');
   await shows(['q-pod']);
   await open(); // the server has both

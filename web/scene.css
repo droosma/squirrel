@@ -30,6 +30,11 @@ header.scene:has(.tabs) .tabs { position: relative; order: 0; flex: none; flex-w
 
 .scene .mate { position: relative; display: flex; flex: 1; align-items: flex-end; justify-content: center; min-height: 116px; pointer-events: none; }
 
+/* The other pages (#703): the same header over a lower scene, without the squirrel. */
+.scene.low { min-height: 120px; }
+.scene.low #auth-link { margin-left: auto; }
+.low ~ main h1 { font: 600 1.6rem/1.2 Fraunces, Georgia, serif; }
+
 /* The air: 9 small lights. Pollen drifts by day; fireflies glow by night. */
 .scene .air { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .air i {
@@ -64,6 +69,7 @@ header.scene:has(.tabs) .tabs { position: relative; order: 0; flex: none; flex-w
 /* Desktop: a band over the full width, with the search field in it and the filter pane below it. */
 @media (min-width: 1024px) {
   .scene { height: 180px; min-height: 180px; padding: 8px 24px 0; background-position: center 62%; }
+  .scene.low { height: 120px; min-height: 120px; }
   .scene .mate { position: absolute; right: 24px; bottom: 0; min-height: 0; }
   /* Fixed as before: in the lower part of the band, then at the top of the window when the band has scrolled away. */
   .search-box { top: max(12px, calc(var(--scene-shown, 180px) - 56px)); }

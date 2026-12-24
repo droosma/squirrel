@@ -2,6 +2,7 @@
 // Section Users (capture contract v14): requests on top, the list, add by GitHub name, role, block and
 // delete. After every change the list is read again, so it shows what the server has. Text is set with textContent (D21).
 import { getPrincipal, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
+import { mountAir } from './lib/scene.js';
 import {
   addUser, changeUser, deleteUser, displayName, failureText, isAdmin, isLastAdmin, LAST_ADMIN_REASON, listUsers,
   openRequests, setRequestCount,
@@ -26,6 +27,7 @@ const el = (tag, className, value) => {
 };
 
 startServiceWorker();
+mountAir(document.querySelector('header'));
 start();
 
 async function start() {

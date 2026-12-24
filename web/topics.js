@@ -2,6 +2,7 @@
 // Every value from the API is set with textContent (D21): a digest with markup shows as text.
 import { isHttpUrl } from './lib/capture.js';
 import { link, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
+import { mountAir } from './lib/scene.js';
 import { getTopic, isBusy, LIST_GROUPS, listTopics, requestDigest } from './lib/topics.js';
 
 const $ = (id) => document.getElementById(id);
@@ -9,6 +10,7 @@ const POLL_MS = 2000;
 const id = new URLSearchParams(location.search).get('id');
 
 startServiceWorker();
+mountAir(document.querySelector('header'));
 renderAuthLink($('auth-link'));
 if (id) showTopic(id);
 else showList();

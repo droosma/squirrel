@@ -13,7 +13,8 @@ import { link, onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProb
 import { noteDraftKey } from './lib/sync.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { createTagEditor } from './lib/tag-editor.js';
-import { squirrelArt } from './lib/squirrel.js';
+import { mountAir } from './lib/scene.js';
+import { squirrelArt, VOICE } from './lib/squirrel.js';
 import { hostOf } from './lib/tags.js';
 
 const $ = (id) => document.getElementById(id);
@@ -24,6 +25,7 @@ let queueChanged = false;
 const draft = createDraft(noteDraftKey(id));
 
 startServiceWorker();
+mountAir(document.querySelector('header'));
 renderAuthLink(document.getElementById('auth-link'));
 onSyncResult(async (result) => {
   if (!saved) return;
@@ -111,7 +113,7 @@ async function save(noteValue, tags) {
   // putRecord resolved on the transaction's complete event: the record is committed, so closing the page cannot lose it.
   saved = true;
   await draft.clear();
-  $('share').hidden = true;
+  showStashed();
   $('status').textContent = 'Saved. Syncing...';
   await requestSyncAfterClose();
   await leaveAfterSave(afterSaveAction(location.search), { win: window, showConfirmation });
@@ -132,9 +134,17 @@ async function saveSynced(note, tags, queue) {
     return;
   }
   await draft.clear();
-  $('share').hidden = true;
+  showStashed();
   $('status').textContent = 'Saved and synced.';
   await leaveAfterSave(afterSaveAction(location.search), { win: window, showConfirmation });
+}
+
+// The form makes room for the stashed squirrel. The page does not wait for its animation: it leaves right after.
+function showStashed() {
+  $('share').hidden = true;
+  $('stashed-art').replaceChildren(squirrelArt(document, 'stashed', 88));
+  $('stashed').querySelector('.voice').textContent = VOICE.stashed;
+  $('stashed').hidden = false;
 }
 
 // The browser blocked window.close() (a normal tab or a desktop window).

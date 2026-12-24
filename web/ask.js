@@ -3,6 +3,7 @@
 import { followAsks, getAsk, listAsks, recallQuestion, renderAnswer, renderEvidence, renderRecentAsks, rerunAsk, startAsk } from './lib/ask.js';
 import { connectLive } from './lib/live.js';
 import { renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
+import { mountAir } from './lib/scene.js';
 
 const $ = (id) => document.getElementById(id);
 const input = $('ask-form').elements.q;
@@ -23,6 +24,7 @@ const follower = followAsks({
 });
 
 startServiceWorker();
+mountAir(document.querySelector('header'));
 renderAuthLink($('auth-link'));
 $('ask-form').addEventListener('submit', submit);
 $('ask-again').addEventListener('click', again);

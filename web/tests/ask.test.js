@@ -7,6 +7,8 @@ import { followAsks, linkCitations, recall, recallQuestion, renderAnswer, render
 class El {
   constructor(tag) { this.tag = tag; this.children = []; }
   append(...kids) { this.children.push(...kids.map((k) => (typeof k === 'string' ? { text: k } : k))); }
+  appendChild(kid) { this.children.push(kid); return kid; }
+  setAttribute(name, value) { (this.attrs ??= {})[name] = value; }
   replaceChildren(...kids) { this.children = []; this.append(...kids); }
   set textContent(value) { this.children = [{ text: String(value) }]; }
   get textContent() { return this.children.map((c) => c.text ?? c.textContent).join(''); }
@@ -92,6 +94,17 @@ test('renderAnswer: a text for each status', () => {
     assert.equal(root.textContent, expected);
     assert.equal(root.all('i').length, 0);
   }
+});
+
+test('renderAnswer: a waiting ask has the digging squirrel, which stays through the next read', () => {
+  const root = new El('div');
+  renderAnswer(root, { status: 'pending' });
+  const [picture] = root.all('picture');
+  assert.equal(picture.attrs.class, 'squirrel squirrel-burying');
+  renderAnswer(root, { status: 'answering' });
+  assert.equal(root.all('picture')[0], picture);
+  renderAnswer(root, { status: 'waiting-quota' });
+  assert.equal(root.all('picture').length, 0);
 });
 
 test('renderAnswer: an answer is text with citation links', () => {

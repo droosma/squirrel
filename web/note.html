@@ -10,12 +10,20 @@
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/squirrel.css">
+  <link rel="stylesheet" href="/scene.css">
   <script type="module" src="/note.js"></script>
 </head>
 <body>
-  <header>
-    <a class="brand" href="/index.html"><img src="/icons/icon.svg" alt="" width="28" height="28">Squirrel</a>
-    <span id="auth-link"></span>
+  <header class="scene low">
+    <div class="bar">
+      <a class="brand" href="/index.html"><img src="/icons/icon.svg" alt="" width="28" height="28">Squirrel</a>
+      <span id="auth-link"></span>
+    </div>
+    <nav class="site-nav tabs" aria-label="Pages">
+      <a href="/queue.html">Queue</a>
+      <a href="/topics.html">Topics</a>
+      <a href="/ask.html">Ask</a>
+    </nav>
   </header>
   <main>
     <p id="banner" class="banner" hidden></p>
@@ -43,6 +51,7 @@
         </div>
       </form>
     </section>
+    <div id="stashed" class="saved-row" hidden><span id="stashed-art"></span><p class="voice"></p></div>
     <p id="saved" class="confirm" hidden></p>
     <p id="status" class="status" role="status"></p>
     <p><a href="/index.html">Open the list</a></p>

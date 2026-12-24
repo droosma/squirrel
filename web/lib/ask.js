@@ -1,6 +1,8 @@
 // Ask view (docs/capture-contract.md v9 "GET /api/recall", v11 asks): the requests and the DOM of the evidence, the answer
 // and the recent asks. Every value from the API is a text node or textContent (D21): markup shows as text.
 
+import { squirrelArt } from './squirrel.js';
+
 /** The page that shows one item (list.js). */
 export const itemHref = (id) => `/index.html?item=${encodeURIComponent(id)}`;
 
@@ -191,8 +193,18 @@ const STATUS_TEXT = { pending: 'Writing an answer…', answering: 'Writing an an
 
 const statusText = (ask) => (ask.status === 'failed' ? `Could not answer: ${ask.error ?? 'unknown error'}` : STATUS_TEXT[ask.status] ?? ask.status);
 
+const WAITING = 'run-art'; // the class of the digging squirrel and its words
+
 /** Replaces the content of `root` with the status of the ask, or with its answer and citation links. */
 export function renderAnswer(root, ask) {
+  if (ask.status === 'pending' || ask.status === 'answering') {
+    // Each new version of a waiting ask comes here. A new picture would start the animation again.
+    if (root.children[0]?.className === WAITING) return;
+    const row = el('div', WAITING);
+    row.append(squirrelArt(document, 'burying', 88), el('p', 'status', statusText(ask)));
+    root.replaceChildren(row);
+    return;
+  }
   if (ask.status !== 'answered') {
     root.replaceChildren(el('p', 'status', statusText(ask)));
     return;

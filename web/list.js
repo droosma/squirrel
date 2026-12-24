@@ -10,7 +10,7 @@ import { createDraft, draftKeys } from './lib/draft.js';
 import { foundViaOf, linksBesideTools, relatedOf, toolsOf } from './lib/found.js';
 import { buildQuery, editBody, failureMessage, fetchCounts, FROM_STEPS, hasFilters, linkCountLabel, matchesFilters, parseFilters, queueItem, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
-import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
+import { focusTarget, SHOW_MS } from './lib/remove-item.js';
 import { activeFilterCount, archiveOutcome, groupCount, isProblem, problemLine, rowHeading, showsRetry, STATUS_GROUPS, statusBox, suggestionPatch, toneFor } from './lib/row-rules.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { openAddDialog } from './lib/add-dialog.js';
@@ -18,7 +18,7 @@ import { createTagEditor } from './lib/tag-editor.js';
 import { connectLive } from './lib/live.js';
 import { barFor, segmentsFor } from './lib/progress.js';
 import { displayUrl } from './lib/row-rules.js';
-import { land, settle, tuck } from './lib/motion.js';
+import { fadeOut, land, settle, tuck } from './lib/motion.js';
 import { mountScene } from './lib/scene.js';
 import { squirrelArt, squirrelFor, VOICE } from './lib/squirrel.js';
 import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
@@ -1099,12 +1099,7 @@ function removeWithStatus(li, text, { fly = false } = {}) {
   setTimeout(async () => {
     if (!li.isConnected) return; // the list was loaded again in the meantime
     if (fly && await tuck(li, document.querySelector('.scene .mate'))) return leave();
-    const fade = fadeMs(matchMedia('(prefers-reduced-motion: reduce)').matches);
-    // max-height needs a start value to animate from.
-    li.style.maxHeight = `${li.scrollHeight}px`;
-    li.getBoundingClientRect();
-    li.classList.add('removing');
-    setTimeout(leave, fade);
+    setTimeout(leave, fadeOut(li));
   }, SHOW_MS);
 }
 
