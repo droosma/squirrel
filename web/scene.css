@@ -57,6 +57,10 @@ header.scene:has(.tabs) .tabs { position: relative; order: 0; flex: none; flex-w
 }
 @media (prefers-reduced-motion: reduce) { .air i { animation: none; } }
 
+/* The leaves under a card that lands (lib/motion.js). Seen only while their animation runs. */
+.puff { position: absolute; bottom: -4px; z-index: 4; width: 15px; height: 9px; border-radius: 90% 10% 90% 10%; background: linear-gradient(120deg, #c5d86a, #5d8a2c); opacity: 0; pointer-events: none; }
+.puff.b { background: linear-gradient(120deg, #ffc873, #c4621f); }
+
 /* Desktop: a band over the full width, with the search field in it and the filter pane below it. */
 @media (min-width: 1024px) {
   .scene { height: 180px; min-height: 180px; padding: 8px 24px 0; background-position: center 62%; }

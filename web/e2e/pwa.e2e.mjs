@@ -1633,8 +1633,8 @@ test('list: a created message pops the new row in at the top, once, only when it
     await until(() => mock.liveClients() > 0, 'socket open without a watched item');
     const ids = () => p.evaluate(`[...document.querySelectorAll('#server-list > li')].map((li) => li.dataset.id).join()`);
 
-    // The class lasts 200 ms, shorter than a poll: record it as it happens.
-    await p.evaluate(`window.__pop = []; new MutationObserver(() => { const li = document.querySelector('#server-list > li.pop-in'); if (li) window.__pop.push(getComputedStyle(li).animationName); }).observe(document.getElementById('server-list'), { subtree: true, childList: true, attributes: true })`);
+    // The landing is over before the next poll can see it: record it as it happens.
+    await p.evaluate(`window.__landed = []; const animate = Element.prototype.animate; Element.prototype.animate = function (...args) { if (this.matches('li.item')) window.__landed.push(this.dataset.id); return animate.apply(this, args); }`);
     mock.seed([{ id: 'n1', url: 'https://example.com/n1', title: 'Popin new', capturedAt: '2026-12-01T10:00:00.000Z', status: 'captured' }]);
     // A socket of an earlier page may still be counted, so send again until this page has its own socket (a repeat adds no row).
     for (let i = 0; i < 30 && (await p.evaluate(`document.querySelector('#server-list > li')?.dataset.id`)) !== 'n1'; i++) {
@@ -1642,9 +1642,9 @@ test('list: a created message pops the new row in at the top, once, only when it
       await sleep(300);
     }
     await p.waitFor(`document.querySelector('#server-list > li')?.dataset.id === 'n1'`, { what: 'new row at the top' });
-    assert.deepEqual(await p.evaluate(`[...new Set(window.__pop)]`), ['pop-in']);
+    assert.deepEqual(await p.evaluate(`window.__landed`), ['n1']); // the loaded row n0 did not move
     assert.equal(await p.evaluate(`document.getElementById('announce').textContent`), 'New item: Popin new');
-    await p.waitFor(`!document.querySelector('#server-list > li.pop-in')`, { what: 'pop-in class removed' });
+    await p.waitFor(`!document.querySelector('#server-list .puff')`, { what: 'the leaves are gone' });
     await p.waitFor(`document.getElementById('link-count').textContent === '2 links'`, { what: 'count' });
     if (process.env.SHOT) { // optional: SHOT=<prefix> saves light and dark screenshots at 390 and 1280 px as PR proof
       for (const [width, mobile] of [[390, true], [1280, false]]) {
@@ -1687,7 +1687,8 @@ test('list: a created message pops the new row in at the top, once, only when it
     mock.seed([{ id: 'n3', url: 'https://example.com/n3', title: 'Popin calm', capturedAt: '2026-12-03T10:00:00.000Z', status: 'captured' }]);
     mock.push({ type: 'created', id: 'n3' });
     await p.waitFor(`document.querySelector('#server-list > li')?.dataset.id === 'n3'`, { what: 'third row' });
-    assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('#server-list > li')).animationName`), 'none');
+    assert.equal(await p.evaluate(`document.querySelector('#server-list > li').getAnimations({ subtree: true }).filter((a) => !a.animationName).length`), 0);
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .puff')`), null);
     assert.equal(await ids(), 'n3,n1,n0');
   } finally {
     await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] }, p.sessionId);

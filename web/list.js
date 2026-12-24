@@ -18,6 +18,7 @@ import { createTagEditor } from './lib/tag-editor.js';
 import { connectLive } from './lib/live.js';
 import { barFor, segmentsFor } from './lib/progress.js';
 import { displayUrl } from './lib/row-rules.js';
+import { land, settle, tuck } from './lib/motion.js';
 import { mountScene } from './lib/scene.js';
 import { squirrelArt, squirrelFor, VOICE } from './lib/squirrel.js';
 import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
@@ -444,8 +445,14 @@ function onLiveState(open) {
 
 const NOT_MATCHING = 'New item not matching filters';
 
-function popIn(li, item) {
+function announce(li, item) {
   $('announce').textContent = `New item: ${item.displayTitle || item.title || item.url}`;
+  return li;
+}
+
+// A row that a sync added pops in. A row of the live socket lands (lib/motion.js).
+function popIn(li, item) {
+  announce(li, item);
   li.classList.add('pop-in');
   li.addEventListener('animationend', () => li.classList.remove('pop-in'), { once: true });
   return li;
@@ -473,7 +480,8 @@ async function onCreated({ id }) {
   const sort = li.dataset.sort;
   const before = [...list.children].find((row) => row.dataset.sort < sort);
   if (!before && continuationToken !== null) return; // older than the loaded rows: it belongs to a later page
-  list.insertBefore(popIn(li, item), before ?? null);
+  list.insertBefore(announce(li, item), before ?? null);
+  land(li);
   $('server-status').textContent = '';
   refreshCount();
 }
@@ -550,7 +558,10 @@ async function pollOne(id, { li, baseline }) {
   if (isSettled(item, baseline)) {
     watched.delete(id);
     showBar(li, null);
-    if (item.status === 'summarised' || item.status === 'processed') showStashed(li);
+    if (item.status === 'summarised' || item.status === 'processed') {
+      showStashed(li);
+      settle(li);
+    }
   } else {
     showBar(li, item);
   }
@@ -923,7 +934,7 @@ function itemActions(item, li) {
     refreshQueueCount();
     // An item that still matches the "Show" filter (for example "All") is updated in place. Otherwise it leaves the list.
     if (archiveOutcome(itemId === null ? filters.archived : 'all', !archived) === 'replace') li.replaceWith(patchedItem(li, result.body));
-    else removeWithStatus(li, archived ? 'Restored.' : 'Archived.');
+    else removeWithStatus(li, archived ? 'Restored.' : 'Archived.', { fly: !archived });
   });
   const restore = () => actions.replaceChildren(...[edit, queuedIds.has(item.id) ? null : queue, details, reprocess, archive, remove].filter(Boolean));
   const queue = button('Queue this', 'secondary', async () => {
@@ -1067,30 +1078,33 @@ async function callApi(method, id, body, message, { notFoundIsDone = false, busy
   return null;
 }
 
-// The item shows `text` ("Deleted.", "Archived." or "Restored.") for a moment, then fades out and leaves the DOM
-// (lib/remove-item.js). Focus stays on the item while it shows, then moves to a neighbour or the heading, so it is never lost.
-function removeWithStatus(li, text) {
+// The item shows `text` ("Deleted.", "Archived." or "Restored.") for a moment, then leaves the DOM (lib/remove-item.js):
+// an archived item (`fly`) goes into the satchel, else it fades out. Focus stays on the item while it shows, then moves
+// to a neighbour or the heading, so it is never lost.
+function removeWithStatus(li, text, { fly = false } = {}) {
   const status = line('status', text);
   status.setAttribute('role', 'status');
   li.replaceChildren(status);
   li.tabIndex = -1;
   li.focus();
-  setTimeout(() => {
+  const leave = () => {
+    const hadFocus = li.contains(document.activeElement) || document.activeElement === document.body;
+    const target = focusTarget({ next: li.nextElementSibling, previous: li.previousElementSibling, heading: $('saved-heading') });
+    li.remove();
+    if (hadFocus) {
+      target.tabIndex = -1;
+      target.focus();
+    }
+  };
+  setTimeout(async () => {
     if (!li.isConnected) return; // the list was loaded again in the meantime
+    if (fly && await tuck(li, document.querySelector('.scene .mate'))) return leave();
     const fade = fadeMs(matchMedia('(prefers-reduced-motion: reduce)').matches);
     // max-height needs a start value to animate from.
     li.style.maxHeight = `${li.scrollHeight}px`;
     li.getBoundingClientRect();
     li.classList.add('removing');
-    setTimeout(() => {
-      const hadFocus = li.contains(document.activeElement) || document.activeElement === document.body;
-      const target = focusTarget({ next: li.nextElementSibling, previous: li.previousElementSibling, heading: $('saved-heading') });
-      li.remove();
-      if (hadFocus) {
-        target.tabIndex = -1;
-        target.focus();
-      }
-    }, fade);
+    setTimeout(leave, fade);
   }, SHOW_MS);
 }
 
