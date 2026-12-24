@@ -66,23 +66,65 @@ test('the squirrel holds its acorn when no item is processing', async () => {
   assert.equal(await p.evaluate(`document.querySelectorAll('.air > i').length`), 9);
 });
 
-test('390 px: the scene is 222 px high; the tabs, with an admin link and a count of 99, do not overlap the squirrel', async () => {
+const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+const boxes = (selector) => p.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, height: r.height }; })`);
+const style = (selector, property) => p.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)}))[${JSON.stringify(property)}]`);
+
+// The admin link and a queue count of 99 make the row of signs as wide as it gets.
+async function openFull() {
   mock.state.admin = true;
   const ids = Array.from({ length: 99 }, (_, i) => `q${i}`);
   mock.seed(ids.map((id) => item('summarised', id)));
   for (const id of ids) mock.state.queue.set(id, { queuedAt: '2026-12-01T10:00:00.000Z', done: false });
   await open(50);
   await p.waitFor(`document.getElementById('queue-count').textContent === '99' && document.getElementById('settings-link') !== null`, { what: 'the count and the admin link' });
-  assert.equal(await p.evaluate(`document.getElementById('settings-link').closest('.tabs') !== null`), true);
-  assert.equal((await box('.scene')).height, 222);
-  assert.ok((await box('.scene .tabs')).bottom <= (await box('.scene .mate picture')).top);
-  assert.ok((await box('.scene .mate picture')).bottom <= (await box('.scene')).bottom);
-  assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 390`), true);
-  // More entries than fit: the row wraps and stays above the squirrel.
+}
+
+for (const [width, height] of [[390, 222], [720, 222], [1024, 180], [1280, 180]]) {
+  test(`${width} px: wooden signs at the bottom left, the squirrel at the right edge over the lower edge`, async () => {
+    await view(width);
+    await openFull();
+    assert.equal(await p.evaluate(`document.getElementById('settings-link').closest('.tabs') !== null`), true);
+    const scene = await box('.scene');
+    assert.equal(scene.height, height);
+    const mate = await box('.scene .mate picture');
+    assert.equal(mate.right, await p.evaluate(`document.documentElement.clientWidth`));
+    assert.ok(mate.bottom > scene.bottom, `the squirrel ${mate.bottom} stands over ${scene.bottom}`);
+    const signs = await boxes('.scene .tabs a');
+    assert.equal(signs[0].left, width < 1024 ? 14 : 24);
+    assert.equal(scene.bottom - signs.at(-1).bottom <= 17, true, 'at the bottom');
+    for (const sign of signs) {
+      assert.ok(sign.height >= 44);
+      assert.equal(overlap(sign, mate), false);
+      if (width >= 1024) assert.equal(overlap(sign, await box('.search-box')), false, 'the search field');
+    }
+    assert.match(await style('.scene .tabs a', 'backgroundImage'), /wood\.webp/);
+    // Light brand text over a dark shade, not on a pill.
+    assert.equal(await style('.scene .brand', 'color'), 'rgb(255, 251, 233)');
+    assert.equal(await style('.scene .brand', 'backgroundColor'), 'rgba(0, 0, 0, 0)');
+    assert.match(await style('.scene .bar', 'backgroundImage'), /rgba\(16, 26, 8, 0\.74\)/);
+    assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= ${width}`), true);
+  });
+}
+
+test('390 px: more signs than fit wrap beside the squirrel and make the scene higher', async () => {
+  await openFull();
   await p.evaluate(`document.querySelector('.scene .tabs').append(...[1, 2, 3].map(() => Object.assign(document.createElement('a'), { href: '#', textContent: 'Another page' })))`);
-  const tabs = await box('.scene .tabs');
-  assert.ok(tabs.height > 80, `two rows: ${tabs.height}`);
-  assert.ok(tabs.bottom <= (await box('.scene .mate picture')).top);
+  assert.ok((await box('.scene')).height > 222);
+  const mate = await box('.scene .mate picture');
+  const brand = await box('.scene .brand');
+  for (const sign of await boxes('.scene .tabs a')) assert.ok(!overlap(sign, mate) && sign.top >= brand.bottom);
+});
+
+test('390 px: the signs of the three pages stand on one row', async () => {
+  await open(0);
+  assert.equal(new Set((await boxes('.scene .tabs a')).map((a) => a.top)).size, 1);
+});
+
+test('the lights rise and fade', async () => {
+  await open(0);
+  assert.equal(await style('.air > i', 'animationName'), 'drift');
+  assert.equal(await style('.air > i', 'animationDirection'), 'normal');
 });
 
 test('the page loads the scene of one theme only', async () => {
@@ -153,6 +195,7 @@ test('signed out: the welcome view has a button per provider, visible at 390 x 6
       assert.equal((await box('.scene .tabs')).height, 0);
       assert.ok((await box('#add-link')).height >= 44);
       assert.ok((await box('#add-link')).left > 280, 'Add sits in the corner, not over the squirrel');
+      assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('.scene .bar')).backgroundImage`), 'none');
     }
   } finally {
     Object.assign(mock.state, { auth: true, providers: ['github'] });

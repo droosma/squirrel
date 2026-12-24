@@ -5,64 +5,94 @@
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  gap: 4px;
-  min-height: 222px; /* more navigation rows than fit make it higher: the squirrel stays under them */
-  padding: 8px 12px 0;
+  min-height: 222px; /* more navigation rows than fit make it higher */
+  padding: 0;
   border: 0;
   /* The lower edge fades into the page. */
   background: linear-gradient(transparent, var(--bg)) left bottom / 100% 84px no-repeat, url("art/1/pan-day.webp") center bottom / cover no-repeat var(--bg2);
 }
 @media (prefers-color-scheme: dark) { .scene { background-image: linear-gradient(transparent, var(--bg)), url("art/1/pan-night.webp"); } }
 
-.scene .bar { position: relative; display: flex; align-items: center; gap: 0.5rem; }
-/* Text on the picture sits on paper, so it keeps its contrast. */
-.scene .brand, .scene .tabs a, .scene #auth-link summary {
-  border-radius: 999px;
-  background: var(--card);
-  box-shadow: 0 2px 6px -2px var(--lift);
+/* The brand is light text over a dark shade. The shade stays dark enough behind the text for a contrast of 4.5:1. */
+.scene .bar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap; /* large text */
+  align-items: center;
+  gap: 10px;
+  margin-bottom: -18px; /* the shade fades out below the brand */
+  padding: 14px 16px 32px;
+  background: linear-gradient(rgba(16, 26, 8, 0.74), rgba(16, 26, 8, 0.66) 58%, rgba(16, 26, 8, 0));
 }
-.scene .bar, .scene .tabs { flex-wrap: wrap; } /* large text */
-.scene .brand { min-height: 44px; padding: 0 0.8rem 0 0.5rem; }
-.scene #auth-link summary { padding: 0 0.3rem; }
+.scene .brand { min-height: 44px; gap: 9px; font-size: 1.44rem; color: #fffbe9; text-shadow: 0 1px 2px rgba(10, 16, 0, 0.7); }
+.scene .brand img { width: 30px; height: 30px; border-radius: 9px; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.45); }
+.scene #auth-link summary { padding: 0 0.3rem; border-radius: 999px; background: var(--card); box-shadow: 0 2px 6px -2px var(--lift); }
 .scene .header-button { position: relative; }
-/* The navigation: paper tabs. */
-.scene .tabs { position: relative; flex: none; gap: 6px; }
-.scene .tabs a { padding: 0 0.8rem; text-decoration: none; }
-.scene .tabs a:hover { text-decoration: underline; }
 
-.scene .mate { position: relative; display: flex; flex: 1; align-items: flex-end; justify-content: center; min-height: 116px; pointer-events: none; }
+/* The navigation: wooden signs at the bottom left, beside the squirrel. */
+.scene .tabs { position: relative; flex: none; flex-wrap: wrap; gap: 9px 6px; margin: auto 140px 14px 14px; }
+.scene .tabs a {
+  padding: 0 8px; /* the three pages fit on one row of a phone of 390 px */
+  border-radius: 13px;
+  background: url("art/1/wood.webp"), linear-gradient(var(--wood1), var(--wood2));
+  box-shadow: inset 0 1.5px 0 rgba(255, 222, 170, 0.55), inset 0 -2px 3px rgba(35, 14, 0, 0.4), 0 3px 0 var(--wood-edge), 0 8px 12px -4px rgba(34, 18, 0, 0.55);
+  color: var(--wood-fg);
+  font: 600 0.9375rem/1 system-ui, sans-serif;
+  text-shadow: 0 1px 1px rgba(30, 12, 0, 0.65);
+  text-decoration: none;
+  transition: transform 90ms, box-shadow 90ms;
+}
+.scene .tabs a:hover { text-decoration: underline; }
+/* The page you are on is a sign that is pressed in. */
+.scene .tabs a:active, .scene .tabs a[aria-current] {
+  transform: translateY(3px);
+  box-shadow: inset 0 1px 0 rgba(255, 222, 170, 0.35), inset 0 2px 5px rgba(35, 14, 0, 0.5), 0 2px 4px -2px rgba(34, 18, 0, 0.6);
+}
+.scene .tabs a[aria-current] { text-decoration: underline; }
+.scene .tabs .queue-count { margin-left: 0.2rem; padding: 0 0.3rem; text-shadow: none; }
+@media (prefers-reduced-motion: reduce) { .scene .tabs a { transition: none; } }
+
+/* The squirrel stands at the right edge, over the lower edge of the scene. */
+.scene .mate { position: absolute; right: 0; bottom: -16px; z-index: 2; width: 140px; pointer-events: none; }
+.scene .mate img { display: block; width: 100%; height: auto; }
 
 /* The other pages (#703): the same header over a lower scene, without the squirrel. */
 .scene.low { min-height: 120px; }
+.scene.low .bar { margin-bottom: -16px; padding-block: 8px 24px; }
+.scene.low .tabs { margin: auto 14px 12px; }
 .scene.low #auth-link { margin-left: auto; }
 .low ~ main h1 { font: 600 1.6rem/1.2 Fraunces, Georgia, serif; }
 
-/* The air: 9 small lights. Pollen drifts by day; fireflies glow by night. */
-.scene .air { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+/* The air: 9 small lights that rise and fade. Pollen by day; fireflies by night. */
+.scene .air { position: absolute; inset: 0; z-index: 1; overflow: hidden; pointer-events: none; }
 .air i {
   position: absolute;
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #fff6c2;
-  box-shadow: 0 0 5px 1px rgba(255, 240, 170, 0.9);
-  animation: drift 11s ease-in-out infinite alternate;
+  background: #fff3b0;
+  box-shadow: 0 0 8px 2px #fff3b0;
+  opacity: 0;
+  animation: drift var(--t) ease-in-out var(--d) infinite;
 }
-.air i:nth-child(1) { left: 8%; top: 42%; }
-.air i:nth-child(2) { left: 18%; top: 76%; animation-delay: -3s; animation-duration: 13s; }
-.air i:nth-child(3) { left: 27%; top: 30%; animation-delay: -7s; }
-.air i:nth-child(4) { left: 39%; top: 62%; animation-delay: -1s; animation-duration: 9s; }
-.air i:nth-child(5) { left: 52%; top: 24%; animation-delay: -5s; animation-duration: 14s; }
-.air i:nth-child(6) { left: 63%; top: 70%; animation-delay: -9s; }
-.air i:nth-child(7) { left: 72%; top: 40%; animation-delay: -2s; animation-duration: 12s; }
-.air i:nth-child(8) { left: 84%; top: 66%; animation-delay: -6s; animation-duration: 10s; }
-.air i:nth-child(9) { left: 93%; top: 34%; animation-delay: -4s; }
-@keyframes drift { from { transform: translate(-10px, 8px); } to { transform: translate(14px, -12px); } }
-@keyframes blink { 0%, 100% { opacity: 0.15; } 50% { opacity: 1; } }
-@media (prefers-color-scheme: dark) {
-  .air i { background: #e9ff9a; box-shadow: 0 0 9px 3px rgba(200, 255, 90, 0.75); animation-name: drift, blink; animation-duration: 11s, 3.4s; }
+.air i:nth-child(1) { left: 5%; top: 30%; --x: -30px; --t: 5s; --d: 0s; }
+.air i:nth-child(2) { left: 16%; top: 83%; --x: -1px; --t: 6s; --d: -1.7s; }
+.air i:nth-child(3) { left: 27%; top: 76%; --x: 28px; --t: 7s; --d: -3.4s; }
+.air i:nth-child(4) { left: 38%; top: 69%; --x: -3px; --t: 8s; --d: -5.1s; }
+.air i:nth-child(5) { left: 49%; top: 62%; --x: 26px; --t: 9s; --d: -6.8s; }
+.air i:nth-child(6) { left: 61%; top: 55%; --x: -5px; --t: 10s; --d: -8.5s; }
+.air i:nth-child(7) { left: 72%; top: 48%; --x: 24px; --t: 5s; --d: -10.2s; }
+.air i:nth-child(8) { left: 83%; top: 41%; --x: -7px; --t: 6s; --d: -11.9s; }
+.air i:nth-child(9) { left: 94%; top: 34%; --x: 22px; --t: 7s; --d: -13.6s; }
+@keyframes drift {
+  0% { transform: translate(0, 14px); opacity: 0; }
+  25% { opacity: 0.85; }
+  55% { opacity: 0.35; }
+  75% { opacity: 0.8; }
+  100% { transform: translate(var(--x), -52px); opacity: 0; }
 }
-@media (prefers-reduced-motion: reduce) { .air i { animation: none; } }
+@media (prefers-color-scheme: dark) { .air i { background: #ffd36e; box-shadow: 0 0 8px 2px #ffd36e; } }
+@media (prefers-reduced-motion: reduce) { .air i { animation: none; opacity: 0.6; } }
 
 /* The leaves under a card that lands (lib/motion.js). Seen only while their animation runs. */
 .puff { position: absolute; bottom: -4px; z-index: 4; width: 15px; height: 9px; border-radius: 90% 10% 90% 10%; background: linear-gradient(120deg, #c5d86a, #5d8a2c); opacity: 0; pointer-events: none; }
@@ -70,11 +100,12 @@
 
 /* Desktop: a band over the full width, with the search field in it and the filter pane below it. */
 @media (min-width: 1024px) {
-  .scene { height: 180px; min-height: 180px; padding: 8px 24px 0; background-position: left bottom, center 62%; }
-  .scene.low { height: 120px; min-height: 120px; }
-  .scene .mate { position: absolute; right: 24px; bottom: 0; min-height: 0; }
-  /* Fixed as before: in the lower part of the band, then at the top of the window when the band has scrolled away. */
-  .search-box { top: max(12px, calc(var(--scene-shown, 180px) - 56px)); }
+  .scene { min-height: 180px; background-position: left bottom, center 62%; }
+  .scene.low { min-height: 120px; }
+  .scene .tabs, .scene.low .tabs { margin-left: 24px; }
+  /* Fixed as before: in the lower part of the band, then at the top of the window when the band has scrolled away.
+     In a narrow window it moves right, so it does not cover the signs. */
+  .search-box { top: max(12px, calc(var(--scene-shown, 180px) - 56px)); left: max(calc(50% - min(280px, 20vw)), 376px); transform: none; }
   #filter-panel { top: var(--scene-shown, 180px); }
 }
 
@@ -123,7 +154,7 @@
 /* With such a view the picture is the whole screen: of the scene above the list only the buttons stay, on top of it. */
 body:has(.hello:not([hidden])) .scene { position: absolute; z-index: 2; inset: 0 0 auto; height: auto; min-height: 0; padding-bottom: 0; background: none; pointer-events: none; }
 body:has(.hello:not([hidden])) .scene :is(.brand, .tabs, .mate, .air) { display: none; }
-body:has(.hello:not([hidden])) .scene .bar { justify-content: flex-end; }
+body:has(.hello:not([hidden])) .scene .bar { justify-content: flex-end; background: none; }
 body:has(.hello:not([hidden])) .scene :is(button, #auth-link) { pointer-events: auto; }
 body:has(.hello:not([hidden])) .scene #auth-link { margin-left: 0; }
 body:has(.hello:not([hidden])) main { max-width: none; padding: 0; }

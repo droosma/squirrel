@@ -3,7 +3,7 @@
 import { squirrelArt } from './squirrel.js';
 
 const LIGHTS = 9; // pollen by day, fireflies by night (scene.css)
-const WIDTH = 150;
+const WIDTH = 140;
 
 /** True when an item of the list is processing: its status says so, or a live update shows its run already. */
 function isBusy(list) {
