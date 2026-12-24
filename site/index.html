@@ -237,6 +237,12 @@
         <p>Run this as root on the Proxmox host. It installs Squirrel, or offers to update a running one:</p>
         <pre><code>bash -c &quot;$(curl -fsSL https://github.com/droosma/squirrel/releases/latest/download/squirrel-lxc.sh)&quot;</code></pre>
         <p>It works from the first release after v0.18.0. For v0.18.0, follow the install guide.</p>
+        <p>
+          The script asks about the container and nginx, then prints a setup address and a key.
+          Open the address from a computer on the same local network and finish in the browser: the public address, the login,
+          the Claude token and media. The person who signs in at the end is the admin.
+          If no admin can sign in later, <code>squirrel-setup</code> on the server opens the setup again.
+        </p>
         <div class="install-links">
           <a class="button" href="https://github.com/droosma/squirrel/blob/main/deploy/proxmox/README.md">Read the install guide</a>
           <a class="button secondary" href="https://github.com/droosma/squirrel/releases">Get a release</a>

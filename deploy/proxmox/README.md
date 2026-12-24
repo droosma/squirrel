@@ -186,12 +186,42 @@ Setup is open to 192.168.1.0/24 for 24 hours.
   Key:     <32 hex characters>
 ```
 
-Open the address from a computer in the same subnet and enter the key. The page asks for the public address, a login, the
-Claude token and media, checks the address through nginx, and ends with the sign-in that makes you the admin (D127). A lost or
-old key: `pct exec <ctid> -- /usr/local/bin/squirrel-setup`. A second run of the installer on a server without an admin also
-makes a new key; on a server with an admin it does not. One exception: when no login is configured, in the variables or in the
-app, nobody can sign in, so the run makes a key also with an admin (for example one that `SQUIRREL_ALLOWED_USERS` made).
-An update never opens setup.
+Releases up to v0.18.0 have no setup page: their install asks for these values in the terminal.
+
+Open the address from a computer in the same subnet. Use the IP address as printed: the page does not answer on a host name,
+or through nginx. The page is plain HTTP, so the key, the secrets and the token that you type cross your local network
+unencrypted (D128). The key works once, and the session that it opens lasts 1 hour. Five wrong keys lock your address for 15 minutes.
+
+The page then leads through these steps (D127):
+
+1. **Public address:** the `https` address at which you open Squirrel. Point its DNS name at nginx.
+2. **Sign-in:** the client id and secret of a Microsoft app, a GitHub app or both. The page shows the callback address of each.
+3. **Claude:** the token from `claude setup-token`. You can skip this step. Without a token, items are saved but not summarised.
+4. **Media:** transcripts of reels, podcasts and videos, on or off, and optionally Azure AI Speech. You can skip this step.
+5. **Check:** the page shows the nginx block of this server. Add it to nginx, reload nginx, and press **Check the public address**.
+   The check names what is wrong: the proxy address, HTTPS or the host name. **Next** restarts the web host with the saved values.
+6. **Sign in:** the person who signs in with the link becomes the admin. A link works once, for 10 minutes; reload the page for a new one.
+   The sign-in goes through the public address, so nginx must work at this point.
+
+The sign-in ends setup: `/setup` then answers 404 and the firewall closes the app port to the subnet again. You can reload the page
+before that: it returns to the first step that is not done. An update never opens setup.
+
+### Open setup again
+
+`squirrel-setup` is the way back in, for example when the key is lost or old, or no admin can sign in. Run it on the Proxmox host:
+
+```bash
+pct exec <ctid> -- /usr/local/bin/squirrel-setup
+```
+
+It makes a new key, opens the app port to the subnet for 24 hours and prints the address and the key. A new key ends all older
+setup sessions and sign-in links. On a server with an admin it asks first. Saved values count as done steps: press **Back** to
+change one, then go on through **Check**, so that the web host restarts with the new value. The sign-in at the end makes that person an
+admin; the other users stay as they are.
+
+A second run of the installer on a server without an admin also makes a new key; on a server with an admin it does not.
+One exception: when no login is configured, in the variables or in the app, nobody can sign in, so the run makes a key also with
+an admin (for example one that `SQUIRREL_ALLOWED_USERS` made).
 
 ## What the installer does
 
@@ -353,7 +383,8 @@ In `pct enter <ctid>`, the same command without `env` asks for the nginx address
 
 An admin can also save the public host address, the logins, the Claude Code token and the media settings on the Settings page. A saved value wins over the files that the installer writes, so a re-run has no effect on that value while it is saved (README.md, "Stored settings and precedence"). A saved public address does not change nginx or the OAuth apps: change those yourself.
 
-If a saved value stops the sign-in (for example a client secret that expired), remove it in the container and restart the services. The server value then counts again:
+If a saved value stops the sign-in (for example a client secret that expired), enter a new one in the setup page (see "Open setup again").
+To go back to the server value instead, remove the saved value in the container and restart the services:
 
 ```bash
 su -s /bin/sh postgres -c "psql -d squirrel -c \"DELETE FROM instance_settings WHERE name = 'github.clientSecret'\""
