@@ -21,7 +21,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
     public const int MaxQuestions = 5;
     public const int MaxClaims = 10;
     public const int MaxEntities = 10;
-    public const int MaxTools = 8;
+    public const int MaxTools = ToolInfo.MaxTools;
     public const int MaxHintLength = 100;
     public const int MaxCandidates = 5;
     public const int MaxStringLength = 200;
