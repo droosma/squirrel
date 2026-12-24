@@ -18,10 +18,11 @@ public sealed record CaptureResult(CaptureOutcome Outcome, CaptureResponse? Resp
 /// <summary>
 /// The Capture port. Implements the "Order of writes" of the pipeline contract.
 /// <paramref name="steps"/> is the step history; the Azure host has none (D47), and then an item shows its stored steps.
+/// <paramref name="knowledge"/> holds the edges between items; the Azure host has none, and then <c>foundVia</c> and <c>related</c> are null.
 /// <paramref name="readingQueue"/> is the reading queue (D104); the Azure host has none, and then <c>queue</c> is ignored.
 /// </summary>
 public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, TimeProvider time, ILogger<CaptureService> logger, IStepStore? steps = null,
-    IReadingQueueStore? readingQueue = null, IContentStore? content = null)
+    IReadingQueueStore? readingQueue = null, IContentStore? content = null, IKnowledgeStore? knowledge = null)
 {
     /// <summary>
     /// Captures an item. <paramref name="owner"/> is the caller's (provider, userId): the server sets it on the item
@@ -97,12 +98,112 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
     public async Task<CaptureListResponse> ListAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken)
     {
         var page = await store.ListAsync(scope, query, cancellationToken);
-        var items = await WithProblemsAsync(await WithSuggestionsAsync(page.Items, cancellationToken), cancellationToken);
+        var items = await WithReadFieldsAsync(scope, page.Items, cancellationToken);
 
         return new CaptureListResponse(items, page.ContinuationToken);
     }
 
     public Task<CaptureCounts> CountsAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) => store.CountAsync(scope, query, cancellationToken);
+
+    /// <summary>The fields of a list item that are read when it is returned.</summary>
+    private async Task<IReadOnlyList<CaptureListItem>> WithReadFieldsAsync(OwnerScope scope, IReadOnlyList<CaptureListItem> items, CancellationToken cancellationToken) =>
+        await WithFoundViaAsync(scope, await WithToolsAsync(await WithProblemsAsync(await WithSuggestionsAsync(items, cancellationToken), cancellationToken), cancellationToken), cancellationToken);
+
+    /// <summary>Adds <c>tools</c> (contract v17), with one step-store call for all items. Only the repos step of an instagram or youtube item finds any.</summary>
+    private async Task<IReadOnlyList<CaptureListItem>> WithToolsAsync(IReadOnlyList<CaptureListItem> items, CancellationToken cancellationToken)
+    {
+        var ids = items.Where(i => i.SourceType is SourceTypes.Instagram or SourceTypes.YouTube).Select(i => i.Id).ToList();
+        if (steps is null || ids.Count == 0)
+        {
+            return items;
+        }
+
+        var latest = await steps.LatestStepsAsync(ids, PipelineSteps.Repos, cancellationToken);
+        return items.Select(i => latest.TryGetValue(i.Id, out var s) ? i with { Tools = ToolsOf(s) } : i).ToList();
+    }
+
+    private static IReadOnlyList<ToolInfo>? ToolsOf(CaptureStep? repos) => repos?.Status == StepStatus.Done ? ToolInfo.FromResult(repos.Result) : null;
+
+    /// <summary>Adds <c>foundVia</c> (contract v17) to the found items, with one edge call for the page.</summary>
+    private async Task<IReadOnlyList<CaptureListItem>> WithFoundViaAsync(OwnerScope scope, IReadOnlyList<CaptureListItem> items, CancellationToken cancellationToken)
+    {
+        var ids = items.Where(i => i.Client == CaptureClients.Found).Select(i => i.Id).ToList();
+        if (knowledge is null || ids.Count == 0)
+        {
+            return items;
+        }
+
+        var edges = (await knowledge.ListItemEdgesAsync(KnowledgeOwnerOf(scope), ids, cancellationToken)).ToLookup(e => e.ToId, e => e.FromId);
+        var sources = new Dictionary<string, CaptureItem?>(StringComparer.Ordinal);
+        var result = new List<CaptureListItem>(items.Count);
+        foreach (var item in items)
+        {
+            FoundVia? foundVia = null;
+            if (item.Client == CaptureClients.Found)
+            {
+                // Oldest first: the first source that still exists.
+                foreach (var sourceId in edges[item.Id])
+                {
+                    if (!sources.TryGetValue(sourceId, out var source))
+                    {
+                        sources[sourceId] = source = await store.GetAsync(scope, sourceId, cancellationToken);
+                    }
+
+                    if (source is not null)
+                    {
+                        foundVia = new FoundVia(source.Id, Heading(source));
+                        break;
+                    }
+                }
+            }
+
+            result.Add(item with { FoundVia = foundVia });
+        }
+
+        return result;
+    }
+
+    /// <summary><c>foundVia</c> and <c>related</c> (contract v17) of one item. Only items in <paramref name="scope"/> are named.</summary>
+    private async Task<(FoundVia? FoundVia, IReadOnlyList<RelatedItem>? Related)> ConnectionsAsync(OwnerScope scope, CaptureItem item, CancellationToken cancellationToken)
+    {
+        if (knowledge is null)
+        {
+            return (null, null);
+        }
+
+        FoundVia? foundVia = null;
+        var related = new List<RelatedItem>();
+        foreach (var edge in await knowledge.ListItemEdgesAsync(KnowledgeOwnerOf(scope), [item.Id], cancellationToken))
+        {
+            var mentions = edge.FromId == item.Id;
+            var needsFoundVia = !mentions && foundVia is null && item.Client == CaptureClients.Found;
+            if (related.Count >= ItemRelation.MaxRelated && !needsFoundVia)
+            {
+                continue;
+            }
+
+            if (await store.GetAsync(scope, mentions ? edge.ToId : edge.FromId, cancellationToken) is not { } other)
+            {
+                continue;
+            }
+
+            if (needsFoundVia)
+            {
+                foundVia = new FoundVia(other.Id, Heading(other));
+            }
+
+            if (related.Count < ItemRelation.MaxRelated)
+            {
+                related.Add(new RelatedItem(other.Id, Heading(other), other.Url, other.SourceType, mentions ? ItemRelation.Mentions : ItemRelation.MentionedBy));
+            }
+        }
+
+        return (foundVia, related.Count == 0 ? null : related);
+    }
+
+    private static KnowledgeOwner KnowledgeOwnerOf(OwnerScope scope) => new(scope.Owner.Provider, scope.Owner.UserId);
+
+    private static string? Heading(CaptureItem item) => item.DisplayTitle ?? item.Title;
 
     /// <summary>Adds the summary step's suggested tags (contract v3), with one step-store call for all items. Only an item with a summary can have them; the Azure host has no step store.</summary>
     private async Task<IReadOnlyList<CaptureListItem>> WithSuggestionsAsync(IReadOnlyList<CaptureListItem> items, CancellationToken cancellationToken)
@@ -151,7 +252,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
             await readingQueue.MarkDoneAsync(scope.Owner, id, CancellationToken.None);
         }
 
-        return (await WithProblemsAsync(await WithSuggestionsAsync([CaptureListItem.From(item)], cancellationToken), cancellationToken))[0];
+        return (await WithReadFieldsAsync(scope, [CaptureListItem.From(item)], cancellationToken))[0];
     }
 
     /// <summary>The full item with the latest step result per step name (contract v3). Null when no item has this id.</summary>
@@ -165,7 +266,10 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         var history = steps is null ? item.Steps : await steps.ListAsync(id, cancellationToken);
         var problem = steps is not null && ProblemInfo.IsProblemStatus(item.Status)
             && (await steps.LatestProblemStepsAsync([id], cancellationToken)).TryGetValue(id, out var s) ? ProblemInfo.From(s) : null;
-        return item with { Steps = CaptureStep.LatestPerStep(history), Problem = problem };
+        var (foundVia, related) = await ConnectionsAsync(scope, item, cancellationToken);
+        var latest = CaptureStep.LatestPerStep(history);
+        var tools = steps is null ? null : ToolsOf(latest.FirstOrDefault(x => x.Step == PipelineSteps.Repos));
+        return item with { Steps = latest, Problem = problem, Tools = tools, FoundVia = foundVia, Related = related };
     }
 
     /// <summary>Hard delete. Queued jobs stay: the worker completes a job whose item does not exist.</summary>

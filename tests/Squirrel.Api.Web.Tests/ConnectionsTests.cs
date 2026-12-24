@@ -1,0 +1,240 @@
+using System.Net;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Squirrel.Core;
+using Xunit.Abstractions;
+
+namespace Squirrel.Tests;
+
+/// <summary><c>tools</c>, <c>foundVia</c> and <c>related</c> (capture contract v17) through the web host.</summary>
+public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log) : IClassFixture<ConnectionsTests.Host>
+{
+    public sealed class Host : IDisposable
+    {
+        public WebHostFactory Factory { get; } = new("Development", true, ("Auth:AllowedUsers", "github:42,github:43"));
+
+        public void Dispose() => Factory.Dispose();
+    }
+
+    private const string Me = "github:42";
+    private static readonly KnowledgeOwner Mine = new("github", "42");
+
+    private readonly HttpClient client = host.Factory.Client();
+
+    private T Service<T>() where T : notnull => host.Factory.Services.GetRequiredService<T>();
+
+    private async Task<JsonElement> Send(HttpMethod method, string path, string? json = null, string user = Me)
+    {
+        var request = new HttpRequestMessage(method, path) { Content = json is null ? null : new StringContent(json, Encoding.UTF8, "application/json") };
+        request.Headers.Add(WebHostFactory.TestUserHeader, user);
+        var response = await client.SendAsync(request);
+        Assert.True(response.IsSuccessStatusCode, $"{method} {path}: {response.StatusCode}");
+        var body = await response.Content.ReadAsStringAsync();
+        return body.Length == 0 ? default : JsonDocument.Parse(body).RootElement.Clone();
+    }
+
+    private async Task<string> Create(string url, string title, string from = "pwa/1", string user = Me)
+    {
+        var id = Guid.NewGuid().ToString();
+        await Send(HttpMethod.Post, "/api/captures",
+            JsonSerializer.Serialize(new { schemaVersion = 2, id, url, title, capturedAt = "2026-12-20T10:00:00Z", client = from }), user);
+        return id;
+    }
+
+    private Task<string> Reel(string title = "A reel", string user = Me) => Create($"https://www.instagram.com/reel/{Guid.NewGuid():N}/", title, user: user);
+
+    private Task<string> FoundItem(string title = "A repository") => Create($"https://github.com/octo/{Guid.NewGuid():N}", title, CaptureClients.Found);
+
+    private async Task Mention(string from, string to) =>
+        Assert.True(await Service<IKnowledgeStore>().AddLinkAsync(Mine, new KnowledgeLink(KnowledgeModel.Mentions, from, to, "model", from), default));
+
+    private Task Repos(string id, string tools, string status = StepStatus.Done) =>
+        Service<IStepStore>().AddAsync(id, new CaptureStep(PipelineSteps.Repos, "ToolRepos", "1", status, null, null,
+            JsonDocument.Parse($$"""{"tools":{{tools}}}""").RootElement.Clone(), null), default);
+
+    private Task<JsonElement> Get(string id) => Send(HttpMethod.Get, "/api/captures/" + id);
+
+    private async Task<JsonElement> Listed(string id) =>
+        (await Send(HttpMethod.Get, "/api/captures?pageSize=100")).GetProperty("items").EnumerateArray().Single(i => i.GetProperty("id").GetString() == id);
+
+    private static string Raw(JsonElement element, string name) => element.GetProperty(name).GetRawText();
+
+    [Fact]
+    public async Task An_item_with_a_repos_result_has_tools_in_the_list_the_item_and_the_patch_response()
+    {
+        var id = await Reel();
+        await Repos(id, """[{"name":"CLI","status":"confirmed","url":"https://github.com/octo/cli","title":"octo/cli"},{"name":"Other","status":"none","url":null,"title":null}]""");
+
+        const string expected = """[{"name":"CLI","status":"confirmed","url":"https://github.com/octo/cli","title":"octo/cli"},{"name":"Other","status":"none","url":null,"title":null}]""";
+        Assert.Equal(expected, Raw(await Get(id), "tools"));
+        Assert.Equal(expected, Raw(await Listed(id), "tools"));
+        Assert.Equal(expected, Raw(await Send(HttpMethod.Patch, "/api/captures/" + id, """{"note":"n"}"""), "tools"));
+    }
+
+    [Fact]
+    public async Task Stored_tools_are_checked_again()
+    {
+        var id = await Reel();
+        var bad = new[] { "javascript:alert(1)", "http://github.com/o/r", "https://github.com.evil.example/o/r" }
+            .Select(url => new { name = "bad", status = "guess", url })
+            .Append(new { name = "unknown", status = "sure", url = "https://github.com/o/r" });
+        var good = Enumerable.Range(1, 9).Select(i => new { name = "t" + i, status = "guess", url = "https://github.com/o/r" + i });
+        await Repos(id, JsonSerializer.Serialize(bad.Concat(good)));
+
+        var names = (await Get(id)).GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()!);
+
+        Assert.Equal(Enumerable.Range(1, 8).Select(i => "t" + i), names);
+    }
+
+    [Fact]
+    public async Task An_item_with_nothing_has_null_in_the_three_fields()
+    {
+        var id = await Reel();
+        await Repos(id, "[]");
+
+        var item = await Get(id);
+
+        Assert.Equal("null", Raw(item, "tools"));
+        Assert.Equal("null", Raw(item, "foundVia"));
+        Assert.Equal("null", Raw(item, "related"));
+    }
+
+    [Fact]
+    public async Task A_found_item_names_the_oldest_source_until_it_is_deleted()
+    {
+        var first = await Reel("First reel");
+        var second = await Reel("Second reel");
+        var found = await FoundItem();
+        await Mention(first, found);
+        await Mention(second, found);
+        await Service<ICaptureStore>().UpdatePipelineAsync(first, i => i with { DisplayTitle = "Shown title" }, default);
+
+        var expected = $$"""{"id":"{{first}}","title":"Shown title"}""";
+        Assert.Equal(expected, Raw(await Get(found), "foundVia"));
+        Assert.Equal(expected, Raw(await Listed(found), "foundVia"));
+
+        await Send(HttpMethod.Delete, "/api/captures/" + first);
+        Assert.Equal($$"""{"id":"{{second}}","title":"Second reel"}""", Raw(await Listed(found), "foundVia"));
+
+        await Send(HttpMethod.Delete, "/api/captures/" + second);
+        Assert.Equal("null", Raw(await Get(found), "foundVia"));
+        Assert.Equal("null", Raw(await Listed(found), "foundVia"));
+        Assert.Equal("null", Raw(await Get(found), "related"));
+    }
+
+    [Fact]
+    public async Task A_saved_item_that_a_reel_mentions_has_no_found_via_and_has_the_reel_in_related()
+    {
+        var reel = await Reel("The reel");
+        var saved = await Create("https://github.com/octo/saved", "Saved by me");
+        await Mention(reel, saved);
+
+        var item = await Get(saved);
+
+        Assert.Equal("null", Raw(item, "foundVia"));
+        var related = Assert.Single(item.GetProperty("related").EnumerateArray());
+        Assert.Equal(reel, related.GetProperty("id").GetString());
+        Assert.Equal("The reel", related.GetProperty("title").GetString());
+        Assert.StartsWith("https://www.instagram.com/reel/", related.GetProperty("url").GetString());
+        Assert.Equal("instagram", related.GetProperty("sourceType").GetString());
+        Assert.Equal("mentioned-by", related.GetProperty("relation").GetString());
+        Assert.Equal("mentions", (await Get(reel)).GetProperty("related")[0].GetProperty("relation").GetString());
+    }
+
+    [Fact]
+    public async Task Related_has_at_most_20_items_oldest_first()
+    {
+        var reel = await Reel();
+        var mentioned = new List<string>();
+        for (var i = 0; i < 21; i++)
+        {
+            mentioned.Add(await FoundItem());
+            await Mention(reel, mentioned[i]);
+        }
+
+        var related = (await Get(reel)).GetProperty("related").EnumerateArray().Select(r => r.GetProperty("id").GetString()!);
+
+        Assert.Equal(mentioned.Take(20), related);
+    }
+
+    [Fact]
+    public async Task A_found_item_json_of_get_one()
+    {
+        var reel = await Reel("Five tools for your terminal");
+        var found = await FoundItem("octo/cli");
+        await Mention(reel, found);
+        await Repos(reel, """[{"name":"CLI","status":"confirmed","url":"https://github.com/octo/cli","title":"octo/cli"}]""");
+
+        log.WriteLine((await Get(found)).GetRawText());
+        log.WriteLine((await Get(reel)).GetRawText());
+    }
+
+    /// <summary>An edge to another user's item cannot be stored; a store that returns one still shows nothing of it.</summary>
+    [Fact]
+    public async Task Another_users_items_never_appear()
+    {
+        var theirs = await Reel("Their reel", "github:43");
+        var found = await FoundItem();
+        Assert.False(await Service<IKnowledgeStore>().AddLinkAsync(Mine, new KnowledgeLink(KnowledgeModel.Mentions, theirs, found, "model", theirs), default));
+        var (service, _) = ServiceWithEdges(new ItemEdge(theirs, found, DateTimeOffset.UnixEpoch));
+        var scope = new OwnerScope(new ItemOwner("github", "42"), IncludeUnowned: false);
+
+        var item = (await service.GetAsync(scope, found, default))!;
+        var listed = (await service.ListAsync(scope, new CaptureQuery([], [], null, 100), default)).Items.Single(i => i.Id == found);
+
+        Assert.Null(item.FoundVia);
+        Assert.Null(item.Related);
+        Assert.Null(listed.FoundVia);
+    }
+
+    [Fact]
+    public async Task A_list_of_50_items_makes_one_edge_call()
+    {
+        var reel = await Reel();
+        for (var i = 0; i < 50; i++)
+        {
+            await Mention(reel, await FoundItem("fifty"));
+        }
+
+        var (service, calls) = ServiceWithEdges();
+        var list = await service.ListAsync(new OwnerScope(new ItemOwner("github", "42"), false), new CaptureQuery([], [], null, 50) { Terms = ["fifty"] }, default);
+
+        Assert.Equal(50, list.Items.Count);
+        Assert.All(list.Items, i => Assert.Equal(reel, i.FoundVia?.Id));
+        Assert.Equal(1, calls());
+    }
+
+    /// <summary>A service on the host's stores with a knowledge store that counts edge calls and, when given, answers these edges.</summary>
+    private (CaptureService Service, Func<int> Calls) ServiceWithEdges(params ItemEdge[] edges)
+    {
+        var knowledge = DispatchProxy.Create<IKnowledgeStore, EdgeSpy>();
+        var spy = (EdgeSpy)(object)knowledge;
+        (spy.Inner, spy.Edges) = (Service<IKnowledgeStore>(), edges);
+        var service = new CaptureService(Service<ICaptureStore>(), Service<IProcessingQueue>(), TimeProvider.System, NullLogger<CaptureService>.Instance,
+            Service<IStepStore>(), knowledge: knowledge);
+        return (service, () => spy.Calls);
+    }
+
+    public class EdgeSpy : DispatchProxy
+    {
+        public IKnowledgeStore Inner { get; set; } = null!;
+
+        public ItemEdge[] Edges { get; set; } = [];
+
+        public int Calls { get; private set; }
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (method!.Name != nameof(IKnowledgeStore.ListItemEdgesAsync))
+            {
+                return method.Invoke(Inner, args);
+            }
+
+            Calls++;
+            return Edges.Length > 0 ? Task.FromResult<IReadOnlyList<ItemEdge>>(Edges) : method.Invoke(Inner, args);
+        }
+    }
+}
