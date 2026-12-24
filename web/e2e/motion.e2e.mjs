@@ -18,8 +18,8 @@ const item = (id, status = 'summarised', minute = 0) => ({
 });
 const motion = (value) => browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] }, p.sessionId);
 const ROWS = `document.querySelectorAll('#server-list > li').length`;
-// Records each card and squirrel movement as it starts.
-const record = () => p.evaluate(`(() => { window.__moves = []; const animate = Element.prototype.animate; Element.prototype.animate = function (...args) { if (this.matches('li.item')) window.__moves.push(this.dataset.id); if (this.matches('.mate picture')) window.__moves.push('hop'); return animate.apply(this, args); }; })()`);
+// Records each card, tag, summary and squirrel movement as it starts.
+const record = () => p.evaluate(`(() => { window.__moves = []; const animate = Element.prototype.animate; Element.prototype.animate = function (...args) { if (this.matches('li.item')) window.__moves.push(this.dataset.id); if (this.matches('.mate picture')) window.__moves.push('hop'); if (this.matches('.item-tags > *')) window.__moves.push('tag'); if (this.matches('p.summary')) window.__moves.push('summary'); return animate.apply(this, args); }; })()`);
 const moves = () => p.evaluate(`window.__moves`);
 const clean = () => p.evaluate(`document.querySelectorAll('.puff').length === 0 && [...document.querySelectorAll('#server-list > li, .mate, .mate picture')].every((e) => !e.getAttribute('style'))`);
 
@@ -81,9 +81,11 @@ test('Archive with the squirrel out of sight: the card fades as before', async (
   await open(2);
   await record();
   await archiveByKeyboard();
+  // The class is there for a short time only, so an observer records it: a poll can miss it.
+  await p.evaluate(`new MutationObserver((changes) => { if (changes.some((c) => c.target.classList.contains('removing'))) window.__faded = true; }).observe(document.querySelector('#server-list'), { subtree: true, attributeFilter: ['class'] })`);
   await p.evaluate(`document.body.style.minHeight = '3000px'; window.scrollTo(0, 1500)`);
-  await p.waitFor(`document.querySelector('#server-list > li.removing')`, { what: 'the fade' });
   await p.waitFor(`${ROWS} === 1`, { what: 'the card is gone' });
+  assert.equal(await p.evaluate(`window.__faded`), true);
   assert.deepEqual(await moves(), []);
 });
 
@@ -109,7 +111,9 @@ test('a card that finishes shows its tags and summary with a movement', async ()
   await record();
   Object.assign(mock.state.items.get('slow'), { status: 'summarised', summary: 'Done.', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }] });
   await p.waitFor(`document.querySelector('#server-list p.summary')`, { what: 'the summary', timeout: 20000 });
-  await p.waitFor(`document.querySelector('#server-list > li').getAnimations().length === 0`, { what: 'over' });
+  assert.deepEqual(await moves(), ['tag', 'summary']);
+  // The CSS animations of the row art are not movements of the card.
+  await p.waitFor(`document.querySelector('#server-list > li').getAnimations({ subtree: true }).every((a) => a.animationName || a.transitionProperty)`, { what: 'over' });
   assert.equal(await clean(), true);
 });
 
