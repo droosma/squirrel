@@ -12,6 +12,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 ### Fixed
 
 - When a client closes the live updates socket, the server now answers with its own close frame, so the client sees a normal closure (#730).
+- On the list page, an edit form that opens before the tag list is loaded now gets the tag suggestions when the list arrives (#745).
 
 ### Changed
 

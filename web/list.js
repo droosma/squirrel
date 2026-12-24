@@ -122,12 +122,18 @@ function addTopicChips(li) {
 
 async function loadTags() {
   tagList = await cachedTags();
-  renderTagFilter();
+  showTags();
   const fresh = await refreshTagCache();
   if (fresh) {
     tagList = fresh;
-    renderTagFilter();
+    showTags();
   }
+}
+
+// An edit form can open before the tag list is there: give it the list too.
+function showTags() {
+  renderTagFilter();
+  for (const form of document.querySelectorAll('.edit-form')) form.setTagList(tagList);
 }
 
 function setUpFilters() {
@@ -998,6 +1004,7 @@ function editForm(item, li, message, close, restored) {
   const editor = createTagEditor({
     tagList, url: item.url, initial: restored?.tags ?? (Array.isArray(item.tags) ? item.tags : []), initialInput: restored?.tagInput ?? '', onChange: saveDraft,
   });
+  form.setTagList = editor.setTagList;
   const note = document.createElement('textarea');
   note.rows = 3;
   note.maxLength = 2000;
