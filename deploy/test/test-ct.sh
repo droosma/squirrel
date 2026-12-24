@@ -3,7 +3,7 @@
 # of build-ct.sh, the menu for an installed Squirrel, and the checked questions with the summary and the confirm step
 # (pct, pvesh, pvesm and curl stubbed, the terminal from util-linux script), and the update with its quiet wait, backup
 # and snapshot (pct stubbed).
-# No Docker, no Proxmox.
+# No Docker, no Proxmox. On an arm64 machine it needs zstd and xz (the template repack).
 # Usage: deploy/test/test-ct.sh
 # shellcheck disable=SC2329,SC2317,SC2034
 set -u

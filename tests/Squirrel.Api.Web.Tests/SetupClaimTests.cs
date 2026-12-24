@@ -182,6 +182,8 @@ public sealed class SetupClaimTests : IDisposable
         var client = await SignIn(host, path, "7");
 
         Assert.Equal(["7"], await AdminIds(host));
+        // The users list shows the admin by this name, not by the id.
+        Assert.Equal("octocat", Assert.Single(await Users(host)).Login);
         Assert.Equal("github:7", await StoredOwner(host));
         Assert.True(File.Exists(Path.Combine(requests, "close-setup")));
         Assert.True(restart.WaitAsync().IsCompleted);

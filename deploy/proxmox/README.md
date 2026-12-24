@@ -348,6 +348,8 @@ heartbeat that is newer than the restart. If the new release does not become hea
 A rollback does not undo migrations. That is safe because every release works on the schema of the next release (CLAUDE.md, D31).
 A release from before the stored settings ignores them: the values in the files on the server count, the Claude token too. A login
 or a token that was saved only in the app is not used until you go forward again.
+A release from before the stored users (v0.18.0 and older) ignores the user table too: `Auth__AllowedUsers` in `squirrel.env` decides who has access.
+A user that an admin added in the app cannot get in, and a user that is blocked or deleted in the app but still in that list gets in again (a deleted user finds no old items).
 The update keeps the current, the previous and the newest three release folders.
 
 ### Go back after a failed update

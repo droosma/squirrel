@@ -70,7 +70,7 @@ public sealed class SetupClaim(ISetupStore setup, IDataProtectionProvider protec
 
         var cipher = await StoredSettings.ReadCipherAsync(config, ct);
         var owner = $"{caller.Provider}:{caller.UserId}";
-        var admin = new AppUser(caller.Provider, caller.UserId, null, null, UserRole.Admin, UserStatus.Active, time.GetUtcNow());
+        var admin = new AppUser(caller.Provider, caller.UserId, caller.DisplayName, null, UserRole.Admin, UserStatus.Active, time.GetUtcNow());
         if (!await setup.ClaimAsync(epoch, admin, stored => InstanceOwner(stored, owner, cipher), ct))
         {
             return;
