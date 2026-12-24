@@ -11,7 +11,7 @@ import { hostOf, normalizeTag, normalizeTags } from '../lib/tags.js';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
-  '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json',
+  '.png': 'image/png', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json', '.json': 'application/json',
 };
 
 /** GET /api/recall for "kleppmann": two items, one claim, one entity and one topic. */
@@ -447,6 +447,7 @@ export function createMockApi() {
       state.requests.push({ method: req.method, path: url.pathname, query: url.search, body });
       return setupApi(req, res, url, body);
     }
+    if (state.artDown && url.pathname.startsWith('/art/')) return req.socket.destroy();
     if (url.pathname === '/health') {
       const down = Date.now() >= state.downFrom && Date.now() < state.downUntil;
       return send(res, down ? 503 : 200, { status: down ? 'unhealthy' : 'healthy' });

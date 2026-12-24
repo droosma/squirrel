@@ -151,6 +151,7 @@ public class ApiTests : IClassFixture<ApiTests.Host>
     [InlineData("/lib/page.js", "text/javascript")]
     [InlineData("/app.css", "text/css")]
     [InlineData("/icons/icon-192.png", "image/png")]
+    [InlineData("/art/1/wood.webp", "image/webp")]
     public async Task Pwa_files_are_anonymous(string path, string mediaType)
     {
         var response = await Send(HttpMethod.Get, path, null);

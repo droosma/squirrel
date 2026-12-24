@@ -129,6 +129,20 @@ test('a pending v1 record from an older version survives the IndexedDB upgrade a
   await p.waitFor(`navigator.serviceWorker.controller !== null`, { what: 'service worker controls the page' });
 });
 
+test('art: a picture loads once into its own cache and then works without the network (#695)', async () => {
+  await p.goto(`${base}/index.html`);
+  await p.waitFor(`navigator.serviceWorker.controller !== null`, { what: 'service worker controls the page' });
+  const load = `fetch('/art/1/wood.webp').then((r) => r.status + ' ' + r.headers.get('content-type'))`;
+  assert.equal(await p.evaluate(load), '200 image/webp');
+  await p.waitFor(`caches.open('squirrel-art-1').then((c) => c.match('/art/1/wood.webp')).then((r) => r !== undefined)`, { what: 'picture cached' });
+  mock.state.artDown = true;
+  try {
+    assert.equal(await p.evaluate(load), '200 image/webp');
+  } finally {
+    mock.state.artDown = false;
+  }
+});
+
 // optional: SHOT=<prefix> saves phone-width light and dark screenshots of the page as PR proof
 async function pageShots(name, height = 700) {
   if (!process.env.SHOT) return;
