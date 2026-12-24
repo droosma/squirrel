@@ -3,6 +3,7 @@
 # An Ubuntu 24.04 container with systemd as PID 1 stands in for the LXC (deploy/test/lxc-emulation.Dockerfile).
 # Two more containers stand in for nginx (allowed by the firewall) and another LAN host (blocked both ways).
 # Usage: deploy/test/test-install.sh   (KEEP=1 keeps the containers for inspection)
+# Each run has its own container names, network and subnet, so runs in other worktrees on the same Docker host do not meet.
 # The release is built once into dist/ and reused; delete dist/squirrel-0.0.0-testbase-* after a code change.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1   # Git Bash: do not rewrite /paths in docker arguments
@@ -13,7 +14,8 @@ case "$(docker info --format '{{.Architecture}}')" in
     *) rid=linux-x64 ;;
 esac
 V1=0.0.1-test1 V2=0.0.2-test2 V3=0.0.3-broken V4=0.0.4-test4
-NET=squirrel-test LXC=squirrel-lxc NGINX_IP=172.31.250.20 LXC_IP=172.31.250.10 OTHER_IP=172.31.250.30
+RUN="$$-$RANDOM"
+NET=squirrel-test-$RUN LXC=squirrel-lxc-$RUN NGINX=squirrel-nginx-$RUN OTHER=squirrel-other-$RUN
 HOST=squirrel.example.test
 failures=0
 
@@ -27,9 +29,26 @@ check() {
 }
 fails() { ! "$@"; }
 lxc() { timeout 300 docker exec "$LXC" sh -c "$*"; }
-from_nginx() { timeout 60 docker exec squirrel-nginx sh -c "$*"; }
-cleanup() { docker rm -f "$LXC" squirrel-nginx squirrel-other >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; }
-if [ "${KEEP:-0}" != 1 ]; then trap cleanup EXIT; fi
+from_nginx() { timeout 60 docker exec $NGINX sh -c "$*"; }
+cleanup() { docker rm -f "$LXC" "$NGINX" "$OTHER" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; }
+if [ "${KEEP:-0}" != 1 ]; then trap cleanup EXIT
+else echo "KEEP=1: remove this run with: docker rm -f $LXC $NGINX $OTHER && docker network rm $NET"; fi
+# create_network: takes the first free /24 from a random start. Docker refuses an overlapping subnet, also for two runs
+# that ask at the same moment. It sets the three addresses.
+create_network() {
+    local start=$((RANDOM % 256)) i subnet error
+    for i in $(seq 0 255); do
+        subnet="172.31.$(((start + i) % 256))"
+        if error="$(docker network create --subnet "$subnet.0/24" "$NET" 2>&1)"; then
+            LXC_IP=$subnet.10 NGINX_IP=$subnet.20 OTHER_IP=$subnet.30
+            echo "network $NET: $subnet.0/24"
+            return 0
+        fi
+        [[ "$error" == *overlaps* ]] || break
+    done
+    echo "cannot create the test network: $error" >&2
+    return 1
+}
 
 # Release tarballs: one build like CI (reused when it exists), repacked with the current deploy/ scripts as V1 and V2.
 # V3 has no web host dll: its update must fail and switch back.
@@ -52,7 +71,7 @@ repack "$V3"
 repack "$V4"
 
 start_lxc() {
-    docker run -d --name "$LXC" --hostname squirrel --network "$NET" --ip "$LXC_IP" --cap-add NET_ADMIN --memory 4g --cgroupns=private --security-opt writable-cgroups=true --tmpfs /run --tmpfs /run/lock squirrel-lxc-emu >/dev/null
+    docker run -d --name "$LXC" --hostname squirrel --network "$NET" --ip "$LXC_IP" --cap-add NET_ADMIN --memory 4g --cgroupns=private --security-opt writable-cgroups=true --tmpfs /run --tmpfs /run/lock "$image" >/dev/null
 }
 # prepare_lxc: the resolver, the release tarballs and the install scripts.
 prepare_lxc() {
@@ -70,17 +89,17 @@ docker cp deploy/proxmox/install/squirrel.sh "$LXC:/root/"
 docker cp deploy/test/other-artifact.sigstore.json "$LXC:/root/"
 }
 echo "== Starting the containers"
-cleanup
-docker build -q -t squirrel-lxc-emu -f deploy/test/lxc-emulation.Dockerfile deploy/test >/dev/null
-docker network create --subnet 172.31.250.0/24 "$NET" >/dev/null
+# The image id, not the tag: a run in another worktree can move the tag to another build.
+image="$(docker build -q -t squirrel-lxc-emu -f deploy/test/lxc-emulation.Dockerfile deploy/test)"
+create_network
 start_lxc
 # The two stand-ins below are Alpine only because the image is small and has busybox httpd. They are test helpers, not the product OS (D87).
-docker run -d --name squirrel-nginx --network "$NET" --ip "$NGINX_IP" alpine:3.25 sleep infinity >/dev/null
+docker run -d --name "$NGINX" --network "$NET" --ip "$NGINX_IP" alpine:3.25 sleep infinity >/dev/null
 # Another LAN host with a web server: the LXC must not reach it (INST-3).
-docker run -d --name squirrel-other --network "$NET" --ip "$OTHER_IP" alpine:3.25 sleep infinity >/dev/null
-timeout 120 docker exec squirrel-nginx apk add -q curl
-timeout 120 docker exec squirrel-other apk add -q curl busybox-extras
-docker exec -d squirrel-other sh -c 'mkdir -p /www && echo lan > /www/index.html && exec httpd -f -p 8081 -h /www'
+docker run -d --name "$OTHER" --network "$NET" --ip "$OTHER_IP" alpine:3.25 sleep infinity >/dev/null
+timeout 120 docker exec $NGINX apk add -q curl
+timeout 120 docker exec $OTHER apk add -q curl busybox-extras
+docker exec -d $OTHER sh -c 'mkdir -p /www && echo lan > /www/index.html && exec httpd -f -p 8081 -h /www'
 prepare_lxc
 check "sshd runs before the install (template stand-in)" lxc "pgrep sshd"
 
@@ -172,12 +191,12 @@ no_setup_port() { lxc "[ ! -e /etc/nftables.d/squirrel-setup.nft ] && ! nft list
 check "with a login and an allowed user the installer opens no setup port" no_setup_port
 no_key() { ! grep -q 'Setup is open\|Key:' <<< "$install_output"; }
 check "with a login and an allowed user the installer prints no setup key" no_key
-check "/health from nginx shows the status only" sh -c "[ \"\$(timeout 60 docker exec squirrel-nginx curl -s -H 'Host: $HOST' http://$LXC_IP:8080/health)\" = '{\"status\":\"healthy\"}' ]"
+check "/health from nginx shows the status only" sh -c "[ \"\$(timeout 60 docker exec $NGINX curl -s -H 'Host: $HOST' http://$LXC_IP:8080/health)\" = '{\"status\":\"healthy\"}' ]"
 check "/health: store, queue, migrations, worker and disk healthy" health_has '"checks":{"store":"healthy","queue":"healthy","migrations":"healthy","worker":"healthy","disk":"healthy"}'
 check "anonymous POST /api/captures is 401 without Location" anonymous_post_is_401
-check "/.auth/me is a null principal" sh -c "timeout 30 docker exec squirrel-nginx curl -s -H 'Host: $HOST' http://$LXC_IP:8080/.auth/me | grep -qx '{\"clientPrincipal\":null}'"
-check "a request with another Host header is 400" sh -c "[ \"\$(timeout 30 docker exec squirrel-nginx curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' http://$LXC_IP:8080/health)\" = 400 ]"
-check "the firewall blocks another LAN host" sh -c "! timeout 30 docker exec squirrel-other curl -s --max-time 5 -o /dev/null http://$LXC_IP:8080/health"
+check "/.auth/me is a null principal" sh -c "timeout 30 docker exec $NGINX curl -s -H 'Host: $HOST' http://$LXC_IP:8080/.auth/me | grep -qx '{\"clientPrincipal\":null}'"
+check "a request with another Host header is 400" sh -c "[ \"\$(timeout 30 docker exec $NGINX curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' http://$LXC_IP:8080/health)\" = 400 ]"
+check "the firewall blocks another LAN host" sh -c "! timeout 30 docker exec $OTHER curl -s --max-time 5 -o /dev/null http://$LXC_IP:8080/health"
 check "nftables has the nginx rule" lxc "nft list chain inet filter input | grep -q 'ip saddr $NGINX_IP tcp dport 8080 accept'"
 check "nftables input policy is drop" lxc "nft list chain inet filter input | grep -q 'policy drop'"
 check "the LAN host's web server answers nginx (control)" from_nginx "curl -s --max-time 5 http://$OTHER_IP:8081/ | grep -qx lan"
@@ -233,7 +252,7 @@ check "claude-code runs as squirrel-claude" lxc "su -s /bin/sh squirrel-claude -
 check "the settings key is root:squirrel-settings 0640, readable by both services" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/settings.key)\" = 'root:squirrel-settings 640' ] && su -s /bin/sh squirrel -c 'cat /etc/squirrel/settings.key >/dev/null' && su -s /bin/sh squirrel-worker -c 'cat /etc/squirrel/settings.key >/dev/null'"
 check "a request of the web host is run by the root unit within 10 s" lxc "su -s /bin/sh squirrel -c 'touch /var/lib/squirrel/requests/close-setup' && for i in \$(seq 1 20); do [ -e /var/lib/squirrel/requests/close-setup ] || break; sleep 0.5; done; [ ! -e /var/lib/squirrel/requests/close-setup ] && journalctl -u squirrel-requests.service | grep -q 'Request close-setup' && systemctl is-active squirrel-requests.path"
 # D124, D126: squirrel-setup with the real web host command, database and timer. nginx is just a host of the subnet here.
-other_direct() { timeout 60 docker exec squirrel-other sh -c "curl -s -o /dev/null --max-time 5 http://$LXC_IP:8080/setup"; }
+other_direct() { timeout 60 docker exec $OTHER sh -c "curl -s -o /dev/null --max-time 5 http://$LXC_IP:8080/setup"; }
 check "before squirrel-setup, another host of the subnet cannot connect" fails other_direct
 # The fresh install has an admin from the allow-list, so it asks first.
 setup_output="$(timeout 120 docker exec "$LXC" sh -c "echo y | /usr/local/bin/squirrel-setup" 2>&1)" || fail "squirrel-setup exits 0"
@@ -560,7 +579,7 @@ check "no login and no allow-list in the files" lxc "! grep -qE '^(Auth__Allowed
 
 # The walk of the setup page, from a host of the subnet, by the IP address of the server.
 # setup_curl <curl args>: prints the body and, on the last line, the status.
-setup_curl() { timeout 60 docker exec squirrel-other curl -s --max-time 20 -b /tmp/jar -c /tmp/jar -w '\n%{http_code}' "$@"; }
+setup_curl() { timeout 60 docker exec $OTHER curl -s --max-time 20 -b /tmp/jar -c /tmp/jar -w '\n%{http_code}' "$@"; }
 json=(-H 'content-type: application/json')
 answers() { # answers <status> <curl args>
     local status="$1" out; shift
@@ -576,7 +595,7 @@ walk() { # walk <name> <status> <curl args>
     printf '%s\n' "$out" | tail -n 3 | cut -c 1-200 | sed 's/^/      /'
 }
 walk "setup: /setup answers in the subnet" 200 -o /dev/null "$base/setup"
-check "setup: nginx gets 404" sh -c "[ \"\$(timeout 30 docker exec squirrel-nginx curl -s -o /dev/null -w '%{http_code}' $base/setup)\" = 404 ]"
+check "setup: nginx gets 404" sh -c "[ \"\$(timeout 30 docker exec $NGINX curl -s -o /dev/null -w '%{http_code}' $base/setup)\" = 404 ]"
 walk "setup: unlock with the key" 200 "${json[@]}" -d "{\"key\":\"$setup_key\"}" "$base/setup/unlock"
 walk "setup: save the settings" 200 "${json[@]}" -X PUT -d "{\"settings\":{\"publicAddress\":\"https://$HOST\",\"github.clientId\":\"walk-client\",\"github.clientSecret\":\"walk-secret\"}}" "$base/setup/settings"
 started="$(lxc "systemctl show -p ActiveEnterTimestampMonotonic squirrel-web")"
@@ -590,7 +609,7 @@ restarted() {
 }
 check "setup: the web host restarts and is healthy with the public host name" restarted
 walk "setup: the session is still valid after the restart" 200 "$base/setup/state"
-check "setup: after apply another Host header is 400" sh -c "[ \"\$(timeout 30 docker exec squirrel-nginx curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' $base/health)\" = 400 ]"
+check "setup: after apply another Host header is 400" sh -c "[ \"\$(timeout 30 docker exec $NGINX curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' $base/health)\" = 400 ]"
 
 echo "== A second run without an admin keeps the values and prints a new key"
 kept="$(lxc "cat /etc/squirrel/squirrel.env /etc/squirrel/claude.env")"
