@@ -55,6 +55,14 @@ public sealed class PostgresUserStore(IDbContextFactory<SquirrelDbContext> facto
         return added;
     }
 
+    public async Task FillLoginAsync(string provider, string userId, string login, CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await db.Users
+            .Where(u => u.Provider == provider && u.UserId == userId && (u.Login == null || u.Login == ""))
+            .ExecuteUpdateAsync(set => set.SetProperty(u => u.Login, login), cancellationToken);
+    }
+
     public Task<UserChange> SetRoleAsync(string provider, string userId, UserRole role, CancellationToken cancellationToken) =>
         ChangeAsync(provider, userId, user => user with { Role = role }, cancellationToken);
 

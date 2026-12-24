@@ -585,6 +585,8 @@ The Functions host maps none of the routes in this section and has no user table
 
 When the self-hosted host finds the user table empty at start, it copies `Auth:AllowedUsers` into it. Every entry becomes an `active` user with `login` and `name` null. The instance owner (`Auth:Owner`, else `Knowledge:Owner`, D99) becomes `admin` when it is an entry; else the first entry of the setting becomes `admin`. All other entries become `user`. When the table holds a row, the setting has no effect.
 
+When a user whose row has no `login` (null or empty) signs in, the server stores the display name of the provider (see "Identity") as `login`. This holds for a row in every status. A `login` that is stored does not change, and `name`, `role`, `status` and `createdAt` stay as they are. A sign-in creates no row. When the write fails, the sign-in still succeeds and the next one tries again. A session that already exists is not a sign-in: the user logs out and in again to get the name.
+
 ### The last admin
 
 The server always keeps at least one admin once it has one. A change that would leave no admin is refused with 409 `{ "error": "last-admin", "message": "<text>" }` and changes nothing: making the last admin a `user`, setting any status other than `active` on that admin, and deleting that admin. This holds also for two requests at the same moment, and for an admin who changes their own row. A blocked admin does not count.

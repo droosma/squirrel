@@ -219,6 +219,33 @@ public abstract class UserStoreContract
         Assert.Equal([User("1")], await ListAsync(store));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task Fill_login_stores_the_login_of_a_user_without_one(string? empty)
+    {
+        var user = User("1", UserRole.Admin, UserStatus.Blocked) with { Login = empty, Name = null };
+        var others = new[] { User("1", provider: "aad") with { Login = empty }, User("2") with { Login = empty } };
+        var store = await StoreWithAsync([user, .. others]);
+
+        await store.FillLoginAsync("github", "1", "octocat", CancellationToken.None);
+
+        Assert.Equal([others[0], user with { Login = "octocat" }, others[1]], await ListAsync(store));
+    }
+
+    [Theory]
+    [InlineData("github", "1")]
+    [InlineData("github", "2")]
+    [InlineData("GitHub", "1")]
+    public async Task Fill_login_keeps_a_stored_login_and_adds_no_user(string provider, string id)
+    {
+        var store = await StoreWithAsync(User("1"));
+
+        await store.FillLoginAsync(provider, id, "other", CancellationToken.None);
+
+        Assert.Equal([User("1")], await ListAsync(store));
+    }
+
     [Fact]
     public async Task List_is_ordered_by_creation_time_then_provider_then_user_id()
     {

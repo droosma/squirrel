@@ -53,6 +53,12 @@ public interface IUserStore
     /// </summary>
     Task<bool> AddAsync(AppUser user, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Stores <paramref name="login"/> when the login of the stored user is null or empty. Changes nothing else, and nothing
+    /// for an unknown user.
+    /// </summary>
+    Task FillLoginAsync(string provider, string userId, string login, CancellationToken cancellationToken);
+
     /// <summary>Sets the role. The role that the user has gives <see cref="UserChange.Done"/>.</summary>
     Task<UserChange> SetRoleAsync(string provider, string userId, UserRole role, CancellationToken cancellationToken);
 

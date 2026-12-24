@@ -195,6 +195,20 @@ public sealed class SetupClaimTests : IDisposable
     }
 
     [Fact]
+    public async Task A_sign_in_of_a_user_from_the_first_fill_stores_the_login()
+    {
+        var host = Host(("Auth:AllowedUsers", "github:42,github:43"));
+        var admin = await SignIn(host, "/.auth/login/github", "42");
+
+        var body = JsonDocument.Parse(await admin.GetStringAsync("/api/users")).RootElement;
+
+        var users = body.GetProperty("users").EnumerateArray()
+            .ToDictionary(u => u.GetProperty("userId").GetString()!, u => u.GetProperty("login").GetString());
+        Assert.Equal("octocat", users["42"]);
+        Assert.Null(users["43"]); // not signed in yet
+    }
+
+    [Fact]
     public async Task The_same_ticket_again_makes_no_admin()
     {
         var host = Host();

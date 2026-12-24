@@ -668,6 +668,19 @@ public sealed class InMemoryUserStore : IUserStore
         }
     }
 
+    public Task FillLoginAsync(string provider, string userId, string login, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            if (users.TryGetValue((provider, userId), out var user) && string.IsNullOrEmpty(user.Login))
+            {
+                users[(provider, userId)] = user with { Login = login };
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
     internal bool HasAdmin()
     {
         lock (gate)
