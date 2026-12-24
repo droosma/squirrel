@@ -31,8 +31,7 @@ The web host computes a SHA-256 over every file in the PWA root at startup and s
 Any change to a file in `web/` makes `sw.js` different, so the browser installs a new service worker. **Restart the host after you change `web/`.**
 `curl http://localhost:5080/version.json` shows the version. The cache is `squirrel-<version>`. Static files have `Cache-Control: no-cache`.
 
-- The pictures in `web/art/<number>/` have their own cache, `squirrel-art-<number>`: cache first, filled on first use, kept through app updates.
-  The cache never looks for a newer file. To change a picture, use a new folder number and set `ART_NUMBER` in `web/lib/art-cache.js`.
+- The pictures in `web/art/<number>/` stay cached through app updates (see "Art").
 - The page checks for an update when it opens, when it becomes visible again and every hour while visible.
 - A new version activates and reloads the page at once when it is ready within about 2 s of the page load and you did not touch the page yet.
   Otherwise it activates when you switch away from the app (the page becomes hidden). There is no prompt.
@@ -44,6 +43,14 @@ Any change to a file in `web/` makes `sw.js` different, so the browser installs 
 Check against the real host: `npm run check:install` also runs `e2e/update.host.mjs` (install, offline share, deploy, path A, path B, drafts).
 On Windows, a running host locks `bin/Debug`: build with `dotnet build src/Squirrel.Api.Web -c Release` and set
 `SQUIRREL_HOST_DLL` to `src/Squirrel.Api.Web/bin/Release/net10.0/Squirrel.Api.Web.dll`.
+
+### Art
+
+The squirrel and the forest scenes are 3D renders. Their Blender sources, and the commands that make the pictures again, are in [docs/design/art](docs/design/art/README.md).
+
+The service worker keeps the pictures of `web/art/<number>/` in a cache of their own, `squirrel-art-<number>`: cache first, filled on first use, kept through app updates.
+The cache never looks for a newer file. A changed picture therefore needs a new folder number, and the same number in `ART_NUMBER` in `web/lib/art-cache.js`.
+The next version of the service worker deletes the cache of the old number.
 
 ### Web host (self-hosted target)
 
