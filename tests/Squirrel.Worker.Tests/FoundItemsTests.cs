@@ -270,6 +270,137 @@ public class FoundItemsTests
         Assert.Empty(await EdgesAsync("reel"));
     }
 
+    private Task SuggestAsync(string itemId, params string[] tags) =>
+        StoreStepAsync(itemId, PipelineSteps.Summarise, new JsonObject
+        {
+            ["suggestedTags"] = new JsonArray([.. tags.Select(t => (JsonNode)new JsonObject { ["tag"] = t, ["kind"] = SuggestedTagKinds.New })]),
+        });
+
+    private async Task<CaptureItem> SaveTaggedAsync(string id, string url, params string[] tags)
+    {
+        await items.CreateIfAbsentAsync(Items.New(id, url: url) with { Owner = Mine, Tags = tags }, Ct);
+        return (await items.GetAsync(id, Ct))!;
+    }
+
+    private async Task<IReadOnlyList<string>> TagsAsync(string id) => (await items.GetAsync(id, Ct))!.Tags;
+
+    private Task FourToolsAsync(string itemId) => ToolsAsync(itemId,
+        ("Google Workspace CLI", ToolStatus.Confirmed, Repo), ("NotebookLM", ToolStatus.Guess, "https://github.com/a/b"),
+        ("Gemini", ToolStatus.None, null), ("Stitch", ToolStatus.None, null));
+
+    private static readonly string[] FourToolTags = ["google-workspace-cli", "notebooklm", "gemini", "stitch"];
+
+    [Fact]
+    public async Task An_item_with_tools_gets_its_tool_names_and_three_suggestions_and_keeps_updatedAt()
+    {
+        var reel = await SaveAsync("reel", Reel);
+        await FourToolsAsync("reel");
+        await SuggestAsync("reel", "development", "ai-skills", "google", "claude-code");
+
+        await RunAsync(reel);
+
+        Assert.Equal([.. FourToolTags, "development", "ai-skills", "google"], await TagsAsync("reel"));
+        Assert.Equal(reel.UpdatedAt, (await items.GetAsync("reel", Ct))!.UpdatedAt);
+    }
+
+    [Fact]
+    public async Task The_tags_of_the_user_stay_first_and_the_total_is_ten()
+    {
+        string[] mine = [.. Enumerable.Range(1, 9).Select(i => $"t{i}")];
+        var reel = await SaveTaggedAsync("reel", Reel, mine);
+        await FourToolsAsync("reel");
+
+        await RunAsync(reel);
+
+        Assert.Equal([.. mine, "google-workspace-cli"], await TagsAsync("reel"));
+    }
+
+    [Fact]
+    public async Task A_tag_that_the_user_added_during_the_run_is_kept()
+    {
+        var reel = await SaveAsync("reel", Reel);
+        await FourToolsAsync("reel");
+        await items.UpdateAsync(new OwnerScope(Mine, IncludeUnowned: false), "reel", i => i with { Tags = ["mine"] }, Ct);
+
+        // The run holds the item from before the edit.
+        await RunAsync(reel);
+
+        Assert.Equal(["mine", .. FourToolTags], await TagsAsync("reel"));
+    }
+
+    [Fact]
+    public async Task A_tag_that_the_user_removed_is_not_added_again()
+    {
+        var reel = await SaveAsync("reel", Reel);
+        await FourToolsAsync("reel");
+        await RunAsync(reel);
+        await items.UpdateAsync(new OwnerScope(Mine, IncludeUnowned: false), "reel", i => i with { Tags = [.. i.Tags.Where(t => t != "gemini")] }, Ct);
+
+        await RunAsync(reel);
+        await RunAsync(reel);
+
+        Assert.Equal(["google-workspace-cli", "notebooklm", "stitch"], await TagsAsync("reel"));
+    }
+
+    [Fact]
+    public async Task A_variant_of_an_existing_tag_of_the_owner_becomes_that_tag()
+    {
+        await SaveTaggedAsync("old", "https://example.com/old", "agent-skill");
+        await SaveAsync("theirs", "https://example.com/theirs", new ItemOwner("github", "2"));
+        await items.UpdateAsync(new OwnerScope(new ItemOwner("github", "2"), IncludeUnowned: false), "theirs", i => i with { Tags = ["develop-ment"] }, Ct);
+        var reel = await SaveAsync("reel", Reel);
+        await ToolsAsync("reel", ("Agent Skills", ToolStatus.None, null));
+        await SuggestAsync("reel", "agent-skills", "development");
+
+        await RunAsync(reel);
+
+        Assert.Equal(["agent-skill", "development"], await TagsAsync("reel"));
+    }
+
+    [Theory]
+    [InlineData("https://example.com/article")]
+    [InlineData(Reel)]
+    public async Task An_item_without_tools_gets_no_tag(string url)
+    {
+        var item = await SaveAsync("a", url);
+        await SuggestAsync("a", "development");
+
+        await RunAsync(item);
+
+        Assert.Empty(await TagsAsync("a"));
+    }
+
+    [Fact]
+    public async Task Disabled_it_still_applies_the_tags()
+    {
+        options.Enabled = false;
+        var item = await SaveAsync("a", "https://example.com/article");
+        await ToolsAsync("a", ("icm", ToolStatus.Confirmed, Repo));
+
+        Assert.Empty(await RunAsync(item));
+
+        Assert.Equal(["icm"], await TagsAsync("a"));
+    }
+
+    [Theory]
+    [InlineData("ICM Architect", new[] { "icm-architect", "development", "ai", "cli" })]
+    [InlineData(null, new[] { "development", "ai", "cli" })]
+    public async Task A_found_item_gets_the_name_of_its_tool_and_three_suggestions(string? tool, string[] expected)
+    {
+        var reel = await SaveAsync("reel", Reel);
+        if (tool is not null)
+        {
+            await ToolsAsync("reel", (tool, ToolStatus.Confirmed, Repo));
+        }
+
+        var id = Assert.Single(await RunAsync(reel, Repo)).ItemId!;
+        await SuggestAsync(id, "development", "ai", "cli", "more");
+
+        await RunAsync((await items.GetAsync(id, Ct))!);
+
+        Assert.Equal(expected, await TagsAsync(id));
+    }
+
     /// <summary>A knowledge store that stops the run at the first call: a cancel when <see cref="Cancel"/> is set, else an error.</summary>
     public class StoppingLinks : DispatchProxy
     {
