@@ -166,7 +166,9 @@ button.secondary, #filter-summary, #filter-panel > summary, .icon-button, .oauth
 form.logout { display: inline; }
 button.link { --raise: none; --press: none; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--accent); text-shadow: none; text-decoration: underline; }
 button.link:active:not(:disabled) { transform: none; }
-@media (prefers-reduced-motion: reduce) { button, #filter-summary, #filter-panel > summary, .oauth { transition: none; } }
+@media (prefers-reduced-motion: reduce) { button, button.secondary, #filter-summary, #filter-panel > summary, .icon-button, .oauth { transition: none; } }
+/* A press moves the key away from the pointer. This strip keeps the old top edge while the key is down, so the click is not lost. */
+:is(button:not(:disabled, .link, .chip), #filter-summary, #filter-panel > summary, .oauth):active::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 4px; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-top: 0.5rem; }
 
@@ -301,8 +303,10 @@ a.url:hover, a.url:focus-visible { text-decoration: underline; }
   text-shadow: none;
 }
 button.chip, a.chip { box-shadow: var(--raise); transition: transform 0.18s cubic-bezier(0.3, 1.8, 0.5, 1); }
-@media (hover: hover) { :is(button.chip:not(:disabled), a.chip):hover { transform: translateY(-2px); } }
+@media (hover: hover) { button.chip:not(:disabled):hover, a.chip:hover { transform: translateY(-2px); } }
 button.chip:active:not(:disabled), a.chip:active { transform: translateY(2px) scale(0.96); box-shadow: var(--press); }
+/* A pressed chip drops 4 px from its hover place and shrinks: the strip covers the old edges. */
+:is(button.chip:not(:disabled), a.chip):active::before { content: ""; position: absolute; inset: -7px calc(-2px - 2%) 0; }
 @media (prefers-reduced-motion: reduce) { button.chip, a.chip { transition: none; } }
 .chip.chosen { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 .chip.suggestion.site { border: 2px solid var(--accent); }
