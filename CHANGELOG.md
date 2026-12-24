@@ -55,6 +55,7 @@ This release sets up a new server in the browser, lets admins manage users and s
 
 ### Fixed
 
+- The nightly OS update of a self-hosted server with Azure AI Speech no longer downloads the whisper model after an earlier failed download (#709).
 - The Proxmox script finds a Squirrel that was installed with its own `var_tags` and offers to update it (#661). A new container always gets the tag `squirrel` too.
 - Deleting a user while the server extracts knowledge from one of their items no longer leaves topic or entity names behind (#650). The delete waits for that write to finish and removes it.
 - A restart of a self-hosted server while a page is open takes a few seconds, not about 30 (#721). The server closes the live connection when it stops, and the page reconnects by itself.

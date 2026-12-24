@@ -119,7 +119,7 @@ The model is **missing** when media is on, the transcriber is `whisper`, `Media:
 
 - At start, a web host that finds the model missing leaves the request `whisper-model` in `Requests:Folder` (default `/var/lib/squirrel/requests`). A host without that folder leaves nothing.
 - A worker that finds the model missing runs as with media off: pages are processed and media items get the handlers without media. It looks for the model every 5 seconds. When the file is there, it finishes the current job and stops, and systemd starts it with media on.
-- The action `whisper-model` needs 1 GB of free disk space. When it fails, it writes the reason to `<model path>.failed`; a new attempt removes that file. The nightly OS update and the next web host start (also after a save) try again.
+- The action `whisper-model` needs 1 GB of free disk space. When it fails, it writes the reason to `<model path>.failed`; a new attempt removes that file. The next web host start (also after a save) tries again, and so does the nightly OS update. Neither does so with Azure AI Speech: the nightly update reads `Media__Transcriber` in `worker.env` and whether both `speech.endpoint` and `speech.key` are stored.
 - The worker heartbeat carries the media state ("Worker heartbeat").
 
 ## Owner backfill (D97 to D101)

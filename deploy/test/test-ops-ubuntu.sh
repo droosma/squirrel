@@ -296,6 +296,22 @@ quiet 60
 check "wait-quiet: the lease ends during the wait" '[ $rc = 0 ] && [ $took -ge 2 ] && [ $took -lt 30 ]'
 quiet soon
 check "wait-quiet: a bad argument is a failed check" '[ $rc = 2 ]'
+# The nightly retry and Azure AI Speech (D85): no model download with the worker env line or with both stored speech settings.
+sql "CREATE TABLE instance_settings (name text PRIMARY KEY)"
+echo old-failure > $MODEL.failed
+rm -f $MODEL
+cp /etc/squirrel/worker.env /tmp/worker.env.keep
+echo "Media__Transcriber='azure-speech'" >> /etc/squirrel/worker.env
+out="$(retry)"
+check "model: the nightly retry does nothing with Azure Speech in the worker env" '[ -z "$out" ] && [ ! -e $MODEL ]'
+cp /tmp/worker.env.keep /etc/squirrel/worker.env
+sql "INSERT INTO instance_settings VALUES ('speech.endpoint'), ('speech.key')"
+out="$(retry)"
+check "model: the nightly retry does nothing with stored Azure Speech settings" '[ -z "$out" ] && [ ! -e $MODEL ]'
+sql "DELETE FROM instance_settings WHERE name = 'speech.key'"
+out="$(retry)"
+check "model: the nightly retry downloads it with half of the stored speech pair" 'cmp /tmp/model.bin $MODEL'
+
 pg_ctlcluster 16 main stop || fail=1
 quiet 0
 check "wait-quiet: PostgreSQL stopped is a failed check" '[ $rc = 2 ] && grep -q "cannot read the job queue" <<< "$out"'
