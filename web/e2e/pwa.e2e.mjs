@@ -99,7 +99,9 @@ before(async () => {
     { id: 's5', url: 'https://github.com/x/y', title: 'Another rust thing', tags: ['rust'], capturedAt: '2026-11-24T10:00:00.000Z' },
     { id: 's6', url: 'https://example.com/xss', title: '<img src=x onerror="window.pwned=1">', tags: [], capturedAt: '2026-11-01T10:00:00.000Z' },
   ]);
-  browser = await launch({ extraArgs: process.env.CI ? ['--no-sandbox'] : [] }); // Linux CI runners need --no-sandbox
+  // A headless runner has no mouse, so (hover: hover) is false there: declare one (hover, fine pointer). Linux CI runners need --no-sandbox.
+  const mouseDevice = '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4';
+  browser = await launch({ extraArgs: [mouseDevice, ...(process.env.CI ? ['--no-sandbox'] : [])] });
   p = await browser.newPage();
 });
 
