@@ -9,6 +9,17 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-24
+
+This release completes the new look: the app is a forest that moves, on every page, and stays quick on a slow phone. Updates no longer stop when Ubuntu checks for packages at the same time.
+
+### Changed
+
+- Cards move on the list page (#702): a link that arrives while you watch lands among leaves, a card that finishes shows its tags and unfolds its summary, and an archived card flies into the satchel while the squirrel hops. With reduced motion set, nothing moves.
+- The website has the forest colours and new screenshots of the app, and the README tells how the art is made and cached (#704).
+- The note, queue, ask, topics and settings pages have the header of the list over a low forest scene, and the note page now has the page links too. A waiting ask and the note page show the squirrel, and a card that leaves the queue fades out (#703).
+- The welcome and "ask for access" views are a picture of the forest, by day or by night, with the text on a card: below the picture on a phone, on the right side on a wider screen. Of the header only the Add button and the account menu stay on these views. The setup page shows a strip of the same picture above its steps (#701).
+
 ### Fixed
 
 - A long list no longer stalls while the top of the page scrolls away on a slow phone (#780). The page restyled every card on those scroll steps.
@@ -27,17 +38,9 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 - A long list scrolls smoothly again on a slow phone: the page background no longer repaints on each scroll step (#705).
 - On a phone, Add sits next to the account menu again, and the list no longer scrolls sideways with text at 200% (#705). Titles and status texts of a card follow the text size of the browser.
 - As in the design, the forest picture fades into the page, "Saved" and the other headings have the storybook letter, and "Saved" is large on a phone too (#705).
-
-### Changed
-
-- The website has the forest colours and new screenshots of the app, and the README tells how the art is made and cached (#704).
-- The note, queue, ask, topics and settings pages have the header of the list over a low forest scene, and the note page now has the page links too. A waiting ask and the note page show the squirrel, and a card that leaves the queue fades out (#703).
-- The welcome and "ask for access" views are a picture of the forest, by day or by night, with the text on a card: below the picture on a phone, on the right side on a wider screen. Of the header only the Add button and the account menu stay on these views. The setup page shows a strip of the same picture above its steps (#701).
-
-### Fixed
-
 - The server no longer restarts right after the first sign-in of a new server, so the first page stays usable (#737).
 - `squirrel-update`, the install and the nightly OS update wait up to 5 minutes when another apt run, such as `apt-daily.service`, holds a lock, and say so (#753). A failed apt step names the command.
+- The setup page checks the secret of the GitHub or Microsoft sign-in before it saves it, and says so when the provider refuses it (#748). Before, a wrong secret showed only at the first sign-in.
 
 ## [0.19.0] - 2026-12-24
 
