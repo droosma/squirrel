@@ -7,6 +7,8 @@ class El {
   constructor(tag) { this.tag = tag; this.children = []; this.hidden = true; this.listeners = {}; this.style = { setProperty() {} }; }
   append(...kids) { this.children.push(...kids); }
   replaceChildren(...kids) { this.children = kids; }
+  replaceChild(next, old) { this.children[this.children.indexOf(old)] = next; }
+  querySelector(selector) { return this.children.find((c) => `.${c.className}` === selector) ?? null; }
   setAttribute() {}
   addEventListener(type, fn) { this.listeners[type] = fn; }
   text() { return [this.textContent ?? '', ...this.children.map((c) => c.text())].join(' '); }
@@ -48,10 +50,14 @@ test('ask once, wait, and load the normal view after the admin accepts', async (
   assert.equal(await showAccessRequest(panel, () => reloads++), true);
   assert.equal(panel.hidden, false);
   assert.match(panel.text(), /You have no access yet/);
+  const [pic] = panel.children;
+  assert.deepEqual(panel.children.map((c) => c.className), ['pic', 'hello-card']);
 
   panel.button('Ask for access').listeners.click();
   await settle();
   assert.match(panel.text(), /Waiting for an admin/);
+  assert.equal(panel.children[0], pic, 'the picture stays, so its animations run on');
+  assert.deepEqual(panel.children.map((c) => c.className), ['pic', 'hello-card']);
   assert.equal(panel.button('Ask for access'), undefined);
   assert.deepEqual(calls, [`GET ${REQUEST_URL}`, `POST ${REQUEST_URL}`, `GET ${REQUEST_URL}`]);
 

@@ -170,7 +170,7 @@
   .rays { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .rays i { animation: none; }
+  .rays i { opacity: 0.45; animation: none; }
   .pic .air i { opacity: 0.6; animation: none; }
 }
 @media (min-width: 700px) {
