@@ -1,0 +1,320 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
+using Squirrel.Core;
+
+namespace Squirrel.Pipeline;
+
+/// <summary>Settings of the found step (configuration section Found, D134).</summary>
+public sealed class FoundOptions
+{
+    /// <summary>False: the step makes no item and no edge.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>The most items made for one source item, over all its runs.</summary>
+    public int MaxPerItem { get; set; } = 8;
+
+    /// <summary>The most items made per UTC day. The count is in worker memory.</summary>
+    public int MaxPerDay { get; set; } = 40;
+}
+
+/// <summary>
+/// Found step (D134, docs/pipeline-contract.md "Found items"): makes items of the videos and repositories that an <c>instagram</c> or
+/// <c>youtube</c> item presents, and adds a <c>mentions</c> edge to each. An item of the owner with the same address is used as it is.
+/// A found item never enters the reading queue. A guess makes no item.
+/// </summary>
+public sealed partial class FoundItems(
+    ICaptureStore items, IStepStore steps, IContentStore content, IProcessingQueue queue, IKnowledgeStore knowledge, KnowledgeOwner instanceOwner,
+    FoundOptions options, TimeProvider time, ILogger<FoundItems> logger) : IHandler
+{
+    /// <summary>The <c>client</c> of a found item.</summary>
+    public const string Client = "squirrel/found";
+
+    private const string Limit = "limit";
+    private const string DailyLimit = "daily-limit";
+    private const string Deleted = "deleted";
+
+    /// <summary>First path segments of github.com that are pages of GitHub, not owners.</summary>
+    private static readonly HashSet<string> GitHubPages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "about", "apps", "collections", "contact", "customer-stories", "enterprise", "events", "explore", "features", "login", "marketplace",
+        "notifications", "orgs", "pricing", "readme", "search", "security", "settings", "site", "solutions", "sponsors", "topics", "trending", "users",
+    };
+
+    private DateOnly day;
+    private int madeToday;
+
+    public string Step => PipelineSteps.Found;
+
+    public string Name => "FoundItems";
+
+    public string Version => "1";
+
+    public string Configuration => $"enabled={options.Enabled}\nmaxPerItem={options.MaxPerItem}\nmaxPerDay={options.MaxPerDay}";
+
+    public IReadOnlyList<string> Inputs => [Artifacts.Text];
+
+    public bool CanHandle(CaptureItem item) => true;
+
+    /// <summary>A canonical address. <c>Key</c> is what two addresses of the same page share; <c>Term</c> finds stored URLs of it.</summary>
+    private sealed record Address(string Url, string Key, string Term);
+
+    private sealed record Earlier(HashSet<string> Known, HashSet<string> Made);
+
+    public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
+    {
+        var source = context.Item;
+        var results = new JsonArray();
+        if (!options.Enabled || source.SourceType is not (SourceTypes.Instagram or SourceTypes.YouTube))
+        {
+            return StepOutcome.Done(new JsonObject { ["found"] = results });
+        }
+
+        var addresses = await AddressesAsync(context, cancellationToken);
+        var knowledgeOwner = instanceOwner.For(source);
+        var owner = new ItemOwner(knowledgeOwner.Provider, knowledgeOwner.UserId);
+        // D98: the items with no owner belong to the instance owner.
+        var scope = new OwnerScope(owner, IncludeUnowned: knowledgeOwner == instanceOwner);
+        var earlier = await EarlierAsync(source.Id, cancellationToken);
+        var made = earlier.Made;
+
+        foreach (var (address, tool) in addresses)
+        {
+            var created = false;
+            string? skipped = null;
+            var id = await ExistingAsync(scope, address, source.Id, cancellationToken);
+            if (id is null)
+            {
+                skipped = earlier.Known.Contains(address.Key) ? Deleted
+                    : made.Count >= options.MaxPerItem ? Limit
+                    : MadeToday() >= options.MaxPerDay ? DailyLimit
+                    : null;
+                if (skipped is null)
+                {
+                    // A source item deleted during the run gets no new items.
+                    if (await items.GetAsync(source.Id, cancellationToken) is null)
+                    {
+                        break;
+                    }
+
+                    var item = NewItem(owner, address);
+                    var result = await items.CreateIfAbsentAsync(item, cancellationToken);
+                    if (!result.Created && result.ExistingOwner != owner)
+                    {
+                        logger.LogWarning("{ItemId}: the id of the found item {FoundId} is taken by another owner.", source.Id, item.Id);
+                        continue;
+                    }
+
+                    id = item.Id;
+                    created = result.Created;
+                }
+            }
+
+            if (id is not null)
+            {
+                await knowledge.AddLinkAsync(knowledgeOwner, new KnowledgeLink(KnowledgeModel.Mentions, source.Id, id, "model", source.Id), cancellationToken);
+            }
+
+            if (created)
+            {
+                made.Add(address.Key);
+                madeToday++;
+                await EnqueueAsync(id!, address, cancellationToken);
+            }
+
+            results.Add(new JsonObject { ["url"] = address.Url, ["itemId"] = id, ["tool"] = tool, ["created"] = created, ["skipped"] = skipped });
+        }
+
+        return StepOutcome.Done(new JsonObject { ["found"] = results });
+    }
+
+    /// <summary>As for a capture: the item is stored, so a failed enqueue is logged and the sweep (D19) queues it.</summary>
+    private async Task EnqueueAsync(string id, Address address, CancellationToken cancellationToken)
+    {
+        var lane = QueueLanes.For(SourceTypes.FromUrl(address.Url), address.Url);
+        try
+        {
+            await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Captured, Lane: lane), cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(ex, "Enqueue failed for found item {ItemId}. The item is stored with status captured.", id);
+        }
+    }
+
+    private int MadeToday()
+    {
+        var today = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
+        if (today != day)
+        {
+            (day, madeToday) = (today, 0);
+        }
+
+        return madeToday;
+    }
+
+    /// <summary>The addresses of the item, each once, with the name of its tool: confirmed tools, then confirmed links, then the URLs of the text.</summary>
+    private async Task<List<(Address Address, string? Tool)>> AddressesAsync(PipelineContext context, CancellationToken cancellationToken)
+    {
+        var item = context.Item;
+        var found = new List<(string Url, string? Tool)>();
+        var latest = await steps.LatestStepsAsync([item.Id], PipelineSteps.Repos, cancellationToken);
+        if (latest.TryGetValue(item.Id, out var repos) && repos.Status == StepStatus.Done)
+        {
+            found.AddRange(Entries(repos.Result, "tools")
+                .Where(t => Text(t, "status") == ToolStatus.Confirmed && Text(t, "url") is not null)
+                .Select(t => (Text(t, "url")!, Text(t, "name"))));
+        }
+
+        if (item.SourceType == SourceTypes.Instagram)
+        {
+            found.AddRange((context.Links ?? item.Links ?? []).Where(l => l.Status == LinkStatus.Confirmed).Select(l => (l.Url, (string?)null)));
+            found.AddRange(Urls(context.Text).Select(u => (u, (string?)null)));
+        }
+        else
+        {
+            // Only the description, not the transcript.
+            found.AddRange(Urls(Description(await content.ReadAsync(item.Id, Artifacts.VideoJson, cancellationToken)))
+                .Where(u => u.Contains("github.com", StringComparison.OrdinalIgnoreCase))
+                .Select(u => (u, (string?)null)));
+        }
+
+        var own = Canonical(item.Url)?.Key;
+        return found.Select(f => (Address: Canonical(f.Url), f.Tool))
+            .Where(f => f.Address is not null && f.Address.Key != own)
+            .Select(f => (Address: f.Address!, f.Tool))
+            .DistinctBy(f => f.Address.Key)
+            .ToList();
+    }
+
+    /// <summary>The addresses that earlier results of this item list with an item or as deleted, and those it made an item for.</summary>
+    private async Task<Earlier> EarlierAsync(string itemId, CancellationToken cancellationToken)
+    {
+        var earlier = new Earlier(new(StringComparer.Ordinal), new(StringComparer.Ordinal));
+        foreach (var step in (await steps.ListAsync(itemId, cancellationToken)).Where(s => s.Step == PipelineSteps.Found))
+        {
+            foreach (var entry in Entries(step.Result, "found"))
+            {
+                if (Canonical(Text(entry, "url")) is not { } address)
+                {
+                    continue;
+                }
+
+                if (Text(entry, "itemId") is not null || Text(entry, "skipped") == Deleted)
+                {
+                    earlier.Known.Add(address.Key);
+                }
+
+                if (entry.TryGetProperty("created", out var created) && created.ValueKind == JsonValueKind.True)
+                {
+                    earlier.Made.Add(address.Key);
+                }
+            }
+        }
+
+        return earlier;
+    }
+
+    /// <summary>The id of the owner's item with this address, archived items too, or null.</summary>
+    private async Task<string?> ExistingAsync(OwnerScope scope, Address address, string sourceId, CancellationToken cancellationToken)
+    {
+        var query = new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Terms = [address.Term], Archived = ArchivedFilter.All };
+        do
+        {
+            var page = await items.ListAsync(scope, query, cancellationToken);
+            if (page.Items.FirstOrDefault(i => i.Id != sourceId && Canonical(i.Url)?.Key == address.Key) is { } match)
+            {
+                return match.Id;
+            }
+
+            query = query with { ContinuationToken = page.ContinuationToken };
+        }
+        while (query.ContinuationToken is not null);
+
+        return null;
+    }
+
+    private CaptureItem NewItem(ItemOwner owner, Address address)
+    {
+        var now = CaptureValidator.FormatTimestamp(time.GetUtcNow());
+        return new CaptureItem(IdFor(owner, address), CaptureValidator.ItemSchemaVersion, address.Url, null, null, null, SourceTypes.FromUrl(address.Url),
+            CaptureStatus.Captured, now, now, Client, null, [], [], null, now)
+        {
+            Owner = owner,
+        };
+    }
+
+    /// <summary>A UUID from owner and address, so a second run or a parallel one makes no double.</summary>
+    private static string IdFor(ItemOwner owner, Address address) =>
+        new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"found\n{owner.Provider}\n{owner.UserId}\n{address.Key}")).AsSpan(0, 16)).ToString("D");
+
+    /// <summary>The canonical address of a GitHub repository or a YouTube video, or null for every other URL.</summary>
+    private static Address? Canonical(string? url)
+    {
+        if (url is null || !Uri.TryCreate(url.Contains("://", StringComparison.Ordinal) ? url : "https://" + url, UriKind.Absolute, out var uri)
+            || uri.Scheme is not ("http" or "https"))
+        {
+            return null;
+        }
+
+        var host = uri.Host.ToLowerInvariant();
+        var path = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (host is "github.com" or "www.github.com")
+        {
+            if (path is not [var owner, var name] || GitHubPages.Contains(owner) || !OwnerName().IsMatch(owner))
+            {
+                return null;
+            }
+
+            var repo = name.RemoveSuffix(".git");
+            return RepoName().IsMatch(repo) && repo is not ("." or "..")
+                ? new Address($"https://github.com/{owner}/{repo}", $"github:{owner}/{repo}".ToLowerInvariant(), $"github.com/{owner}/{repo}")
+                : null;
+        }
+
+        var video = host switch
+        {
+            "youtu.be" => path.Length == 1,
+            "youtube.com" or "www.youtube.com" or "m.youtube.com" or "music.youtube.com" => path is ["watch"] or ["shorts" or "embed" or "live" or "v", _],
+            _ => false,
+        };
+        return video && YouTubeMetadata.VideoId(uri.AbsoluteUri) is { } id
+            ? new Address($"https://www.youtube.com/watch?v={id}", $"youtube:{id}", id)
+            : null;
+    }
+
+    /// <summary>The GitHub and YouTube URLs of a text, without the punctuation of the sentence around them.</summary>
+    private static IEnumerable<string> Urls(string? text) =>
+        text is null ? [] : PageUrl().Matches(text).Select(m => m.Value.TrimEnd('.', ',', ';', ':', '!', '?', '*', '…'));
+
+    private static string? Description(string? videoJson)
+    {
+        if (videoJson is null)
+        {
+            return null;
+        }
+
+        using var video = JsonDocument.Parse(videoJson);
+        return Text(video.RootElement, "description");
+    }
+
+    private static IEnumerable<JsonElement> Entries(JsonElement? result, string name) =>
+        result is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty(name, out var array) && array.ValueKind == JsonValueKind.Array
+            ? array.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object)
+            : [];
+
+    private static string? Text(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9.@/_-])(?:https?://)?(?:(?:www|m|music)\.)?(?:github\.com|youtube\.com|youtu\.be)/[^\s""'<>()\[\]{}|`]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PageUrl();
+
+    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")]
+    private static partial Regex OwnerName();
+
+    [GeneratedRegex("^[A-Za-z0-9._-]{1,100}$")]
+    private static partial Regex RepoName();
+}

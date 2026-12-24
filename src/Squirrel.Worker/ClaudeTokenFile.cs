@@ -108,7 +108,7 @@ public sealed class ClaudeTokenFile(string path, string? token, ICaptureStore st
             foreach (var item in page.Items)
             {
                 var fromStep = problems.GetValueOrDefault(item.Id)?.Step;
-                var lane = fromStep is PipelineSteps.Follow or PipelineSteps.Distil or PipelineSteps.Repos or PipelineSteps.Confirm
+                var lane = PipelineSteps.IsKnowledge(fromStep)
                     ? QueueLanes.Knowledge
                     : QueueLanes.For(item.SourceType, item.Url);
                 await queue.EnqueueAsync(new ProcessingMessage(item.Id, ProcessingReason.Reprocess, fromStep, Lane: lane), cancellationToken);

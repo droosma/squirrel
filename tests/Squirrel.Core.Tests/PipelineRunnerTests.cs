@@ -397,6 +397,17 @@ public class PipelineRunnerTests
     }
 
     [Fact]
+    public async Task A_run_outside_lane_knowledge_leaves_the_found_step_to_the_follow_up_job()
+    {
+        var found = new FakeHandler(PipelineSteps.Found, "FoundItems", _ => StepOutcome.Done([]));
+
+        var result = await Runner(Fetch(), Extract(), Summarise(), found).RunAsync(Stored, null, CancellationToken.None);
+
+        Assert.Equal(PipelineSteps.Found, result.FollowUpStep);
+        Assert.Equal(0, found.Runs);
+    }
+
+    [Fact]
     public async Task The_links_step_runs_after_the_summary_and_its_links_go_into_the_item()
     {
         var links = new FakeHandler(PipelineSteps.Links, "GitHubLinks", c =>
