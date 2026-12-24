@@ -84,19 +84,21 @@ public sealed class ClaudeTokenFileTests : IDisposable
         Assert.Equal(CaptureStatus.Failed, (await store.GetAsync("other", Ct))!.Status);
     }
 
-    [Fact]
-    public async Task The_same_token_queues_nothing_again_and_a_new_one_starts_at_the_blocked_step()
+    [Theory]
+    [InlineData(PipelineSteps.Distil)]
+    [InlineData(PipelineSteps.Repos)]
+    public async Task The_same_token_queues_nothing_again_and_a_new_one_starts_at_the_blocked_step(string step)
     {
         await StartAsync(Token);
         await store.CreateIfAbsentAsync(Items.New("blocked") with { Status = CaptureStatus.BlockedAuth }, Ct);
-        await store.AddAsync("blocked", new CaptureStep(PipelineSteps.Distil, "KnowledgeDistil", "1", StepStatus.BlockedAuth, null, null, null, "Not logged in"), Ct);
+        await store.AddAsync("blocked", new CaptureStep(step, "Handler", "1", StepStatus.BlockedAuth, null, null, null, "Not logged in"), Ct);
 
         await StartAsync(Token);
         Assert.Null(await queue.ClaimAsync(TimeSpan.FromMinutes(1), QueueLanes.Knowledge, Ct));
 
         await StartAsync(Token + "2");
         var job = await queue.ClaimAsync(TimeSpan.FromMinutes(1), QueueLanes.Knowledge, Ct);
-        Assert.Equal(("blocked", ProcessingReason.Reprocess, PipelineSteps.Distil), (job!.Message.ItemId, job.Message.Reason, job.Message.FromStep));
+        Assert.Equal(("blocked", ProcessingReason.Reprocess, step), (job!.Message.ItemId, job.Message.Reason, job.Message.FromStep));
     }
 
     [Fact]

@@ -383,6 +383,19 @@ public class PipelineRunnerTests
         Assert.Equal("note", Stored.Note);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(QueueLanes.Media)]
+    public async Task A_run_outside_lane_knowledge_stops_before_repos_and_returns_it_as_the_follow_up_step(string? lane)
+    {
+        var repos = new FakeHandler(PipelineSteps.Repos, "ToolRepos", _ => StepOutcome.Done([]));
+
+        var result = await Runner(Fetch(), Extract(), Summarise(), repos).RunAsync(Stored, null, CancellationToken.None, lane);
+
+        Assert.Equal(PipelineSteps.Repos, result.FollowUpStep);
+        Assert.Equal(0, repos.Runs);
+    }
+
     [Fact]
     public async Task The_links_step_runs_after_the_summary_and_its_links_go_into_the_item()
     {

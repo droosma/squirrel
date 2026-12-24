@@ -109,7 +109,12 @@ public sealed class ToolRepos(IClaudeCli cli, IGitHubClient github, RepoCandidat
             if (choice.Repo is { } repo)
             {
                 var status = choice.Status == ToolStatus.Confirmed ? EntityStatus.Confirmed : EntityStatus.Unconfirmed;
-                await knowledge.SetEntityCheckAsync(owner, tools[i].EntityId, repo.HtmlUrl, status, cancellationToken);
+                // Items share entities by name: the guess of one item never replaces the confirmed repository of another.
+                if (choice.Status == ToolStatus.Confirmed
+                    || await knowledge.GetEntityAsync(owner, tools[i].EntityId, cancellationToken) is not { Status: EntityStatus.Confirmed, Url: not null })
+                {
+                    await knowledge.SetEntityCheckAsync(owner, tools[i].EntityId, repo.HtmlUrl, status, cancellationToken);
+                }
             }
 
             results.Add(new JsonObject { ["name"] = tools[i].Name, ["status"] = choice.Status, ["url"] = choice.Repo?.HtmlUrl, ["title"] = choice.Repo?.FullName });
@@ -146,14 +151,14 @@ public sealed class ToolRepos(IClaudeCli cli, IGitHubClient github, RepoCandidat
         {
             var repos = GitHubLinks.RepoUrl().Matches(line)
                 .Select(m => (Owner: m.Groups["owner"].Value, Repo: m.Groups["repo"].Value.TrimEnd('.').RemoveSuffix(".git")))
-                .Where(r => r.Repo.Length > 0).Distinct().ToList();
+                .Where(r => r.Repo.Length > 0).DistinctBy(Key).ToList();
             var words = GitHubLinks.RepoUrl().Replace(line, " ");
             var mentioned = tools.Select((t, i) => (t.Name, Index: i)).Where(t => Mentions(words, t.Name)).ToList();
             // "Claude Code" also holds "Claude": the longer name is the one the line means.
             var meant = mentioned.Where(t => !mentioned.Any(o => o.Name.Length > t.Name.Length && Mentions(o.Name, t.Name))).Select(t => t.Index).ToList();
             return (Repos: repos, Tools: meant);
         }).ToList();
-        var all = lines.SelectMany(l => l.Repos).DistinctBy(r => $"{r.Owner}/{r.Repo}".ToLowerInvariant()).ToList();
+        var all = lines.SelectMany(l => l.Repos).DistinctBy(Key).ToList();
         var toolNames = tools.Select(t => Squash(t.Name)).ToHashSet(StringComparer.Ordinal);
 
         var named = new (string Owner, string Repo)?[tools.Count];
@@ -164,16 +169,20 @@ public sealed class ToolRepos(IClaudeCli cli, IGitHubClient github, RepoCandidat
             var ownLines = lines.Where(l => l.Tools is [var only] && only == i).ToList();
             if (sameName.Count > 1)
             {
-                sameName = sameName.Where(r => ownLines.Any(l => l.Repos.Contains(r))).ToList();
+                var onItsLines = lines.Where(l => l.Tools.Contains(i)).SelectMany(l => l.Repos).Select(Key).ToHashSet(StringComparer.Ordinal);
+                sameName = sameName.Where(r => onItsLines.Contains(Key(r))).ToList();
             }
 
             // A URL with the name of another tool belongs to that tool.
-            var beside = ownLines.Where(l => l.Repos.Count == 1).Select(l => l.Repos[0]).Where(r => !toolNames.Contains(Squash(r.Repo))).Distinct().ToList();
+            var beside = ownLines.Where(l => l.Repos.Count == 1).Select(l => l.Repos[0]).Where(r => !toolNames.Contains(Squash(r.Repo))).DistinctBy(Key).ToList();
             named[i] = sameName.Count == 1 ? sameName[0] : beside.Count == 1 ? beside[0] : null;
         }
 
         return named;
     }
+
+    /// <summary>GitHub owner and repository names are case-insensitive.</summary>
+    private static string Key((string Owner, string Repo) r) => $"{r.Owner}/{r.Repo}".ToLowerInvariant();
 
     private static bool Mentions(string text, string name) =>
         Regex.IsMatch(text, $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(name)}(?![\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
