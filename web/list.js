@@ -18,6 +18,7 @@ import { createTagEditor } from './lib/tag-editor.js';
 import { connectLive } from './lib/live.js';
 import { barFor, segmentsFor } from './lib/progress.js';
 import { displayUrl } from './lib/row-rules.js';
+import { mountScene } from './lib/scene.js';
 import { squirrelArt, squirrelFor, VOICE } from './lib/squirrel.js';
 import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
 import { suggestionsFor } from './lib/suggestions.js';
@@ -56,6 +57,7 @@ async function showAuthProblem(banner) {
 }
 
 startServiceWorker();
+mountScene(document.querySelector('header'), $('server-list'));
 renderAuthLink($('auth-link'));
 setUpFilters();
 filterPaneToggle();

@@ -15,6 +15,7 @@ This release sets up a new server in the browser, lets admins manage users and s
 
 ### Added
 
+- The list of the app opens under a forest scene, by day or by night (#700). The squirrel in it digs while an item is processing and holds its acorn otherwise. On a desktop the scene is a band with the search field in it.
 - Buttons, fields, tags, menus and dialogs of the app and the extension look and feel like real things: wooden and paper keys that move down when you press them, a visible focus ring, and menus and dialogs as cards (#698).
 - The app shows the tools of a post with their repositories (a guess says "possible match"), a "found via" badge on a found item that opens its source, and on the page of one item the related items (#676). More than four tools fold behind "Show all" in the list.
 - The API of a self-hosted server returns the tools that a post presents (`tools`), the item a found item was found via (`foundVia`) and the items that are connected (`related`), and Claude reads them through `search_items` and `get_item` (#675).

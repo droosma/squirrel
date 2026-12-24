@@ -70,7 +70,7 @@ export async function renderSettingsLink(principal, authLink) {
   badge.id = 'request-count';
   badge.className = 'queue-count';
   link.append(badge);
-  const nav = authLink.parentElement.querySelector('.site-nav');
+  const nav = authLink.closest('header')?.querySelector('.site-nav');
   if (nav) nav.append(link);
   else authLink.before(link);
   const { status, body } = await listUsers();
