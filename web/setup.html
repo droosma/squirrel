@@ -60,8 +60,9 @@
         </div>
         <div class="field">
           <label for="f-microsoft-clientSecret">Microsoft client secret</label>
-          <input type="password" id="f-microsoft-clientSecret" data-setting="microsoft.clientSecret" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-microsoft-clientSecret-state">
+          <input type="password" id="f-microsoft-clientSecret" data-setting="microsoft.clientSecret" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-microsoft-clientSecret-state f-microsoft-clientSecret-wrong">
           <p class="meta" id="f-microsoft-clientSecret-state" data-state="microsoft.clientSecret"></p>
+          <p class="error" id="f-microsoft-clientSecret-wrong" data-wrong="microsoft.clientSecret" role="alert"></p>
         </div>
         <div class="field">
           <label for="f-github-clientId">GitHub client ID</label>
@@ -70,11 +71,13 @@
         </div>
         <div class="field">
           <label for="f-github-clientSecret">GitHub client secret</label>
-          <input type="password" id="f-github-clientSecret" data-setting="github.clientSecret" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-github-clientSecret-state">
+          <input type="password" id="f-github-clientSecret" data-setting="github.clientSecret" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-github-clientSecret-state f-github-clientSecret-wrong">
           <p class="meta" id="f-github-clientSecret-state" data-state="github.clientSecret"></p>
+          <p class="error" id="f-github-clientSecret-wrong" data-wrong="github.clientSecret" role="alert"></p>
         </div>
           <div class="actions">
             <button type="submit">Next</button>
+            <button type="button" class="secondary" id="go-on" hidden>Go on anyway</button>
             <button type="button" class="secondary" data-back>Back</button>
           </div>
           <p class="status" role="status" data-result></p>

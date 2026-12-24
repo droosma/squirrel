@@ -158,6 +158,7 @@ test('the steps go from the key to the sign-in link, with Restarting on the way'
 
   assert.deepEqual(writes(), [
     ['POST', '/setup/unlock', { key: KEY }],
+    ['POST', '/setup/check', { settings: { 'github.clientId': 'Iv1.demo', 'github.clientSecret': SECRET } }],
     ['PUT', '/setup/settings', { settings: { 'github.clientId': 'Iv1.demo', 'github.clientSecret': SECRET } }],
     ['PUT', '/setup/settings', { settings: { 'claude.token': TOKEN } }],
     ['POST', '/setup/apply', null],
@@ -216,6 +217,36 @@ test('the check opens the public address and shows the result', async () => {
   await p.waitFor(`!document.getElementById('open-check').hidden`, { what: 'check link' });
   await p.evaluate(`fetch(document.getElementById('open-check').href).then(() => true)`);
   await says(`document.getElementById('check-outcome')`, 'The public address works');
+});
+
+test('a secret that the provider refuses is said at the field, and is saved only after a fix or "Go on anyway"', async () => {
+  mock.state.setup.checks = { github: 'wrong' };
+  await open();
+  await enterKey();
+  await on('address');
+  await next('address');
+  await on('signin');
+  await p.type('#f-github-clientId', 'Iv1.demo');
+  await p.type('#f-github-clientSecret', SECRET);
+  mock.state.requests.length = 0;
+  const warning = `document.getElementById('f-github-clientSecret-wrong')`;
+  const goOn = `document.getElementById('go-on')`;
+  await next('signin');
+  await says(warning, 'GitHub does not accept this client id and secret');
+  await p.waitFor(`!${goOn}.hidden`, { what: 'go on' });
+  assert.equal(await current(), 'signin');
+  const pair = { settings: { 'github.clientId': 'Iv1.demo', 'github.clientSecret': SECRET } };
+  assert.deepEqual(writes(), [['POST', '/setup/check', pair]]);
+  await shot('signin-wrong', 390);
+
+  await p.type('#f-github-clientSecret', 'x');
+  assert.equal(await p.evaluate(`${goOn}.hidden && ${warning}.textContent === ''`), true);
+  await next('signin');
+  await p.waitFor(`!${goOn}.hidden`, { what: 'go on again' });
+  mock.state.requests.length = 0;
+  await p.evaluate(`${goOn}.click()`);
+  await on('claude');
+  assert.deepEqual(writes(), [['PUT', '/setup/settings', { settings: { ...pair.settings, 'github.clientSecret': `${SECRET}x` } }]]);
 });
 
 const checkLink = `document.getElementById('open-check')`;

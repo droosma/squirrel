@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applySettings, firstOpenStep, hasLogin, nginxBlock, unlockFailure } from '../lib/setup.js';
+import { applySettings, firstOpenStep, hasLogin, nginxBlock, unlockFailure, wrongLogins } from '../lib/setup.js';
 
 const server = (isSet) => ({ source: 'server', isSet });
 const stored = { source: 'stored', isSet: true };
@@ -19,6 +19,11 @@ test('a login needs a client id and a secret, typed or on the server', () => {
   assert.equal(hasLogin({}, { 'github.clientId': 'a', 'github.clientSecret': ' ' }), false);
   assert.equal(hasLogin({ 'github.clientSecret': server(true) }, { 'github.clientId': 'a' }), true);
   assert.equal(hasLogin({}, { 'microsoft.clientId': 'a', 'microsoft.clientSecret': 'b' }), true);
+});
+
+test('only a login that the check calls wrong holds the step', () => {
+  assert.deepEqual(wrongLogins({ github: 'wrong', microsoft: 'unreachable' }).map((l) => l.provider), ['github']);
+  assert.deepEqual(wrongLogins({ github: 'valid' }), []);
 });
 
 test('the nginx block names this server and the host of the public address', () => {

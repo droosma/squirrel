@@ -3,8 +3,8 @@
 import { failureText } from './lib/users.js';
 import { callbackUrls, changedSettings, fieldValue, SECRETS, STATUS_COMMAND, stateText } from './lib/settings.js';
 import {
-  APP_PAGES, applySettings, claim, firstOpenStep, hasLogin, nginxBlock, publicCheckText, readState, readyLogins, saveStep,
-  startPublicCheck, STEPS, unlock, unlockFailure,
+  APP_PAGES, applySettings, checkStep, claim, firstOpenStep, hasLogin, nginxBlock, publicCheckText, readState, readyLogins,
+  saveStep, startPublicCheck, STEPS, unlock, unlockFailure, wrongLogins,
 } from './lib/setup.js';
 
 const $ = (id) => document.getElementById(id);
@@ -41,6 +41,7 @@ function show(step) {
   if (step === 'key') return $('f-key').focus();
   if (step === 'closed') return;
   result(step).textContent = '';
+  if (step === 'signin') clearWrong();
   if (step === 'check') renderCheck();
   if (step === 'finish') renderLinks();
   gate();
@@ -169,21 +170,52 @@ function busy(value, step) {
   if (!value) gate();
 }
 
-async function submit(event, step) {
-  event.preventDefault();
-  const form = event.target;
+function clearWrong() {
+  for (const node of section('signin').querySelectorAll('[data-wrong]')) node.textContent = '';
+  for (const input of section('signin').querySelectorAll('[aria-invalid]')) input.removeAttribute('aria-invalid');
+  $('go-on').hidden = true;
+}
+
+/** Says at the secret field which provider refuses its pair, and offers to go on with it. */
+function showWrong(logins) {
+  for (const { secret, label } of logins) {
+    const input = document.querySelector(`[data-setting="${secret}"]`);
+    input.setAttribute('aria-invalid', 'true');
+    document.querySelector(`[data-wrong="${secret}"]`).textContent = `${label} does not accept this client id and secret.`;
+  }
+  $('go-on').hidden = false;
+  document.querySelector(`[data-setting="${logins[0].secret}"]`).focus();
+}
+
+/** Says why a check or a save of a step was refused. */
+function refused(step, response) {
+  if (ended(response.status)) return;
+  const label = document.querySelector(`[data-setting="${response.body?.name}"]`)?.labels[0].textContent;
+  result(step).textContent = label ? `${label}: ${failureText(response)}` : failureText(response);
+}
+
+/** Saves what the step changed and opens the next one. The sign-in step asks the providers first, unless `anyway`. */
+async function submit(form, step, { anyway = false } = {}) {
   const changes = changedSettings(settings, fields(form));
   if (Object.keys(changes).length > 0) {
+    result(step).textContent = '';
+    if (step === 'signin') clearWrong();
     busy(true, step);
+    if (step === 'signin' && !anyway) {
+      result(step).textContent = 'Checking\u2026';
+      const check = await checkStep(changes);
+      result(step).textContent = '';
+      const wrong = check.status === 200 ? wrongLogins(check.body?.checks) : [];
+      if (check.status !== 200 || wrong.length > 0) {
+        busy(false, step);
+        if (check.status !== 200) refused(step, check);
+        else showWrong(wrong);
+        return;
+      }
+    }
     const response = await saveStep(changes);
     busy(false, step);
-    if (response.status !== 200) {
-      if (!ended(response.status)) {
-        const label = document.querySelector(`[data-setting="${response.body?.name}"]`)?.labels[0].textContent;
-        result(step).textContent = label ? `${label}: ${failureText(response)}` : failureText(response);
-      }
-      return;
-    }
+    if (response.status !== 200) return refused(step, response);
     sessionStorage.removeItem(APPLIED);
     for (const input of inputs(form)) if (SECRETS.has(input.dataset.setting)) input.value = '';
     if (!await load()) return;
@@ -268,9 +300,15 @@ function setUp() {
   });
   for (const step of ['address', 'signin', 'claude', 'media']) {
     const form = section(step).querySelector('form');
-    form.addEventListener('submit', (event) => submit(event, step));
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      submit(form, step);
+    });
     form.addEventListener('input', gate);
   }
+  const signin = section('signin').querySelector('form');
+  signin.addEventListener('input', clearWrong);
+  $('go-on').addEventListener('click', () => submit(signin, 'signin', { anyway: true }));
   for (const button of document.querySelectorAll('[data-skip]')) {
     button.addEventListener('click', () => next(button.closest('[data-step]').dataset.step));
   }
