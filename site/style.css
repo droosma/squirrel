@@ -1,28 +1,28 @@
 /* Squirrel landing page. Colors follow the PWA (web/app.css). */
 :root {
-  --bg: #fbf6ee;
-  --band: #f3eadc;
-  --fg: #2b1d10;
-  --muted: #5f5040;
-  --card: #ffffff;
-  --border: #e4d8c6;
-  --accent: #6b4423;
-  --accent-fg: #ffffff;
-  --code-bg: #efe4d3;
+  --bg: #eceed0;
+  --band: #dfe5b8;
+  --fg: #26200f;
+  --muted: #5d5a3c;
+  --card: #fffdf5;
+  --border: rgba(104, 78, 34, 0.24);
+  --accent: #6b3f1f;
+  --accent-fg: #fff8e6;
+  --code-bg: #fbf2dc;
   color-scheme: light dark;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1c1610;
-    --band: #231b14;
-    --fg: #f1e8dc;
-    --muted: #b3a491;
-    --card: #2a2119;
-    --border: #44372a;
-    --accent: #d9a35f;
-    --accent-fg: #1c1610;
-    --code-bg: #33281e;
+    --bg: #101b20;
+    --band: #0b1318;
+    --fg: #f0ead8;
+    --muted: #a9b3a4;
+    --card: #22302f;
+    --border: rgba(170, 205, 190, 0.16);
+    --accent: #f3b862;
+    --accent-fg: #101b20;
+    --code-bg: #2b3c3a;
   }
 }
 

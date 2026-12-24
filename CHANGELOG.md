@@ -16,6 +16,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Changed
 
+- The website has the forest colours and new screenshots of the app, and the README tells how the art is made and cached (#704).
 - The note, queue, ask, topics and settings pages have the header of the list over a low forest scene, and the note page now has the page links too. A waiting ask and the note page show the squirrel, and a card that leaves the queue fades out (#703).
 - The welcome and "ask for access" views are a picture of the forest, by day or by night, with the text on a card: below the picture on a phone, on the right side on a wider screen. Of the header only the Add button and the account menu stay on these views. The setup page shows a strip of the same picture above its steps (#701).
 
