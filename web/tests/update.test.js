@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { cacheNameFor, isVersioned, routeFor } from '../lib/sw-rules.js';
-import { updateAction } from '../lib/update.js';
+import { activate, NUDGE_DELAYS_MS, updateAction } from '../lib/update.js';
 
 test('version placeholder: an unreplaced placeholder means unknown ("dev")', () => {
   assert.equal(isVersioned('__SQUIRREL_VERSION__'), false);
@@ -55,4 +55,36 @@ test('update decision: not interacted -> now, no time limit', () => {
 
 test('update decision: interacted and visible -> prompt', () => {
   assert.equal(updateAction({ waiting: true, hidden: false, interacted: true }), 'prompt');
+});
+
+function fakeRegistration() {
+  const sent = [];
+  const worker = (name) => ({ postMessage: (message) => sent.push(`${name} ${message.type}`) });
+  return { sent, registration: { active: worker('old'), waiting: worker('new') } };
+}
+
+test('activate: while the new worker still waits, the old one gets a few spaced messages (#791)', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { sent, registration } = fakeRegistration();
+  activate(registration);
+  assert.deepEqual(sent, ['new SKIP_WAITING']);
+  for (const [i, delay] of NUDGE_DELAYS_MS.entries()) {
+    t.mock.timers.tick(delay - 1);
+    assert.equal(sent.length, i + 1, 'not before its delay');
+    t.mock.timers.tick(1);
+    assert.equal(sent.at(-1), 'old nudge');
+  }
+  t.mock.timers.tick(60000);
+  assert.equal(sent.length, 1 + NUDGE_DELAYS_MS.length, 'the nudges end');
+});
+
+test('activate: no more messages once the new worker no longer waits', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { sent, registration } = fakeRegistration();
+  activate(registration);
+  registration.waiting = null;
+  t.mock.timers.tick(60000);
+  assert.deepEqual(sent, ['new SKIP_WAITING']);
+  activate(registration); // nothing waits: nothing to do
+  assert.deepEqual(sent, ['new SKIP_WAITING']);
 });
