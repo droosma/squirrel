@@ -55,7 +55,7 @@ export function hasLogin(settings, fields) {
 export const readyLogins = (settings) => LOGINS.filter(({ id, secret }) => settings[id]?.isSet && settings[secret]?.isSet);
 
 /** The logins that a check calls wrong. `unreachable` is only a warning of the Settings page: it does not hold a step. */
-export const wrongLogins = (checks) => LOGINS.filter(({ label }) => checks?.[label.toLowerCase()] === 'wrong');
+export const wrongLogins = (checks) => LOGINS.filter(({ id }) => checks?.[id.split('.')[0]] === 'wrong');
 
 /**
  * The first step that is not done. Done: passed in this tab (`passed`), or its values are saved. So a reload keeps the

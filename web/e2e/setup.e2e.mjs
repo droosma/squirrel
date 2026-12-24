@@ -259,6 +259,25 @@ test('a secret that the provider refuses is said at the field, and is saved only
   assert.deepEqual(writes(), [['PUT', '/setup/settings', { settings: { ...pair.settings, 'github.clientSecret': `${SECRET}x` } }]]);
 });
 
+for (const [status, step] of [[504, 'claude'], [400, 'signin']]) {
+  test(`a check of the sign-in secrets that answers ${status} leaves the page at the step ${step}`, async () => {
+    mock.state.setup.checkStatus = status;
+    await open();
+    await enterKey();
+    await on('address');
+    await next('address');
+    await on('signin');
+    await p.type('#f-github-clientId', 'Iv1.demo');
+    await p.type('#f-github-clientSecret', SECRET);
+    mock.state.requests.length = 0;
+    await next('signin');
+    if (status === 400) await says(inStep('signin', '[data-result]'), '(400)');
+    else await on(step);
+    assert.equal(await current(), step);
+    assert.deepEqual(writes().map(([method]) => method), status === 400 ? ['POST'] : ['POST', 'PUT']);
+  });
+}
+
 const checkLink = `document.getElementById('open-check')`;
 const signInLinks = `document.querySelectorAll('#sign-in-links a')`;
 const back = (step) => p.evaluate(`${inStep(step, '[data-back]')}.click()`);

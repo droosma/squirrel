@@ -41,7 +41,7 @@ export function createMockApi() {
     // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
     // `restartDelayMs` for `restartMs`, like the host that stops and starts again.
     settings: {}, settingsFailure: null, restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0,
-    // Contract v16. null: setup is closed, so every /setup path answers 404. Else { key, wrong, unsaved, publicCheck, checkResult, claimDelay, checks }.
+    // Contract v16. null: setup is closed, so every /setup path answers 404. Else { key, wrong, unsaved, publicCheck, checkResult, claimDelay, checks, checkStatus }.
     setup: null,
   });
 
@@ -93,7 +93,7 @@ export function createMockApi() {
     const complete = (p) => state.settings[`${p}.clientId`]?.isSet && state.settings[`${p}.clientSecret`]?.isSet;
     switch (`${req.method} ${url.pathname}`) {
       case 'GET /setup/state': return send(res, 200, { settings: state.settings, publicCheck: setup.publicCheck });
-      case 'POST /setup/check': return send(res, 200, { checks: setup.checks ?? {} });
+      case 'POST /setup/check': return send(res, setup.checkStatus ?? 200, { checks: setup.checks ?? {} });
       case 'PUT /setup/settings':
         store(body.settings);
         setup.unsaved = true;

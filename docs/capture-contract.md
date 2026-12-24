@@ -911,7 +911,7 @@ The body, the names and the checks of `PUT /api/settings`, with the same code. D
 
 The body, the answers and the 200 and 400 rows of `POST /api/settings/check`, with the same code.
 
-The setup page calls it before it saves the step Sign-in. On a `wrong` entry it says so at the field and saves only when the operator chooses to go on. `unreachable` does not stop the step.
+The setup page calls it before it saves the step Sign-in. On a `wrong` entry it says so at the field and saves only when the operator chooses to go on. `unreachable` does not stop the step. A check that fails itself (for example a 500, a 504 of the proxy or no answer) does not stop it either: the page goes on to the save. A 400 or an ended session stops it.
 
 ### POST /setup/public-check and GET /setup/public-check/{nonce}
 
