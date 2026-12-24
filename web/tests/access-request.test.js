@@ -4,7 +4,7 @@ import { POLL_MS, REQUEST_URL } from '../lib/access-request.js';
 
 // A tiny DOM: enough for the panel.
 class El {
-  constructor(tag) { this.tag = tag; this.children = []; this.hidden = true; this.listeners = {}; }
+  constructor(tag) { this.tag = tag; this.children = []; this.hidden = true; this.listeners = {}; this.style = { setProperty() {} }; }
   append(...kids) { this.children.push(...kids); }
   replaceChildren(...kids) { this.children = kids; }
   setAttribute() {}

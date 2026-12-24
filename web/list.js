@@ -19,7 +19,7 @@ import { connectLive } from './lib/live.js';
 import { barFor, segmentsFor } from './lib/progress.js';
 import { displayUrl } from './lib/row-rules.js';
 import { cheer, closeRow, fadeOut, land, settle, shake, tuck } from './lib/motion.js';
-import { mountScene } from './lib/scene.js';
+import { helloPicture, mountScene } from './lib/scene.js';
 import { squirrelArt, squirrelFor, VOICE } from './lib/squirrel.js';
 import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
 import { suggestionsFor } from './lib/suggestions.js';
@@ -50,6 +50,7 @@ const LOCAL_LABEL = {
 // replaces them, on a host that has one. The outbox ("On this device") stays.
 async function showAuthProblem(banner) {
   const welcome = await showAuth(banner, $('welcome'));
+  if (welcome && !$('welcome').querySelector('.pic')) $('welcome').prepend(helloPicture(document));
   const noAccess = !welcome && await showAccessRequest($('access-request'));
   if (noAccess) banner.hidden = true;
   $('filters').hidden = welcome || noAccess || itemId !== null;

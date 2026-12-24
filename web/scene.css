@@ -110,44 +110,82 @@
 }
 
 /* The first screen (#701): the welcome view and the "ask for access" view. A phone shows the upright picture with the
-   text on a paper card below it. From 700 px the wide picture fills the screen and the card sits on the right side. */
-.hello { position: relative; display: flex; flex-direction: column; min-height: 100vh; min-height: 100svh; text-align: center; }
-.hello::before { content: ""; flex: 1 0 200px; background: linear-gradient(transparent, var(--bg)) left bottom / 100% 120px no-repeat, url("art/1/hero-day.webp") center 55% / cover no-repeat var(--bg2); }
-.hello-card {
-  position: relative;
-  z-index: 1;
-  margin: -20px 12px 12px;
-  padding: 12px 16px;
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  background: linear-gradient(var(--card), var(--card2));
-  box-shadow: inset 0 1.5px 0 var(--shine), 0 16px 22px -15px var(--lift);
-}
-.hello-card p { margin: 0.4rem 0; }
-.hello-card h1 { margin: 0; font: 600 2.2rem/1.2 Fraunces, Georgia, serif; }
+   text below it on the page colour. From 700 px the wide picture fills the screen and the text sits on a paper card on
+   the right side. lib/scene.js builds .pic with its rays and its air (classes .hello, .rays and .air of the prototype). */
+.hello { position: relative; display: flex; flex-direction: column; min-height: 100vh; min-height: 100svh; background: var(--bg); text-align: center; }
+.pic { position: relative; flex: 1 0 200px; overflow: hidden; isolation: isolate; pointer-events: none; }
+.pic::before { content: ""; position: absolute; inset: 0; z-index: -1; background: url("art/1/hero-day.webp") 46% 50% / cover no-repeat var(--bg2); }
+.pic::after { content: ""; position: absolute; inset: auto 0 0; height: 120px; background: linear-gradient(transparent, var(--bg)); }
+.hello-card { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 12px; padding: 0 26px 34px; }
+.hello-card p { margin: 0; }
+.hello-card h1 { margin: 0; font: 600 2.75rem/1 Fraunces, Georgia, serif; }
 .hello-card .voice { font-size: 1.1rem; line-height: 1.35; }
-/* Light rays through the leaves; by night, pale moonlight. */
-.hello::after {
-  content: "";
+.hello .oauth-slot { justify-self: stretch; }
+.hello .oauth-buttons { margin: 0; }
+/* The sign-in buttons are wooden keys. app.css moves them down on a press. */
+.hello .oauth {
+  --raise: inset 0 1.5px 0 rgba(255, 222, 170, 0.55), inset 0 -2px 3px rgba(35, 14, 0, 0.4), 0 3px 0 var(--wood-edge), 0 8px 12px -4px rgba(34, 18, 0, 0.55);
+  --press: inset 0 1px 0 rgba(255, 222, 170, 0.35), inset 0 2px 5px rgba(35, 14, 0, 0.5), 0 0 0 var(--wood-edge), 0 2px 4px -2px rgba(34, 18, 0, 0.6);
+  width: 100%;
+  min-width: 0;
+  max-width: 300px;
+  min-height: 50px;
+  border: 0;
+  border-radius: 13px;
+  background: url("art/1/wood.webp"), linear-gradient(var(--wood1), var(--wood2));
+  color: var(--wood-fg);
+  text-shadow: 0 1px 1px rgba(30, 12, 0, 0.65);
+  box-shadow: var(--raise);
+}
+/* Three soft rays through the leaves; there are none by night. */
+.rays { position: absolute; inset: -10% -20%; }
+.rays i {
   position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: repeating-linear-gradient(112deg, transparent 0 60px, rgba(255, 246, 194, 0.3) 90px, transparent 125px 190px);
-  -webkit-mask-image: linear-gradient(#000, transparent 70%);
-  mask-image: linear-gradient(#000, transparent 70%);
-  mix-blend-mode: screen;
-  animation: rays 9s ease-in-out infinite alternate;
+  top: -10%;
+  height: 120%;
+  background: linear-gradient(rgba(255, 240, 170, 0.62), rgba(255, 230, 140, 0) 82%);
+  transform: rotate(19deg);
+  transform-origin: 50% 0;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 50%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 50%, transparent);
+  animation: ray 7s ease-in-out infinite alternate;
 }
-@keyframes rays { from { opacity: 0.45; } to { opacity: 1; } }
+.rays i:nth-child(1) { left: 56%; width: 26%; }
+.rays i:nth-child(2) { left: 78%; width: 15%; animation-delay: -3s; }
+.rays i:nth-child(3) { left: 42%; width: 13%; animation-delay: -5s; }
+@keyframes ray { from { opacity: 0.15; } to { opacity: 0.75; } }
+/* The air of this view: each light rises and fades. lib/scene.js sets its place and timing (--x, --t, --d). */
+.pic .air { position: absolute; inset: 0; z-index: 1; overflow: hidden; }
+.pic .air i { opacity: 0; background: #fff3b0; box-shadow: 0 0 8px 2px #fff3b0; animation: rise var(--t) ease-in-out var(--d) infinite; }
+@keyframes rise {
+  0% { transform: translate(0, 14px); opacity: 0; }
+  25% { opacity: 0.85; }
+  55% { opacity: 0.35; }
+  75% { opacity: 0.8; }
+  100% { transform: translate(var(--x), -52px); opacity: 0; }
+}
 @media (prefers-color-scheme: dark) {
-  .hello::before { background-image: linear-gradient(transparent, var(--bg)), url("art/1/hero-night.webp"); }
-  .hello::after { background: repeating-linear-gradient(112deg, transparent 0 60px, rgba(160, 200, 255, 0.14) 90px, transparent 125px 190px); }
+  .pic::before { background-image: url("art/1/hero-night.webp"); }
+  .pic .air i { background: #ffd36e; box-shadow: 0 0 8px 2px #ffd36e; }
+  .rays { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { .hello::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .rays i { animation: none; }
+  .pic .air i { opacity: 0.6; animation: none; }
+}
 @media (min-width: 700px) {
   .hello { justify-content: center; align-items: flex-end; background: url("art/1/wide-day.webp") 65% 70% / cover no-repeat var(--bg2); }
-  .hello::before { display: none; }
-  .hello-card { width: min(24rem, 46%); margin: 24px; padding: 24px 16px; }
+  .pic { position: absolute; inset: 0; }
+  .pic::before, .pic::after { display: none; }
+  .hello-card {
+    width: min(24rem, 46%);
+    margin: 24px;
+    padding: 24px 16px;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background: linear-gradient(var(--card), var(--card2));
+    box-shadow: inset 0 1.5px 0 var(--shine), 0 16px 22px -15px var(--lift);
+  }
 }
 @media (min-width: 700px) and (prefers-color-scheme: dark) { .hello { background-image: url("art/1/wide-night.webp"); } }
 

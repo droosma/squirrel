@@ -1,6 +1,7 @@
 // The start page of a signed-in user without access (contract v14, "Access requests"): ask once, then wait for an admin.
 // All text is set with textContent (D21).
 import { logoutForm } from './page.js';
+import { helloPicture } from './scene.js';
 
 export const REQUEST_URL = '/api/access-request';
 export const POLL_MS = 10000;
@@ -49,7 +50,7 @@ function render(panel, status, reload, problem = '') {
   const card = element('div', '');
   card.className = 'hello-card';
   card.append(...parts);
-  panel.replaceChildren(card);
+  panel.replaceChildren(helloPicture(document), card);
   panel.hidden = false;
   if (status === 'requested') schedule(panel, reload);
 }

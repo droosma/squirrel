@@ -191,7 +191,15 @@ test('signed out: the welcome view has a button per provider, visible at 390 x 6
       assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#welcome a.oauth')].map((a) => a.textContent)`), ['Sign in with GitHub', 'Sign in with Microsoft']);
       assert.ok((await box('#welcome a.oauth:last-child')).bottom <= 660, scheme);
       assert.equal(await p.evaluate(`window.scrollY`), 0);
-      assert.match(await picture('#welcome', '::before'), new RegExp(art));
+      assert.match(await picture('#welcome .pic', '::before'), new RegExp(art));
+      // As the prototype: a wooden button, text on the page colour, lights in the air, three rays by day only (#776).
+      assert.match(await picture('#welcome a.oauth', null), /wood\.webp/);
+      assert.equal(await picture('#welcome .hello-card', null), 'none');
+      assert.equal(await p.evaluate(`document.querySelectorAll('#welcome .air > i').length`), 14);
+      assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('#welcome .air > i')).animationName`), 'rise');
+      assert.equal(await p.evaluate(`document.querySelectorAll('#welcome .rays > i').length`), 3);
+      assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('#welcome .rays')).display`), scheme === 'light' ? 'block' : 'none');
+      assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 390`), true);
       assert.equal((await box('.scene .tabs')).height, 0);
       assert.ok((await box('#add-link')).height >= 44);
       assert.ok((await box('#add-link')).left > 280, 'Add sits in the corner, not over the squirrel');
@@ -199,6 +207,20 @@ test('signed out: the welcome view has a button per provider, visible at 390 x 6
     }
   } finally {
     Object.assign(mock.state, { auth: true, providers: ['github'] });
+  }
+});
+
+test('signed out with reduced motion: the rays and the lights of the welcome view stand still (#776)', async () => {
+  mock.state.auth = false;
+  try {
+    for (const scheme of ['light', 'dark']) {
+      await emulate(scheme, 'reduce');
+      await p.goto(`${base}/index.html`);
+      await p.waitFor(`!document.getElementById('welcome').hidden`, { what: 'welcome' });
+      assert.equal(await p.evaluate(`[...document.querySelectorAll('#welcome :is(.rays, .air) > i')].every((i) => getComputedStyle(i).animationName === 'none')`), true, scheme);
+    }
+  } finally {
+    mock.state.auth = true;
   }
 });
 
