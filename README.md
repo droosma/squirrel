@@ -349,6 +349,34 @@ the admin. You do not look up your user id. When no admin can sign in, run `squi
 ([deploy/proxmox/README.md](deploy/proxmox/README.md), "Setup in the browser").
 The `release` workflow builds the release tarball (a tag `v*` publishes a GitHub release, see "Releases").
 
+## Shared reels: found items and automatic tags
+
+With a knowledge owner set (`Knowledge:Owner`, self-hosted target only), the worker saves what a shared post presents, as items of their own (DESIGN.md D133 to D138).
+
+- A shared Instagram post or reel: the videos and repositories of its tools and its caption.
+- A shared YouTube video: the videos and repositories of its tools, and the repositories in its description.
+- A repository that is only a guess makes no item.
+
+Such a found item belongs to the owner of the post, is in the list with a "found via" badge that opens the post, and has its own summary and tags.
+It does not enter the reading queue; **Queue this** adds it. An item that you already have at the same address is used as it is and connected to the post.
+
+**Automatic tags:** an item with tools and a found item get tags without a tap: the tool names and up to 3 suggested tags, after your own tags.
+This happens once for each item, so a tag that you remove stays away.
+
+**Delete a found item** like any item: **Delete** in the list, or `DELETE /api/captures/<id>`. A new run of the post that it was found via does not make it again.
+Deleting the post does not delete its found items. Another post that presents the same address can make the item again.
+
+These worker settings limit the found items (on the guest `Found__Enabled` and so on, in `/etc/squirrel/worker.env`; a config re-run of `squirrel-install.sh` drops lines that you added by hand):
+
+| Key | Meaning (default) |
+|---|---|
+| `Found:Enabled` | `false` makes no found item and no connection. Automatic tags still apply (`true`) |
+| `Found:MaxPerItem` | The most items made for one post, over all its runs (8) |
+| `Found:MaxPerDay` | The most items made per UTC day, counted in worker memory, so a restart starts again at 0 (40) |
+
+An address that a limit skipped is tried again when the post is processed again.
+The rules are in [docs/pipeline-contract.md](docs/pipeline-contract.md), "Found items".
+
 ## Reading queue
 
 The reading queue holds your new items until you mark them done (self-hosted target only). Each user has their own queue.
