@@ -3,10 +3,11 @@
 // Edits need the network. Offline, the page says so and keeps the user's input (nothing is lost silently).
 // An open edit form is kept as a draft (D44): after a reload (for example an app update) it opens again with the input.
 // Every value from the API or a share is set with textContent (D21).
-import { isHttpUrl, normalizeNote, resolveUrl, STATE, linksOf, summaryOf } from './lib/capture.js';
+import { isHttpUrl, normalizeNote, resolveUrl, STATE, summaryOf } from './lib/capture.js';
 import { deleteRecord, listAll, putRecord } from './lib/db.js';
 import { showAccessRequest } from './lib/access-request.js';
 import { createDraft, draftKeys } from './lib/draft.js';
+import { foundViaOf, linksBesideTools, relatedOf, toolsOf } from './lib/found.js';
 import { buildQuery, editBody, failureMessage, fetchCounts, FROM_STEPS, hasFilters, linkCountLabel, matchesFilters, parseFilters, queueItem, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
 import { fadeMs, focusTarget, SHOW_MS } from './lib/remove-item.js';
@@ -405,9 +406,8 @@ function serverItem(item) {
   const summary = summaryOf(item);
   if (summary) li.append(line('summary', summary));
   tagsAfterSummary(li);
-  const links = linksList(item);
-  if (links) li.append(links);
   li.append(itemActions(item, li));
+  showFound(li, item);
   if (isProblem(item.status)) setRowArt(li, 'stuck', item);
   showSuggestions(li, item);
   if (!isFinal(item.status)) watchItem(li, item);
@@ -675,16 +675,12 @@ function applyItem(li, item) {
   const heading = li.querySelector(':scope > h3');
   if (heading) syncHeading(li, { title: item.displayTitle || item.title, url: item.url });
   li.querySelector('.row-menu summary')?.setAttribute('aria-label', `Actions for ${heading.textContent}`);
-  const links = linksList(item);
-  const oldLinks = li.querySelector(':scope > ul.links');
-  if (oldLinks && links) oldLinks.replaceWith(links);
-  else if (oldLinks) oldLinks.remove();
-  else if (links) tail(li).before(links);
   const text = summaryOf(item);
   const old = li.querySelector(':scope > p.summary');
   if (!text) old?.remove();
   else if (old) old.textContent = text;
   else tail(li).before(line('summary', text));
+  showFound(li, item);
   const fresh = itemShell({ title: '', badges: [], tags: item.tags, onTag: filterByTag }).querySelector('.item-tags');
   const tags = li.querySelector('.item-tags');
   if (tags && fresh) tags.replaceWith(fresh);
@@ -697,21 +693,126 @@ function applyItem(li, item) {
   if (panel && !panel.hidden) panel.replaceChildren(...stepLines(item.steps).map((text) => line('', text, 'li')));
 }
 
+const TOOLS_SHOWN = 4; // the list folds the rest behind "Show all"; the page of one item shows all
+
+// Contract v17: the "found via" badge, then Tools, the other links and (on the page of one item) Related.
+// A part that did not change stays, so a poll does not fold an opened list again or take the focus away.
+function showFound(li, item) {
+  li.related = item.related; // a PATCH response has no `related` (see patchedItem)
+  showFoundVia(li, item);
+  const parts = [
+    ['tools', toolsSection(item)],
+    ['links', linksList(item)],
+    ['related', itemId === null ? null : relatedSection(item)],
+  ];
+  // Above what follows the text of a row: its run box, its suggestions or its tail.
+  const anchor = li.querySelector(':scope > :is(.run-art, .run-progress, .item-suggestions, .row-tail)');
+  let previous = null;
+  for (const [name, fresh] of parts) {
+    let node = li.querySelector(`:scope > .${name}`);
+    if (!fresh) {
+      node?.remove();
+      continue;
+    }
+    if (node?.dataset.key !== fresh.dataset.key) {
+      if (node?.classList.contains('unfolded')) unfold(fresh);
+      if (node) node.replaceWith(fresh);
+      else if (previous) previous.after(fresh);
+      else li.insertBefore(fresh, anchor);
+      node = fresh;
+    }
+    previous = node;
+  }
+}
+
+function showFoundVia(li, item) {
+  const source = foundViaOf(item);
+  const old = li.querySelector('.meta > .found-via');
+  if (!source) return old?.remove();
+  const a = itemLink(source.href, source.label);
+  a.className = 'badge found-via';
+  if (old) old.replaceWith(a);
+  else li.querySelector('.meta').prepend(a);
+}
+
+function itemLink(href, text) {
+  const a = document.createElement('a');
+  a.href = href;
+  a.textContent = text;
+  return a;
+}
+
+function externalLink(url, text) {
+  const a = itemLink(url, text);
+  a.rel = 'noopener noreferrer';
+  return a;
+}
+
+function section(className, heading, rows, data) {
+  const box = line(className, '', 'div');
+  box.dataset.key = JSON.stringify(data);
+  const list = document.createElement('ul');
+  list.setAttribute('aria-label', heading);
+  list.append(...rows);
+  box.append(line('section-head', heading), list);
+  return box;
+}
+
+function toolsSection(item) {
+  const tools = toolsOf(item);
+  if (tools.length === 0) return null;
+  const rows = tools.map((tool, i) => {
+    const row = line('tool', '', 'li');
+    row.append(line('tool-name', tool.name, 'span'));
+    if (tool.url) row.append(' ', externalLink(tool.url, tool.title));
+    if (tool.guess) row.append(' ', line('tool-guess', 'possible match', 'span'));
+    row.hidden = itemId === null && i >= TOOLS_SHOWN;
+    return row;
+  });
+  const box = section('tools', 'Tools', rows, tools);
+  if (rows.some((row) => row.hidden)) {
+    box.append(button('Show all', 'link show-all', () => {
+      const first = box.querySelector('li[hidden]');
+      unfold(box);
+      first.tabIndex = -1; // the button is gone: the focus goes to the first new name
+      first.focus();
+    }));
+  }
+  return box;
+}
+
+function unfold(box) {
+  box.classList.add('unfolded');
+  for (const row of box.querySelectorAll('li[hidden]')) row.hidden = false;
+  box.querySelector('.show-all')?.remove();
+}
+
+function relatedSection(item) {
+  const related = relatedOf(item);
+  if (related.length === 0) return null;
+  const rows = related.map((r) => {
+    const row = document.createElement('li');
+    row.append(line('badge', r.sourceType, 'span'), ' ', itemLink(r.href, r.label));
+    return row;
+  });
+  return section('related', 'Related', rows, related);
+}
+
+// The row after a PATCH: the response has no `related`, so the row keeps what it had.
+const patchedItem = (li, body) => serverItem({ related: li.related, ...body });
+
 /** CaptureItem.links (D59): a confirmed link is shown as found, a guess is labeled as a guess. Text only; only https links become anchors. */
 function linksList(item) {
-  const links = linksOf(item);
+  const links = linksBesideTools(item);
   if (links.length === 0) return null;
   const ul = document.createElement('ul');
   ul.className = 'links';
+  ul.dataset.key = JSON.stringify(links);
   for (const link of links) {
     const li = document.createElement('li');
     li.className = `link-${link.status}`;
     li.append(line('link-label', link.status === 'confirmed' ? 'Link: ' : 'Possible link (a guess): ', 'span'));
-    const a = document.createElement('a');
-    a.href = link.url;
-    a.textContent = link.title;
-    a.rel = 'noopener noreferrer';
-    li.append(a);
+    li.append(externalLink(link.url, link.title));
     ul.append(li);
   }
   return ul;
@@ -734,7 +835,7 @@ function showSuggestions(li, item) {
         b.disabled = false;
         return;
       }
-      const fresh = serverItem(result.body); // one source of truth: the edit form reads the new item, as after an edit save
+      const fresh = patchedItem(li, result.body); // one source of truth: the edit form reads the new item, as after an edit save
       li.replaceWith(fresh);
       offerUndo(fresh, item, tag);
     });
@@ -751,7 +852,8 @@ function offerUndo(li, item, tag) {
   const undo = button('Undo', 'secondary small', async () => {
     undo.disabled = true;
     const result = await callApi('PATCH', item.id, { tags: item.tags ?? [] }, toast);
-    if (result) toast.closest('li')?.replaceWith(serverItem(result.body));
+    const row = toast.closest('li.item');
+    if (result) row?.replaceWith(patchedItem(row, result.body));
     else undo.disabled = false;
   });
   toast.append(undo, text);
@@ -817,7 +919,7 @@ function itemActions(item, li) {
     if (!archived) queuedIds.delete(item.id); // archive marks the entry done
     refreshQueueCount();
     // An item that still matches the "Show" filter (for example "All") is updated in place. Otherwise it leaves the list.
-    if (archiveOutcome(itemId === null ? filters.archived : 'all', !archived) === 'replace') li.replaceWith(serverItem(result.body));
+    if (archiveOutcome(itemId === null ? filters.archived : 'all', !archived) === 'replace') li.replaceWith(patchedItem(li, result.body));
     else removeWithStatus(li, archived ? 'Restored.' : 'Archived.');
   });
   const restore = () => actions.replaceChildren(...[edit, queuedIds.has(item.id) ? null : queue, details, reprocess, archive, remove].filter(Boolean));
@@ -925,7 +1027,7 @@ function editForm(item, li, message, close, restored) {
     const result = await callApi('PATCH', item.id, body, message);
     if (!result) return; // The form stays open with the user's input, and the draft stays.
     draft.clear();
-    li.replaceWith(serverItem(result.body)); // contract: replace the local copy with the 200 response
+    li.replaceWith(patchedItem(li, result.body)); // contract: replace the local copy with the 200 response
     loadTags();
   });
   return form;
