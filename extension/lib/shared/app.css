@@ -59,7 +59,9 @@
 [hidden] { display: none !important; }
 
 /* The page background (D139): a soft gradient, with the dappled light of the forest above it by day. */
-html { background: linear-gradient(var(--bg), var(--bg2)) fixed var(--bg2); }
+/* A layer of its own, not background-attachment: fixed: that repaints the page on each scroll step. */
+html { background: var(--bg2); }
+html::before { content: ""; position: fixed; inset: 0; z-index: -2; background: linear-gradient(var(--bg), var(--bg2)); pointer-events: none; }
 body::before {
   content: "";
   position: fixed;
