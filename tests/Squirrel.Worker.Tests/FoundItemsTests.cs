@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -21,6 +22,7 @@ public class FoundItemsTests
     private readonly InMemoryKnowledgeStore knowledge;
     private readonly InMemoryProcessingQueue queue;
     private readonly FoundOptions options = new();
+    private readonly InMemoryReadingQueueStore readingQueue;
     private readonly FoundItems step;
     private int runs;
 
@@ -28,6 +30,7 @@ public class FoundItemsTests
     {
         knowledge = new InMemoryKnowledgeStore(items);
         queue = new InMemoryProcessingQueue(time);
+        readingQueue = new InMemoryReadingQueueStore(items, knowledge, time);
         step = new FoundItems(items, items, items, queue, knowledge, Me, options, time, NullLogger<FoundItems>.Instance);
     }
 
@@ -76,6 +79,15 @@ public class FoundItemsTests
 
     private async Task<int> CountAsync() => (await items.ListAsync(new CaptureQuery([], [], null, CaptureQuery.MaxPageSize), Ct)).Items.Count;
 
+    /// <summary>Marking done is true only for an unread entry, so false for each id says that the queue has none.</summary>
+    private async Task AssertNotInReadingQueueAsync(IEnumerable<Found> found)
+    {
+        foreach (var entry in found)
+        {
+            Assert.False(await readingQueue.MarkDoneAsync(Mine, entry.ItemId!, Ct));
+        }
+    }
+
     [Fact]
     public async Task A_reel_with_a_video_and_a_confirmed_repository_makes_two_items_edges_and_jobs_and_a_second_run_makes_nothing()
     {
@@ -85,6 +97,7 @@ public class FoundItemsTests
         var found = await RunAsync(reel, "Watch https://youtu.be/dQw4w9WgXcQ.");
 
         Assert.Equal([(Repo, "icm", true), (Video, null, true)], found.Select(f => (f.Url, f.Tool, f.Created)));
+        await AssertNotInReadingQueueAsync(found);
         var repo = (await items.GetAsync(found[0].ItemId!, Ct))!;
         Assert.Equal((Repo, FoundItems.Client, SourceTypes.GitHub, CaptureStatus.Captured, (string?)null, Mine),
             (repo.Url, repo.Client, repo.SourceType, repo.Status, repo.Note, repo.Owner!));
@@ -94,6 +107,7 @@ public class FoundItemsTests
         var again = await RunAsync(reel, "Watch https://youtu.be/dQw4w9WgXcQ.");
 
         Assert.Equal(found.Select(f => (f.ItemId, false, (string?)null)), again.Select(f => (f.ItemId, f.Created, f.Skipped)));
+        await AssertNotInReadingQueueAsync(again);
         Assert.Equal(3, await CountAsync());
         Assert.Equal(2, (await EdgesAsync("reel")).Count);
         // The two jobs of the first run are still leased, so a claim returns only a new one.
@@ -166,6 +180,36 @@ public class FoundItemsTests
         Assert.Equal(9, await CountAsync());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_run_that_stops_half_way_counts_the_items_it_made(bool cancelled)
+    {
+        options.MaxPerItem = 2;
+        var reel = await SaveAsync("reel", Reel);
+        using var cancel = new CancellationTokenSource();
+        var links = DispatchProxy.Create<IKnowledgeStore, StoppingLinks>();
+        ((StoppingLinks)links).Cancel = cancelled ? cancel : null;
+        var failing = new FoundItems(items, items, items, queue, links, Me, options, time, NullLogger<FoundItems>.Instance);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => failing.RunAsync(new PipelineContext(reel) { Text = Repos(1, 3) }, cancel.Token));
+        var again = await RunAsync(reel, Repos(1, 3));
+
+        Assert.Equal([(false, null), (true, null), (false, "limit")], again.Select(f => (f.Created, f.Skipped)));
+        Assert.Equal(3, await CountAsync());
+    }
+
+    [Theory]
+    [InlineData("https://github.com/owner/long-rep…")]
+    [InlineData("github.com/owner/long-rep...")]
+    [InlineData("https://github.com/owner/long-rep...,")]
+    public async Task A_URL_that_is_cut_short_makes_no_item(string url)
+    {
+        var reel = await SaveAsync("reel", Reel);
+
+        Assert.Empty(await RunAsync(reel, $"Code: {url}"));
+    }
+
     [Fact]
     public async Task Over_the_day_limit_an_item_is_made_only_by_a_run_of_a_later_day()
     {
@@ -224,5 +268,17 @@ public class FoundItemsTests
         Assert.Empty(await RunAsync(reel, Repo));
         Assert.Equal(1, await CountAsync());
         Assert.Empty(await EdgesAsync("reel"));
+    }
+
+    /// <summary>A knowledge store that stops the run at the first call: a cancel when <see cref="Cancel"/> is set, else an error.</summary>
+    public class StoppingLinks : DispatchProxy
+    {
+        public CancellationTokenSource? Cancel { get; set; }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            Cancel?.Cancel();
+            throw Cancel is null ? new InvalidOperationException("The store is down.") : new OperationCanceledException(Cancel.Token);
+        }
     }
 }

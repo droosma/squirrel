@@ -81,54 +81,88 @@ public sealed partial class FoundItems(
         var earlier = await EarlierAsync(source.Id, cancellationToken);
         var made = earlier.Made;
 
-        foreach (var (address, tool) in addresses)
+        try
         {
-            var created = false;
-            string? skipped = null;
-            var id = await ExistingAsync(scope, address, source.Id, cancellationToken);
-            if (id is null)
+            foreach (var (address, tool) in addresses)
             {
-                skipped = earlier.Known.Contains(address.Key) ? Deleted
-                    : made.Count >= options.MaxPerItem ? Limit
-                    : MadeToday() >= options.MaxPerDay ? DailyLimit
-                    : null;
-                if (skipped is null)
+                var created = false;
+                string? skipped = null;
+                var id = await ExistingAsync(scope, address, source.Id, cancellationToken);
+                if (id is null)
                 {
-                    // A source item deleted during the run gets no new items.
-                    if (await items.GetAsync(source.Id, cancellationToken) is null)
+                    skipped = earlier.Known.Contains(address.Key) ? Deleted
+                        : made.Count >= options.MaxPerItem ? Limit
+                        : MadeToday() >= options.MaxPerDay ? DailyLimit
+                        : null;
+                    if (skipped is null)
                     {
-                        break;
-                    }
+                        // A source item deleted during the run gets no new items.
+                        if (await items.GetAsync(source.Id, cancellationToken) is null)
+                        {
+                            break;
+                        }
 
-                    var item = NewItem(owner, address);
-                    var result = await items.CreateIfAbsentAsync(item, cancellationToken);
-                    if (!result.Created && result.ExistingOwner != owner)
-                    {
-                        logger.LogWarning("{ItemId}: the id of the found item {FoundId} is taken by another owner.", source.Id, item.Id);
-                        continue;
-                    }
+                        var item = NewItem(owner, address);
+                        var result = await items.CreateIfAbsentAsync(item, cancellationToken);
+                        if (!result.Created && result.ExistingOwner != owner)
+                        {
+                            logger.LogWarning("{ItemId}: the id of the found item {FoundId} is taken by another owner.", source.Id, item.Id);
+                            continue;
+                        }
 
-                    id = item.Id;
-                    created = result.Created;
+                        id = item.Id;
+                        created = result.Created;
+                        if (created)
+                        {
+                            // Counted at once: the item is stored, whatever fails after this.
+                            made.Add(address.Key);
+                            madeToday++;
+                        }
+                    }
+                }
+
+                results.Add(new JsonObject { ["url"] = address.Url, ["itemId"] = id, ["tool"] = tool, ["created"] = created, ["skipped"] = skipped });
+
+                if (id is not null)
+                {
+                    await knowledge.AddLinkAsync(knowledgeOwner, new KnowledgeLink(KnowledgeModel.Mentions, source.Id, id, "model", source.Id), cancellationToken);
+                }
+
+                if (created)
+                {
+                    await EnqueueAsync(id!, address, cancellationToken);
                 }
             }
-
-            if (id is not null)
-            {
-                await knowledge.AddLinkAsync(knowledgeOwner, new KnowledgeLink(KnowledgeModel.Mentions, source.Id, id, "model", source.Id), cancellationToken);
-            }
-
-            if (created)
-            {
-                made.Add(address.Key);
-                madeToday++;
-                await EnqueueAsync(id!, address, cancellationToken);
-            }
-
-            results.Add(new JsonObject { ["url"] = address.Url, ["itemId"] = id, ["tool"] = tool, ["created"] = created, ["skipped"] = skipped });
+        }
+        catch (Exception ex)
+        {
+            await KeepProgressAsync(source.Id, results, ex);
+            throw;
         }
 
         return StepOutcome.Done(new JsonObject { ["found"] = results });
+    }
+
+    /// <summary>
+    /// A run that stops half way, also by a cancel, stores what it did as a failed result. So a retry counts the items made for the limit of the item.
+    /// </summary>
+    private async Task KeepProgressAsync(string itemId, JsonArray results, Exception error)
+    {
+        if (results.Count == 0)
+        {
+            return;
+        }
+
+        var now = CaptureValidator.FormatTimestamp(time.GetUtcNow());
+        var result = JsonSerializer.SerializeToElement(new JsonObject { ["found"] = results });
+        try
+        {
+            await steps.AddAsync(itemId, new CaptureStep(Step, Name, Version, StepStatus.Failed, null, now, result, error.Message), CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "{ItemId}: the progress of the found step could not be stored.", itemId);
+        }
     }
 
     /// <summary>As for a capture: the item is stored, so a failed enqueue is logged and the sweep (D19) queues it.</summary>
@@ -286,9 +320,15 @@ public sealed partial class FoundItems(
             : null;
     }
 
-    /// <summary>The GitHub and YouTube URLs of a text, without the punctuation of the sentence around them.</summary>
+    /// <summary>
+    /// The GitHub and YouTube URLs of a text, without the punctuation of the sentence around them. A URL that ends in dots was cut short and
+    /// names another page or none, so it is skipped.
+    /// </summary>
     private static IEnumerable<string> Urls(string? text) =>
-        text is null ? [] : PageUrl().Matches(text).Select(m => m.Value.TrimEnd('.', ',', ';', ':', '!', '?', '*', '…'));
+        text is null ? [] : PageUrl().Matches(text)
+            .Select(m => m.Value.TrimEnd(',', ';', ':', '!', '?', '*'))
+            .Where(u => !u.EndsWith('…') && !u.EndsWith("...", StringComparison.Ordinal))
+            .Select(u => u.TrimEnd('.'));
 
     private static string? Description(string? videoJson)
     {
