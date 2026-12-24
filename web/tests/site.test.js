@@ -39,3 +39,9 @@ test('every link and image on the page resolves', () => {
     } else assert.match(ref, /^https:\/\/keepachangelog|^https:\/\/github\.com\/droosma\/squirrel\/releases/, `unchecked external link ${ref}`);
   }
 });
+
+// A theme-color meta without `media` always matches, so it would hide the dark one that follows it.
+test('each theme-color meta of the page names its colour scheme', () => {
+  const metas = read('site/index.html').match(/<meta name="theme-color"[^>]*>/g) ?? [];
+  assert.deepEqual(metas.map((m) => /media="\(prefers-color-scheme: (\w+)\)"/.exec(m)?.[1]), ['light', 'dark']);
+});

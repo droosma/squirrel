@@ -1,4 +1,4 @@
-# The Squirrel mascot as a 3D character. blender -b --python sq.py -- <state> <frames|a-b|single:n> <outdir> <w> <h> <spp>
+# The Squirrel mascot and the forest scenes. blender -b --python sq.py -- <state> <frames|frames@a-b|single:u[,u...]> <outdir> <w> <h> <spp>
 import bpy, bmesh, math, sys, os, random
 from mathutils import Vector, Matrix, Euler, noise
 A = sys.argv[sys.argv.index('--')+1:]
