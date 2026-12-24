@@ -51,6 +51,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Fixed
 
+- The Proxmox script finds a Squirrel that was installed with its own `var_tags` and offers to update it (#661). A new container always gets the tag `squirrel` too.
 - Deleting a user while the server extracts knowledge from one of their items no longer leaves topic or entity names behind (#650). The delete waits for that write to finish and removes it.
 - A restart of a self-hosted server while a page is open takes a few seconds, not about 30 (#721). The server closes the live connection when it stops, and the page reconnects by itself.
 - A setup ticket that was used no longer makes a second admin when the first one is removed or blocked (#686). The end of setup by a sign-in ends every ticket and setup session of the key.
