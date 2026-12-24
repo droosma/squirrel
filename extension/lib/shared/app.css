@@ -26,6 +26,8 @@
   --ok-bg: #c9f08f; --ok-fg: #3c6a27;
   --attn-bg: #e39a2b; --attn-fg: #26200f;
   --danger-bg: #ffb59a; --danger-fg: #26200f;
+  /* The gems of a status (--ok, --info, --bad and their light side) and the light side of --fill. */
+  --ok: #4f9a2e; --ok2: #c9f08f; --info: #d08a22; --info2: #ffe39a; --bad: #c23f26; --bad2: #ffb59a; --fill2: #ffd778;
   --dap: 0.5;
   color-scheme: light dark;
 }
@@ -52,6 +54,7 @@
     --ok-bg: #314e34; --ok-fg: #d8ffa6;
     --attn-bg: #745d31; --attn-fg: #ffe08a;
     --danger-bg: #503a32; --danger-fg: #ffc2a8;
+    --ok: #5fa843; --ok2: #d8ffa6; --info: #e09a2f; --info2: #ffe7a8; --bad: #d9573a; --bad2: #ffc2a8; --fill2: #ffe08a;
     --dap: 0;
   }
 }
@@ -172,18 +175,17 @@ button.link:active:not(:disabled) { transform: none; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-top: 0.5rem; }
 
-.items { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.75rem; }
+.items { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
 
+/* A card: a sheet of thick paper (the card rule below, with the dialogs). */
 .item {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 12px 14px;
+  padding: 14px 16px 15px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   position: relative;
 }
+.item h3 { font: 600 19px/1.25 Fraunces, Georgia, serif; overflow-wrap: anywhere; }
 
 .item p { margin: 0; }
 
@@ -210,12 +212,12 @@ button.link:active:not(:disabled) { transform: none; }
 .url { display: block; color: var(--muted); font: 0.85rem ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: none; }
 a.url:hover, a.url:focus-visible { text-decoration: underline; }
 
-.meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+.meta { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 14px; color: var(--muted); }
 
 /* The overflow menu: a native details. The 44 px button sits at the end of the chip row without making the row taller. */
 /* The menu sits top right of the card, out of the flow: the chips and the date wrap beside it, the menu never wraps. */
 .row-menu { position: absolute; top: 0; right: 4px; }
-.meta { padding-right: 44px; min-height: 22px; }
+.meta { padding-right: 44px; min-height: 26px; }
 .row-menu summary {
   list-style: none;
   display: grid;
@@ -239,8 +241,8 @@ a.url:hover, a.url:focus-visible { text-decoration: underline; }
 .row-menu-panel .actions { flex-direction: column; align-items: stretch; gap: 0.35rem; margin: 0; }
 .row-menu-panel button { text-align: left; }
 
-/* A dialog and an open menu look like a card: a sheet of thick paper (D140). By night the plain gradient. */
-.row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog {
+/* A card of the list, a dialog and an open menu: a sheet of thick paper (D140). By night the plain gradient. */
+.item, .row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog {
   border: 1px solid var(--border);
   border-radius: 18px;
   background: url("art/1/paper.webp"), linear-gradient(var(--card), var(--card2));
@@ -248,14 +250,27 @@ a.url:hover, a.url:focus-visible { text-decoration: underline; }
   box-shadow: inset 0 1.5px 0 var(--shine), 0 2px 0 var(--border), 0 16px 22px -15px var(--lift), 0 4px 8px -4px var(--lift);
 }
 @media (prefers-color-scheme: dark) {
-  .row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog { background: linear-gradient(var(--card), var(--card2)); }
+  .item, .row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog { background: linear-gradient(var(--card), var(--card2)); }
 }
 
 .badge { border: 1px solid var(--border); border-radius: 999px; padding: 0 0.5rem; }
-.badge.tone-info { background: var(--info-bg); color: var(--info-fg); border: 0; }
-.badge.tone-ok { background: var(--ok-bg); color: var(--ok-fg); border: 0; }
-.badge.tone-attn { background: var(--attn-bg); color: var(--attn-fg); border: 0; }
-.badge.tone-danger { background: var(--danger-bg); color: var(--danger-fg); border: 0; }
+
+/* The status of a row: a gem with its word beside it. toneFor gives the colour; an unknown status has none. */
+.gem { --a: var(--groove); --b: var(--card2); display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: var(--fg); }
+.gem i { position: relative; flex: none; width: 14px; height: 14px; border-radius: 50%; background: radial-gradient(circle at 34% 28%, #fff 0 9%, var(--b) 24%, var(--a) 68%); box-shadow: 0 0 0 1px rgba(40, 24, 0, 0.32), 0 2px 3px rgba(30, 20, 0, 0.35), 0 0 9px -1px var(--a); }
+.gem.tone-info { --a: var(--info); --b: var(--info2); }
+.gem.tone-ok { --a: var(--ok); --b: var(--ok2); }
+.gem.tone-attn { --a: var(--fill); --b: var(--fill2); }
+.gem.tone-danger { --a: var(--bad); --b: var(--bad2); }
+/* The status changed on a live update (list.js applyItem): the gem turns and sends out a ring. */
+.gem.turn i { animation: gem-turn 0.6s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.gem.turn i::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--b); animation: gem-ring 0.8s ease-out both; }
+@keyframes gem-turn { 0% { transform: scale(0.3); } 60% { transform: scale(1.5); } 100% { transform: none; } }
+@keyframes gem-ring { to { transform: scale(3.4); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .gem.turn i { animation: none; }
+  .gem.turn i::after { content: none; }
+}
 
 .note { font-style: italic; white-space: pre-wrap; }
 .summary, .shared-text { white-space: pre-wrap; }
@@ -431,20 +446,25 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
 }
 .oauth-github { background: #24292f; border-color: #57606a; color: #fff; }
 
-.run-progress, .run-art { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--muted); }
-.run-col { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 5px; }
-.step-label { font-size: 14px; font-weight: 600; color: var(--fg); }
-.run-col .voice { font-size: 14px; }
+.run-progress, .run-art { display: flex; align-items: center; gap: 6px; margin: 4px -8px 0; color: var(--muted); }
+:is(.run-progress, .run-art) picture { flex: none; margin: -6px 0 -4px; }
+.run-col { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.step-label { font-size: 15px; font-weight: 600; color: var(--fg); }
+.run-col .voice { font-size: 15.5px; line-height: 1.35; }
 .status-help { font-size: 14px; color: var(--warn); }
 .run-col button { align-self: flex-start; min-height: 44px; }
-.step-bar { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
-.seg { height: 0.5rem; border-radius: 999px; background: var(--border); }
-.seg.done, .seg.now { background: var(--accent); }
-.seg.now { animation: seg-pulse 1.2s ease-in-out infinite; }
+/* The progress bar: hollows that an orange fill slides into. */
+.step-bar { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 5px; }
+.seg { position: relative; height: 12px; border-radius: 999px; overflow: hidden; background: var(--groove); box-shadow: inset 0 2px 3px rgba(36, 22, 0, 0.42), 0 1px 0 var(--shine); }
+.seg::before { content: ""; position: absolute; inset: 1.5px; border-radius: 999px; background: linear-gradient(var(--fill2), var(--fill) 60%, #b86a14); transform: translateX(-104%); transition: transform 0.5s cubic-bezier(0.2, 0.9, 0.3, 1); }
+.seg.done::before { transform: none; }
+.seg.now::before { transform: translateX(-45%); animation: brew 1.5s ease-in-out infinite alternate; }
+@keyframes brew { from { transform: translateX(-68%); } to { transform: translateX(-24%); } }
 .step-bar.waiting { animation: seg-pulse 2.4s ease-in-out infinite; }
 @keyframes seg-pulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) {
-  .seg.now, .step-bar.waiting { animation: none; }
+  .seg::before { transition: none; }
+  .seg.now::before, .step-bar.waiting { animation: none; }
 }
 
 /* The pane head and its button show only in the desktop pane. */

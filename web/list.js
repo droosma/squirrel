@@ -215,7 +215,7 @@ function localItem(record) {
   const li = itemShell({
     title: record.title,
     url: resolveUrl(record),
-    badges: [unseen(record) ? 'unseen share' : LOCAL_LABEL[record.state]],
+    status: unseen(record) ? 'unseen share' : LOCAL_LABEL[record.state],
     note: record.note,
     tags: record.tags,
     capturedAt: record.capturedAt,
@@ -394,7 +394,9 @@ function serverItem(item) {
   const li = itemShell({
     title: item.displayTitle || item.title,
     url: item.url,
-    badges: [item.sourceType, { text: item.status, tone: toneFor(item.status), status: true }, item.archivedAt ? 'archived' : null],
+    status: item.status,
+    source: item.sourceType,
+    archived: Boolean(item.archivedAt),
     note: item.note,
     tags: item.tags,
     onTag: filterByTag,
@@ -658,7 +660,10 @@ function showBar(li, item) {
   else steps.removeAttribute('aria-valuemax');
   if (bar.value !== null) steps.setAttribute('aria-valuenow', bar.value);
   else steps.removeAttribute('aria-valuenow');
-  steps.replaceChildren(...Array.from({ length: count }, (_, i) => line(i < done ? 'seg done' : i === now ? 'seg now' : 'seg', '', 'span')));
+  // The segments stay in place, so a new class moves the fill (app.css).
+  while (steps.children.length > count) steps.lastChild.remove();
+  while (steps.children.length < count) steps.append(line('seg', '', 'span'));
+  [...steps.children].forEach((seg, i) => { seg.className = i < done ? 'seg done' : i === now ? 'seg now' : 'seg'; });
   const label = box.querySelector('.step-label');
   label.textContent = bar.label;
   label.hidden = queued; // the design shows the voice line only
@@ -666,12 +671,8 @@ function showBar(li, item) {
 
 // Updates status, help, summary, tags and open step details of one row in place. The edit form and focus stay.
 function applyItem(li, item) {
-  const badge = li.querySelector('.meta .badge[data-status]');
-  if (badge) {
-    badge.textContent = item.status;
-    const tone = toneFor(item.status);
-    badge.className = tone ? `badge tone-${tone}` : 'badge';
-  }
+  const shown = li.querySelector('.meta > .gem');
+  if (shown && shown.textContent !== item.status) shown.replaceWith(turningGem(item.status));
   const heading = li.querySelector(':scope > h3');
   if (heading) syncHeading(li, { title: item.displayTitle || item.title, url: item.url });
   li.querySelector('.row-menu summary')?.setAttribute('aria-label', `Actions for ${heading.textContent}`);
@@ -681,7 +682,7 @@ function applyItem(li, item) {
   else if (old) old.textContent = text;
   else li.querySelector(BELOW_SUMMARY).before(line('summary', text));
   showFound(li, item);
-  const fresh = itemShell({ title: '', badges: [], tags: item.tags, onTag: filterByTag }).querySelector('.item-tags');
+  const fresh = itemShell({ title: '', tags: item.tags, onTag: filterByTag }).querySelector('.item-tags');
   const tags = li.querySelector('.item-tags');
   if (tags && fresh) tags.replaceWith(fresh);
   else if (tags) tags.remove();
@@ -733,7 +734,7 @@ function showFoundVia(li, item) {
   const a = itemLink(source.href, source.label);
   a.className = 'badge found-via';
   if (old) old.replaceWith(a);
-  else li.querySelector('.meta').prepend(a);
+  else li.querySelector('.meta').insertBefore(a, li.querySelector('.row-menu')); // after the plain words: the gem stays first
 }
 
 function itemLink(href, text) {
@@ -1113,19 +1114,34 @@ function syncHeading(li, { title, url }) {
   if (rule.showUrlLine) heading.after(urlElement(url, 'url', displayUrl(url)));
 }
 
-function itemShell({ title, url, badges, note, tags, onTag, capturedAt }) {
+// The status of a row: a gem in the colour of its tone, then the status word.
+function statusGem(status) {
+  const tone = toneFor(status);
+  const gem = line(tone ? `gem tone-${tone}` : 'gem', '', 'span');
+  gem.dataset.status = '';
+  const stone = document.createElement('i');
+  stone.setAttribute('aria-hidden', 'true');
+  gem.append(stone, line('gem-word', status, 'span'));
+  return gem;
+}
+
+// A gem for a status that changed while the row is on screen. The turn class goes when the ring has gone.
+function turningGem(status) {
+  const gem = statusGem(status);
+  gem.classList.add('turn');
+  gem.addEventListener('animationend', (event) => { if (event.animationName === 'gem-ring') gem.classList.remove('turn'); });
+  return gem;
+}
+
+function itemShell({ title, url, status, source, archived, note, tags, onTag, capturedAt }) {
   const li = document.createElement('li');
   li.className = 'item';
 
   const meta = document.createElement('p');
   meta.className = 'meta';
-  for (const badge of badges.filter(Boolean)) {
-    const span = document.createElement('span');
-    span.className = badge.tone ? `badge tone-${badge.tone}` : 'badge';
-    if (badge.status) span.dataset.status = '';
-    span.textContent = String(badge.text ?? badge);
-    meta.append(span);
-  }
+  if (status) meta.append(statusGem(status));
+  if (source) meta.append(line('source', source, 'span'));
+  if (archived) meta.append(line('badge', 'archived', 'span'));
   const when = Date.parse(capturedAt);
   if (!Number.isNaN(when)) {
     const time = document.createElement('time');
