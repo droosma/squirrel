@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Fixed
 
+- All text of the app and the extension now follows the text size of the browser, not only the titles and status texts (#777). At 200% on a phone no page scrolls sideways; buttons and menus move or shrink so that text fields and menus stay on the screen.
 - The header of the list looks as designed (#775): the pages are wooden signs at the bottom left, the brand is light text over a dark shade, the squirrel stands at the right edge and the small lights rise and fade. The other pages have the same signs and brand.
 - On the list page, the movements of the design that were missing (#774): a card shakes when its link fails, the squirrel hops when a link is finished, the running row fades and closes, and a link added with Add or a share lands like one that arrives live.
 - On the list page, the Add dialog that opens before the tag list is loaded now gets the tag suggestions when the list arrives (#768).
