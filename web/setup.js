@@ -205,12 +205,15 @@ async function submit(form, step, { anyway = false } = {}) {
       result(step).textContent = 'Checking\u2026';
       const check = await checkStep(changes);
       result(step).textContent = '';
-      const wrong = check.status === 200 ? wrongLogins(check.body?.checks) : [];
-      if (check.status !== 200 || wrong.length > 0) {
+      // A check that fails itself says nothing about the pair, like `unreachable`: the save goes on.
+      if ([400, 401, 404].includes(check.status)) {
         busy(false, step);
-        if (check.status !== 200) refused(step, check);
-        else showWrong(wrong);
-        return;
+        return refused(step, check);
+      }
+      const wrong = wrongLogins(check.body?.checks);
+      if (wrong.length > 0) {
+        busy(false, step);
+        return showWrong(wrong);
       }
     }
     const response = await saveStep(changes);
