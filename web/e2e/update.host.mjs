@@ -75,7 +75,8 @@ const RECORD_LOADS = `addEventListener('DOMContentLoaded', () => {
   localStorage.setItem('${LOADS}', JSON.stringify(loads));
 });`;
 const loads = async () => JSON.parse(await p.evaluate(`localStorage.getItem('${LOADS}') ?? '[]'`));
-const cacheNames = () => p.evaluate(`caches.keys()`);
+// The shell caches only: the art cache (squirrel-art-<n>) stays through updates on purpose.
+const cacheNames = async () => (await p.evaluate(`caches.keys()`)).filter((name) => !name.startsWith('squirrel-art-'));
 
 // An expression that reads one IndexedDB value like the app does (database "squirrel"). null when absent.
 function idbGet(storeName, key) {
