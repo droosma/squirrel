@@ -150,11 +150,11 @@ public sealed class ToolRepos(IClaudeCli cli, IGitHubClient github, RepoCandidat
         var lines = text.Split('\n').Select(line =>
         {
             var repos = PageAddress.Repositories(line).Select(r => (r.Owner, Repo: r.Name)).DistinctBy(Key).ToList();
-            var words = PageAddress.WithoutRepositoryUrls(line);
+            var words = PageAddress.WithoutGitHubUrls(line);
             var mentioned = tools.Select((t, i) => (t.Name, Index: i)).Where(t => Mentions(words, t.Name)).ToList();
             // "Claude Code" also holds "Claude": the longer name is the one the line means.
             var meant = mentioned.Where(t => !mentioned.Any(o => o.Name.Length > t.Name.Length && Mentions(o.Name, t.Name))).Select(t => t.Index).ToList();
-            return (Repos: repos, Tools: meant);
+            return (Repos: repos, Tools: meant, OtherUrl: PageAddress.HasOtherGitHubUrl(line));
         }).ToList();
         var all = lines.SelectMany(l => l.Repos).DistinctBy(Key).ToList();
         var toolNames = tools.Select(t => Squash(t.Name)).ToHashSet(StringComparer.Ordinal);
@@ -172,7 +172,7 @@ public sealed class ToolRepos(IClaudeCli cli, IGitHubClient github, RepoCandidat
             }
 
             // A URL with the name of another tool belongs to that tool.
-            var beside = ownLines.Where(l => l.Repos.Count == 1).Select(l => l.Repos[0]).Where(r => !toolNames.Contains(Squash(r.Repo))).DistinctBy(Key).ToList();
+            var beside = ownLines.Where(l => l.Repos.Count == 1 && !l.OtherUrl).Select(l => l.Repos[0]).Where(r => !toolNames.Contains(Squash(r.Repo))).DistinctBy(Key).ToList();
             named[i] = sameName.Count == 1 ? sameName[0] : beside.Count == 1 ? beside[0] : null;
         }
 

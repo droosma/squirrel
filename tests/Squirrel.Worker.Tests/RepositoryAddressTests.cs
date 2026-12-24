@@ -62,14 +62,9 @@ public class RepositoryAddressTests
     [MemberData(nameof(Addresses))]
     public async Task ToolRepos_reads_the_table(string address, string? repository, bool root)
     {
-        var items = new InMemoryCaptureStore();
         var github = new RecordingGitHub();
-        var cli = new FakeClaudeCli(() => throw new InvalidOperationException("No call expected."));
-        var step = new ToolRepos(cli, github, new RepoCandidates(github), new InMemoryKnowledgeStore(items), Me, new ClaudeOptions());
-        var context = new PipelineContext(Reel()) { Text = $"widget: {address} now" };
-        context.Set(Artifacts.Tools, """[{"name":"widget","entityId":"e1","hint":null}]""");
 
-        await step.RunAsync(context, Ct);
+        await RunToolReposAsync(github, $"widget: {address} now");
 
         Assert.Equal(Expected(repository, root, deep: true), github.Asked);
     }
@@ -117,8 +112,43 @@ public class RepositoryAddressTests
     [InlineData("github.com/acme/widget—try it")]
     [InlineData("github.com/acme/widget’s docs")]
     [InlineData("github.com/acme/widget, and more.")]
+    [InlineData("github.com/acme/widget。")]
+    [InlineData("github.com/acme/widgetをチェック")]
+    [InlineData("*github.com/acme/widget*.")]
+    [InlineData("github.com/acme/widget!.")]
     public void The_text_around_a_URL_is_not_part_of_it(string text) =>
         Assert.Equal(["widget"], PageAddress.Repositories(text).Select(r => r.Name));
+
+    [Theory]
+    [InlineData("github.com/acme/wid...")]
+    [InlineData("github.com/acme/wid...!.")]
+    [InlineData("github.com/acme/wid….")]
+    [InlineData("github.com/acme/wid…を")]
+    public void A_cut_URL_names_no_repository(string text) => Assert.Empty(PageAddress.Repositories(text));
+
+    [Theory]
+    [InlineData("widget: github.com/acme/wid… docs: github.com/acme/docs")]
+    [InlineData("widget: github.com/topics/cli docs: github.com/acme/docs")]
+    [InlineData("see github.com/topics/widget and github.com/acme/docs")]
+    public async Task ToolRepos_does_not_take_a_URL_beside_another_GitHub_URL(string text)
+    {
+        var github = new RecordingGitHub();
+
+        await RunToolReposAsync(github, text);
+
+        Assert.Empty(github.Asked);
+    }
+
+    private static async Task RunToolReposAsync(RecordingGitHub github, string text)
+    {
+        var items = new InMemoryCaptureStore();
+        var cli = new FakeClaudeCli(() => throw new InvalidOperationException("No call expected."));
+        var step = new ToolRepos(cli, github, new RepoCandidates(github), new InMemoryKnowledgeStore(items), Me, new ClaudeOptions());
+        var context = new PipelineContext(Reel()) { Text = text };
+        context.Set(Artifacts.Tools, """[{"name":"widget","entityId":"e1","hint":null}]""");
+
+        await step.RunAsync(context, Ct);
+    }
 
     [Fact]
     public void Two_URLs_with_only_a_comma_between_them_are_both_read() =>

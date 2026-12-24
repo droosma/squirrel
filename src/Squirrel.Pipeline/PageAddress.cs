@@ -10,7 +10,7 @@ internal static partial class PageAddress
 {
     public const string GitHubKey = "github:";
 
-    /// <summary>The canonical address of a repository or a video.</summary>
+    /// <summary>The canonical address of a repository or a video. <c>Key</c> is what two addresses of the same page share; <c>Term</c> finds stored URLs of it.</summary>
     public sealed record Address(string Url, string Key, string Term);
 
     /// <summary>The repository a URL names. <paramref name="IsRoot"/> is false for a page inside it, such as an issue or a tree.</summary>
@@ -76,14 +76,20 @@ internal static partial class PageAddress
     /// <summary>The repositories that the URLs of a text name.</summary>
     public static IEnumerable<Repository> Repositories(string text) => Urls(text).Select(RepositoryOf).OfType<Repository>();
 
-    /// <summary>The text with a space in place of each repository URL.</summary>
-    public static string WithoutRepositoryUrls(string text) => PageUrl().Replace(text, m => RepositoryOf(Trim(m.Value)) is null ? m.Value : " ");
+    /// <summary>Whether the text has a URL of github.com that names no repository, such as a cut URL or a page of GitHub.</summary>
+    public static bool HasOtherGitHubUrl(string text) => PageUrl().Matches(text).Any(m => IsGitHub(m.Value) && RepositoryOf(Trim(m.Value)) is null);
+
+    /// <summary>The text with a space in place of each URL of github.com.</summary>
+    public static string WithoutGitHubUrls(string text) => PageUrl().Replace(text, m => IsGitHub(m.Value) ? " " : m.Value);
+
+    private static bool IsGitHub(string url) => Parse(url)?.Host is "github.com" or "www.github.com";
 
     /// <summary>The URL without the punctuation after it, or null when it was cut short.</summary>
     private static string? Trim(string match)
     {
-        var url = match.TrimEnd(':', '!', '?', '*');
-        return IsCut(url) ? null : url.TrimEnd('.');
+        var url = match.TrimEnd('.', ':', '!', '?', '*', '…');
+        var tail = match[url.Length..];
+        return tail.Contains('…') || tail.Contains("...", StringComparison.Ordinal) ? null : url;
     }
 
     private static bool IsCut(string url) => url.EndsWith('…') || url.EndsWith("...", StringComparison.Ordinal);
@@ -94,8 +100,8 @@ internal static partial class PageAddress
             ? uri
             : null;
 
-    // A URL ends at a space, a bracket, a quote, a list comma, a dash or an emoji.
-    [GeneratedRegex(@"(?<![A-Za-z0-9.@/_-])(?:https?://)?(?:(?:www|m|music)\.)?(?:github\.com|youtube\.com|youtu\.be)/[^\s""'<>()\[\]{}|`,;“”‘’«»–—\p{So}\p{Cs}]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // A URL is printable ASCII, so other text ends it; '…' stays to show a cut URL. A bracket, a quote and a list comma end it too.
+    [GeneratedRegex(@"(?<![A-Za-z0-9.@/_-])(?:https?://)?(?:(?:www|m|music)\.)?(?:github\.com|youtube\.com|youtu\.be)/[\x21-\x7E…-[""'<>()\[\]{}|`,;]]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PageUrl();
 
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")]
