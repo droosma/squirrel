@@ -299,7 +299,10 @@ test('a cached file is served without starting a stopped worker', async () => {
 
   const from = workerStates.length;
   const paths = ['/app.css', '/lib/update.js', '/fonts/fraunces-400-italic.woff2', '/art/1/wood.webp'];
-  assert.deepEqual(await p.evaluate(`Promise.all(${js(paths)}.map((path) => fetch(path).then((r) => r.status)))`), [200, 200, 200, 200]);
+  await host.stop(); // no network: only a cache can answer, a miss does not fall back to a new file of the host
+  // 'no-store': the HTTP cache must not answer either.
+  assert.deepEqual(await p.evaluate(`Promise.all(${js(paths)}.map((path) =>
+    fetch(path, { cache: 'no-store' }).then((r) => r.status, (err) => path + ': ' + err.message)))`), [200, 200, 200, 200]);
   await sleep(500); // the worker reports arrive after the responses
   assert.deepEqual(workerStates.slice(from).filter((state) => /\/(starting|running) /.test(state)), [], 'the worker stays stopped');
 });
