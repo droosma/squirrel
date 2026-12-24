@@ -15,6 +15,30 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
 
     private static IQueryable<TopicRow> Mine(SquirrelDbContext db, KnowledgeOwner o) => db.Topics.Where(t => t.Provider == o.Provider && t.UserId == o.UserId);
 
+    /// <summary>A transaction that only holds the row lock: disposing the context rolls it back and releases the lock.</summary>
+    public async Task<IAsyncDisposable?> HoldItemAsync(string itemId, CancellationToken cancellationToken)
+    {
+        var db = await contexts.CreateDbContextAsync(cancellationToken);
+        try
+        {
+            await db.Database.BeginTransactionAsync(cancellationToken);
+            // KEY SHARE: updates of the item and the foreign key checks of the writes under the hold go on.
+            var found = await db.Database.SqlQuery<string>($"SELECT id AS \"Value\" FROM captures WHERE id = {itemId} FOR KEY SHARE").ToListAsync(cancellationToken);
+            if (found.Count > 0)
+            {
+                return db;
+            }
+        }
+        catch
+        {
+            await db.DisposeAsync();
+            throw;
+        }
+
+        await db.DisposeAsync();
+        return null;
+    }
+
     public async Task<KnowledgeTopic?> CreateTopicAsync(KnowledgeOwner owner, string name, string kind, string state, string? description, string? tag, CancellationToken cancellationToken)
     {
         name = KnowledgeModel.RequireName(name);

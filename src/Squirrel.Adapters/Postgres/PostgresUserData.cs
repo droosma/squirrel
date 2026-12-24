@@ -15,6 +15,10 @@ public sealed class PostgresUserDataStore(IDbContextFactory<SquirrelDbContext> f
         var asks = db.Asks.Where(a => a.OwnerProvider == provider && a.OwnerUserId == userId);
         var runs = db.DigestRuns.Where(r => r.Provider == provider && r.UserId == userId);
 
+        // Lock the captures before anything else: this waits for the holds of PostgresKnowledgeStore.HoldItemAsync, so the
+        // statements below see what was written under them. A later hold waits for the commit and finds no item.
+        await db.Database.ExecuteSqlAsync($"SELECT id FROM captures WHERE owner_provider = {provider} AND owner_user_id = {userId} FOR UPDATE", ct);
+
         // The jobs first: they name their item, ask or digest run, and the queue has no owner column.
         await db.QueueJobs.Where(j =>
                 (j.Kind == null && captures.Any(c => c.Id == j.ItemId))

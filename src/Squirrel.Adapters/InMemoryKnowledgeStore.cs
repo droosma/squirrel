@@ -22,6 +22,41 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
     private readonly List<(KnowledgeOwner Owner, KnowledgeClaim Claim)> claims = [];
     private readonly List<(KnowledgeOwner Owner, DigestRun Run)> runs = [];
 
+    /// <summary>Taken by a hold on an item and by the delete of a user. One for all items: they run one at a time.</summary>
+    internal SemaphoreSlim HoldGate { get; } = new(1, 1);
+
+    private sealed class Hold(SemaphoreSlim gate) : IAsyncDisposable
+    {
+        private SemaphoreSlim? held = gate;
+
+        public ValueTask DisposeAsync()
+        {
+            Interlocked.Exchange(ref held, null)?.Release();
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    public async Task<IAsyncDisposable?> HoldItemAsync(string itemId, CancellationToken cancellationToken)
+    {
+        await HoldGate.WaitAsync(cancellationToken);
+        var hold = new Hold(HoldGate);
+        try
+        {
+            if (await items.GetAsync(itemId, cancellationToken) is not null)
+            {
+                return hold;
+            }
+        }
+        catch
+        {
+            await hold.DisposeAsync();
+            throw;
+        }
+
+        await hold.DisposeAsync();
+        return null;
+    }
+
     /// <summary>Drops the claims and evidence links of deleted items, like the foreign keys of the PostgreSQL adapter.</summary>
     private async Task PurgeAsync(CancellationToken cancellationToken)
     {
