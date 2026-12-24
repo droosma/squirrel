@@ -9,9 +9,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
-### Fixed
-
-- An app update no longer waits about 30 seconds now and then because a page request started the old service worker again during the switch (#791).
+The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
 ## [0.20.0] - 2026-12-24
 
