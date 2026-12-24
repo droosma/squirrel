@@ -4,6 +4,7 @@ import { squirrelArt } from './squirrel.js';
 
 const LIGHTS = 9; // pollen by day, fireflies by night (scene.css)
 const WIDTH = 140;
+const HELLO_LIGHTS = 14;
 
 /** True when an item of the list is processing: its status says so, or a live update shows its run already. */
 function isBusy(list) {
@@ -11,14 +12,38 @@ function isBusy(list) {
     || [...list.querySelectorAll('.meta .gem-word')].some((word) => word.textContent === 'processing');
 }
 
-/** Adds the lights in the air to `header`. */
-export function mountAir(header) {
-  const doc = header.ownerDocument;
+function lights(doc, count) {
   const air = doc.createElement('div');
   air.className = 'air';
   air.setAttribute('aria-hidden', 'true');
-  air.append(...Array.from({ length: LIGHTS }, () => doc.createElement('i')));
-  header.prepend(air);
+  air.append(...Array.from({ length: count }, () => doc.createElement('i')));
+  return air;
+}
+
+/** Adds the lights in the air to `header`. */
+export function mountAir(header) {
+  header.prepend(lights(header.ownerDocument, LIGHTS));
+}
+
+/** The picture of a first screen (#701): three light rays and 14 lights over it. scene.css shows the picture itself. */
+export function helloPicture(doc) {
+  const pic = doc.createElement('div');
+  pic.className = 'pic';
+  pic.setAttribute('aria-hidden', 'true');
+  const rays = doc.createElement('div');
+  rays.className = 'rays';
+  rays.append(...Array.from({ length: 3 }, () => doc.createElement('i')));
+  const air = lights(doc, HELLO_LIGHTS);
+  // Set from script: the content security policy allows no style attribute in the HTML.
+  [...air.children].forEach((light, i) => {
+    light.style.setProperty('left', `${5 + (i * 91) / HELLO_LIGHTS + ((i * 37) % 9)}%`);
+    light.style.setProperty('top', `${30 + ((i * 53) % 60)}%`);
+    light.style.setProperty('--x', `${((i * 29) % 60) - 30}px`);
+    light.style.setProperty('--t', `${5 + ((i * 7) % 6)}s`);
+    light.style.setProperty('--d', `${-i * 1.7}s`);
+  });
+  pic.append(rays, air);
+  return pic;
 }
 
 /** Builds the scene in `header`. The squirrel digs while an item of `list` is processing, else it holds its acorn. */
