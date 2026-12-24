@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Fixed
 
+- A long list no longer stalls while the top of the page scrolls away on a slow phone (#780). The page restyled every card on those scroll steps.
 - All text of the app and the extension now follows the text size of the browser, not only the titles and status texts (#777). At 200% on a phone no page scrolls sideways; buttons and menus move or shrink so that text fields and menus stay on the screen.
 - On the list page, Tab no longer stops on the hidden Search button after the search field, where no focus ring showed (#778). Enter in the field still searches.
 - The header of the list looks as designed (#775): the pages are wooden signs at the bottom left, the brand is light text over a dark shade, the squirrel stands at the right edge and the small lights rise and fade. The other pages have the same signs and brand.

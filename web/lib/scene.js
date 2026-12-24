@@ -65,7 +65,12 @@ export function mountScene(header, list) {
   update();
 
   // The filter pane and the search field of the desktop layout are fixed: they follow the lower edge of the scene.
-  const follow = () => doc.documentElement.style.setProperty('--scene-shown', `${Math.max(0, header.getBoundingClientRect().bottom)}px`);
+  // Only that layout reads the value. A write on <html> restyles all of a long list, so a narrower window gets none.
+  const wide = matchMedia('(min-width: 1024px)'); // as in scene.css
+  const follow = () => {
+    if (wide.matches) doc.documentElement.style.setProperty('--scene-shown', `${Math.max(0, header.getBoundingClientRect().bottom)}px`);
+  };
   addEventListener('scroll', follow, { passive: true });
+  wide.addEventListener('change', follow);
   new ResizeObserver(follow).observe(header);
 }
