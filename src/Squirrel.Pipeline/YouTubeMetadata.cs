@@ -58,7 +58,7 @@ public sealed class YouTubeOptions
 
 /// <summary>
 /// Fetch step for a youtube item (D71, D75): yt-dlp --dump-single-json, no download, through the loopback proxy.
-/// The URL comes from the video id, never from the saved URL. Writes video.json and title.
+/// The URL comes from the video id, never from the saved URL. Writes video.json (with the description) and title.
 /// Live or upcoming: needs-extractor (youtube-live). Longer than the limit and no captions: needs-extractor (youtube-too-long).
 /// A YouTube answer yt-dlp cannot use: needs-extractor (youtube-extractor-failed). The proxy refused a host: failed (blocked-address).
 /// A timeout or a network error throws, so the worker retries later.
@@ -68,13 +68,15 @@ public sealed partial class YouTubeMetadata(IYtDlpRunner runner, PublicAddressPr
     /// <summary>Raise when the fixed yt-dlp flags change, so the config hash changes.</summary>
     private const string FlagsVersion = "1";
 
+    private const int MaxDescriptionLength = 5000;
+
     public string Step => PipelineSteps.Fetch;
 
     public string Name => "YouTubeMetadata";
 
-    public string Version => "1";
+    public string Version => "2";
 
-    public string Configuration => $"flags={FlagsVersion}\nmaxDurationMinutes={options.MaxDurationMinutes}";
+    public string Configuration => $"flags={FlagsVersion}\nmaxDurationMinutes={options.MaxDurationMinutes}\ndescriptionCut={MaxDescriptionLength}";
 
     public IReadOnlyList<string> Outputs => [Artifacts.VideoJson, Artifacts.Title];
 
@@ -180,6 +182,7 @@ public sealed partial class YouTubeMetadata(IYtDlpRunner runner, PublicAddressPr
             duration,
             captionLanguages = captions,
             isLive,
+            description = CaptureValidator.Truncate(info["description"]?.GetValue<string>() ?? "", MaxDescriptionLength),
         }, SquirrelJson.Options));
         context.Title = title;
         return StepOutcome.Done(stepResult);

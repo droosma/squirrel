@@ -5,7 +5,7 @@ using Squirrel.Core;
 namespace Squirrel.Pipeline;
 
 /// <summary>
-/// Extract step for a youtube item (D72, D76). Reads video.json and writes the transcript as <c>text</c>.
+/// Extract step for a youtube item (D72, D76). Reads video.json and writes the description (when there is one) and the transcript as <c>text</c>.
 /// Order: manual captions, then auto captions (<c>YouTube:Captions</c>), then audio download, ffmpeg to 16 kHz mono WAV and <see cref="ITranscriber"/>.
 /// The audio lives in a per-run temp folder that is deleted when the step ends, also on failure and cancel.
 /// Over the duration limit without usable captions: needs-extractor (youtube-too-long). A transcription timeout is a final failed result.
@@ -22,10 +22,10 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
 
     public string Name => "YouTubeTranscript";
 
-    public string Version => "1";
+    public string Version => "2";
 
     public string Configuration =>
-        $"flags={FlagsVersion}\ncaptions={options.Captions}\ncaptionLanguage={options.CaptionLanguage}\nmaxDurationMinutes={media.MaxDurationMinutes}\nmaxAudioMegabytes={media.MaxAudioMegabytes}\ntranscriber={transcriber.Description}";
+        $"flags={FlagsVersion}\ncaptions={options.Captions}\ncaptionLanguage={options.CaptionLanguage}\nmaxDurationMinutes={media.MaxDurationMinutes}\nmaxAudioMegabytes={media.MaxAudioMegabytes}\ntranscriber={transcriber.Description}\ndescriptionPart=1";
 
     public IReadOnlyList<string> Inputs => [Artifacts.VideoJson];
 
@@ -114,6 +114,12 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
             if (string.IsNullOrWhiteSpace(text))
             {
                 return StepOutcome.Stop(StepStatus.NeedsExtractor, "youtube-extractor-failed: the transcript is empty.", Result(duration));
+            }
+
+            // Untrusted text of the uploader. Added after the empty check: a description alone is not a transcript.
+            if (video["description"]?.GetValue<string>() is { } description && !string.IsNullOrWhiteSpace(description))
+            {
+                text = $"Description:\n{description}\n\n{text}";
             }
 
             context.Text = text;
