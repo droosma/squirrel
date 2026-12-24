@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Fixed
 
+- The list no longer closes the "Remove this share?" question of a rejected share when a sync finishes at the same moment. Copy link and Yes, remove stay on the screen (#766).
 - The list of users of an updated server shows a name for a user that the first start copied from `Auth__AllowedUsers`, not only an id: the server stores the GitHub login or the Microsoft user name when that user signs in (#738). A user who is still signed in logs out and in again to get it.
 - When a client closes the live updates socket, the server now answers with its own close frame, so the client sees a normal closure (#730).
 
