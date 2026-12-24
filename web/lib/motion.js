@@ -1,8 +1,9 @@
 // The movements of the cards (#702, timings and curves of the prototype of D139): a new card lands, a finished card
-// shows its tags and summary, an archived card flies into the satchel of the squirrel.
+// shows its tags and summary, a failed card shakes, the running row of a finished card closes, an archived card flies into
+// the satchel of the squirrel.
 // Each movement resolves to true when it ran, and to false when it did not: reduced motion, a hidden page, more than
 // MAX_MOVING cards at the same time, or (tuck) a squirrel out of sight. Web Animations only, so no inline style stays.
-import { COLLAPSE_MS, fadeMs, FLY_MS, HOP_MS, LAND_MS, LEAVES_AT_MS, POP_MS, UNFOLD_MS } from './remove-item.js';
+import { CLOSE_MS, COLLAPSE_MS, fadeMs, FLY_MS, HOP_MS, LAND_MS, LEAVES_AT_MS, POP_MS, SHAKE_MS, UNFOLD_MS } from './remove-item.js';
 
 export const MAX_MOVING = 3;
 const LEAVES = 12;
@@ -91,6 +92,35 @@ const hop = (mate) => mate.animate([
   { transform: 'scale(1.05, 0.93)', offset: 0.76 },
   { transform: 'none' },
 ], { duration: HOP_MS, easing: 'ease-in-out' });
+
+/** A finished link: the squirrel in `mate` hops. The hop is on `mate`, so a new picture inside it does not end it. */
+export function cheer(mate) {
+  if (mate && !still()) hop(mate);
+}
+
+/** A card whose link failed shakes its head. */
+export function shake(li) {
+  return move(li, () => done(li.animate(
+    [0, -7, 6, -4, 3, 0].map((x) => ({ transform: `translateX(${x}px)` })),
+    { duration: SHAKE_MS },
+  )));
+}
+
+/**
+ * The running row `row` of the card `li` fades and then closes its height. The row stays closed (the animation holds its
+ * end), so the caller removes it at once, whether or not it moved.
+ */
+export function closeRow(li, row) {
+  return move(li, () => {
+    const height = `${row.offsetHeight}px`;
+    const gap = parseFloat(getComputedStyle(li).rowGap) || 0; // the gap above the closed row goes too
+    return done(row.animate([
+      { height, opacity: 1, overflow: 'hidden' },
+      { height, opacity: 0, overflow: 'hidden', offset: 0.4 },
+      { height: '0px', opacity: 0, overflow: 'hidden', marginTop: '0px', marginBottom: `${-gap}px` },
+    ], { duration: CLOSE_MS, easing: 'ease-in-out', fill: 'forwards' }));
+  });
+}
 
 /**
  * An archived card flies into the satchel of the squirrel in `mate`, closes its gap, and the squirrel hops.

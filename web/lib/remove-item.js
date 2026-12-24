@@ -14,6 +14,8 @@ export const UNFOLD_MS = 550;
 export const FLY_MS = 640;
 export const COLLAPSE_MS = 300;
 export const HOP_MS = 560;
+export const SHAKE_MS = 420;
+export const CLOSE_MS = 520; // the running row of a finished card
 
 /** The fade length in ms. No animation when the user asks for reduced motion. */
 export function fadeMs(reducedMotion) {

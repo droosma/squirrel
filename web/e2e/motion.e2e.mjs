@@ -19,9 +19,9 @@ const item = (id, status = 'summarised', minute = 0) => ({
 const motion = (value) => browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] }, p.sessionId);
 const ROWS = `document.querySelectorAll('#server-list > li').length`;
 // Records each card, tag, summary and squirrel movement as it starts.
-const record = () => p.evaluate(`(() => { window.__moves = []; const animate = Element.prototype.animate; Element.prototype.animate = function (...args) { if (this.matches('li.item')) window.__moves.push(this.dataset.id); if (this.matches('.mate picture')) window.__moves.push('hop'); if (this.matches('.item-tags > *')) window.__moves.push('tag'); if (this.matches('p.summary')) window.__moves.push('summary'); return animate.apply(this, args); }; })()`);
+const record = () => p.evaluate(`(() => { window.__moves = []; const animate = Element.prototype.animate; Element.prototype.animate = function (...args) { if (this.matches('li.item')) window.__moves.push(String(args[0][1]?.transform).startsWith('translateX') ? 'shake' : this.dataset.id); if (this.matches('.mate, .mate picture')) window.__moves.push('hop'); if (this.matches('.run-art')) window.__moves.push('close'); if (this.matches('.item-tags > *')) window.__moves.push('tag'); if (this.matches('p.summary')) window.__moves.push('summary'); return animate.apply(this, args); }; })()`);
 const moves = () => p.evaluate(`window.__moves`);
-const clean = () => p.evaluate(`document.querySelectorAll('.puff').length === 0 && [...document.querySelectorAll('#server-list > li, .mate, .mate picture')].every((e) => !e.getAttribute('style'))`);
+const clean = () => p.evaluate(`document.querySelectorAll('.puff').length === 0 && [...document.querySelectorAll('#server-list > li, #server-list .run-art, .mate, .mate picture')].every((e) => !e.getAttribute('style'))`);
 
 async function open(count) {
   await p.goto(`${base}/index.html`);
@@ -35,6 +35,17 @@ async function openLive(count) {
   await open(count);
   for (let i = 0; i < 50 && mock.liveClients() <= others; i++) await sleep(100);
   await sleep(300);
+}
+
+const finish = (id) => Object.assign(mock.state.items.get(id), { status: 'summarised', summary: 'Done.', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }] });
+const fail = (id) => Object.assign(mock.state.items.get(id), { status: 'failed', steps: [{ step: 'fetch', status: 'failed', runId: 'r1' }] });
+
+// Saves a link with the Add dialog. The sync sends it, and the list merges its row.
+async function add() {
+  await p.evaluate(`document.getElementById('add-link').click()`);
+  await p.waitFor(`document.querySelector('dialog.add-dialog')?.open`, { what: 'the dialog' });
+  await p.type('dialog input[name=url]', 'https://example.com/added');
+  await p.evaluate(`[...document.querySelectorAll('dialog button')].find((b) => b.textContent === 'Save').click()`);
 }
 
 // Opens the menu of the first row, puts the focus on Archive and presses Enter.
@@ -111,22 +122,62 @@ test('a card that finishes shows its tags and summary with a movement', async ()
   await record();
   Object.assign(mock.state.items.get('slow'), { status: 'summarised', summary: 'Done.', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }] });
   await p.waitFor(`document.querySelector('#server-list p.summary')`, { what: 'the summary', timeout: 20000 });
-  assert.deepEqual(await moves(), ['tag', 'summary']);
+  assert.deepEqual(await moves(), ['tag', 'summary', 'hop']);
   // The CSS animations of the row art are not movements of the card.
   await p.waitFor(`document.querySelector('#server-list > li').getAnimations({ subtree: true }).every((a) => a.animationName || a.transitionProperty)`, { what: 'over' });
   assert.equal(await clean(), true);
 });
 
+test('the running row of a finished card fades and closes before it goes', async () => {
+  mock.seed([item('slow', 'processing')]);
+  await open(1);
+  await record();
+  finish('slow');
+  await p.waitFor(`document.querySelector('#server-list .run-art[data-state="stashed"]')`, { what: 'stashed', timeout: 20000 });
+  await p.waitFor(`!document.querySelector('#server-list .run-art')`, { what: 'the row is gone', timeout: 8000 });
+  assert.equal((await moves()).at(-1), 'close');
+  assert.equal(await clean(), true);
+});
+
+test('a card shakes when its link fails', async () => {
+  mock.seed([item('slow', 'processing')]);
+  await open(1);
+  await record();
+  fail('slow');
+  await p.waitFor(`document.querySelector('#server-list .run-art[data-state="stuck"]')`, { what: 'stuck', timeout: 20000 });
+  assert.deepEqual(await moves(), ['shake']);
+});
+
+test('a link added with Add lands when the sync merges it into the list', async () => {
+  mock.seed([item('old')]);
+  await open(1);
+  await record();
+  await add();
+  await p.waitFor(`${ROWS} === 2`, { what: 'the new row', timeout: 20000 });
+  const id = await p.evaluate(`document.querySelector('#server-list > li').dataset.id`);
+  assert.deepEqual((await moves()).filter((move) => move !== 'tag'), [id]);
+  await p.waitFor(`document.querySelectorAll('.puff').length === 0`, { what: 'the leaves are gone' });
+  assert.equal(await clean(), true);
+});
+
 test('reduced motion: no card moves and no leaf is made', async () => {
   await motion('reduce');
-  mock.seed([item('old')]);
-  await openLive(1);
+  mock.seed([item('old'), item('slow', 'processing'), item('bad', 'processing')]);
+  await openLive(3);
   await record();
+  finish('slow');
+  fail('bad');
+  mock.push({ type: 'settled', id: 'slow' });
+  mock.push({ type: 'settled', id: 'bad' });
+  await p.waitFor(`document.querySelector('#server-list .run-art[data-state="stashed"]') && document.querySelector('#server-list .run-art[data-state="stuck"]')`, { what: 'both settled', timeout: 40000 });
+  await p.waitFor(`!document.querySelector('#server-list .run-art[data-state="stashed"]')`, { what: 'the row is gone', timeout: 8000 });
+  await add();
+  await p.waitFor(`${ROWS} === 4`, { what: 'the added row', timeout: 20000 });
   mock.seed([item('new', 'summarised', 5)]);
   mock.push({ type: 'created', id: 'new' });
-  await p.waitFor(`${ROWS} === 2`, { what: 'the new row' });
+  await p.waitFor(`${ROWS} === 5`, { what: 'the new row' });
   await archiveByKeyboard();
-  await p.waitFor(`${ROWS} === 1`, { what: 'the card is gone' });
+  await p.waitFor(`${ROWS} === 4`, { what: 'the card is gone' });
   assert.deepEqual(await moves(), []);
   assert.equal(await clean(), true);
 });
