@@ -25,6 +25,31 @@ check "runtime: no new apt source" '[ "$(ls /etc/apt/sources.list.d)" = "$(cat /
 check "runtime: ffmpeg works" 'ffmpeg -version >/dev/null'
 check "runtime: cron.daily file is executable" '[ -x /etc/cron.daily/squirrel-ytdlp-update ]'
 
+# #753: another apt run (apt-daily.service) holds a lock. apt locks with fcntl, so flock(1) would not block it.
+# hold_lock <file> <seconds>: holds that lock in the background and returns when it is held.
+hold_lock() {
+    rm -f /tmp/held
+    perl -MFcntl -e 'open my $f, ">>", $ARGV[0] or die; my $l = pack("s s x4 q q l x4", F_WRLCK, 0, 0, 0, 0); fcntl($f, F_SETLK, $l) or die "lock: $!"; open my $m, ">", "/tmp/held"; sleep $ARGV[1]' "$1" "$2" &
+    holder=$!
+    while [ ! -e /tmp/held ] && kill -0 $holder 2>/dev/null; do sleep 0.1; done
+}
+for lock in /var/lib/apt/lists/lock:update /var/cache/apt/archives/lock:"install --reinstall hostname" /var/lib/dpkg/lock-frontend:"install --reinstall hostname"; do
+    file="${lock%%:*}" args="${lock#*:}"
+    hold_lock "$file" 8
+    start=$SECONDS
+    # shellcheck disable=SC2086 # one apt argument per word
+    bash "$SH" apt $args > /tmp/apt.log 2>&1; rc=$?
+    took=$((SECONDS - start))
+    wait $holder
+    check "apt: waits for $file and says so" '{ [ $rc = 0 ] && [ $took -ge 5 ] && grep -q "==> Another apt run holds a lock: waiting up to 300 s" /tmp/apt.log; } || { cat /tmp/apt.log; false; }'
+done
+hold_lock /var/lib/apt/lists/lock 30
+out="$(SQUIRREL_APT_LOCK_WAIT=2 bash "$SH" apt update 2>&1)"; rc=$?
+kill $holder; wait $holder
+check "apt: a lock that stays stops the run and names the reason" '[ $rc != 0 ] && grep -q "another apt run still holds the lock after 2 s" <<< "$out" && grep -q "apt-get update failed" <<< "$out"'
+out="$(bash "$SH" apt install no-such-package-753 2>&1)"; rc=$?
+check "apt: another failure stops at once, without a wait" '[ $rc = 100 ] && ! grep -q "Another apt run" <<< "$out" && grep -q "apt-get install no-such-package-753 failed" <<< "$out"'
+
 # QuickJS
 case "$(uname -m)" in
     x86_64) qjs_pin=$(sed -n 's/^QJS_SHA256_X86_64=//p' "$SH"); cosign_pin=$(sed -n 's/^COSIGN_SHA256_AMD64=//p' "$SH") ;;

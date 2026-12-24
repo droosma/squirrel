@@ -293,7 +293,12 @@ echo "== Update to $V2 (data must survive)"
 lxc "su -s /bin/sh postgres -c \"psql -q -v ON_ERROR_STOP=1 squirrel -c \\\"INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client) VALUES ('unowned', 2, 'https://example.com/unowned', 'web', 'summarised', now(), now(), 'test')\\\"\""
 # A poisoned job: the worker leaves it alone, so it must still be there after the update.
 lxc "su -s /bin/sh postgres -c \"psql -q squirrel -c \\\"INSERT INTO queue_jobs (item_id, reason, attempts, poisoned_at) VALUES ('survivor', 'captured', 9, now())\\\"\""
-lxc "squirrel-update --from /root/$(basename "$(tarball "$V2")") --skip-provenance" || fail "squirrel-update exits 0"
+# #753: apt-daily holds the lists lock while the update starts. apt locks with fcntl, so flock(1) would not block it.
+docker exec -d "$LXC" perl -MFcntl -e 'open my $f, ">>", "/var/lib/apt/lists/lock" or die; my $l = pack("s s x4 q q l x4", F_WRLCK, 0, 0, 0, 0); fcntl($f, F_SETLK, $l) or die "lock: $!"; open my $m, ">", "/run/apt-lock-held"; sleep 40'
+check "another process holds the apt lists lock" lxc "for i in \$(seq 1 50); do [ -e /run/apt-lock-held ] && exit 0; sleep 0.2; done; exit 1"
+update_output="$(lxc "squirrel-update --from /root/$(basename "$(tarball "$V2")") --skip-provenance" 2>&1)" || fail "squirrel-update exits 0"
+printf '%s\n' "$update_output"
+check "the update waited for the apt lock and said so" grep -q "Another apt run holds a lock" <<< "$update_output"
 check "current release is $V2" current_is "$V2"
 check "/health is 200 after the update" healthy
 check "after the update: IPv6 reject rule and no squirrel_onlink table" lxc "nft list ruleset | grep -qE 'meta nfproto ipv6 reject|reject with icmpv6' && ! nft list ruleset | grep -q squirrel_onlink"

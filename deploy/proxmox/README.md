@@ -331,6 +331,7 @@ Every update makes the same three checks as the install (checksum, version, prov
 the provenance check. Before the migrations, the update installs the .NET runtime that the new release names (`squirrel.sh runtime`
 of that release). The GitHub API needs no token: the repository is public. An unauthenticated client may make 60 API calls per hour,
 an update makes one.
+When another apt run holds a lock (for example `apt-daily.service`), the update waits up to 5 minutes and says so.
 
 | Command | Does |
 |---|---|

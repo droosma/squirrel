@@ -22,6 +22,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 ### Fixed
 
 - The server no longer restarts right after the first sign-in of a new server, so the first page stays usable (#737).
+- `squirrel-update`, the install and the nightly OS update wait up to 5 minutes when another apt run, such as `apt-daily.service`, holds a lock, and say so (#753). A failed apt step names the command.
 
 ## [0.19.0] - 2026-12-24
 
