@@ -53,7 +53,6 @@ public sealed class FoundItems(
 
     public bool CanHandle(CaptureItem item) => true;
 
-    /// <summary>A canonical address. <c>Key</c> is what two addresses of the same page share; <c>Term</c> finds stored URLs of it.</summary>
     private sealed record Earlier(HashSet<string> Known, HashSet<string> Made, bool TagsApplied);
 
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
