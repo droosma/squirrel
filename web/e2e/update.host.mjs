@@ -40,7 +40,10 @@ async function version() {
  * of its JS and of its HTML runs.
  */
 async function deploy(build) {
+  const stopping = Date.now();
   await host.stop();
+  // #721: an open page holds /api/live; the host closes it and does not wait for its 30 s shutdown timeout.
+  assert.ok(Date.now() - stopping < 10000, `the host took ${Date.now() - stopping} ms to stop`);
   await appendFile(join(root, 'list.js'), `\ndocument.documentElement.dataset.build = ${js(build)};\n`);
   const index = join(root, 'index.html');
   const html = (await readFile(index, 'utf8')).replace(/\s*<meta name="build"[^>]*>/, '');

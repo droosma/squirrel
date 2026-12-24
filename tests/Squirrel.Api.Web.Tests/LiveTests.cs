@@ -3,6 +3,7 @@ using System.Net.WebSockets;
 using System.Text;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 using Squirrel.Adapters;
 using Squirrel.Api.Web;
@@ -260,6 +261,15 @@ public sealed class LiveTests : IDisposable
         allowList = AllowList.Parse("github:7");
         time.Advance(LiveProgressHub.Interval);
         Assert.Equal($"close:{(int)WebSocketCloseStatus.PolicyViolation}", await Receive(socket));
+    }
+
+    [Fact]
+    public async Task Stopping_the_host_closes_an_open_socket()
+    {
+        using var socket = await Connect();
+        await WaitForCalls(1);
+        host.Factory.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
+        Assert.Equal($"close:{(int)WebSocketCloseStatus.EndpointUnavailable}", await Receive(socket));
     }
 
     [Fact]

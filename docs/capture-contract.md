@@ -1326,6 +1326,7 @@ Rename and merge of tags are not in v2.
   A client that reconnects reads the first page of `GET /api/captures` again, because it may have missed messages while it was disconnected.
 - **(v11)** `ask` reports the status of one of the caller's asks. The once-per-second loop reads the newest page of the caller's asks and sends a message when a status is new or changed. The newest page holds 50 asks: a status change of an older ask sends no message, and the client reads that ask with `GET /api/asks/{id}`. The first read for a socket reports only the asks that are not final (`pending`, `answering`, `waiting-quota`). A status that lasts less than a loop can be skipped. A client that reconnects reads its open asks again.
 - The host checks the allow-list for each open socket once per second. A user who leaves the allow-list gets close code 1008.
+- A host that stops (restart, update) closes each open socket with close code 1001 and waits at most 1 second for the client to answer. The client reconnects.
 - The server sends a WebSocket ping every 30 seconds (the Cloudflare idle limit is 100 seconds).
 
 ## CaptureItem (stored, returned by GET /api/captures/{id})

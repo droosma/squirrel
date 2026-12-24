@@ -49,6 +49,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Fixed
 
+- A restart of a self-hosted server while a page is open takes a few seconds, not about 30 (#721). The server closes the live connection when it stops, and the page reconnects by itself.
 - A setup ticket that was used no longer makes a second admin when the first one is removed or blocked (#686). The end of setup by a sign-in ends every ticket and setup session of the key.
 - An Instagram reel saved with a `/p/` link gets its transcript and author comments, like a `/reel/` link (#642). A `/p/` link now waits in the `media` lane, also when it is a photo post. Reprocess an item that was saved before to get them.
 - The GitHub link step no longer links an unrelated repository because of a generic page keyword such as `github` or `workspace`, and it searches the keyword that the caption also names (#641). Reprocess an item to correct a wrong link.
