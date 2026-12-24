@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using System.Text.Json;
+using Microsoft.Extensions.Hosting;
 using Squirrel.Core;
 
 namespace Squirrel.Api.Web;
@@ -53,14 +54,17 @@ public sealed record AskLiveMessage(string Type, string Id, string Status);
 /// One shared loop for all open sockets. It runs only while a socket is open. Once per second it reads, for each distinct caller scope, the items in status
 /// processing and the newest page of items, compares them with the last result of every socket of that scope and sends the changes to those sockets
 /// (progress, settled, created): a socket never learns of another caller's items (contract v8, D97), and several sockets of one scope share the read. A socket
-/// whose user lost access (<see cref="IAccessPolicy"/>) closes with 1008. With an ask store, the loop also reads the newest page of the caller's asks and sends each new or
+/// whose user lost access (<see cref="IAccessPolicy"/>) closes with 1008, and each socket closes with 1001 when the host stops. With an ask store, the loop also reads the newest page of the caller's asks and sends each new or
 /// changed status (ask, contract v11).
 /// </summary>
 /// <param name="asks">Null on a store with no asks (Cosmos, D47): no ask messages.</param>
 public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, Func<IAccessPolicy> policy, OwnerPolicy owners, ILogger<LiveProgressHub> logger,
-    IAskStore? asks = null)
+    IHostApplicationLifetime lifetime, IAskStore? asks = null)
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
+
+    /// <summary>The longest a stopping host waits for one client to answer its close frame.</summary>
+    private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(1);
 
     private readonly object gate = new();
     private readonly List<Client> clients = [];
@@ -90,7 +94,7 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
     /// <summary>The pages one tick read for one scope: the ids of the newest page and the progress of the processing items.</summary>
     private sealed record ScopePage(List<string> Newest, Dictionary<string, RunProgress?> Processing);
 
-    /// <summary>Returns when the socket closes or its user loses access.</summary>
+    /// <summary>Returns when the socket closes, its user loses access or the host stops.</summary>
     public async Task RunSocketAsync(WebSocket socket, CallerIdentity caller, CancellationToken ct)
     {
         var client = new Client(socket, caller, owners.ScopeFor(caller), new(TaskCreationOptions.RunContinuationsAsynchronously));
@@ -106,7 +110,10 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
 
         // The server ignores what the client sends. Reading is needed to see a close frame and to answer pings.
         var reader = ReadUntilCloseAsync(client, ct);
-        await Task.WhenAny(client.Done.Task, reader);
+        // An upgraded request is not aborted when the host stops: without this the host waits for its whole shutdown timeout.
+        var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = lifetime.ApplicationStopping.Register(stopping.SetResult);
+        await Task.WhenAny(client.Done.Task, reader, stopping.Task);
         lock (gate)
         {
             clients.Remove(client);
@@ -117,9 +124,27 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
             }
         }
 
-        if (socket.State == WebSocketState.Open)
+        if (stopping.Task.IsCompleted)
+        {
+            await CloseGoingAwayAsync(socket, reader);
+        }
+        else if (socket.State == WebSocketState.Open)
         {
             await TryAsync(() => socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None));
+        }
+    }
+
+    /// <summary>Sends the close frame and gives the client <see cref="CloseTimeout"/> to answer it. A silent client does not hold the host.</summary>
+    private static async Task CloseGoingAwayAsync(WebSocket socket, Task reader)
+    {
+        using var timeout = new CancellationTokenSource(CloseTimeout);
+        try
+        {
+            await TryAsync(() => socket.CloseOutputAsync(WebSocketCloseStatus.EndpointUnavailable, "server stopping", timeout.Token));
+            await reader.WaitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 
