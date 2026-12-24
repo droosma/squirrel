@@ -28,7 +28,7 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 
 ## Before you start
 
-1. Create the OAuth apps (README.md, "Register the Microsoft (Entra) app" and "Register the GitHub OAuth app").
+1. Create the OAuth apps, before the install or while you do the setup page (README.md, "Register the Microsoft (Entra) app" and "Register the GitHub OAuth app").
    Callback URLs: `https://<host>/signin-oidc` (Microsoft) and `https://<host>/signin-github` (GitHub).
 2. Know the nginx IP address. The firewall in the LXC lets only this address in, and the app trusts forwarded headers only from it.
 3. The one line takes the newest release from https://github.com/droosma/squirrel/releases. A release has these files
@@ -43,7 +43,7 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
    | `<file>.sha256` | the SHA-256 checksum of the file |
    | `<file>.sigstore.json` | the build provenance attestation of a tarball or zip (a Sigstore bundle) |
 
-4. Create a Claude Code token on a machine where you are logged in to Claude: `claude setup-token`. It is valid for one year (D20).
+4. Create a Claude Code token on a machine where you are logged in to Claude: `claude setup-token`. It is valid for one year (D20). The setup page asks for it.
 
 ## Install
 
@@ -145,23 +145,24 @@ To use your own template, put it in the template cache with a name `ubuntu-<var_
 ### Questions
 
 The script asks on the host, in this order and with these defaults: container id (next free), storage (with the free space of
-each active storage), network (`dhcp`, or a static address and its gateway), public host name, nginx address, port, logins,
-allowed users, media, Claude token and backup job. An environment variable with the same name (`var_ctid`, `var_storage`,
-`var_net`, `var_gateway`, `var_backup` or one of the table below) skips the question.
+each active storage), network (`dhcp`, or a static address and its gateway), nginx address, port and backup job. An environment
+variable with the same name (`var_ctid`, `var_storage`, `var_net`, `var_gateway`, `var_backup` or one of the table below)
+skips the question. It asks no host name, login, user, media choice or Claude token: you give those in the setup page, or
+in the variables below. Only when a variable gives a client id and none gives its secret, the script asks for the secret.
 
 The script checks every value, also one from a variable. On a terminal, a bad answer is asked again with the reason. A bad
 variable stops the script. Then the script prints a summary, which shows a secret only as "set", and asks
 `Continue? [y/N]`. It creates nothing before you answer `y`. `--yes` skips this question.
 
 Without a terminal, an install needs `--yes`. The script stops and lists the missing names, for example
-`SQUIRREL_HOSTNAME`, `SQUIRREL_NGINX_IP` and `--yes`.
+`SQUIRREL_NGINX_IP` and `--yes`.
 
-| Variable | Question |
+| Variable | Meaning |
 |---|---|
-| `SQUIRREL_HOSTNAME` | Public host name, for example `squirrel.example.com`. Required |
-| `SQUIRREL_NGINX_IP` | nginx IPv4 address. Required |
-| `SQUIRREL_PORT` | App port. Default `8080` |
-| `SQUIRREL_ALLOWED_USERS` | Allow-list, comma-separated immutable ids such as `github:12345678` (D35). Empty is allowed: log in once, read your id at `/.auth/me`, then set it (see "Change the config"). It only fills an empty user table, and the first entry becomes admin: once the table holds a user, a change does nothing (see "Add a user") |
+| `SQUIRREL_HOSTNAME` | Public host name, for example `squirrel.example.com`. Optional. When set, it is the only public `Host` header that the server accepts. Without it, every `Host` passes until the setup page stores the public address |
+| `SQUIRREL_NGINX_IP` | nginx IPv4 address. Asked. Required |
+| `SQUIRREL_PORT` | App port. Asked. Default `8080` |
+| `SQUIRREL_ALLOWED_USERS` | Allow-list, comma-separated immutable ids such as `github:12345678` (D35). Empty: the setup page makes the first admin. It only fills an empty user table, and the first entry becomes admin: once the table holds a user, a change does nothing (see "Add a user") |
 | `SQUIRREL_MS_CLIENT_ID`, `SQUIRREL_MS_CLIENT_SECRET` | Microsoft login. Empty: no Microsoft login |
 | `SQUIRREL_GH_CLIENT_ID`, `SQUIRREL_GH_CLIENT_SECRET` | GitHub login. Empty: no GitHub login |
 | `SQUIRREL_AZURE_SPEECH_ENDPOINT`, `SQUIRREL_AZURE_SPEECH_KEY` | Optional, both or neither (D85). Transcribe audio with your own Azure AI Speech resource instead of local whisper.cpp. The audio file leaves the guest. The key goes to `worker.env` only |
@@ -173,6 +174,22 @@ Without a terminal, an install needs `--yes`. The script stops and lists the mis
 The answers go into the container in a file with mode 0600. The installer reads the file and deletes it.
 
 The installer does not ask for the instance owner (`Auth:Owner`, D99). The worker takes it from `Knowledge__Owner` in `worker.env`, which the installer writes from the first allow-listed user. When you upgrade from a release before item ownership (capture contract v8), the items stored before the upgrade have no owner, and the one-time `owner-backfill` worker job gives them to the instance owner (docs/pipeline-contract.md). If another user must get them, add `Auth__Owner=<provider>:<userId>` to `squirrel.env` and `worker.env` before you upgrade (README.md, "Web host configuration").
+
+### Setup in the browser
+
+Without a complete login (client id and secret) and an allowed user in the variables, the install ends with the setup address
+and the setup key:
+
+```
+Setup is open to 192.168.1.0/24 for 24 hours.
+  Address: http://192.168.1.50:8080/setup
+  Key:     <32 hex characters>
+```
+
+Open the address from a computer in the same subnet and enter the key. The page asks for the public address, a login, the
+Claude token and media, checks the address through nginx, and ends with the sign-in that makes you the admin (D127). A lost or
+old key: `pct exec <ctid> -- /usr/local/bin/squirrel-setup`. A second run of the installer on a server without an admin also
+makes a new key; on a server with an admin it does not. An update never opens setup.
 
 ## What the installer does
 
@@ -206,7 +223,7 @@ The installer does not ask for the instance owner (`Auth:Owner`, D99). The worke
 
   | File | Owner, mode | Holds |
   |---|---|---|
-  | `squirrel.env` | `root:squirrel` 0640 | web host config, OAuth secrets, the `squirrel_app` password, `AllowedHosts` = the host name, `localhost` and `127.0.0.1`, `Auth__ExtensionOrigins` |
+  | `squirrel.env` | `root:squirrel` 0640 | web host config, OAuth secrets, the `squirrel_app` password, `AllowedHosts` = the host name, `localhost` and `127.0.0.1` (`*` without `SQUIRREL_HOSTNAME`; a stored public address then sets it), `Auth__ExtensionOrigins` |
   | `worker.env` | `root:squirrel-worker` 0640 | worker config (`Media__YtDlpPath` for the media tools, D84), the `squirrel_app` password |
   | `claude.env` | `root:squirrel-claude` 0640 | the Claude Code token (D82). The CLI runs as `squirrel-claude` through `doas` |
   | `/run/squirrel-claude/token` | `squirrel-worker:squirrel-claude` 0640 | a Claude Code token that is stored in the app (D122). Memory only. It wins over `claude.env` |
@@ -288,7 +305,7 @@ an update makes one.
 | `squirrel-rollback` | Switches back to the previous release. Run it again to go forward |
 | `squirrel-status` | Release, services, `/health`, newest backup, the OAuth callback URLs |
 | `squirrel-backup` | A `pg_dump` now |
-| `squirrel-setup` | Makes a new setup key, opens the app port to the subnet of `eth0` for 24 hours and prints the address and the key. On a server with an admin it asks first: this is the way back in when no admin can sign in. The steps on the setup page are not there yet |
+| `squirrel-setup` | Makes a new setup key, opens the app port to the subnet of `eth0` for 24 hours and prints the address and the key. On a server with an admin it asks first: this is the way back in when no admin can sign in. |
 | `bash /usr/local/lib/squirrel/squirrel.sh wait-quiet <seconds>` | Waits until no job runs, for example before an update (`0` = check once). Exit 0 quiet, 1 still busy (prints the kind of each running job and the time since it was queued), 2 the check failed |
 
 From the host, `pct exec <ctid> --` has no `/usr/local/bin` in its PATH. Use the full path, for example `pct exec <ctid> -- /usr/local/bin/squirrel-status`.
@@ -330,7 +347,7 @@ Without `--from`, the release does not change. The installer restarts `squirrel-
 pct exec <ctid> -- env SQUIRREL_HOSTNAME=squirrel.example.com bash /usr/local/lib/squirrel/squirrel-install.sh
 ```
 
-In `pct enter <ctid>`, the same command without `env` asks every question and shows the current value as the default.
+In `pct enter <ctid>`, the same command without `env` asks for the nginx address and the port, with the current value as the default.
 
 An admin can also save the public host address, the logins, the Claude Code token and the media settings on the Settings page. A saved value wins over the files that the installer writes, so a re-run has no effect on that value while it is saved (README.md, "Stored settings and precedence"). A saved public address does not change nginx or the OAuth apps: change those yourself.
 

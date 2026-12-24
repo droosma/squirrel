@@ -14,6 +14,7 @@
 #   squirrel.sh browser   installs agent-browser and the pinned Chrome it drives (x86_64 only), the browser child user and worker.env lines (runtime runs it too)
 #   squirrel.sh utf8      converts a SQL_ASCII database to UTF8 (a no-op on a UTF8 database; runtime and squirrel-update run it too)
 #   squirrel-setup        makes a new setup key, opens the app port to the subnet of eth0 and prints the address and the key (D126, D127)
+#                         (--if-no-admin, for squirrel-install.sh: does nothing on a server with an admin)
 #   squirrel.sh close-setup    closes that port again (the request of the web host)
 #   squirrel.sh setup-expire   closes it when it has been open for 24 hours (squirrel-setup-close.timer runs it)
 #   squirrel.sh requests  runs the root actions that the web host asked for (squirrel-requests.service runs it, D121)
@@ -543,7 +544,7 @@ new_setup_key() {
 # The key is printed with builtins only: never on a command line, never in a log (D124).
 cmd_setup() {
     local subnet address port key answer rc=0
-    [ $# = 0 ] || die "usage: squirrel-setup"
+    case "$*" in "" | --if-no-admin) ;; *) die "usage: squirrel-setup" ;; esac
     [ "$(id -u)" = 0 ] || die "run as root"
     load_env
     port="${SQUIRREL_PORT:-8080}"
@@ -553,6 +554,7 @@ cmd_setup() {
     key="$(new_setup_key)" || rc=$?
     # 3: an active admin exists. This is the way back in when no admin can sign in (D127).
     if [ "$rc" = 3 ]; then
+        if [ "${1:-}" = --if-no-admin ]; then return 0; fi
         read -r -p "This server has an admin. Open setup again? [y/N] " answer || answer=""
         [[ "$answer" =~ ^[Yy]$ ]] || die "setup stays closed"
         rc=0

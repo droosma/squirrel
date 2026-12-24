@@ -13,8 +13,10 @@
 # A failed check stops the install before any package is installed, so no app runs.
 # On a terminal, without --update: the script first lists the running containers with the tag squirrel that have Squirrel,
 # and offers update (default), new or cancel. Without a terminal there is no menu: an install needs --yes, an update --update.
-# A new install asks for each value that no variable gives, checks every value (also one from a variable), prints a summary
-# without secrets and asks "Continue? [y/N]" before it changes anything. --yes skips that question.
+# A new install asks for the container id, the storage, the network, the nginx address, the port and the backup job, when
+# no variable gives them. It checks every value (also one from a variable), prints a summary without secrets and asks
+# "Continue? [y/N]" before it changes anything. --yes skips that question. The host name, the logins, the allowed users and
+# the Claude token come from the SQUIRREL_* variables, else the install ends with a setup address and key for the browser.
 # Without --version, an install with --tarball takes the tag from the file name. Without --tarball it takes RELEASE_TAG,
 # else the newest GitHub Release.
 # Install: the container downloads the GitHub Release with this tag, or gets --tarball (a local
@@ -349,7 +351,6 @@ check_env() {
 # Without a terminal nothing can be asked: names everything that an install still needs.
 check_required() {
     local missing=()
-    [ -n "${SQUIRREL_HOSTNAME:-}" ] || missing+=(SQUIRREL_HOSTNAME)
     [ -n "${SQUIRREL_NGINX_IP:-}" ] || missing+=(SQUIRREL_NGINX_IP)
     if [ -n "${SQUIRREL_MS_CLIENT_ID:-}" ] && [ -z "${SQUIRREL_MS_CLIENT_SECRET:-}" ]; then missing+=(SQUIRREL_MS_CLIENT_SECRET); fi
     if [ -n "${SQUIRREL_GH_CLIENT_ID:-}" ] && [ -z "${SQUIRREL_GH_CLIENT_SECRET:-}" ]; then missing+=(SQUIRREL_GH_CLIENT_SECRET); fi
@@ -398,16 +399,11 @@ ask_config() {
     prompt_valid var_net "Network: dhcp or a static address such as 192.168.1.50/24" dhcp valid_net
     # Without a terminal, check_required has asked for the gateway of a static address.
     if [ "$var_net" != dhcp ]; then prompt_valid var_gateway "Gateway" "" valid_ipv4; fi
-    prompt_valid SQUIRREL_HOSTNAME "Public host name (for example squirrel.example.com)" "" valid_host
     prompt_valid SQUIRREL_NGINX_IP "nginx IP address (the only source the firewall lets in)" "" valid_ipv4
     prompt_valid SQUIRREL_PORT "App port" 8080 valid_port
-    prompt_valid SQUIRREL_MS_CLIENT_ID "Microsoft client id (empty: no Microsoft login)" "" valid_text
-    if [ -n "$SQUIRREL_MS_CLIENT_ID" ]; then prompt_valid SQUIRREL_MS_CLIENT_SECRET "Microsoft client secret" "" valid_secret secret; fi
-    prompt_valid SQUIRREL_GH_CLIENT_ID "GitHub client id (empty: no GitHub login)" "" valid_text
-    if [ -n "$SQUIRREL_GH_CLIENT_ID" ]; then prompt_valid SQUIRREL_GH_CLIENT_SECRET "GitHub client secret" "" valid_secret secret; fi
-    prompt_valid SQUIRREL_ALLOWED_USERS "Allowed users, provider:userId comma-separated (empty: set it after the first login)" "" valid_users
-    prompt_valid SQUIRREL_MEDIA "Media (reels, podcasts, transcripts): on or off" off valid_onoff
-    prompt_valid SQUIRREL_CLAUDE_TOKEN "Claude Code token from 'claude setup-token' (empty: summaries wait as blocked-auth)" "" valid_token secret
+    # Only a client id from a variable asks for its secret: everything else is set in the setup page.
+    if [ -n "${SQUIRREL_MS_CLIENT_ID:-}" ]; then prompt_valid SQUIRREL_MS_CLIENT_SECRET "Microsoft client secret" "" valid_secret secret; fi
+    if [ -n "${SQUIRREL_GH_CLIENT_ID:-}" ]; then prompt_valid SQUIRREL_GH_CLIENT_SECRET "GitHub client secret" "" valid_secret secret; fi
     if [ "$var_backup" = ask ]; then var_backup=""; fi
     prompt_valid var_backup "Daily vzdump backup job ($var_backup_schedule, storage $var_backup_storage): yes or no" no valid_backup
     case "$var_backup" in y | Y | yes) check_content var_backup_storage backup ;; esac
@@ -421,6 +417,13 @@ ask_config() {
     )
 }
 
+# The rule of needs_setup in squirrel-install.sh: no complete login with an allowed user.
+needs_setup() {
+    [ -z "${SQUIRREL_ALLOWED_USERS:-}" ] && return 0
+    { [ -z "${SQUIRREL_MS_CLIENT_ID:-}" ] || [ -z "${SQUIRREL_MS_CLIENT_SECRET:-}" ]; } \
+        && { [ -z "${SQUIRREL_GH_CLIENT_ID:-}" ] || [ -z "${SQUIRREL_GH_CLIENT_SECRET:-}" ]; }
+}
+
 # What the install will do. A secret shows only as set or not set.
 summary() {
     local net="$var_net" name
@@ -431,20 +434,17 @@ summary() {
     row "Container id" "${var_ctid:-next free}"
     row "Resources" "$var_cpu CPU, $var_ram MB RAM, $var_disk GB disk on $var_storage"
     row "Network" "$net"
-    row "Public host name" "$SQUIRREL_HOSTNAME"
+    row "Public host name" "${SQUIRREL_HOSTNAME:-not set}"
     row "nginx address" "$SQUIRREL_NGINX_IP"
     row "App port" "$SQUIRREL_PORT"
     for name in MS:Microsoft GH:GitHub; do
         local id="SQUIRREL_${name%:*}_CLIENT_ID" secret="SQUIRREL_${name%:*}_CLIENT_SECRET"
-        if [ -n "${!id}" ]; then
-            row "${name#*:} login" "client id ${!id}, secret ${!secret:+set}"
-        else
-            row "${name#*:} login" "off"
-        fi
+        if [ -n "${!id:-}" ]; then row "${name#*:} login" "client id ${!id}, secret ${!secret:+set}"; fi
     done
-    row "Allowed users" "${SQUIRREL_ALLOWED_USERS:-none: every login gets 403}"
-    row "Media" "$SQUIRREL_MEDIA"
-    row "Claude token" "$([ -n "$SQUIRREL_CLAUDE_TOKEN" ] && echo set || echo "not set")"
+    if [ -n "${SQUIRREL_ALLOWED_USERS:-}" ]; then row "Allowed users" "$SQUIRREL_ALLOWED_USERS"; fi
+    row "Media" "${SQUIRREL_MEDIA:-off}"
+    if [ -n "${SQUIRREL_CLAUDE_TOKEN:-}" ]; then row "Claude token" set; fi
+    row "Setup page" "$(needs_setup && echo "yes: the install ends with its address and key" || echo "no: login and allowed users are given")"
     if [ -n "${SQUIRREL_AZURE_SPEECH_KEY:-}" ]; then row "Azure Speech key" set; fi
     case "$var_backup" in
         y | Y | yes) row "Backup job" "daily at $var_backup_schedule on $var_backup_storage" ;;
@@ -731,6 +731,9 @@ start() {
     backup_job
     msg "$APP is installed in LXC $CTID. Shell: pct enter $CTID. Status: pct exec $CTID -- /usr/local/bin/squirrel-status"
     echo "    Point nginx at the container address, port ${SQUIRREL_PORT}. See deploy/proxmox/README.md."
+    if needs_setup; then
+        echo "    Finish in the browser: open the setup address above and enter the key. A new key: pct exec $CTID -- /usr/local/bin/squirrel-setup"
+    fi
 }
 
 parse_args "$@"

@@ -51,18 +51,11 @@ repack "$V2"
 repack "$V3"
 repack "$V4"
 
-echo "== Starting the containers"
-cleanup
-docker build -q -t squirrel-lxc-emu -f deploy/test/lxc-emulation.Dockerfile deploy/test >/dev/null
-docker network create --subnet 172.31.250.0/24 "$NET" >/dev/null
-docker run -d --name "$LXC" --hostname squirrel --network "$NET" --ip "$LXC_IP" --cap-add NET_ADMIN --memory 4g --cgroupns=private --security-opt writable-cgroups=true --tmpfs /run --tmpfs /run/lock squirrel-lxc-emu >/dev/null
-# The two stand-ins below are Alpine only because the image is small and has busybox httpd. They are test helpers, not the product OS (D87).
-docker run -d --name squirrel-nginx --network "$NET" --ip "$NGINX_IP" alpine:3.25 sleep infinity >/dev/null
-# Another LAN host with a web server: the LXC must not reach it (INST-3).
-docker run -d --name squirrel-other --network "$NET" --ip "$OTHER_IP" alpine:3.25 sleep infinity >/dev/null
-timeout 120 docker exec squirrel-nginx apk add -q curl
-timeout 120 docker exec squirrel-other apk add -q curl busybox-extras
-docker exec -d squirrel-other sh -c 'mkdir -p /www && echo lan > /www/index.html && exec httpd -f -p 8081 -h /www'
+start_lxc() {
+    docker run -d --name "$LXC" --hostname squirrel --network "$NET" --ip "$LXC_IP" --cap-add NET_ADMIN --memory 4g --cgroupns=private --security-opt writable-cgroups=true --tmpfs /run --tmpfs /run/lock squirrel-lxc-emu >/dev/null
+}
+# prepare_lxc: the resolver, the release tarballs and the install scripts.
+prepare_lxc() {
 # Docker only: the container's resolver 127.0.0.11 works through NAT rules in the container, and nftables'
 # "flush ruleset" removes them. A Proxmox LXC has a real resolver, so use Docker's upstream resolver directly.
 # On a GitHub runner that resolver is the host's loopback stub (127.0.0.53), which the container cannot reach: use 1.1.1.1
@@ -75,6 +68,20 @@ docker cp deploy/proxmox/install/squirrel.sh "$LXC:/root/"
 # other-artifact.sigstore.json: the real attestation bundle of squirrel-extension-0.0.0-dev.1.4e710cd.zip from the manual
 # release.yml run 46441497798 (refs/heads/main). cosign must refuse it for the test tarballs (another digest and ref).
 docker cp deploy/test/other-artifact.sigstore.json "$LXC:/root/"
+}
+echo "== Starting the containers"
+cleanup
+docker build -q -t squirrel-lxc-emu -f deploy/test/lxc-emulation.Dockerfile deploy/test >/dev/null
+docker network create --subnet 172.31.250.0/24 "$NET" >/dev/null
+start_lxc
+# The two stand-ins below are Alpine only because the image is small and has busybox httpd. They are test helpers, not the product OS (D87).
+docker run -d --name squirrel-nginx --network "$NET" --ip "$NGINX_IP" alpine:3.25 sleep infinity >/dev/null
+# Another LAN host with a web server: the LXC must not reach it (INST-3).
+docker run -d --name squirrel-other --network "$NET" --ip "$OTHER_IP" alpine:3.25 sleep infinity >/dev/null
+timeout 120 docker exec squirrel-nginx apk add -q curl
+timeout 120 docker exec squirrel-other apk add -q curl busybox-extras
+docker exec -d squirrel-other sh -c 'mkdir -p /www && echo lan > /www/index.html && exec httpd -f -p 8081 -h /www'
+prepare_lxc
 check "sshd runs before the install (template stand-in)" lxc "pgrep sshd"
 
 echo "== Provenance check before the install (D55)"
@@ -95,7 +102,8 @@ check "cosign is the pinned v2.6.6 (--new-bundle-format)" lxc "cosign version 2>
 echo "== Installing $V1 (unattended)"
 # The test tarballs are built here, so they have no attestation: --skip-provenance (the checks above cover cosign).
 # The first install downloads the .NET runtime, PostgreSQL and Claude Code: allow 15 minutes.
-installer "--from $V1_FILE --skip-provenance" || fail "install exits 0"
+install_output="$(installer "--from $V1_FILE --skip-provenance")" || fail "install exits 0"
+printf '%s\n' "$install_output"
 
 # Requests from nginx carry the public host name, like the nginx config in deploy/proxmox/README.md (AllowedHosts, INST-4).
 web() { from_nginx "curl -s -H 'Host: $HOST' $*"; }
@@ -160,6 +168,10 @@ pg_sql() { docker exec -i "$LXC" su -s /bin/sh postgres -c "psql -q -v ON_ERROR_
 db_enc() { pg_sql "SELECT pg_encoding_to_char(encoding) || '|' || datcollate || '|' || datctype FROM pg_database WHERE datname = 'squirrel'"; }
 check "a fresh install creates the database as UTF8 | C.UTF-8 | C.UTF-8 (#429)" [ "$(db_enc)" = 'UTF8|C.UTF-8|C.UTF-8' ]
 check "/health is 200 from nginx" healthy
+no_setup_port() { lxc "[ ! -e /etc/nftables.d/squirrel-setup.nft ] && ! nft list chain inet filter input | grep -q squirrel-setup"; }
+check "with a login and an allowed user the installer opens no setup port" no_setup_port
+no_key() { ! grep -q 'Setup is open\|Key:' <<< "$install_output"; }
+check "with a login and an allowed user the installer prints no setup key" no_key
 check "/health from nginx shows the status only" sh -c "[ \"\$(timeout 60 docker exec squirrel-nginx curl -s -H 'Host: $HOST' http://$LXC_IP:8080/health)\" = '{\"status\":\"healthy\"}' ]"
 check "/health: store, queue, migrations, worker and disk healthy" health_has '"checks":{"store":"healthy","queue":"healthy","migrations":"healthy","worker":"healthy","disk":"healthy"}'
 check "anonymous POST /api/captures is 401 without Location" anonymous_post_is_401
@@ -278,6 +290,7 @@ backfill_done() {
     echo "items without an owner / owner-backfill jobs: $left"; lxc "tail -n 15 /var/log/squirrel/worker.log"; return 1
 }
 check "the owner backfill ran after the update and left no job" backfill_done
+check "the update opens no setup port" no_setup_port
 check "the queue row survived the update" health_has '"queue":{"depth":0,"poisoned":1}'
 # Both use the current release ($V2), which squirrel-update would accept as "already current" without the checks.
 # --skip-provenance: only the checksum can stop these two.
@@ -528,6 +541,68 @@ check "healthy fails while squirrel-web is stopped" fails healthy
 lxc "systemctl start squirrel-web"
 for _ in $(seq 30); do healthy >/dev/null 2>&1 && break; sleep 2; done
 check "healthy passes again after squirrel-web starts" healthy
+
+echo "== An install without any SQUIRREL_* login or host name ends with the setup address and key"
+docker rm -f "$LXC" >/dev/null
+start_lxc
+prepare_lxc >/dev/null
+install_env="SQUIRREL_NGINX_IP=$NGINX_IP"
+install_output="$(installer "--from $V1_FILE --skip-provenance")" || fail "the install without a login exits 0"
+setup_key="$(sed -n 's/^ *Key: *\([0-9a-f]\{32\}\)$/\1/p' <<< "$install_output")"
+echo "--- the last lines of the install"
+printf '%s\n' "${install_output//${setup_key:-nokey}/<key>}" | tail -n 8
+echo "---"
+check "the output ends with the setup address" grep -qx " *Address: http://$LXC_IP:8080/setup" <<< "$(tail -n 2 <<< "$install_output")"
+check "the output ends with the key" test -n "$setup_key" -a "$(tail -n 1 <<< "$install_output" | tr -d ' ')" = "Key:$setup_key"
+check "squirrel-web and squirrel-worker are healthy" health_has '"checks":{"store":"healthy","queue":"healthy","migrations":"healthy","worker":"healthy","disk":"healthy"}'
+check "AllowedHosts is * without a host name" lxc "grep -qx \"AllowedHosts='\*'\" /etc/squirrel/squirrel.env"
+check "no login and no allow-list in the files" lxc "! grep -qE '^(Auth__AllowedUsers|Auth__GitHub__|Auth__Microsoft__|SQUIRREL_HOSTNAME)' /etc/squirrel/squirrel.env"
+
+# The walk of the setup page, from a host of the subnet, by the IP address of the server.
+# setup_curl <curl args>: prints the body and, on the last line, the status.
+setup_curl() { timeout 60 docker exec squirrel-other curl -s --max-time 20 -b /tmp/jar -c /tmp/jar -w '\n%{http_code}' "$@"; }
+json=(-H 'content-type: application/json')
+answers() { # answers <status> <curl args>
+    local status="$1" out; shift
+    out="$(setup_curl "$@")" || { echo "$out"; return 1; }
+    echo "$out"
+    [ "$(tail -n 1 <<< "$out")" = "$status" ]
+}
+base="http://$LXC_IP:8080"
+echo "--- the walk"
+walk() { # walk <name> <status> <curl args>
+    local name="$1" status="$2" out; shift 2
+    if out="$(answers "$status" "$@")"; then pass "$name"; else fail "$name"; fi
+    printf '%s\n' "$out" | tail -n 3 | cut -c 1-200 | sed 's/^/      /'
+}
+walk "setup: /setup answers in the subnet" 200 -o /dev/null "$base/setup"
+check "setup: nginx gets 404" sh -c "[ \"\$(timeout 30 docker exec squirrel-nginx curl -s -o /dev/null -w '%{http_code}' $base/setup)\" = 404 ]"
+walk "setup: unlock with the key" 200 "${json[@]}" -d "{\"key\":\"$setup_key\"}" "$base/setup/unlock"
+walk "setup: save the settings" 200 "${json[@]}" -X PUT -d "{\"settings\":{\"publicAddress\":\"https://$HOST\",\"github.clientId\":\"walk-client\",\"github.clientSecret\":\"walk-secret\"}}" "$base/setup/settings"
+started="$(lxc "systemctl show -p ActiveEnterTimestampMonotonic squirrel-web")"
+walk "setup: apply" 202 "${json[@]}" -X POST "$base/setup/apply"
+restarted() {
+    for _ in $(seq 45); do
+        [ "$(lxc "systemctl show -p ActiveEnterTimestampMonotonic squirrel-web")" != "$started" ] && healthy >/dev/null 2>&1 && return 0
+        sleep 2
+    done
+    healthy
+}
+check "setup: the web host restarts and is healthy with the public host name" restarted
+walk "setup: the session is still valid after the restart" 200 "$base/setup/state"
+check "setup: after apply another Host header is 400" sh -c "[ \"\$(timeout 30 docker exec squirrel-nginx curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' $base/health)\" = 400 ]"
+
+echo "== A second run without an admin keeps the values and prints a new key"
+kept="$(lxc "cat /etc/squirrel/squirrel.env /etc/squirrel/claude.env")"
+second="$(timeout 600 docker exec "$LXC" bash /usr/local/lib/squirrel/squirrel-install.sh </dev/null 2>&1)" || fail "the second run exits 0"
+check "the second run changes no value" [ "$(lxc "cat /etc/squirrel/squirrel.env /etc/squirrel/claude.env")" = "$kept" ]
+check "the second run ends with a key" grep -q 'Key: *[0-9a-f]\{32\}' <<< "$(tail -n 1 <<< "$second")"
+# With an admin (as the sign-in of the wizard makes one) a run leaves setup alone.
+lxc "bash /usr/local/lib/squirrel/squirrel.sh close-setup >/dev/null"
+lxc "su -s /bin/sh postgres -c \"psql -q -v ON_ERROR_STOP=1 squirrel -c \\\"INSERT INTO users (provider, user_id, role, status, created_at) VALUES ('github', '42', 'admin', 'active', now())\\\"\""
+third="$(timeout 600 docker exec "$LXC" bash /usr/local/lib/squirrel/squirrel-install.sh </dev/null 2>&1)" || fail "the run with an admin exits 0"
+third_quiet() { ! grep -q 'Setup is open\|Key:' <<< "$third" && lxc "[ ! -e /etc/nftables.d/squirrel-setup.nft ]"; }
+check "a run on a server with an admin opens no setup" third_quiet
 
 echo "== ct/squirrel.sh on the Proxmox host (dry run: no Proxmox here)"
 ct_dry() { env SQUIRREL_HOSTNAME="$HOST" SQUIRREL_NGINX_IP="$NGINX_IP" var_backup=no bash deploy/proxmox/ct/squirrel.sh --dry-run "$@" </dev/null 2>&1; }

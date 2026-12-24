@@ -9,8 +9,11 @@
 # Without --version and --from, a second run only applies the config (the installer is kept in /usr/local/lib/squirrel/).
 #
 # Config, first match wins: environment variables or the answers file (written by ct/squirrel.sh, deleted after reading),
-# then the values in the current env files, then a prompt (only on a terminal), then the default.
-#   SQUIRREL_HOSTNAME        public host name, for example squirrel.example.com (required). Also the only allowed Host header
+# then the values in the current env files, then the default. On a terminal it asks only for the nginx address and the port.
+# Without a complete login and an allowed user, and without an admin, it ends with squirrel-setup: the setup address and
+# key, with which the login, the public address and the Claude token are set in the browser (D126, D127).
+#   SQUIRREL_HOSTNAME        public host name, for example squirrel.example.com (optional). When set, the only allowed Host
+#                            header; else every Host passes until the setup page stores the public address
 #   SQUIRREL_NGINX_IP        nginx address: the only source the firewall lets in, and ReverseProxy:KnownProxies (required)
 #   SQUIRREL_PORT            app port (default 8080)
 #   SQUIRREL_ALLOWED_USERS   comma-separated immutable ids, for example github:12345678 (D35); empty denies everyone
@@ -60,50 +63,55 @@ existing() {
     done
 }
 
-# ask VAR "prompt" [default] [secret]
-ask() {
-    local var="$1" prompt="$2" def value="${!1:-}"
-    if [ -z "$value" ]; then
-        def="$(existing "$var")"
-        def="${def:-${3:-}}"
-        if [ -t 0 ]; then
-            if [ -n "${4:-}" ]; then
-                read -r -s -p "$prompt${def:+ [keep current]}: " value
-                echo
-            else
-                read -r -p "$prompt${def:+ [$def]}: " value
-            fi
-        fi
-        value="${value:-$def}"
-    fi
+# setting VAR [default]: the environment or the answers file, else the current env files, else the default.
+setting() {
+    local var="$1" value="${!1:-}"
+    value="${value:-$(existing "$var")}"
+    value="${value:-${2:-}}"
     case "$value" in *"'"* | *$'\n'*) die "$var must not contain a single quote or a line break" ;; esac
     printf -v "$var" '%s' "$value"
 }
 
+# ask VAR "prompt" [default]: like setting, with a question on a terminal when no variable gives the value.
+ask() {
+    local var="$1" def value="${!1:-}"
+    if [ -z "$value" ] && [ -t 0 ]; then
+        def="$(existing "$var")"
+        def="${def:-${3:-}}"
+        read -r -p "$2${def:+ [$def]}: " value
+        printf -v "$var" '%s' "$value"
+    fi
+    setting "$var" "${3:-}"
+}
+
+# True when no complete login with an allowed user is configured: the setup page then asks for both.
+needs_setup() {
+    [ -z "$SQUIRREL_ALLOWED_USERS" ] && return 0
+    { [ -z "$SQUIRREL_MS_CLIENT_ID" ] || [ -z "$SQUIRREL_MS_CLIENT_SECRET" ]; } \
+        && { [ -z "$SQUIRREL_GH_CLIENT_ID" ] || [ -z "$SQUIRREL_GH_CLIENT_SECRET" ]; }
+}
+
 configure() {
-    ask SQUIRREL_HOSTNAME "Public host name (for example squirrel.example.com)"
+    setting SQUIRREL_HOSTNAME
     ask SQUIRREL_NGINX_IP "nginx IP address (the only allowed source)"
     ask SQUIRREL_PORT "App port" 8080
-    ask SQUIRREL_ALLOWED_USERS "Allowed users, comma-separated provider:userId (empty: log in first, see README)"
-    ask SQUIRREL_MS_CLIENT_ID "Microsoft client id (empty: no Microsoft login)"
-    if [ -n "$SQUIRREL_MS_CLIENT_ID" ]; then ask SQUIRREL_MS_CLIENT_SECRET "Microsoft client secret" "" secret; fi
-    ask SQUIRREL_GH_CLIENT_ID "GitHub client id (empty: no GitHub login)"
-    if [ -n "$SQUIRREL_GH_CLIENT_ID" ]; then ask SQUIRREL_GH_CLIENT_SECRET "GitHub client secret" "" secret; fi
+    setting SQUIRREL_ALLOWED_USERS
+    setting SQUIRREL_MS_CLIENT_ID
+    setting SQUIRREL_MS_CLIENT_SECRET
+    setting SQUIRREL_GH_CLIENT_ID
+    setting SQUIRREL_GH_CLIENT_SECRET
     : "${SQUIRREL_AZURE_SPEECH_ENDPOINT:=$(existing Media__AzureSpeech__Endpoint)}" # a re-run keeps the lines (D85)
     : "${SQUIRREL_AZURE_SPEECH_KEY:=$(existing Media__AzureSpeech__Key)}"
     if [ -z "${SQUIRREL_MEDIA:-}" ] && [ "$(existing Media__Enabled)" = true ]; then SQUIRREL_MEDIA=on; fi # a re-run keeps media on
-    ask SQUIRREL_MEDIA "Media (reels, podcasts, transcripts): on or off" off
+    setting SQUIRREL_MEDIA off
     : "${SQUIRREL_CLAUDE_TOKEN:=$(existing CLAUDE_CODE_OAUTH_TOKEN)}" # the token lives in claude.env under this name
-    ask SQUIRREL_CLAUDE_TOKEN "Claude Code token from 'claude setup-token' (empty: summaries wait as blocked-auth)" "" secret
-    ask SQUIRREL_EXTENSION_ORIGINS "Browser extension origins, comma-separated" "$RELEASE_EXTENSION_ORIGIN"
+    setting SQUIRREL_CLAUDE_TOKEN
+    setting SQUIRREL_EXTENSION_ORIGINS "$RELEASE_EXTENSION_ORIGIN"
 
-    [[ "$SQUIRREL_HOSTNAME" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "SQUIRREL_HOSTNAME must be a host name, for example squirrel.example.com"
+    [[ -z "$SQUIRREL_HOSTNAME" || "$SQUIRREL_HOSTNAME" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "SQUIRREL_HOSTNAME must be a host name, for example squirrel.example.com"
     [[ "$SQUIRREL_NGINX_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "SQUIRREL_NGINX_IP must be an IPv4 address"
     [[ "$SQUIRREL_MEDIA" =~ ^(on|off)$ ]] || die "SQUIRREL_MEDIA must be on or off"
     [[ "$SQUIRREL_PORT" =~ ^[0-9]+$ ]] || die "SQUIRREL_PORT must be a number"
-    if [ -z "$SQUIRREL_MS_CLIENT_ID$SQUIRREL_GH_CLIENT_ID" ]; then echo "warning: no login provider configured, nobody can log in" >&2; fi
-    if [ -z "$SQUIRREL_ALLOWED_USERS" ]; then echo "warning: the allow-list is empty, every login gets 403 until you set it" >&2; fi
-    if [ -z "$SQUIRREL_CLAUDE_TOKEN" ]; then echo "warning: no Claude Code token, every summary gets blocked-auth until you set it" >&2; fi
 }
 
 # apt_get <args>: noninteractive, keeps local config files on upgrade (nftables.conf is a dpkg conffile).
@@ -230,7 +238,9 @@ write_env() {
         line ASPNETCORE_URLS "http://0.0.0.0:$SQUIRREL_PORT"
         line DOTNET_CLI_TELEMETRY_OPTOUT 1
         # nginx sends the public host name; the scripts on the LXC call 127.0.0.1 (INST-4).
-        line AllowedHosts "$SQUIRREL_HOSTNAME;localhost;127.0.0.1"
+        # Without a host name every Host passes until the public address is stored (it then sets AllowedHosts, D118).
+        # The setup gate and the firewall protect that time.
+        if [ -n "$SQUIRREL_HOSTNAME" ]; then line AllowedHosts "$SQUIRREL_HOSTNAME;localhost;127.0.0.1"; else line AllowedHosts "*"; fi
         line Store__Provider Postgres
         line Queue__Provider Postgres
         line Postgres__ConnectionString "$connection"
@@ -448,8 +458,12 @@ main() {
     /usr/local/bin/squirrel-ytdlp-update || echo "warning: yt-dlp is not installed yet, the nightly job retries" >&2
 
     log "Done. Squirrel $(basename "$(readlink /opt/squirrel/current)") listens on port $SQUIRREL_PORT for $SQUIRREL_NGINX_IP only."
-    echo "    OAuth callback URLs: https://$SQUIRREL_HOSTNAME/signin-oidc (Microsoft), https://$SQUIRREL_HOSTNAME/signin-github (GitHub)"
+    if [ -n "$SQUIRREL_HOSTNAME" ]; then
+        echo "    OAuth callback URLs: https://$SQUIRREL_HOSTNAME/signin-oidc (Microsoft), https://$SQUIRREL_HOSTNAME/signin-github (GitHub)"
+    fi
     echo "    Commands: squirrel-status, squirrel-update, squirrel-rollback, squirrel-backup, squirrel-ytdlp-update, squirrel-media-selftest, squirrel-browser-selftest"
+    # Last, so the address and the key end the output. A server with an admin stays as it is.
+    if needs_setup; then bash "$ops" setup --if-no-admin; fi
 }
 
 main "$@"
