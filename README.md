@@ -31,6 +31,8 @@ The web host computes a SHA-256 over every file in the PWA root at startup and s
 Any change to a file in `web/` makes `sw.js` different, so the browser installs a new service worker. **Restart the host after you change `web/`.**
 `curl http://localhost:5080/version.json` shows the version. The cache is `squirrel-<version>`. Static files have `Cache-Control: no-cache`.
 
+- The pictures in `web/art/<number>/` have their own cache, `squirrel-art-<number>`: cache first, filled on first use, kept through app updates.
+  The cache never looks for a newer file. To change a picture, use a new folder number and set `ART_NUMBER` in `web/lib/art-cache.js`.
 - The page checks for an update when it opens, when it becomes visible again and every hour while visible.
 - A new version activates and reloads the page at once when it is ready within about 2 s of the page load and you did not touch the page yet.
   Otherwise it activates when you switch away from the app (the page becomes hidden). There is no prompt.

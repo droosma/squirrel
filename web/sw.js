@@ -4,9 +4,11 @@
 // 2. App shell (D44): one cache per app version. Navigations and static files come from the versioned cache, so a page
 //    and its scripts are always of one version (BUG-6). With an unknown version (no hash), everything goes to the
 //    network first, with the cached copy as the offline fallback. API calls never touch the cache.
+//    The art (/art/<number>/) has its own cache, which stays through app updates (see lib/art-cache.js).
 // 3. Updates (D44): a new version waits. The page decides when it activates (SKIP_WAITING, see lib/update.js).
 // 4. Sync: post records in state pending-sync to /api/captures (see lib/sync.js).
 //    A synced record is deleted locally. The list page shows it from the server from then on.
+import { artResponse, isStaleCache } from './lib/art-cache.js';
 import { buildCapture, STATE } from './lib/capture.js';
 import { idbStore, putRecord } from './lib/db.js';
 import { cacheNameFor, isVersioned, routeFor } from './lib/sw-rules.js';
@@ -38,6 +40,7 @@ const SHELL_FILES = [
   '/lib/access-request.js',
   '/lib/add-dialog.js',
   '/lib/after-save.js',
+  '/lib/art-cache.js',
   '/lib/ask.js',
   '/lib/capture.js',
   '/lib/db.js',
@@ -96,9 +99,9 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    // The tag cache is in IndexedDB, not in Cache Storage, so only shell caches are here.
+    // The tag cache is in IndexedDB, not in Cache Storage, so only shell and art caches are here.
     for (const key of await caches.keys()) {
-      if (key !== SHELL_CACHE) await caches.delete(key);
+      if (isStaleCache(key, SHELL_CACHE)) await caches.delete(key);
     }
     // On an update, the pages of the old worker already moved to this one. Only the first install has
     // uncontrolled pages: take them, so the first page works offline at once.
@@ -113,6 +116,9 @@ self.addEventListener('fetch', (event) => {
     method: request.method, pathname: url.pathname, sameOrigin: url.origin === self.location.origin, versioned: VERSIONED,
   });
   if (route === 'share') event.respondWith(handleShare(request));
+  else if (route === 'art') {
+    event.respondWith(artResponse({ path: url.pathname, request, cacheStorage: caches, fetchFn: fetch, keep: (write) => event.waitUntil(write) }));
+  }
   else if (route === 'network-first') event.respondWith(networkFirst(request, url.pathname));
   else if (route === 'cache-first') event.respondWith(cacheFirst(request, url.pathname));
 });

@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Added
 
+- The app has the files of the new art, in a cache of their own that stays through updates (#695). Nothing shows the art yet.
 - With media on, the text of a YouTube video starts with its description, cut to 5000 characters, so the summary and the links can use the repository or paper it names (#670). Reprocess an older video from the fetch step to add it.
 - The page `/setup` of a new self-hosted server leads through the setup: key, public address, sign-in, Claude, media, a check of the public address with the nginx block to copy, and the sign-in that makes you the admin (#612). Claude and media can be skipped. A reload returns to the first step that is not done.
 - `POST /setup/claim` of a self-hosted server gives a sign-in address with a ticket that works once for 10 minutes (#611). The person who signs in with it becomes an active admin, and the instance owner when none is set; setup is then closed and the server asks to close the setup port. A sign-in without a valid ticket gives no access. After the instance owner is stored, the web host and the worker restart.
