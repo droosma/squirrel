@@ -116,8 +116,17 @@ public enum MediaState
 /// <summary>The media state of the worker. <paramref name="Reason"/> says why it is <see cref="MediaState.Failed"/>.</summary>
 public sealed record MediaStatus(MediaState State, string? Reason = null);
 
-/// <summary>The latest heartbeat of a worker. <paramref name="Media"/> is null for a beat without a media state.</summary>
-public sealed record Heartbeat(DateTimeOffset At, MediaStatus? Media = null);
+/// <summary>
+/// Whether the server configuration of the worker sets each setting that the web host cannot read (capture contract "Settings").
+/// Never a value; null: unknown.
+/// </summary>
+public sealed record ServerSettings(bool? ClaudeToken, bool? MediaEnabled, bool? SpeechEndpoint, bool? SpeechKey);
+
+/// <summary>
+/// The latest heartbeat of a worker. <paramref name="Media"/> is null for a beat without a media state,
+/// <paramref name="Server"/> for one that says nothing of the server settings.
+/// </summary>
+public sealed record Heartbeat(DateTimeOffset At, MediaStatus? Media = null, ServerSettings? Server = null);
 
 /// <summary>The local speech model of media (D84, D129).</summary>
 public static class SpeechModel

@@ -754,6 +754,14 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("beat_at");
 
+                    b.Property<bool?>("ClaudeTokenSet")
+                        .HasColumnType("boolean")
+                        .HasColumnName("claude_token_set");
+
+                    b.Property<bool?>("MediaEnabledSet")
+                        .HasColumnType("boolean")
+                        .HasColumnName("media_enabled_set");
+
                     b.Property<string>("MediaReason")
                         .HasColumnType("text")
                         .HasColumnName("media_reason");
@@ -761,6 +769,14 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.Property<string>("MediaState")
                         .HasColumnType("text")
                         .HasColumnName("media_state");
+
+                    b.Property<bool?>("SpeechEndpointSet")
+                        .HasColumnType("boolean")
+                        .HasColumnName("speech_endpoint_set");
+
+                    b.Property<bool?>("SpeechKeySet")
+                        .HasColumnType("boolean")
+                        .HasColumnName("speech_key_set");
 
                     b.HasKey("Worker")
                         .HasName("pk_worker_heartbeats");

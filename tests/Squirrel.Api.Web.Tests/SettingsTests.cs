@@ -162,6 +162,52 @@ public sealed class SettingsTests : IDisposable
         Assert.True(settings.GetProperty("media.enabled").GetProperty("value").GetBoolean());
     }
 
+    [Theory]
+    [InlineData(0, true, "true")]
+    [InlineData(0, false, "false")]
+    [InlineData(0, null, "null")]
+    [InlineData(3, true, "null")]
+    public async Task The_worker_settings_say_what_a_fresh_heartbeat_says(int ageMinutes, bool? set, string isSet)
+    {
+        // A web host that has the values itself still shows only what the worker says of them.
+        var (host, client) = Start(("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-server-token-value-0000"), ("Media:Enabled", "true"),
+            ("Media:AzureSpeech:Endpoint", "https://server-speech.example.com"), ("Media:AzureSpeech:Key", "server-speech-key-value"));
+        await host.Services.GetRequiredService<IHeartbeatStore>().BeatAsync(WorkerHeartbeat.Pipeline,
+            new Heartbeat(DateTimeOffset.UtcNow.AddMinutes(-ageMinutes), Server: new ServerSettings(set, set, set, set)), CancellationToken.None);
+
+        var (status, body) = await Send(client, "GET", "/api/settings", Admin);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        var settings = Json(body).GetProperty("settings");
+        foreach (var name in new[] { "claude.token", "media.enabled", "speech.endpoint", "speech.key" })
+        {
+            Assert.Equal($$"""{"source":"server","isSet":{{isSet}}}""", settings.GetProperty(name).GetRawText());
+        }
+
+        Assert.DoesNotContain("sk-ant-server-token-value-0000", body);
+        Assert.DoesNotContain("server-speech", body);
+    }
+
+    [Fact]
+    public async Task Each_worker_setting_has_its_own_answer_and_a_stored_value_counts_over_it()
+    {
+        var (host, client) = Start();
+        await host.Services.GetRequiredService<IHeartbeatStore>().BeatAsync(WorkerHeartbeat.Pipeline,
+            new Heartbeat(DateTimeOffset.UtcNow, Server: new ServerSettings(false, true, false, true)), CancellationToken.None);
+
+        async Task<bool?[]> IsSet()
+        {
+            var settings = Json((await Send(client, "GET", "/api/settings", Admin)).Body).GetProperty("settings");
+            return new[] { "claude.token", "media.enabled", "speech.endpoint", "speech.key" }.Select(name =>
+                settings.GetProperty(name).GetProperty("isSet") is { ValueKind: JsonValueKind.Null } ? (bool?)null
+                    : settings.GetProperty(name).GetProperty("isSet").GetBoolean()).ToArray();
+        }
+
+        Assert.Equal([false, true, false, true], await IsSet());
+        Assert.Equal(HttpStatusCode.Accepted, (await Put(client, $$$"""{"settings":{"claude.token":"{{{Token}}}"}}""")).Status);
+        Assert.Equal([true, true, false, true], await IsSet());
+    }
+
     [Fact]
     public async Task A_save_ends_the_wait_of_a_setup_step()
     {

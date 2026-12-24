@@ -44,4 +44,22 @@ public abstract class HeartbeatStoreContract
         await store.BeatAsync("pipeline", ready, CancellationToken.None);
         Assert.Equal(ready, await store.LastBeatAsync("pipeline", CancellationToken.None));
     }
+
+    [Fact]
+    public async Task A_beat_keeps_what_it_says_of_the_server_settings_until_the_next_one()
+    {
+        var store = await EmptyStoreAsync();
+        var mixed = new Heartbeat(First, Server: new ServerSettings(null, true, false, true));
+
+        await store.BeatAsync("pipeline", mixed, CancellationToken.None);
+        Assert.Equal(mixed, await store.LastBeatAsync("pipeline", CancellationToken.None));
+
+        var other = new Heartbeat(First.AddMinutes(1), Server: new ServerSettings(true, false, true, false));
+        await store.BeatAsync("pipeline", other, CancellationToken.None);
+        Assert.Equal(other, await store.LastBeatAsync("pipeline", CancellationToken.None));
+
+        var silent = new Heartbeat(First.AddMinutes(2));
+        await store.BeatAsync("pipeline", silent, CancellationToken.None);
+        Assert.Equal(silent, await store.LastBeatAsync("pipeline", CancellationToken.None));
+    }
 }

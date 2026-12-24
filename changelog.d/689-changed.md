@@ -1,0 +1,1 @@
+- The Settings page now says "set on the server" or "not set" for the Claude token, audio and video, and the Azure speech values, when they are not saved in the app. It never shows their values. Without a running worker it says as before that a value on the server counts. (#689)

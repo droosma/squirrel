@@ -11,9 +11,12 @@ public sealed class PostgresHeartbeatStore(IDbContextFactory<SquirrelDbContext> 
         var state = beat.Media?.State.ToString().ToLowerInvariant();
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
         await db.Database.ExecuteSqlAsync($"""
-            INSERT INTO worker_heartbeats (worker, beat_at, media_state, media_reason)
-            VALUES ({worker}, {beat.At.ToUniversalTime()}, {state}, {beat.Media?.Reason})
-            ON CONFLICT (worker) DO UPDATE SET beat_at = excluded.beat_at, media_state = excluded.media_state, media_reason = excluded.media_reason
+            INSERT INTO worker_heartbeats (worker, beat_at, media_state, media_reason, claude_token_set, media_enabled_set, speech_endpoint_set, speech_key_set)
+            VALUES ({worker}, {beat.At.ToUniversalTime()}, {state}, {beat.Media?.Reason},
+                {beat.Server?.ClaudeToken}, {beat.Server?.MediaEnabled}, {beat.Server?.SpeechEndpoint}, {beat.Server?.SpeechKey})
+            ON CONFLICT (worker) DO UPDATE SET beat_at = excluded.beat_at, media_state = excluded.media_state, media_reason = excluded.media_reason,
+                claude_token_set = excluded.claude_token_set, media_enabled_set = excluded.media_enabled_set,
+                speech_endpoint_set = excluded.speech_endpoint_set, speech_key_set = excluded.speech_key_set
             """, cancellationToken);
     }
 
@@ -26,8 +29,10 @@ public sealed class PostgresHeartbeatStore(IDbContextFactory<SquirrelDbContext> 
         }
 
         // A state of a newer release is not known here.
-        return new Heartbeat(row.BeatAt, Enum.TryParse<MediaState>(row.MediaState, ignoreCase: true, out var media)
-            ? new MediaStatus(media, row.MediaReason)
-            : null);
+        var server = new ServerSettings(row.ClaudeTokenSet, row.MediaEnabledSet, row.SpeechEndpointSet, row.SpeechKeySet);
+        return new Heartbeat(
+            row.BeatAt,
+            Enum.TryParse<MediaState>(row.MediaState, ignoreCase: true, out var media) ? new MediaStatus(media, row.MediaReason) : null,
+            server == new ServerSettings(null, null, null, null) ? null : server);
     }
 }
