@@ -158,6 +158,16 @@ public sealed class LiveTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// Returns when the server has ended the connection. It disposes its socket only after the loop has dropped the client, so no
+    /// tick starts after this. A fixed delay here was too short on a busy runner.
+    /// </summary>
+    private static async Task WaitForServerToDrop(WebSocket socket)
+    {
+        // The test server reports the dropped connection as an IOException. Receive returns null when nothing happens in time.
+        await Assert.ThrowsAsync<IOException>(() => Receive(socket));
+    }
+
     private async Task WaitForCalls(int calls)
     {
         using var cts = new CancellationTokenSource(5000);
@@ -259,7 +269,7 @@ public sealed class LiveTests : IDisposable
         await WaitForCalls(1);
         await Tick(2);
         await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
-        await Task.Delay(300);
+        await WaitForServerToDrop(socket);
         var calls = store.Calls;
         time.Advance(TimeSpan.FromSeconds(5));
         await Task.Delay(100);
