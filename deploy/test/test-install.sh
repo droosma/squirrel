@@ -604,6 +604,13 @@ third="$(timeout 600 docker exec "$LXC" bash /usr/local/lib/squirrel/squirrel-in
 third_quiet() { ! grep -q 'Setup is open\|Key:' <<< "$third" && lxc "[ ! -e /etc/nftables.d/squirrel-setup.nft ]"; }
 check "a run on a server with an admin opens no setup" third_quiet
 
+echo "== An allow-list without a client id ends with the setup key"
+# An empty user table and no stored login, as on a new server: the web host makes github:42 the admin before setup runs.
+lxc "su -s /bin/sh postgres -c \"psql -q -v ON_ERROR_STOP=1 squirrel -c 'DELETE FROM users' -c 'DELETE FROM instance_settings'\""
+listed="$(timeout 600 docker exec "$LXC" env SQUIRREL_ALLOWED_USERS=github:42 bash /usr/local/lib/squirrel/squirrel-install.sh </dev/null 2>&1)" || fail "the run with an allow-list exits 0"
+check "github:42 is the admin" lxc "[ \"\$(su -s /bin/sh postgres -c \"psql -d squirrel -Atc \\\"SELECT user_id FROM users WHERE role = 'admin'\\\"\")\" = 42 ]"
+check "the run without a client id ends with a key" grep -q 'Key: *[0-9a-f]\{32\}' <<< "$(tail -n 1 <<< "$listed")"
+
 echo "== ct/squirrel.sh on the Proxmox host (dry run: no Proxmox here)"
 ct_dry() { env SQUIRREL_HOSTNAME="$HOST" SQUIRREL_NGINX_IP="$NGINX_IP" var_backup=no bash deploy/proxmox/ct/squirrel.sh --dry-run "$@" </dev/null 2>&1; }
 ct_install() { local out; if out="$(ct_dry --version v0.1.0)" && [[ "$out" == *"squirrel-setup/squirrel-install.sh"* && "$out" == *"/root/squirrel-setup --version v0.1.0"* ]]; then return 0; fi; echo "$out"; return 1; }

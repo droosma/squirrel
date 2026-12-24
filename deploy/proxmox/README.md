@@ -189,7 +189,9 @@ Setup is open to 192.168.1.0/24 for 24 hours.
 Open the address from a computer in the same subnet and enter the key. The page asks for the public address, a login, the
 Claude token and media, checks the address through nginx, and ends with the sign-in that makes you the admin (D127). A lost or
 old key: `pct exec <ctid> -- /usr/local/bin/squirrel-setup`. A second run of the installer on a server without an admin also
-makes a new key; on a server with an admin it does not. An update never opens setup.
+makes a new key; on a server with an admin it does not. One exception: when no login is configured, in the variables or in the
+app, nobody can sign in, so the run makes a key also with an admin (for example one that `SQUIRREL_ALLOWED_USERS` made).
+An update never opens setup.
 
 ## What the installer does
 

@@ -14,7 +14,7 @@
 #   squirrel.sh browser   installs agent-browser and the pinned Chrome it drives (x86_64 only), the browser child user and worker.env lines (runtime runs it too)
 #   squirrel.sh utf8      converts a SQL_ASCII database to UTF8 (a no-op on a UTF8 database; runtime and squirrel-update run it too)
 #   squirrel-setup        makes a new setup key, opens the app port to the subnet of eth0 and prints the address and the key (D126, D127)
-#                         (--if-no-admin, for squirrel-install.sh: does nothing on a server with an admin)
+#                         (--if-no-admin, for squirrel-install.sh: does nothing on a server with an admin and a login)
 #   squirrel.sh close-setup    closes that port again (the request of the web host)
 #   squirrel.sh setup-expire   closes it when it has been open for 24 hours (squirrel-setup-close.timer runs it)
 #   squirrel.sh requests  runs the root actions that the web host asked for (squirrel-requests.service runs it, D121)
@@ -541,6 +541,17 @@ new_setup_key() {
     su -s /bin/sh squirrel -c "cd '$ROOT/current/app' && exec dotnet Squirrel.Api.Web.dll new-setup-key $*"
 }
 
+# True when a provider has a client id and a secret, in squirrel.env (load_env) or in the stored settings. Only the names of
+# the stored settings are read: the values are encrypted.
+has_login() {
+    local stored
+    stored="$(su -s /bin/sh postgres -c "psql -XtAq -v ON_ERROR_STOP=1 -d squirrel -c 'SELECT name FROM instance_settings'")" \
+        || die "cannot read the stored settings"
+    part() { [ -n "${!1:-}" ] || grep -qxF "$2" <<<"$stored"; }
+    { part Auth__Microsoft__ClientId microsoft.clientId && part Auth__Microsoft__ClientSecret microsoft.clientSecret; } \
+        || { part Auth__GitHub__ClientId github.clientId && part Auth__GitHub__ClientSecret github.clientSecret; }
+}
+
 # The key is printed with builtins only: never on a command line, never in a log (D124).
 cmd_setup() {
     local subnet address port key answer rc=0
@@ -554,9 +565,13 @@ cmd_setup() {
     key="$(new_setup_key)" || rc=$?
     # 3: an active admin exists. This is the way back in when no admin can sign in (D127).
     if [ "$rc" = 3 ]; then
-        if [ "${1:-}" = --if-no-admin ]; then return 0; fi
-        read -r -p "This server has an admin. Open setup again? [y/N] " answer || answer=""
-        [[ "$answer" =~ ^[Yy]$ ]] || die "setup stays closed"
+        if [ "${1:-}" = --if-no-admin ]; then
+            # Without a login no admin can sign in, for example one that SQUIRREL_ALLOWED_USERS made: open setup.
+            if has_login; then return 0; fi
+        else
+            read -r -p "This server has an admin. Open setup again? [y/N] " answer || answer=""
+            [[ "$answer" =~ ^[Yy]$ ]] || die "setup stays closed"
+        fi
         rc=0
         key="$(new_setup_key --reopen)" || rc=$?
     fi
