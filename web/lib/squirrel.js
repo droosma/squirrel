@@ -20,7 +20,8 @@ export function squirrelFor(status) {
 // Pictures of a stashed row so far. Its animation plays once, so each new picture needs a new address to start again.
 let plays = 0;
 
-export function squirrelArt(doc, state, width) {
+// still: the picture without movement, for a row that did not change while it was on screen.
+export function squirrelArt(doc, state, width, { still = false } = {}) {
   if (!Object.hasOwn(VOICE, state)) throw new Error(`Unknown squirrel state: ${state}`);
   const picture = doc.createElement('picture');
   picture.setAttribute('class', `squirrel squirrel-${state}`);
@@ -35,6 +36,6 @@ export function squirrelArt(doc, state, width) {
   picture.appendChild(source);
   picture.appendChild(img);
   // Last: an img that gets its address before it is next to the source loads the animation also with reduced motion.
-  img.setAttribute('src', `/art/${ART_NUMBER}/${state}.webp${state === 'stashed' ? `?${++plays}` : ''}`);
+  img.setAttribute('src', still ? source.getAttribute('srcset') : `/art/${ART_NUMBER}/${state}.webp${state === 'stashed' ? `?${++plays}` : ''}`);
   return picture;
 }

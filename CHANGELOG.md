@@ -18,6 +18,9 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 - The list of users of an updated server shows a name for a user that the first start copied from `Auth__AllowedUsers`, not only an id: the server stores the GitHub login or the Microsoft user name when that user signs in (#738). A user who is still signed in logs out and in again to get it.
 - When a client closes the live updates socket, the server now answers with its own close frame, so the client sees a normal closure (#730).
 - On the list page, an edit form that opens before the tag list is loaded now gets the tag suggestions when the list arrives (#745).
+- A first visit of the list with a failed link stays below 1 MB of images: a row that already has a problem when the page shows it has a still squirrel, and it moves only when a link fails while you watch (#705).
+- On a phone, Add sits next to the account menu again, and the list no longer scrolls sideways with text at 200% (#705). Titles and status texts of a card follow the text size of the browser.
+- As in the design, the forest picture fades into the page, "Saved" and the other headings have the storybook letter, and "Saved" is large on a phone too (#705).
 
 ### Changed
 

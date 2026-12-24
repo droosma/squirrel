@@ -114,3 +114,13 @@ test('proof shots at 390 px and 1280 px, light and dark (SHOT only)', async (t) 
   }
   await media('prefers-reduced-motion', 'no-preference');
 });
+
+test('a row that loads with a problem shows a still picture; a row that fails on screen moves', async () => {
+  const src = (id) => p.evaluate(`${row(id)}.querySelector('picture.squirrel-stuck img').getAttribute('src')`);
+  mock.seed(items([['failed'], ['processing']]));
+  await open(2);
+  assert.equal(await src('failed'), '/art/1/stuck-still.webp');
+  Object.assign(mock.state.items.get('processing'), { status: 'failed', steps: [{ step: 'fetch', status: 'failed', runId: 'r1' }] });
+  await p.waitFor(`${row('processing')}.querySelector('picture.squirrel-stuck') !== null`, { what: 'the failure', timeout: 20000 });
+  assert.equal(await src('processing'), '/art/1/stuck.webp');
+});
