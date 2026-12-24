@@ -139,18 +139,18 @@ public sealed class PipelineRunner(
         return await SetStatusAsync(item.Id, i => i with { Status = CaptureStatus.Summarised, Summary = context.Summary ?? i.Summary, Links = context.Links ?? i.Links, DisplayTitle = DisplayTitleFor(context.Links ?? i.Links, context.Get(Artifacts.SummaryTitle), context.Title) }, CaptureStatus.Summarised, cancellationToken);
     }
 
-    /// <summary>The list heading (D60, D62): the first confirmed link title, else the summary title, else the extracted title cut to 200 characters, else null.</summary>
+    /// <summary>The list heading (D60, D62, D138): the summary title, else the first confirmed link title, else the extracted title cut to 200 characters, else null.</summary>
     internal static string? DisplayTitleFor(IReadOnlyList<ItemLink>? links, string? summaryTitle, string? extracted)
     {
+        if (!string.IsNullOrWhiteSpace(summaryTitle))
+        {
+            return summaryTitle.Trim();
+        }
+
         var repo = links?.FirstOrDefault(l => l.Status == LinkStatus.Confirmed)?.Title;
         if (!string.IsNullOrWhiteSpace(repo))
         {
             return repo;
-        }
-
-        if (!string.IsNullOrWhiteSpace(summaryTitle))
-        {
-            return summaryTitle.Trim();
         }
 
         var title = extracted?.Trim();
