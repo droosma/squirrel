@@ -45,6 +45,7 @@ const SHELL_FILES = [
   '/lib/capture.js',
   '/lib/db.js',
   '/lib/draft.js',
+  '/lib/found.js',
   '/lib/list-api.js',
   '/lib/live.js',
   '/lib/page.js',

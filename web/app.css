@@ -209,6 +209,14 @@ a.url:hover, a.url:focus-visible { text-decoration: underline; }
 .note { font-style: italic; white-space: pre-wrap; }
 .summary, .shared-text { white-space: pre-wrap; }
 .links { list-style: none; padding: 0; margin: 0.5rem 0; }
+/* Tools and Related (list.js showFound). Long names and repositories wrap, so a phone does not scroll sideways. */
+.tools, .related { margin-top: 0.5rem; overflow-wrap: anywhere; }
+.item .section-head { font-weight: 600; font-size: 0.85rem; }
+.tools ul, .related ul { list-style: none; padding: 0; margin: 0; }
+.tools li, .related li { padding: 0.25rem 0; }
+.tool-name { margin-right: 0.25rem; }
+.tool-guess { color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
+.meta .found-via { max-width: 100%; overflow-wrap: anywhere; color: var(--accent); }
 .error, .warning { color: var(--warn); }
 .hint { margin: 0.25rem 0; font-size: 0.85rem; color: var(--muted); text-align: right; }
 .status { color: var(--muted); }

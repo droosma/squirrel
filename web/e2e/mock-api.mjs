@@ -194,8 +194,8 @@ export function createMockApi() {
   // Counts: total and sourceType ignore their own facet; a value with count 0 is absent (contract v4).
   const byFacet = (items, params, key) => items.filter((i) => !params.has(key) || params.getAll(key).includes(i[key]));
 
-  // Contract v3: list items and PATCH responses have no text and no steps (BUG-9).
-  function listItem({ text, steps, ...rest }) {
+  // Contract v3: list items and PATCH responses have no text and no steps (BUG-9), and (v17) no related.
+  function listItem({ text, steps, related, ...rest }) {
     const suggested = steps.find((s) => s.step === 'summarise')?.result?.suggestedTags;
     return { ...rest, suggestedTags: suggested ?? null };
   }
