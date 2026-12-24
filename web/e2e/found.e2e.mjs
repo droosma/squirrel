@@ -127,6 +127,23 @@ test('a poll adds the tools of a running item and keeps an opened list open', as
   assert.equal((await toolRows('reel')).length, 6);
 });
 
+test('parts that arrive in a later poll take the same order as after a reload, and the focus stays', async () => {
+  const other = { url: 'https://example.com/post', status: 'confirmed', title: 'A post' }; // no tool covers it
+  Object.assign(mock.state.items.get('reel'), { status: 'processing', tools: null, summary: null, links: [other], foundVia: { id: 'video', title: 'Agents in the terminal' } });
+  await open('?item=reel');
+  const order = () => p.evaluate(`[...${row('reel')}.children].map((e) => e.className).filter((c) => ['summary', 'tools', 'links', 'related'].includes(c))`);
+  await p.waitFor(`${row('reel')}.querySelector('.run-progress') !== null`, { what: 'running row' });
+  assert.deepEqual(await order(), ['links', 'related']);
+  await p.evaluate(`${row('reel')}.querySelector('.found-via').focus()`);
+  Object.assign(mock.state.items.get('reel'), { tools: TOOLS });
+  await p.waitFor(`${row('reel')}.querySelector('.tools') !== null`, { what: 'tools', timeout: 10000 });
+  assert.deepEqual(await order(), ['tools', 'links', 'related']);
+  mock.state.items.get('reel').summary = REEL.summary;
+  await p.waitFor(`${row('reel')}.querySelector('p.summary') !== null`, { what: 'summary', timeout: 20000 });
+  assert.deepEqual(await order(), ['summary', 'tools', 'links', 'related']);
+  assert.equal(await p.evaluate(`document.activeElement === ${row('reel')}.querySelector('.found-via')`), true);
+});
+
 test('proof shots at 390 px and 1280 px (SHOT only)', async (t) => {
   if (!process.env.SHOT) return t.skip('SHOT not set');
   for (const w of [390, 1280]) {

@@ -679,7 +679,7 @@ function applyItem(li, item) {
   const old = li.querySelector(':scope > p.summary');
   if (!text) old?.remove();
   else if (old) old.textContent = text;
-  else tail(li).before(line('summary', text));
+  else li.querySelector(BELOW_SUMMARY).before(line('summary', text));
   showFound(li, item);
   const fresh = itemShell({ title: '', badges: [], tags: item.tags, onTag: filterByTag }).querySelector('.item-tags');
   const tags = li.querySelector('.item-tags');
@@ -693,6 +693,8 @@ function applyItem(li, item) {
   if (panel && !panel.hidden) panel.replaceChildren(...stepLines(item.steps).map((text) => line('', text, 'li')));
 }
 
+// What follows the text of a row: the parts of showFound, its run box, its suggestions or its tail. The first match is the insert point.
+const BELOW_SUMMARY = ':scope > :is(.tools, .links, .related, .run-art, .run-progress, .item-suggestions, .row-tail)';
 const TOOLS_SHOWN = 4; // the list folds the rest behind "Show all"; the page of one item shows all
 
 // Contract v17: the "found via" badge, then Tools, the other links and (on the page of one item) Related.
@@ -705,8 +707,6 @@ function showFound(li, item) {
     ['links', linksList(item)],
     ['related', itemId === null ? null : relatedSection(item)],
   ];
-  // Above what follows the text of a row: its run box, its suggestions or its tail.
-  const anchor = li.querySelector(':scope > :is(.run-art, .run-progress, .item-suggestions, .row-tail)');
   let previous = null;
   for (const [name, fresh] of parts) {
     let node = li.querySelector(`:scope > .${name}`);
@@ -718,7 +718,7 @@ function showFound(li, item) {
       if (node?.classList.contains('unfolded')) unfold(fresh);
       if (node) node.replaceWith(fresh);
       else if (previous) previous.after(fresh);
-      else li.insertBefore(fresh, anchor);
+      else li.insertBefore(fresh, li.querySelector(BELOW_SUMMARY)); // the row of serverItem has a tail already
       node = fresh;
     }
     previous = node;
@@ -729,6 +729,7 @@ function showFoundVia(li, item) {
   const source = foundViaOf(item);
   const old = li.querySelector('.meta > .found-via');
   if (!source) return old?.remove();
+  if (old?.getAttribute('href') === source.href && old.textContent === source.label) return;
   const a = itemLink(source.href, source.label);
   a.className = 'badge found-via';
   if (old) old.replaceWith(a);
