@@ -343,7 +343,7 @@ public sealed class SetupClaimTests : IDisposable
     }
 
     /// <summary>The code of the callback is the user id of the person who signs in.</summary>
-    private sealed class FakeGitHub : HttpMessageHandler
+    internal sealed class FakeGitHub : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {

@@ -172,7 +172,7 @@ public sealed class StoredSettingsTests : IDisposable
         var idle = new TaskCompletionSource();
         var asked = new TaskCompletionSource();
         var app = new Lifetime();
-        using var watcher = new SettingsWatcher(store, 0, () =>
+        using var watcher = new SettingsWatcher(store, new SettingsBaseline(0), () =>
         {
             asked.TrySetResult();
             return idle.Task;
@@ -185,6 +185,36 @@ public sealed class StoredSettingsTests : IDisposable
         idle.SetResult();
 
         await app.Stopped.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public async Task Only_a_write_that_the_process_applied_itself_counts_as_no_change(bool changedBefore, bool changedDuring, bool differs)
+    {
+        var store = new InMemorySettingsStore();
+        var baseline = new SettingsBaseline(0);
+        Task Write() => store.WriteAsync(new Dictionary<string, StoredSetting?>(), CancellationToken.None);
+        if (changedBefore)
+        {
+            await Write();
+        }
+
+        var applied = false;
+        Assert.True(await baseline.WriteAndApplyAsync(store, async () =>
+        {
+            await Write();
+            if (changedDuring)
+            {
+                await Write();
+            }
+
+            return true;
+        }, () => applied = true, CancellationToken.None));
+
+        Assert.Equal(!differs, applied);
+        Assert.Equal(differs, await baseline.DiffersAsync(store, CancellationToken.None));
     }
 
     private sealed class Lifetime : IHostApplicationLifetime

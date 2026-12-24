@@ -13,6 +13,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 - The welcome and "ask for access" views are a picture of the forest, by day or by night, with the text on a card: below the picture on a phone, on the right side on a wider screen. Of the header only the Add button and the account menu stay on these views. The setup page shows a strip of the same picture above its steps (#701).
 
+### Fixed
+
+- The server no longer restarts right after the first sign-in of a new server, so the first page stays usable (#737).
+
 ## [0.19.0] - 2026-12-24
 
 This release sets up a new server in the browser, lets admins manage users and settings in the app, makes updates safer, finds the tools and repositories in the posts you save, and gives the app the first part of its new look.
