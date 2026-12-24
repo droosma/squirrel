@@ -11,6 +11,7 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ### Added
 
+- Buttons, fields, tags, menus and dialogs of the app and the extension look and feel like real things: wooden and paper keys that move down when you press them, a visible focus ring, and menus and dialogs as cards (#698).
 - The app shows the tools of a post with their repositories (a guess says "possible match"), a "found via" badge on a found item that opens its source, and on the page of one item the related items (#676). More than four tools fold behind "Show all" in the list.
 - The API of a self-hosted server returns the tools that a post presents (`tools`), the item a found item was found via (`foundVia`) and the items that are connected (`related`), and Claude reads them through `search_items` and `get_item` (#675).
 - With a knowledge owner set, a post with tools and a saved found video or repository get tags without a tap: the tool names and up to 3 suggested tags, after your own tags (#673). This happens once, so a tag that you remove stays away. The summary now suggests broad subject tags first.

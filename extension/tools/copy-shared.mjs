@@ -11,6 +11,8 @@ export const SHARED = [
   ['web/fonts/fraunces-600.woff2', 'extension/lib/shared/fonts/fraunces-600.woff2'],
   ['web/fonts/fraunces-400-italic.woff2', 'extension/lib/shared/fonts/fraunces-400-italic.woff2'],
   ['web/art/1/dapple.webp', 'extension/lib/shared/art/1/dapple.webp'],
+  ['web/art/1/wood.webp', 'extension/lib/shared/art/1/wood.webp'],
+  ['web/art/1/paper.webp', 'extension/lib/shared/art/1/paper.webp'],
   ['web/icons/icon-192.png', 'extension/icons/icon-192.png'],
 ];
 
