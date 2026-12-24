@@ -176,7 +176,7 @@ public sealed class EntityConfirm(IKnowledgeStore knowledge, IReadOnlyList<IBook
 
     public string Name => "EntityConfirm";
 
-    public string Version => "1";
+    public string Version => "2";
 
     public string Configuration => $"maxTries={options.MaxTries}\ncatalogues={string.Join(",", catalogues.Select(c => c.GetType().Name))}";
 
@@ -266,7 +266,6 @@ public sealed class EntityConfirm(IKnowledgeStore knowledge, IReadOnlyList<IBook
     private static (string Owner, string Repo)? GitHubPath(KnowledgeEntity entity, CaptureItem item)
     {
         var url = entity.Url ?? item.Links?.FirstOrDefault(l => l.Status == LinkStatus.Confirmed && l.Title.Split('/').Last().Equals(entity.Name, StringComparison.OrdinalIgnoreCase))?.Url;
-        return Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Host is "github.com" or "www.github.com"
-            && uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries) is [var o, var r, ..] ? (o, r) : null;
+        return PageAddress.RepositoryOf(url) is { } repository ? (repository.Owner, repository.Name) : null;
     }
 }

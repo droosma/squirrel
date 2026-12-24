@@ -26,7 +26,7 @@ public sealed class ToolRepos(IClaudeCli cli, IGitHubClient github, RepoCandidat
 
     public string Name => "ToolRepos";
 
-    public string Version => "1";
+    public string Version => "2";
 
     public string Configuration =>
         $"model={options.Model}\nconfirm={ConfirmThreshold.ToString(System.Globalization.CultureInfo.InvariantCulture)}\nguess={GuessThreshold.ToString(System.Globalization.CultureInfo.InvariantCulture)}\nprompt={ToolReposPrompt.System}\nschema={ToolReposPrompt.Schema}";
@@ -149,10 +149,8 @@ public sealed class ToolRepos(IClaudeCli cli, IGitHubClient github, RepoCandidat
     {
         var lines = text.Split('\n').Select(line =>
         {
-            var repos = GitHubLinks.RepoUrl().Matches(line)
-                .Select(m => (Owner: m.Groups["owner"].Value, Repo: m.Groups["repo"].Value.TrimEnd('.').RemoveSuffix(".git")))
-                .Where(r => r.Repo.Length > 0).DistinctBy(Key).ToList();
-            var words = GitHubLinks.RepoUrl().Replace(line, " ");
+            var repos = PageAddress.Repositories(line).Select(r => (r.Owner, Repo: r.Name)).DistinctBy(Key).ToList();
+            var words = PageAddress.WithoutRepositoryUrls(line);
             var mentioned = tools.Select((t, i) => (t.Name, Index: i)).Where(t => Mentions(words, t.Name)).ToList();
             // "Claude Code" also holds "Claude": the longer name is the one the line means.
             var meant = mentioned.Where(t => !mentioned.Any(o => o.Name.Length > t.Name.Length && Mentions(o.Name, t.Name))).Select(t => t.Index).ToList();

@@ -186,7 +186,7 @@ Claude never gets tools (D21). The worker does all fetching through `SafeConnect
 **Tools** (D133, handler version 3). The structured output of `distil` also has `tools`: `{ "name", "hint" }` for each tool, repository, plugin or skill that the item itself presents or recommends, in the order of the text. A name that is only mentioned in passing is not a tool. The number is limited as the client field `tools` (capture contract "`tools` (v17)"); the rest is cut. A name is cleaned like an entity name; a blank one is dropped, and names that differ only in case are one. `hint` is the owner, maker or star count as the text gives it, at most 100 characters, or null. Each tool is also an entity: one that the model did not list becomes an entity of type `project`. The step writes the artifact `tools`: `[{ "name", "entityId", "hint" }]`, `[]` when there are none.
 
 **`repos`** (handler `ToolRepos`, D133) is an optional step after `distil` and before `confirm`, in lane `knowledge`. It gives each tool of an `instagram` or `youtube` item its repository. With no tools, or for another source type, it is `done` with an empty list and makes no request and no call.
-- A `github.com` repository URL that the text names for the tool wins without a search, after `GET /repos/<owner>/<repo>` answers 200: `confirmed`. The text names a URL for a tool when the repository name equals the tool name (letters and digits, case-insensitive; with several such URLs, the one on a line that names the tool), else when it is the only URL on a line that names this tool and no other, and its repository name is not the name of another tool. A 404 leaves the tool to the search.
+- A repository URL ("Repository addresses") that the text names for the tool wins without a search, after `GET /repos/<owner>/<repo>` answers 200: `confirmed`. The text names a URL for a tool when the repository name equals the tool name (letters and digits, case-insensitive; with several such URLs, the one on a line that names the tool), else when it is the only URL on a line that names this tool and no other, and its repository name is not the name of another tool. A 404 leaves the tool to the search.
 - For the other tools it asks GitHub twice per name: the name as one word with dashes `in:name`, and the words `in:name,description`. Only letters, digits, spaces and `-` of the name enter a query, so a name cannot add a search qualifier; a name with nothing left gives no request. It keeps at most 8 different candidates, those of the first query first; the first query takes at most 4 places when the second has enough others to fill the rest. Each candidate has: full name, description (cut to 200 characters) and stars. The client rules of "GitHub links" apply.
 - One Claude Code call for all tools together (no tools, `--json-schema`). The input block holds the summary, each tool with its hint, and its candidates; all of it is untrusted data between per-run random markers. Claude returns for each tool a candidate of that tool's list or "none", with a confidence. A name that was not offered counts as none.
 - A confidence of at least 0.8 gives `confirmed`, at least 0.5 gives `guess`, else `none` (the statuses of the client field `tools`).
@@ -195,7 +195,7 @@ Claude never gets tools (D21). The worker does all fetching through `SafeConnect
 
 **`confirm`** (handler `EntityConfirm`, D92) is an optional step after `repos`, in lane `knowledge`. It never changes an entity that has a `url` and status `unconfirmed`, a `skill` that has a `url`, or a `book` whose `url` is on `github.com`. So a guess of `repos` stays a guess and a `skill` keeps its repository, also in a run that does not run `repos` (`fromStep: confirm`).
 - `book`: Open Library and Google Books (key from the environment variable `GoogleBooks__ApiKey`; Open Library gets a descriptive User-Agent; verified 2026-12-11: unidentified 1 request/s, identified 3/s).
-- `project` with a GitHub URL: the GitHub API, as `GitHubLinks` does.
+- `project` with a GitHub URL ("Repository addresses"): the GitHub API, as `GitHubLinks` does.
 - `skill`: status `unverified`.
 - It sets the entity `url`, `status` (`confirmed`, `unconfirmed`, `unverified`) and `checked_at`. It retries with backoff on 429 and 5xx, with at least 1 s between requests. A failed lookup leaves `status` as it was and never fails the item.
 
@@ -209,7 +209,7 @@ Claude never gets tools (D21). The worker does all fetching through `SafeConnect
 | `youtube` | its `confirmed` tools and the GitHub repository URLs in the video description |
 | any other | none |
 
-A `guess` gives no item. Addresses are made canonical: `https://github.com/<owner>/<repo>` and `https://www.youtube.com/watch?v=<id>`. Other GitHub and YouTube pages are ignored, and so is the source item's own address. A URL of the text or description that ends in `…` or `...` was cut short and is ignored. For each address:
+A `guess` gives no item. GitHub URLs follow "Repository addresses". Addresses are made canonical: `https://github.com/<owner>/<repo>` and `https://www.youtube.com/watch?v=<id>`. Other GitHub and YouTube pages are ignored, and so is the source item's own address. For each address:
 
 1. Use the item of the same owner with that canonical address (owner-scoped list search, exact compare, archived items too). Such an item stays unchanged.
 2. Else, when an earlier `found` result of the source item lists the address with an `itemId` or as `deleted`, the user deleted that item: skip it (`deleted`), do not make it again. An address that was only skipped for a limit (`limit`, `daily-limit`) never had an item and is tried again.
@@ -357,7 +357,7 @@ Each step result has the fields in the client contract ("Step results"), includi
 | `GitHubLinks` | `links=2` |
 | `KnowledgeDistil` | model, text cut (`maxTextChars=8000`), candidate limit (5), merge threshold (0.8), both system prompts, both JSON schemas |
 | `ToolRepos` | model, system prompt, JSON schema, candidate limit (8), thresholds (0.8, 0.5) |
-| `FoundItems` | `Found:Enabled`, `Found:MaxPerItem`, `Found:MaxPerDay`. Handler version 2 (D136): the step applies the automatic tags and records `tagsApplied` |
+| `FoundItems` | `Found:Enabled`, `Found:MaxPerItem`, `Found:MaxPerDay`. Handler version 2 (D136): the step applies the automatic tags and records `tagsApplied`. Handler version 3: "Repository addresses" |
 | `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt, maximum new tags (`maxNewTags=3`). Handler version 4 (D79) adds the note block to the input, so items get a new config hash. The note goes into the input in its own `<<<NOTE-nonce START>>>`/`END` block after the page block, with the same nonce. It is user data and never changes the task. An item without a note (or a blank one) gets the input without the block. A note edited by PATCH is read on the next run; nothing re-runs by itself. Handler version 6 (D136): the prompt asks for the broad subject tags first |
 
 A `pipeline` result (a worker-level result) has no handler configuration: `configHash` is null.
@@ -443,11 +443,20 @@ Only for `sourceType` `podcast`: the hosts `pca.st`, `pocketcasts.com` and `podc
 
 The duration and size limits apply only when audio is needed: a published transcript is read whatever the length of the episode.
 
+## Repository addresses
+
+One parser reads GitHub repository addresses for `GitHubLinks`, `ToolRepos`, `EntityConfirm` and `FoundItems`.
+
+- A URL has the host `github.com` or `www.github.com`, with `http`, `https` or no scheme. In a text, a letter, digit, `.`, `@`, `/`, `_` or `-` just before it makes it no URL (`notgithub.com`, `gist.github.com`).
+- In a text, a URL ends at a space, a bracket, a quote, `,`, `;`, a dash or an emoji. Punctuation after it is not part of it. A URL that ends in `…` or `...` was cut short and names no repository.
+- The first path segment is the owner (letters, digits and `-`, at most 39 characters) and not a page of GitHub, such as `topics`, `features` or `orgs`. The second is the name (letters, digits, `.`, `_`, `-`, at most 100 characters), without `.git`.
+- A page inside a repository, such as `/tree/main` or `/issues/1`, names that repository for `GitHubLinks`, `ToolRepos` and `EntityConfirm`. `FoundItems` takes only the address of the repository itself.
+
 ## GitHub links (GitHubLinks, D59)
 
 Many reels say "comment X and I'll send you the link". The step finds the link without any request to Instagram. It reads only the stored `text`. For a reel with a transcript (D95) that text includes the transcript, searched by the same rules; comments are still never read.
 
-1. **Caption candidates.** The first 2 `github.com/<owner>/<repo>` in the text (with or without `https://`). Squirrel asks `GET /repos/<owner>/<repo>`. A 200 gives a link with status `confirmed` (the URL is the API `html_url`). A 404 drops the candidate.
+1. **Caption candidates.** The first 2 repositories that URLs in the text name ("Repository addresses"). Squirrel asks `GET /repos/<owner>/<repo>`. A 200 gives a link with status `confirmed` (the URL is the API `html_url`). A 404 drops the candidate.
 2. **Owner's repository.** Only when step 1 gives no candidate. A possessive in the caption (`<Owner>'s`, not a stop word such as `it's`) is the owner. Squirrel takes the next 2 caption tokens that are not stop words (letters, digits, `.`, `-`, `_`) and asks `GET /repos/<owner>/<token>` for each, in order. The first 200 gives a link with status `confirmed` (the caption names both the owner and the repository) and ends the step.
 3. **Named author.** Only when steps 1 and 2 give no link. The author is the word after `from`, `by` or `@` in the caption (not a stop word). The query is `user:<author>` only: GitHub search ANDs words, so caption words would match nothing. Squirrel asks `GET /search/repositories` for the first 30 matches and keeps those whose repository name is a word or hyphenated token of the caption (case-insensitive, not a stop word). Each of the first 3 kept repositories is `confirmed`: the caption names the owner and the repository name. No author, or no kept repository: no link.
 
