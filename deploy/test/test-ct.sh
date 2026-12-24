@@ -237,6 +237,23 @@ on_terminal '\nn'
 asked_twice() { new_install && [ "$(grep -o '\[c\]ancel: ' <<<"$out" | wc -l)" = 2 ]; }
 check "30 only a stopped container: n installs, Enter does not" asked_twice
 
+# An install with own var_tags: the next run must find that container, also from before the script added the tag.
+echo "101 running web web -" > "$PCT_FIXTURE"
+run_env+=(var_tags=prod)
+on_terminal ""
+unset 'run_env[-1]'
+tags="$(sed -n 's/^+ pct create .* --tags \([^ ]*\).*/\1/p' <<<"$out" | tr -d "\\")"
+check "92 own var_tags: the new container also gets the tag squirrel" test "$tags" = "prod;squirrel"
+echo "105 running squirrel $tags 0.18.0" > "$PCT_FIXTURE"
+on_terminal ""
+check "93 installed with var_tags=prod: the next run offers the update" updates 105
+echo "105 running squirrel prod 0.18.0" > "$PCT_FIXTURE"
+on_terminal ""
+check "94 a running Squirrel without the tag is offered too" updates 105
+echo "105 stopped squirrel $tags 0.18.0" > "$PCT_FIXTURE"
+on_terminal c
+check "95 installed with var_tags=prod and stopped: named, c cancels" cancelled
+
 # A copy without ../install next to it downloads the install scripts, so the URL shows the tag.
 mkdir -p "$TMP/alone/ct"
 cp "$script" "$TMP/alone/ct/"

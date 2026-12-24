@@ -61,13 +61,14 @@ The trust chain (INST-1, D55):
 
 ### An installed Squirrel
 
-On a terminal, the script without `--update` first looks for a Squirrel on this host: the running containers with the tag
-`squirrel` that have `/opt/squirrel/current`. It lists them with their release and offers:
+On a terminal, the script without `--update` first looks for a Squirrel on this host: the running containers that have
+`/opt/squirrel/current`, whatever their tags. It lists them with their release and offers:
 
 - **update** (the default, Enter): the same as `--update <ctid>`. With more than one container, the script asks which one.
 - **new** (`n`): install one more container.
 - **cancel** (`c`): change nothing.
 
+A stopped container cannot be checked. So a new container always gets the tag `squirrel`, also with your own `var_tags`.
 A stopped container with the tag is named with its `pct start` command, and is not offered. When there is no running one,
 the script asks for **new** or **cancel**.
 Without a terminal there is no menu: the script installs only with `--yes`, and updates only with `--update <ctid>`.

@@ -11,7 +11,7 @@
 # (deploy/proxmox/install/squirrel.sh): the .sha256 checksum, the version, and the build provenance with cosign against
 # the Sigstore bundle (<file>.sigstore.json) of this repository's release workflow at the release tag.
 # A failed check stops the install before any package is installed, so no app runs.
-# On a terminal, without --update: the script first lists the running containers with the tag squirrel that have Squirrel,
+# On a terminal, without --update: the script first lists the running containers that have Squirrel, whatever their tags,
 # and offers update (default), new or cancel. Without a terminal there is no menu: an install needs --yes, an update --update.
 # A new install asks for the container id, the storage, the network, the nginx address, the port and the backup job, when
 # no variable gives them. It checks every value (also one from a variable), prints a summary without secrets and asks
@@ -138,7 +138,10 @@ latest_tag() {
 # The release in a running container, without the leading v.
 release_of() { pct exec "$1" -- cat /opt/squirrel/current/VERSION </dev/null | tr -cd 'A-Za-z0-9._+-'; }
 
-# One line "<ctid> <name> <release>" per running container with the tag squirrel and /opt/squirrel/current.
+# has_squirrel_tag <tags>: the tags, separated by ; , or a space, hold squirrel.
+has_squirrel_tag() { [[ ";${1//[, ]/;};" == *";squirrel;"* ]]; }
+
+# One line "<ctid> <name> <release>" per running container with /opt/squirrel/current. Its tags do not matter.
 # A stopped container with the tag cannot be checked: its pct start command goes to stderr, and $WORK/stopped is made.
 # Each pct call reads /dev/null: pct exec would take the answers that the operator types.
 find_squirrel() {
@@ -146,9 +149,9 @@ find_squirrel() {
     command -v pct >/dev/null || return 0 # --dry-run on a machine without Proxmox
     list="$(pct list </dev/null)" || die "pct list failed"
     while read -r ctid status name; do
-        tags="$(pct config "$ctid" </dev/null | sed -n 's/^tags: *//p')" || continue
-        [[ ";${tags//[, ]/;};" == *";squirrel;"* ]] || continue
         if [ "$status" != running ]; then
+            tags="$(pct config "$ctid" </dev/null | sed -n 's/^tags: *//p')" || continue
+            has_squirrel_tag "$tags" || continue
             echo "LXC $ctid ($name) has the tag squirrel but is $status. To update it, run 'pct start $ctid' first." >&2
             : > "$WORK/stopped"
             continue
@@ -513,7 +516,9 @@ select_template() {
 }
 
 build_container() {
-    local net="name=eth0,bridge=$var_bridge,ip=$var_net" i
+    local net="name=eth0,bridge=$var_bridge,ip=$var_net" tags="$var_tags" i
+    # find_squirrel knows a stopped container only by this tag.
+    has_squirrel_tag "$tags" || tags="$tags;squirrel"
     if [ -n "$var_gateway" ]; then net="$net,gw=$var_gateway"; fi
     if [ -z "$var_ctid" ]; then
         if [ "$DRY_RUN" = 1 ]; then pve pvesh get /cluster/nextid; var_ctid="<ctid>"; else var_ctid="$(pvesh get /cluster/nextid)"; fi
@@ -523,7 +528,7 @@ build_container() {
     pve pct create "$CTID" "$var_template_storage:vztmpl/$TEMPLATE" \
         --hostname "$var_hostname" --cores "$var_cpu" --memory "$var_ram" --swap "$var_swap" \
         --rootfs "$var_storage:$var_disk" --net0 "$net" --unprivileged "$var_unprivileged" --features nesting=0 \
-        --ostype ubuntu --onboot 1 --timezone host --tags "$var_tags"
+        --ostype ubuntu --onboot 1 --timezone host --tags "$tags"
     pve pct start "$CTID"
     msg "Waiting for the network"
     for i in $(seq 1 30); do
