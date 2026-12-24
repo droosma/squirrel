@@ -95,10 +95,22 @@ public sealed class YouTubeTranscriptTests : IDisposable
         return new YtDlpResult(0, "", "");
     });
 
-    private static PipelineContext Context(int duration = 600, string[]? languages = null) => new PipelineContext(Items.New("a", url: "https://youtu.be/" + Id))
+    private static PipelineContext Context(int duration = 600, string[]? languages = null, string? description = null) => new PipelineContext(Items.New("a", url: "https://youtu.be/" + Id))
     {
         Title = "A talk",
-    }.With(Artifacts.VideoJson, JsonSerializer.Serialize(new { id = Id, title = "A talk", uploader = "Ann", duration, captionLanguages = languages ?? ["en"], isLive = false }));
+    }.With(Artifacts.VideoJson, VideoJson(duration, languages ?? ["en"], description));
+
+    /// <summary>Without a description this is a video.json from before the field existed.</summary>
+    private static string VideoJson(int duration, string[] captionLanguages, string? description)
+    {
+        var video = JsonSerializer.SerializeToNode(new { id = Id, title = "A talk", uploader = "Ann", duration, captionLanguages, isLive = false })!.AsObject();
+        if (description is not null)
+        {
+            video["description"] = description;
+        }
+
+        return video.ToJsonString();
+    }
 
     private Task<StepOutcome> Run(FakeYtDlp fake, PipelineContext context, FakeTranscriber? transcriber = null, YouTubeOptions? options = null, MediaOptions? media = null, CancellationToken token = default) =>
         new YouTubeTranscript(fake, proxy, converter, transcriber ?? new FakeTranscriber(_ => "spoken words"), media ?? new MediaOptions { TempRoot = root }, options ?? new YouTubeOptions())
@@ -132,6 +144,45 @@ public sealed class YouTubeTranscriptTests : IDisposable
         Assert.Equal("--", fake.Calls[0][^2]);
         Assert.Equal($"https://www.youtube.com/watch?v={Id}", fake.Calls[0][^1]);
         AssertCleaned();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_text_starts_with_the_description(bool captions)
+    {
+        var context = Context(languages: captions ? ["en"] : [], description: "Code: https://github.com/droosma/squirrel");
+
+        var outcome = await Run(Ytdlp(), context);
+
+        var expected = "Description:\nCode: https://github.com/droosma/squirrel\n\n" + (captions ? "Manual words here." : "spoken words");
+        Assert.Equal(expected, context.Text);
+        Assert.Equal(expected.Length, Result(outcome).GetProperty("textLength").GetInt32());
+        Assert.Equal(expected.Length, Result(outcome).GetProperty("contentLength").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" \n ")]
+    public async Task Without_a_description_the_text_is_the_transcript_only(string? description)
+    {
+        var context = Context(description: description);
+
+        await Run(Ytdlp(), context);
+
+        Assert.Equal("Manual words here.", context.Text);
+    }
+
+    [Fact]
+    public async Task A_description_alone_is_not_a_transcript()
+    {
+        var context = Context(languages: [], description: "https://github.com/droosma/squirrel");
+
+        var outcome = await Run(Ytdlp(manual: null, auto: null), context, new FakeTranscriber(_ => ""));
+
+        Assert.Equal(StepStatus.NeedsExtractor, outcome.Status);
+        Assert.Null(context.Text);
     }
 
     [Fact]
@@ -248,7 +299,7 @@ public sealed class YouTubeTranscriptTests : IDisposable
         var outcome = await handler.RunAsync(Context(languages: []), CancellationToken.None);
         Assert.Equal("azure-speech", Result(outcome).GetProperty("source").GetString());
         Assert.DoesNotContain("\"k\"", outcome.Result!.ToJsonString());
-        Assert.Equal(("YouTubeTranscript", "1"), (handler.Name, handler.Version));
+        Assert.Equal(("YouTubeTranscript", "2"), (handler.Name, handler.Version));
     }
 
     [Fact]

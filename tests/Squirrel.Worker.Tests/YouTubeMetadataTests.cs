@@ -89,6 +89,26 @@ public sealed class YouTubeMetadataTests : IDisposable
         Assert.Equal("2026.11.23", result.GetProperty("ytDlpVersion").GetString());
     }
 
+    public static TheoryData<string?, string> Descriptions => new()
+    {
+        { "Code: https://github.com/droosma/squirrel", "Code: https://github.com/droosma/squirrel" },
+        { null, "" },
+        { new string('a', 6000), new string('a', 5000) },
+        { new string('a', 4999) + "\U0001F43F", new string('a', 4999) },
+    };
+
+    [Theory]
+    [MemberData(nameof(Descriptions))]
+    public async Task Video_json_holds_the_description_cut_to_5000_characters(string? description, string expected)
+    {
+        var info = new { id = "dQw4w9WgXcQ", title = "A talk", description };
+        var context = new PipelineContext(Items.New("a", url: Url));
+
+        await Run(new FakeYtDlp(_ => Json(info)), context);
+
+        Assert.Equal(expected, JsonDocument.Parse(context.Get(Artifacts.VideoJson)!).RootElement.GetProperty("description").GetString());
+    }
+
     [Fact]
     public async Task Yt_dlp_gets_the_fixed_flags_the_proxy_and_a_url_built_from_the_id()
     {
