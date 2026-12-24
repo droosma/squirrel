@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Squirrel.Api.Web;
 using Squirrel.Core;
 
@@ -38,6 +40,8 @@ public sealed class SetupClaimTests : IDisposable
         Directory.Delete(requests, true);
     }
 
+    private readonly Logs logs = new();
+
     private WebApplicationFactory<Program> Host(params (string Key, string? Value)[] extra)
     {
         var factory = new WebHostFactory("Development", false,
@@ -49,6 +53,7 @@ public sealed class SetupClaimTests : IDisposable
         {
             services.AddSingleton<IStartupFilter, SetupTests.PeerFilter>();
             services.AddSingleton<TimeProvider>(clock);
+            services.AddSingleton<ILoggerProvider>(logs);
             services.PostConfigure<GitHubAuthenticationOptions>("github", options => options.Backchannel = new HttpClient(new FakeGitHub()));
         }));
         disposables.Add(factory);
@@ -133,6 +138,36 @@ public sealed class SetupClaimTests : IDisposable
         var (_, settings) = await host.Services.GetRequiredService<ISettingsStore>().ReadAsync(default);
         var stored = settings.SingleOrDefault(s => s.Name == SettingsCatalogue.InstanceOwner);
         return stored is null ? null : new SettingsCipher(await File.ReadAllBytesAsync(keyFile)).TryUnprotect(stored.Name, stored.Data);
+    }
+
+    [Fact]
+    public async Task No_secret_of_setup_reaches_the_log()
+    {
+        const string clientSecret = "walk-client-secret";
+        const string claudeToken = "sk-ant-oat01-walk-claude-token";
+        var host = Host();
+        var key = await host.Services.GetRequiredService<ISetupStore>().NewKeyAsync(TimeSpan.FromHours(24), default);
+        var unlocked = await Wizard(host, "POST", "/setup/unlock", $$"""{"key":"{{key}}"}""");
+        var session = Assert.Single(unlocked.Headers.GetValues("Set-Cookie")).Split(';')[0];
+
+        var saved = await Wizard(host, "PUT", "/setup/settings",
+            $$$"""{"settings":{"github.clientSecret":"{{{clientSecret}}}","claude.token":"{{{claudeToken}}}"}}""", session);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var check = await Wizard(host, "POST", "/setup/public-check", cookie: session);
+        var checkUrl = new Uri(JsonDocument.Parse(await check.Content.ReadAsStringAsync()).RootElement.GetProperty("url").GetString()!);
+        Assert.Equal(HttpStatusCode.OK, (await Client(host).GetAsync(checkUrl.PathAndQuery)).StatusCode);
+        var signIn = await Claim(host, session);
+        await SignIn(host, signIn, "1");
+        Assert.Equal(["1"], await AdminIds(host));
+
+        var written = string.Join('\n', logs.Lines);
+        Assert.Contains("became an admin through setup", written);
+        string[] secrets =
+        [
+            key, session.Split('=', 2)[1], checkUrl.Segments[^1], QueryHelpers.ParseQuery(new Uri("https://localhost" + signIn).Query)["setup"].ToString(),
+            clientSecret, claudeToken,
+        ];
+        Assert.All(secrets, secret => Assert.DoesNotContain(secret, written));
     }
 
     [Fact]
@@ -314,6 +349,26 @@ public sealed class SetupClaimTests : IDisposable
                 ? $$"""{"access_token":"{{QueryHelpers.ParseQuery(await request.Content!.ReadAsStringAsync(cancellationToken))["code"]}}","token_type":"bearer"}"""
                 : $$"""{"id":{{request.Headers.Authorization!.Parameter}},"login":"octocat","name":"The Octocat"}""";
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        }
+    }
+
+    private sealed class Logs : ILoggerProvider, ILogger
+    {
+        private readonly ConcurrentQueue<string> lines = new();
+
+        public IEnumerable<string> Lines => lines;
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            lines.Enqueue(formatter(state, exception) + exception);
+
+        public void Dispose()
+        {
         }
     }
 }

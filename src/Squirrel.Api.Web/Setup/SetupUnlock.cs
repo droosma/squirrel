@@ -58,7 +58,7 @@ public sealed class SetupUnlock(ISetupStore store, IDataProtectionProvider prote
             return RequestGuards.TooLarge();
         }
 
-        if (Key(body) is not { } key)
+        if (TextProperty(body, "key") is not { } key)
         {
             return Error(StatusCodes.Status400BadRequest, "invalid-body", "The body must be a JSON object with a text \"key\".");
         }
@@ -108,14 +108,15 @@ public sealed class SetupUnlock(ISetupStore store, IDataProtectionProvider prote
         app.MapPost("/setup/unlock", (HttpContext context, SetupUnlock unlock) => unlock.UnlockAsync(context));
     }
 
-    private static string? Key(string body)
+    /// <summary>The text property <paramref name="name"/> of a JSON object body of a setup route, else null.</summary>
+    internal static string? TextProperty(string body, string name)
     {
         try
         {
             using var json = JsonDocument.Parse(body);
             return json.RootElement.ValueKind == JsonValueKind.Object
-                && json.RootElement.TryGetProperty("key", out var key) && key.ValueKind == JsonValueKind.String
-                    ? key.GetString()
+                && json.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+                    ? value.GetString()
                     : null;
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException)
@@ -125,6 +126,6 @@ public sealed class SetupUnlock(ISetupStore store, IDataProtectionProvider prote
         }
     }
 
-    private static IResult Error(int status, string code, string message) =>
+    internal static IResult Error(int status, string code, string message) =>
         Results.Json(new ErrorResponse(code, message), SquirrelJson.Options, statusCode: status);
 }

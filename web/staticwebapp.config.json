@@ -5,6 +5,10 @@
       "statusCode": 404
     },
     {
+      "route": "/setup.html",
+      "statusCode": 404
+    },
+    {
       "route": "/api/*",
       "allowedRoles": ["authenticated"]
     },
