@@ -1,6 +1,7 @@
 // Drift check: the e2e mock host must answer like docs/capture-contract.md (list search, paging, counts, error bodies).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { connect } from 'node:net';
 import { createMockApi } from '../e2e/mock-api.mjs';
 
 const mock = createMockApi();
@@ -77,4 +78,12 @@ test('asks: a new ask is pending, an answer shows on the ask, a rerun is a new a
   assert.notEqual(again.body.id, ask.body.id);
   assert.deepEqual((await get('/api/asks')).body.items.map((a) => a.id), [again.body.id, ask.body.id]);
   assert.equal((await get('/api/asks/nope')).status, 404);
+});
+
+test('a client that resets a rejected live upgrade does not raise an uncaught error', async () => {
+  const { hostname, port } = new URL(base);
+  const client = connect(Number(port), hostname, () => client.write('GET /api/live HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n'));
+  await new Promise((resolve) => client.once('data', resolve));
+  client.resetAndDestroy();
+  await new Promise((resolve) => setTimeout(resolve, 100)); // the server reads the reset
 });
