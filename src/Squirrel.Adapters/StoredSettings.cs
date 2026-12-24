@@ -118,7 +118,8 @@ public static class StoredSettings
             return;
         }
 
-        services.AddHostedService(sp => new SettingsWatcher(sp.GetRequiredService<ISettingsStore>(), version, whenIdle(sp),
+        services.AddSingleton(new SettingsBaseline(version));
+        services.AddHostedService(sp => new SettingsWatcher(sp.GetRequiredService<ISettingsStore>(), sp.GetRequiredService<SettingsBaseline>(), whenIdle(sp),
             sp.GetRequiredService<IHostApplicationLifetime>(), sp.GetRequiredService<ILogger<SettingsWatcher>>()));
     }
 
@@ -205,10 +206,72 @@ public static class StoredSettings
 }
 
 /// <summary>
-/// Reads the version of the stored settings every <see cref="Interval"/> (D120). When it differs from the version the process started
-/// with, it waits for <c>whenIdle</c> and stops the process; systemd starts it again. A failed read is tried again.
+/// The version of the stored settings that this process runs with: the one it read at start, and each later write that it applied
+/// itself. The <see cref="SettingsWatcher"/> restarts the process for every other version.
 /// </summary>
-public sealed class SettingsWatcher(ISettingsStore store, long startedWith, Func<Task> whenIdle, IHostApplicationLifetime app,
+public sealed class SettingsBaseline(long startedWith)
+{
+    // A read of the watcher waits for a write that this process applies: it never sees the version before it is counted.
+    private readonly SemaphoreSlim gate = new(1, 1);
+    private long applied = startedWith;
+
+    public async Task<bool> DiffersAsync(ISettingsStore store, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            return (await store.ReadAsync(ct)).Version != applied;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="write"/>. When it was the one change since the version of this process, <paramref name="apply"/> takes
+    /// its value over and the process does not restart for it. In every other case the watcher restarts the process as usual.
+    /// Returns the answer of <paramref name="write"/>.
+    /// </summary>
+    public async Task<bool> WriteAndApplyAsync(ISettingsStore store, Func<Task<bool>> write, Action apply, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            var before = (await store.ReadAsync(ct)).Version;
+            if (!await write())
+            {
+                return false;
+            }
+
+            try
+            {
+                // Committed: a browser that is gone must not stop the rest.
+                if (before == applied && (await store.ReadAsync(CancellationToken.None)).Version == before + 1)
+                {
+                    apply();
+                    applied = before + 1;
+                }
+            }
+            catch (Exception)
+            {
+                // The version is not known: the watcher restarts the process, which reads the value.
+            }
+
+            return true;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+}
+
+/// <summary>
+/// Reads the version of the stored settings every <see cref="Interval"/> (D120). When it differs from the version of
+/// <see cref="SettingsBaseline"/>, it waits for <c>whenIdle</c> and stops the process; systemd starts it again. A failed read is tried again.
+/// </summary>
+public sealed class SettingsWatcher(ISettingsStore store, SettingsBaseline baseline, Func<Task> whenIdle, IHostApplicationLifetime app,
     ILogger<SettingsWatcher>? logger = null) : BackgroundService
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
@@ -220,7 +283,7 @@ public sealed class SettingsWatcher(ISettingsStore store, long startedWith, Func
         {
             try
             {
-                if ((await store.ReadAsync(stoppingToken)).Version == startedWith)
+                if (!await baseline.DiffersAsync(store, stoppingToken))
                 {
                     continue;
                 }

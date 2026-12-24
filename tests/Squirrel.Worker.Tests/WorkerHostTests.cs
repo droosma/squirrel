@@ -128,7 +128,7 @@ public class WorkerHostTests
             return StepOutcome.Done([]);
         })));
         // As Program.cs does with a store version it read at start.
-        builder.Services.AddHostedService(sp => new SettingsWatcher(sp.GetRequiredService<ISettingsStore>(), 0,
+        builder.Services.AddHostedService(sp => new SettingsWatcher(sp.GetRequiredService<ISettingsStore>(), new SettingsBaseline(0),
             sp.GetRequiredService<PipelineWorker>().DrainAsync, sp.GetRequiredService<IHostApplicationLifetime>()));
         using var host = builder.Build();
         var store = host.Services.GetRequiredService<ICaptureStore>();

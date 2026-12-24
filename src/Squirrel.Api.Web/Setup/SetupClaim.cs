@@ -13,7 +13,8 @@ namespace Squirrel.Api.Web;
 /// its own end, and travels in the protected login state. A claim starts a new epoch, so it uses up every ticket of the old one.
 /// </summary>
 public sealed class SetupClaim(ISetupStore setup, IDataProtectionProvider protection, OwnerPolicy owners, UserAccess access,
-    RestartHold restart, IConfiguration config, TimeProvider time, ILogger<SetupClaim> logger)
+    RestartHold restart, IConfiguration config, TimeProvider time, ILogger<SetupClaim> logger,
+    ISettingsStore? settingsStore = null, SettingsBaseline? baseline = null)
 {
     /// <summary>The query parameter of the login route and the name of the ticket in the login state.</summary>
     public const string Parameter = "setup";
@@ -71,7 +72,12 @@ public sealed class SetupClaim(ISetupStore setup, IDataProtectionProvider protec
         var cipher = await StoredSettings.ReadCipherAsync(config, ct);
         var owner = $"{caller.Provider}:{caller.UserId}";
         var admin = new AppUser(caller.Provider, caller.UserId, caller.DisplayName, null, UserRole.Admin, UserStatus.Active, time.GetUtcNow());
-        if (!await setup.ClaimAsync(epoch, admin, stored => InstanceOwner(stored, owner, cipher), ct))
+        Task<bool> Claim() => setup.ClaimAsync(epoch, admin, stored => InstanceOwner(stored, owner, cipher), ct);
+        // The stored instance owner counts at once: the browser is on its way to the app, so the host must stay up.
+        var claimed = settingsStore is not null && baseline is not null
+            ? baseline.WriteAndApplyAsync(settingsStore, Claim, () => owners.Claim(new ItemOwner(caller.Provider, caller.UserId)), ct)
+            : Claim();
+        if (!await claimed)
         {
             return;
         }

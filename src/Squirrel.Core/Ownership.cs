@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Squirrel.Core;
 
 /// <summary>
@@ -35,8 +37,14 @@ public sealed record OwnerScope(ItemOwner Owner, bool IncludeUnowned);
 /// </summary>
 public sealed class OwnerPolicy(ItemOwner? instanceOwner)
 {
+    // A reference, so a read never sees a half-written owner.
+    private volatile StrongBox<ItemOwner?> current = new(instanceOwner);
+
     /// <summary>The instance owner, or null when neither setting is set: then items with no owner are visible to nobody (D98).</summary>
-    public ItemOwner? InstanceOwner { get; } = instanceOwner;
+    public ItemOwner? InstanceOwner => current.Value;
+
+    /// <summary>The first admin of this server became the instance owner (D127): counts at once, without a restart.</summary>
+    public void Claim(ItemOwner owner) => current = new(owner);
 
     /// <summary>Auth:Owner wins when it parses; else Knowledge:Owner. Null when neither setting parses.</summary>
     public static OwnerPolicy FromConfiguration(string? authOwner, string? knowledgeOwner) =>
