@@ -99,8 +99,7 @@ public class BrowserFetchTests
         // A fake CLI that starts a background child and then hangs, like a browser daemon.
         // The duration is unique to this run: the process search sees the whole machine, so also other test runs.
         var duration = $"4321.{Random.Shared.Next(100_000_000, 1_000_000_000)}";
-        await File.WriteAllTextAsync(script, $"#!/bin/sh\ncase \"$*\" in *close*) exit 0;; esac\nsleep {duration} &\nsleep {duration}\n");
-        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        FakeExecutable.Write(script, $"#!/bin/sh\ncase \"$*\" in *close*) exit 0;; esac\nsleep {duration} &\nsleep {duration}\n");
         var proxy = new PublicAddressProxy(SafeConnect.For(Fast));
         var driver = new AgentBrowserDriver(new BrowserOptions { Path = script }, proxy);
 
