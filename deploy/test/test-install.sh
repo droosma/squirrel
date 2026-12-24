@@ -3,7 +3,7 @@
 # An Ubuntu 24.04 container with systemd as PID 1 stands in for the LXC (deploy/test/lxc-emulation.Dockerfile).
 # Two more containers stand in for nginx (allowed by the firewall) and another LAN host (blocked both ways).
 # Usage: deploy/test/test-install.sh   (KEEP=1 keeps the containers for inspection)
-# Each run has its own container names, network and subnet, so runs in other worktrees on the same Docker host do not meet.
+# Each run has its own container names, image tag, network and subnet, so runs in other worktrees on the same Docker host do not meet.
 # The release is built once into dist/ and reused; delete dist/squirrel-0.0.0-testbase-* after a code change.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1   # Git Bash: do not rewrite /paths in docker arguments
@@ -15,7 +15,7 @@ case "$(docker info --format '{{.Architecture}}')" in
 esac
 V1=0.0.1-test1 V2=0.0.2-test2 V3=0.0.3-broken V4=0.0.4-test4
 RUN="$$-$RANDOM"
-NET=squirrel-test-$RUN LXC=squirrel-lxc-$RUN NGINX=squirrel-nginx-$RUN OTHER=squirrel-other-$RUN
+NET=squirrel-test-$RUN LXC=squirrel-lxc-$RUN NGINX=squirrel-nginx-$RUN OTHER=squirrel-other-$RUN IMAGE=squirrel-lxc-emu:$RUN
 HOST=squirrel.example.test
 failures=0
 
@@ -30,9 +30,9 @@ check() {
 fails() { ! "$@"; }
 lxc() { timeout 300 docker exec "$LXC" sh -c "$*"; }
 from_nginx() { timeout 60 docker exec $NGINX sh -c "$*"; }
-cleanup() { docker rm -f "$LXC" "$NGINX" "$OTHER" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -f "$LXC" "$NGINX" "$OTHER" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; docker rmi "$IMAGE" >/dev/null 2>&1 || true; }
 if [ "${KEEP:-0}" != 1 ]; then trap cleanup EXIT
-else echo "KEEP=1: remove this run with: docker rm -f $LXC $NGINX $OTHER && docker network rm $NET"; fi
+else echo "KEEP=1: remove this run with: docker rm -f $LXC $NGINX $OTHER && docker network rm $NET && docker rmi $IMAGE"; fi
 # create_network: takes the first free /24 from a random start. Docker refuses an overlapping subnet, also for two runs
 # that ask at the same moment. It sets the three addresses.
 create_network() {
@@ -71,7 +71,7 @@ repack "$V3"
 repack "$V4"
 
 start_lxc() {
-    docker run -d --name "$LXC" --hostname squirrel --network "$NET" --ip "$LXC_IP" --cap-add NET_ADMIN --memory 4g --cgroupns=private --security-opt writable-cgroups=true --tmpfs /run --tmpfs /run/lock "$image" >/dev/null
+    docker run -d --name "$LXC" --hostname squirrel --network "$NET" --ip "$LXC_IP" --cap-add NET_ADMIN --memory 4g --cgroupns=private --security-opt writable-cgroups=true --tmpfs /run --tmpfs /run/lock "$IMAGE" >/dev/null
 }
 # prepare_lxc: the resolver, the release tarballs and the install scripts.
 prepare_lxc() {
@@ -89,8 +89,7 @@ docker cp deploy/proxmox/install/squirrel.sh "$LXC:/root/"
 docker cp deploy/test/other-artifact.sigstore.json "$LXC:/root/"
 }
 echo "== Starting the containers"
-# The image id, not the tag: a run in another worktree can move the tag to another build.
-image="$(docker build -q -t squirrel-lxc-emu -f deploy/test/lxc-emulation.Dockerfile deploy/test)"
+docker build -q -t "$IMAGE" -f deploy/test/lxc-emulation.Dockerfile deploy/test >/dev/null
 create_network
 start_lxc
 # The two stand-ins below are Alpine only because the image is small and has busybox httpd. They are test helpers, not the product OS (D87).
