@@ -9,6 +9,10 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-24
+
+This release sets up a new server in the browser, lets admins manage users and settings in the app, makes updates safer, finds the tools and repositories in the posts you save, and gives the app the first part of its new look.
+
 ### Added
 
 - Buttons, fields, tags, menus and dialogs of the app and the extension look and feel like real things: wooden and paper keys that move down when you press them, a visible focus ring, and menus and dialogs as cards (#698).
