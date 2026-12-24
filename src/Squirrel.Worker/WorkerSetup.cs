@@ -200,15 +200,24 @@ public static class WorkerSetup
 public sealed class HeartbeatWriter(IHeartbeatStore heartbeats, WorkerMedia media, ServerSettingsReport report, TimeProvider time,
     ILogger<HeartbeatWriter> logger) : BackgroundService
 {
+    /// <summary>How long a server settings report is repeated: the Claude launcher reads claude.env at every run, so it can change while the worker runs.</summary>
+    public static readonly TimeSpan ReportInterval = TimeSpan.FromMinutes(5);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // Once: a settings change restarts the worker.
-        var server = await report.ReadAsync(stoppingToken);
+        ServerSettings? server = null;
+        var readAt = DateTimeOffset.MinValue;
         using var timer = new PeriodicTimer(WorkerHeartbeat.Interval, time);
         do
         {
             try
             {
+                if (server is null || time.GetUtcNow() - readAt >= ReportInterval)
+                {
+                    server = await report.ReadAsync(stoppingToken);
+                    readAt = time.GetUtcNow();
+                }
+
                 await heartbeats.BeatAsync(WorkerHeartbeat.Pipeline, new Heartbeat(time.GetUtcNow(), media.Status(), server), stoppingToken);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
