@@ -152,7 +152,7 @@ test('signed out: the welcome view has a button per provider, visible at 390 x 6
       assert.match(await picture('#welcome', '::before'), new RegExp(art));
       assert.equal((await box('.scene .tabs')).height, 0);
       assert.ok((await box('#add-link')).height >= 44);
-      assert.ok((await box('#add-link')).right > 370, 'Add sits in the corner, not over the squirrel');
+      assert.ok((await box('#add-link')).left > 280, 'Add sits in the corner, not over the squirrel');
     }
   } finally {
     Object.assign(mock.state, { auth: true, providers: ['github'] });
