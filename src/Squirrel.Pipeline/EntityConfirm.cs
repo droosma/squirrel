@@ -167,6 +167,7 @@ public sealed class GoogleBooksCatalogue(CatalogueHttp http, ConfirmOptions opti
 /// Confirm v1 (D92): checks the entities of the item against real catalogues. A <c>book</c> goes to the catalogues in order (the first match wins):
 /// <c>confirmed</c> with the catalogue URL, else <c>unconfirmed</c>. The name may be "Title by Author"; without an author only the title must match.
 /// A <c>project</c> with a GitHub URL (its own, or a confirmed item link of the same repository name) goes to the GitHub API. A <c>skill</c> is <c>unverified</c>, no request.
+/// An entity whose repository the repos step set (D133) is not changed.
 /// Each entity is written as it is checked. A catalogue or GitHub error ends the step as done with <c>error</c>; the entities not reached keep their state.
 /// </summary>
 public sealed class EntityConfirm(IKnowledgeStore knowledge, IReadOnlyList<IBookCatalogue> catalogues, IGitHubClient github, ConfirmOptions options) : IHandler
@@ -227,6 +228,13 @@ public sealed class EntityConfirm(IKnowledgeStore knowledge, IReadOnlyList<IBook
     /// <summary>The new url and status of the entity, or null when this step does not check it.</summary>
     private async Task<(string? Url, string Status)?> CheckAsync(KnowledgeEntity entity, CaptureItem item, CancellationToken cancellationToken)
     {
+        // What the repos step set stays (D133): a guess, and the repository of a skill or of a tool that distil took for a book.
+        if (entity.Url is not null && (entity.Status == EntityStatus.Unconfirmed || entity.Type == "skill"
+            || entity.Type == "book" && entity.Url.StartsWith("https://github.com/", StringComparison.Ordinal)))
+        {
+            return null;
+        }
+
         switch (entity.Type)
         {
             case "skill":

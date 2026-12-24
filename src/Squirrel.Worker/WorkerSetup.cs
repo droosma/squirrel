@@ -112,6 +112,12 @@ public static class WorkerSetup
                 knowledgeOptions.BackfillPerDay = perDay;
             }
 
+            services.AddSingleton<IHandler>(sp =>
+            {
+                var client = sp.GetRequiredService<IGitHubClient>();
+                return new ToolRepos(sp.GetRequiredService<IClaudeCli>(), client, new RepoCandidates(client), sp.GetRequiredService<IKnowledgeStore>(),
+                    owner, sp.GetRequiredService<ClaudeOptions>());
+            });
             services.AddSingleton(knowledgeOptions);
             services.AddSingleton<IKindJob, TopicDigestJob>();
             services.AddSingleton<IKindJob, DistilBackfillJob>();

@@ -351,7 +351,7 @@ public sealed partial class GitHubLinks(IGitHubClient github) : IHandler
     private static string CaptionOf(string text) => text.StartsWith("Instagram ", StringComparison.Ordinal) && text.IndexOf("\n\n", StringComparison.Ordinal) is var i and >= 0 ? text[(i + 2)..] : text;
 
     [GeneratedRegex(@"github\.com/(?<owner>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/(?<repo>[A-Za-z0-9._-]+)", RegexOptions.IgnoreCase)]
-    private static partial Regex RepoUrl();
+    internal static partial Regex RepoUrl();
 
     [GeneratedRegex(@"(?:\b(?:from|by)\s+@?|@)(?<name>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\b", RegexOptions.IgnoreCase)]
     private static partial Regex Author();
