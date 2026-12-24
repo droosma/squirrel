@@ -211,7 +211,7 @@ public sealed partial class GitHubLinks(IGitHubClient github) : IHandler
 
     public string Name => "GitHubLinks";
 
-    public string Version => "5";
+    public string Version => "6";
 
     public string Configuration => "links=2";
 
@@ -256,8 +256,8 @@ public sealed partial class GitHubLinks(IGitHubClient github) : IHandler
 
     private async Task FindAsync(string caption, string? html, List<ItemLink> links, CancellationToken cancellationToken)
     {
-        var named = RepoUrl().Matches(caption)
-            .Select(m => (Owner: m.Groups["owner"].Value, Repo: m.Groups["repo"].Value.TrimEnd('.', ',', ')', ':', ';').RemoveSuffix(".git")))
+        var named = PageAddress.Repositories(caption)
+            .Select(r => (Owner: r.Owner, Repo: r.Name))
             .Distinct().Take(MaxCaptionRepos).ToList();
         foreach (var (owner, repo) in named)
         {
@@ -350,9 +350,6 @@ public sealed partial class GitHubLinks(IGitHubClient github) : IHandler
     /// <summary>The caption: the stored text without its first line ("Instagram reel by account") and the empty line after it.</summary>
     private static string CaptionOf(string text) => text.StartsWith("Instagram ", StringComparison.Ordinal) && text.IndexOf("\n\n", StringComparison.Ordinal) is var i and >= 0 ? text[(i + 2)..] : text;
 
-    [GeneratedRegex(@"github\.com/(?<owner>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/(?<repo>[A-Za-z0-9._-]+)", RegexOptions.IgnoreCase)]
-    internal static partial Regex RepoUrl();
-
     [GeneratedRegex(@"(?:\b(?:from|by)\s+@?|@)(?<name>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\b", RegexOptions.IgnoreCase)]
     private static partial Regex Author();
 
@@ -364,10 +361,4 @@ public sealed partial class GitHubLinks(IGitHubClient github) : IHandler
 
     [GeneratedRegex(@"^[A-Za-z0-9-]{1,39}$")]
     private static partial Regex KeywordName();
-}
-
-internal static class StringExtensions
-{
-    public static string RemoveSuffix(this string value, string suffix) =>
-        value.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) ? value[..^suffix.Length] : value;
 }

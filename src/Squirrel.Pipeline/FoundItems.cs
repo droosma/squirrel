@@ -2,9 +2,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Squirrel.Core;
+using static Squirrel.Pipeline.PageAddress;
 
 namespace Squirrel.Pipeline;
 
@@ -26,7 +26,7 @@ public sealed class FoundOptions
 /// <c>youtube</c> item presents, and adds a <c>mentions</c> edge to each. An item of the owner with the same address is used as it is.
 /// A found item never enters the reading queue. A guess makes no item. It also applies the automatic tags, once for each item (D136).
 /// </summary>
-public sealed partial class FoundItems(
+public sealed class FoundItems(
     ICaptureStore items, IStepStore steps, IContentStore content, IProcessingQueue queue, IKnowledgeStore knowledge, KnowledgeOwner instanceOwner,
     FoundOptions options, TimeProvider time, ILogger<FoundItems> logger) : IHandler
 {
@@ -36,15 +36,6 @@ public sealed partial class FoundItems(
     private const string Limit = "limit";
     private const string DailyLimit = "daily-limit";
     private const string Deleted = "deleted";
-    private const string GitHubKey = "github:";
-
-    /// <summary>First path segments of github.com that are pages of GitHub, not owners.</summary>
-    private static readonly HashSet<string> GitHubPages = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "about", "apps", "collections", "contact", "customer-stories", "enterprise", "events", "explore", "features", "login", "marketplace",
-        "notifications", "orgs", "pricing", "readme", "search", "security", "settings", "site", "solutions", "sponsors", "topics", "trending", "users",
-    };
-
     private readonly AutomaticTags automaticTags = new(items, steps, knowledge);
 
     private DateOnly day;
@@ -54,7 +45,7 @@ public sealed partial class FoundItems(
 
     public string Name => "FoundItems";
 
-    public string Version => "2";
+    public string Version => "3";
 
     public string Configuration => $"enabled={options.Enabled}\nmaxPerItem={options.MaxPerItem}\nmaxPerDay={options.MaxPerDay}";
 
@@ -63,8 +54,6 @@ public sealed partial class FoundItems(
     public bool CanHandle(CaptureItem item) => true;
 
     /// <summary>A canonical address. <c>Key</c> is what two addresses of the same page share; <c>Term</c> finds stored URLs of it.</summary>
-    private sealed record Address(string Url, string Key, string Term);
-
     private sealed record Earlier(HashSet<string> Known, HashSet<string> Made, bool TagsApplied);
 
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
@@ -307,51 +296,6 @@ public sealed partial class FoundItems(
     private static string IdFor(ItemOwner owner, Address address) =>
         new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"found\n{owner.Provider}\n{owner.UserId}\n{address.Key}")).AsSpan(0, 16)).ToString("D");
 
-    /// <summary>The canonical address of a GitHub repository or a YouTube video, or null for every other URL.</summary>
-    private static Address? Canonical(string? url)
-    {
-        if (url is null || !Uri.TryCreate(url.Contains("://", StringComparison.Ordinal) ? url : "https://" + url, UriKind.Absolute, out var uri)
-            || uri.Scheme is not ("http" or "https"))
-        {
-            return null;
-        }
-
-        var host = uri.Host.ToLowerInvariant();
-        var path = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (host is "github.com" or "www.github.com")
-        {
-            if (path is not [var owner, var name] || GitHubPages.Contains(owner) || !OwnerName().IsMatch(owner))
-            {
-                return null;
-            }
-
-            var repo = name.RemoveSuffix(".git");
-            return RepoName().IsMatch(repo) && repo is not ("." or "..")
-                ? new Address($"https://github.com/{owner}/{repo}", $"{GitHubKey}{owner}/{repo}".ToLowerInvariant(), $"github.com/{owner}/{repo}")
-                : null;
-        }
-
-        var video = host switch
-        {
-            "youtu.be" => path.Length == 1,
-            "youtube.com" or "www.youtube.com" or "m.youtube.com" or "music.youtube.com" => path is ["watch"] or ["shorts" or "embed" or "live" or "v", _],
-            _ => false,
-        };
-        return video && YouTubeMetadata.VideoId(uri.AbsoluteUri) is { } id
-            ? new Address($"https://www.youtube.com/watch?v={id}", $"youtube:{id}", id)
-            : null;
-    }
-
-    /// <summary>
-    /// The GitHub and YouTube URLs of a text, without the punctuation of the sentence around them. A URL that ends in dots was cut short and
-    /// names another page or none, so it is skipped.
-    /// </summary>
-    private static IEnumerable<string> Urls(string? text) =>
-        text is null ? [] : PageUrl().Matches(text)
-            .Select(m => m.Value.TrimEnd(',', ';', ':', '!', '?', '*'))
-            .Where(u => !u.EndsWith('…') && !u.EndsWith("...", StringComparison.Ordinal))
-            .Select(u => u.TrimEnd('.'));
-
     private static string? Description(string? videoJson)
     {
         if (videoJson is null)
@@ -362,13 +306,4 @@ public sealed partial class FoundItems(
         using var video = JsonDocument.Parse(videoJson);
         return AutomaticTags.Text(video.RootElement, "description");
     }
-
-    [GeneratedRegex(@"(?<![A-Za-z0-9.@/_-])(?:https?://)?(?:(?:www|m|music)\.)?(?:github\.com|youtube\.com|youtu\.be)/[^\s""'<>()\[\]{}|`]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex PageUrl();
-
-    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")]
-    private static partial Regex OwnerName();
-
-    [GeneratedRegex("^[A-Za-z0-9._-]{1,100}$")]
-    private static partial Regex RepoName();
 }
