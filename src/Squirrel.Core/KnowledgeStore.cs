@@ -116,6 +116,12 @@ public sealed record KnowledgeClaim(string Id, string ItemId, string Text, strin
 /// </summary>
 public interface IKnowledgeStore
 {
+    /// <summary>
+    /// Holds the item so that <see cref="IUserDataStore.DeleteAllAsync"/> of its owner waits until the hold is disposed (D116).
+    /// Null when the item is gone. Hold it around writes that hang on no item (topics, entities). Do not take a second hold inside one.
+    /// </summary>
+    Task<IAsyncDisposable?> HoldItemAsync(string itemId, CancellationToken cancellationToken);
+
     /// <summary>Creates a topic, state <c>proposed</c> unless given. Null when the owner has a topic with this name (case-insensitive).</summary>
     Task<KnowledgeTopic?> CreateTopicAsync(KnowledgeOwner owner, string name, string kind, string state, string? description, string? tag, CancellationToken cancellationToken);
 

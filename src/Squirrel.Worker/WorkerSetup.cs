@@ -105,7 +105,7 @@ public static class WorkerSetup
             // Without Knowledge:Owner (provider:userId) there is no distil step (D83).
             var owner = new KnowledgeOwner(instance.Provider, instance.UserId);
             services.AddSingleton<IHandler>(sp => new KnowledgeDistil(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<IKnowledgeStore>(),
-                sp.GetRequiredService<ICaptureStore>(), owner, sp.GetRequiredService<ClaudeOptions>()));
+                owner, sp.GetRequiredService<ClaudeOptions>()));
             var knowledgeOptions = new KnowledgeOptions();
             if (int.TryParse(config["Knowledge:BackfillPerDay"], out var perDay) && perDay >= 0)
             {

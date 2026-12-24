@@ -124,7 +124,7 @@ public class InstagramDigestE2ETests : IAsyncLifetime
             new ClaudeCodeHeadless(claude, items, new OwnerPolicy(new ItemOwner("github", "42")), claudeOptions),
             new GitHubLinks(github),
             new LinkFollow(fetch, new FollowOptions()),
-            new KnowledgeDistil(claude, knowledge, items, Me, claudeOptions),
+            new KnowledgeDistil(claude, knowledge, Me, claudeOptions),
             new EntityConfirm(knowledge, [new OpenLibraryCatalogue(catalogueHttp), new GoogleBooksCatalogue(catalogueHttp, confirm)], github, confirm),
         ]);
         var runner = new PipelineRunner(registry, items, content, steps, TimeProvider.System, NullLogger<PipelineRunner>.Instance);

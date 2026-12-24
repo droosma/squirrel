@@ -514,7 +514,7 @@ Port `IUserDataStore` in Core: one operation, `DeleteAll(owner)`. Self-hosted ta
 
 It deletes everything that `owner` owns: the captures with their contents and steps, the reading queue entries, asks, topics, entities with their aliases, claims, links, digest runs and access tokens. It also deletes the queue jobs, poisoned ones too, of these captures (pipeline runs), asks (`ask`) and digest runs (`topic-digest`). The PostgreSQL adapter does this in one transaction: after a failure nothing is deleted. Items with no owner and the data of other users stay. It does not delete the user row; the caller does that after it (capture contract "DELETE /api/users/{provider}/{userId}").
 
-A job of the user that runs during the delete finds no item, ask or run and ends without writing. `distil` reads the item again after its model calls, before it writes, because topics and entities hang on no item.
+A job of the user that runs during the delete finds no item, ask or run and ends without writing. Topics and entities hang on no item, so `distil` holds its item while it writes: after its model calls it calls `IKnowledgeStore.HoldItem(itemId)` and keeps the hold until its last write. `HoldItem` gives null when the item is gone, and `distil` then writes nothing. `DeleteAll` waits until the holds on the owner's items are released, and then also deletes what was written under them; a `HoldItem` that runs during the delete waits for it and gives null. The PostgreSQL adapter holds a `FOR KEY SHARE` row lock on the capture in a transaction of its own, and `DeleteAll` first locks the owner's captures `FOR UPDATE`. The in-memory adapter has one lock, so its holds and deletes run one at a time.
 
 ## Recall store (D102, D103)
 

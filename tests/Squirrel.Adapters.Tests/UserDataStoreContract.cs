@@ -102,6 +102,32 @@ public abstract class UserDataStoreContract
         Assert.Equal([stays.ItemId, stays.AskId, stays.RunId], await ClaimAllAsync(stores.Queue));
     }
 
+    /// <summary>#650: what a job writes under a hold, also after the delete started, goes with the user.</summary>
+    [Fact]
+    public async Task A_delete_waits_for_a_hold_on_an_item_and_removes_what_was_written_under_it()
+    {
+        var stores = await EmptyStoresAsync();
+        var gone = await FillAsync(stores, Gone);
+        var graph = new KnowledgeOwner(Gone.Provider, Gone.UserId);
+        var hold = await stores.Knowledge.HoldItemAsync(gone.ItemId, Ct);
+        Assert.NotNull(hold);
+
+        var delete = Task.Run(() => stores.UserData.DeleteAllAsync(Gone, Ct));
+        Assert.NotSame(delete, await Task.WhenAny(delete, Task.Delay(TimeSpan.FromMilliseconds(500))));
+        var topic = (await stores.Knowledge.CreateTopicAsync(graph, "late", "topic", "proposed", null, null, Ct))!;
+        var entity = await stores.Knowledge.UpsertEntityAsync(graph, "person", "Late", [], Ct);
+        Assert.True(await stores.Knowledge.AddLinkAsync(graph, new KnowledgeLink("item-topic", gone.ItemId, topic.Id, "model", gone.ItemId), Ct));
+        Assert.NotNull(await stores.Knowledge.AddClaimAsync(graph, gone.ItemId, "A late claim.", null, entity.Id, Ct));
+        await hold.DisposeAsync();
+        await delete.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Empty(await stores.Knowledge.ListTopicsAsync(graph, null, Ct));
+        Assert.Null(await stores.Knowledge.GetEntityAsync(graph, entity.Id, Ct));
+        Assert.Empty(await stores.Knowledge.ListClaimsAsync(graph, gone.ItemId, Ct));
+        Assert.Empty(await stores.Knowledge.NeighboursAsync(graph, KnowledgeModel.Item, gone.ItemId, 1, Ct));
+        Assert.Null(await stores.Knowledge.HoldItemAsync(gone.ItemId, Ct));
+    }
+
     [Fact]
     public async Task A_delete_of_a_user_without_data_changes_nothing()
     {
