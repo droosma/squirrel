@@ -114,8 +114,8 @@ configure() {
     [[ "$SQUIRREL_PORT" =~ ^[0-9]+$ ]] || die "SQUIRREL_PORT must be a number"
 }
 
-# apt_get <args>: noninteractive, keeps local config files on upgrade (nftables.conf is a dpkg conffile).
-apt_get() { DEBIAN_FRONTEND=noninteractive apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"; }
+# apt_get <args>: the apt_get of squirrel.sh (noninteractive, keeps local config files, waits for another apt run).
+apt_get() { bash "$(dirname "$(readlink -f "$0")")/squirrel.sh" apt "$@"; }
 
 # install_packages <squirrel.sh>
 install_packages() {

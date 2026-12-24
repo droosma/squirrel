@@ -7,6 +7,7 @@
 #   squirrel.sh fetch (--version <tag> | --from <tarball>) --to <folder> [--skip-provenance]   (squirrel-install.sh uses it)
 #   squirrel.sh tools <release-dir>   installs the scripts and services of a release folder (squirrel-update uses it)
 #   squirrel.sh media     installs ffmpeg, quickjs (QuickJS-NG), gnupg, the nightly yt-dlp cron file and runs squirrel-ytdlp-update once (squirrel-update uses it)
+#   squirrel.sh apt <args>  apt-get that waits for another apt run (squirrel-install.sh uses it)
 #   squirrel.sh children  creates the media and Claude Code child users, the doas rule and claude.env (ensure_media runs it too; squirrel-install.sh uses it)
 #   squirrel.sh whisper-model  downloads the pinned ggml small model into /var/lib/squirrel-models (squirrel-install.sh and squirrel-media-selftest use it)
 #   squirrel.sh runtime   installs the .NET runtime of this release (restarting PostgreSQL and refreshing collations when libicu74,
@@ -74,7 +75,30 @@ BROWSER_PACKAGES="unzip fonts-liberation libnss3 libnspr4 libatk1.0-0t64 libatk-
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
 
-apt_get() { DEBIAN_FRONTEND=noninteractive apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"; }
+# Another apt run (apt-daily.service) holds a lock for a while, and apt-get then fails at once: DPkg::Lock::Timeout does not
+# cover the lists and archives locks. So a locked call is tried again for up to 5 minutes. A failed lock changes nothing.
+# LANGUAGE=en keeps the matched messages in English. squirrel-install.sh uses it through `squirrel.sh apt`.
+# SQUIRREL_APT_LOCK_WAIT (seconds) is a test hook.
+apt_get() {
+    local err rc wait="${SQUIRREL_APT_LOCK_WAIT:-300}" waiting=0 deadline
+    deadline=$((SECONDS + wait))
+    err="$(mktemp)"
+    while :; do
+        rc=0
+        # stdout goes past the pipe (fd 3); stderr is shown and kept.
+        { LANGUAGE=en DEBIAN_FRONTEND=noninteractive apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@" 2>&1 >&3 3>&- | tee "$err" >&2; } 3>&1 || rc=$?
+        if [ "$rc" = 0 ] || ! grep -qE 'Could not get lock|is another process using it' "$err"; then break; fi
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            echo "error: another apt run still holds the lock after $wait s (systemctl status apt-daily.service apt-daily-upgrade.service). Run the command again when it is done." >&2
+            break
+        fi
+        if [ "$waiting" = 0 ]; then echo "==> Another apt run holds a lock: waiting up to $wait s for it" >&2; waiting=1; fi
+        sleep 5
+    done
+    rm -f "$err"
+    if [ "$rc" != 0 ]; then echo "error: apt-get $* failed (exit $rc)" >&2; fi
+    return "$rc"
+}
 
 load_env() {
     [ -r "$ENV_FILE" ] || die "$ENV_FILE is missing. Run squirrel-install.sh first."
@@ -930,6 +954,7 @@ main() {
         runtime) stamp="$(pg_stamp)"; ensure_runtime; settle_postgresql "$stamp"; ensure_media; if ! (ensure_browser); then echo "warning: the browser is not installed, run squirrel.sh browser to see why" >&2; fi; if pg_running; then ensure_utf8_database; fi; ensure_settings ;;
         utf8) ensure_utf8_database ;;
         media) ensure_media ;;
+        apt) apt_get "$@" ;;
         browser) ensure_browser ;;
         children) ensure_children ;;
         whisper-model) ensure_whisper_model ;;
