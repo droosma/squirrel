@@ -18,7 +18,7 @@ import { createTagEditor } from './lib/tag-editor.js';
 import { connectLive } from './lib/live.js';
 import { barFor, segmentsFor } from './lib/progress.js';
 import { displayUrl } from './lib/row-rules.js';
-import { fadeOut, land, settle, tuck } from './lib/motion.js';
+import { cheer, closeRow, fadeOut, land, settle, shake, tuck } from './lib/motion.js';
 import { mountScene } from './lib/scene.js';
 import { squirrelArt, squirrelFor, VOICE } from './lib/squirrel.js';
 import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
@@ -323,7 +323,9 @@ async function loadServer(token = null, merge = false) {
   const list = $('server-list');
   if (merge) {
     const known = new Set([...list.children].map((li) => li.dataset.id));
-    list.prepend(...items.filter((item) => !known.has(item.id)).map((item) => popIn(serverItem(item), item)));
+    const added = items.filter((item) => !known.has(item.id)).map((item) => announce(serverItem(item), item));
+    list.prepend(...added);
+    added.forEach(land); // as a row of the live socket (lib/motion.js)
     showMore(); // an older load that this merge superseded may have hidden the button
   } else {
     const nodes = items.map(serverItem);
@@ -461,14 +463,6 @@ function announce(li, item) {
   return li;
 }
 
-// A row that a sync added pops in. A row of the live socket lands (lib/motion.js).
-function popIn(li, item) {
-  announce(li, item);
-  li.classList.add('pop-in');
-  li.addEventListener('animationend', () => li.classList.remove('pop-in'), { once: true });
-  return li;
-}
-
 async function onCreated({ id }) {
   const list = $('server-list');
   if (!listLoaded || [...list.children].some((li) => li.dataset.id === id)) return;
@@ -567,11 +561,14 @@ async function pollOne(id, { li, baseline }) {
   if (!item || !li.isConnected) return 'retry';
   applyItem(li, item);
   if (isSettled(item, baseline)) {
-    watched.delete(id);
+    if (!watched.delete(id)) return 'ok'; // the socket and the poll read it together: it moves once
     showBar(li, null);
     if (item.status === 'summarised' || item.status === 'processed') {
       showStashed(li);
       settle(li);
+      cheer(document.querySelector('.scene .mate'));
+    } else if (isProblem(item.status)) {
+      shake(li);
     }
   } else {
     showBar(li, item);
@@ -650,7 +647,12 @@ function setRowArt(li, state, item, { still = false } = {}) {
 
 function showStashed(li) {
   setRowArt(li, 'stashed');
-  setTimeout(() => li.querySelector(':scope > .run-art[data-state="stashed"]')?.remove(), STASH_MS);
+  setTimeout(async () => {
+    const row = li.querySelector(':scope > .run-art[data-state="stashed"]');
+    if (!row) return;
+    await closeRow(li, row);
+    row.remove();
+  }, STASH_MS);
 }
 
 // The bar of a running row (lib/progress.js). A null item removes it. A not final item without a bar rule shows as queued.
