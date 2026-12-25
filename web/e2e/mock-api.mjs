@@ -35,7 +35,7 @@ export const ASK_FIXTURE = {
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {} };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true };
   const now = () => new Date(state.clock += 1000).toISOString();
   Object.assign(state, {
     // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
@@ -301,6 +301,7 @@ export function createMockApi() {
     // Contract v7 topics. A topic is { id, name, kind, state, description, digest, pendingDigest, itemIds, entities }; a press of the button builds `pendingDigest` after `digestMs`.
     if (req.method === 'GET' && url.pathname === '/api/topics') {
       const topics = state.topics.map((t) => ({
+        ...(state.researchServed ? { researchId: state.research.find((r) => r.topicId === t.id && !r.stopped)?.id ?? null } : {}),
         id: t.id, name: t.name, kind: t.kind ?? 'topic', state: t.state ?? 'active', itemCount: t.itemIds.length,
         lastItemAt: t.itemIds.map((i) => state.items.get(i)?.capturedAt).filter(Boolean).sort().at(-1) ?? null, digestPreview: t.digest?.slice(0, 200) ?? null,
       }));
@@ -323,6 +324,7 @@ export function createMockApi() {
       }
       return send(res, 202, { runId: state.digestRun.id, status: state.digestRun.status });
     }
+    if (state.researchServed && (url.pathname === '/api/research' || url.pathname.startsWith('/api/research/'))) return researchApi(req, res, url, body);
     // Contract v9 recall: a query that names "kleppmann" finds the fixture, any other query finds nothing.
     if (req.method === 'GET' && url.pathname === '/api/recall') {
       const q = url.searchParams.get('q') ?? '';
@@ -405,6 +407,33 @@ export function createMockApi() {
       return send(res, 204);
     }
     return send(res, 404, { error: 'not-found', message: 'No route.' });
+  }
+
+  // Contract v18 research: start and read. A research is { id, topicId, name, question, status, stopped }.
+  function researchApi(req, res, url, body) {
+    const refuse = (status, error) => send(res, status, { error, message: 'Refused by the mock.' });
+    const id = url.pathname.split('/')[3];
+    if (req.method === 'GET' && id) {
+      const found = state.research.find((r) => r.id === id);
+      return found ? send(res, 200, found) : refuse(404, 'not-found');
+    }
+    if (req.method !== 'POST' || id) return refuse(404, 'not-found');
+    const question = typeof body?.question === 'string' ? body.question.replaceAll('\0', '').trim() : null;
+    if (question === null) return refuse(400, 'invalid-body');
+    if (!question || question.length > 500) return refuse(400, 'invalid-question');
+    let topic = body.topicId ? state.topics.find((t) => t.id === body.topicId) : null;
+    if (body.topicId && !topic) return refuse(404, 'not-found');
+    const running = state.research.filter((r) => !r.stopped);
+    if (topic && running.some((r) => r.topicId === topic.id)) return refuse(409, 'research-exists');
+    if (running.length >= 10) return refuse(409, 'too-many-research');
+    if (!topic) {
+      topic = { id: `topic${state.topics.length + 1}`, name: question.replace(/\?+$/, ''), itemIds: [] };
+      state.topics.push(topic);
+    }
+    topic.state = 'active';
+    const research = { id: `research${state.research.length + 1}`, topicId: topic.id, name: topic.name, question, status: 'pending', stopped: false };
+    state.research.push(research);
+    return send(res, 202, research);
   }
 
   function control(res, url) {

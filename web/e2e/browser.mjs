@@ -273,7 +273,7 @@ function page(send, sessionId, targetId) {
       await send('Input.insertText', { text }, sessionId);
     },
     async press(key) {
-      const code = key === 'Enter' ? 13 : 0;
+      const code = { Enter: 13, Escape: 27 }[key] ?? 0;
       for (const type of ['keyDown', 'keyUp']) {
         await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code, text: type === 'keyDown' && key === 'Enter' ? '\r' : undefined }, sessionId);
       }
