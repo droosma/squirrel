@@ -229,6 +229,14 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
         return await db.Researches.Where(r => r.RunQueued && !r.Stopped).Select(r => r.Id).ToListAsync(ct);
     }
 
+    public async Task<IReadOnlyList<string>> ListBusyRunsAsync(CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        return await db.Researches
+            .Where(r => !r.Stopped && (r.Status == ResearchStatus.Running || r.Status == ResearchStatus.WaitingQuota))
+            .Select(r => r.Id).ToListAsync(ct);
+    }
+
     public async Task<IReadOnlyList<ResearchFinding>?> ListFindingsAsync(KnowledgeOwner owner, string id, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
@@ -316,6 +324,15 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
         await using var db = await contexts.CreateDbContextAsync(ct);
         var row = await db.ResearchMessages.AsNoTracking().SingleOrDefaultAsync(m => m.Id == messageId, ct);
         return row is null ? null : ToMessage(row);
+    }
+
+    public async Task<IReadOnlyList<string>> ListOpenMessagesAsync(DateTimeOffset createdBefore, CancellationToken ct)
+    {
+        var before = createdBefore.ToUniversalTime();
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        return await db.ResearchMessages
+            .Where(m => m.Status != AskStatus.Answered && m.Status != AskStatus.Failed && m.CreatedAt < before)
+            .Select(m => m.Id).ToListAsync(ct);
     }
 
     public async Task<bool> SetMessageStatusAsync(string messageId, string status, string? error, CancellationToken ct)

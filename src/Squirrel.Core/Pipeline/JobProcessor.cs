@@ -371,14 +371,15 @@ internal sealed class LeaseKeeper
     }
 }
 
-/// <summary>The sweep (D19): queues items that stay in captured too long, for example after a failed enqueue, and research runs that have no job.</summary>
+/// <summary>The sweep (D19): queues items that stay in captured too long, for example after a failed enqueue, and research runs and chat messages that have no job.</summary>
 public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProcessingQueue queue, TimeProvider time, WorkerOptions options, ILogger<Sweeper> logger)
 {
     private readonly IReadOnlyList<string?> lanes = QueueLanes.Parse(options.Lanes);
 
     /// <summary>
     /// Only when the queue is empty in the lanes of this worker (BUG-4: never a second job for an item that has one): enqueues a sweep job for every item
-    /// in captured with receivedAt before now - StuckAfter and, when the lanes hold knowledge, a research-run job for every research with a queued run.
+    /// in captured with receivedAt before now - StuckAfter; when the lanes hold knowledge, a research-run job for every research with a queued or busy run;
+    /// and, when they hold ask, a research-chat job for every message that is not final and was created before now - StuckAfter.
     /// Returns the number of jobs.
     /// </summary>
     public async Task<int> SweepAsync(CancellationToken cancellationToken)
@@ -411,7 +412,7 @@ public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProce
             logger.LogInformation("Sweep: {Count} items in captured queued again.", count);
         }
 
-        return count + await SweepResearchAsync(cancellationToken);
+        return count + await SweepResearchAsync(cancellationToken) + await SweepChatAsync(cutoff, cancellationToken);
     }
 
     private async Task<int> SweepResearchAsync(CancellationToken cancellationToken)
@@ -421,16 +422,38 @@ public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProce
             return 0;
         }
 
-        var ids = await research.ListQueuedRunsAsync(cancellationToken);
+        // The queue is empty, so a busy run has no job either: its last attempt could not record the failure.
+        List<string> ids = [.. await research.ListQueuedRunsAsync(cancellationToken), .. await research.ListBusyRunsAsync(cancellationToken)];
         foreach (var id in ids)
         {
-            await queue.EnqueueAsync(ResearchJobs.Run(id),
-                cancellationToken);
+            await queue.EnqueueAsync(ResearchJobs.Run(id), cancellationToken);
         }
 
         if (ids.Count > 0)
         {
             logger.LogInformation("Sweep: {Count} research runs with no job queued.", ids.Count);
+        }
+
+        return ids.Count;
+    }
+
+    private async Task<int> SweepChatAsync(DateTimeOffset cutoff, CancellationToken cancellationToken)
+    {
+        if (!lanes.Contains(QueueLanes.Ask))
+        {
+            return 0;
+        }
+
+        // Old messages only: the API stores a message before it queues the job.
+        var ids = await research.ListOpenMessagesAsync(cutoff, cancellationToken);
+        foreach (var id in ids)
+        {
+            await queue.EnqueueAsync(ResearchJobs.Chat(id), cancellationToken);
+        }
+
+        if (ids.Count > 0)
+        {
+            logger.LogInformation("Sweep: {Count} chat messages with no job queued.", ids.Count);
         }
 
         return ids.Count;

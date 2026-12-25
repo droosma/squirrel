@@ -243,6 +243,50 @@ public abstract class ResearchStoreContract
     }
 
     [Fact]
+    public async Task Busy_runs_are_the_running_and_waiting_research_that_is_not_stopped()
+    {
+        var store = await StoreAsync();
+        var running = await StartAsync(store);
+        var waiting = await StartAsync(store, OtherUser);
+        var queued = await StartAsync(store);
+        var ready = await StartAsync(store);
+        var failed = await StartAsync(store);
+        var stopped = await StartAsync(store);
+        await BeginAsync(store, running.Id);
+        Assert.True(await store.WaitRunAsync(waiting.Id, await BeginAsync(store, waiting.Id), Ct));
+        Assert.True(await store.RequestRunAsync(queued.Id, Ct));
+        await store.FinishRunAsync(ready.Id, await BeginAsync(store, ready.Id), Empty, Ct);
+        await store.FailRunAsync(failed.Id, "boom", await BeginAsync(store, failed.Id), Ct);
+        await BeginAsync(store, stopped.Id);
+        await store.ChangeAsync(Owner, stopped.Id, null, true, Ct);
+
+        Assert.Equal(new[] { running.Id, waiting.Id }.Order(StringComparer.Ordinal),
+            (await store.ListBusyRunsAsync(Ct)).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Open_messages_are_those_that_are_not_final_and_were_created_before_the_time()
+    {
+        var store = await StoreAsync();
+        var research = await StartAsync(store);
+        var other = await StartAsync(store, OtherUser);
+        var pending = (await store.AddMessageAsync(Owner, research.Id, "pending?", Ct))!;
+        var answering = (await store.AddMessageAsync(OtherUser, other.Id, "answering?", Ct))!;
+        var waiting = (await store.AddMessageAsync(Owner, research.Id, "waiting?", Ct))!;
+        var failed = (await store.AddMessageAsync(Owner, research.Id, "failed?", Ct))!;
+        await AnsweredAsync(store, research.Id);
+        await store.SetMessageStatusAsync(answering.Id, AskStatus.Answering, null, Ct);
+        await store.SetMessageStatusAsync(waiting.Id, AskStatus.WaitingQuota, null, Ct);
+        await store.SetMessageStatusAsync(failed.Id, AskStatus.Failed, "boom", Ct);
+        clock.Now += TimeSpan.FromMinutes(1);
+        var cutoff = clock.Now;
+        await store.AddMessageAsync(Owner, research.Id, "at the time?", Ct);
+
+        Assert.Equal(new[] { pending.Id, answering.Id, waiting.Id }.Order(StringComparer.Ordinal),
+            (await store.ListOpenMessagesAsync(cutoff, Ct)).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task A_request_during_a_run_makes_finish_ask_for_one_more_job()
     {
         var store = await StoreAsync();

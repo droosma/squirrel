@@ -827,6 +827,51 @@ public class SweeperTests
         Assert.Single(queue.Messages);
     }
 
+    [Fact]
+    public async Task Queues_a_run_for_research_that_stays_running_or_waiting_with_no_job()
+    {
+        var running = await QueuedRunAsync("t1");
+        await research.BeginRunAsync(running, CancellationToken.None);
+        var waiting = await QueuedRunAsync("t2");
+        await research.WaitRunAsync(waiting, (await research.BeginRunAsync(waiting, CancellationToken.None))!.Value, CancellationToken.None);
+
+        Assert.Equal(2, await Sweeper("default,knowledge").SweepAsync(CancellationToken.None));
+
+        Assert.Equal(new[] { running, waiting }.Order(StringComparer.Ordinal), queue.Messages.Select(m => m.ItemId).Order(StringComparer.Ordinal));
+        Assert.All(queue.Messages, m => Assert.Equal(JobKinds.ResearchRun, m.Kind));
+    }
+
+    [Fact]
+    public async Task Queues_a_job_for_each_old_chat_message_that_is_not_final()
+    {
+        var owner = new KnowledgeOwner("github", "42");
+        var id = (await research.StartAsync(owner, "t1", "Question?", CancellationToken.None))!.Id;
+        var pending = (await research.AddMessageAsync(owner, id, "Pending?", CancellationToken.None))!;
+        var answering = (await research.AddMessageAsync(owner, id, "Answering?", CancellationToken.None))!;
+        await research.SetMessageStatusAsync(answering.Id, AskStatus.Answering, null, CancellationToken.None);
+        var failed = (await research.AddMessageAsync(owner, id, "Failed?", CancellationToken.None))!;
+        await research.SetMessageStatusAsync(failed.Id, AskStatus.Failed, "boom", CancellationToken.None);
+        time.Now += TimeSpan.FromMinutes(11);
+        await research.AddMessageAsync(owner, id, "Just asked?", CancellationToken.None);
+
+        Assert.Equal(2, await Sweeper("ask,default").SweepAsync(CancellationToken.None));
+
+        Assert.Equal(new[] { pending.Id, answering.Id }.Order(StringComparer.Ordinal), queue.Messages.Select(m => m.ItemId).Order(StringComparer.Ordinal));
+        Assert.All(queue.Messages, m => Assert.Equal((ProcessingReason.ResearchChat, JobKinds.ResearchChat, QueueLanes.Ask), (m.Reason, m.Kind, m.Lane)));
+    }
+
+    [Fact]
+    public async Task Queues_no_chat_job_when_the_worker_does_not_serve_lane_ask()
+    {
+        var owner = new KnowledgeOwner("github", "42");
+        var id = (await research.StartAsync(owner, "t1", "Question?", CancellationToken.None))!.Id;
+        await research.AddMessageAsync(owner, id, "Pending?", CancellationToken.None);
+        time.Now += TimeSpan.FromMinutes(11);
+
+        Assert.Equal(0, await Sweeper("default,knowledge").SweepAsync(CancellationToken.None));
+        Assert.Empty(queue.Messages);
+    }
+
     private async Task<string> QueuedRunAsync(string topicId)
     {
         var started = (await research.StartAsync(new KnowledgeOwner("github", "42"), topicId, "Question?", false, CancellationToken.None))!;

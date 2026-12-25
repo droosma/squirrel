@@ -1,0 +1,1 @@
+- A research chat question or research run that lost its job, for example because a process was killed or the database failed, no longer stays unfinished: the worker queues it again when it has no other work. (#853)
