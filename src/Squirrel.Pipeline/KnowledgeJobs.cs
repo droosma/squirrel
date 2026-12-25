@@ -9,9 +9,10 @@ public sealed record TopicDigestResult(int TopicsUpdated, int ItemsFolded, int S
 /// <summary>
 /// The topic digest (D93; docs/design/knowledge-graph.md 4.3). Per active or proposed topic: one Claude Code call that folds the items that joined since the last build
 /// into the current digest. The input is the digest, the topic description and the summaries and claims of the new items, never the text of the old ones.
-/// At most <see cref="MaxItemsPerCall"/> items fold in per call; the next press continues. Item text is untrusted: it sits in blocks with a random marker.
+/// A topic with running research gets no call. At most <see cref="MaxItemsPerCall"/> items fold in per call; the next press continues. Item text is untrusted: it sits in blocks with a random marker.
 /// </summary>
-public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude, OwnerPolicy policy, ClaudeOptions claudeOptions) : IKindJob
+public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude, OwnerPolicy policy, ClaudeOptions claudeOptions, IResearchStore research)
+    : IKindJob
 {
     public const int MaxDigestChars = 1500;
     public const int MaxItemsPerCall = 30;
@@ -61,10 +62,12 @@ public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude,
     {
         var updated = 0;
         var folded = 0;
+        // The page of a topic with running research shows the answer and not the digest (D809).
+        var researched = (await research.ListAsync(owner, cancellationToken)).Where(r => !r.Stopped).Select(r => r.TopicId).ToHashSet(StringComparer.Ordinal);
         foreach (var summary in await knowledge.ListTopicsAsync(owner, null, cancellationToken))
         {
             var topic = summary.Topic;
-            if (topic.State == "archived")
+            if (topic.State == "archived" || researched.Contains(topic.Id))
             {
                 continue;
             }

@@ -17,6 +17,7 @@ public class TopicDigestTests
     private readonly InMemoryCaptureStore store = new();
     private readonly InMemoryProcessingQueue queue;
     private readonly InMemoryKnowledgeStore knowledge;
+    private readonly InMemoryResearchStore research;
     private int builds;
     private Func<ClaudeCliResult> response;
     private readonly FakeClaudeCli cli;
@@ -27,9 +28,10 @@ public class TopicDigestTests
     {
         queue = new InMemoryProcessingQueue(time);
         knowledge = new InMemoryKnowledgeStore(store);
+        research = new InMemoryResearchStore(time);
         response = () => Digest($"digest {++builds}");
         cli = new FakeClaudeCli(() => response());
-        job = new TopicDigestJob(knowledge, cli, new OwnerPolicy(new ItemOwner(Me.Provider, Me.UserId)), new ClaudeOptions());
+        job = new TopicDigestJob(knowledge, cli, new OwnerPolicy(new ItemOwner(Me.Provider, Me.UserId)), new ClaudeOptions(), research);
         var runner = new PipelineRunner(new HandlerRegistry([]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
         processor = new JobProcessor(queue, store, store, runner, new WorkerOptions(), time, NullLogger<JobProcessor>.Instance, [job]);
     }
@@ -116,6 +118,27 @@ public class TopicDigestTests
 
         Assert.Single(cli.Calls);
         Assert.Equal(TopicDigestJob.MaxDigestChars, (await knowledge.GetTopicAsync(Me, topic.Id, Ct))!.Digest!.Length);
+    }
+
+    [Fact]
+    public async Task TopicDigest_makes_no_call_for_a_topic_with_running_research_and_digests_it_after_a_stop()
+    {
+        var plain = await TopicAsync();
+        var researched = await TopicAsync("Laptops");
+        await AddItemAsync("a", "PLAIN-SUMMARY", plain);
+        await AddItemAsync("b", "RESEARCHED-SUMMARY", researched);
+        var started = (await research.StartAsync(Me, researched.Id, "Which laptop?", Ct))!;
+
+        var result = await job.RunAsync(Me, Ct);
+
+        Assert.Equal((1, 1), (result.TopicsUpdated, result.ItemsFolded));
+        Assert.Contains("PLAIN-SUMMARY", Assert.Single(cli.Calls).Stdin);
+
+        await research.ChangeAsync(Me, started.Id, null, true, Ct);
+        await job.RunAsync(Me, Ct);
+
+        Assert.Contains("RESEARCHED-SUMMARY", cli.Calls[^1].Stdin);
+        Assert.Equal(2, cli.Calls.Count);
     }
 
     [Fact]

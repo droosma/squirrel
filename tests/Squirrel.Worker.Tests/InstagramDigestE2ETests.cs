@@ -124,12 +124,12 @@ public class InstagramDigestE2ETests : IAsyncLifetime
             new ClaudeCodeHeadless(claude, items, new OwnerPolicy(new ItemOwner("github", "42")), claudeOptions),
             new GitHubLinks(github),
             new LinkFollow(fetch, new FollowOptions()),
-            new KnowledgeDistil(claude, knowledge, Me, claudeOptions),
+            new KnowledgeDistil(claude, knowledge, Me, claudeOptions, new PostgresResearchStore(contexts, TimeProvider.System), queue, NullLogger<KnowledgeDistil>.Instance),
             new EntityConfirm(knowledge, [new OpenLibraryCatalogue(catalogueHttp), new GoogleBooksCatalogue(catalogueHttp, confirm)], github, confirm),
         ]);
         var runner = new PipelineRunner(registry, items, content, steps, TimeProvider.System, NullLogger<PipelineRunner>.Instance);
         var processor = new JobProcessor(queue, items, steps, runner, new WorkerOptions(), TimeProvider.System, NullLogger<JobProcessor>.Instance,
-            [new TopicDigestJob(knowledge, claude, new OwnerPolicy(new ItemOwner("github", "1")), claudeOptions)]);
+            [new TopicDigestJob(knowledge, claude, new OwnerPolicy(new ItemOwner("github", "1")), claudeOptions, new PostgresResearchStore(contexts, TimeProvider.System))]);
         return new Rig
         {
             Processor = processor,

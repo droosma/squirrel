@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
 using Squirrel.Core;
 
 namespace Squirrel.Pipeline;
@@ -12,7 +13,8 @@ namespace Squirrel.Pipeline;
 /// and a second small call only when known entities are candidates for an extracted one. Every model string is validated before it is stored.
 /// An auth failure gives blocked-auth, a usage limit gives blocked-quota; both come before any write. Any other CLI failure throws, so the worker retries.
 /// </summary>
-public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore knowledge, KnowledgeOwner instanceOwner, ClaudeOptions options) : IHandler
+public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore knowledge, KnowledgeOwner instanceOwner, ClaudeOptions options,
+    IResearchStore research, IProcessingQueue queue, ILogger<KnowledgeDistil> log) : IHandler
 {
     /// <summary>The page text goes to the model cut to this many characters.</summary>
     public const int MaxTextChars = 8_000;
@@ -217,6 +219,9 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
         var presented = tools.Select((t, i) => new FoundTool(t.Name, storedIds[toolEntities[i]], t.Hint)).ToList();
         context.Set(Artifacts.Tools, JsonSerializer.Serialize(presented, SquirrelJson.Options));
 
+        // After every write, so the run sees the new link.
+        await RenewResearchAsync(owner, topicIds.Values.ToHashSet(StringComparer.Ordinal), cancellationToken);
+
         return StepOutcome.Done(new JsonObject
         {
             ["topics"] = topicResults,
@@ -228,6 +233,30 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
             ["charsIn"] = usage.CharsIn,
             ["charsOut"] = usage.CharsOut,
         });
+    }
+
+    /// <summary>Asks for a run of each running research on these topics (docs/pipeline-contract.md "Renewal").</summary>
+    private async Task RenewResearchAsync(KnowledgeOwner owner, HashSet<string> topicIds, CancellationToken cancellationToken)
+    {
+        foreach (var running in (await research.ListAsync(owner, cancellationToken)).Where(r => !r.Stopped && topicIds.Contains(r.TopicId)))
+        {
+            // The store marks the run as queued, so a shutdown must not come between the mark and the job.
+            if (!await research.RequestRunAsync(running.Id, CancellationToken.None))
+            {
+                continue;
+            }
+
+            try
+            {
+                await queue.EnqueueAsync(new ProcessingMessage(running.Id, ProcessingReason.ResearchRun, Kind: JobKinds.ResearchRun, Lane: QueueLanes.Knowledge),
+                    CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                log.LogWarning(ex, "Research {ResearchId}: the run could not be queued.", running.Id);
+                await research.FailRunAsync(running.Id, "The research could not be queued.", null, CancellationToken.None);
+            }
+        }
     }
 
     /// <summary>One CLI call. A stop outcome for an auth failure or usage limit; any other failure throws.</summary>
