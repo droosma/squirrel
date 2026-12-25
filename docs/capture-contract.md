@@ -43,7 +43,7 @@ A **running** research is one with `stopped` `false`, whatever its `status`.
 | `updatedAt` | When the last run finished, in the format of `capturedAt`, or null. |
 | `error` | Why the last run failed, at most 200 characters, else null. Set only with `failed`. Render it as text. |
 
-A deleted item is not in `sources`. Its id can stay in `citations` until a run replaces the text, and in a chat finding for good: a client shows such a marker without a link, and `GET /api/captures/{id}` answers 404.
+A cited id can be missing from `sources`: a message can cite an item that is not among them, and a deleted item is never in it. A client reads such an id with `GET /api/captures/{id}`. A 404 means that the item is deleted: the client shows the marker without a link. The id of a deleted item can stay in `citations` until a run replaces the text, and in a chat message or chat finding for good.
 
 A status goes `pending` -> `running` -> `ready` or `failed`. A usage limit moves `running` to `waiting-quota`, and the server moves it back to `running` when it tries again. A new run moves `ready` or `failed` to `pending`.
 
@@ -103,6 +103,7 @@ Request body: `{ "text": "<text>" }`, with the rules of `question` in "POST /api
 | 400 | The body is not a JSON object, or `text` is missing or not a string | `{ "error": "invalid-body", "message": "<text>" }` |
 | 400 | `text` is empty or longer than 500 characters | `{ "error": "invalid-question", "message": "<text>" }` |
 | 404 | No research of the caller with this id | `{ "error": "not-found", "message": "<text>" }` |
+| 409 | The research has 20 open questions with `origin` `user` | `{ "error": "too-many-questions", "message": "<text>" }` |
 
 ### The message shape (v18)
 
@@ -132,7 +133,7 @@ One message is one turn of the chat: a question and its answer.
 
 ### POST /api/research/{id}/messages (v18)
 
-Request body: `{ "question": "<text>" }`, with the rules of `question` in "POST /api/research". A new message is accepted while an earlier one is not finished; it waits its turn.
+Request body: `{ "question": "<text>" }`, with the rules of `question` in "POST /api/research". A new message is accepted while an earlier one is not finished. The order of the answers is not guaranteed: a turn that waits for quota or a retry can be answered after a later one, and the later one is then answered without it.
 
 | Status | When | Body |
 |---|---|---|
@@ -146,7 +147,7 @@ When the job cannot be queued, the server sets the message to `failed` and answe
 
 ### POST /api/research/{id}/messages/{mid}/keep (v18)
 
-No request body. It makes a finding from the answer of a message: `text` and `citations` are those of the answer, `origin` is `chat`, and `kind` is `agree` with two or more citations, else `one-source`. It works also on a stopped research. It is the only way in which the chat changes the research page.
+No request body. It makes a finding from the answer of a message: `text` and `citations` are those of the answer, `origin` is `chat`, and `kind` is that of the answer: `disagree` when its sources say different things (two or more citations), else `agree` with two or more citations, else `one-source`. It works also on a stopped research. It is the only way in which the chat changes the research page.
 
 | Status | When | Body |
 |---|---|---|
@@ -179,6 +180,7 @@ The first is sent when the status of a research changes, and the client reads it
 | Text of a finding of the model | at most 500 characters |
 | Findings of the model in a research | at most 12 |
 | Open questions of the model in a research | at most 6 |
+| Open questions of the user in a research | at most 20 |
 | Messages in one response | the newest 200 |
 | Items of the topic in `sources` | the newest 30, plus the other cited items |
 
