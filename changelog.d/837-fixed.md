@@ -1,0 +1,1 @@
+- A research run that lost its job, because a process was killed or an update was rolled back, no longer stays pending: the worker queues it again when it has no other work. (#837)
