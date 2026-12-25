@@ -827,13 +827,13 @@ Additive changes only (expand/contract). The previous release ignores them, and 
 | `researches` (new columns) | `web` (boolean, default false), `next_look_at` (timestamp, null), `changes` (integer, default 0) | `changes` goes up by one when the suggestions or the state of a question change. The live loop sends `research` when `status` or `changes` differ |
 | `research_questions` (new column) | `state` (text, default `open`): `open`, `looking` | |
 | `research_suggestions` | `id`, `research_id`, `title`, `url`, `place`, `reason`, `state` (`waiting`, `kept`, `skipped`), `found_at`, `item_id` (null) | Foreign key to `researches`, delete cascades. Unique index on (`research_id`, `url`), so a skipped address never comes back |
-| `research_looks` | `id`, `owner_provider`, `owner_user_id`, `looked_at` | One row for each accepted "Look", for the daily limit. It stays when the research or the question goes. Index (`owner_provider`, `owner_user_id`, `looked_at`) |
+| `research_looks` | `id`, `owner_provider`, `owner_user_id`, `looked_at` | One row for each accepted "Look", for the daily limit. It stays when the research or the question goes, and when the look job cannot be queued: that look counts. Index (`owner_provider`, `owner_user_id`, `looked_at`) |
 
 `IResearchStore` changes. `ResearchStoreContract` covers each row.
 
 | Operation | Effect |
 |---|---|
-| `StartAsync(…, web)`, `ChangeAsync(…, web)` | Store the switch. A change from off to on, and a start with it on, set `next_look_at` to now. Off and `stopped` clear `next_look_at` and set each question to `open`. A start of a stopped research sets the switch of the request |
+| `StartAsync(…, web)`, `ChangeAsync(…, web)` | Store the switch. A change that turns it from off to on, a change that starts a stopped research with it on, and a start with it on set `next_look_at` to now. A stopped research never gets a `next_look_at`. Off and `stopped` clear `next_look_at` and set each question to `open`. A start of a stopped research sets the switch of the request |
 | `AddSuggestionsAsync(researchId, found, maxPerWeek)` | Stores in order, and returns the number stored. An address that the research has, in any state, is not stored. It stops when the research has `maxPerWeek` suggestions with a `found_at` less than 7 days ago. Nothing is stored for a research that is gone, stopped or off. The count and the insert are one step |
 | `ListSuggestionsAsync(owner, id)` | All suggestions in every state, oldest first by `found_at`, ties by id. Null when unknown |
 | `DecideAsync(owner, researchId, suggestionId, state, itemId)` | Changes only a `waiting` suggestion, to `kept` with `itemId` or to `skipped`. Returns the suggestion as it then is, so the caller sees an earlier decision. Null when unknown |
@@ -871,13 +871,21 @@ The first is the weekly look, the second the "Look" at one question. Both are ki
 
 Each end of a question look calls `EndLookAsync`. A look never changes the answer, findings, status or error of a research, and it queues no run.
 
-**Search words.** The only text of the user that reaches a place. At most 3 searches are used. A search keeps only letters, digits, spaces and `-`, `.`, `+` and `#`, with single spaces, so it holds no address and no search operator. It is dropped when it is then blank, has more than 8 words or 100 characters, or is the whole question (case and punctuation ignored).
+**Search words.** The only text of the user that reaches a place. At most 3 searches are used. A search keeps only letters, digits, spaces and `-`, `.`, `+` and `#`. Then each `-` at the start of a word is removed, and so are the words `AND`, `OR` and `NOT` (any case), and the words stand with single spaces. So a search holds no `@`, `:` or `/` and no search operator. A host name or an IP address can pass. A search is dropped when it is then blank, has more than 8 words or 100 characters, or is the whole question (case and punctuation ignored).
 
 **Prompt rules.** As "Prompt rules" of research: no tools, the same child user, untrusted blocks on standard input with a new nonce per call. Titles and descriptions of results are in a `RESULTS` block and are data. Schema of call 1: `{ "searches": [string] }`. Schema of call 2: `{ "choices": [{ "url": string, "reason": string }] }`. The system prompt of call 1 asks for short search words and no personal names, addresses or private details.
 
 **Choice.** A choice counts only when its `url` is one of the list, once. A blank `reason` drops it. The `reason` is cut to 200 characters. The first 5 that remain are used, in the order of the model. Title, address and place come from the search result, never from the model.
 
-**Keep** (in the API, not a job). Make the item as `found` does (the same shared code; `client` `research/1`, the owner of the research, an id made from owner and address), or use the item of the owner with that address. Link it to the topic (`item-topic`, origin `owner`), call `DecideAsync`, and queue a new item as a capture does, with no reading queue entry. For an item that existed, call `RequestRunAsync` and queue `research-run` when it returns true. A new item renews the answer after `distil` ("Renewal").
+**Keep** (in the API, not a job). In this order:
+
+1. Load the suggestion with `ListSuggestionsAsync`. With no research or no suggestion of that id, answer 404. When it is `skipped`, answer 409 and write nothing. When it is `kept`, link its stored `item_id` to the topic as in step 4, which adds nothing when the link exists or the item is gone, and answer with that `item_id`. Do nothing else, so a deleted item is not made again.
+2. Make the item as `found` does (the same shared code; `client` `research/1`, the owner of the research, an id made from owner and address), or use the item of the owner with that address.
+3. Call `DecideAsync`. When the suggestion is then `skipped` (a "Skip" came in between) or `DecideAsync` returns null (the research is gone), delete the item that this call made, and answer 409 or 404. An item that existed stays as it was.
+4. Link the item to the topic (`item-topic`, origin `owner`).
+5. Queue a new item as a capture does, with no reading queue entry. For an item that existed, call `RequestRunAsync` and queue `research-run` when it returns true.
+
+A new item renews the answer after `distil` ("Renewal").
 
 #### Failure
 
