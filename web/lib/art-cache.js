@@ -13,19 +13,40 @@ export function artCacheName(number) {
   return `squirrel-art-${number}`;
 }
 
-export async function keepArt(url, cacheStorage) {
-  const { pathname, search } = new URL(url);
-  if (artNumberOf(pathname) !== String(ART_NUMBER) || search) return;
-  const cache = await cacheStorage.open(artCacheName(ART_NUMBER)).catch(() => null);
-  if (!cache || await cache.match(pathname).catch(() => null)) return;
-  await cache.add(pathname).catch(() => {});
+function isCurrentArtPath(path) {
+  return artNumberOf(path) === String(ART_NUMBER) && !path.includes('?');
 }
 
-export function keepLoadedArt({ cacheStorage = globalThis.caches, Observer = globalThis.PerformanceObserver } = {}) {
-  if (!cacheStorage || !Observer) return;
+/**
+ * For the page: asks the worker to cache a loaded picture that is missing. The page does not download it itself: that
+ * would be a resource entry of the page, which would be reported again. Not during an update: the message would start
+ * the old worker again (sw.js).
+ */
+export async function reportArt(url, { cacheStorage, serviceWorker }) {
+  const { pathname, search } = new URL(url);
+  const path = pathname + search;
+  if (!isCurrentArtPath(path)) return;
+  if (await cacheStorage.match(path, { cacheName: artCacheName(ART_NUMBER) }).catch(() => true)) return;
+  const registration = await serviceWorker.getRegistration().catch(() => null);
+  if (!registration || registration.installing || registration.waiting) return;
+  registration.active?.postMessage({ type: 'keep-art', path });
+}
+
+export function keepLoadedArt({
+  cacheStorage = globalThis.caches, serviceWorker = globalThis.navigator?.serviceWorker, Observer = globalThis.PerformanceObserver,
+} = {}) {
+  if (!cacheStorage || !serviceWorker || !Observer) return;
   new Observer((list) => {
-    for (const entry of list.getEntries()) keepArt(entry.name, cacheStorage);
+    for (const entry of list.getEntries()) reportArt(entry.name, { cacheStorage, serviceWorker });
   }).observe({ type: 'resource', buffered: true });
+}
+
+/** For the worker: puts one reported picture into the art cache. Never rejects. */
+export async function keepArt(path, cacheStorage) {
+  if (typeof path !== 'string' || !isCurrentArtPath(path)) return;
+  const cache = await cacheStorage.open(artCacheName(ART_NUMBER)).catch(() => null);
+  if (!cache || await cache.match(path).catch(() => null)) return;
+  await cache.add(path).catch(() => {});
 }
 
 /** The caches that activate deletes: all but the shell cache of this version and the art cache of this number. */

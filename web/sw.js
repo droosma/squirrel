@@ -8,7 +8,7 @@
 // 3. Updates (D44): a new version waits. The page decides when it activates (SKIP_WAITING, see lib/update.js).
 // 4. Sync: post records in state pending-sync to /api/captures (see lib/sync.js).
 //    A synced record is deleted locally. The list page shows it from the server from then on.
-import { ART_NUMBER, artCacheName, artResponse, isStaleCache } from './lib/art-cache.js';
+import { ART_NUMBER, artCacheName, artResponse, isStaleCache, keepArt } from './lib/art-cache.js';
 import { buildCapture, STATE } from './lib/capture.js';
 import { idbStore, putRecord } from './lib/db.js';
 import { cacheNameFor, isVersioned, routeFor } from './lib/sw-rules.js';
@@ -212,6 +212,7 @@ async function notifyPages(message) {
 
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'sync') event.waitUntil(syncAll({ askRetry: true }));
+  if (event.data?.type === 'keep-art') event.waitUntil(keepArt(event.data.path, caches));
   // The page sends this when it is safe to switch to the new version (lib/update.js).
   if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
 });
