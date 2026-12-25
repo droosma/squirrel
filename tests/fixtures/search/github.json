@@ -1,0 +1,27 @@
+{
+ "total_count": 357554,
+ "incomplete_results": false,
+ "items": [
+  {
+   "id": 176278485,
+   "full_name": "sqlite/sqlite",
+   "html_url": "https://github.com/sqlite/sqlite",
+   "description": "Official Git mirror of the SQLite source tree",
+   "stargazers_count": 11453
+  },
+  {
+   "id": 2755696,
+   "full_name": "mattn/go-sqlite3",
+   "html_url": "https://github.com/mattn/go-sqlite3",
+   "description": "sqlite3 driver for go using database/sql",
+   "stargazers_count": 9295
+  },
+  {
+   "id": 19416551,
+   "full_name": "sqlitebrowser/sqlitebrowser",
+   "html_url": "https://github.com/sqlitebrowser/sqlitebrowser",
+   "description": "Official home of the DB Browser for SQLite (DB4S) project. Previously known as \"SQLite Database Browser\" and \"Database Browser for SQLite\". Website at: ",
+   "stargazers_count": 24942
+  }
+ ]
+}

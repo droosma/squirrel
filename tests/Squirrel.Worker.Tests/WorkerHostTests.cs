@@ -61,6 +61,14 @@ public class WorkerHostTests
     }
 
     [Fact]
+    public void The_worker_registers_the_three_source_searches()
+    {
+        using var host = Build(new FakeClaudeCli(() => FakeClaudeCli.Success("A summary.")));
+
+        Assert.Equal(["hackernews", "github", "arxiv"], host.Services.GetRequiredService<IReadOnlyList<ISourceSearch>>().Select(s => s.Place));
+    }
+
+    [Fact]
     public async Task The_worker_summarises_an_article_parks_a_thin_page_and_completes_a_job_for_a_deleted_item()
     {
         var cli = new FakeClaudeCli(() => FakeClaudeCli.Success("A page about Rust ownership.", "rust", "invented"));

@@ -816,7 +816,8 @@ public sealed record FoundSource(string Title, string Url, string Description);
 
 - Each request goes through `SafeConnect` (D66). It sends no key, no token, no cookie and no user data other than `words`. The `User-Agent` names Squirrel.
 - At most 10 results for one request. A title is cut to 200 characters and a description to 500. A result with a blank title, or an address that is not `http` or `https`, is dropped.
-- A place that fails, times out or refuses the request (429 or 403) throws. The job logs it and goes on with the other places. It does not retry that request.
+- A request takes at most 10 s and an answer is at most 1 MB. The words are cut to 100 characters and URL encoded. The arXiv answer is XML and is read with no DTD and no external entities.
+- A place that fails, times out, refuses the request (429 or 403) or answers something else gives an empty list and writes one line in the log. It does not throw, so the job goes on with the other places. It does not retry that request. Only a shutdown throws.
 
 #### Store
 

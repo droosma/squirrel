@@ -144,6 +144,7 @@ public static class WorkerSetup
         services.AddSingleton<IKindJob, OwnerBackfillJob>();
         services.AddSingleton<IKindJob, AskAnswerJob>();
         services.AddSingleton<ResearchEvidence>();
+        services.AddSingleton(sp => SourceSearch.All(fetch, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILoggerFactory>()));
         services.AddSingleton<IKindJob, ResearchRunJob>();
         services.AddSingleton<IKindJob, ResearchChatJob>();
         services.AddHostedService<KnowledgeMoveStarter>();
