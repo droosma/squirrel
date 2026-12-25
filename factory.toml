@@ -15,7 +15,7 @@ channel = "main"
 claimed = "factory:claimed"
 blocked = "factory:blocked"
 suggestion = "factory:suggestion"
-pr = "factory:pr"
+change = "factory:pr"
 needs_human = "factory:needs-human"
 goal = "type:epic"
 slice = "type:feature"
@@ -28,7 +28,7 @@ unlabeled_is_task = false
 
 [worktrees]
 path_template = "../{repo}.worktrees/slot-{slot}"
-branch_template = "factory/{issue}-{slug}"
+branch_template = "factory/{item}-{slug}"
 
 [agent]
 harness = "claude"
@@ -67,7 +67,7 @@ steps = [
 
 [submit]
 template = ".factory/templates/pull_request.md"
-title_template = "{issue.title} (#{issue.number})"
+title_template = "{item.title} (#{item.number})"
 
 [shepherd]
 merge_method = "rebase"

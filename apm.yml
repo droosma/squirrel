@@ -12,7 +12,7 @@ targets:
 dependencies:
   apm:
     # Keep this pin equal to the revision that `factory --version` prints: the skills name commands of that CLI.
-    - Xebia/xms-factory#3654c706629a37fdc9d8e62e01be976763dea140
+    - Xebia/xms-factory#7235b68d2e8a700eefe0c220a3a06c9b8df72ff4
   mcp: []
 includes: auto
 scripts: {}
