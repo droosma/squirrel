@@ -344,8 +344,8 @@ export function followMessages({ id, onMessages, onError, onRetry = () => {}, re
       return refresh();
     },
     change(messageId, patch) {
-      reads++;
       set((messages ?? []).map((m) => (m.id === messageId ? { ...m, ...patch } : m)));
+      return refresh();
     },
     notify(message) { if (message.researchId === id) refresh(); },
     /** A socket that (re)opens may have missed messages, so it reads once. */

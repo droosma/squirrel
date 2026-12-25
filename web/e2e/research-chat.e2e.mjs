@@ -87,7 +87,7 @@ before(async () => {
 
 beforeEach(async () => {
   await p.goto(`${base}/__mock/blank`);
-  Object.assign(mock.state, { live: false, offline: false, auth: true, requests: [], messages: [], messageFailures: 0, researchFailures: 0 });
+  Object.assign(mock.state, { live: false, offline: false, auth: true, requests: [], messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0, researchFailures: 0 });
   mock.state.items.clear();
   mock.seed(SOURCES.map((s) => ({ id: s.id, url: s.url, title: s.title, status: 'summarised', tags: [], capturedAt: s.capturedAt, summary: s.summary })));
   mock.state.topics = [{ id: 'r1', name: 'AI at home', state: 'active', itemIds: SOURCES.map((s) => s.id), entities: {} }];
@@ -235,6 +235,73 @@ test('a failed answer says why and can be asked again; a wait for the limit says
   await press('Ask again');
   await turnCount(3);
   assert.equal(sent('/api/research/res1/messages')[0].body.question, BUY);
+});
+
+test('the chat of a stopped research shows the conversation and takes no question', async () => {
+  mock.state.messages = [{ ...answered(BUY, 1), status: 'failed', answer: null, citations: [], answered: null, error: 'The model did not answer.' }];
+  await p.goto(`${base}/topics.html?id=r1`);
+  await until(`document.querySelector('.finds li') !== null`, 'the research');
+  mock.state.research[0].stopped = true;
+  await click('#ask-topic');
+  await until(`document.querySelector('.turns[data-loaded]') !== null`, 'the chat');
+  assert.equal(await p.evaluate(`document.querySelector('.chat-form').hidden`), true);
+  assert.equal(await text('.chat-note'), 'This research is stopped. It takes no new questions.');
+  assert.deepEqual(await texts('.reply .status'), ['Could not answer: The model did not answer.']);
+  assert.deepEqual(await texts('.reply button'), []);
+});
+
+test('"keep" and the open list that fail say why under the answer, and a second tap succeeds', async () => {
+  mock.state.messages = [answered(BUY, 1), answered(EMAIL, 2)];
+  Object.assign(mock.state, { keepFailures: 1, openListFailures: 1 });
+  await open();
+  for (const [turn, label, reason, done] of [[1, 'Keep as finding', 'Could not keep the answer. Try again.', 'Kept in the topic'],
+    [2, 'Put it on the open list', 'The open list is full.', 'On the open list']]) {
+    const reply = `.turn:nth-child(${turn}) .reply`;
+    await press(label);
+    await until(`document.querySelector('${reply} .error[role=alert]') !== null`, 'the failure');
+    assert.equal(await text(`${reply} .error`), reason);
+    assert.equal(await text(`${reply} button.secondary`), label);
+    await press(label);
+    await until(`document.querySelector('${reply} button.secondary').textContent === '${done}'`, done);
+    assert.equal(await text(`${reply} .error`), null);
+  }
+});
+
+test('an answer whose "keep" ends after Back is on the research page', async () => {
+  mock.state.messages = [answered(BUY, 1)];
+  await p.goto(`${base}/topics.html?id=r1`);
+  await until(`document.querySelector('.finds li') !== null`, 'the research');
+  await click('#ask-topic');
+  await until(`document.querySelector('.turns[data-loaded]') !== null`, 'the chat');
+  mock.state.keepDelay = 1000;
+  await press('Keep as finding');
+  await click('.chat-back');
+  await until(`!document.getElementById('research').hidden`, 'the research page');
+  assert.equal((await texts('.finds li')).length, 1);
+  await until(`document.querySelectorAll('.finds li').length === 2`, 'the kept finding');
+});
+
+test('a question sent after a failed read keeps the order, and old answers are not read out as new', async () => {
+  mock.state.messages = [answered(BUY, 1), answered(CHEAP, 2)];
+  mock.state.messageReadFailures = 1;
+  await p.goto(`${base}/topics.html?id=r1&view=chat`);
+  await until(`document.querySelector('#research-chat > .status').textContent === 'Could not load the conversation. Trying again.'`, 'the failed read');
+  await type(EMAIL);
+  await click('.chat-form button');
+  await turnCount(3);
+  assert.deepEqual(await texts('.turn .me'), [BUY, CHEAP, EMAIL]);
+  assert.equal(await text('.heard'), '');
+});
+
+test('a question sent before the research is read causes no error', async () => {
+  mock.state.researchFailures = 1;
+  await p.goto(`${base}/topics.html?id=r1&view=chat`);
+  await until(`document.querySelector('#research-chat > .status')?.textContent === 'Could not load the conversation. Trying again.'`, 'the failed read');
+  await p.evaluate(`addEventListener('unhandledrejection', (event) => { window.rejected = String(event.reason); })`);
+  await type(BUY);
+  await click('.chat-form button');
+  await turnCount(1);
+  assert.equal(await p.evaluate(`window.rejected ?? null`), null);
 });
 
 test('an answer with markup shows as text', async () => {

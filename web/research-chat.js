@@ -73,6 +73,7 @@ export function showChat(root, { id, name, sources, back, onBack, onKept }) {
     onMessages: async (next) => {
       messages = next;
       lost = false;
+      if (!research) return;
       const current = ++renders;
       await readExtras();
       if (current === renders && !closed) render();
@@ -144,7 +145,7 @@ export function showChat(root, { id, name, sources, back, onBack, onKept }) {
     });
   }
 
-  const again = (message) => button('secondary', 'Ask again', () => start(message.question));
+  const again = (message) => (research.stopped ? [] : [button('secondary', 'Ask again', () => start(message.question))]);
 
   function replyTo(message, numbers) {
     if (message.status === 'answered') {
@@ -154,14 +155,14 @@ export function showChat(root, { id, name, sources, back, onBack, onKept }) {
       else if (!message.answered) sheet.append(putOnList(message));
       return [sheet];
     }
-    if (message.status === 'failed') return [el('p', 'status', `Could not answer: ${message.error ?? 'unknown error'}`), again(message)];
+    if (message.status === 'failed') return [el('p', 'status', `Could not answer: ${message.error ?? 'unknown error'}`), ...again(message)];
     const content = [];
     if (isWriting(message)) {
       const row = el('div', 'run-art');
       row.append(squirrelArt(document, 'burying', 104), el('p', 'voice', 'Digging in your sources…'));
       content.push(row);
     } else content.push(el('p', 'status', stateWords(message.status)));
-    if (lost) content.push(again(message));
+    if (lost) content.push(...again(message));
     return content;
   }
 
@@ -186,7 +187,7 @@ export function showChat(root, { id, name, sources, back, onBack, onKept }) {
     const stick = first ? messages.length > 0 : atEnd;
     const numbers = numbered();
     if (!lost) status.textContent = '';
-    for (const message of messages) {
+    for (const [index, message] of messages.entries()) {
       const isNew = !turns.has(message.id);
       const turn = turnOf(message);
       const signature = JSON.stringify([
@@ -207,11 +208,12 @@ export function showChat(root, { id, name, sources, back, onBack, onKept }) {
         turn.reply.replaceChildren(...content);
         if (focus >= 0) turn.reply.querySelectorAll('button')[focus]?.focus({ preventScroll: true });
       }
-      if (!first && isFinalAsk(message) && (isNew || !turn.final)) {
+      const arrived = isNew && !list.children[index];
+      if (list.children[index] !== turn.node) list.insertBefore(turn.node, list.children[index] ?? null);
+      if (!first && isFinalAsk(message) && (arrived || (!isNew && !turn.final))) {
         heard.textContent = message.status === 'answered' ? `Answer: ${message.answer.replace(/\s*\[\d+\]/g, '')}` : 'Could not answer.';
       }
       turn.final = isFinalAsk(message);
-      if (isNew) list.append(turn.node);
     }
     showStarters();
     if (stick) {

@@ -35,7 +35,7 @@ export const ASK_FIXTURE = {
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, researchFailures: 0, itemFailures: 0, messages: [], messageFailures: 0 };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, researchFailures: 0, itemFailures: 0, messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0 };
   const now = () => new Date(state.clock += 1000).toISOString();
   Object.assign(state, {
     // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
@@ -456,7 +456,10 @@ export function createMockApi() {
     const invalid = (value) => (value === null ? 'invalid-body' : !value || value.length > 500 ? 'invalid-question' : null);
     if (part === 'messages' && !messageId) {
       const own = state.messages.filter((m) => m.researchId === id);
-      if (req.method === 'GET') return send(res, 200, { messages: own.slice(-200).map(shape) });
+      if (req.method === 'GET') {
+        if (state.messageReadFailures > 0) { state.messageReadFailures--; return refuse(500, 'server-error'); }
+        return send(res, 200, { messages: own.slice(-200).map(shape) });
+      }
       if (state.messageFailures > 0) { state.messageFailures--; return refuse(500, 'server-error'); }
       const question = clean(body?.question);
       if (invalid(question)) return refuse(400, invalid(question));
@@ -468,6 +471,7 @@ export function createMockApi() {
     if (part === 'messages' && verb === 'keep' && req.method === 'POST') {
       const message = state.messages.find((m) => m.researchId === id && m.id === messageId);
       if (!message) return refuse(404, 'not-found');
+      if (state.keepFailures > 0) { state.keepFailures--; return refuse(500, 'server-error'); }
       if (message.status !== 'answered' || !message.answered) return refuse(409, 'nothing-to-keep');
       message.keptFindingId ??= `kept-${message.id}`;
       let finding = research.findings.find((f) => f.id === message.keptFindingId);
@@ -475,11 +479,13 @@ export function createMockApi() {
         finding = { id: message.keptFindingId, text: message.answer, citations: message.citations, kind: message.citations.length > 1 ? 'agree' : 'one-source', origin: 'chat' };
         research.findings.push(finding);
       }
+      if (state.keepDelay > 0) return void setTimeout(() => send(res, 200, finding), state.keepDelay);
       return send(res, 200, finding);
     }
     if (part === 'questions' && !messageId && req.method === 'POST') {
       const text = clean(body?.text);
       if (invalid(text)) return refuse(400, invalid(text));
+      if (state.openListFailures > 0) { state.openListFailures--; return refuse(409, 'too-many-questions'); }
       if (research.questions.filter((q) => q.origin === 'user').length >= 20) return refuse(409, 'too-many-questions');
       const open = { id: `q-${research.questions.length + 1}`, text, origin: 'user' };
       research.questions.push(open);

@@ -165,7 +165,10 @@ function showResearchViews(topic) {
           history.replaceState(null, '', page);
           route();
         },
-        onKept: () => { kept = true; },
+        onKept: () => {
+          if (chat) kept = true;
+          else research?.reread();
+        },
       });
       return;
     }
