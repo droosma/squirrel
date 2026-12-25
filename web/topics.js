@@ -1,5 +1,5 @@
 // Topics page: the list with the "New research" and "Build digest" buttons, and (topics.html?id=<id>) one topic with its digest, items and
-// lists. A topic with research shows its research (research.js) in place of the digest and the items.
+// lists. A topic with research, running or stopped, shows its research (research.js) in place of the digest and the items.
 // Every value from the API is set with textContent (D21): a digest with markup shows as text.
 import { itemHref } from './lib/ask.js';
 import { isHttpUrl } from './lib/capture.js';
@@ -110,10 +110,11 @@ async function showTopic(topicId) {
   }
   $('topic-name').textContent = topic.name;
   const titles = new Map(topic.items.map((item) => [item.id, item.title]));
-  if (topic.researchId) {
+  const researchId = topic.researchId ?? topic.stoppedResearchId;
+  if (researchId) {
     for (const part of document.querySelectorAll('.topic-only')) part.hidden = true;
     showLists(topic, titles, (itemId) => itemHref(itemId));
-    showResearchViews(topic);
+    showResearchViews(topic, researchId);
     return;
   }
   $('topic-meta').textContent = `${topic.kind} · ${topic.state}`;
@@ -133,7 +134,7 @@ async function showTopic(topicId) {
  * The research page of a topic and its chat (&view=chat), in one document: the research page stays as it is while the
  * chat shows, so Back returns to the same place on it.
  */
-function showResearchViews(topic) {
+function showResearchViews(topic, researchId) {
   const page = `/topics.html?id=${encodeURIComponent(topic.id)}`;
   const dock = $('ask-topic');
   dock.href = `${page}&view=chat`;
@@ -157,7 +158,7 @@ function showResearchViews(topic) {
     $('research-chat').hidden = !talk;
     if (talk) {
       chat ??= showChat($('research-chat'), {
-        id: topic.researchId,
+        id: researchId,
         name: topic.name,
         sources: topic.items.length,
         back: page,
@@ -176,7 +177,7 @@ function showResearchViews(topic) {
     chat?.close();
     chat = null;
     if (!research) {
-      research = showResearch($('research'), topic.researchId, { onShown: () => { shown = true; returnToPlace(); } });
+      research = showResearch($('research'), researchId, { onShown: () => { shown = true; returnToPlace(); } });
       return;
     }
     $('research').hidden = false;
