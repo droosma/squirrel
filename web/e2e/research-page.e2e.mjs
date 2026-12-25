@@ -251,6 +251,29 @@ test('the bar does not offer an answer when there is none', async () => {
   await p.waitFor(`document.querySelector('.research-new').textContent === 'A new answer is readyShow it'`, { what: 'the words for an answer' });
 });
 
+test('a new question from another device is not offered as a new answer', async () => {
+  await view(390, 400);
+  await open({ live: true });
+  await p.evaluate(`scrollTo(0, 500)`);
+  change({ question: 'Which computer should I buy?', status: 'pending' });
+  await offered();
+  assert.equal(await barText(), 'The research has changedShow it');
+  newAnswer({ status: 'ready' });
+  await p.waitFor(`document.querySelector('.research-new').textContent === 'A new answer is readyShow it'`, { what: 'the words for an answer' });
+});
+
+test('the tap area of a marker does not cover the marker on the line above', async () => {
+  research().answer = 'Same words [1]\nSame words [2]';
+  await open();
+  await p.evaluate(`document.fonts.ready.then(() => true)`);
+  assert.equal(await p.evaluate(`(() => {
+    const [upper, lower] = document.querySelectorAll('[data-section="answer"] button.number');
+    const a = upper.getBoundingClientRect();
+    const b = lower.getBoundingClientRect();
+    return a.left === b.left && document.elementFromPoint(a.left + a.width / 2, a.bottom - 1) === upper;
+  })()`), true);
+});
+
 test('the state line changes while the text waits', async () => {
   await view(390, 400);
   await open({ live: true });
