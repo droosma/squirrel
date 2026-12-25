@@ -144,6 +144,7 @@ public static class WorkerSetup
         services.AddSingleton<IKindJob, AskAnswerJob>();
         services.AddSingleton<ResearchEvidence>();
         services.AddSingleton<IKindJob, ResearchRunJob>();
+        services.AddSingleton<IKindJob, ResearchChatJob>();
         services.AddHostedService<KnowledgeMoveStarter>();
         services.AddHostedService<OwnerBackfillStarter>();
         // D122: before the worker loop, so the first job already runs with the stored token.

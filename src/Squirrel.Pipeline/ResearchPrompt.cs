@@ -37,16 +37,17 @@ public static class ResearchPrompt
     public const string Schema = """{"type":"object","properties":{"answer":{"type":"string"},"citations":{"type":"array","items":{"type":"string"}},"findings":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"citations":{"type":"array","items":{"type":"string"}},"kind":{"type":"string","enum":["agree","one-source","disagree"]}},"required":["text","citations","kind"],"additionalProperties":false}},"openQuestions":{"type":"array","items":{"type":"string"}},"answeredQuestions":{"type":"array","items":{"type":"string"}}},"required":["answer","citations","findings","openQuestions","answeredQuestions"],"additionalProperties":false}""";
 
     /// <summary>JSON escapes line breaks, so no value of a source or of the page starts a line.</summary>
-    private static readonly JsonSerializerOptions DataJson = new(SquirrelJson.Options) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    internal static readonly JsonSerializerOptions DataJson = new(SquirrelJson.Options) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>The standard input: the question, the page so far and the sources, each in a block with the per-run random marker.</summary>
     public static string Input(string question, string? answer, IReadOnlyList<string> openQuestions, IReadOnlyList<ResearchSource> sources, string nonce)
     {
-        string Block(string name, string data) => $"<<<{name}-{nonce} START>>>\n{data}\n<<<{name}-{nonce} END>>>\n";
-        return Block("QUESTION", question)
-            + Block("PAGE", JsonSerializer.Serialize(new { Answer = answer, OpenQuestions = openQuestions }, DataJson))
-            + Block("SOURCES", JsonSerializer.Serialize(sources, DataJson));
+        return Block("QUESTION", question, nonce)
+            + Block("PAGE", JsonSerializer.Serialize(new { Answer = answer, OpenQuestions = openQuestions }, DataJson), nonce)
+            + Block("SOURCES", JsonSerializer.Serialize(sources, DataJson), nonce);
     }
+
+    internal static string Block(string name, string data, string nonce) => $"<<<{name}-{nonce} START>>>\n{data}\n<<<{name}-{nonce} END>>>\n";
 
     /// <summary>
     /// The checked result of a successful CLI call (untrusted model output). Throws <see cref="InvalidOperationException"/> when the
@@ -85,39 +86,40 @@ public static class ResearchPrompt
     private static ResearchResultFinding Finding(JsonElement finding, ISet<string> sourceIds)
     {
         var (text, citations) = CitedText.Check(Text(finding, "text"), Texts(finding, "citations"), sourceIds, MaxFindingLength);
-        var kind = Text(finding, "kind");
+        return new ResearchResultFinding(text, citations, Kind(Text(finding, "kind"), citations.Count));
+    }
+
+    /// <summary>The kind rule of "Checks of a run": <c>agree</c> and <c>disagree</c> need two sources, and two or more never are <c>one-source</c>.</summary>
+    internal static string Kind(string kind, int sources)
+    {
         if (kind is not (FindingKind.Agree or FindingKind.OneSource or FindingKind.Disagree))
         {
             throw Misfit();
         }
 
-        if (citations.Count < 2)
+        if (sources < 2)
         {
-            kind = FindingKind.OneSource;
-        }
-        else if (kind == FindingKind.OneSource)
-        {
-            kind = FindingKind.Agree;
+            return FindingKind.OneSource;
         }
 
-        return new ResearchResultFinding(text, citations, kind);
+        return kind == FindingKind.OneSource ? FindingKind.Agree : kind;
     }
 
     private static string Question(string value) => CaptureValidator.Truncate(Plain(value), MaxOpenQuestionLength)!.TrimEnd();
 
     private static string Plain(string value) => SummaryPrompt.WithoutControlCharacters(value).Trim();
 
-    private static JsonElement Property(JsonElement value, string name, JsonValueKind kind) =>
+    internal static JsonElement Property(JsonElement value, string name, JsonValueKind kind) =>
         value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var property) && property.ValueKind == kind
             ? property
             : throw Misfit();
 
-    private static string Text(JsonElement value, string name) => Property(value, name, JsonValueKind.String).GetString()!;
+    internal static string Text(JsonElement value, string name) => Property(value, name, JsonValueKind.String).GetString()!;
 
     private static IEnumerable<JsonElement> Array(JsonElement value, string name) => Property(value, name, JsonValueKind.Array).EnumerateArray();
 
-    private static IReadOnlyList<string> Texts(JsonElement value, string name) =>
+    internal static IReadOnlyList<string> Texts(JsonElement value, string name) =>
         Array(value, name).Select(v => v.ValueKind == JsonValueKind.String ? v.GetString()! : throw Misfit()).ToList();
 
-    private static InvalidOperationException Misfit() => new("Claude Code returned no research result that fits the schema.");
+    internal static InvalidOperationException Misfit() => new("Claude Code returned no research result that fits the schema.");
 }
