@@ -307,7 +307,7 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
 
         try
         {
-            await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.ResearchRun, Kind: JobKinds.ResearchRun, Lane: QueueLanes.Knowledge), ct);
+            await queue.EnqueueAsync(ResearchJobs.Run(id), ct);
         }
         catch
         {

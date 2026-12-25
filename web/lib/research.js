@@ -2,6 +2,8 @@
 import { isFinalAsk, linkCitations } from './ask.js';
 
 export const MAX_QUESTION = 500;
+/** A chat turn reads at most this many items of the topic (pipeline contract "Evidence"). */
+export const MAX_TOPIC_SOURCES = 30;
 
 const STATE_WORDS = {
   pending: 'Working on it',

@@ -24,6 +24,13 @@ public sealed record ResearchResultFinding(string Text, IReadOnlyList<string> Ci
 public sealed record ResearchResult(string? Answer, IReadOnlyList<string> Citations, IReadOnlyList<ResearchResultFinding> Findings,
     IReadOnlyList<string> OpenQuestions, IReadOnlyList<string> AnsweredQuestions);
 
+/// <summary>The queue message of a research run.</summary>
+public static class ResearchJobs
+{
+    public static ProcessingMessage Run(string researchId) =>
+        new(researchId, ProcessingReason.ResearchRun, Kind: JobKinds.ResearchRun, Lane: QueueLanes.Knowledge);
+}
+
 /// <summary>The values of <see cref="Research.Status"/>.</summary>
 public static class ResearchStatus
 {
