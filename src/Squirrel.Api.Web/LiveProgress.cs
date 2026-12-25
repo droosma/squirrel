@@ -53,12 +53,16 @@ public sealed record AskLiveMessage(string Type, string Id, string Status);
 /// <summary>The live message for a new or changed research status (capture contract v18, "Live messages").</summary>
 public sealed record ResearchLiveMessage(string Type, string Id, string Status);
 
+/// <summary>The live message for a new or changed research chat message status (capture contract v18, "Live messages").</summary>
+public sealed record ResearchMessageLiveMessage(string Type, string ResearchId, string Id, string Status);
+
 /// <summary>
 /// One shared loop for all open sockets. It runs only while a socket is open. Once per second it reads, for each distinct caller scope, the items in status
 /// processing and the newest page of items, compares them with the last result of every socket of that scope and sends the changes to those sockets
 /// (progress, settled, created): a socket never learns of another caller's items (contract v8, D97), and several sockets of one scope share the read. A socket
 /// whose user lost access (<see cref="IAccessPolicy"/>) closes with 1008, and each socket closes with 1001 when the host stops. With an ask store, the loop also reads the newest page of the caller's asks and sends each new or
-/// changed status (ask, contract v11). With a research store, it does the same for the caller's research (research, contract v18).
+/// changed status (ask, contract v11). With a research store, it does the same for the caller's research (research, contract v18)
+/// and for the newest chat messages of that research (research-message, contract v18).
 /// </summary>
 /// <param name="asks">Null on a store with no asks (Cosmos, D47): no ask messages.</param>
 /// <param name="research">Null on a store with no research: no research messages.</param>
@@ -96,6 +100,9 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
 
         /// <summary>The status of each research at the last tick; null until the first tick, which reports only the research that is not final.</summary>
         public Dictionary<string, string>? Research { get; set; }
+
+        /// <summary>The status of each chat message of the newest page at the last tick; null until the first tick, which reports only the open messages.</summary>
+        public Dictionary<string, string>? Chat { get; set; }
     }
 
     /// <summary>The pages one tick read for one scope: the ids of the newest page and the progress of the processing items.</summary>
@@ -214,13 +221,16 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
         var pages = new Dictionary<OwnerScope, ScopePage>();
         var askPages = new Dictionary<OwnerScope, IReadOnlyList<Ask>>();
         var researchPages = new Dictionary<OwnerScope, IReadOnlyList<Research>>();
+        var chatPages = new Dictionary<OwnerScope, IReadOnlyList<ResearchMessage>>();
         foreach (var scope in open.Select(c => c.Scope).Distinct())
         {
             if (research is not null)
             {
                 try
                 {
-                    researchPages[scope] = await research.ListAsync(new KnowledgeOwner(scope.Owner.Provider, scope.Owner.UserId), stop);
+                    var owner = new KnowledgeOwner(scope.Owner.Provider, scope.Owner.UserId);
+                    researchPages[scope] = await research.ListAsync(owner, stop);
+                    chatPages[scope] = await research.ListRecentMessagesAsync(owner, ResearchLimits.MaxListedMessages, stop);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
                 {
@@ -286,6 +296,11 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
                 AddResearchMessages(client, allResearch, messages);
             }
 
+            if (chatPages.TryGetValue(client.Scope, out var newestChat))
+            {
+                AddChatMessages(client, newestChat, messages);
+            }
+
             foreach (var message in messages)
             {
                 var bytes = System.Text.Encoding.UTF8.GetBytes(message);
@@ -347,6 +362,23 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
         }
 
         client.Research = newest.ToDictionary(r => r.Id, r => r.Status);
+    }
+
+    private static void AddChatMessages(Client client, IReadOnlyList<ResearchMessage> newest, List<string> messages)
+    {
+        // The page is newest first: send the oldest message first.
+        foreach (var turn in newest.Reverse())
+        {
+            var changed = client.Chat is null
+                ? turn.Status is AskStatus.Pending or AskStatus.Answering or AskStatus.WaitingQuota
+                : !client.Chat.TryGetValue(turn.Id, out var before) || before != turn.Status;
+            if (changed)
+            {
+                messages.Add(JsonSerializer.Serialize(new ResearchMessageLiveMessage("research-message", turn.ResearchId, turn.Id, turn.Status), SquirrelJson.Options));
+            }
+        }
+
+        client.Chat = newest.ToDictionary(m => m.Id, m => m.Status);
     }
 
     private static async Task TryAsync(Func<Task> action)

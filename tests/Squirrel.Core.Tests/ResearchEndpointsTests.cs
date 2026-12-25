@@ -13,6 +13,13 @@ public class ResearchEndpointsTests
     private static readonly KnowledgeOwner Mine = new("github", "11111111");
     private static readonly KnowledgeOwner Theirs = new("github", "22222222");
 
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UnixEpoch;
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
     private readonly Captures captures = new();
     private readonly InMemoryKnowledgeStore knowledge;
     private readonly InMemoryResearchStore research = new(TimeProvider.System);
@@ -292,6 +299,151 @@ public class ResearchEndpointsTests
         Assert.False((await research.GetAsync(Mine, id, default))!.Stopped);
     }
 
+    private Task<EndpointResult> Ask(string id, string question, CallerIdentity? caller = null) =>
+        endpoints.AddMessageAsync(caller ?? A, id, JsonSerializer.Serialize(new { question }), default);
+
+    private Task<EndpointResult> Keep(string id, string messageId, CallerIdentity? caller = null) => endpoints.KeepAsync(caller ?? A, id, messageId, default);
+
+    private async Task<IReadOnlyList<ResearchMessageView>> Messages(string id)
+    {
+        var result = await endpoints.ListMessagesAsync(A, id, default);
+        Assert.Equal(200, result.StatusCode);
+        return Assert.IsType<ResearchMessagesResponse>(result.Body).Messages;
+    }
+
+    private async Task<string> Asked(string id) => Assert.IsType<ResearchMessageView>((await Ask(id, "Cheaper?")).Body).Id;
+
+    private async Task<string> Answered(string id, bool answered = true)
+    {
+        var messageId = await Asked(id);
+        await research.CompleteMessageAsync(messageId, "Yes [1].", answered ? ["a"] : [], answered, FindingKind.OneSource, default);
+        return messageId;
+    }
+
+    [Fact]
+    public async Task A_question_is_stored_pending_and_queues_one_chat_job()
+    {
+        var id = View(await Create("q")).Id;
+
+        var result = await Ask(id, " Is it\0 cheaper? ");
+
+        Assert.Equal(202, result.StatusCode);
+        var message = Assert.IsType<ResearchMessageView>(result.Body);
+        Assert.Equal(("Is it cheaper?", AskStatus.Pending, (string?)null), (message.Question, message.Status, message.Answer));
+        Assert.Equal(2, queue.Messages.Count);
+        var job = queue.Messages[^1];
+        Assert.Equal((message.Id, "research-chat", "research-chat", "ask"), (job.ItemId, job.Reason, job.Kind, job.Lane));
+    }
+
+    [Fact]
+    public async Task A_second_question_is_accepted_and_the_list_is_oldest_first()
+    {
+        var clock = new Clock();
+        var timed = new InMemoryResearchStore(clock);
+        var routes = new ResearchEndpoints(timed, knowledge, captures, queue, AllowList.Parse("github:11111111"),
+            OwnerPolicy.FromConfiguration("github:11111111", null), new ListLogger<ResearchEndpoints>());
+        var id = View(await routes.CreateAsync(A, """{"question":"q"}""", default)).Id;
+
+        Assert.Equal(202, (await routes.AddMessageAsync(A, id, """{"question":"first"}""", default)).StatusCode);
+        clock.Now = clock.Now.AddSeconds(1);
+        Assert.Equal(202, (await routes.AddMessageAsync(A, id, """{"question":"second"}""", default)).StatusCode);
+
+        var list = Assert.IsType<ResearchMessagesResponse>((await routes.ListMessagesAsync(A, id, default)).Body);
+        Assert.Equal(["first", "second"], list.Messages.Select(m => m.Question));
+    }
+
+    [Theory]
+    [InlineData("[]", "invalid-body")]
+    [InlineData("{}", "invalid-body")]
+    [InlineData("""{"question":1}""", "invalid-body")]
+    [InlineData("""{"question":" "}""", "invalid-question")]
+    public async Task A_bad_question_is_refused_and_stored_nowhere(string body, string code)
+    {
+        var id = View(await Create("q")).Id;
+
+        Refused(await endpoints.AddMessageAsync(A, id, body, default), 400, code);
+
+        Assert.Empty(await Messages(id));
+        Assert.Single(queue.Messages);
+    }
+
+    [Fact]
+    public async Task A_refused_queue_fails_the_message()
+    {
+        var id = View(await Create("q")).Id;
+        queue.FailWith = new InvalidOperationException("queue down");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Ask(id, "why?"));
+
+        var message = Assert.Single(await Messages(id));
+        Assert.Equal(AskStatus.Failed, message.Status);
+        Assert.NotNull(message.Error);
+    }
+
+    [Fact]
+    public async Task A_kept_answer_is_one_finding_that_survives_the_next_run()
+    {
+        await Item("a", "2026-11-01T00:00:00.000Z");
+        var id = await Finish(View(await Create("q")).Id, "Yes.", []);
+        var messageId = await Answered(id);
+
+        var first = await Keep(id, messageId);
+        var second = await Keep(id, messageId);
+
+        Assert.Equal((200, 200), (first.StatusCode, second.StatusCode));
+        var finding = Assert.IsType<ResearchFinding>(first.Body);
+        Assert.Equal(("Yes [1].", "chat", "one-source"), (finding.Text, finding.Origin, finding.Kind));
+        Assert.Equal(finding.Id, Assert.IsType<ResearchFinding>(second.Body).Id);
+        Assert.Equal(finding.Id, Assert.Single(await Messages(id)).KeptFindingId);
+
+        await Patch(id, """{"question":"other"}""");
+        await Finish(id, "No.", [], new ResearchResultFinding("New [1]", ["a"], "one-source"));
+
+        var view = View(await endpoints.GetAsync(A, id, default));
+        Assert.Equal(["New [1]", "Yes [1]."], view.Findings.Select(f => f.Text));
+        Assert.Equal(finding.Id, view.Findings[1].Id);
+        Assert.Equal("a", Assert.Single(view.Sources).Id);
+    }
+
+    [Fact]
+    public async Task A_message_without_an_answer_from_a_source_has_nothing_to_keep()
+    {
+        var id = View(await Create("q")).Id;
+        var open = await Asked(id);
+        var unanswered = await Answered(id, answered: false);
+
+        Refused(await Keep(id, open), 409, "nothing-to-keep");
+        Refused(await Keep(id, unanswered), 409, "nothing-to-keep");
+        Assert.Empty(View(await endpoints.GetAsync(A, id, default)).Findings);
+    }
+
+    [Fact]
+    public async Task A_stopped_research_keeps_its_messages_and_takes_no_new_one()
+    {
+        var id = View(await Create("q")).Id;
+        var messageId = await Answered(id);
+        await Patch(id, """{"stopped":true}""");
+
+        Refused(await Ask(id, "more?"), 409, "research-stopped");
+        Assert.Equal(messageId, Assert.Single(await Messages(id)).Id);
+        Assert.Equal(200, (await Keep(id, messageId)).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_chat_of_another_user_is_not_found()
+    {
+        var id = View(await Create("q")).Id;
+        var messageId = await Answered(id);
+        var theirs = View(await Create("theirs", caller: B)).Id;
+
+        Refused(await endpoints.ListMessagesAsync(B, id, default), 404, "not-found");
+        Refused(await Ask(id, "x", B), 404, "not-found");
+        Refused(await Keep(id, messageId, B), 404, "not-found");
+        Refused(await Keep(theirs, messageId, B), 404, "not-found");
+        Refused(await Keep(id, "unknown"), 404, "not-found");
+        Assert.Null(Assert.Single(await Messages(id)).KeptFindingId);
+    }
+
     [Fact]
     public async Task Without_a_login_or_a_listing_every_route_refuses()
     {
@@ -301,6 +453,9 @@ public class ResearchEndpointsTests
             Assert.Equal(status, (await endpoints.GetAsync(caller, "x", default)).StatusCode);
             Assert.Equal(status, (await endpoints.PatchAsync(caller, "x", "{}", default)).StatusCode);
             Assert.Equal(status, (await endpoints.AddQuestionAsync(caller, "x", """{"text":"q"}""", default)).StatusCode);
+            Assert.Equal(status, (await endpoints.ListMessagesAsync(caller, "x", default)).StatusCode);
+            Assert.Equal(status, (await endpoints.AddMessageAsync(caller, "x", """{"question":"q"}""", default)).StatusCode);
+            Assert.Equal(status, (await endpoints.KeepAsync(caller, "x", "y", default)).StatusCode);
         }
 
         Assert.Empty(await Topics());

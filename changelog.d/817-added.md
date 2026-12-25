@@ -1,0 +1,1 @@
+- The API can chat with a research topic (`/api/research/{id}/messages`) and keep an answer as a finding on the research. `GET /api/live` sends `research-message` when the status of a message changes. (#817)
