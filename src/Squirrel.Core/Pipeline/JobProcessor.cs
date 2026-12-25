@@ -424,7 +424,7 @@ public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProce
         var ids = await research.ListQueuedRunsAsync(cancellationToken);
         foreach (var id in ids)
         {
-            await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.ResearchRun, Kind: JobKinds.ResearchRun, Lane: QueueLanes.Knowledge),
+            await queue.EnqueueAsync(ResearchJobs.Run(id),
                 cancellationToken);
         }
 

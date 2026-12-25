@@ -4,7 +4,7 @@ import { isFinalAsk } from './lib/ask.js';
 import { connectLive } from './lib/live.js';
 import { showAuthProblem } from './lib/page.js';
 import {
-  addOpenQuestion, followMessages, keepAnswer, numberSources, POLL_MS, questionProblem, readResearch, readSource,
+  addOpenQuestion, followMessages, keepAnswer, MAX_TOPIC_SOURCES, numberSources, POLL_MS, questionProblem, readResearch, readSource,
   sendMessage, startingQuestions, stateWords, unlistedCitations,
 } from './lib/research.js';
 import { squirrelArt } from './lib/squirrel.js';
@@ -40,7 +40,9 @@ export function showChat(root, { id, name, sources, back, onBack, onKept }) {
     onBack();
   });
   const title = el('h1', '', 'Chat with this topic');
-  const note = el('p', 'chat-note', `Answers come only from the ${sources} ${sources === 1 ? 'source' : 'sources'} of this topic.`);
+  const read = Math.min(sources, MAX_TOPIC_SOURCES);
+  const newest = sources > read ? 'newest ' : '';
+  const note = el('p', 'chat-note', `Answers come only from the ${read} ${newest}${read === 1 ? 'source' : 'sources'} of this topic.`);
   const list = el('ol', 'turns');
   const status = el('p', 'status', 'Loading...');
   status.setAttribute('role', 'status');

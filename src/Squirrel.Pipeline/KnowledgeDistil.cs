@@ -248,7 +248,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
 
             try
             {
-                await queue.EnqueueAsync(new ProcessingMessage(running.Id, ProcessingReason.ResearchRun, Kind: JobKinds.ResearchRun, Lane: QueueLanes.Knowledge),
+                await queue.EnqueueAsync(ResearchJobs.Run(running.Id),
                     CancellationToken.None);
             }
             catch (Exception ex)

@@ -114,6 +114,14 @@ test('the chat starts with up to three open questions, and one of them asks itse
   await until(`document.activeElement.matches('.turn .me')`, 'the focus on the question');
 });
 
+test('a topic with more sources than a chat turn reads says how many it reads', async () => {
+  const ids = Array.from({ length: 31 }, (_, i) => `many${i}`);
+  mock.seed(ids.map((id) => ({ id, url: `https://example.com/${id}`, title: id, status: 'summarised', tags: [], capturedAt: '2026-12-20T10:00:00.000Z' })));
+  mock.state.topics[0].itemIds = ids;
+  await open();
+  assert.equal(await text('.chat-note'), 'Answers come only from the 30 newest sources of this topic.');
+});
+
 test('ask, wait, answer, keep: the finding is on the research page, and a second tap changes nothing', async () => {
   await p.goto(`${base}/topics.html?id=r1`);
   await until(`document.querySelector('.finds li') !== null`, 'the research');

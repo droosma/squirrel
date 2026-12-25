@@ -105,7 +105,7 @@ public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore know
     {
         try
         {
-            await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.ResearchRun, Kind: JobKinds.ResearchRun, Lane: QueueLanes.Knowledge),
+            await queue.EnqueueAsync(ResearchJobs.Run(id),
                 CancellationToken.None);
         }
         catch (Exception ex)
