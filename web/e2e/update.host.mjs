@@ -321,7 +321,8 @@ test('a cached file does not reach a running worker; a missing picture comes bac
   browser.onEvent((msg) => {
     if (!recording || msg.sessionId !== p.sessionId || msg.method !== 'Network.responseReceived') return;
     const { url, serviceWorkerRouterInfo } = msg.params.response;
-    if (msg.params.type === 'Fetch') sources.set(url.slice(base.length), serviceWorkerRouterInfo?.actualSourceType ?? 'fetch-event');
+    const path = url.slice(base.length);
+    if (msg.params.type === 'Fetch' && paths.includes(path)) sources.set(path, serviceWorkerRouterInfo?.actualSourceType ?? 'fetch-event');
   });
   await browser.send('Network.enable', {}, p.sessionId);
   await p.evaluate(`Promise.all(${js(paths)}.map((path) => fetch(path, { cache: 'no-store' }).then((r) => r.blob()).then(() => true)))`);
