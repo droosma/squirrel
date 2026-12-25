@@ -62,10 +62,12 @@ test('the state line says that the answer is the old one while a run is busy and
   assert.equal(stateLine(research({ status: 'running', answer: null })), 'Working on it');
   assert.equal(stateLine(research({ status: 'failed', error: 'No luck.' })), 'Stopped with an error: No luck. This is the last answer.');
   assert.equal(stateLine(research({ stopped: true })), 'Stopped. The answer is not renewed.');
+  assert.equal(stateLine(research({ answer: null })), 'Up to date');
 });
 
 test('missingAnswer names why there is no answer', () => {
   assert.equal(missingAnswer(research({ sources: [] })), NO_SOURCES);
+  assert.equal(missingAnswer(research({ sources: [], stopped: true })), 'Nothing saved about this yet.');
   assert.equal(missingAnswer(research({ status: 'pending' })), 'No answer yet. Squirrel is reading your links.');
   assert.equal(missingAnswer(research()), 'Your saved links do not hold an answer yet.');
   assert.equal(missingAnswer(research({ status: 'failed' })), 'No answer yet.');
@@ -149,4 +151,25 @@ test('followResearch polls without a socket, reads on a live message and drops a
   t.mock.timers.tick(IDLE_POLL_MS * 2);
   assert.equal(reads.length, 7);
   assert.deepEqual(seen, ['one', 'two', 'new', 'error']);
+});
+
+test('followResearch reports a failed read only while it has no research', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const retries = [];
+  let fail = true;
+  const follower = followResearch({
+    id: 'r', onResearch: () => {}, onError: () => retries.push('error'), onRetry: (error) => retries.push(error.status),
+    read: async () => {
+      if (fail) throw Object.assign(new Error(), { status: 500 });
+      return { status: 'ready' };
+    },
+  });
+  await follower.refresh();
+  assert.deepEqual(retries, [500]);
+  fail = false;
+  await follower.refresh();
+  fail = true;
+  await follower.refresh();
+  assert.deepEqual(retries, [500]);
+  follower.stop();
 });

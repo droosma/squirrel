@@ -134,11 +134,14 @@ function showLists(topic, titles, href) {
     const entries = topic.entities?.[type] ?? [];
     if (entries.length === 0) continue;
     const section = el('section');
-    section.append(el('h2', '', label));
+    const title = el('h2', '', label);
+    title.dataset.place = `list:${type}`;
+    section.append(title);
     const ul = el('ul', 'items');
     ul.setAttribute('aria-label', label);
     ul.append(...entries.map((entry) => {
       const li = el('li', 'item');
+      li.dataset.place = `list:${type}:${entry.name}`;
       const heading = el('h3');
       heading.append(entry.url && isHttpUrl(entry.url) ? link(entry.name, entry.url) : entry.name);
       li.append(heading);
