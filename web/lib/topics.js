@@ -7,6 +7,14 @@ export const LIST_GROUPS = [['book', 'Books'], ['skill', 'Skills'], ['project', 
 /** True while a digest run is queued or running (the busy state of the button). */
 export const isBusy = (run) => run?.status === 'requested' || run?.status === 'running';
 
+/** False only when the server lists topics without `researchId`: it is older than research. An empty list says nothing. */
+export const hasResearch = (topics) => topics.length === 0 || topics.some((topic) => 'researchId' in topic);
+
+const rank = (topic) => (topic.researchId ? 0 : { active: 1, proposed: 2 }[topic.state] ?? 3);
+
+/** Research first, then active topics, then suggestions, then the rest. The server order stays within each group. */
+export const orderTopics = (topics) => [...topics].sort((a, b) => rank(a) - rank(b));
+
 async function get(path, fetchFn) {
   try {
     const res = await fetchFn(path, { credentials: 'same-origin', redirect: 'manual' });

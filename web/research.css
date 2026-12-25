@@ -1,0 +1,37 @@
+/* Research (capture contract v18): the lantern of a topic with research and the dialog that starts one. */
+
+.head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; margin-left: auto; }
+#topic-list .saved-head { flex-wrap: wrap; align-items: center; margin-bottom: 0.75rem; }
+
+.lamp { flex: none; width: 12px; height: 16px; margin-right: -4px; border-radius: 5px; background: radial-gradient(circle at 50% 60%, #fff3c4, #ffb13d 60%, #c9791b); box-shadow: 0 0 12px 3px rgba(255, 177, 61, 0.55), 0 0 0 1px rgba(80, 46, 8, 0.5); }
+
+.question { font-style: italic; overflow-wrap: anywhere; }
+.research-state { font-weight: 600; }
+.research-this { align-self: flex-start; margin-top: 0.4rem; }
+
+/* A sheet of thick paper (D140) at the bottom of a phone, in the middle of a wide screen. */
+.research-dialog {
+  width: calc(100% - 20px);
+  max-width: 28rem;
+  margin: auto auto 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: url("art/1/paper.webp"), linear-gradient(var(--card), var(--card2));
+  color: var(--fg);
+  box-shadow: inset 0 1.5px 0 var(--shine), 0 2px 0 var(--border), 0 16px 22px -15px var(--lift), 0 4px 8px -4px var(--lift);
+  animation: rise 0.32s cubic-bezier(0.2, 1.3, 0.4, 1);
+}
+@keyframes rise { from { transform: translateY(40px); opacity: 0; } }
+.research-dialog::backdrop { background: rgba(10, 16, 8, 0.55); }
+.research-dialog form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.research-dialog h2 { margin: 0; padding-right: 44px; font-size: 1.3rem; color: var(--fg); }
+.research-dialog p { margin: 0; overflow-wrap: anywhere; }
+.research-dialog p:empty { display: none; }
+.research-dialog .error { color: var(--warn); }
+.research-dialog input { display: block; width: 100%; margin-top: 6px; }
+.research-dialog button.close { --raise: none; --press: none; position: absolute; top: 4px; right: 4px; width: 44px; padding: 0; background: none; color: var(--muted); text-shadow: none; font-size: 1.4rem; }
+
+@media (min-width: 700px) { .research-dialog { margin: auto; } }
+@media (prefers-color-scheme: dark) { .research-dialog { background: linear-gradient(var(--card), var(--card2)); } }
+@media (prefers-reduced-motion: reduce) { .research-dialog { animation: none; } }

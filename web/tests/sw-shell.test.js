@@ -22,6 +22,14 @@ test('SHELL_FILES lists every module a shell script imports (BUG-6, D44)', () =>
   }
 });
 
+test('SHELL_FILES lists every stylesheet a shell page links (D44)', () => {
+  const pages = shell.filter((f) => f.endsWith('.html'));
+  assert.ok(pages.length > 3);
+  for (const page of pages) {
+    for (const [, href] of read(page).matchAll(/<link rel="stylesheet" href="([^"]+)"/g)) assert.ok(shell.includes(href), `${href} (linked by ${page}) missing from SHELL_FILES`);
+  }
+});
+
 test('SHELL_FILES has no file that does not exist', () => {
   for (const file of shell.filter((f) => f.endsWith('.js'))) assert.doesNotThrow(() => read(file), file);
 });

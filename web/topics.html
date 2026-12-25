@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/squirrel.css">
   <link rel="stylesheet" href="/scene.css">
+  <link rel="stylesheet" href="/research.css">
   <script type="module" src="/topics.js"></script>
 </head>
 <body>
@@ -30,7 +31,10 @@
     <section id="topic-list">
       <div class="saved-head">
         <h1>Topics</h1>
-        <button type="button" id="build-digest" class="header-button">Build digest</button>
+        <div class="head-actions">
+          <button type="button" id="new-research" class="header-button" hidden>New research</button>
+          <button type="button" id="build-digest" class="header-button">Build digest</button>
+        </div>
       </div>
       <p id="topics-status" class="status" role="status"></p>
       <ul id="topics" class="items"></ul>
