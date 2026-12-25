@@ -660,6 +660,35 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.ToTable("research_findings", (string)null);
                 });
 
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ResearchLookRow", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("LookedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("looked_at");
+
+                    b.Property<string>("OwnerProvider")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("owner_provider");
+
+                    b.Property<string>("OwnerUserId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("owner_user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_research_looks");
+
+                    b.HasIndex("OwnerProvider", "OwnerUserId", "LookedAt")
+                        .HasDatabaseName("ix_research_looks_owner_provider_owner_user_id_looked_at");
+
+                    b.ToTable("research_looks", (string)null);
+                });
+
             modelBuilder.Entity("Squirrel.Adapters.Postgres.ResearchMessageRow", b =>
                 {
                     b.Property<string>("Id")
@@ -743,6 +772,13 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasColumnType("text")
                         .HasColumnName("research_id");
 
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("open")
+                        .HasColumnName("state");
+
                     b.Property<string>("Text")
                         .IsRequired()
                         .HasColumnType("text")
@@ -767,6 +803,12 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasColumnType("text")
                         .HasColumnName("answer");
 
+                    b.Property<int>("Changes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("changes");
+
                     b.Property<string>("Citations")
                         .IsRequired()
                         .HasColumnType("jsonb")
@@ -779,6 +821,10 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.Property<string>("Error")
                         .HasColumnType("text")
                         .HasColumnName("error");
+
+                    b.Property<DateTimeOffset?>("NextLookAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_look_at");
 
                     b.Property<string>("OwnerProvider")
                         .IsRequired()
@@ -827,6 +873,12 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
 
+                    b.Property<bool>("Web")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("web");
+
                     b.HasKey("Id")
                         .HasName("pk_researches");
 
@@ -840,6 +892,60 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasDatabaseName("ix_researches_owner_provider_owner_user_id_created_at");
 
                     b.ToTable("researches", (string)null);
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ResearchSuggestionRow", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("FoundAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("found_at");
+
+                    b.Property<string>("ItemId")
+                        .HasColumnType("text")
+                        .HasColumnName("item_id");
+
+                    b.Property<string>("Place")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("place");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("ResearchId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("research_id");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("state");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("title");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("url");
+
+                    b.HasKey("Id")
+                        .HasName("pk_research_suggestions");
+
+                    b.HasIndex("ResearchId", "Url")
+                        .IsUnique()
+                        .HasDatabaseName("ix_research_suggestions_research_id_url");
+
+                    b.ToTable("research_suggestions", (string)null);
                 });
 
             modelBuilder.Entity("Squirrel.Adapters.Postgres.SettingsVersionRow", b =>
@@ -1332,6 +1438,16 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_researches_topics_topic_id");
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ResearchSuggestionRow", b =>
+                {
+                    b.HasOne("Squirrel.Adapters.Postgres.ResearchRow", null)
+                        .WithMany()
+                        .HasForeignKey("ResearchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_suggestions_researches_research_id");
                 });
 #pragma warning restore 612, 618
         }

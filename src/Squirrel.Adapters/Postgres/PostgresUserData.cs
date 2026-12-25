@@ -34,8 +34,10 @@ public sealed class PostgresUserDataStore(IDbContextFactory<SquirrelDbContext> f
         await db.Links.Where(l => l.Provider == provider && l.UserId == userId).ExecuteDeleteAsync(ct);
         await db.Claims.Where(c => c.Provider == provider && c.UserId == userId).ExecuteDeleteAsync(ct);
         await db.Entities.Where(e => e.Provider == provider && e.UserId == userId).ExecuteDeleteAsync(ct);
-        // Findings, questions and messages go with their research (foreign keys).
+        // Findings, questions, messages and suggestions go with their research (foreign keys).
         await researches.ExecuteDeleteAsync(ct);
+        // After the research: this waits for a "Look" that holds a research row, so its row is seen.
+        await db.ResearchLooks.Where(l => l.OwnerProvider == provider && l.OwnerUserId == userId).ExecuteDeleteAsync(ct);
         await db.Topics.Where(t => t.Provider == provider && t.UserId == userId).ExecuteDeleteAsync(ct);
         await runs.ExecuteDeleteAsync(ct);
         await db.ReadingQueue.Where(q => q.OwnerProvider == provider && q.OwnerUserId == userId).ExecuteDeleteAsync(ct);

@@ -42,7 +42,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await owner.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, researches, research_findings, research_questions, research_messages, users, instance_settings, instance_settings_version, setup_state");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, researches, research_findings, research_questions, research_messages, research_suggestions, research_looks, users, instance_settings, instance_settings_version, setup_state");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -144,7 +144,7 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
             output.WriteLine($"{table}: {count.Gone} -> {after[table].Gone}, {count.Stays} -> {after[table].Stays}");
         }
 
-        Assert.Equal(["access_tokens", "asks", "captures", "claims", "digest_runs", "entities", "links", "reading_queue", "researches", "topics", "users"], before.Keys);
+        Assert.Equal(["access_tokens", "asks", "captures", "claims", "digest_runs", "entities", "links", "reading_queue", "research_looks", "researches", "topics", "users"], before.Keys);
         Assert.All(before.Values, count => Assert.True(count.Gone > 0 && count.Stays > 0));
         Assert.All(after, table => Assert.Equal((0L, before[table.Key].Stays), table.Value));
     }
@@ -353,7 +353,7 @@ public class PostgresResearchStoreTests(PostgresDatabase database) : ResearchSto
     {
         var (store, topic) = await TopicAsync();
 
-        var started = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() => store.StartAsync(Me, topic, "Why?", Ct))));
+        var started = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() => store.StartAsync(Me, topic, "Why?", false, Ct))));
 
         Assert.Single(started, r => r is not null);
         Assert.Single(await store.ListAsync(Me, Ct));
@@ -371,7 +371,7 @@ public class PostgresResearchStoreTests(PostgresDatabase database) : ResearchSto
             VALUES ('first', 'github', '1', {topic}, 'Why?', 'pending', false, '[]', false, false, now())
             """);
 
-        var second = Task.Run(() => store.StartAsync(Me, topic, "And?", Ct));
+        var second = Task.Run(() => store.StartAsync(Me, topic, "And?", false, Ct));
         await AssertBlockedAsync(second);
         await transaction.CommitAsync();
 
@@ -383,7 +383,7 @@ public class PostgresResearchStoreTests(PostgresDatabase database) : ResearchSto
     public async Task A_finish_and_a_request_at_the_same_time_lose_no_request()
     {
         var (store, topic) = await TopicAsync();
-        var id = (await store.StartAsync(Me, topic, "Why?", Ct))!.Id;
+        var id = (await store.StartAsync(Me, topic, "Why?", false, Ct))!.Id;
         Assert.True(await store.RequestRunAsync(id, Ct));
         var run = (await store.BeginRunAsync(id, Ct))!.Value;
         await using var other = await database.Contexts.CreateDbContextAsync();
@@ -405,7 +405,7 @@ public class PostgresResearchStoreTests(PostgresDatabase database) : ResearchSto
     public async Task Research_goes_with_its_topic_and_its_rows_with_the_research()
     {
         var (store, topic) = await TopicAsync();
-        var id = (await store.StartAsync(Me, topic, "Why?", Ct))!.Id;
+        var id = (await store.StartAsync(Me, topic, "Why?", false, Ct))!.Id;
         Assert.True(await store.RequestRunAsync(id, Ct));
         var run = (await store.BeginRunAsync(id, Ct))!.Value;
         await store.FinishRunAsync(id, run, new ResearchResult("A [1].", ["a"], [new("f", ["a"], FindingKind.OneSource)], ["q?"], []), Ct);
@@ -416,6 +416,29 @@ public class PostgresResearchStoreTests(PostgresDatabase database) : ResearchSto
 
         Assert.Equal((0, 0, 0, 0), (await db.Researches.CountAsync(), await db.ResearchFindings.CountAsync(),
             await db.ResearchQuestions.CountAsync(), await db.ResearchMessages.CountAsync()));
+    }
+
+    [Fact]
+    public async Task Two_looks_of_one_user_at_the_same_time_stay_within_the_limit()
+    {
+        var (knowledge, store) = await EmptyStoresAsync(TimeProvider.System);
+        var looks = new List<(string Research, string Question)>();
+        foreach (var name in new[] { "rust", "go" })
+        {
+            var topic = (await knowledge.CreateTopicAsync(Me, name, "topic", "active", null, null, Ct))!;
+            var research = (await store.StartAsync(Me, topic.Id, "Why?", true, Ct))!;
+            looks.Add((research.Id, (await store.AddQuestionAsync(Me, research.Id, "q?", Ct))!.Id));
+        }
+
+        await using var other = await database.Contexts.CreateDbContextAsync();
+        await using var transaction = await other.Database.BeginTransactionAsync();
+        await other.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended('research-look/github/1', 0))");
+        var begun = looks.Select(l => Task.Run(() => store.BeginLookAsync(Me, l.Research, l.Question, 1, Ct))).ToList();
+        await AssertBlockedAsync(Task.WhenAny(begun));
+        await transaction.CommitAsync();
+
+        var results = await Task.WhenAll(begun).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal([LookStart.Started, LookStart.LimitReached], results.Order());
     }
 
     private static async Task AssertBlockedAsync(Task task) =>
@@ -532,7 +555,7 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         added.Remove("worker_heartbeats.media_enabled_set"); // added by HeartbeatServerSettings, a later migration (nullable)
         added.Remove("worker_heartbeats.speech_endpoint_set"); // added by HeartbeatServerSettings, a later migration (nullable)
         added.Remove("worker_heartbeats.speech_key_set"); // added by HeartbeatServerSettings, a later migration (nullable)
-        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version", "setup_state", "researches", "research_findings", "research_questions", "research_messages" }));
+        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version", "setup_state", "researches", "research_findings", "research_questions", "research_messages", "research_suggestions", "research_looks" }));
         var store = new PostgresKnowledgeStore(TestServers.Contexts(db.Database.GetConnectionString()!));
         await store.AddClaimAsync(new KnowledgeOwner("github", "1"), "a", "x", null, null, CancellationToken.None);
         // The previous release deletes an item with a plain DELETE.
@@ -715,6 +738,49 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         Assert.All(tables.SelectMany(t => t.ForeignKeys), k => Assert.Equal(ReferentialAction.Cascade, k.OnDelete));
         var running = Assert.Single(operations.OfType<CreateIndexOperation>(), i => i.IsUnique);
         Assert.Equal(("researches", "topic_id", "NOT stopped"), (running.Table, Assert.Single(running.Columns), running.Filter));
+    }
+
+    /// <summary>#825 (expand release, CLAUDE.md): only new tables, and new columns that are nullable or have a default.</summary>
+    [Fact]
+    public void The_research_suggestions_migration_is_additive()
+    {
+        var operations = UpOperationsOf("ResearchSuggestions");
+
+        Assert.All(operations, op => Assert.True(op is AddColumnOperation or CreateTableOperation or CreateIndexOperation, op.GetType().Name));
+        Assert.All(operations.OfType<AddColumnOperation>(), c => Assert.True(c.IsNullable || c.DefaultValue is not null, c.Name));
+        var tables = operations.OfType<CreateTableOperation>().Select(t => t.Name).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(["research_looks", "research_suggestions"], tables);
+        Assert.All(operations.OfType<CreateIndexOperation>(), i => Assert.Contains(i.Table, tables));
+    }
+
+    [Fact]
+    public async Task Research_from_before_the_web_switch_has_it_off_and_its_questions_are_open()
+    {
+        var connection = await TestServers.NewPostgresDatabaseAsync();
+        await using var db = await TestServers.Contexts(connection).CreateDbContextAsync();
+        var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261225092746_Research");
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO topics (id, provider, user_id, name, name_key, kind, state, created_at, updated_at)
+            VALUES ('t', 'github', '1', 'rust', 'rust', 'topic', 'active', now(), now())
+            """);
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO researches (id, owner_provider, owner_user_id, topic_id, question, status, stopped, citations, run_queued, run_again, created_at)
+            VALUES ('r', 'github', '1', 't', 'Why?', 'ready', false, '[]', false, false, now())
+            """);
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO research_questions (id, research_id, text, origin, position, created_at)
+            VALUES ('q', 'r', 'Cost?', 'model', 0, now())
+            """);
+
+        await db.Database.MigrateAsync();
+
+        var store = new PostgresResearchStore(TestServers.Contexts(connection), TimeProvider.System);
+        var owner = new KnowledgeOwner("github", "1");
+        var research = (await store.GetAsync(owner, "r", default))!;
+        Assert.Equal((false, (string?)null, 0), (research.Web, research.NextLookAt, research.Changes));
+        Assert.Equal("open", Assert.Single((await store.ListQuestionsAsync(owner, "r", default))!).State);
+        Assert.Empty(await store.DueForLookAsync(DateTimeOffset.MaxValue.AddDays(-1), 10, default));
     }
 
     /// <summary>#585 (expand release, CLAUDE.md): the Users migration adds one table without a foreign key, and nothing else, so the previous release works on the new schema.</summary>

@@ -1,3 +1,4 @@
+using System.Text;
 using Squirrel.Core;
 
 namespace Squirrel.Adapters;
@@ -14,6 +15,14 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
         public List<ResearchFinding> Findings = [];
         public List<ResearchQuestion> Questions = [];
         public readonly Dictionary<string, Message> Messages = [];
+        public DateTimeOffset? NextLookAt;
+        public readonly List<Suggestion> Suggestions = [];
+    }
+
+    private sealed class Suggestion
+    {
+        public required ResearchSuggestion Value;
+        public required DateTimeOffset FoundAt;
     }
 
     private sealed class Message
@@ -24,17 +33,20 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
 
     private readonly Lock gate = new();
     private readonly Dictionary<string, Entry> entries = [];
+    private readonly List<(KnowledgeOwner Owner, DateTimeOffset At)> looks = [];
 
-    public Task<Research?> StartAsync(KnowledgeOwner owner, string topicId, string question, CancellationToken ct)
+    public Task<Research?> StartAsync(KnowledgeOwner owner, string topicId, string question, bool web, CancellationToken ct)
     {
         lock (gate)
         {
             var entry = entries.Values.FirstOrDefault(e => e.Research.TopicId == topicId);
             if (entry is null)
             {
-                var research = new Research(NewId(), owner, topicId, question, ResearchStatus.Pending, false, null, [], Now(), null, null);
-                entries.Add(research.Id, new Entry { Research = research });
-                return Task.FromResult<Research?>(research);
+                var research = new Research(NewId(), owner, topicId, question, ResearchStatus.Pending, false, null, [], Now(), null, null, web, null, 0);
+                var added = new Entry { Research = research };
+                entries.Add(research.Id, added);
+                Schedule(added, web ? time.GetUtcNow() : null);
+                return Task.FromResult<Research?>(added.Research);
             }
 
             if (entry.Research.Owner != owner || !entry.Research.Stopped)
@@ -42,7 +54,8 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
                 return Task.FromResult<Research?>(null);
             }
 
-            entry.Research = entry.Research with { Question = question, Status = ResearchStatus.Pending, Stopped = false, Error = null };
+            entry.Research = entry.Research with { Question = question, Status = ResearchStatus.Pending, Stopped = false, Error = null, Web = web };
+            Schedule(entry, web ? time.GetUtcNow() : null);
             return Task.FromResult<Research?>(entry.Research);
         }
     }
@@ -75,7 +88,7 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
         }
     }
 
-    public Task<Research?> ChangeAsync(KnowledgeOwner owner, string id, string? question, bool? stopped, CancellationToken ct)
+    public Task<Research?> ChangeAsync(KnowledgeOwner owner, string id, string? question, bool? stopped, bool? web, CancellationToken ct)
     {
         lock (gate)
         {
@@ -84,7 +97,8 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
                 return Task.FromResult<Research?>(null);
             }
 
-            var research = entry.Research with { Question = question ?? entry.Research.Question, Stopped = stopped ?? entry.Research.Stopped };
+            var before = entry.Research;
+            var research = before with { Question = question ?? before.Question, Stopped = stopped ?? before.Stopped, Web = web ?? before.Web };
             if (stopped == true)
             {
                 entry.Run++;
@@ -95,7 +109,17 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
             }
 
             entry.Research = research;
-            return Task.FromResult<Research?>(research);
+            if (research.Stopped || !research.Web)
+            {
+                Schedule(entry, null);
+                EndLooks(entry, _ => true);
+            }
+            else if (!before.Web || before.Stopped)
+            {
+                Schedule(entry, time.GetUtcNow());
+            }
+
+            return Task.FromResult<Research?>(entry.Research);
         }
     }
 
@@ -205,10 +229,14 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
                 .. entry.Findings.Where(f => f.Origin != ResearchOrigin.Model),
             ];
             var answered = result.AnsweredQuestions.ToHashSet(StringComparer.Ordinal);
+            var looking = entry.Questions.Where(q => q.Origin == ResearchOrigin.Model && q.State == QuestionState.Looking).ToList();
+            var asked = looking.Select(q => q.Text).ToHashSet(StringComparer.OrdinalIgnoreCase);
             entry.Questions =
             [
-                .. entry.Questions.Where(q => q.Origin == ResearchOrigin.User && !answered.Contains(q.Text)),
-                .. result.OpenQuestions.Select(text => new ResearchQuestion(NewId(), text, ResearchOrigin.Model)),
+                .. entry.Questions.Where(q => looking.Contains(q) || (q.Origin == ResearchOrigin.User && !answered.Contains(q.Text))),
+                .. result.OpenQuestions.Where(text => !asked.Contains(text))
+                    .Take(Math.Max(0, ResearchLimits.MaxModelQuestions - looking.Count))
+                    .Select(text => new ResearchQuestion(NewId(), text, ResearchOrigin.Model, QuestionState.Open)),
             ];
 
             var again = entry.RunAgain;
@@ -256,7 +284,7 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
                 return Task.FromResult<ResearchQuestion?>(null);
             }
 
-            var question = new ResearchQuestion(NewId(), text, ResearchOrigin.User);
+            var question = new ResearchQuestion(NewId(), text, ResearchOrigin.User, QuestionState.Open);
             entry.Questions.Add(question);
             return Task.FromResult<ResearchQuestion?>(question);
         }
@@ -371,6 +399,191 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
         }
     }
 
+    public Task<int> AddSuggestionsAsync(string researchId, IReadOnlyList<ResearchSuggestion> found, int maxPerWeek, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            if (!entries.TryGetValue(researchId, out var entry) || entry.Research.Stopped || !entry.Research.Web)
+            {
+                return Task.FromResult(0);
+            }
+
+            var now = time.GetUtcNow();
+            var recent = entry.Suggestions.Count(s => s.FoundAt > now - ResearchLimits.SuggestionWindow);
+            var addresses = entry.Suggestions.Select(s => s.Value.Url).ToHashSet(StringComparer.Ordinal);
+            var stored = 0;
+            foreach (var one in found)
+            {
+                if (recent + stored >= maxPerWeek)
+                {
+                    break;
+                }
+
+                if (UrlResolver.Normalize(one.Url?.Trim()) is not { } url
+                    || Encoding.UTF8.GetByteCount(url) > ResearchLimits.MaxSuggestionUrlBytes || !addresses.Add(url))
+                {
+                    continue;
+                }
+
+                var value = one with { Id = NewId(), Url = url, State = SuggestionState.Waiting, FoundAt = Now(), ItemId = null };
+                entry.Suggestions.Add(new Suggestion { Value = value, FoundAt = now });
+                stored++;
+            }
+
+            if (stored > 0)
+            {
+                Changed(entry);
+            }
+
+            return Task.FromResult(stored);
+        }
+    }
+
+    public Task<IReadOnlyList<ResearchSuggestion>?> ListSuggestionsAsync(KnowledgeOwner owner, string researchId, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            return Task.FromResult<IReadOnlyList<ResearchSuggestion>?>(Owned(owner, researchId)?.Suggestions
+                .Select(s => s.Value)
+                .OrderBy(s => s.FoundAt, StringComparer.Ordinal)
+                .ThenBy(s => s.Id, StringComparer.Ordinal)
+                .ToList());
+        }
+    }
+
+    public Task<ResearchSuggestion?> DecideAsync(KnowledgeOwner owner, string researchId, string suggestionId, string state, string? itemId,
+        CancellationToken ct)
+    {
+        lock (gate)
+        {
+            if (Owned(owner, researchId) is not { } entry || entry.Suggestions.Find(s => s.Value.Id == suggestionId) is not { } suggestion)
+            {
+                return Task.FromResult<ResearchSuggestion?>(null);
+            }
+
+            if (suggestion.Value.State == SuggestionState.Waiting)
+            {
+                suggestion.Value = suggestion.Value with { State = state, ItemId = state == SuggestionState.Kept ? itemId : null };
+                Changed(entry);
+            }
+
+            return Task.FromResult<ResearchSuggestion?>(suggestion.Value);
+        }
+    }
+
+    public Task<LookStart> BeginLookAsync(KnowledgeOwner owner, string researchId, string questionId, int maxPerDay, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            if (Owned(owner, researchId) is not { } entry || entry.Questions.Find(q => q.Id == questionId) is not { } question)
+            {
+                return Task.FromResult(LookStart.Unknown);
+            }
+
+            if (question.State == QuestionState.Looking)
+            {
+                return Task.FromResult(LookStart.AlreadyLooking);
+            }
+
+            var now = time.GetUtcNow();
+            if (looks.Count(l => l.Owner == owner && l.At.UtcDateTime.Date == now.UtcDateTime.Date) >= maxPerDay)
+            {
+                return Task.FromResult(LookStart.LimitReached);
+            }
+
+            looks.Add((owner, now));
+            entry.Questions[entry.Questions.IndexOf(question)] = question with { State = QuestionState.Looking };
+            Changed(entry);
+            return Task.FromResult(LookStart.Started);
+        }
+    }
+
+    public Task<ResearchLookQuestion?> GetQuestionForWorkerAsync(string questionId, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            return Task.FromResult(entries.Values
+                .SelectMany(e => e.Questions.Select(q => new ResearchLookQuestion(e.Research.Id, q)))
+                .FirstOrDefault(q => q.Question.Id == questionId));
+        }
+    }
+
+    public Task EndLookAsync(string questionId, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            foreach (var entry in entries.Values)
+            {
+                EndLooks(entry, q => q.Id == questionId);
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task<IReadOnlyList<string>> ListLookingQuestionsAsync(CancellationToken ct)
+    {
+        lock (gate)
+        {
+            return Task.FromResult<IReadOnlyList<string>>([.. entries.Values
+                .SelectMany(e => e.Questions)
+                .Where(q => q.State == QuestionState.Looking)
+                .Select(q => q.Id)]);
+        }
+    }
+
+    public Task<IReadOnlyList<string>> DueForLookAsync(DateTimeOffset now, int limit, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            return Task.FromResult<IReadOnlyList<string>>([.. entries.Values
+                .Where(e => !e.Research.Stopped && e.Research.Web && e.NextLookAt <= now)
+                .OrderBy(e => e.NextLookAt)
+                .ThenBy(e => e.Research.Id, StringComparer.Ordinal)
+                .Take(limit)
+                .Select(e => e.Research.Id)]);
+        }
+    }
+
+    public Task ScheduleLookAsync(string researchId, DateTimeOffset at, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            if (entries.TryGetValue(researchId, out var entry) && !entry.Research.Stopped && entry.Research.Web)
+            {
+                Schedule(entry, at);
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    private static void Schedule(Entry entry, DateTimeOffset? at)
+    {
+        entry.NextLookAt = at;
+        entry.Research = entry.Research with { NextLookAt = at is { } next ? CaptureValidator.FormatTimestamp(next) : null };
+    }
+
+    private static void Changed(Entry entry) => entry.Research = entry.Research with { Changes = entry.Research.Changes + 1 };
+
+    private static void EndLooks(Entry entry, Func<ResearchQuestion, bool> which)
+    {
+        var ended = false;
+        for (var i = 0; i < entry.Questions.Count; i++)
+        {
+            if (entry.Questions[i].State == QuestionState.Looking && which(entry.Questions[i]))
+            {
+                entry.Questions[i] = entry.Questions[i] with { State = QuestionState.Open };
+                ended = true;
+            }
+        }
+
+        if (ended)
+        {
+            Changed(entry);
+        }
+    }
+
     /// <summary>Deletes the research of <paramref name="owner"/>. Returns the research ids and the message ids, for their jobs.</summary>
     internal (HashSet<string> ResearchIds, HashSet<string> MessageIds) DeleteOwner(KnowledgeOwner owner)
     {
@@ -381,6 +594,8 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
             {
                 entries.Remove(entry.Research.Id);
             }
+
+            looks.RemoveAll(l => l.Owner == owner);
 
             return (gone.Select(e => e.Research.Id).ToHashSet(StringComparer.Ordinal),
                 gone.SelectMany(e => e.Messages.Keys).ToHashSet(StringComparer.Ordinal));

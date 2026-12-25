@@ -37,7 +37,7 @@ public class KnowledgeDistilResearchTests
     private async Task<Research> StartAsync(string topicName = "laptops")
     {
         var topic = (await knowledge.CreateTopicAsync(Me, topicName, "topic", "active", null, null, Ct))!;
-        return (await research.StartAsync(Me, topic.Id, "Which laptop?", Ct))!;
+        return (await research.StartAsync(Me, topic.Id, "Which laptop?", false, Ct))!;
     }
 
     private async Task<StepOutcome> DistilAsync(string id, IProcessingQueue? jobs = null)
@@ -72,7 +72,7 @@ public class KnowledgeDistilResearchTests
         var started = await StartAsync(researchTopic);
         if (stopped)
         {
-            await research.ChangeAsync(Me, started.Id, null, true, Ct);
+            await research.ChangeAsync(Me, started.Id, null, true, null, Ct);
         }
 
         await DistilAsync("a");

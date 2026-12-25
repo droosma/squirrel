@@ -97,7 +97,7 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
             await knowledge.SetTopicStateAsync(owner, topicId, "active", ct);
         }
 
-        if (await research.StartAsync(owner, topicId, question, ct) is not { } started)
+        if (await research.StartAsync(owner, topicId, question, web: false, ct) is not { } started)
         {
             return Exists();
         }
@@ -167,7 +167,7 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
             return TooMany();
         }
 
-        if (await research.ChangeAsync(owner, id, question, stopped, ct) is not { } changed)
+        if (await research.ChangeAsync(owner, id, question, stopped, web: null, ct) is not { } changed)
         {
             return NotFound(id);
         }

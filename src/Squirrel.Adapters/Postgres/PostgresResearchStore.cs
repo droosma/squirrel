@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -6,12 +7,13 @@ using Squirrel.Core;
 namespace Squirrel.Adapters.Postgres;
 
 /// <summary>
-/// ResearchStore adapter: researches, research_findings, research_questions and research_messages (D809).
+/// ResearchStore adapter: researches, research_findings, research_questions, research_messages (D809), research_suggestions and
+/// research_looks (D824).
 /// Each change of a research locks its row first, so the run state and the positions of its rows have one writer at a time.
 /// </summary>
 public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> contexts, TimeProvider time) : IResearchStore
 {
-    public async Task<Research?> StartAsync(KnowledgeOwner owner, string topicId, string question, CancellationToken ct)
+    public async Task<Research?> StartAsync(KnowledgeOwner owner, string topicId, string question, bool web, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -29,6 +31,8 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
                 Status = ResearchStatus.Pending,
                 Citations = "[]",
                 CreatedAt = Now(),
+                Web = web,
+                NextLookAt = web ? Now() : null,
             };
             db.Researches.Add(row);
         }
@@ -39,6 +43,7 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
         else
         {
             (row.Question, row.Status, row.Stopped, row.Error) = (question, ResearchStatus.Pending, false, null);
+            (row.Web, row.NextLookAt) = (web, web ? Now() : null);
         }
 
         try
@@ -75,14 +80,16 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
         return [.. rows.Select(ToResearch)];
     }
 
-    public Task<Research?> ChangeAsync(KnowledgeOwner owner, string id, string? question, bool? stopped, CancellationToken ct) =>
-        LockedAsync<Research?>(id, (_, row) =>
+    public Task<Research?> ChangeAsync(KnowledgeOwner owner, string id, string? question, bool? stopped, bool? web, CancellationToken ct) =>
+        LockedAsync<Research?>(id, async (db, row) =>
         {
             if (!Owns(owner, row))
             {
-                return Task.FromResult<Research?>(null);
+                return null;
             }
 
+            var (wasStopped, wasWeb) = (row.Stopped, row.Web);
+            row.Web = web ?? row.Web;
             row.Question = question ?? row.Question;
             row.Stopped = stopped ?? row.Stopped;
             if (stopped == true)
@@ -94,7 +101,17 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
                 }
             }
 
-            return Task.FromResult<Research?>(ToResearch(row));
+            if (row.Stopped || !row.Web)
+            {
+                row.NextLookAt = null;
+                await EndLooksAsync(db, row, db.ResearchQuestions.Where(q => q.ResearchId == id), ct);
+            }
+            else if (!wasWeb || wasStopped)
+            {
+                row.NextLookAt = Now();
+            }
+
+            return ToResearch(row);
         }, null, ct);
 
     public Task<bool> RequestRunAsync(string id, CancellationToken ct) =>
@@ -184,9 +201,18 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
             db.ResearchFindings.AddRange(result.Findings.Select(f => Finding(id, f.Text, JsonSerializer.Serialize(f.Citations), f.Kind, ResearchOrigin.Model, finding++, now)));
 
             var answered = result.AnsweredQuestions.ToArray();
-            await db.ResearchQuestions.Where(q => q.ResearchId == id && (q.Origin != ResearchOrigin.User || answered.Contains(q.Text))).ExecuteDeleteAsync(ct);
+            var looking = await db.ResearchQuestions
+                .Where(q => q.ResearchId == id && q.Origin == ResearchOrigin.Model && q.State == QuestionState.Looking)
+                .Select(q => q.Text)
+                .ToListAsync(ct);
+            await db.ResearchQuestions.Where(q => q.ResearchId == id
+                    && (q.Origin == ResearchOrigin.User ? answered.Contains(q.Text) : q.State != QuestionState.Looking))
+                .ExecuteDeleteAsync(ct);
             var question = await NextQuestionPositionAsync(db, id, ct);
-            db.ResearchQuestions.AddRange(result.OpenQuestions.Select(text => Question(id, text, ResearchOrigin.Model, question++, now)));
+            var asked = looking.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            db.ResearchQuestions.AddRange(result.OpenQuestions.Where(text => !asked.Contains(text))
+                .Take(Math.Max(0, ResearchLimits.MaxModelQuestions - looking.Count))
+                .Select(text => Question(id, text, ResearchOrigin.Model, question++, now)));
 
             if (!row.RunAgain)
             {
@@ -226,7 +252,7 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
         }
 
         return await db.ResearchQuestions.Where(q => q.ResearchId == id).OrderBy(q => q.Position)
-            .Select(q => new ResearchQuestion(q.Id, q.Text, q.Origin))
+            .Select(q => new ResearchQuestion(q.Id, q.Text, q.Origin, q.State))
             .ToListAsync(ct);
     }
 
@@ -241,7 +267,7 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
 
             var question = Question(id, text, ResearchOrigin.User, await NextQuestionPositionAsync(db, id, ct), Now());
             db.ResearchQuestions.Add(question);
-            return new ResearchQuestion(question.Id, question.Text, question.Origin);
+            return ToQuestion(question);
         }, null, ct);
 
     public async Task<ResearchMessage?> AddMessageAsync(KnowledgeOwner owner, string id, string question, CancellationToken ct)
@@ -336,6 +362,179 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
             return ToFinding(finding);
         }, null, ct);
 
+    public Task<int> AddSuggestionsAsync(string researchId, IReadOnlyList<ResearchSuggestion> found, int maxPerWeek, CancellationToken ct) =>
+        LockedAsync(researchId, async (db, row) =>
+        {
+            if (row.Stopped || !row.Web)
+            {
+                return 0;
+            }
+
+            var now = Now();
+            var since = now - ResearchLimits.SuggestionWindow;
+            var recent = await db.ResearchSuggestions.CountAsync(s => s.ResearchId == researchId && s.FoundAt > since, ct);
+            var addresses = (await db.ResearchSuggestions.Where(s => s.ResearchId == researchId).Select(s => s.Url).ToListAsync(ct))
+                .ToHashSet(StringComparer.Ordinal);
+            var stored = 0;
+            foreach (var one in found)
+            {
+                if (recent + stored >= maxPerWeek)
+                {
+                    break;
+                }
+
+                if (UrlResolver.Normalize(one.Url?.Trim()) is not { } url
+                    || Encoding.UTF8.GetByteCount(url) > ResearchLimits.MaxSuggestionUrlBytes || !addresses.Add(url))
+                {
+                    continue;
+                }
+
+                db.ResearchSuggestions.Add(new ResearchSuggestionRow
+                {
+                    Id = NewId(),
+                    ResearchId = researchId,
+                    Title = one.Title,
+                    Url = url,
+                    Place = one.Place,
+                    Reason = one.Reason,
+                    State = SuggestionState.Waiting,
+                    FoundAt = now,
+                });
+                stored++;
+            }
+
+            if (stored > 0)
+            {
+                row.Changes++;
+            }
+
+            return stored;
+        }, 0, ct);
+
+    public async Task<IReadOnlyList<ResearchSuggestion>?> ListSuggestionsAsync(KnowledgeOwner owner, string researchId, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        if (!await Owned(db, owner, researchId).AnyAsync(ct))
+        {
+            return null;
+        }
+
+        var rows = await db.ResearchSuggestions.AsNoTracking().Where(s => s.ResearchId == researchId)
+            .OrderBy(s => s.FoundAt).ThenBy(s => EF.Functions.Collate(s.Id, "C"))
+            .ToListAsync(ct);
+        return [.. rows.Select(ToSuggestion)];
+    }
+
+    public Task<ResearchSuggestion?> DecideAsync(KnowledgeOwner owner, string researchId, string suggestionId, string state, string? itemId,
+        CancellationToken ct) =>
+        LockedAsync<ResearchSuggestion?>(researchId, async (db, row) =>
+        {
+            if (!Owns(owner, row)
+                || await db.ResearchSuggestions.SingleOrDefaultAsync(s => s.Id == suggestionId && s.ResearchId == researchId, ct) is not { } suggestion)
+            {
+                return null;
+            }
+
+            if (suggestion.State == SuggestionState.Waiting)
+            {
+                (suggestion.State, suggestion.ItemId) = (state, state == SuggestionState.Kept ? itemId : null);
+                row.Changes++;
+            }
+
+            return ToSuggestion(suggestion);
+        }, null, ct);
+
+    public Task<LookStart> BeginLookAsync(KnowledgeOwner owner, string researchId, string questionId, int maxPerDay, CancellationToken ct) =>
+        LockedAsync(researchId, async (db, row) =>
+        {
+            if (!Owns(owner, row)
+                || await db.ResearchQuestions.SingleOrDefaultAsync(q => q.Id == questionId && q.ResearchId == researchId, ct) is not { } question)
+            {
+                return LookStart.Unknown;
+            }
+
+            if (question.State == QuestionState.Looking)
+            {
+                return LookStart.AlreadyLooking;
+            }
+
+            // The limit counts over all research of the owner, so the lock of one research is not enough.
+            var key = $"research-look/{owner.Provider}/{owner.UserId}";
+            await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", ct);
+            var now = Now();
+            var today = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
+            var tomorrow = today.AddDays(1);
+            if (await db.ResearchLooks.CountAsync(l => l.OwnerProvider == owner.Provider && l.OwnerUserId == owner.UserId
+                    && l.LookedAt >= today && l.LookedAt < tomorrow, ct) >= maxPerDay)
+            {
+                return LookStart.LimitReached;
+            }
+
+            db.ResearchLooks.Add(new ResearchLookRow { Id = NewId(), OwnerProvider = owner.Provider, OwnerUserId = owner.UserId, LookedAt = now });
+            question.State = QuestionState.Looking;
+            row.Changes++;
+            return LookStart.Started;
+        }, LookStart.Unknown, ct);
+
+    public async Task<ResearchLookQuestion?> GetQuestionForWorkerAsync(string questionId, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var row = await db.ResearchQuestions.AsNoTracking().SingleOrDefaultAsync(q => q.Id == questionId, ct);
+        return row is null ? null : new ResearchLookQuestion(row.ResearchId, ToQuestion(row));
+    }
+
+    public async Task EndLookAsync(string questionId, CancellationToken ct)
+    {
+        if (await GetQuestionForWorkerAsync(questionId, ct) is not { } found)
+        {
+            return;
+        }
+
+        await LockedAsync(found.ResearchId, async (db, row) =>
+        {
+            await EndLooksAsync(db, row, db.ResearchQuestions.Where(q => q.Id == questionId), ct);
+            return true;
+        }, false, ct);
+    }
+
+    public async Task<IReadOnlyList<string>> ListLookingQuestionsAsync(CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        return await db.ResearchQuestions.Where(q => q.State == QuestionState.Looking).Select(q => q.Id).ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<string>> DueForLookAsync(DateTimeOffset now, int limit, CancellationToken ct)
+    {
+        var until = now.ToUniversalTime();
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        return await db.Researches.Where(r => !r.Stopped && r.Web && r.NextLookAt <= until)
+            .OrderBy(r => r.NextLookAt).ThenBy(r => EF.Functions.Collate(r.Id, "C"))
+            .Take(limit)
+            .Select(r => r.Id)
+            .ToListAsync(ct);
+    }
+
+    public Task ScheduleLookAsync(string researchId, DateTimeOffset at, CancellationToken ct) =>
+        LockedAsync(researchId, (_, row) =>
+        {
+            if (!row.Stopped && row.Web)
+            {
+                row.NextLookAt = SquirrelDbContext.ToTimestamp(CaptureValidator.FormatTimestamp(at));
+            }
+
+            return Task.FromResult(true);
+        }, false, ct);
+
+    private static async Task EndLooksAsync(SquirrelDbContext db, ResearchRow row, IQueryable<ResearchQuestionRow> questions, CancellationToken ct)
+    {
+        var looking = await questions.Where(q => q.State == QuestionState.Looking).ToListAsync(ct);
+        looking.ForEach(q => q.State = QuestionState.Open);
+        if (looking.Count > 0)
+        {
+            row.Changes++;
+        }
+    }
+
     /// <summary>Runs <paramref name="change"/> on the locked row of the research and commits it; <paramref name="unknown"/> when there is none.</summary>
     private async Task<T> LockedAsync<T>(string id, Func<SquirrelDbContext, ResearchRow, Task<T>> change, T unknown, CancellationToken ct)
     {
@@ -377,7 +576,7 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
         new() { Id = NewId(), ResearchId = researchId, Text = text, Citations = citations, Kind = kind, Origin = origin, Position = position, CreatedAt = now };
 
     private static ResearchQuestionRow Question(string researchId, string text, string origin, int position, DateTimeOffset now) =>
-        new() { Id = NewId(), ResearchId = researchId, Text = text, Origin = origin, Position = position, CreatedAt = now };
+        new() { Id = NewId(), ResearchId = researchId, Text = text, Origin = origin, State = QuestionState.Open, Position = position, CreatedAt = now };
 
     private static string NewId() => Guid.NewGuid().ToString();
 
@@ -397,7 +596,15 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
         Ids(row.Citations),
         CaptureValidator.FormatTimestamp(row.CreatedAt),
         row.UpdatedAt is { } updatedAt ? CaptureValidator.FormatTimestamp(updatedAt) : null,
-        row.Error);
+        row.Error,
+        row.Web,
+        row.NextLookAt is { } nextLookAt ? CaptureValidator.FormatTimestamp(nextLookAt) : null,
+        row.Changes);
+
+    private static ResearchQuestion ToQuestion(ResearchQuestionRow row) => new(row.Id, row.Text, row.Origin, row.State);
+
+    private static ResearchSuggestion ToSuggestion(ResearchSuggestionRow row) =>
+        new(row.Id, row.Title, row.Url, row.Place, row.Reason, row.State, CaptureValidator.FormatTimestamp(row.FoundAt), row.ItemId);
 
     private static ResearchFinding ToFinding(ResearchFindingRow row) => new(row.Id, row.Text, Ids(row.Citations), row.Kind, row.Origin);
 

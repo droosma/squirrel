@@ -127,14 +127,14 @@ public class TopicDigestTests
         var researched = await TopicAsync("Laptops");
         await AddItemAsync("a", "PLAIN-SUMMARY", plain);
         await AddItemAsync("b", "RESEARCHED-SUMMARY", researched);
-        var started = (await research.StartAsync(Me, researched.Id, "Which laptop?", Ct))!;
+        var started = (await research.StartAsync(Me, researched.Id, "Which laptop?", false, Ct))!;
 
         var result = await job.RunAsync(Me, Ct);
 
         Assert.Equal((1, 1), (result.TopicsUpdated, result.ItemsFolded));
         Assert.Contains("PLAIN-SUMMARY", Assert.Single(cli.Calls).Stdin);
 
-        await research.ChangeAsync(Me, started.Id, null, true, Ct);
+        await research.ChangeAsync(Me, started.Id, null, true, null, Ct);
         await job.RunAsync(Me, Ct);
 
         Assert.Contains("RESEARCHED-SUMMARY", cli.Calls[^1].Stdin);

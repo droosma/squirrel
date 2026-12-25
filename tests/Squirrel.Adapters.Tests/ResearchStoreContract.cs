@@ -29,7 +29,7 @@ public abstract class ResearchStoreContract
         (await knowledge.CreateTopicAsync(owner, $"topic {++topics}", "topic", "active", null, null, Ct))!.Id;
 
     private async Task<Research> StartAsync(IResearchStore store, KnowledgeOwner? owner = null) =>
-        (await store.StartAsync(owner ?? Owner, await TopicAsync(owner ?? Owner), "Why?", Ct))!;
+        (await store.StartAsync(owner ?? Owner, await TopicAsync(owner ?? Owner), "Why?", false, Ct))!;
 
     private static async Task<int> BeginAsync(IResearchStore store, string id)
     {
@@ -55,7 +55,7 @@ public abstract class ResearchStoreContract
         var store = await StoreAsync();
         var topic = await TopicAsync(Owner);
 
-        var research = (await store.StartAsync(Owner, topic, "Why?", Ct))!;
+        var research = (await store.StartAsync(Owner, topic, "Why?", false, Ct))!;
 
         Assert.True(Guid.TryParseExact(research.Id, "D", out _));
         foreach (var read in new[] { research, await store.GetAsync(Owner, research.Id, Ct), await store.GetForWorkerAsync(research.Id, Ct) })
@@ -80,9 +80,9 @@ public abstract class ResearchStoreContract
         var run = await BeginAsync(store, first.Id);
         await store.FinishRunAsync(first.Id, run, Result("kept", "open?"), Ct);
 
-        Assert.Null(await store.StartAsync(Owner, first.TopicId, "Again?", Ct));
-        await store.ChangeAsync(Owner, first.Id, null, true, Ct);
-        var again = (await store.StartAsync(Owner, first.TopicId, "Again?", Ct))!;
+        Assert.Null(await store.StartAsync(Owner, first.TopicId, "Again?", false, Ct));
+        await store.ChangeAsync(Owner, first.Id, null, true, null, Ct);
+        var again = (await store.StartAsync(Owner, first.TopicId, "Again?", false, Ct))!;
 
         Assert.Equal((first.Id, "Again?", "pending", false, "It is [1].", first.CreatedAt),
             (again.Id, again.Question, again.Status, again.Stopped, again.Answer, again.CreatedAt));
@@ -96,7 +96,7 @@ public abstract class ResearchStoreContract
     {
         var store = await StoreAsync();
         var oldest = await StartAsync(store);
-        await store.ChangeAsync(Owner, oldest.Id, null, true, Ct);
+        await store.ChangeAsync(Owner, oldest.Id, null, true, null, Ct);
         clock.Now += TimeSpan.FromMinutes(1);
         var tied = new[] { (await StartAsync(store)).Id, (await StartAsync(store)).Id, (await StartAsync(store)).Id };
         await StartAsync(store, OtherUser);
@@ -113,13 +113,13 @@ public abstract class ResearchStoreContract
         var store = await StoreAsync();
         var research = await StartAsync(store);
         var message = await AnsweredAsync(store, research.Id);
-        await store.ChangeAsync(Owner, research.Id, null, true, Ct);
+        await store.ChangeAsync(Owner, research.Id, null, true, null, Ct);
 
         foreach (var other in new[] { OtherUser, OtherProvider })
         {
-            Assert.Null(await store.StartAsync(other, research.TopicId, "mine?", Ct));
+            Assert.Null(await store.StartAsync(other, research.TopicId, "mine?", false, Ct));
             Assert.Null(await store.GetAsync(other, research.Id, Ct));
-            Assert.Null(await store.ChangeAsync(other, research.Id, "mine?", false, Ct));
+            Assert.Null(await store.ChangeAsync(other, research.Id, "mine?", false, null, Ct));
             Assert.Null(await store.ListFindingsAsync(other, research.Id, Ct));
             Assert.Null(await store.ListQuestionsAsync(other, research.Id, Ct));
             Assert.Null(await store.AddQuestionAsync(other, research.Id, "mine?", Ct));
@@ -143,7 +143,7 @@ public abstract class ResearchStoreContract
 
         Assert.Null(await store.GetAsync(Owner, "missing", Ct));
         Assert.Null(await store.GetForWorkerAsync("missing", Ct));
-        Assert.Null(await store.ChangeAsync(Owner, "missing", "q", null, Ct));
+        Assert.Null(await store.ChangeAsync(Owner, "missing", "q", null, null, Ct));
         Assert.False(await store.RequestRunAsync("missing", Ct));
         Assert.Null(await store.BeginRunAsync("missing", Ct));
         Assert.False(await store.WaitRunAsync("missing", 1, Ct));
@@ -162,13 +162,13 @@ public abstract class ResearchStoreContract
         var store = await StoreAsync();
         var research = await StartAsync(store);
 
-        var asked = (await store.ChangeAsync(Owner, research.Id, "How?", null, Ct))!;
+        var asked = (await store.ChangeAsync(Owner, research.Id, "How?", null, null, Ct))!;
         Assert.Equal(("How?", false, "pending"), (asked.Question, asked.Stopped, asked.Status));
 
-        var stopped = (await store.ChangeAsync(Owner, research.Id, null, true, Ct))!;
+        var stopped = (await store.ChangeAsync(Owner, research.Id, null, true, null, Ct))!;
         Assert.Equal(("How?", true, "ready"), (stopped.Question, stopped.Stopped, stopped.Status));
 
-        var resumed = (await store.ChangeAsync(Owner, research.Id, null, false, Ct))!;
+        var resumed = (await store.ChangeAsync(Owner, research.Id, null, false, null, Ct))!;
         Assert.Equal(("How?", false, "ready"), (resumed.Question, resumed.Stopped, resumed.Status));
         Assert.Equal(resumed with { Citations = [] }, (await ReadAsync(store, research.Id)) with { Citations = [] });
     }
@@ -199,7 +199,7 @@ public abstract class ResearchStoreContract
         }
 
         Assert.Equal(before, (await ReadAsync(store, research.Id)).Status);
-        var stopped = (await store.ChangeAsync(Owner, research.Id, null, true, Ct))!;
+        var stopped = (await store.ChangeAsync(Owner, research.Id, null, true, null, Ct))!;
 
         Assert.Equal((after, (string?)null), (stopped.Status, stopped.Error));
         Assert.Empty(await store.ListQueuedRunsAsync(Ct));
@@ -213,10 +213,10 @@ public abstract class ResearchStoreContract
         var store = await StoreAsync();
         var research = await StartAsync(store);
         var old = await BeginAsync(store, research.Id);
-        await store.ChangeAsync(Owner, research.Id, null, true, Ct);
+        await store.ChangeAsync(Owner, research.Id, null, true, null, Ct);
 
         Assert.False(await store.FinishRunAsync(research.Id, old, Result("late"), Ct));
-        await store.StartAsync(Owner, research.TopicId, "Again?", Ct);
+        await store.StartAsync(Owner, research.TopicId, "Again?", false, Ct);
         Assert.True(await store.RequestRunAsync(research.Id, Ct));
         Assert.False(await store.WaitRunAsync(research.Id, old, Ct));
         Assert.False(await store.FailRunAsync(research.Id, "late", old, Ct));
@@ -339,7 +339,7 @@ public abstract class ResearchStoreContract
         var read = await ReadAsync(store, research.Id);
         Assert.Equal(("failed", "no queue"), (read.Status, read.Error));
         Assert.Empty(await store.ListQueuedRunsAsync(Ct));
-        await store.ChangeAsync(Owner, research.Id, null, true, Ct);
+        await store.ChangeAsync(Owner, research.Id, null, true, null, Ct);
         Assert.False(await store.FailRunAsync(research.Id, "later", null, Ct));
         Assert.Null((await ReadAsync(store, research.Id)).Error);
     }
@@ -462,7 +462,7 @@ public abstract class ResearchStoreContract
         var store = await StoreAsync();
         var research = await StartAsync(store);
         var message = await AnsweredAsync(store, research.Id);
-        await store.ChangeAsync(Owner, research.Id, null, true, Ct);
+        await store.ChangeAsync(Owner, research.Id, null, true, null, Ct);
 
         var first = (await store.KeepAsync(Owner, research.Id, message.Id, Ct))!;
         var second = (await store.KeepAsync(Owner, research.Id, message.Id, Ct))!;
@@ -487,5 +487,358 @@ public abstract class ResearchStoreContract
         Assert.Null(await store.KeepAsync(Owner, research.Id, unanswered.Id, Ct));
         Assert.Null(await store.KeepAsync(Owner, research.Id, elsewhere.Id, Ct));
         Assert.Empty((await store.ListFindingsAsync(Owner, research.Id, Ct))!);
+    }
+
+    private static ResearchSuggestion Found(string url, string title = "Title") =>
+        new("ignored", title, url, "github", "It helps.", SuggestionState.Kept, "1999-01-01T00:00:00.000Z", "ignored");
+
+    private async Task<Research> StartWebAsync(IResearchStore store, KnowledgeOwner? owner = null) =>
+        (await store.StartAsync(owner ?? Owner, await TopicAsync(owner ?? Owner), "Why?", true, Ct))!;
+
+    private static async Task<IReadOnlyList<ResearchSuggestion>> SuggestionsAsync(IResearchStore store, string id) =>
+        (await store.ListSuggestionsAsync(Owner, id, Ct))!;
+
+    private static async Task<IReadOnlyList<ResearchQuestion>> QuestionsAsync(IResearchStore store, string id) =>
+        (await store.ListQuestionsAsync(Owner, id, Ct))!;
+
+    private static async Task<ResearchQuestion> LookingAsync(IResearchStore store, string id, string text = "look?")
+    {
+        var question = (await store.AddQuestionAsync(Owner, id, text, Ct))!;
+        Assert.Equal(LookStart.Started, await store.BeginLookAsync(Owner, id, question.Id, 10, Ct));
+        return question with { State = QuestionState.Looking };
+    }
+
+    [Theory]
+    [InlineData(true, "2026-12-02T12:00:00.000Z")]
+    [InlineData(false, null)]
+    public async Task A_start_stores_the_web_switch(bool web, string? nextLookAt)
+    {
+        var store = await StoreAsync();
+
+        var research = (await store.StartAsync(Owner, await TopicAsync(Owner), "Why?", web, Ct))!;
+
+        foreach (var read in new[] { research, await ReadAsync(store, research.Id) })
+        {
+            Assert.Equal((web, nextLookAt, 0), (read.Web, read.NextLookAt, read.Changes));
+        }
+    }
+
+    [Fact]
+    public async Task A_new_start_of_a_stopped_research_sets_the_switch_of_the_request()
+    {
+        var store = await StoreAsync();
+        var research = await StartWebAsync(store);
+        await store.ChangeAsync(Owner, research.Id, null, true, null, Ct);
+        clock.Now += TimeSpan.FromMinutes(1);
+
+        var on = (await store.StartAsync(Owner, research.TopicId, "Again?", true, Ct))!;
+        Assert.Equal((true, "2026-12-02T12:01:00.000Z"), (on.Web, on.NextLookAt));
+
+        await store.ChangeAsync(Owner, research.Id, null, true, null, Ct);
+        var off = (await store.StartAsync(Owner, research.TopicId, "Again?", false, Ct))!;
+        Assert.Equal((false, (string?)null), (off.Web, off.NextLookAt));
+    }
+
+    [Fact]
+    public async Task Turning_the_switch_on_or_starting_again_schedules_a_look_now()
+    {
+        var store = await StoreAsync();
+        var research = await StartAsync(store);
+
+        var on = (await store.ChangeAsync(Owner, research.Id, null, null, true, Ct))!;
+        Assert.Equal((true, "2026-12-02T12:00:00.000Z"), (on.Web, on.NextLookAt));
+        await store.ScheduleLookAsync(research.Id, clock.Now.AddDays(7), Ct);
+        var unchanged = (await store.ChangeAsync(Owner, research.Id, "How?", null, true, Ct))!;
+        Assert.Equal("2026-12-09T12:00:00.000Z", unchanged.NextLookAt);
+
+        var stopped = (await store.ChangeAsync(Owner, research.Id, null, true, null, Ct))!;
+        Assert.Equal((true, (string?)null), (stopped.Web, stopped.NextLookAt));
+        clock.Now += TimeSpan.FromMinutes(1);
+        var resumed = (await store.ChangeAsync(Owner, research.Id, null, false, null, Ct))!;
+        Assert.Equal("2026-12-02T12:01:00.000Z", resumed.NextLookAt);
+
+        var off = (await store.ChangeAsync(Owner, research.Id, null, null, false, Ct))!;
+        Assert.Equal((false, (string?)null), (off.Web, off.NextLookAt));
+    }
+
+    [Fact]
+    public async Task A_stopped_research_gets_no_next_look()
+    {
+        var store = await StoreAsync();
+        var research = await StartAsync(store);
+        await store.ChangeAsync(Owner, research.Id, null, true, null, Ct);
+
+        var on = (await store.ChangeAsync(Owner, research.Id, null, null, true, Ct))!;
+        await store.ScheduleLookAsync(research.Id, clock.Now, Ct);
+
+        Assert.Equal((true, (string?)null), (on.Web, (await ReadAsync(store, research.Id)).NextLookAt));
+    }
+
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(null, false)]
+    public async Task A_stop_or_the_switch_off_opens_each_looking_question(bool? stopped, bool? web)
+    {
+        var store = await StoreAsync();
+        var research = await StartWebAsync(store);
+        await LookingAsync(store, research.Id, "one?");
+        await LookingAsync(store, research.Id, "two?");
+        var before = (await ReadAsync(store, research.Id)).Changes;
+
+        var after = (await store.ChangeAsync(Owner, research.Id, null, stopped, web, Ct))!;
+
+        Assert.All(await QuestionsAsync(store, research.Id), q => Assert.Equal("open", q.State));
+        Assert.Equal(before + 1, after.Changes);
+        Assert.Empty(await store.ListLookingQuestionsAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Suggestions_are_stored_in_order_as_waiting()
+    {
+        var store = await StoreAsync();
+        var research = await StartWebAsync(store);
+
+        Assert.Equal(1, await store.AddSuggestionsAsync(research.Id, [Found("https://example.com/a", "A")], 5, Ct));
+        clock.Now += TimeSpan.FromMinutes(1);
+        Assert.Equal(2, await store.AddSuggestionsAsync(research.Id, [Found("https://example.com/b", "B"), Found("https://example.com/c", "C")], 5, Ct));
+
+        var listed = await SuggestionsAsync(store, research.Id);
+        Assert.Equal("A", listed[0].Title);
+        Assert.Equal(new[] { "B", "C" }, listed.Skip(1).Select(s => s.Title).Order());
+        Assert.Equal(listed.Skip(1).Select(s => s.Id).Order(StringComparer.Ordinal), listed.Skip(1).Select(s => s.Id));
+        var first = listed[0];
+        Assert.True(Guid.TryParseExact(first.Id, "D", out _));
+        Assert.Equal(("https://example.com/a", "github", "It helps.", "waiting", "2026-12-02T12:00:00.000Z", (string?)null),
+            (first.Url, first.Place, first.Reason, first.State, first.FoundAt, first.ItemId));
+        Assert.Equal(2, (await ReadAsync(store, research.Id)).Changes);
+    }
+
+    [Fact]
+    public async Task The_same_address_is_not_stored_again()
+    {
+        var store = await StoreAsync();
+        var research = await StartWebAsync(store);
+
+        Assert.Equal(1, await store.AddSuggestionsAsync(research.Id,
+            [Found("https://example.com/a"), Found("HTTPS://Example.COM:443/a"), Found("ftp://example.com/a"), Found("no address")], 5, Ct));
+        var changes = (await ReadAsync(store, research.Id)).Changes;
+        Assert.Equal(0, await store.AddSuggestionsAsync(research.Id, [Found(" https://EXAMPLE.com/a ")], 5, Ct));
+
+        Assert.Equal("https://example.com/a", Assert.Single(await SuggestionsAsync(store, research.Id)).Url);
+        Assert.Equal(changes, (await ReadAsync(store, research.Id)).Changes);
+        var other = await StartWebAsync(store);
+        Assert.Equal(1, await store.AddSuggestionsAsync(other.Id, [Found("https://example.com/a")], 5, Ct));
+    }
+
+    [Theory]
+    [InlineData(SuggestionState.Skipped)]
+    [InlineData(SuggestionState.Kept)]
+    public async Task A_decided_address_is_never_stored_again(string state)
+    {
+        var store = await StoreAsync();
+        var research = await StartWebAsync(store);
+        await store.AddSuggestionsAsync(research.Id, [Found("https://example.com/a")], 5, Ct);
+        var suggestion = Assert.Single(await SuggestionsAsync(store, research.Id));
+        await store.DecideAsync(Owner, research.Id, suggestion.Id, state, "item-a", Ct);
+        clock.Now += TimeSpan.FromDays(30);
+
+        Assert.Equal(0, await store.AddSuggestionsAsync(research.Id, [Found("https://example.com/a")], 5, Ct));
+
+        Assert.Equal(state, Assert.Single(await SuggestionsAsync(store, research.Id)).State);
+    }
+
+    [Fact]
+    public async Task An_address_of_more_than_2000_bytes_is_not_stored()
+    {
+        var store = await StoreAsync();
+        var research = await StartWebAsync(store);
+        const string start = "https://example.com/";
+        var longest = start + new string('a', 2000 - start.Length);
+
+        Assert.Equal(1, await store.AddSuggestionsAsync(research.Id, [Found(longest + "a"), Found(longest)], 5, Ct));
+
+        Assert.Equal(longest, Assert.Single(await SuggestionsAsync(store, research.Id)).Url);
+    }
+
+    [Fact]
+    public async Task At_most_the_limit_is_found_in_seven_days_decided_ones_counted()
+    {
+        var store = await StoreAsync();
+        var research = await StartWebAsync(store);
+        await store.AddSuggestionsAsync(research.Id, [Found("https://example.com/0")], 5, Ct);
+        var first = Assert.Single(await SuggestionsAsync(store, research.Id));
+        await store.DecideAsync(Owner, research.Id, first.Id, SuggestionState.Skipped, null, Ct);
+        clock.Now += TimeSpan.FromDays(1);
+
+        Assert.Equal(4, await store.AddSuggestionsAsync(research.Id,
+            [.. Enumerable.Range(1, 5).Select(i => Found($"https://example.com/{i}"))], 5, Ct));
+        clock.Now += TimeSpan.FromDays(6) - TimeSpan.FromSeconds(1);
+        Assert.Equal(0, await store.AddSuggestionsAsync(research.Id, [Found("https://example.com/6")], 5, Ct));
+        clock.Now += TimeSpan.FromSeconds(2);
+        Assert.Equal(1, await store.AddSuggestionsAsync(research.Id, [Found("https://example.com/6"), Found("https://example.com/7")], 5, Ct));
+    }
+
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(null, false)]
+    public async Task A_stopped_research_or_one_with_the_switch_off_stores_no_suggestion(bool? stopped, bool? web)
+    {
+        var store = await StoreAsync();
+        var research = await StartWebAsync(store);
+        await store.ChangeAsync(Owner, research.Id, null, stopped, web, Ct);
+
+        Assert.Equal(0, await store.AddSuggestionsAsync(research.Id, [Found("https://example.com/a")], 5, Ct));
+
+        Assert.Empty(await SuggestionsAsync(store, research.Id));
+    }
+
+    [Theory]
+    [InlineData(SuggestionState.Kept, "item-a")]
+    [InlineData(SuggestionState.Skipped, null)]
+    public async Task Only_the_first_decision_counts(string state, string? itemId)
+    {
+        var store = await StoreAsync();
+        var research = await StartWebAsync(store);
+        await store.AddSuggestionsAsync(research.Id, [Found("https://example.com/a")], 5, Ct);
+        var waiting = Assert.Single(await SuggestionsAsync(store, research.Id));
+        var changes = (await ReadAsync(store, research.Id)).Changes;
+
+        var decided = (await store.DecideAsync(Owner, research.Id, waiting.Id, state, "item-a", Ct))!;
+        var later = await store.DecideAsync(Owner, research.Id, waiting.Id,
+            state == SuggestionState.Kept ? SuggestionState.Skipped : SuggestionState.Kept, "item-b", Ct);
+
+        Assert.Equal(waiting with { State = state, ItemId = itemId }, decided);
+        Assert.Equal(decided, later);
+        Assert.Equal(decided, Assert.Single(await SuggestionsAsync(store, research.Id)));
+        Assert.Equal(changes + 1, (await ReadAsync(store, research.Id)).Changes);
+    }
+
+    [Fact]
+    public async Task A_look_sets_the_question_to_looking_until_it_ends()
+    {
+        var store = await StoreAsync();
+        var research = await StartWebAsync(store);
+        var question = await LookingAsync(store, research.Id);
+
+        Assert.Equal(LookStart.AlreadyLooking, await store.BeginLookAsync(Owner, research.Id, question.Id, 1, Ct));
+        Assert.Equal(question, Assert.Single(await QuestionsAsync(store, research.Id)));
+        Assert.Equal(new ResearchLookQuestion(research.Id, question), await store.GetQuestionForWorkerAsync(question.Id, Ct));
+        Assert.Equal([question.Id], await store.ListLookingQuestionsAsync(Ct));
+        Assert.Equal(1, (await ReadAsync(store, research.Id)).Changes);
+
+        await store.EndLookAsync(question.Id, Ct);
+        await store.EndLookAsync(question.Id, Ct);
+
+        Assert.Equal("open", Assert.Single(await QuestionsAsync(store, research.Id)).State);
+        Assert.Empty(await store.ListLookingQuestionsAsync(Ct));
+        Assert.Equal(2, (await ReadAsync(store, research.Id)).Changes);
+    }
+
+    [Fact]
+    public async Task A_user_has_a_limit_of_looks_on_one_utc_day()
+    {
+        var store = await StoreAsync();
+        clock.Now = new DateTimeOffset(2026, 12, 2, 23, 59, 0, TimeSpan.Zero);
+        var first = await StartWebAsync(store);
+        var second = await StartWebAsync(store);
+        var gone = await StartWebAsync(store);
+        await LookingAsync(store, first.Id);
+        await LookingAsync(store, gone.Id);
+        await store.ChangeAsync(Owner, gone.Id, null, true, null, Ct);
+        var question = (await store.AddQuestionAsync(Owner, second.Id, "more?", Ct))!;
+
+        Assert.Equal(LookStart.LimitReached, await store.BeginLookAsync(Owner, second.Id, question.Id, 2, Ct));
+        Assert.Equal("open", Assert.Single(await QuestionsAsync(store, second.Id)).State);
+        var others = await StartWebAsync(store, OtherUser);
+        var theirs = (await store.AddQuestionAsync(OtherUser, others.Id, "mine?", Ct))!;
+        Assert.Equal(LookStart.Started, await store.BeginLookAsync(OtherUser, others.Id, theirs.Id, 1, Ct));
+        clock.Now += TimeSpan.FromMinutes(2);
+        Assert.Equal(LookStart.Started, await store.BeginLookAsync(Owner, second.Id, question.Id, 1, Ct));
+    }
+
+    [Fact]
+    public async Task A_run_keeps_a_looking_question_of_the_model()
+    {
+        var store = await StoreAsync();
+        var research = await StartWebAsync(store);
+        await store.FinishRunAsync(research.Id, await BeginAsync(store, research.Id), Result("f", "Cost?", "Speed?"), Ct);
+        var model = (await QuestionsAsync(store, research.Id))[0];
+        Assert.Equal(LookStart.Started, await store.BeginLookAsync(Owner, research.Id, model.Id, 10, Ct));
+        var user = await LookingAsync(store, research.Id, "Mine?");
+
+        await store.FinishRunAsync(research.Id, await BeginAsync(store, research.Id), new ResearchResult(null, [], [],
+            ["COST?", "q1", "q2", "q3", "q4", "q5", "q6"], ["Cost?", "Mine?"]), Ct);
+
+        var questions = await QuestionsAsync(store, research.Id);
+        Assert.Equal(model with { State = QuestionState.Looking }, questions[0]);
+        Assert.Equal(["Cost?", "q1", "q2", "q3", "q4", "q5"], questions.Select(q => q.Text));
+        Assert.DoesNotContain(questions, q => q.Id == user.Id);
+        Assert.All(questions.Skip(1), q => Assert.Equal("open", q.State));
+    }
+
+    [Fact]
+    public async Task A_run_keeps_a_looking_question_of_the_user_that_it_did_not_answer()
+    {
+        var store = await StoreAsync();
+        var research = await StartWebAsync(store);
+        var user = await LookingAsync(store, research.Id, "Mine?");
+
+        await store.FinishRunAsync(research.Id, await BeginAsync(store, research.Id), new ResearchResult(null, [], [], ["new?"], []), Ct);
+
+        var questions = await QuestionsAsync(store, research.Id);
+        Assert.Equal(user, questions[0]);
+        Assert.Equal(["Mine?", "new?"], questions.Select(q => q.Text));
+    }
+
+    [Fact]
+    public async Task Due_research_runs_with_the_switch_on_longest_due_first()
+    {
+        var store = await StoreAsync();
+        var now = clock.Now;
+        var latest = await StartWebAsync(store);
+        var longest = await StartWebAsync(store);
+        var middle = await StartWebAsync(store, OtherUser);
+        var future = await StartWebAsync(store);
+        var stopped = await StartWebAsync(store);
+        var off = await StartWebAsync(store);
+        await StartAsync(store);
+        await store.ScheduleLookAsync(longest.Id, now.AddDays(-2), Ct);
+        await store.ScheduleLookAsync(middle.Id, now.AddDays(-1).ToOffset(TimeSpan.FromHours(2)), Ct);
+        await store.ScheduleLookAsync(future.Id, now.AddSeconds(1), Ct);
+        await store.ChangeAsync(Owner, stopped.Id, null, true, null, Ct);
+        await store.ChangeAsync(Owner, off.Id, null, null, false, Ct);
+        await store.ScheduleLookAsync(off.Id, now.AddDays(-3), Ct);
+        await store.ScheduleLookAsync("missing", now, Ct);
+
+        Assert.Equal([longest.Id, middle.Id, latest.Id], await store.DueForLookAsync(now.ToOffset(TimeSpan.FromHours(1)), 10, Ct));
+        Assert.Equal([longest.Id, middle.Id], await store.DueForLookAsync(now, 2, Ct));
+        Assert.Null((await ReadAsync(store, off.Id)).NextLookAt);
+    }
+
+    [Fact]
+    public async Task Another_owners_or_an_unknown_id_finds_no_suggestion_and_no_look()
+    {
+        var store = await StoreAsync();
+        var research = await StartWebAsync(store);
+        await store.AddSuggestionsAsync(research.Id, [Found("https://example.com/a")], 5, Ct);
+        var suggestion = Assert.Single(await SuggestionsAsync(store, research.Id));
+        var question = (await store.AddQuestionAsync(Owner, research.Id, "q?", Ct))!;
+        var elsewhere = await StartWebAsync(store);
+
+        foreach (var (owner, id) in new[] { (OtherUser, research.Id), (OtherProvider, research.Id), (Owner, elsewhere.Id), (Owner, "missing") })
+        {
+            Assert.Null(await store.DecideAsync(owner, id, suggestion.Id, SuggestionState.Skipped, null, Ct));
+            Assert.Equal(LookStart.Unknown, await store.BeginLookAsync(owner, id, question.Id, 10, Ct));
+        }
+
+        Assert.Null(await store.ListSuggestionsAsync(OtherUser, research.Id, Ct));
+        Assert.Null(await store.ListSuggestionsAsync(Owner, "missing", Ct));
+        Assert.Null(await store.DecideAsync(Owner, research.Id, "missing", SuggestionState.Skipped, null, Ct));
+        Assert.Equal(LookStart.Unknown, await store.BeginLookAsync(Owner, research.Id, "missing", 10, Ct));
+        Assert.Null(await store.GetQuestionForWorkerAsync("missing", Ct));
+        await store.EndLookAsync("missing", Ct);
+        Assert.Equal(0, await store.AddSuggestionsAsync("missing", [Found("https://example.com/b")], 5, Ct));
+        Assert.Equal("waiting", Assert.Single(await SuggestionsAsync(store, research.Id)).State);
+        Assert.Equal("open", Assert.Single(await QuestionsAsync(store, research.Id)).State);
     }
 }
