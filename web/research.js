@@ -107,6 +107,7 @@ function openStopDialog({ opener, send, done }) {
 export function showResearch(root, id) {
   let research = null;
   let renders = 0;
+  let onScreen = null; // the version whose text the page shows
   let waiting = null; // a new version that the reader did not ask to see yet
   let asked = false; // the reader changed the research on this page, so the next version renders at once
   const extras = new Map(); // the cited items that `sources` does not list: a source, or null when deleted
@@ -270,7 +271,8 @@ export function showResearch(root, id) {
     if (!changed || asked || shown.answer === undefined || !reading) return renderNow(next);
     renderState(next);
     waiting = next;
-    const words = next.answer ? 'A new answer is ready' : 'The research has changed';
+    const answerIsNew = next.answer && JSON.stringify([next.answer, next.citations]) !== JSON.stringify([onScreen.answer, onScreen.citations]);
+    const words = answerIsNew ? 'A new answer is ready' : 'The research has changed';
     if (offer.textContent !== words) offer.textContent = words;
     if (!bar.hasChildNodes()) bar.append(offer, show);
   }
@@ -284,6 +286,7 @@ export function showResearch(root, id) {
   }
 
   function render(next) {
+    onScreen = next;
     const { numbers, updated, sources, signatures } = contentOf(next);
     document.title = `Squirrel: ${next.question}`;
     shown.question = signatures.question;

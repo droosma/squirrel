@@ -48,7 +48,8 @@
 .research-state-line.resting .lamp { background: var(--groove); box-shadow: 0 0 0 1px var(--border); }
 #research .sheet { display: block; }
 #research .sheet p { margin: 0; }
-#research .said { white-space: pre-wrap; }
+/* The lines leave room for the tap area of a marker, so that it does not cover the marker above or below. */
+#research .said { white-space: pre-wrap; line-height: 2; }
 #research .quiet-text { margin-top: 0.25rem; font-size: 0.9rem; color: var(--muted); }
 .finds, .open-questions { list-style: none; margin: 0; padding: 0; }
 .finds li, .open-questions li { padding: 0.75rem 0; border-top: 1px solid var(--border); }
@@ -62,7 +63,7 @@
 .number { display: inline-grid; place-items: center; min-width: 1.5rem; min-height: 1.5rem; padding: 0 0.3rem; margin: 0 1px; border: 1px solid var(--border); border-radius: 7px; background: var(--card); color: var(--leaf); font: 700 0.8125rem/1 system-ui, sans-serif; vertical-align: 1px; }
 /* A marker is small: the area around it takes the tap too. */
 button.number { --raise: none; --press: none; position: relative; text-shadow: none; }
-button.number::after { content: ""; position: absolute; inset: -9px -3px; }
+button.number::after { content: ""; position: absolute; inset: -4px -3px; }
 button.number:active:not(:disabled) { transform: none; }
 .removed-source { font-size: 0.875rem; color: var(--muted); }
 .source h3 .number { margin-right: 0.4rem; }
