@@ -1,0 +1,1 @@
+- The research page follows its design: each finding has a coloured marker (amber when your sources disagree, else green) next to its words, the heading "The answer so far" is inside its sheet, and the line under the answer says "today" or "yesterday" for a recent change. (#852)

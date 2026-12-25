@@ -6,7 +6,7 @@ import { connectLive } from './lib/live.js';
 import { link, showAuthProblem } from './lib/page.js';
 import {
   changeResearch, citedParts, followResearch, isBusyResearch, kindWords, missingAnswer, numberSources, questionProblem,
-  readSource, stateLine, unlistedCitations,
+  kindTone, readSource, stateLine, unlistedCitations, updatedWords,
 } from './lib/research.js';
 
 export const el = (tag, className, value) => {
@@ -209,6 +209,7 @@ export function showResearch(root, id, { onShown } = {}) {
     heading[key].tabIndex = -1;
     body[key] = el('div');
     section.dataset.section = key;
+    if (key === 'answer') section.className = 'item sheet';
     section.append(heading[key], body[key]);
     return section;
   });
@@ -244,6 +245,14 @@ export function showResearch(root, id, { onShown } = {}) {
     if (status.textContent !== line) status.textContent = line;
   }
 
+  /** The line under the answer on screen. Its day words change as time passes. */
+  function renderUpdated() {
+    const line = body.answer.querySelector('.updated');
+    if (!line) return;
+    const words = updatedWords(onScreen.updatedAt, onScreen.sources.length);
+    if (line.textContent !== words) line.textContent = words;
+  }
+
   /** The text of the page as `next` gives it: the numbered sources and one signature per part. */
   function contentOf(next) {
     const numbers = numberSources(next, extras);
@@ -251,7 +260,8 @@ export function showResearch(root, id, { onShown } = {}) {
       const { n, source } = numbers.get(item);
       return [item, n, source === null, source?.title ?? null];
     });
-    const updated = next.updatedAt ? `Updated ${new Date(next.updatedAt).toLocaleDateString()}, from ${next.sources.length} ${next.sources.length === 1 ? 'source' : 'sources'}` : '';
+    // The day, not the words "today" and "yesterday": the passing of a day is no new version.
+    const updated = next.updatedAt ? [new Date(next.updatedAt).toDateString(), next.sources.length] : null;
     const sources = [...numbers.values()].filter(({ source }) => source);
     const signatures = Object.fromEntries(Object.entries({
       question: next.question,
@@ -260,7 +270,7 @@ export function showResearch(root, id, { onShown } = {}) {
       open: next.questions.map((open) => open.text),
       sources,
     }).map(([key, data]) => [key, JSON.stringify(data)]));
-    return { numbers, updated, sources, signatures };
+    return { numbers, sources, signatures };
   }
 
   /**
@@ -273,6 +283,7 @@ export function showResearch(root, id, { onShown } = {}) {
     const reading = question.getBoundingClientRect().bottom <= 0 || root.contains(document.activeElement);
     if (!changed || asked || shown.answer === undefined || !reading) return renderNow(next);
     renderState(next);
+    renderUpdated();
     waiting = next;
     const answerIsNew = next.answer && JSON.stringify([next.answer, next.citations]) !== JSON.stringify([onScreen.answer, onScreen.citations]);
     const words = answerIsNew ? 'A new answer is ready' : 'The research has changed';
@@ -291,7 +302,7 @@ export function showResearch(root, id, { onShown } = {}) {
   function render(next) {
     const first = !onScreen;
     onScreen = next;
-    const { numbers, updated, sources, signatures } = contentOf(next);
+    const { numbers, sources, signatures } = contentOf(next);
     document.title = `Squirrel: ${next.question}`;
     shown.question = signatures.question;
     if (question.textContent !== next.question) question.textContent = next.question;
@@ -299,8 +310,8 @@ export function showResearch(root, id, { onShown } = {}) {
     fill('answer', signatures.answer, () => {
       if (!next.answer) return [el('p', 'status', missingAnswer(next))];
       const content = [cited(next.answer, next.citations, numbers)];
-      if (updated) content.push(el('p', 'quiet-text', updated));
-      return [sheet(...content)];
+      if (next.updatedAt) content.push(el('p', 'quiet-text updated'));
+      return content;
     });
 
     fill('found', signatures.found, () => {
@@ -308,7 +319,12 @@ export function showResearch(root, id, { onShown } = {}) {
       const list = el('ul', 'finds');
       list.append(...next.findings.map((finding) => {
         const li = el('li');
-        li.append(cited(finding.text, finding.citations, numbers), el('p', 'quiet-text kind', kindWords(finding)));
+        const marker = el('span', `gem ${kindTone(finding)}`);
+        marker.setAttribute('aria-hidden', 'true');
+        marker.append(el('i'));
+        const words = el('div');
+        words.append(cited(finding.text, finding.citations, numbers), el('p', 'quiet-text kind', kindWords(finding)));
+        li.append(marker, words);
         return li;
       }));
       return [sheet(list)];
@@ -338,6 +354,7 @@ export function showResearch(root, id, { onShown } = {}) {
       }));
       return [list];
     });
+    renderUpdated();
     if (first) onShown?.();
   }
 
