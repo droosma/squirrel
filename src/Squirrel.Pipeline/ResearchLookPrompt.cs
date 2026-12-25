@@ -63,7 +63,8 @@ public static class ResearchLookPrompt
     /// <param name="questions">No search is one of these as a whole.</param>
     public static IReadOnlyList<string> Searches(string stdout, IReadOnlyList<string> questions)
     {
-        var whole = questions.Select(Letters).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // A search lost characters and operators, so each question counts as written and after the same loss.
+        var whole = questions.SelectMany(q => new[] { Letters(q), Letters(string.Join(' ', Words(q))) }).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return ResearchPrompt.Texts(Structured(stdout), "searches")
             .Select(SearchWords)
             .OfType<string>()
@@ -99,8 +100,16 @@ public static class ResearchLookPrompt
     /// <summary>The search as it may leave, or null when nothing of it may (docs/pipeline-contract.md "Search words").</summary>
     private static string? SearchWords(string search)
     {
+        var words = Words(search);
+        var line = string.Join(' ', words);
+        return words.Count is > 0 and <= MaxSearchWords && line.Length <= MaxSearchLength ? line : null;
+    }
+
+    /// <summary>The words of a text without the characters and operators that a search may not hold.</summary>
+    private static List<string> Words(string text)
+    {
         var kept = new StringBuilder();
-        foreach (var rune in search.EnumerateRunes())
+        foreach (var rune in text.EnumerateRunes())
         {
             if (Rune.IsWhiteSpace(rune))
             {
@@ -112,13 +121,11 @@ public static class ResearchLookPrompt
             }
         }
 
-        var words = kept.ToString()
+        return kept.ToString()
             .Split(' ', StringSplitOptions.RemoveEmptyEntries)
             .Select(w => w.TrimStart('-'))
             .Where(w => w.Length > 0 && !Operators.Contains(w))
             .ToList();
-        var line = string.Join(' ', words);
-        return words.Count is > 0 and <= MaxSearchWords && line.Length <= MaxSearchLength ? line : null;
     }
 
     private static bool IsLetterOrDigit(Rune rune) =>

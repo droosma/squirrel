@@ -334,6 +334,18 @@ public class ResearchLookJobTests
     }
 
     [Fact]
+    public async Task ResearchLook_makes_no_second_call_after_a_stop_during_the_last_request()
+    {
+        var current = await StartAsync();
+        place.OnSearch = () => research.ChangeAsync(Owner, current.Id, null, true, null, Ct).Wait();
+
+        await RunAsync(current);
+
+        Assert.Single(cli.Calls);
+        Assert.Empty(await SuggestionsAsync(current));
+    }
+
+    [Fact]
     public async Task ResearchLook_that_a_shutdown_stops_is_continued_and_stores_no_source_twice()
     {
         var current = await StartAsync();
@@ -373,6 +385,19 @@ public class ResearchLookJobTests
         var output = Output(new { searches = new[] { written } });
 
         Assert.Equal(sent is null ? [] : [sent], ResearchLookPrompt.Searches(output.Stdout, ["Which laptop has the best keyboard?"]));
+    }
+
+    [Theory]
+    [InlineData("What's new in Postgres 18?", "What's new in Postgres 18?")]
+    [InlineData("Which laptop(s) for TCP/IP work?", "Which laptop(s) for TCP/IP work?")]
+    [InlineData("Is Rust or Go faster, and why?", "Is Rust or Go faster, and why?")]
+    [InlineData("Is low-latency audio possible?", "is low latency audio possible")]
+    [InlineData("Which TCP/IP stack is fastest?", "Which TCP IP stack is fastest")]
+    public void ResearchLook_drops_a_search_that_is_the_whole_question(string question, string written)
+    {
+        var output = Output(new { searches = new[] { written } });
+
+        Assert.Empty(ResearchLookPrompt.Searches(output.Stdout, [question]));
     }
 
     [Fact]

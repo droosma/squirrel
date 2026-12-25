@@ -163,7 +163,7 @@ public sealed class ResearchLookJob(IResearchStore research, ICaptureStore items
             }
         }
 
-        return found;
+        return await OnAsync(researchId, ct) is null ? null : found;
     }
 
     /// <summary>The results by their address, each once, without the saved items of the owner and the suggestions of the research.</summary>
