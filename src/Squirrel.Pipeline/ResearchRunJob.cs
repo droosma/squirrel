@@ -1,0 +1,119 @@
+using Microsoft.Extensions.Logging;
+using Squirrel.Core;
+
+namespace Squirrel.Pipeline;
+
+/// <summary>
+/// The research run (D809; docs/pipeline-contract.md "Research"): the evidence of the topic and of recall, one Claude Code call without tools,
+/// the cited new items join the topic, and the result is written for the run number of this job. Without a source there is no call.
+/// The job has no item, history or follow-up. A failure never removes the last good answer.
+/// </summary>
+public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore knowledge, ResearchEvidence evidence, IClaudeCli cli, ClaudeOptions claude,
+    IProcessingQueue queue, ILogger<ResearchRunJob> log) : IKindJob
+{
+    public const int MaxErrorLength = 200;
+
+    public string Kind => JobKinds.ResearchRun;
+
+    public async Task<KindJobResult> RunAsync(ProcessingMessage message, bool finalAttempt, CancellationToken ct)
+    {
+        int? run = null;
+        try
+        {
+            // Null: stopped, gone or done by another job.
+            run = await research.BeginRunAsync(message.ItemId, ct);
+            return run is { } number && await research.GetForWorkerAsync(message.ItemId, ct) is { } current
+                ? await ResearchAsync(current, number, ct)
+                : KindJobResult.Done;
+        }
+        catch (Exception ex) when (finalAttempt && !ct.IsCancellationRequested)
+        {
+            await FailAsync(message.ItemId, ex.Message, run, CancellationToken.None);
+            throw;
+        }
+    }
+
+    public async Task<bool> GiveUpAsync(ProcessingMessage message, CancellationToken ct)
+    {
+        if (await research.BeginRunAsync(message.ItemId, ct) is not { } run)
+        {
+            return false;
+        }
+
+        await FailAsync(message.ItemId, "The research stopped after too many attempts.", run, ct);
+        return true;
+    }
+
+    private async Task<KindJobResult> ResearchAsync(Research current, int run, CancellationToken ct)
+    {
+        var sources = await evidence.ReadAsync(current, withRecall: true, ct);
+        if (sources.Count == 0)
+        {
+            await FinishAsync(current, run, new ResearchResult(null, [], [], [], []), ct);
+            return KindJobResult.Done;
+        }
+
+        var questions = await research.ListQuestionsAsync(current.Owner, current.Id, ct) ?? [];
+        var output = await cli.RunAsync(
+            SummaryPrompt.Arguments(claude.Model, ResearchPrompt.Request, ResearchPrompt.Schema, ResearchPrompt.SystemPrompt),
+            ResearchPrompt.Input(current.Question, current.Answer, questions.Select(q => q.Text).ToList(), sources, SummaryPrompt.NewNonce()),
+            claude.Timeout, ct);
+        var envelope = ClaudeOutput.ParseEnvelope(output);
+        switch (envelope.Kind)
+        {
+            case ClaudeOutputKind.QuotaLimit:
+                await research.WaitRunAsync(current.Id, run, ct);
+                return KindJobResult.BlockedQuota;
+            case ClaudeOutputKind.AuthFailure:
+                await FailAsync(current.Id, envelope.Error!, run, ct);
+                return KindJobResult.Done;
+            case ClaudeOutputKind.Error:
+                throw new InvalidOperationException(envelope.Error);
+        }
+
+        var result = ResearchPrompt.Parse(output.Stdout, sources.Select(s => s.Id).ToHashSet(StringComparer.Ordinal),
+            questions.Where(q => q.Origin == ResearchOrigin.User).Select(q => q.Text).ToList());
+        // The store refuses a link that exists, so only the items that are new to the topic join it.
+        foreach (var id in result.Citations.Concat(result.Findings.SelectMany(f => f.Citations)).Distinct(StringComparer.Ordinal))
+        {
+            await knowledge.AddLinkAsync(current.Owner, new KnowledgeLink("item-topic", id, current.TopicId, "model", id), ct);
+        }
+
+        await FinishAsync(current, run, result, ct);
+        return KindJobResult.Done;
+    }
+
+    private async Task FinishAsync(Research current, int run, ResearchResult result, CancellationToken ct)
+    {
+        if (await research.FinishRunAsync(current.Id, run, result, ct))
+        {
+            await QueueAgainAsync(current.Id);
+        }
+    }
+
+    private async Task FailAsync(string id, string error, int? run, CancellationToken ct)
+    {
+        log.LogWarning("Research {ResearchId} failed: {Error}", id, error);
+        if (await research.FailRunAsync(id, Short(error), run, ct))
+        {
+            await QueueAgainAsync(id);
+        }
+    }
+
+    /// <summary>The store already marked the run as queued, so a shutdown must not drop the job.</summary>
+    private async Task QueueAgainAsync(string id)
+    {
+        try
+        {
+            await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.ResearchRun, Kind: JobKinds.ResearchRun, Lane: QueueLanes.Knowledge),
+                CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "Research {ResearchId}: the next run could not be queued.", id);
+            await research.FailRunAsync(id, "The next run could not be queued.", null, CancellationToken.None);
+        }
+    }
+
+    private static string Short(string error) => CaptureValidator.Truncate(CaptureValidator.StripNul(error), MaxErrorLength)!;
+}
