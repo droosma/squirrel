@@ -48,6 +48,8 @@ Android share sheet
 
 ## Decisions
 
+New decisions are files in [`docs/decisions/`](docs/decisions/README.md), not rows in this file (D802).
+
 | # | Decision | Why |
 |---|---|---|
 | D1 | v1 = capture + generic summary | Gives value from week one and proves the whole pipeline. |
