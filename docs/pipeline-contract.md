@@ -100,7 +100,7 @@ The runner sets `progress` to `null` in the same update that sets a final status
 - Shutdown during a run: the worker stops the run, sets the item status back to the status it had before the run and `progress` to null (when it is still `processing`), and releases the job (the attempt does not count).
 - A run that ends `blocked-quota` releases the job with `Worker:QuotaDelay`; any other finished run completes it.
 - Complete, abandon, release and poison respect a lost lease: when one returns false, the worker logs it and changes nothing else. On poison the worker sets the item to `failed` before it calls the queue, so a poison that finds the lease lost still leaves the item `failed`. The reason: a poison that throws leaves the job in the queue, and the next claim poisons it again (CQ-6).
-- The sweep (D19) runs only when the queue is empty for the lanes in `Worker:Lanes` (`IsEmpty(lanes)`). A job in a lane the worker does not serve does not stop the sweep, and the sweep skips items of such a lane (no other worker is known to claim them). Then it queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`. So it never queues a second job for an item that has one. Items stuck during a backlog wait until the backlog is done. The same sweep queues the research runs that have no job ("Research", "Run state") and the looks of `looking` questions ("New sources").
+- The sweep (D19) runs only when the queue is empty for the lanes in `Worker:Lanes` (`IsEmpty(lanes)`). A job in a lane the worker does not serve does not stop the sweep, and the sweep skips items of such a lane (no other worker is known to claim them). Then it queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`. So it never queues a second job for an item that has one. Items stuck during a backlog wait until the backlog is done. The same sweep queues the research runs and chat messages that have no job ("Research", "Run state") and the looks of `looking` questions ("New sources").
 
 ## Stored settings and restart (D118 to D122, self-hosted only)
 
@@ -700,6 +700,9 @@ Operations with an owner answer null or false for another owner's id (`ListAsync
 | `ListMessagesAsync(owner, id)` | The newest 200 messages, oldest first by `created_at`, ties by id ascending (ordinal) |
 | `ListRecentMessagesAsync(owner, count)` | The newest messages of all research of the owner, newest first by `created_at`, ties by id ascending (ordinal), for the live loop |
 | `GetMessageForWorkerAsync(messageId)` | The message, or null |
+| `ListQueuedRunsAsync()` | The ids of the research that is not stopped and has `run_queued` |
+| `ListBusyRunsAsync()` | The ids of the research that is not stopped and is `running` or `waiting-quota` |
+| `ListOpenMessagesAsync(createdBefore)` | The ids of the messages of all owners that are not `answered` or `failed` and have `created_at` before `createdBefore` |
 | `SetMessageStatusAsync(messageId, status, error)`, `CompleteMessageAsync(messageId, answer, citations, answered, kind)` | As `SetStatusAsync` and `CompleteAsync` of the ask store: false, and nothing changes, when the message is gone or final |
 | `KeepAsync(owner, id, messageId)` | The finding of the message, with the `kind` of the message. It makes the finding and writes `kept_finding_id` in one step, so two calls give one finding. Null when the message is unknown, not `answered` or has `answered` `false` |
 
@@ -712,7 +715,9 @@ Operations with an owner answer null or false for another owner's id (`ListAsync
 - `FailRunAsync`: with `run_again` and a `run` it sets `pending` and `run_queued`, clears `run_again` and `error` and returns true: the request that came during the run gets its own run. Else it sets `failed` and the error, clears `run_queued` and `run_again` and returns false.
 - `FailRunAsync` with `run` null is for a caller that could not queue the job. It changes nothing for a research that is gone or stopped. Else it sets `failed` and the error, clears `run_queued` and `run_again` and returns false.
 
-**A request with no job.** Each caller that gets true and cannot queue the job calls `FailRunAsync` with `run` null. A process that is killed between the true and the job leaves `run_queued` set with no job. The sweep (D19) repairs this: when the queue is empty for the lanes in `Worker:Lanes` and these hold `knowledge`, it queues `research-run` for each id of `ListQueuedRunsAsync`. A second job for a research does no work, because `BeginRunAsync` returns null.
+**A request with no job.** Each caller that gets true and cannot queue the job calls `FailRunAsync` with `run` null. A process that is killed between the true and the job leaves `run_queued` set with no job. A store that fails while the last attempt records the failure leaves the research `running` or `waiting-quota` with no job. The sweep (D19) repairs both: when the queue is empty for the lanes in `Worker:Lanes` and these hold `knowledge`, it queues `research-run` for each id of `ListQueuedRunsAsync` and of `ListBusyRunsAsync`. A second job for a queued run does no work, because `BeginRunAsync` returns null. A second job for a busy research is a retry: only the latest run writes.
+
+**A chat message with no job.** The API stores a message and then queues its job. A process that is killed between the two, or a store that fails while the last attempt records the failure, leaves a message that is not final and has no job. When the queue is empty for the lanes in `Worker:Lanes` and these hold `ask`, the sweep queues `research-chat` for each id of `ListOpenMessagesAsync(now - Worker:StuckAfter)`. The job does nothing for a message that is final.
 
 ### Jobs
 
@@ -789,7 +794,7 @@ One Claude Code call per job, through the same path as an ask: no tools (D21), t
 | A topic is deleted | Its research, findings, questions and messages go with it (cascade). A job for them does no work |
 | A user is deleted (D116) | "Delete a user": all of their research and its jobs go |
 
-**Rollback.** A previous release does not know the job kinds and poisons them. After the next update, the sweep queues a run again for research with `run_queued` ("Run state"). A research that stays `running` or `waiting-quota` needs a stop and start, and the user asks a lost chat question again.
+**Rollback.** A previous release does not know the job kinds and poisons them. After the next update, the sweep queues the unfinished runs and chat messages again ("Run state").
 
 ### New sources (D824)
 

@@ -65,6 +65,9 @@ public static class ResearchJobs
 {
     public static ProcessingMessage Run(string researchId) =>
         new(researchId, ProcessingReason.ResearchRun, Kind: JobKinds.ResearchRun, Lane: QueueLanes.Knowledge);
+
+    public static ProcessingMessage Chat(string messageId) =>
+        new(messageId, ProcessingReason.ResearchChat, Kind: JobKinds.ResearchChat, Lane: QueueLanes.Ask);
 }
 
 /// <summary>The values of <see cref="Research.Status"/>.</summary>
@@ -151,6 +154,9 @@ public interface IResearchStore
     /// <summary>The ids of the research that is not stopped and has a queued run.</summary>
     Task<IReadOnlyList<string>> ListQueuedRunsAsync(CancellationToken ct);
 
+    /// <summary>The ids of the research that is not stopped and is running or waiting for quota.</summary>
+    Task<IReadOnlyList<string>> ListBusyRunsAsync(CancellationToken ct);
+
     /// <summary>The findings of the model in its order, then those from the chat, oldest first. Null when unknown.</summary>
     Task<IReadOnlyList<ResearchFinding>?> ListFindingsAsync(KnowledgeOwner owner, string id, CancellationToken ct);
 
@@ -170,6 +176,9 @@ public interface IResearchStore
     Task<IReadOnlyList<ResearchMessage>> ListRecentMessagesAsync(KnowledgeOwner owner, int count, CancellationToken ct);
 
     Task<ResearchMessage?> GetMessageForWorkerAsync(string messageId, CancellationToken ct);
+
+    /// <summary>The ids of the messages of all owners that are not final and were created before <paramref name="createdBefore"/>.</summary>
+    Task<IReadOnlyList<string>> ListOpenMessagesAsync(DateTimeOffset createdBefore, CancellationToken ct);
 
     /// <summary>Writes status and error. False, and nothing changes, when the message is gone or final.</summary>
     Task<bool> SetMessageStatusAsync(string messageId, string status, string? error, CancellationToken ct);

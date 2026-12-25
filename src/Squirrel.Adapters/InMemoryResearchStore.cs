@@ -258,6 +258,16 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
         }
     }
 
+    public Task<IReadOnlyList<string>> ListBusyRunsAsync(CancellationToken ct)
+    {
+        lock (gate)
+        {
+            return Task.FromResult<IReadOnlyList<string>>([.. entries.Values
+                .Where(e => e.Research is { Stopped: false, Status: ResearchStatus.Running or ResearchStatus.WaitingQuota })
+                .Select(e => e.Research.Id)]);
+        }
+    }
+
     public Task<IReadOnlyList<ResearchFinding>?> ListFindingsAsync(KnowledgeOwner owner, string id, CancellationToken ct)
     {
         lock (gate)
@@ -337,6 +347,19 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
         lock (gate)
         {
             return Task.FromResult(Find(messageId)?.Value);
+        }
+    }
+
+    public Task<IReadOnlyList<string>> ListOpenMessagesAsync(DateTimeOffset createdBefore, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            return Task.FromResult<IReadOnlyList<string>>([.. entries.Values
+                .SelectMany(e => e.Messages.Values)
+                .Select(m => m.Value)
+                .Where(m => m.Status is not (AskStatus.Answered or AskStatus.Failed)
+                    && CaptureValidator.ParseTimestamp(m.CreatedAt) < createdBefore)
+                .Select(m => m.Id)]);
         }
     }
 
