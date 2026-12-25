@@ -414,7 +414,7 @@ The search ranks what matches your words. Type 1 to 200 characters. A quoted phr
 
 A research is a question on one topic, with an answer from what you saved, and a chat about it (self-hosted target only, DESIGN.md [D809](docs/decisions/D809.md)). Each user has their own research.
 
-Open **Topics** in the PWA header. Choose **New research** and type a question, or choose **Research this** on a suggested topic.
+Open **Topics** in the PWA header. Choose **New research** and type a question, or choose **Research this** on a suggested or active topic.
 For example, ask "Can I run a useful AI model at home?". The page of the topic then shows:
 
 - the answer so far;

@@ -68,6 +68,7 @@ function topicCard(topic, research, supported) {
   const last = topic.lastItemAt ? ` · last ${new Date(topic.lastItemAt).toLocaleDateString()}` : '';
   const suggestion = supported && !topic.researchId && topic.state === 'proposed';
   const kind = topic.researchId ? 'research' : suggestion ? 'suggestion' : topic.state;
+  const offered = suggestion || (supported && !topic.researchId && topic.state === 'active');
   const meta = el('p', 'meta', `${kind} · ${topic.itemCount} ${topic.itemCount === 1 ? 'item' : 'items'}${last}`);
   li.append(heading, meta);
   if (topic.researchId) {
@@ -77,7 +78,7 @@ function topicCard(topic, research, supported) {
     if (research) li.append(el('p', 'question', research.question), el('p', 'research-state', stateWords(research.status)));
   }
   if (topic.digestPreview && !topic.researchId) li.append(el('p', 'summary', topic.digestPreview));
-  if (suggestion) {
+  if (offered) {
     const button = el('button', 'research-this', 'Research this');
     button.type = 'button';
     button.dataset.topic = topic.id;
