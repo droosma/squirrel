@@ -193,6 +193,8 @@ Existing items need topics too. Rules:
 
 ## 7. Q6: Research runs (#20)
 
+> Research is decided and built: see [D809](../decisions/D809.md) and `docs/pipeline-contract.md`, "Research". The text of this section is the proposal of 2026-12-05 and differs from what was built.
+
 ### 7.1 Trigger
 
 | Option | For | Against |
