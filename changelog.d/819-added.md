@@ -1,1 +1,0 @@
-- A topic with research shows its page: the answer so far, what it found with the kind of each finding, the open questions and the sources. Each number opens its source, and you can change the question or stop the research. A new answer that arrives while you read waits until you press "Show it". (#819)

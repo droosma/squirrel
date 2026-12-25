@@ -1,1 +1,0 @@
-- The chat of a research topic with more than 30 items now says that it reads the 30 newest ones. (#822)

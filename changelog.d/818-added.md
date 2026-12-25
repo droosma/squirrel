@@ -1,1 +1,0 @@
-- You can start research from the Topics page, with "New research" or with "Research this" on a suggested topic. A topic with research comes first and shows its question and state. (#818)

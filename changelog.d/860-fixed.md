@@ -1,1 +1,0 @@
-- A new research no longer stays pending when the server stops just after you start it: the worker starts its run when it has no other work. (#860)

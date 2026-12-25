@@ -11,6 +11,32 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.21.0] - 2026-12-26
+
+This release adds research: ask a question about a topic, and Squirrel writes an answer from your own links, with sources, keeps it current when you save more, and lets you chat about it.
+
+### Added
+
+- A research renews its answer by itself when a new link joins its topic. A topic digest run skips topics with running research. (#814)
+- The API can chat with a research topic (`/api/research/{id}/messages`) and keep an answer as a finding on the research. `GET /api/live` sends `research-message` when the status of a message changes. (#817)
+- You can start research from the Topics page, with "New research" or with "Research this" on a suggested topic. A topic with research comes first and shows its question and state. (#818)
+- A topic with research shows its page: the answer so far, what it found with the kind of each finding, the open questions and the sources. Each number opens its source, and you can change the question or stop the research. A new answer that arrives while you read waits until you press "Show it". (#819)
+- Ask more about a research topic in a chat, from the field "Ask about this topic" at the bottom of its page. Under an answer, "Keep as finding" puts it on the research page, and "Put it on the open list" keeps a question that your sources do not hold. (#820)
+- On the Topics page, an active topic without research now has "Research this" too, so you can research a topic that you already have, with its links. (#851)
+
+### Changed
+
+- The research page follows its design: each finding has a coloured marker (amber when your sources disagree, else green) next to its words, the heading "The answer so far" is inside its sheet, and the line under the answer says "today" or "yesterday" for a recent change. (#852)
+
+### Fixed
+
+- The chat of a research topic with more than 30 items now says that it reads the 30 newest ones. (#822)
+- A research run that lost its job, because a process was killed or an update was rolled back, no longer stays pending: the worker queues it again when it has no other work. (#837)
+- An app update no longer stays waiting when a picture or font loads at the moment the new version takes over (#842).
+- A stopped research stays readable on the page of its topic, with its answer, findings and chat above the digest and the items, and "Start again" renews it. (#850)
+- A research chat question or research run that lost its job, for example because a process was killed or the database failed, no longer stays unfinished: the worker queues it again when it has no other work. (#853)
+- A new research no longer stays pending when the server stops just after you start it: the worker starts its run when it has no other work. (#860)
+
 ## [0.20.1] - 2026-12-24
 
 This release makes app updates take over at once, and shows on the Settings page which values are already set on the server.

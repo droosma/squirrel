@@ -1,1 +1,0 @@
-- A stopped research stays readable on the page of its topic, with its answer, findings and chat above the digest and the items, and "Start again" renews it. (#850)

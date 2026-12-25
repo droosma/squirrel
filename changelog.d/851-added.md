@@ -1,1 +1,0 @@
-- On the Topics page, an active topic without research now has "Research this" too, so you can research a topic that you already have, with its links. (#851)
