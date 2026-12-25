@@ -222,10 +222,11 @@ export function followResearch({ id, onResearch, onError, onRetry = () => {}, re
     set,
     stop,
     notify(message) { if (message.id === id) refresh(); },
-    /** A socket that (re)opens may have missed messages, so it reads once. */
+    /** A socket that (re)opens may have missed messages, so it reads once. Each failed retry reports closed again, which keeps the running timer. */
     setLive(open) {
+      const changed = live !== open;
       live = open;
-      schedule();
+      if (changed) schedule();
       if (open) refresh();
     },
   };

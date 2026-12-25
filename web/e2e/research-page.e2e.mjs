@@ -239,6 +239,18 @@ test('focus in the research view holds a new answer, also at the top', async () 
   assert.match(await answerText(), /^Yes, for small daily jobs/);
 });
 
+test('the bar does not offer an answer when there is none', async () => {
+  Object.assign(research(), { status: 'running', answer: null, citations: [], findings: [], sources: [] });
+  await view(390, 400);
+  await open({ live: true });
+  await p.evaluate(`document.querySelector('.research-menu summary').focus({ preventScroll: true })`);
+  change({ status: 'ready' });
+  await offered();
+  assert.equal(await barText(), 'The research has changedShow it');
+  newAnswer();
+  await p.waitFor(`document.querySelector('.research-new').textContent === 'A new answer is readyShow it'`, { what: 'the words for an answer' });
+});
+
 test('the state line changes while the text waits', async () => {
   await view(390, 400);
   await open({ live: true });
