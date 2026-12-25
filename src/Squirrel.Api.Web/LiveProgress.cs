@@ -5,7 +5,7 @@ using Squirrel.Core;
 
 namespace Squirrel.Api.Web;
 
-/// <summary>GET /api/live (docs/capture-contract.md, "Live updates"): a WebSocket that pushes the progress of running items, new captures and ask status changes.</summary>
+/// <summary>GET /api/live (docs/capture-contract.md, "Live updates"): a WebSocket that pushes the progress of running items, new captures and ask and research status changes.</summary>
 public static class LiveEndpoints
 {
     public static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(30);
@@ -50,16 +50,20 @@ public static class LiveEndpoints
 /// <summary>The live message for a new or changed ask status (capture contract v11, "Live updates").</summary>
 public sealed record AskLiveMessage(string Type, string Id, string Status);
 
+/// <summary>The live message for a new or changed research status (capture contract v18, "Live messages").</summary>
+public sealed record ResearchLiveMessage(string Type, string Id, string Status);
+
 /// <summary>
 /// One shared loop for all open sockets. It runs only while a socket is open. Once per second it reads, for each distinct caller scope, the items in status
 /// processing and the newest page of items, compares them with the last result of every socket of that scope and sends the changes to those sockets
 /// (progress, settled, created): a socket never learns of another caller's items (contract v8, D97), and several sockets of one scope share the read. A socket
 /// whose user lost access (<see cref="IAccessPolicy"/>) closes with 1008, and each socket closes with 1001 when the host stops. With an ask store, the loop also reads the newest page of the caller's asks and sends each new or
-/// changed status (ask, contract v11).
+/// changed status (ask, contract v11). With a research store, it does the same for the caller's research (research, contract v18).
 /// </summary>
 /// <param name="asks">Null on a store with no asks (Cosmos, D47): no ask messages.</param>
+/// <param name="research">Null on a store with no research: no research messages.</param>
 public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, Func<IAccessPolicy> policy, OwnerPolicy owners, ILogger<LiveProgressHub> logger,
-    IHostApplicationLifetime lifetime, IAskStore? asks = null)
+    IHostApplicationLifetime lifetime, IAskStore? asks = null, IResearchStore? research = null)
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
 
@@ -89,6 +93,9 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
 
         /// <summary>The status of each ask of the newest page at the last tick; null until the first tick, which reports only the open asks.</summary>
         public Dictionary<string, string>? Asks { get; set; }
+
+        /// <summary>The status of each research at the last tick; null until the first tick, which reports only the research that is not final.</summary>
+        public Dictionary<string, string>? Research { get; set; }
     }
 
     /// <summary>The pages one tick read for one scope: the ids of the newest page and the progress of the processing items.</summary>
@@ -206,8 +213,21 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
         // keeps its own last result and seen set, and a socket never learns of another caller's items (contract v8).
         var pages = new Dictionary<OwnerScope, ScopePage>();
         var askPages = new Dictionary<OwnerScope, IReadOnlyList<Ask>>();
+        var researchPages = new Dictionary<OwnerScope, IReadOnlyList<Research>>();
         foreach (var scope in open.Select(c => c.Scope).Distinct())
         {
+            if (research is not null)
+            {
+                try
+                {
+                    researchPages[scope] = await research.ListAsync(new KnowledgeOwner(scope.Owner.Provider, scope.Owner.UserId), stop);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    logger.LogWarning(e, "Live progress: reading the research store failed.");
+                }
+            }
+
             // Its own try: a failing ask store must not stop the item messages, and the other way round.
             if (asks is not null)
             {
@@ -261,6 +281,11 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
                 AddAskMessages(client, newestAsks, messages);
             }
 
+            if (researchPages.TryGetValue(client.Scope, out var allResearch))
+            {
+                AddResearchMessages(client, allResearch, messages);
+            }
+
             foreach (var message in messages)
             {
                 var bytes = System.Text.Encoding.UTF8.GetBytes(message);
@@ -305,6 +330,23 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
         }
 
         client.Asks = newest.ToDictionary(a => a.Id, a => a.Status);
+    }
+
+    private static void AddResearchMessages(Client client, IReadOnlyList<Research> newest, List<string> messages)
+    {
+        // The list is newest first: send the oldest research first.
+        foreach (var research in newest.Reverse())
+        {
+            var changed = client.Research is null
+                ? research.Status is ResearchStatus.Pending or ResearchStatus.Running or ResearchStatus.WaitingQuota
+                : !client.Research.TryGetValue(research.Id, out var before) || before != research.Status;
+            if (changed)
+            {
+                messages.Add(JsonSerializer.Serialize(new ResearchLiveMessage("research", research.Id, research.Status), SquirrelJson.Options));
+            }
+        }
+
+        client.Research = newest.ToDictionary(r => r.Id, r => r.Status);
     }
 
     private static async Task TryAsync(Func<Task> action)
