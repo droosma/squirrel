@@ -1,5 +1,5 @@
 // Tag chip editor, shared by the note page, the list and the browser extension
-// (extension/lib/shared/tag-editor.js is a copy, kept equal by a test).
+// (extension/tools/copy-shared.mjs copies this file into the extension).
 //
 // - Chosen tags are removable chips.
 // - Suggestions (same site, recent, frequent) are tap-to-add chips, so no keyboard is needed.

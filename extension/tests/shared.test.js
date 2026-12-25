@@ -1,14 +1,34 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createPublicKey } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
+import { extname, posix } from 'node:path';
 import { repoPath, SHARED } from '../tools/copy-shared.mjs';
 
-for (const [from, to] of SHARED) {
-  test(`${to} is an exact copy of ${from} (run npm run sync-shared)`, async () => {
-    assert.ok((await readFile(repoPath(from))).equals(await readFile(repoPath(to))));
-  });
+// The files that one file of the extension refers to, relative to that file.
+const REFERENCES = {
+  '.html': /(?:href|src)="([^"#:]+)"/g,
+  '.css': /url\("?([^")]+)"?\)/g,
+  '.js': /(?:from|import)\s*\(?\s*'(\.[^']+)'/g,
+};
+
+async function loadedFiles() {
+  const manifest = JSON.parse(await readFile(repoPath('extension/manifest.json'), 'utf8'));
+  const files = new Set([manifest.action.default_popup, manifest.options_ui.page, ...Object.values(manifest.icons)]);
+  for (const file of files) {
+    const pattern = REFERENCES[extname(file)];
+    if (!pattern) continue;
+    const source = await readFile(repoPath(`extension/${file}`), 'utf8');
+    for (const [, reference] of source.matchAll(pattern)) files.add(posix.join(posix.dirname(file), reference));
+  }
+  return files;
 }
+
+test('every file that the extension loads exists after the copy', async () => {
+  const files = await loadedFiles();
+  for (const file of files) await assert.doesNotReject(access(repoPath(`extension/${file}`)), `${file} is missing`);
+  for (const [, to] of SHARED) assert.ok(files.has(to.replace('extension/', '')), `nothing loads ${to}`);
+});
 
 test('manifest: MV3, popup shortcut, and host access only on request', async () => {
   const manifest = JSON.parse(await readFile(repoPath('extension/manifest.json'), 'utf8'));

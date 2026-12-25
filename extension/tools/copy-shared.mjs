@@ -1,6 +1,6 @@
 // Copies the files the extension shares with the PWA from web/ into extension/.
-// Run after you change one of them: npm run sync-shared. tests/shared.test.js fails while a copy is out of date.
-import { copyFile, mkdir } from 'node:fs/promises';
+// The copies are not in Git. npm test, npm run e2e, npm run lint:firefox and deploy/build-extension.sh make them.
+import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,6 +19,7 @@ export const SHARED = [
 export const repoPath = (path) => fileURLToPath(new URL(`../../${path}`, import.meta.url));
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  await rm(repoPath('extension/lib/shared'), { recursive: true, force: true });
   for (const [from, to] of SHARED) {
     await mkdir(dirname(repoPath(to)), { recursive: true });
     await copyFile(repoPath(from), repoPath(to));

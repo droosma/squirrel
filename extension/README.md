@@ -25,7 +25,8 @@ Set `Auth:ExtensionOrigins` on the server to `chrome-extension://meggmfccnnkhiio
 
 1. Open `chrome://extensions` (Chrome) or `edge://extensions` (Edge).
 2. Turn on **Developer mode**.
-3. Click **Load unpacked** and select the unzipped folder (or this `extension/` folder for development).
+3. Click **Load unpacked** and select the unzipped folder. For development, run `npm run sync-shared` first
+   and select this `extension/` folder.
 4. Check that the id on the card is `meggmfccnnkhiioojonkdoehhjmikmfl`.
 
 ## Install in Firefox (temporary add-on)
@@ -97,8 +98,10 @@ If you are not logged in, the popup keeps the page and sends it the next time yo
 
 ## Development
 
-- `lib/shared/` and `icons/icon-192.png` are copies of files in `web/`. After you change the originals, run `npm run sync-shared`.
-  `npm test` fails while a copy is out of date.
+- `lib/shared/` and `icons/icon-192.png` are copies of files in `web/`. They are not in Git.
+  The list is in `tools/copy-shared.mjs`.
+- To load the extension unpacked, run `npm run sync-shared` first. Run it again after you change an original.
+  `npm test`, `npm run e2e`, `npm run lint:firefox` and `deploy/build-extension.sh` run it for you.
 - `npm test`: unit tests (no browser).
 - `npm run e2e`: loads the extension in headless Edge or Chrome and saves a page against a mock server (set `BROWSER_PATH` for another browser).
   The test loads the extension with CDP `Extensions.loadUnpacked` over `--remote-debugging-pipe`, because Google Chrome 137 and later ignore `--load-extension`.
