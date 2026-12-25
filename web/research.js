@@ -9,14 +9,14 @@ import {
   readSource, stateLine, unlistedCitations,
 } from './lib/research.js';
 
-const el = (tag, className, value) => {
+export const el = (tag, className, value) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (value !== undefined) node.textContent = value;
   return node;
 };
 
-const button = (className, label, onClick) => {
+export const button = (className, label, onClick) => {
   const node = el('button', className, label);
   node.type = 'button';
   if (onClick) node.addEventListener('click', onClick);
@@ -103,8 +103,29 @@ function openStopDialog({ opener, send, done }) {
   keep.focus();
 }
 
-/** Shows the research `id` in `root` and keeps it up to date. */
-export function showResearch(root, id) {
+/** The text of a statement with one button per marker. `numbers` is the map of `numberSources`. */
+export function cited(text, citations, numbers) {
+  const p = el('p', 'said');
+  p.append(...citedParts(text, citations).map((part) => {
+    if (!part.id) return part.text;
+    const { n, source } = numbers.get(part.id);
+    if (!source) {
+      const removed = el('span', 'removed-source');
+      removed.append(el('span', 'number', String(n)), ' This link was removed');
+      return removed;
+    }
+    const open = button('number', String(n), () => location.assign(itemHref(part.id)));
+    open.setAttribute('aria-label', source.title || `Source ${n}`);
+    return open;
+  }));
+  return p;
+}
+
+/**
+ * Shows the research `id` in `root` and keeps it up to date. `onShown` runs once, after the first text is on screen.
+ * `reread` reads the research again after a change of the reader, so that its text shows at once.
+ */
+export function showResearch(root, id, { onShown } = {}) {
   let research = null;
   let renders = 0;
   let onScreen = null; // the version whose text the page shows
@@ -209,24 +230,6 @@ export function showResearch(root, id) {
     body[key].replaceChildren(...build());
   }
 
-  /** The text of a statement with one button per marker. */
-  function cited(text, citations, numbers) {
-    const p = el('p', 'said');
-    p.append(...citedParts(text, citations).map((part) => {
-      if (!part.id) return part.text;
-      const { n, source } = numbers.get(part.id);
-      if (!source) {
-        const removed = el('span', 'removed-source');
-        removed.append(el('span', 'number', String(n)), ' This link was removed');
-        return removed;
-      }
-      const open = button('number', String(n), () => location.assign(itemHref(part.id)));
-      open.setAttribute('aria-label', source.title || `Source ${n}`);
-      return open;
-    }));
-    return p;
-  }
-
   const sheet = (...children) => {
     const node = el('div', 'item sheet');
     node.append(...children);
@@ -286,6 +289,7 @@ export function showResearch(root, id) {
   }
 
   function render(next) {
+    const first = !onScreen;
     onScreen = next;
     const { numbers, updated, sources, signatures } = contentOf(next);
     document.title = `Squirrel: ${next.question}`;
@@ -334,8 +338,15 @@ export function showResearch(root, id) {
       }));
       return [list];
     });
+    if (first) onShown?.();
   }
 
   connectLive({ onResearch: follower.notify, onState: follower.setLive });
   follower.refresh();
+  return {
+    reread() {
+      asked = true;
+      follower.refresh();
+    },
+  };
 }

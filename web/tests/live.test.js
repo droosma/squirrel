@@ -72,3 +72,11 @@ test('passes the research message on', () => {
   env.sockets[0].onmessage({ data: '{"type":"research","id":"r1","status":"ready"}' });
   assert.deepEqual(got, [['r1', 'ready']]);
 });
+
+test('passes the research chat message on', () => {
+  const env = setup();
+  const got = [];
+  connectLive({ onResearchMessage: (m) => got.push([m.researchId, m.id, m.status]) }, env);
+  env.sockets[0].onmessage({ data: '{"type":"research-message","researchId":"r1","id":"m1","status":"answered"}' });
+  assert.deepEqual(got, [['r1', 'm1', 'answered']]);
+});

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eceed0">
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101b20">
   <title>Squirrel: topics</title>
@@ -40,7 +40,7 @@
       <ul id="topics" class="items"></ul>
     </section>
     <section id="topic-page" hidden>
-      <p><a href="/topics.html">All topics</a></p>
+      <p id="all-topics"><a href="/topics.html">All topics</a></p>
       <h1 id="topic-name" class="topic-only"></h1>
       <p id="topic-meta" class="meta topic-only"></p>
       <h2 class="topic-only">Digest</h2>
@@ -49,6 +49,8 @@
       <ul id="topic-items" class="items topic-only"></ul>
       <div id="research" hidden></div>
       <div id="topic-lists"></div>
+      <a id="ask-topic" class="ask-dock" hidden><span>Ask about this topic…</span></a>
+      <div id="research-chat" hidden></div>
     </section>
   </main>
 </body>

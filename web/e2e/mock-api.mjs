@@ -35,7 +35,7 @@ export const ASK_FIXTURE = {
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, researchFailures: 0, itemFailures: 0 };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, researchFailures: 0, itemFailures: 0, messages: [], messageFailures: 0 };
   const now = () => new Date(state.clock += 1000).toISOString();
   Object.assign(state, {
     // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
@@ -413,7 +413,8 @@ export function createMockApi() {
   // Contract v18 research: start, read and change. A research has the research shape of the contract.
   function researchApi(req, res, url, body) {
     const refuse = (status, error) => send(res, status, { error, message: 'Refused by the mock.' });
-    const id = url.pathname.split('/')[3];
+    const [, , , id, part, messageId, verb] = url.pathname.split('/');
+    if (part) return researchChatApi(req, res, { id, part, messageId, verb }, body, refuse);
     if (req.method === 'GET' && id) {
       if (state.researchFailures > 0) { state.researchFailures--; return refuse(500, 'server-error'); }
       const found = state.research.find((r) => r.id === id);
@@ -443,6 +444,48 @@ export function createMockApi() {
     const research = { id: `research${state.research.length + 1}`, topicId: topic.id, name: topic.name, question, status: 'pending', stopped: false, answer: null, citations: [], findings: [], questions: [], sources: [], updatedAt: null, error: null };
     state.research.push(research);
     return send(res, 202, research);
+  }
+
+  // Contract v18 chat: the messages of a research, "keep" and the open list. A test answers a message by writing into
+  // state.messages; `researchId` is internal to the mock.
+  function researchChatApi(req, res, { id, part, messageId, verb }, body, refuse) {
+    const research = state.research.find((r) => r.id === id);
+    if (!research) return refuse(404, 'not-found');
+    const shape = ({ researchId, ...message }) => message;
+    const clean = (value) => (typeof value === 'string' ? value.replaceAll('\0', '').trim() : null);
+    const invalid = (value) => (value === null ? 'invalid-body' : !value || value.length > 500 ? 'invalid-question' : null);
+    if (part === 'messages' && !messageId) {
+      const own = state.messages.filter((m) => m.researchId === id);
+      if (req.method === 'GET') return send(res, 200, { messages: own.slice(-200).map(shape) });
+      if (state.messageFailures > 0) { state.messageFailures--; return refuse(500, 'server-error'); }
+      const question = clean(body?.question);
+      if (invalid(question)) return refuse(400, invalid(question));
+      if (research.stopped) return refuse(409, 'research-stopped');
+      const message = { researchId: id, id: `m${state.messages.length + 1}`, question, status: 'pending', answer: null, citations: [], answered: null, keptFindingId: null, createdAt: now(), error: null };
+      state.messages.push(message);
+      return send(res, 202, shape(message));
+    }
+    if (part === 'messages' && verb === 'keep' && req.method === 'POST') {
+      const message = state.messages.find((m) => m.researchId === id && m.id === messageId);
+      if (!message) return refuse(404, 'not-found');
+      if (message.status !== 'answered' || !message.answered) return refuse(409, 'nothing-to-keep');
+      message.keptFindingId ??= `kept-${message.id}`;
+      let finding = research.findings.find((f) => f.id === message.keptFindingId);
+      if (!finding) {
+        finding = { id: message.keptFindingId, text: message.answer, citations: message.citations, kind: message.citations.length > 1 ? 'agree' : 'one-source', origin: 'chat' };
+        research.findings.push(finding);
+      }
+      return send(res, 200, finding);
+    }
+    if (part === 'questions' && !messageId && req.method === 'POST') {
+      const text = clean(body?.text);
+      if (invalid(text)) return refuse(400, invalid(text));
+      if (research.questions.filter((q) => q.origin === 'user').length >= 20) return refuse(409, 'too-many-questions');
+      const open = { id: `q-${research.questions.length + 1}`, text, origin: 'user' };
+      research.questions.push(open);
+      return send(res, 201, open);
+    }
+    return refuse(404, 'not-found');
   }
 
   function control(res, url) {

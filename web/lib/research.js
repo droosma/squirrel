@@ -1,5 +1,5 @@
 // Research (docs/capture-contract.md v18): the requests, the words and the rules of the research page. No DOM access.
-import { linkCitations } from './ask.js';
+import { isFinalAsk, linkCitations } from './ask.js';
 
 export const MAX_QUESTION = 500;
 
@@ -25,6 +25,9 @@ const REASONS = {
   'invalid-question': `Write a question of 1 to ${MAX_QUESTION} characters.`,
   'research-exists': 'This topic already has research.',
   'too-many-research': 'You have 10 research topics that are running. Stop one first.',
+  'research-stopped': 'This research is stopped. It takes no new questions.',
+  'too-many-questions': 'The open list is full.',
+  'nothing-to-keep': 'There is nothing to keep in this answer.',
 };
 const FAILED = 'Could not start the research. Try again.';
 
@@ -223,6 +226,129 @@ export function followResearch({ id, onResearch, onError, onRetry = () => {}, re
     stop,
     notify(message) { if (message.id === id) refresh(); },
     /** A socket that (re)opens may have missed messages, so it reads once. Each failed retry reports closed again, which keeps the running timer. */
+    setLive(open) {
+      const changed = live !== open;
+      live = open;
+      if (changed) schedule();
+      if (open) refresh();
+    },
+  };
+}
+
+const GONE = 'This research is not there any more.';
+export const SEND_FAILED = 'Could not send your question. Try again.';
+
+/** A POST below /api/research/{id}. Returns { body }, or { error } with a text for the user. */
+async function postResearch(path, body, expected, failed, fetchFn) {
+  try {
+    const res = await fetchFn(`/api/research/${path}`, {
+      method: 'POST', credentials: 'same-origin', redirect: 'manual',
+      ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    });
+    return res.status === expected ? { body: await res.json() } : { error: (await reason(res, GONE)) ?? failed };
+  } catch {
+    return { error: failed };
+  }
+}
+
+/** POST /api/research/{id}/messages: { body: the pending message } or { error }. */
+export const sendMessage = (id, question, fetchFn = fetch) =>
+  postResearch(`${encodeURIComponent(id)}/messages`, { question }, 202, SEND_FAILED, fetchFn);
+
+/** POST .../messages/{mid}/keep: { body: the finding } or { error }. */
+export const keepAnswer = (id, messageId, fetchFn = fetch) =>
+  postResearch(`${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/keep`, null, 200, 'Could not keep the answer. Try again.', fetchFn);
+
+/** POST /api/research/{id}/questions: { body: the open question } or { error }. */
+export const addOpenQuestion = (id, text, fetchFn = fetch) =>
+  postResearch(`${encodeURIComponent(id)}/questions`, { text }, 201, 'Could not add the question to the open list. Try again.', fetchFn);
+
+/** GET /api/research/{id}/messages. Throws an Error with the HTTP `status` (0 when the network fails). */
+export async function readMessages(id, fetchFn = fetch) {
+  const fail = (status) => Object.assign(new Error('Could not load the conversation.'), { status });
+  let res;
+  try {
+    res = await fetchFn(`/api/research/${encodeURIComponent(id)}/messages`, { credentials: 'same-origin', redirect: 'manual' });
+  } catch {
+    throw fail(0);
+  }
+  const status = res.type === 'opaqueredirect' ? 401 : res.status;
+  const body = res.ok ? await res.json().catch(() => null) : null;
+  if (!body) throw fail(status);
+  return body.messages;
+}
+
+export const MAX_STARTERS = 3;
+
+/** The open questions that a new conversation can start with. */
+export const startingQuestions = (research) => research.questions.slice(0, MAX_STARTERS).map((open) => open.text);
+
+/**
+ * Follows the conversation on screen. The live `research-message` message triggers a read; while the socket is down, it
+ * reads every POLL_MS as long as an answer is not final. `onMessages` gets every new version, `onError` an error that
+ * ends the following (401, 403, 404), `onRetry` every other failed read, after which it reads again.
+ */
+export function followMessages({ id, onMessages, onError, onRetry = () => {}, read = readMessages, hidden = () => false }) {
+  let messages = null; // null until the first read
+  let live = false;
+  let done = false;
+  let timer = null;
+  let reads = 0; // only the newest read counts
+
+  const schedule = (retry = false) => {
+    clearTimeout(timer);
+    if (done || (!retry && (live || !messages?.some((message) => !isFinalAsk(message))))) return;
+    timer = setTimeout(poll, POLL_MS);
+  };
+
+  async function refresh() {
+    const current = ++reads;
+    try {
+      const next = await read(id);
+      if (current !== reads || done) return;
+      set(next);
+    } catch (error) {
+      if (current !== reads || done) return;
+      if ([401, 403, 404].includes(error.status)) {
+        stop();
+        onError(error);
+      } else {
+        onRetry(error);
+        schedule(true);
+      }
+    }
+  }
+
+  function poll() {
+    if (hidden()) schedule(true);
+    else refresh();
+  }
+
+  function set(next) {
+    messages = next;
+    onMessages(next);
+    schedule();
+  }
+
+  function stop() {
+    done = true;
+    clearTimeout(timer);
+  }
+
+  return {
+    refresh,
+    stop,
+    /** A message that this page sent. It is read again, so that no older read can drop it. */
+    add(message) {
+      set([...(messages ?? []).filter((m) => m.id !== message.id), message]);
+      return refresh();
+    },
+    change(messageId, patch) {
+      reads++;
+      set((messages ?? []).map((m) => (m.id === messageId ? { ...m, ...patch } : m)));
+    },
+    notify(message) { if (message.researchId === id) refresh(); },
+    /** A socket that (re)opens may have missed messages, so it reads once. */
     setLive(open) {
       const changed = live !== open;
       live = open;
