@@ -41,7 +41,7 @@ jobs:
           echo "code=$code"
 
   changelog:
-    # #792: outside the `changes` filter, because an entry in the old place can come with a docs-only pull request.
+    # #792, #802: outside the `changes` filter, because an entry or a decision in the old place can come with a docs-only pull request.
     name: changelog entries (changelog.d/)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -51,7 +51,7 @@ jobs:
         with:
           node-version: 24
       - name: Check
-        run: node --test web/tests/changelog.test.js
+        run: node --test web/tests/changelog.test.js web/tests/decisions.test.js
 
   build-test:
     needs: changes
