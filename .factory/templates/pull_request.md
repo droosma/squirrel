@@ -16,7 +16,7 @@
 
 ## Issue
 
-{issue.link}
+{item.link}
 
 ## Verification
 

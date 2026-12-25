@@ -1,18 +1,18 @@
 name: Task
-description: One unit of work that one worker session implements, verifies and submits as one PR.
+description: One unit of work that one worker implements, verifies and submits as one pull request.
 labels: ["type:task"]
 body:
   - type: markdown
     attributes:
       value: |
         A task is the factory's unit of work. Write it so an agent with no other context can
-        finish it: what to build, its value, program design, a test plan, required PR proof,
+        finish it: what to build, its value, program design, a test plan, the required proof,
         and observable acceptance criteria.
         Every section is required and must be concrete. In Program design and Test plan, show
         concrete code snippets (types, signatures, assertions, commands) instead of describing
-        them only in prose. Specify the actual proof artifact to upload to the PR.
+        them only in prose. Specify the actual proof artifact to upload to the pull request.
         Set urgency with a `priority:p0`..`priority:p3` label (default p2).
-        After you create the issue, use the **Relationships** panel: add the parent feature
+        After you create the issue, use the **Relationships** panel: add the parent slice
         ("Add parent") and every blocker ("Mark as blocked by"). The factory reads these
         native relationships; it does not pick up a task while a blocker is open.
   - type: textarea
@@ -46,8 +46,8 @@ body:
   - type: textarea
     id: proof
     attributes:
-      label: PR proof
-      description: Specify the actual proof artifact the worker must upload or embed in the PR (for example, an uploaded screenshot, TUI recording, or captured command output for user- or externally facing changes). For visual proof, give the screen or flow and its state, the capture route (the command, test or tool that makes the file), the data or setup the capture needs, and a fallback (captured text output and one line giving the reason) for when capture is not possible in the worker environment. When text output is enough, give the command. Do not accept a prose description of proof. For purely internal changes, state explicitly why proof is not applicable.
+      label: Proof
+      description: Specify the actual proof artifact the worker must upload or embed in the pull request (for example, an uploaded screenshot, TUI recording, or captured command output for user- or externally facing changes). For visual proof, give the screen or flow and its state, the capture route (the command, test or tool that makes the file), the data or setup the capture needs, and a fallback (captured text output and one line giving the reason) for when capture is not possible in the worker environment. When text output is enough, give the command. Do not accept a prose description of proof. For purely internal changes, state explicitly why proof is not applicable.
     validations:
       required: true
   - type: textarea
