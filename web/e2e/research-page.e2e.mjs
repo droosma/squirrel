@@ -226,6 +226,59 @@ test('new findings with new ids do not move the reader of a long list', async ()
   assert.ok(Math.abs(await topOf(ROW) - before) < 2);
 });
 
+test('a longer answer after its last marker does not move the findings', async () => {
+  await view(390, 600);
+  await open({ live: true });
+  const MARKER = '[data-section="answer"] button.number:last-of-type';
+  const HEADING = '[data-section="found"] h2';
+  await p.evaluate(`document.fonts.ready.then(() => true)`);
+  await p.evaluate(`scrollBy(0, document.querySelector('${MARKER}').getBoundingClientRect().top - 1)`);
+  assert.equal(await p.evaluate(`document.querySelector('[data-section="answer"] h2').getBoundingClientRect().top < 0`), true);
+  const before = await topOf(HEADING);
+  assert.ok(before > 0 && before < 600);
+  const longer = `${research().answer}${' And this sentence was added later.'.repeat(8)}`;
+  change({ answer: longer });
+  await p.waitFor(`document.querySelector('[data-section="answer"] .said').textContent.endsWith('added later.')`, { what: 'the new answer' });
+  assert.ok(Math.abs(await topOf(HEADING) - before) < 2);
+});
+
+const noMarkStartsInView = () => p.evaluate(`![...document.querySelectorAll('#topic-page [data-place]')].some((n) => { const top = n.getBoundingClientRect().top; return top >= 0 && top < innerHeight; })`);
+
+test('a reader in the middle of a tall source card stays there', async () => {
+  research().sources = SOURCES.map((s) => (s.id === 'l3' ? { ...s, summary: 'A long summary of this source. '.repeat(60) } : s));
+  await view(390, 300);
+  await open({ live: true });
+  const CARD = 'li.source:nth-child(3)';
+  await p.evaluate(`document.fonts.ready.then(() => true)`);
+  await p.evaluate(`scrollBy(0, document.querySelector('${CARD} .summary').getBoundingClientRect().top + 200)`);
+  assert.equal(await noMarkStartsInView(), true);
+  const before = await topOf(CARD);
+  await newAnswer();
+  assert.ok(Math.abs(await topOf(CARD) - before) < 2);
+});
+
+test('a reader of a long list of open questions stays there', async () => {
+  research().questions = Array.from({ length: 30 }, (_, i) => ({ id: `q${i}`, text: `Open question number ${i}?`, origin: 'model' }));
+  await view(390, 300);
+  await open({ live: true });
+  const ROW = '.open-questions li:nth-child(15)';
+  await p.evaluate(`document.querySelector('${ROW}').scrollIntoView({ block: 'start' })`);
+  const before = await topOf(ROW);
+  await newAnswer({ questions: research().questions.map((q) => ({ ...q, id: `${q.id}-new`, text: `${q.text} Still open.` })) });
+  assert.ok(Math.abs(await topOf(ROW) - before) < 2);
+});
+
+test('a source that is replaced by another item with the same title gets a new button', async () => {
+  await open({ live: true });
+  const again = { ...SOURCES[3], id: 'l9' };
+  mock.seed([{ id: 'l9', url: again.url, title: again.title, status: 'summarised', tags: [], capturedAt: again.capturedAt, summary: again.summary }]);
+  const findings = research().findings.map((f) => (f.id === 'f2' ? { ...f, citations: ['l9'] } : f));
+  change({ sources: SOURCES.map((s) => (s.id === 'l4' ? again : s)), findings });
+  await p.waitFor(`document.querySelector('li.source a[href="/index.html?item=l9"]') !== null`, { what: 'the new source' });
+  await click('[data-section="found"] li:nth-child(2) button.number');
+  await p.waitFor(`location.search === '?item=l9'`, { what: 'the page of the new link' });
+});
+
 test('at the top of the page a focused marker stays in its place', async () => {
   await view(1280, 1200);
   await open({ live: true });
