@@ -18,7 +18,7 @@ The pipeline worker, the content store and later graph or vector stores run only
 | Recall store (full-text search) | PostgreSQL `tsvector` columns and GIN indexes on the existing tables ("Recall store") | none. The Functions host maps no recall route (D47) |
 | Reading queue store | `reading_queue` table ("Reading queue") | none. The Functions host maps no queue route and ignores `queue` (D47) |
 | Ask store | `asks` table ("Asks") | none. The Functions host maps no ask route (D47) |
-| Research store | `researches`, `research_findings`, `research_questions` and `research_messages` tables ("Research") | none. The Functions host maps no research route (D47) |
+| Research store | `researches`, `research_findings`, `research_questions`, `research_messages`, `research_suggestions` and `research_looks` tables ("Research", "New sources") | none. The Functions host maps no research route (D47) |
 | Pipeline worker | yes | no |
 
 ## Capture path: order of writes
@@ -100,7 +100,7 @@ The runner sets `progress` to `null` in the same update that sets a final status
 - Shutdown during a run: the worker stops the run, sets the item status back to the status it had before the run and `progress` to null (when it is still `processing`), and releases the job (the attempt does not count).
 - A run that ends `blocked-quota` releases the job with `Worker:QuotaDelay`; any other finished run completes it.
 - Complete, abandon, release and poison respect a lost lease: when one returns false, the worker logs it and changes nothing else. On poison the worker sets the item to `failed` before it calls the queue, so a poison that finds the lease lost still leaves the item `failed`. The reason: a poison that throws leaves the job in the queue, and the next claim poisons it again (CQ-6).
-- The sweep (D19) runs only when the queue is empty for the lanes in `Worker:Lanes` (`IsEmpty(lanes)`). A job in a lane the worker does not serve does not stop the sweep, and the sweep skips items of such a lane (no other worker is known to claim them). Then it queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`. So it never queues a second job for an item that has one. Items stuck during a backlog wait until the backlog is done. The same sweep queues the research runs that have no job ("Research", "Run state").
+- The sweep (D19) runs only when the queue is empty for the lanes in `Worker:Lanes` (`IsEmpty(lanes)`). A job in a lane the worker does not serve does not stop the sweep, and the sweep skips items of such a lane (no other worker is known to claim them). Then it queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`. So it never queues a second job for an item that has one. Items stuck during a backlog wait until the backlog is done. The same sweep queues the research runs that have no job ("Research", "Run state") and the looks of `looking` questions ("New sources").
 
 ## Stored settings and restart (D118 to D122, self-hosted only)
 
@@ -522,7 +522,7 @@ It runs more than once, and a run with nothing to move changes nothing:
 
 Port `IUserDataStore` in Core: one operation, `DeleteAll(owner)`. Self-hosted targets only (D47). Every adapter passes the shared suite `UserDataStoreContract`.
 
-It deletes everything that `owner` owns: the captures with their contents and steps, the reading queue entries, asks, research with its findings, open questions and messages, topics, entities with their aliases, claims, links, digest runs and access tokens. It also deletes the queue jobs, poisoned ones too, of these captures (pipeline runs), asks (`ask`), research (`research-run`), research messages (`research-chat`) and digest runs (`topic-digest`). The PostgreSQL adapter does this in one transaction: after a failure nothing is deleted. Items with no owner and the data of other users stay. It does not delete the user row; the caller does that after it (capture contract "DELETE /api/users/{provider}/{userId}").
+It deletes everything that `owner` owns: the captures with their contents and steps, the reading queue entries, asks, research with its findings, open questions, messages, suggestions and looks, topics, entities with their aliases, claims, links, digest runs and access tokens. It also deletes the queue jobs, poisoned ones too, of these captures (pipeline runs), asks (`ask`), research (`research-run`), research messages (`research-chat`), looks (`research-look`) and digest runs (`topic-digest`). The PostgreSQL adapter does this in one transaction: after a failure nothing is deleted. Items with no owner and the data of other users stay. It does not delete the user row; the caller does that after it (capture contract "DELETE /api/users/{provider}/{userId}").
 
 A job of the user that runs during the delete finds no item, ask, research, message or run and ends without writing. Topics and entities hang on no item, so `distil` holds its item while it writes: after its model calls it calls `IKnowledgeStore.HoldItem(itemId)` and keeps the hold until its last write. `HoldItem` gives null when the item is gone, and `distil` then writes nothing. `DeleteAll` waits until the holds on the owner's items are released, and then also deletes what was written under them; a `HoldItem` that runs during the delete waits for it and gives null. The PostgreSQL adapter holds a `FOR KEY SHARE` row lock on the capture in a transaction of its own, and `DeleteAll` first locks the owner's captures `FOR UPDATE`. The in-memory adapter has one lock, so its holds and deletes run one at a time.
 
@@ -663,7 +663,7 @@ Index `(owner_provider, owner_user_id, created_at desc)`. No foreign key to `cap
 
 ## Research (D809)
 
-A research is a question on one topic of the owner, with a written answer, findings, open questions and a chat. The client shapes, limits and errors are the capture contract v18. Self-hosted targets only (D47): no Cosmos adapter.
+A research is a question on one topic of the owner, with a written answer, findings, open questions and a chat. The client shapes, limits and errors are the capture contract v18 and v19. Self-hosted targets only (D47): no Cosmos adapter.
 
 ### Research store
 
@@ -789,7 +789,108 @@ One Claude Code call per job, through the same path as an ask: no tools (D21), t
 | A topic is deleted | Its research, findings, questions and messages go with it (cascade). A job for them does no work |
 | A user is deleted (D116) | "Delete a user": all of their research and its jobs go |
 
-**Rollback.** A previous release does not know the two job kinds and poisons them. After the next update, the sweep queues a run again for research with `run_queued` ("Run state"). A research that stays `running` or `waiting-quota` needs a stop and start, and the user asks a lost chat question again.
+**Rollback.** A previous release does not know the job kinds and poisons them. After the next update, the sweep queues a run again for research with `run_queued` ("Run state"). A research that stays `running` or `waiting-quota` needs a stop and start, and the user asks a lost chat question again.
+
+### New sources (D824)
+
+For a research with the switch `web` on, the worker searches three public places and stores what it found as suggestions. Claude gets no tools and fetches nothing (D21). A found page is read only after "Keep", as any saved link. Links on a found page are not followed.
+
+#### Search port
+
+Port `ISourceSearch` in Core, one implementation for each place:
+
+```csharp
+public interface ISourceSearch
+{
+    string Place { get; }   // "hackernews", "github", "arxiv"
+    Task<IReadOnlyList<FoundSource>> SearchAsync(string words, CancellationToken ct);
+}
+public sealed record FoundSource(string Title, string Url, string Description);
+```
+
+| Place | Request (`GET`) | Result | Least time between two requests |
+|---|---|---|---|
+| `hackernews` | `https://hn.algolia.com/api/v1/search?query=<words>&tags=story&hitsPerPage=10` | stories with a `url`; the address is that of the article | 1 s |
+| `github` | `https://api.github.com/search/repositories?q=<words>&per_page=10` | repositories | 6 s |
+| `arxiv` | `https://export.arxiv.org/api/query?search_query=<all: term for each word, joined with AND>&max_results=10` | papers | 3 s |
+
+- Each request goes through `SafeConnect` (D66). It sends no key, no token, no cookie and no user data other than `words`. The `User-Agent` names Squirrel.
+- At most 10 results for one request. A title is cut to 200 characters and a description to 500. A result with a blank title, or an address that is not `http` or `https`, is dropped.
+- A place that fails, times out or refuses the request (429 or 403) throws. The job logs it and goes on with the other places. It does not retry that request.
+
+#### Store
+
+Additive changes only (expand/contract). The previous release ignores them, and its inserts get the defaults.
+
+| Table | Columns | Notes |
+|---|---|---|
+| `researches` (new columns) | `web` (boolean, default false), `next_look_at` (timestamp, null), `changes` (integer, default 0) | `changes` goes up by one when the suggestions or the state of a question change. The live loop sends `research` when `status` or `changes` differ |
+| `research_questions` (new column) | `state` (text, default `open`): `open`, `looking` | |
+| `research_suggestions` | `id`, `research_id`, `title`, `url`, `place`, `reason`, `state` (`waiting`, `kept`, `skipped`), `found_at`, `item_id` (null) | Foreign key to `researches`, delete cascades. Unique index on (`research_id`, `url`), so a skipped address never comes back |
+| `research_looks` | `id`, `owner_provider`, `owner_user_id`, `looked_at` | One row for each accepted "Look", for the daily limit. It stays when the research or the question goes. Index (`owner_provider`, `owner_user_id`, `looked_at`) |
+
+`IResearchStore` changes. `ResearchStoreContract` covers each row.
+
+| Operation | Effect |
+|---|---|
+| `StartAsync(…, web)`, `ChangeAsync(…, web)` | Store the switch. A change from off to on, and a start with it on, set `next_look_at` to now. Off and `stopped` clear `next_look_at` and set each question to `open`. A start of a stopped research sets the switch of the request |
+| `AddSuggestionsAsync(researchId, found, maxPerWeek)` | Stores in order, and returns the number stored. An address that the research has, in any state, is not stored. It stops when the research has `maxPerWeek` suggestions with a `found_at` less than 7 days ago. Nothing is stored for a research that is gone, stopped or off. The count and the insert are one step |
+| `ListSuggestionsAsync(owner, id)` | All suggestions in every state, oldest first by `found_at`, ties by id. Null when unknown |
+| `DecideAsync(owner, researchId, suggestionId, state, itemId)` | Changes only a `waiting` suggestion, to `kept` with `itemId` or to `skipped`. Returns the suggestion as it then is, so the caller sees an earlier decision. Null when unknown |
+| `BeginLookAsync(owner, researchId, questionId, maxPerDay)` | In one step: when the question is `open` and the owner has fewer than `maxPerDay` looks on this UTC day, adds a look and sets `looking`. The result says which of: started, already looking, limit reached, unknown |
+| `GetQuestionForWorkerAsync(questionId)` | The question with its research id, or null |
+| `EndLookAsync(questionId)` | Sets `open`. Nothing when the question is gone |
+| `ListLookingQuestionsAsync()` | The ids of the `looking` questions. Only the worker calls it |
+| `DueForLookAsync(now, limit)` | The ids of at most `limit` research that is not stopped, has `web` on and has `next_look_at` not after `now`, oldest `next_look_at` first |
+| `ScheduleLookAsync(researchId, at)` | Writes `next_look_at`. Nothing for a research that is gone, stopped or off |
+
+`FinishRunAsync` does not replace a `looking` question of origin `model`: it keeps its id and state, it counts in the 6, and a new open question with the same text (case ignored) is dropped. A run that answers a `looking` question of origin `user` removes it as before.
+
+#### Job
+
+```json
+{ "itemId": "<research id>", "reason": "research-look",          "kind": "research-look", "lane": "knowledge" }
+{ "itemId": "<question id>", "reason": "research-look-question", "kind": "research-look", "lane": "knowledge" }
+```
+
+The first is the weekly look, the second the "Look" at one question. Both are kind jobs, as the other research jobs.
+
+**Weekly check.** Once an hour, and at start, a worker that serves lane `knowledge` calls `DueForLookAsync` with `limit` 2, so the looks are spread over the day. For each id it calls `ScheduleLookAsync` with now + 7 days and then queues the job. When the queue refuses the job, it schedules now again. A worker that is killed between the two loses that look for one week.
+
+**A look with no job.** The API calls `EndLookAsync` when it cannot queue the job. The sweep (D19) repairs a killed process, as for runs: it queues `research-look-question` for each id of `ListLookingQuestionsAsync`. A second job does no work, because the job does nothing for a question that is not `looking`.
+
+**`research-look`** (`ResearchLookJob`):
+
+1. Load the research, and for a question look the question. Do no work when one is gone, or the question is not `looking`.
+2. Do not search when the research is stopped or `web` is off, or when it has 5 suggestions of the last 7 days. For a weekly look with no room, schedule the time at which the oldest of the 5 is 7 days old.
+3. Claude call 1 writes the searches. A weekly look gives it the question, the answer and the open questions. A question look gives it only that open question.
+4. Check the searches ("Search words"). With none left, the look ends.
+5. Send each search to each place. Read the research again before each request, and stop when it is stopped or `web` is off.
+6. Make each address as a capture stores it, and a repository address as in "Repository addresses". Drop double ones, those of an item of the owner of the research (`OwnerPolicy.ScopeFor`, archived items too), and those of a suggestion of this research in any state. With none left, the look ends.
+7. Claude call 2 chooses from the titles and descriptions. Check the choice ("Choice"). Then `AddSuggestionsAsync` with `maxPerWeek` 5.
+
+Each end of a question look calls `EndLookAsync`. A look never changes the answer, findings, status or error of a research, and it queues no run.
+
+**Search words.** The only text of the user that reaches a place. At most 3 searches are used. A search keeps only letters, digits, spaces and `-`, `.`, `+` and `#`, with single spaces, so it holds no address and no search operator. It is dropped when it is then blank, has more than 8 words or 100 characters, or is the whole question (case and punctuation ignored).
+
+**Prompt rules.** As "Prompt rules" of research: no tools, the same child user, untrusted blocks on standard input with a new nonce per call. Titles and descriptions of results are in a `RESULTS` block and are data. Schema of call 1: `{ "searches": [string] }`. Schema of call 2: `{ "choices": [{ "url": string, "reason": string }] }`. The system prompt of call 1 asks for short search words and no personal names, addresses or private details.
+
+**Choice.** A choice counts only when its `url` is one of the list, once. A blank `reason` drops it. The `reason` is cut to 200 characters. The first 5 that remain are used, in the order of the model. Title, address and place come from the search result, never from the model.
+
+**Keep** (in the API, not a job). Make the item as `found` does (the same shared code; `client` `research/1`, the owner of the research, an id made from owner and address), or use the item of the owner with that address. Link it to the topic (`item-topic`, origin `owner`), call `DecideAsync`, and queue a new item as a capture does, with no reading queue entry. For an item that existed, call `RequestRunAsync` and queue `research-run` when it returns true. A new item renews the answer after `distil` ("Renewal").
+
+#### Failure
+
+| Case | Weekly look | Question look | Job |
+|---|---|---|---|
+| A place fails | the other places count | the same | goes on |
+| All places fail, or nothing new found | ends | `open` | completed |
+| Usage limit | waits | stays `looking` | released with `Worker:QuotaDelay`; the attempt does not count |
+| Auth failure | ends | `open` | completed |
+| Any other error | retried | stays `looking`; `open` after the last attempt | retried with back-off; poisoned after the last attempt |
+| Shutdown | unchanged | unchanged | released; the attempt does not count |
+
+A claim with more attempts than `Worker:MaxAttempts` does no search: the question becomes `open` and the job is poisoned.
 
 ## Worker heartbeat (D37, BUG-8)
 
