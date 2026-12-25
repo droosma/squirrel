@@ -254,6 +254,29 @@ public class McpTests : IClassFixture<McpTests.Host>
     }
 
     [Fact]
+    public async Task Topic_tools_name_the_stopped_research_outside_the_fence()
+    {
+        var k = services.GetRequiredService<IKnowledgeStore>();
+        var me = new KnowledgeOwner("github", "42");
+        var topic = (await k.CreateTopicAsync(me, "Mcp stopped research", "topic", "active", null, null, default))!;
+        var research = services.GetRequiredService<IResearchStore>();
+        var created = (await research.StartAsync(me, topic.Id, "Can I run AI at home?", default))!;
+        Assert.NotNull(await research.ChangeAsync(me, created.Id, null, true, default));
+        var token = await Token();
+
+        foreach (var (tool, arguments) in new (string, object)[] { ("list_topics", new { }), ("get_topic", new { id = topic.Id }) })
+        {
+            var (isError, output) = await Call(token, tool, arguments);
+
+            Assert.False(isError);
+            var root = JsonDocument.Parse(output.Split('\n', 2)[1]).RootElement;
+            var found = tool == "get_topic" ? root : root.GetProperty("topics").EnumerateArray().Single(t => t.GetProperty("id").GetString() == topic.Id);
+            Assert.Equal(created.Id, found.GetProperty("stoppedResearchId").GetString());
+            Assert.Equal(JsonValueKind.Null, found.GetProperty("researchId").ValueKind);
+        }
+    }
+
+    [Fact]
     public async Task Recall_returns_the_four_groups_with_every_text_field_inside_the_fence()
     {
         var k = services.GetRequiredService<IKnowledgeStore>();

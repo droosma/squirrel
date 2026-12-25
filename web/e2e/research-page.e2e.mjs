@@ -432,6 +432,29 @@ test('a stopped research stays readable after a reload, and Start again renews i
   assert.deepEqual(mock.state.requests.filter((r) => r.method === 'PATCH').map((r) => r.body), [{ stopped: true }, { stopped: false }]);
 });
 
+test('a stopped research keeps the digest and the items of its topic below it, until it runs again', async () => {
+  const newer = { id: 'l9', url: 'https://example.com/l9', title: 'A link that joined after the stop', status: 'summarised', tags: [], capturedAt: '2026-12-25T10:00:00.000Z' };
+  mock.seed([newer]);
+  mock.state.topics[0].itemIds.push(newer.id);
+  research().stopped = true;
+  const visible = (selector) => p.evaluate(`document.querySelector('${selector}').checkVisibility()`);
+  await open({ live: true });
+  assert.equal(await visible('#topic-digest'), true);
+  assert.equal(await text('#topic-digest'), 'A digest that research does not show.');
+  assert.equal(await visible('#item-l9'), true);
+  assert.equal(await text('#item-l9'), newer.title);
+  assert.equal(await p.evaluate(`!!(document.getElementById('research').compareDocumentPosition(document.getElementById('topic-digest')) & Node.DOCUMENT_POSITION_FOLLOWING)`), true);
+  await click('#ask-topic');
+  await p.waitFor(`!document.getElementById('research-chat').hidden`, { what: 'the chat' });
+  assert.equal(await visible('#topic-digest'), false);
+  await p.evaluate(`history.back()`);
+  await p.waitFor(`document.getElementById('research-chat').hidden`, { what: 'the research page' });
+  assert.equal(await visible('#topic-digest'), true);
+  await click('.research-again button');
+  await p.waitFor(`!document.getElementById('topic-digest').checkVisibility()`, { what: 'no digest while running' });
+  assert.equal(await visible('#item-l9'), false);
+});
+
 test('a refused Start again says why and can be tried again', async () => {
   research().stopped = true;
   mock.state.research.push(...Array.from({ length: 10 }, (_, i) => ({ ...sample(), id: `other${i}`, topicId: `other${i}` })));
