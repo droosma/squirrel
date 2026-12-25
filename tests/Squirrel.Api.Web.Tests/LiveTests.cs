@@ -404,6 +404,74 @@ public sealed class LiveTests : IDisposable
         Assert.Null(await Receive(socket, 200));
     }
 
+    private IResearchStore Research => host.Factory.Services.GetRequiredService<IResearchStore>();
+
+    private static string ResearchChange(string id, string status) => $$"""{"type":"research","id":"{{id}}","status":"{{status}}"}""";
+
+    [Fact]
+    public async Task A_research_status_change_reaches_only_the_owner()
+    {
+        var scopeA = new OwnerScope(new("github", "42"), true);
+        var scopeB = new OwnerScope(new("github", "43"), false);
+        allowList = AllowList.Parse("github:42,github:43");
+        using var socketA = await Connect("github:42");
+        await WaitForCalls(1);
+        using var socketB = await Connect("github:43");
+        await AdvanceUntil(() => store.ReadsOf(scopeB) >= 1);
+
+        var research = (await Research.StartAsync(new KnowledgeOwner("github", "42"), "topic", "Why?", default))!;
+        var before = store.ReadsOf(scopeA);
+        await AdvanceUntil(() => store.ReadsOf(scopeA) > before);
+        Assert.Equal(ResearchChange(research.Id, "pending"), await Receive(socketA));
+
+        await Research.FailRunAsync(research.Id, "boom", null, default);
+        before = store.ReadsOf(scopeA);
+        await AdvanceUntil(() => store.ReadsOf(scopeA) > before);
+        Assert.Equal(ResearchChange(research.Id, "failed"), await Receive(socketA));
+        Assert.Null(await Receive(socketB, 200));
+    }
+
+    [Fact]
+    public async Task The_first_read_reports_only_research_that_is_not_final()
+    {
+        var owner = new KnowledgeOwner("github", "42");
+        var open = new List<string>();
+        foreach (var status in new[] { "pending", "running", "waiting-quota", "ready", "failed" })
+        {
+            var research = (await Research.StartAsync(owner, status, status, default))!;
+            if (status != "pending")
+            {
+                await Research.RequestRunAsync(research.Id, default);
+                var run = (await Research.BeginRunAsync(research.Id, default))!.Value;
+                _ = status switch
+                {
+                    "waiting-quota" => await Research.WaitRunAsync(research.Id, run, default),
+                    "ready" => await Research.FinishRunAsync(research.Id, run, new ResearchResult(null, [], [], [], []), default),
+                    "failed" => await Research.FailRunAsync(research.Id, "boom", run, default),
+                    _ => false,
+                };
+            }
+
+            if (status is not ("ready" or "failed"))
+            {
+                open.Add(ResearchChange(research.Id, status));
+            }
+
+            time.Advance(TimeSpan.FromSeconds(1)); // distinct createdAt: the messages come oldest first
+        }
+
+        using var socket = await Connect();
+        foreach (var message in open)
+        {
+            Assert.Equal(message, await Receive(socket));
+        }
+
+        var calls = store.Calls;
+        await Tick(calls + 1);
+        await Tick(calls + 2);
+        Assert.Null(await Receive(socket, 200));
+    }
+
     [Fact]
     public async Task A_failing_ask_store_does_not_stop_the_item_messages()
     {

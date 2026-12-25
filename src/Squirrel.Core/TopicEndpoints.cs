@@ -2,7 +2,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Squirrel.Core;
 
-public sealed record TopicListItem(string Id, string Name, string Kind, string State, int ItemCount, string? LastItemAt, string? DigestPreview);
+public sealed record TopicListItem(string Id, string Name, string Kind, string State, int ItemCount, string? LastItemAt, string? DigestPreview, string? ResearchId);
 
 public sealed record TopicRunView(string Id, string Status);
 
@@ -13,10 +13,10 @@ public sealed record TopicItemRef(string Id, string Title, string Url, string Ca
 public sealed record TopicEntityView(string Id, string Name, string? Url, string? Status, IReadOnlyList<string> ItemIds);
 
 public sealed record TopicDetail(string Id, string Name, string Kind, string State, string? Description, string? Digest, IReadOnlyList<TopicItemRef> Items,
-    IReadOnlyDictionary<string, IReadOnlyList<TopicEntityView>> Entities);
+    IReadOnlyDictionary<string, IReadOnlyList<TopicEntityView>> Entities, string? ResearchId);
 
-/// <summary>GET /api/topics and GET /api/topics/{id} (docs/capture-contract.md, v7). Read only, scoped to the caller. Self-hosted host only (D47).</summary>
-public sealed class TopicEndpoints(IKnowledgeStore knowledge, IAccessPolicy policy, ILogger<TopicEndpoints> logger)
+/// <summary>GET /api/topics and GET /api/topics/{id} (docs/capture-contract.md, v7 and v18). Read only, scoped to the caller. Self-hosted host only (D47).</summary>
+public sealed class TopicEndpoints(IKnowledgeStore knowledge, IAccessPolicy policy, ILogger<TopicEndpoints> logger, IResearchStore? research = null)
 {
     public const int PreviewLength = 200;
 
@@ -34,13 +34,14 @@ public sealed class TopicEndpoints(IKnowledgeStore knowledge, IAccessPolicy poli
 
         var owner = new KnowledgeOwner(caller!.Provider, caller.UserId);
         var topics = new List<TopicListItem>();
+        var running = await RunningResearchAsync(owner, cancellationToken);
         foreach (var summary in await knowledge.ListTopicsAsync(owner, state, cancellationToken))
         {
             // shortcut: one query per topic for the last item date, fine at one owner's scale, upgrade with a store count query.
             var last = (await knowledge.ListItemsAfterAsync(owner, summary.Topic.Id, null, cancellationToken)).Select(i => i.CapturedAt).DefaultIfEmpty().Max(StringComparer.Ordinal);
             var digest = summary.Topic.Digest;
             topics.Add(new TopicListItem(summary.Topic.Id, summary.Topic.Name, summary.Topic.Kind, summary.Topic.State, summary.ItemCount, last,
-                digest is null ? null : digest.Length <= PreviewLength ? digest : digest[..PreviewLength]));
+                digest is null ? null : digest.Length <= PreviewLength ? digest : digest[..PreviewLength], running.GetValueOrDefault(summary.Topic.Id)));
         }
 
         var run = await knowledge.GetLatestDigestRunAsync(owner, cancellationToken);
@@ -86,6 +87,10 @@ public sealed class TopicEndpoints(IKnowledgeStore knowledge, IAccessPolicy poli
         }
 
         return new EndpointResult(200, new TopicDetail(topic.Id, topic.Name, topic.Kind, topic.State, topic.Description, topic.Digest,
-            [.. items.Select(i => new TopicItemRef(i.Id, i.DisplayTitle ?? i.Title ?? i.Url, i.Url, i.CapturedAt))], entities));
+            [.. items.Select(i => new TopicItemRef(i.Id, i.DisplayTitle ?? i.Title ?? i.Url, i.Url, i.CapturedAt))], entities, (await RunningResearchAsync(owner, cancellationToken)).GetValueOrDefault(id)));
     }
+
+    /// <summary>Topic id to the id of its running research (contract v18). Empty on a store with no research.</summary>
+    private async Task<Dictionary<string, string>> RunningResearchAsync(KnowledgeOwner owner, CancellationToken cancellationToken) =>
+        research is null ? [] : (await research.ListAsync(owner, cancellationToken)).Where(r => !r.Stopped).ToDictionary(r => r.TopicId, r => r.Id);
 }

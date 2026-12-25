@@ -106,6 +106,13 @@ if (hasAsks)
     builder.Services.AddSingleton<AskEndpoints>();
 }
 
+// Research needs a research store (D809). Without one the routes do not exist.
+var hasResearch = builder.Services.Any(d => d.ServiceType == typeof(IResearchStore));
+if (hasResearch)
+{
+    builder.Services.AddSingleton<ResearchEndpoints>();
+}
+
 var app = builder.Build();
 builder.Configuration.LogStoredSettingsWarnings(app.Logger);
 SpeechModelRequest.Leave(config, app.Logger);
@@ -257,6 +264,18 @@ if (hasAsks)
         ToResult(await endpoints.GetAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
     api.MapPost("/asks/{id}/rerun", async (HttpContext context, string id, AskEndpoints endpoints) =>
         ToResult(await endpoints.RerunAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
+}
+
+if (hasResearch)
+{
+    api.MapPost("/research", (HttpContext context, ResearchEndpoints endpoints) =>
+        WithBody(context, body => endpoints.CreateAsync(SquirrelAuth.Caller(context.User), body, context.RequestAborted)));
+    api.MapGet("/research/{id}", async (HttpContext context, string id, ResearchEndpoints endpoints) =>
+        ToResult(await endpoints.GetAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
+    api.MapPatch("/research/{id}", (HttpContext context, string id, ResearchEndpoints endpoints) =>
+        WithBody(context, body => endpoints.PatchAsync(SquirrelAuth.Caller(context.User), id, body, context.RequestAborted)));
+    api.MapPost("/research/{id}/questions", (HttpContext context, string id, ResearchEndpoints endpoints) =>
+        WithBody(context, body => endpoints.AddQuestionAsync(SquirrelAuth.Caller(context.User), id, body, context.RequestAborted)));
 }
 
 // Without an active service worker, a share cannot be saved. Same rule as staticwebapp.config.json.

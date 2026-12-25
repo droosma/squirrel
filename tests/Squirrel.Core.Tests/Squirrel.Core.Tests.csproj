@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Squirrel.Core\Squirrel.Core.csproj" />
+    <ProjectReference Include="..\..\src\Squirrel.Adapters\Squirrel.Adapters.csproj" />
   </ItemGroup>
 
   <ItemGroup>
