@@ -718,7 +718,11 @@ public class SweeperTests
     private readonly InMemoryCaptureStore store = new();
     private readonly InMemoryProcessingQueue queue = new();
 
-    private Sweeper Sweeper(string lanes = "default,media") => new(store, queue, time, new WorkerOptions { StuckAfter = TimeSpan.FromMinutes(10), Lanes = lanes }, NullLogger<Sweeper>.Instance);
+    private readonly InMemoryResearchStore research;
+
+    public SweeperTests() => research = new InMemoryResearchStore(time);
+
+    private Sweeper Sweeper(string lanes = "default,media") => new(store, research, queue, time, new WorkerOptions { StuckAfter = TimeSpan.FromMinutes(10), Lanes = lanes }, NullLogger<Sweeper>.Instance);
 
     [Fact]
     public async Task Queues_only_items_in_captured_received_before_the_cutoff_archived_ones_too()
@@ -789,5 +793,44 @@ public class SweeperTests
 
         Assert.Equal(250, await Sweeper().SweepAsync(CancellationToken.None));
         Assert.Equal(250, queue.Messages.Select(m => m.ItemId).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task Queues_a_run_for_each_research_with_a_queued_run_and_no_job()
+    {
+        var first = await QueuedRunAsync("t1");
+        var second = await QueuedRunAsync("t2");
+        await research.StartAsync(new KnowledgeOwner("github", "42"), "t3", "Question?", CancellationToken.None);
+
+        Assert.Equal(2, await Sweeper("default,knowledge").SweepAsync(CancellationToken.None));
+
+        Assert.Equal(new[] { first, second }.Order(StringComparer.Ordinal), queue.Messages.Select(m => m.ItemId).Order(StringComparer.Ordinal));
+        Assert.All(queue.Messages, m => Assert.Equal((ProcessingReason.ResearchRun, JobKinds.ResearchRun, QueueLanes.Knowledge), (m.Reason, m.Kind, m.Lane)));
+    }
+
+    [Fact]
+    public async Task Queues_no_research_run_when_the_worker_does_not_serve_lane_knowledge()
+    {
+        await QueuedRunAsync("t1");
+
+        Assert.Equal(0, await Sweeper("default,media").SweepAsync(CancellationToken.None));
+        Assert.Empty(queue.Messages);
+    }
+
+    [Fact]
+    public async Task Queues_no_research_run_while_the_queue_has_a_job()
+    {
+        await QueuedRunAsync("t1");
+        await queue.EnqueueAsync(new ProcessingMessage("other", ProcessingReason.Captured), CancellationToken.None);
+
+        Assert.Equal(0, await Sweeper("default,knowledge").SweepAsync(CancellationToken.None));
+        Assert.Single(queue.Messages);
+    }
+
+    private async Task<string> QueuedRunAsync(string topicId)
+    {
+        var started = (await research.StartAsync(new KnowledgeOwner("github", "42"), topicId, "Question?", CancellationToken.None))!;
+        Assert.True(await research.RequestRunAsync(started.Id, CancellationToken.None));
+        return started.Id;
     }
 }

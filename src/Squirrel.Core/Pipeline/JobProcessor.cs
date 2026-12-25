@@ -371,14 +371,15 @@ internal sealed class LeaseKeeper
     }
 }
 
-/// <summary>The sweep (D19): queues items that stay in captured too long, for example after a failed enqueue.</summary>
-public sealed class Sweeper(ICaptureStore store, IProcessingQueue queue, TimeProvider time, WorkerOptions options, ILogger<Sweeper> logger)
+/// <summary>The sweep (D19): queues items that stay in captured too long, for example after a failed enqueue, and research runs that have no job.</summary>
+public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProcessingQueue queue, TimeProvider time, WorkerOptions options, ILogger<Sweeper> logger)
 {
     private readonly IReadOnlyList<string?> lanes = QueueLanes.Parse(options.Lanes);
 
     /// <summary>
     /// Only when the queue is empty in the lanes of this worker (BUG-4: never a second job for an item that has one): enqueues a sweep job for every item
-    /// in captured with receivedAt before now - StuckAfter. Returns the number of jobs.
+    /// in captured with receivedAt before now - StuckAfter and, when the lanes hold knowledge, a research-run job for every research with a queued run.
+    /// Returns the number of jobs.
     /// </summary>
     public async Task<int> SweepAsync(CancellationToken cancellationToken)
     {
@@ -410,6 +411,28 @@ public sealed class Sweeper(ICaptureStore store, IProcessingQueue queue, TimePro
             logger.LogInformation("Sweep: {Count} items in captured queued again.", count);
         }
 
-        return count;
+        return count + await SweepResearchAsync(cancellationToken);
+    }
+
+    private async Task<int> SweepResearchAsync(CancellationToken cancellationToken)
+    {
+        if (!lanes.Contains(QueueLanes.Knowledge))
+        {
+            return 0;
+        }
+
+        var ids = await research.ListQueuedRunsAsync(cancellationToken);
+        foreach (var id in ids)
+        {
+            await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.ResearchRun, Kind: JobKinds.ResearchRun, Lane: QueueLanes.Knowledge),
+                cancellationToken);
+        }
+
+        if (ids.Count > 0)
+        {
+            logger.LogInformation("Sweep: {Count} research runs with no job queued.", ids.Count);
+        }
+
+        return ids.Count;
     }
 }
