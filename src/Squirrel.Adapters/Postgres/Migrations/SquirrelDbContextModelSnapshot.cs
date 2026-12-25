@@ -612,6 +612,236 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.ToTable("reading_queue", (string)null);
                 });
 
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ResearchFindingRow", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Citations")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("citations");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Origin")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("origin");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer")
+                        .HasColumnName("position");
+
+                    b.Property<string>("ResearchId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("research_id");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("text");
+
+                    b.HasKey("Id")
+                        .HasName("pk_research_findings");
+
+                    b.HasIndex("ResearchId")
+                        .HasDatabaseName("ix_research_findings_research_id");
+
+                    b.ToTable("research_findings", (string)null);
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ResearchMessageRow", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Answer")
+                        .HasColumnType("text")
+                        .HasColumnName("answer");
+
+                    b.Property<bool?>("Answered")
+                        .HasColumnType("boolean")
+                        .HasColumnName("answered");
+
+                    b.Property<string>("Citations")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("citations");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text")
+                        .HasColumnName("error");
+
+                    b.Property<string>("KeptFindingId")
+                        .HasColumnType("text")
+                        .HasColumnName("kept_finding_id");
+
+                    b.Property<string>("Kind")
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Question")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("question");
+
+                    b.Property<string>("ResearchId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("research_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.HasKey("Id")
+                        .HasName("pk_research_messages");
+
+                    b.HasIndex("ResearchId", "CreatedAt")
+                        .HasDatabaseName("ix_research_messages_research_id_created_at");
+
+                    b.ToTable("research_messages", (string)null);
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ResearchQuestionRow", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Origin")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("origin");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer")
+                        .HasColumnName("position");
+
+                    b.Property<string>("ResearchId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("research_id");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("text");
+
+                    b.HasKey("Id")
+                        .HasName("pk_research_questions");
+
+                    b.HasIndex("ResearchId")
+                        .HasDatabaseName("ix_research_questions_research_id");
+
+                    b.ToTable("research_questions", (string)null);
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ResearchRow", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Answer")
+                        .HasColumnType("text")
+                        .HasColumnName("answer");
+
+                    b.Property<string>("Citations")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("citations");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text")
+                        .HasColumnName("error");
+
+                    b.Property<string>("OwnerProvider")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("owner_provider");
+
+                    b.Property<string>("OwnerUserId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<string>("Question")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("question");
+
+                    b.Property<int>("Run")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("run");
+
+                    b.Property<bool>("RunAgain")
+                        .HasColumnType("boolean")
+                        .HasColumnName("run_again");
+
+                    b.Property<bool>("RunQueued")
+                        .HasColumnType("boolean")
+                        .HasColumnName("run_queued");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<bool>("Stopped")
+                        .HasColumnType("boolean")
+                        .HasColumnName("stopped");
+
+                    b.Property<string>("TopicId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("topic_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Id")
+                        .HasName("pk_researches");
+
+                    b.HasIndex("TopicId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_researches_topic_id")
+                        .HasFilter("NOT stopped");
+
+                    b.HasIndex("OwnerProvider", "OwnerUserId", "CreatedAt")
+                        .IsDescending(false, false, true)
+                        .HasDatabaseName("ix_researches_owner_provider_owner_user_id_created_at");
+
+                    b.ToTable("researches", (string)null);
+                });
+
             modelBuilder.Entity("Squirrel.Adapters.Postgres.SettingsVersionRow", b =>
                 {
                     b.Property<int>("Id")
@@ -1062,6 +1292,46 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_reading_queue_captures_item_id");
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ResearchFindingRow", b =>
+                {
+                    b.HasOne("Squirrel.Adapters.Postgres.ResearchRow", null)
+                        .WithMany()
+                        .HasForeignKey("ResearchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_findings_researches_research_id");
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ResearchMessageRow", b =>
+                {
+                    b.HasOne("Squirrel.Adapters.Postgres.ResearchRow", null)
+                        .WithMany()
+                        .HasForeignKey("ResearchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_messages_researches_research_id");
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ResearchQuestionRow", b =>
+                {
+                    b.HasOne("Squirrel.Adapters.Postgres.ResearchRow", null)
+                        .WithMany()
+                        .HasForeignKey("ResearchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_questions_researches_research_id");
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ResearchRow", b =>
+                {
+                    b.HasOne("Squirrel.Adapters.Postgres.TopicRow", null)
+                        .WithMany()
+                        .HasForeignKey("TopicId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_researches_topics_topic_id");
                 });
 #pragma warning restore 612, 618
         }

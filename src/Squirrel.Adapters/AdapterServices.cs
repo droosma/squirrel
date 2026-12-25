@@ -17,7 +17,7 @@ public static class AdapterServices
     /// InMemory and Postgres also register IRecallStore (D102, D103); Cosmos has none: Azure is a capture-only target (D47).
     /// InMemory and Postgres also register IReadingQueueStore (D104).
     /// InMemory and Postgres also register IAskStore (D108).
-    /// InMemory also registers IResearchStore (D809); Postgres has no adapter for it yet.
+    /// InMemory and Postgres also register IResearchStore (D809).
     /// InMemory and Postgres also register IUserStore (D113) and IUserDataStore (D116).
     /// InMemory and Postgres also register ISettingsStore (D118).
     /// InMemory and Postgres also register ISetupStore (D124).
@@ -70,6 +70,8 @@ public static class AdapterServices
                 services.AddSingleton<IReadingQueueStore>(sp => new PostgresReadingQueueStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
                     sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IAskStore>(sp => new PostgresAskStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
+                    sp.GetService<TimeProvider>() ?? TimeProvider.System));
+                services.AddSingleton<IResearchStore>(sp => new PostgresResearchStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
                     sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IHeartbeatStore, PostgresHeartbeatStore>();
                 services.AddSingleton<IAccessTokenStore, PostgresAccessTokenStore>();
