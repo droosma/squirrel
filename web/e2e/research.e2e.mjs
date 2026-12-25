@@ -66,7 +66,7 @@ test('research comes first with its lantern, question and state, then active top
   assert.equal(await p.evaluate(`${first}.querySelector('.question').textContent`), 'Can I run a useful AI model at home?');
   assert.equal(await p.evaluate(`${first}.querySelector('.research-state').textContent`), 'Working on it');
   assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('.lamp')).width`), '12px');
-  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('.research-this')].map((b) => b.closest('li').querySelector('.meta').textContent.split(' · ')[0])`), ['suggestion', 'suggestion']);
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('.research-this')].map((b) => b.closest('li').querySelector('.meta').textContent.split(' · ')[0])`), ['active', 'suggestion', 'suggestion']);
   assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 390`), true);
 });
 
@@ -84,6 +84,16 @@ test('Research this sends the topic of the suggestion and opens its page', async
   await ask('How do good teams learn?');
   await p.waitFor(`location.search === '?id=s1' && document.getElementById('topic-name').textContent === 'Learning from mistakes'`, { what: 'the research page' });
   assert.deepEqual(posts(), [{ question: 'How do good teams learn?', topicId: 's1' }]);
+});
+
+test('Research this on an active topic without research sends its topicId', async () => {
+  mock.state.topics.push(topic('old', 'Old hobby', 'archived'));
+  await open(5);
+  assert.equal(await p.evaluate(`document.querySelector('[data-topic="old"], [data-topic="r1"]')`), null);
+  await click('[data-topic="a1"]');
+  await ask('Which lock do I need?');
+  await p.waitFor(`location.search === '?id=a1' && document.getElementById('topic-name').textContent === 'Distributed systems'`, { what: 'the research page' });
+  assert.deepEqual(posts(), [{ question: 'Which lock do I need?', topicId: 'a1' }]);
 });
 
 test('an empty question keeps the dialog, puts the focus in the field and says why', async () => {
