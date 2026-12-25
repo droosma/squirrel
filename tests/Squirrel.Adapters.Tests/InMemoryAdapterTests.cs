@@ -69,6 +69,12 @@ public class InMemoryAskStoreTests : AskStoreContract
     protected override Task<IAskStore> EmptyStoreAsync(TimeProvider time) => Task.FromResult<IAskStore>(new InMemoryAskStore(time));
 }
 
+public class InMemoryResearchStoreTests : ResearchStoreContract
+{
+    protected override Task<(IKnowledgeStore Knowledge, IResearchStore Research)> EmptyStoresAsync(TimeProvider time) =>
+        Task.FromResult<(IKnowledgeStore, IResearchStore)>((new InMemoryKnowledgeStore(new InMemoryCaptureStore()), new InMemoryResearchStore(time)));
+}
+
 public class InMemoryHeartbeatStoreTests : HeartbeatStoreContract
 {
     protected override Task<IHeartbeatStore> EmptyStoreAsync() => Task.FromResult<IHeartbeatStore>(new InMemoryHeartbeatStore());
@@ -133,7 +139,8 @@ public class InMemoryUserDataStoreTests : UserDataStoreContract
         return Task.FromResult(new UserDataStores(provider.GetRequiredService<IUserDataStore>(), provider.GetRequiredService<ICaptureStore>(),
             provider.GetRequiredService<IContentStore>(), provider.GetRequiredService<IStepStore>(), provider.GetRequiredService<IKnowledgeStore>(),
             provider.GetRequiredService<IReadingQueueStore>(), provider.GetRequiredService<IAskStore>(), provider.GetRequiredService<IAccessTokenStore>(),
-            provider.GetRequiredService<IProcessingQueue>()));
+            provider.GetRequiredService<IProcessingQueue>())
+        { Research = provider.GetRequiredService<IResearchStore>() });
     }
 }
 

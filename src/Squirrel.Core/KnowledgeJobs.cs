@@ -16,6 +16,12 @@ public static class JobKinds
 
     /// <summary><c>ItemId</c> is the ask id. It runs in lane <c>ask</c> (docs/pipeline-contract.md "Asks").</summary>
     public const string Ask = "ask";
+
+    /// <summary><c>ItemId</c> is the research id. It runs in lane <c>knowledge</c> (docs/pipeline-contract.md "Research").</summary>
+    public const string ResearchRun = "research-run";
+
+    /// <summary><c>ItemId</c> is the message id. It runs in lane <c>ask</c> (docs/pipeline-contract.md "Research").</summary>
+    public const string ResearchChat = "research-chat";
 }
 
 /// <summary>Settings of the knowledge jobs (configuration section Knowledge).</summary>

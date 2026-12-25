@@ -17,6 +17,7 @@ public static class AdapterServices
     /// InMemory and Postgres also register IRecallStore (D102, D103); Cosmos has none: Azure is a capture-only target (D47).
     /// InMemory and Postgres also register IReadingQueueStore (D104).
     /// InMemory and Postgres also register IAskStore (D108).
+    /// InMemory also registers IResearchStore (D809); Postgres has no adapter for it yet.
     /// InMemory and Postgres also register IUserStore (D113) and IUserDataStore (D116).
     /// InMemory and Postgres also register ISettingsStore (D118).
     /// InMemory and Postgres also register ISetupStore (D124).
@@ -43,6 +44,7 @@ public static class AdapterServices
                 services.AddSingleton<IReadingQueueStore>(sp => new InMemoryReadingQueueStore(sp.GetRequiredService<InMemoryCaptureStore>(),
                     sp.GetRequiredService<InMemoryKnowledgeStore>(), sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IAskStore>(sp => new InMemoryAskStore(sp.GetService<TimeProvider>() ?? TimeProvider.System));
+                services.AddSingleton<IResearchStore>(sp => new InMemoryResearchStore(sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IHeartbeatStore, InMemoryHeartbeatStore>();
                 services.AddSingleton<IAccessTokenStore, InMemoryAccessTokenStore>();
                 services.AddSingleton<IUserStore, InMemoryUserStore>();
@@ -51,7 +53,8 @@ public static class AdapterServices
                     (InMemoryUserStore)sp.GetRequiredService<IUserStore>(), (InMemorySettingsStore)sp.GetRequiredService<ISettingsStore>()));
                 services.AddSingleton<IUserDataStore>(sp => new InMemoryUserDataStore(sp.GetRequiredService<InMemoryCaptureStore>(),
                     sp.GetRequiredService<InMemoryKnowledgeStore>(), (InMemoryReadingQueueStore)sp.GetRequiredService<IReadingQueueStore>(),
-                    (InMemoryAskStore)sp.GetRequiredService<IAskStore>(), (InMemoryAccessTokenStore)sp.GetRequiredService<IAccessTokenStore>(),
+                    (InMemoryAskStore)sp.GetRequiredService<IAskStore>(),
+                    (InMemoryResearchStore)sp.GetRequiredService<IResearchStore>(), (InMemoryAccessTokenStore)sp.GetRequiredService<IAccessTokenStore>(),
                     sp.GetService<IProcessingQueue>() as InMemoryProcessingQueue));
                 break;
             case "Cosmos":

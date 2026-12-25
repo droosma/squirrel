@@ -680,7 +680,7 @@ New tables only (expand/contract; the previous release ignores them):
 
 No column has a foreign key to `captures`: citations are item ids in jsonb.
 
-Operations with an owner answer null or false for another owner's id. Operations without one are for the worker and for code that already holds an id of the owner.
+Operations with an owner answer null or false for another owner's id (`ListAsync` and `ListRecentMessagesAsync` answer an empty list). Operations without one are for the worker and for code that already holds an id of the owner.
 
 | Operation | Effect |
 |---|---|
@@ -697,8 +697,8 @@ Operations with an owner answer null or false for another owner's id. Operations
 | `ListFindingsAsync(owner, id)`, `ListQuestionsAsync(owner, id)` | In the order of the capture contract |
 | `AddQuestionAsync(owner, id, text)` | An open question with origin `user`. Null when the research is unknown or has 20 of them |
 | `AddMessageAsync(owner, id, question)` | A `pending` message |
-| `ListMessagesAsync(owner, id)` | The newest 200 messages, oldest first |
-| `ListRecentMessagesAsync(owner, count)` | The newest messages of all research of the owner, for the live loop |
+| `ListMessagesAsync(owner, id)` | The newest 200 messages, oldest first by `created_at`, ties by id ascending (ordinal) |
+| `ListRecentMessagesAsync(owner, count)` | The newest messages of all research of the owner, newest first by `created_at`, ties by id ascending (ordinal), for the live loop |
 | `GetMessageForWorkerAsync(messageId)` | The message, or null |
 | `SetMessageStatusAsync(messageId, status, error)`, `CompleteMessageAsync(messageId, answer, citations, answered, kind)` | As `SetStatusAsync` and `CompleteAsync` of the ask store: false, and nothing changes, when the message is gone or final |
 | `KeepAsync(owner, id, messageId)` | The finding of the message, with the `kind` of the message. It makes the finding and writes `kept_finding_id` in one step, so two calls give one finding. Null when the message is unknown, not `answered` or has `answered` `false` |
