@@ -1,10 +1,186 @@
-# Capture contract v17
+# Capture contract v18
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v18
+
+v18 adds research (DESIGN.md D809): a question on a topic that gets a written answer with its sources, renewed when the topic grows, and a chat about it. It adds seven routes, the field `researchId` on the topic routes and two live messages. It is additive: no existing request body changes, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only: the Functions host maps no research route and there is no Cosmos adapter for the research store (D47). How the worker fills it: `docs/pipeline-contract.md`, "Research".
+
+Every route here is for the caller only. A research or message of another user answers the same 404 as an unknown id. Every route can answer 401 (not logged in, no redirect) and 403 (not on the allow-list; no body). On `POST` and `PATCH`, "Request checks" apply (403 `forbidden-origin`, 415, 413). These rows are not repeated in the tables below.
+
+A **running** research is one with `stopped` `false`, whatever its `status`.
+
+### The research shape (v18)
+
+```json
+{ "id": "…", "topicId": "…", "name": "AI at home", "question": "Can I run a useful AI model at home?",
+  "status": "ready", "stopped": false, "answer": "Yes, for small daily jobs [1].", "citations": ["itemA"],
+  "findings": [{ "id": "…", "text": "… [1]", "citations": ["itemA"], "kind": "one-source", "origin": "model" }],
+  "questions": [{ "id": "…", "text": "What does it cost per month?", "origin": "model" }],
+  "sources": [{ "id": "itemA", "title": "…", "url": "…", "sourceType": "web", "capturedAt": "…", "summary": "…" }],
+  "updatedAt": "…", "error": null }
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | The research id, set by the server. |
+| `topicId`, `name` | The topic of the research and its name. |
+| `question` | The question as stored (see "POST /api/research"). |
+| `status` | `pending`, `running`, `ready`, `waiting-quota` or `failed`. Clients show an unknown value as text. |
+| `stopped` | `true`: the answer is not renewed. The research stays readable. |
+| `answer` | At most 1500 characters of plain text, or null: no run finished yet, or no source holds an answer. It is model output: render it as text, never as HTML. While a new run is busy, and after a failed run, the last answer stays. |
+| `citations` | The ids of the items that `answer` cites, in marker order. A marker `[n]` cites `citations[n - 1]`. `[]` when `answer` is null. |
+| `findings` | The findings: those of the model in the order of the model, then the kept chat answers, oldest first. |
+| `findings[].text`, `.citations` | Plain text with its own markers: `[n]` cites the `citations` of this finding. A finding has at least one citation. |
+| `findings[].kind` | `agree` (two or more sources), `one-source` or `disagree` (the sources say different things). |
+| `findings[].origin` | `model` (from a run) or `chat` (kept from the chat). A run replaces only the `model` findings. |
+| `questions` | The open questions, oldest first. `origin` is `model` or `user`. |
+| `sources` | The items of the topic, newest first by `capturedAt`, at most 30, then each other item that `answer` or a finding cites. `title` is the heading of the item (`displayTitle`, else `title`, else `url`). `summary` is null when the item has none. |
+| `updatedAt` | When the last run finished, in the format of `capturedAt`, or null. |
+| `error` | Why the last run failed, at most 200 characters, else null. Set only with `failed`. Render it as text. |
+
+A deleted item is not in `sources`. Its id can stay in `citations` until a run replaces the text, and in a chat finding for good: a client shows such a marker without a link, and `GET /api/captures/{id}` answers 404.
+
+A status goes `pending` -> `running` -> `ready` or `failed`. A usage limit moves `running` to `waiting-quota`, and the server moves it back to `running` when it tries again. A new run moves `ready` or `failed` to `pending`.
+
+### POST /api/research (v18)
+
+Request body: `{ "question": "<text>", "topicId": "<optional>" }`. The server removes every NUL character (U+0000), then trims white space at both ends of `question`. The result has 1 to 500 characters. Unknown fields are ignored.
+
+- Without `topicId` (or with null) the server creates an `active` topic of kind `topic`. Its name is the question without its final question marks, cut at a word to at most 60 characters. When nothing is left, the name is the question, cut the same way. When the caller has a topic with that name, a space and the first free number from 2 follow.
+- With `topicId` the topic of the caller becomes `active`.
+- When the topic has a stopped research, the server opens that research again with the new question. It keeps its `id`, answer, findings, open questions and messages.
+
+The server then stores the research as `pending` and queues a run.
+
+| Status | When | Body |
+|---|---|---|
+| 202 | The research is stored and the run is queued | the research, `status` `pending` |
+| 400 | The body is not a JSON object, `question` is missing or not a string, or `topicId` is not a string or null | `{ "error": "invalid-body", "message": "<text>" }` |
+| 400 | `question` is empty or longer than 500 characters | `{ "error": "invalid-question", "message": "<text>" }` |
+| 404 | `topicId` is not a topic of the caller | `{ "error": "not-found", "message": "<text>" }` |
+| 409 | The topic has a running research | `{ "error": "research-exists", "message": "<text>" }` |
+| 409 | The caller has 10 running research topics | `{ "error": "too-many-research", "message": "<text>" }` |
+
+A request that is refused creates and changes no topic. When the job cannot be queued, the server sets the research to `failed` and answers 500.
+
+### GET /api/research/{id} (v18)
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The research is the caller's, stopped or not | the research |
+| 404 | No research of the caller with this id | `{ "error": "not-found", "message": "<text>" }` |
+
+### PATCH /api/research/{id} (v18)
+
+Request body: `{ "question": "<text>", "stopped": <boolean> }`, both optional. The rules of `question` are those of "POST /api/research". A field that is absent does not change.
+
+- A new `question` queues a run, except when the research is stopped after this request. A question equal to the stored one is not new.
+- `stopped: true` ends the renewals. A `pending`, `running` or `waiting-quota` research becomes `ready` and keeps its last answer.
+- `stopped: false` on a stopped research starts the renewals again and queues a run.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The change is stored | the research |
+| 400 | The body is not a JSON object, `question` is not a string, or `stopped` is not a boolean | `{ "error": "invalid-body", "message": "<text>" }` |
+| 400 | `question` is empty or longer than 500 characters | `{ "error": "invalid-question", "message": "<text>" }` |
+| 404 | No research of the caller with this id | `{ "error": "not-found", "message": "<text>" }` |
+| 409 | `stopped: false` on a stopped research while the caller has 10 running research topics. Nothing changes | `{ "error": "too-many-research", "message": "<text>" }` |
+
+When the job cannot be queued, the rule of "POST /api/research" applies.
+
+### POST /api/research/{id}/questions (v18)
+
+Request body: `{ "text": "<text>" }`, with the rules of `question` in "POST /api/research". It adds an open question with `origin` `user`. It queues no run: the next run reads it, and removes it when the sources answer it.
+
+| Status | When | Body |
+|---|---|---|
+| 201 | The question is stored | `{ "id": "…", "text": "…", "origin": "user" }` |
+| 400 | The body is not a JSON object, or `text` is missing or not a string | `{ "error": "invalid-body", "message": "<text>" }` |
+| 400 | `text` is empty or longer than 500 characters | `{ "error": "invalid-question", "message": "<text>" }` |
+| 404 | No research of the caller with this id | `{ "error": "not-found", "message": "<text>" }` |
+
+### The message shape (v18)
+
+One message is one turn of the chat: a question and its answer.
+
+```json
+{ "id": "…", "question": "Is it cheaper than a subscription?", "status": "answered",
+  "answer": "Your sources disagree… [1] … [2]", "citations": ["itemA", "itemB"], "answered": true,
+  "keptFindingId": null, "createdAt": "…", "error": null }
+```
+
+| Field | Meaning |
+|---|---|
+| `status` | The statuses of an ask: `pending`, `answering`, `answered`, `waiting-quota` or `failed` ("The ask shape (v11)"). `answered` and `failed` are final. |
+| `answer` | At most 1500 characters of plain text, or null until `status` is `answered`. Model output: render it as text. |
+| `citations` | The ids of the cited items, in marker order. |
+| `answered` | Null until `status` is `answered`. `false`: the sources of the topic do not hold the answer. An answer with no citation always has `false`. |
+| `keptFindingId` | The id of the finding that "keep" made, else null. |
+| `error` | Why the turn failed, at most 200 characters, else null. |
+
+### GET /api/research/{id}/messages (v18)
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The research is the caller's, stopped or not | `{ "messages": [ <message>, … ] }`, the newest 200 messages, oldest first |
+| 404 | No research of the caller with this id | `{ "error": "not-found", "message": "<text>" }` |
+
+### POST /api/research/{id}/messages (v18)
+
+Request body: `{ "question": "<text>" }`, with the rules of `question` in "POST /api/research". A new message is accepted while an earlier one is not finished; it waits its turn.
+
+| Status | When | Body |
+|---|---|---|
+| 202 | The message is stored and queued | the message, `status` `pending` |
+| 400 | The body is not a JSON object, or `question` is missing or not a string | `{ "error": "invalid-body", "message": "<text>" }` |
+| 400 | `question` is empty or longer than 500 characters | `{ "error": "invalid-question", "message": "<text>" }` |
+| 404 | No research of the caller with this id | `{ "error": "not-found", "message": "<text>" }` |
+| 409 | The research is stopped | `{ "error": "research-stopped", "message": "<text>" }` |
+
+When the job cannot be queued, the server sets the message to `failed` and answers 500.
+
+### POST /api/research/{id}/messages/{mid}/keep (v18)
+
+No request body. It makes a finding from the answer of a message: `text` and `citations` are those of the answer, `origin` is `chat`, and `kind` is `agree` with two or more citations, else `one-source`. It works also on a stopped research. It is the only way in which the chat changes the research page.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The finding is stored. A second call returns the same finding | the finding, the shape of `findings[]` |
+| 404 | No research of the caller with this id, or no message `{mid}` in it | `{ "error": "not-found", "message": "<text>" }` |
+| 409 | The message is not `answered`, or its `answered` is `false` | `{ "error": "nothing-to-keep", "message": "<text>" }` |
+
+### `researchId` on the topic routes (v18)
+
+Each entry of `GET /api/topics` and the response of `GET /api/topics/{id}` have `researchId`: the id of the running research of the topic, else null (also when the research is stopped). The MCP tools `list_topics` and `get_topic` return the field too, outside the untrusted-content envelope.
+
+### Live messages `research` and `research-message` (v18)
+
+`GET /api/live` also sends these (see "Live updates"). Only the sockets of the owner get them.
+
+```json
+{ "type": "research", "id": "…", "status": "ready" }
+{ "type": "research-message", "researchId": "…", "id": "…", "status": "answered" }
+```
+
+The first is sent when the status of a research changes, and the client reads it with `GET /api/research/{id}`. The second is sent when the status of a message changes, and the client reads `GET /api/research/{researchId}/messages`.
+
+### Limits (v18)
+
+| Limit | Value |
+|---|---|
+| A research question, a chat question, an open question | 1 to 500 characters |
+| Running research topics of one user | 10 |
+| Answer of a research, answer of a chat turn | at most 1500 characters |
+| Text of a finding of the model | at most 500 characters |
+| Findings of the model in a research | at most 12 |
+| Open questions of the model in a research | at most 6 |
+| Messages in one response | the newest 200 |
+| Items of the topic in `sources` | the newest 30, plus the other cited items |
 
 ## What is new in v17
 
@@ -352,6 +528,8 @@ Lists the owner's topics: `{ "topics": [{ "id", "name", "kind", "state", "itemCo
 ### GET /api/topics/{id} (v7)
 
 Returns `{ "id", "name", "kind", "state", "description", "digest", "items": [{ "id", "title", "url", "capturedAt" }], "entities": { "<type>": [{ "id", "name", "url", "status", "itemIds" }] } }`. `itemIds` are the ids of the topic's items that name the entity.  The entities are those linked to the topic and those that the topic's items name. The `entities` object groups by type (`book`, `skill`, `project`, `person`, `organisation`, `concept`). `url` and `status` (`confirmed`, `unconfirmed`, `unverified`) are null when not set. 404 `not-found`.
+
+**(v18)** Both routes also return `researchId` (see "`researchId` on the topic routes (v18)").
 
 ### POST /api/topics/digest (v7)
 
@@ -1317,6 +1495,8 @@ Rename and merge of tags are not in v2.
 { "type": "settled", "id": "…" }
 { "type": "created", "id": "…" }
 { "type": "ask", "id": "…", "status": "answered" }
+{ "type": "research", "id": "…", "status": "ready" }
+{ "type": "research-message", "researchId": "…", "id": "…", "status": "answered" }
 ```
 
 - `progress` is sent when an item is in status `processing` and its `progress` is new or changed. `progress` is `null` when the item has none yet.
@@ -1330,6 +1510,7 @@ Rename and merge of tags are not in v2.
   An item whose `capturedAt` is older than the whole newest page is not seen. The client reads the item with `GET /api/captures/{id}`.
   A client that reconnects reads the first page of `GET /api/captures` again, because it may have missed messages while it was disconnected.
 - **(v11)** `ask` reports the status of one of the caller's asks. The once-per-second loop reads the newest page of the caller's asks and sends a message when a status is new or changed. The newest page holds 50 asks: a status change of an older ask sends no message, and the client reads that ask with `GET /api/asks/{id}`. The first read for a socket reports only the asks that are not final (`pending`, `answering`, `waiting-quota`). A status that lasts less than a loop can be skipped. A client that reconnects reads its open asks again.
+- **(v18)** `research` and `research-message` work as `ask` does. The loop reads the caller's research, and the newest 50 messages of all of it, and sends a message when a status is new or changed. The first read for a socket reports only what is not final: research in `pending`, `running` or `waiting-quota`, messages in `pending`, `answering` or `waiting-quota`. A client that reconnects reads its open research again.
 - A client that closes the socket gets the server's close frame with close code 1000.
 - The host checks the allow-list for each open socket once per second. A user who leaves the allow-list gets close code 1008.
 - A host that stops (restart, update) closes each open socket with close code 1001 and waits at most 1 second for the client to answer. The client reconnects.
