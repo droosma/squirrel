@@ -260,8 +260,8 @@ public class McpTests : IClassFixture<McpTests.Host>
         var me = new KnowledgeOwner("github", "42");
         var topic = (await k.CreateTopicAsync(me, "Mcp stopped research", "topic", "active", null, null, default))!;
         var research = services.GetRequiredService<IResearchStore>();
-        var created = (await research.StartAsync(me, topic.Id, "Can I run AI at home?", default))!;
-        Assert.NotNull(await research.ChangeAsync(me, created.Id, null, true, default));
+        var created = (await research.StartAsync(me, topic.Id, "Can I run AI at home?", web: false, default))!;
+        Assert.NotNull(await research.ChangeAsync(me, created.Id, null, true, null, default));
         var token = await Token();
 
         foreach (var (tool, arguments) in new (string, object)[] { ("list_topics", new { }), ("get_topic", new { id = topic.Id }) })
