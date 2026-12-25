@@ -206,7 +206,7 @@ jobs:
         env:
           BROWSER_PATH: /usr/bin/google-chrome
         run: npm run e2e
-      # Also checks that the files shared with the PWA (extension/lib/shared) are exact copies.
+      # npm test first copies the files shared with the PWA from web/ (extension/tools/copy-shared.mjs).
       - name: Test the extension
         working-directory: extension
         run: npm test

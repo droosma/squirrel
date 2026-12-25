@@ -1,6 +1,6 @@
 // Tag rules from docs/capture-contract.md ("Tags (v2)" and "GET /api/tags").
 // Pure functions: no DOM, no storage. The browser extension uses a copy of this file
-// (extension/lib/shared/tags.js, kept equal by a test).
+// (extension/lib/shared/tags.js, copied by extension/tools/copy-shared.mjs).
 
 export const TAG_MAX_LENGTH = 40;
 export const TAGS_MAX = 10;

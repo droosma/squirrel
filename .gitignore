@@ -503,6 +503,10 @@ handoff-archive/
 # Release tarballs (deploy/build-release.sh)
 /dist/
 
+# Copies of files in web/ (extension/tools/copy-shared.mjs makes them)
+/extension/lib/shared/
+/extension/icons/icon-192.png
+
 /apm_modules/
 t package (apm install output). Generated, do not commit.
 /.agents/skills/

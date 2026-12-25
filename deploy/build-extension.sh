@@ -7,7 +7,7 @@
 # The build writes the version into manifest.json (the committed version does not count):
 #   a release version (1 to 4 numbers, for example 0.1.0)  -> "version": "<version>"
 #   another version (a manual build, 0.0.0-dev.12.abc1234)  -> "version": its leading numbers, "version_name": "<version>"
-# Needs jq and zip.
+# Needs node, jq and zip.
 set -euo pipefail
 
 version="${1:?usage: build-extension.sh <version>}"
@@ -26,6 +26,7 @@ name="squirrel-extension-$version"
 stage="dist/$name"
 rm -rf "$stage" "dist/$name.zip" "dist/$name.zip.sha256"
 mkdir -p "$stage"
+node extension/tools/copy-shared.mjs
 cp -R extension/. "$stage/"
 rm -rf "$stage/e2e" "$stage/tests" "$stage/tools" "$stage/node_modules" "$stage/package.json" "$stage/package-lock.json" "$stage/README.md"
 jq --arg v "$manifest_version" --arg n "$version_name" \
