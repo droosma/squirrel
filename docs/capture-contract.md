@@ -109,7 +109,7 @@ The message of v18 is also sent when the suggestions of a research change or the
 
 ## What is new in v18
 
-v18 adds research (DESIGN.md D809): a question on a topic that gets a written answer with its sources, renewed when the topic grows, and a chat about it. It adds seven routes, the field `researchId` on the topic routes and two live messages. It is additive: no existing request body changes, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only: the Functions host maps no research route and there is no Cosmos adapter for the research store (D47). How the worker fills it: `docs/pipeline-contract.md`, "Research".
+v18 adds research (DESIGN.md D809): a question on a topic that gets a written answer with its sources, renewed when the topic grows, and a chat about it. It adds seven routes, the fields `researchId` and `stoppedResearchId` on the topic routes and two live messages. It is additive: no existing request body changes, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only: the Functions host maps no research route and there is no Cosmos adapter for the research store (D47). How the worker fills it: `docs/pipeline-contract.md`, "Research".
 
 Every route here is for the caller only. A research or message of another user answers the same 404 as an unknown id. Every route can answer 401 (not logged in, no redirect) and 403 (not on the allow-list; no body). On `POST` and `PATCH`, "Request checks" apply (403 `forbidden-origin`, 415, 413). These rows are not repeated in the tables below.
 
@@ -258,9 +258,9 @@ No request body. It makes a finding from the answer of a message: `text` and `ci
 | 404 | No research of the caller with this id, or no message `{mid}` in it | `{ "error": "not-found", "message": "<text>" }` |
 | 409 | The message is not `answered`, or its `answered` is `false` | `{ "error": "nothing-to-keep", "message": "<text>" }` |
 
-### `researchId` on the topic routes (v18)
+### `researchId` and `stoppedResearchId` on the topic routes (v18)
 
-Each entry of `GET /api/topics` and the response of `GET /api/topics/{id}` have `researchId`: the id of the running research of the topic, else null (also when the research is stopped). The MCP tools `list_topics` and `get_topic` return the field too, outside the untrusted-content envelope.
+Each entry of `GET /api/topics` and the response of `GET /api/topics/{id}` have `researchId`: the id of the running research of the topic, else null (also when the research is stopped). They also have `stoppedResearchId`: the id of the stopped research of the topic, else null. At most one of the two fields is set. A client uses `stoppedResearchId` to show a stopped research, which stays readable. The MCP tools `list_topics` and `get_topic` return both fields too, outside the untrusted-content envelope.
 
 ### Live messages `research` and `research-message` (v18)
 
@@ -634,7 +634,7 @@ Lists the owner's topics: `{ "topics": [{ "id", "name", "kind", "state", "itemCo
 
 Returns `{ "id", "name", "kind", "state", "description", "digest", "items": [{ "id", "title", "url", "capturedAt" }], "entities": { "<type>": [{ "id", "name", "url", "status", "itemIds" }] } }`. `itemIds` are the ids of the topic's items that name the entity.  The entities are those linked to the topic and those that the topic's items name. The `entities` object groups by type (`book`, `skill`, `project`, `person`, `organisation`, `concept`). `url` and `status` (`confirmed`, `unconfirmed`, `unverified`) are null when not set. 404 `not-found`.
 
-**(v18)** Both routes also return `researchId` (see "`researchId` on the topic routes (v18)").
+**(v18)** Both routes also return `researchId` and `stoppedResearchId` (see "`researchId` and `stoppedResearchId` on the topic routes (v18)").
 
 ### POST /api/topics/digest (v7)
 

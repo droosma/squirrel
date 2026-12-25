@@ -426,7 +426,7 @@ At the bottom, **Ask about this topic** starts a chat. Under an answer, **Keep a
 When your sources do not hold an answer, **Put it on the open list** keeps the question.
 
 The answer is renewed by itself when a new link joins the topic. This needs the knowledge step, so set `Knowledge:Owner` on the worker. A topic with running research gets no topic digest.
-You can change the question, or stop the research. A stopped research is not renewed. Its answer is kept, but the app does not show it after you leave the page.
+You can change the question, or stop the research. A stopped research is not renewed. It stays readable on the page of its topic, and **Start again** renews it.
 
 The worker needs to serve the lane `knowledge` for a run and the lane `ask` for the chat (`Worker:Lanes`).
 

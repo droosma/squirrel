@@ -199,6 +199,24 @@ export function showResearch(root, id, { onShown } = {}) {
   const status = el('span', '', 'Loading...');
   state.append(lamp, status);
 
+  const again = el('div', 'research-again');
+  const againError = el('p', 'error');
+  againError.setAttribute('role', 'alert');
+  const startAgain = button('secondary', 'Start again', async () => {
+    startAgain.disabled = true;
+    againError.textContent = '';
+    const result = await changeResearch(id, { stopped: false });
+    startAgain.disabled = false;
+    if (!result.research) {
+      againError.textContent = result.error;
+      return;
+    }
+    own(result.research);
+    heading.answer.focus({ preventScroll: true });
+  });
+  again.append(startAgain, againError);
+  again.hidden = true;
+
   // The headings stay in the page; only the content under a heading is replaced, and only when it changes.
   const heading = {};
   const body = {};
@@ -222,7 +240,7 @@ export function showResearch(root, id, { onShown } = {}) {
     heading.answer.scrollIntoView();
     heading.answer.focus({ preventScroll: true });
   });
-  root.replaceChildren(head, state, ...sections, bar);
+  root.replaceChildren(head, state, again, ...sections, bar);
   root.hidden = false;
 
   function fill(key, signature, build) {
@@ -240,6 +258,8 @@ export function showResearch(root, id, { onShown } = {}) {
   /** The status of the research. Its words may change at any time. */
   function renderState(next) {
     menu.hidden = next.stopped;
+    again.hidden = !next.stopped;
+    if (!next.stopped) againError.textContent = '';
     state.classList.toggle('resting', !isBusyResearch(next));
     const line = stateLine(next);
     if (status.textContent !== line) status.textContent = line;

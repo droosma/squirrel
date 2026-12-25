@@ -35,6 +35,8 @@ public class ResearchTests(Xunit.Abstractions.ITestOutputHelper output)
 
     private static string? ResearchId(JsonElement topic) => topic.GetProperty("researchId").GetString();
 
+    private static string? StoppedResearchId(JsonElement topic) => topic.GetProperty("stoppedResearchId").GetString();
+
     [Fact]
     public async Task A_research_is_started_read_changed_and_shown_on_its_topic()
     {
@@ -59,13 +61,17 @@ public class ResearchTests(Xunit.Abstractions.ITestOutputHelper output)
 
         var list = Json((await Send(client, HttpMethod.Get, "/api/topics")).Body);
         Assert.Equal(id, ResearchId(Assert.Single(list.GetProperty("topics").EnumerateArray())));
-        Assert.Equal(id, ResearchId(Json((await Send(client, HttpMethod.Get, $"/api/topics/{topicId}")).Body)));
+        var runningTopic = Json((await Send(client, HttpMethod.Get, $"/api/topics/{topicId}")).Body);
+        Assert.Equal((id, null), (ResearchId(runningTopic), StoppedResearchId(runningTopic)));
 
         var stopped = await Send(client, HttpMethod.Patch, $"/api/research/{id}", """{"stopped":true}""");
         Assert.Equal(HttpStatusCode.OK, stopped.Status);
         Assert.True(Json(stopped.Body).GetProperty("stopped").GetBoolean());
-        Assert.Null(ResearchId(Assert.Single(Json((await Send(client, HttpMethod.Get, "/api/topics")).Body).GetProperty("topics").EnumerateArray())));
-        Assert.Null(ResearchId(Json((await Send(client, HttpMethod.Get, $"/api/topics/{topicId}")).Body)));
+        var stoppedList = Assert.Single(Json((await Send(client, HttpMethod.Get, "/api/topics")).Body).GetProperty("topics").EnumerateArray());
+        var stoppedTopic = Json((await Send(client, HttpMethod.Get, $"/api/topics/{topicId}")).Body);
+        Assert.Equal((null, id), (ResearchId(stoppedList), StoppedResearchId(stoppedList)));
+        Assert.Equal((null, id), (ResearchId(stoppedTopic), StoppedResearchId(stoppedTopic)));
+        output.WriteLine($"GET /api/topics/{topicId} (stopped)\n{stoppedTopic}");
     }
 
     [Fact]

@@ -45,6 +45,7 @@
 .research-menu { position: relative; top: auto; right: auto; flex: none; }
 .research-state-line { display: flex; align-items: center; gap: 9px; margin: 0.25rem 0 0; color: var(--muted); }
 .research-state-line .lamp { margin: 0; }
+.research-again button { min-height: 2.75rem; margin-top: 0.75rem; }
 .research-state-line.resting .lamp { background: var(--groove); box-shadow: 0 0 0 1px var(--border); }
 #research .sheet { display: block; }
 #research .sheet p { margin: 0; }

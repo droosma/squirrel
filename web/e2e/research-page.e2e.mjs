@@ -409,6 +409,41 @@ test('Stop research asks first', async () => {
   assert.equal(await p.evaluate(`document.querySelector('.research-menu').hidden`), true);
 });
 
+test('a stopped research stays readable after a reload, and Start again renews it', async () => {
+  const line = (words) => p.waitFor(`document.querySelector('.research-state-line')?.textContent === '${words}'`, { what: words });
+  const offered = () => p.evaluate(`document.querySelector('.research-again button').checkVisibility()`);
+  await open();
+  assert.equal(await offered(), false);
+  await p.evaluate(`[...document.querySelectorAll('.research-menu button')].find((b) => b.textContent === 'Stop research').click()`);
+  await click('.research-dialog button[type=submit]');
+  await line('Stopped. The answer is not renewed.');
+  await p.goto(`${base}/__mock/blank`);
+  await open();
+  await line('Stopped. The answer is not renewed.');
+  assert.equal(await answerText(), 'Yes, for small daily jobs such as summaries and drafts. A laptop with 16 GB of memory is enough to start 1. For long documents a hosted model is still clearly better 5.');
+  assert.equal((await texts('.finds li')).length, 3);
+  assert.equal(await p.evaluate(`document.getElementById('ask-topic').checkVisibility()`), true);
+  assert.equal(await offered(), true);
+  await click('.research-again button');
+  await line('Working on it. This is the last answer.');
+  assert.equal(await offered(), false);
+  assert.equal(await p.evaluate(`document.querySelector('.research-menu').hidden`), false);
+  assert.equal(await p.evaluate(`document.activeElement.textContent`), 'The answer so far');
+  assert.deepEqual(mock.state.requests.filter((r) => r.method === 'PATCH').map((r) => r.body), [{ stopped: true }, { stopped: false }]);
+});
+
+test('a refused Start again says why and can be tried again', async () => {
+  research().stopped = true;
+  mock.state.research.push(...Array.from({ length: 10 }, (_, i) => ({ ...sample(), id: `other${i}`, topicId: `other${i}` })));
+  await open();
+  await click('.research-again button');
+  await p.waitFor(`document.querySelector('.research-again .error').textContent === 'You have 10 research topics that are running. Stop one first.'`, { what: 'refused' });
+  mock.state.research.length = 1;
+  await click('.research-again button');
+  await p.waitFor(`!document.querySelector('.research-again').checkVisibility()`, { what: 'started' });
+  assert.equal(await text('.research-again .error'), '');
+});
+
 test('a research that is gone, and an ended session, say so', async () => {
   await open({ live: true });
   mock.state.research = [];
