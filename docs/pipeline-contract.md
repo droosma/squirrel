@@ -674,8 +674,8 @@ New tables only (expand/contract; the previous release ignores them):
 | Table | Columns | Notes |
 |---|---|---|
 | `researches` | `id`, `owner_provider`, `owner_user_id`, `topic_id`, `question`, `status`, `stopped`, `answer` (null), `citations` (jsonb), `run_queued`, `run_again`, `run` (integer, default 0), `created_at`, `updated_at` (null), `error` (null) | `topic_id` is a foreign key to `topics`, delete cascades. Partial unique index on (`topic_id`) where not `stopped`. Index (`owner_provider`, `owner_user_id`, `created_at` desc) |
-| `research_findings` | `id`, `research_id`, `text`, `citations` (jsonb), `kind`, `origin` (`model`, `chat`), `position`, `created_at` | Foreign key to `researches`, delete cascades |
-| `research_questions` | `id`, `research_id`, `text`, `origin` (`model`, `user`), `position`, `created_at` | Foreign key to `researches`, delete cascades |
+| `research_findings` | `id`, `research_id`, `text`, `citations` (jsonb), `kind`, `origin` (`model`, `chat`), `position`, `created_at` | Foreign key to `researches`, delete cascades. Index (`research_id`) |
+| `research_questions` | `id`, `research_id`, `text`, `origin` (`model`, `user`), `position`, `created_at` | Foreign key to `researches`, delete cascades. Index (`research_id`) |
 | `research_messages` | `id`, `research_id`, `question`, `status`, `answer` (null), `citations` (jsonb), `answered` (boolean, null), `kind` (null), `kept_finding_id` (null), `created_at`, `error` (null) | Foreign key to `researches`, delete cascades. Index (`research_id`, `created_at`) |
 
 No column has a foreign key to `captures`: citations are item ids in jsonb.

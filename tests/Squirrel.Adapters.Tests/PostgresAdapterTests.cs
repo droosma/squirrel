@@ -42,7 +42,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await owner.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, users, instance_settings, instance_settings_version, setup_state");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, researches, research_findings, research_questions, research_messages, users, instance_settings, instance_settings_version, setup_state");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -117,7 +117,8 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
         var contexts = database.Contexts;
         return new UserDataStores(new PostgresUserDataStore(contexts), new PostgresCaptureStore(contexts), new PostgresContentStore(contexts),
             new PostgresStepStore(contexts), new PostgresKnowledgeStore(contexts), new PostgresReadingQueueStore(contexts, TimeProvider.System),
-            new PostgresAskStore(contexts, TimeProvider.System), new PostgresAccessTokenStore(contexts), new PostgresProcessingQueue(contexts));
+            new PostgresAskStore(contexts, TimeProvider.System), new PostgresResearchStore(contexts, TimeProvider.System), new PostgresAccessTokenStore(contexts),
+            new PostgresProcessingQueue(contexts));
     }
 
     /// <summary>#590: every table of the model with an owner column, so a new one fails here until the delete knows it.</summary>
@@ -143,7 +144,7 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
             output.WriteLine($"{table}: {count.Gone} -> {after[table].Gone}, {count.Stays} -> {after[table].Stays}");
         }
 
-        Assert.Equal(["access_tokens", "asks", "captures", "claims", "digest_runs", "entities", "links", "reading_queue", "topics", "users"], before.Keys);
+        Assert.Equal(["access_tokens", "asks", "captures", "claims", "digest_runs", "entities", "links", "reading_queue", "researches", "topics", "users"], before.Keys);
         Assert.All(before.Values, count => Assert.True(count.Gone > 0 && count.Stays > 0));
         Assert.All(after, table => Assert.Equal((0L, before[table.Key].Stays), table.Value));
     }
@@ -330,6 +331,98 @@ public class PostgresAskStoreTests(PostgresDatabase database) : AskStoreContract
 }
 
 [Trait("Backend", "Postgres")]
+public class PostgresResearchStoreTests(PostgresDatabase database) : ResearchStoreContract, IClassFixture<PostgresDatabase>
+{
+    private static readonly KnowledgeOwner Me = new("github", "1");
+    private static readonly CancellationToken Ct = CancellationToken.None;
+
+    protected override async Task<(IKnowledgeStore Knowledge, IResearchStore Research)> EmptyStoresAsync(TimeProvider time)
+    {
+        await database.TruncateAsync();
+        return (new PostgresKnowledgeStore(database.Contexts), new PostgresResearchStore(database.Contexts, time));
+    }
+
+    private async Task<(IResearchStore Store, string TopicId)> TopicAsync()
+    {
+        var (knowledge, store) = await EmptyStoresAsync(TimeProvider.System);
+        return (store, (await knowledge.CreateTopicAsync(Me, "rust", "topic", "active", null, null, Ct))!.Id);
+    }
+
+    [Fact]
+    public async Task Two_starts_at_the_same_time_on_one_topic_give_one_research()
+    {
+        var (store, topic) = await TopicAsync();
+
+        var started = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() => store.StartAsync(Me, topic, "Why?", Ct))));
+
+        Assert.Single(started, r => r is not null);
+        Assert.Single(await store.ListAsync(Me, Ct));
+    }
+
+    /// <summary>The other start is not committed when this one reads, so only the unique index can refuse the second row.</summary>
+    [Fact]
+    public async Task A_start_that_loses_at_the_unique_index_gives_null()
+    {
+        var (store, topic) = await TopicAsync();
+        await using var other = await database.Contexts.CreateDbContextAsync();
+        await using var transaction = await other.Database.BeginTransactionAsync();
+        await other.Database.ExecuteSqlAsync($"""
+            INSERT INTO researches (id, owner_provider, owner_user_id, topic_id, question, status, stopped, citations, run_queued, run_again, created_at)
+            VALUES ('first', 'github', '1', {topic}, 'Why?', 'pending', false, '[]', false, false, now())
+            """);
+
+        var second = Task.Run(() => store.StartAsync(Me, topic, "And?", Ct));
+        await AssertBlockedAsync(second);
+        await transaction.CommitAsync();
+
+        Assert.Null(await second.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.Equal("first", Assert.Single(await store.ListAsync(Me, Ct)).Id);
+    }
+
+    [Fact]
+    public async Task A_finish_and_a_request_at_the_same_time_lose_no_request()
+    {
+        var (store, topic) = await TopicAsync();
+        var id = (await store.StartAsync(Me, topic, "Why?", Ct))!.Id;
+        Assert.True(await store.RequestRunAsync(id, Ct));
+        var run = (await store.BeginRunAsync(id, Ct))!.Value;
+        await using var other = await database.Contexts.CreateDbContextAsync();
+        await using var transaction = await other.Database.BeginTransactionAsync();
+        await other.Database.ExecuteSqlAsync($"SELECT id FROM researches WHERE id = {id} FOR UPDATE");
+
+        var finish = Task.Run(() => store.FinishRunAsync(id, run, new ResearchResult(null, [], [], [], []), Ct));
+        var request = Task.Run(() => store.RequestRunAsync(id, Ct));
+        await AssertBlockedAsync(finish);
+        await AssertBlockedAsync(request);
+        await transaction.CommitAsync();
+        var jobs = await Task.WhenAll(finish, request).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Single(jobs, queue => queue);
+        Assert.Equal([id], await store.ListQueuedRunsAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Research_goes_with_its_topic_and_its_rows_with_the_research()
+    {
+        var (store, topic) = await TopicAsync();
+        var id = (await store.StartAsync(Me, topic, "Why?", Ct))!.Id;
+        Assert.True(await store.RequestRunAsync(id, Ct));
+        var run = (await store.BeginRunAsync(id, Ct))!.Value;
+        await store.FinishRunAsync(id, run, new ResearchResult("A [1].", ["a"], [new("f", ["a"], FindingKind.OneSource)], ["q?"], []), Ct);
+        await store.AddMessageAsync(Me, id, "And?", Ct);
+        await using var db = await database.Contexts.CreateDbContextAsync();
+
+        await db.Topics.Where(t => t.Id == topic).ExecuteDeleteAsync();
+
+        Assert.Equal((0, 0, 0, 0), (await db.Researches.CountAsync(), await db.ResearchFindings.CountAsync(),
+            await db.ResearchQuestions.CountAsync(), await db.ResearchMessages.CountAsync()));
+    }
+
+    private static async Task AssertBlockedAsync(Task task) =>
+        Assert.NotSame(task, await Task.WhenAny(task, Task.Delay(TimeSpan.FromMilliseconds(500))));
+}
+
+[Trait("Backend", "Postgres")]
 public class PostgresHeartbeatStoreTests(PostgresDatabase database) : HeartbeatStoreContract, IClassFixture<PostgresDatabase>
 {
     protected override async Task<IHeartbeatStore> EmptyStoreAsync()
@@ -439,7 +532,7 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         added.Remove("worker_heartbeats.media_enabled_set"); // added by HeartbeatServerSettings, a later migration (nullable)
         added.Remove("worker_heartbeats.speech_endpoint_set"); // added by HeartbeatServerSettings, a later migration (nullable)
         added.Remove("worker_heartbeats.speech_key_set"); // added by HeartbeatServerSettings, a later migration (nullable)
-        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version", "setup_state" }));
+        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version", "setup_state", "researches", "research_findings", "research_questions", "research_messages" }));
         var store = new PostgresKnowledgeStore(TestServers.Contexts(db.Database.GetConnectionString()!));
         await store.AddClaimAsync(new KnowledgeOwner("github", "1"), "a", "x", null, null, CancellationToken.None);
         // The previous release deletes an item with a plain DELETE.
@@ -607,6 +700,21 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         Assert.Equal("asks", index.Table);
         Assert.Equal(["owner_provider", "owner_user_id", "created_at"], index.Columns);
         Assert.Equal(new[] { false, false, true }, index.IsDescending);
+    }
+
+    /// <summary>#811 (expand release, CLAUDE.md): the Research migration only adds tables and indexes, so the previous release works on the new schema.</summary>
+    [Fact]
+    public void The_research_migration_only_adds_tables_and_indexes()
+    {
+        var operations = UpOperationsOf("Research");
+
+        Assert.All(operations, op => Assert.True(op is CreateTableOperation or CreateIndexOperation, $"The Research migration holds {op.GetType().Name}."));
+        var tables = operations.OfType<CreateTableOperation>().ToList();
+        Assert.Equal(["research_findings", "research_messages", "research_questions", "researches"], tables.Select(t => t.Name).Order(StringComparer.Ordinal));
+        Assert.All(operations.OfType<CreateIndexOperation>(), i => Assert.Contains(i.Table, tables.Select(t => t.Name)));
+        Assert.All(tables.SelectMany(t => t.ForeignKeys), k => Assert.Equal(ReferentialAction.Cascade, k.OnDelete));
+        var running = Assert.Single(operations.OfType<CreateIndexOperation>(), i => i.IsUnique);
+        Assert.Equal(("researches", "topic_id", "NOT stopped"), (running.Table, Assert.Single(running.Columns), running.Filter));
     }
 
     /// <summary>#585 (expand release, CLAUDE.md): the Users migration adds one table without a foreign key, and nothing else, so the previous release works on the new schema.</summary>

@@ -9,11 +9,7 @@ public abstract class UserDataStoreContract
     protected abstract Task<UserDataStores> EmptyStoresAsync();
 
     protected sealed record UserDataStores(IUserDataStore UserData, ICaptureStore Items, IContentStore Content, IStepStore Steps, IKnowledgeStore Knowledge,
-        IReadingQueueStore ReadingQueue, IAskStore Asks, IAccessTokenStore Tokens, IProcessingQueue Queue)
-    {
-        /// <summary>Null only for an adapter that has no research store yet.</summary>
-        public IResearchStore? Research { get; init; }
-    }
+        IReadingQueueStore ReadingQueue, IAskStore Asks, IResearchStore Research, IAccessTokenStore Tokens, IProcessingQueue Queue);
 
     protected static readonly ItemOwner Gone = new("github", "1");
 
@@ -25,14 +21,10 @@ public abstract class UserDataStoreContract
     private static readonly DateTimeOffset Now = new(2026, 12, 23, 12, 0, 0, TimeSpan.Zero);
 
     /// <summary>The ids of what <see cref="FillAsync"/> stored for one user.</summary>
-    protected sealed record Filled(string ItemId, string TopicId, string EntityId, string AskId, string RunId)
+    protected sealed record Filled(string ItemId, string TopicId, string EntityId, string AskId, string RunId, string ResearchId, string MessageId)
     {
-        public string? ResearchId { get; init; }
-
-        public string? MessageId { get; init; }
-
         /// <summary>The queued job ids, in the order of their enqueue.</summary>
-        public IReadOnlyList<string> JobIds => ResearchId is null ? [ItemId, AskId, RunId] : [ItemId, AskId, RunId, ResearchId, MessageId!];
+        public IReadOnlyList<string> JobIds => [ItemId, AskId, RunId, ResearchId, MessageId];
     }
 
     /// <summary>Gives the user one row of every kind.</summary>
@@ -59,17 +51,12 @@ public abstract class UserDataStoreContract
         await stores.Queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Captured), Ct);
         await stores.Queue.EnqueueAsync(new ProcessingMessage(ask.Id, ProcessingReason.Ask, Kind: JobKinds.Ask), Ct);
         await stores.Queue.EnqueueAsync(new ProcessingMessage(run.Id, ProcessingReason.Reprocess, Kind: JobKinds.TopicDigest), Ct);
-        var filled = new Filled(id, topic.Id, entity.Id, ask.Id, run.Id);
-        if (stores.Research is not { } research)
-        {
-            return filled;
-        }
-
+        var research = stores.Research;
         var started = (await research.StartAsync(graph, topic.Id, "What is new?", Ct))!;
         var message = (await research.AddMessageAsync(graph, started.Id, "Why?", Ct))!;
         await stores.Queue.EnqueueAsync(new ProcessingMessage(started.Id, ProcessingReason.ResearchRun, Kind: JobKinds.ResearchRun), Ct);
         await stores.Queue.EnqueueAsync(new ProcessingMessage(message.Id, ProcessingReason.ResearchChat, Kind: JobKinds.ResearchChat), Ct);
-        return filled with { ResearchId = started.Id, MessageId = message.Id };
+        return new Filled(id, topic.Id, entity.Id, ask.Id, run.Id, started.Id, message.Id);
     }
 
     private static async Task<List<string>> ClaimAllAsync(IProcessingQueue queue)
@@ -97,11 +84,8 @@ public abstract class UserDataStoreContract
         Assert.NotNull(await stores.Knowledge.GetDigestRunAsync(graph, filled.RunId, Ct));
         Assert.NotNull(await stores.Asks.GetAsync(owner, filled.AskId, Ct));
         Assert.Single(await stores.Tokens.ListAsync(owner.Provider, owner.UserId, Ct));
-        if (stores.Research is { } research)
-        {
-            Assert.NotNull(await research.GetAsync(graph, filled.ResearchId!, Ct));
-            Assert.NotNull(await research.GetMessageForWorkerAsync(filled.MessageId!, Ct));
-        }
+        Assert.NotNull(await stores.Research.GetAsync(graph, filled.ResearchId, Ct));
+        Assert.NotNull(await stores.Research.GetMessageForWorkerAsync(filled.MessageId, Ct));
     }
 
     [Fact]
@@ -125,11 +109,8 @@ public abstract class UserDataStoreContract
         Assert.Null(await stores.Knowledge.GetLatestDigestRunAsync(graph, Ct));
         Assert.Null(await stores.Asks.GetForWorkerAsync(gone.AskId, Ct));
         Assert.Empty(await stores.Tokens.ListAsync(Gone.Provider, Gone.UserId, Ct));
-        if (stores.Research is { } research)
-        {
-            Assert.Null(await research.GetForWorkerAsync(gone.ResearchId!, Ct));
-            Assert.Null(await research.GetMessageForWorkerAsync(gone.MessageId!, Ct));
-        }
+        Assert.Null(await stores.Research.GetForWorkerAsync(gone.ResearchId, Ct));
+        Assert.Null(await stores.Research.GetMessageForWorkerAsync(gone.MessageId, Ct));
 
         await AssertKeptAsync(stores, Stays, stays);
         Assert.Equal(stays.JobIds, await ClaimAllAsync(stores.Queue));

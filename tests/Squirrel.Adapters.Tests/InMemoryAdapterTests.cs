@@ -138,9 +138,8 @@ public class InMemoryUserDataStoreTests : UserDataStoreContract
         var provider = services.BuildServiceProvider();
         return Task.FromResult(new UserDataStores(provider.GetRequiredService<IUserDataStore>(), provider.GetRequiredService<ICaptureStore>(),
             provider.GetRequiredService<IContentStore>(), provider.GetRequiredService<IStepStore>(), provider.GetRequiredService<IKnowledgeStore>(),
-            provider.GetRequiredService<IReadingQueueStore>(), provider.GetRequiredService<IAskStore>(), provider.GetRequiredService<IAccessTokenStore>(),
-            provider.GetRequiredService<IProcessingQueue>())
-        { Research = provider.GetRequiredService<IResearchStore>() });
+            provider.GetRequiredService<IReadingQueueStore>(), provider.GetRequiredService<IAskStore>(), provider.GetRequiredService<IResearchStore>(),
+            provider.GetRequiredService<IAccessTokenStore>(), provider.GetRequiredService<IProcessingQueue>()));
     }
 }
 

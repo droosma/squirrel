@@ -14,22 +14,28 @@ public sealed class PostgresUserDataStore(IDbContextFactory<SquirrelDbContext> f
         var captures = db.Captures.Where(c => c.OwnerProvider == provider && c.OwnerUserId == userId);
         var asks = db.Asks.Where(a => a.OwnerProvider == provider && a.OwnerUserId == userId);
         var runs = db.DigestRuns.Where(r => r.Provider == provider && r.UserId == userId);
+        var researches = db.Researches.Where(r => r.OwnerProvider == provider && r.OwnerUserId == userId);
+        var messages = db.ResearchMessages.Where(m => researches.Any(r => r.Id == m.ResearchId));
 
         // Lock the captures before anything else: this waits for the holds of PostgresKnowledgeStore.HoldItemAsync, so the
         // statements below see what was written under them. A later hold waits for the commit and finds no item.
         await db.Database.ExecuteSqlAsync($"SELECT id FROM captures WHERE owner_provider = {provider} AND owner_user_id = {userId} FOR UPDATE", ct);
 
-        // The jobs first: they name their item, ask or digest run, and the queue has no owner column.
+        // The jobs first: they name their item, ask, research, message or digest run, and the queue has no owner column.
         await db.QueueJobs.Where(j =>
                 (j.Kind == null && captures.Any(c => c.Id == j.ItemId))
                 || (j.Kind == JobKinds.Ask && asks.Any(a => a.Id == j.ItemId))
-                || (j.Kind == JobKinds.TopicDigest && runs.Any(r => r.Id == j.ItemId)))
+                || (j.Kind == JobKinds.TopicDigest && runs.Any(r => r.Id == j.ItemId))
+                || (j.Kind == JobKinds.ResearchRun && researches.Any(r => r.Id == j.ItemId))
+                || (j.Kind == JobKinds.ResearchChat && messages.Any(m => m.Id == j.ItemId)))
             .ExecuteDeleteAsync(ct);
 
         // Claims before entities: a claim refers to its subject. Aliases go with their entity.
         await db.Links.Where(l => l.Provider == provider && l.UserId == userId).ExecuteDeleteAsync(ct);
         await db.Claims.Where(c => c.Provider == provider && c.UserId == userId).ExecuteDeleteAsync(ct);
         await db.Entities.Where(e => e.Provider == provider && e.UserId == userId).ExecuteDeleteAsync(ct);
+        // Findings, questions and messages go with their research (foreign keys).
+        await researches.ExecuteDeleteAsync(ct);
         await db.Topics.Where(t => t.Provider == provider && t.UserId == userId).ExecuteDeleteAsync(ct);
         await runs.ExecuteDeleteAsync(ct);
         await db.ReadingQueue.Where(q => q.OwnerProvider == provider && q.OwnerUserId == userId).ExecuteDeleteAsync(ct);
