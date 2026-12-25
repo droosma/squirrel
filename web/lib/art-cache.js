@@ -13,6 +13,21 @@ export function artCacheName(number) {
   return `squirrel-art-${number}`;
 }
 
+export async function keepArt(url, cacheStorage) {
+  const { pathname, search } = new URL(url);
+  if (artNumberOf(pathname) !== String(ART_NUMBER) || search) return;
+  const cache = await cacheStorage.open(artCacheName(ART_NUMBER)).catch(() => null);
+  if (!cache || await cache.match(pathname).catch(() => null)) return;
+  await cache.add(pathname).catch(() => {});
+}
+
+export function keepLoadedArt({ cacheStorage = globalThis.caches, Observer = globalThis.PerformanceObserver } = {}) {
+  if (!cacheStorage || !Observer) return;
+  new Observer((list) => {
+    for (const entry of list.getEntries()) keepArt(entry.name, cacheStorage);
+  }).observe({ type: 'resource', buffered: true });
+}
+
 /** The caches that activate deletes: all but the shell cache of this version and the art cache of this number. */
 export function isStaleCache(key, shellCache) {
   return key !== shellCache && key !== artCacheName(ART_NUMBER);

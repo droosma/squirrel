@@ -309,3 +309,27 @@ test('a cached file is served without starting a stopped worker', async () => {
   await sleep(500); // the worker reports arrive after the responses
   assert.deepEqual(workerStates.slice(from).filter((state) => /\/(starting|running) /.test(state)), [], 'the worker stays stopped');
 });
+
+test('a cached file does not reach a running worker; a missing picture comes back into the art cache', async () => {
+  await host.stop(); // the test before stopped it, unless that test failed early
+  await start();
+  await p.goto(`${base}/index.html`);
+  await p.waitFor(`caches.match('/art/1/wood.webp').then(Boolean)`, { what: 'picture in the art cache' });
+  const paths = ['/app.css', '/lib/update.js', '/fonts/fraunces-400-italic.woff2', '/art/1/wood.webp'];
+  const sources = new Map();
+  let recording = true;
+  browser.onEvent((msg) => {
+    if (!recording || msg.sessionId !== p.sessionId || msg.method !== 'Network.responseReceived') return;
+    const { url, serviceWorkerRouterInfo } = msg.params.response;
+    if (msg.params.type === 'Fetch') sources.set(url.slice(base.length), serviceWorkerRouterInfo?.actualSourceType ?? 'fetch-event');
+  });
+  await browser.send('Network.enable', {}, p.sessionId);
+  await p.evaluate(`Promise.all(${js(paths)}.map((path) => fetch(path, { cache: 'no-store' }).then((r) => r.blob()).then(() => true)))`);
+  await sleep(500);
+  recording = false;
+  assert.deepEqual(Object.fromEntries(sources), Object.fromEntries(paths.map((path) => [path, 'cache'])));
+
+  await p.evaluate(`caches.open('squirrel-art-1').then((c) => c.delete('/art/1/wood.webp'))`);
+  await p.evaluate(`fetch('/art/1/wood.webp').then((r) => r.blob()).then(() => true)`);
+  await p.waitFor(`caches.match('/art/1/wood.webp').then(Boolean)`, { what: 'picture back in the art cache' });
+});

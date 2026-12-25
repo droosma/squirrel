@@ -1,0 +1,1 @@
+- An app update no longer stays waiting when a picture or font loads at the moment the new version takes over (#842).

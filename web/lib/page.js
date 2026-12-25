@@ -1,5 +1,6 @@
 // Shared page code: service worker registration, sync triggers, login state.
 // All text from the API, the share or /.auth/me is set with textContent (D21).
+import { keepLoadedArt } from './art-cache.js';
 import { flushDrafts } from './draft.js';
 import { SYNC_TAG } from './sync.js';
 import { openTokenDialog } from './token-dialog.js';
@@ -16,6 +17,7 @@ export const LOGOUT_URL = '/.auth/logout';
  */
 export function startServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
+  keepLoadedArt();
   const registered = navigator.serviceWorker.register('/sw.js', { type: 'module', scope: '/', updateViaCache: 'none' });
   // No sync message to an old worker that is being replaced: it would start it again and delay the switch (sw.js).
   // After the reload, the new page asks for the sync.

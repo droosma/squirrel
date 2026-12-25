@@ -89,9 +89,9 @@ const NAVIGATION_TIMEOUT_MS = 3000;
 // /icons/ holds only the favicon and the manifest icons.
 const NETWORK_ROUTES = ['/api/*', '/.auth/*', '/health', '/icons/*'];
 
-// The requests this worker answers from a cache must not start it during a switch either (D53). While it does not
-// run, the browser takes them from that cache itself; on a miss, from the network. Not the pages: a navigation starts
-// the worker, so on a normal load it runs and the rules of the fetch handler apply.
+// The requests this worker answers from a cache must not reach it either (D53), also while it runs: a request that
+// arrives while Chromium stops it starts it again (#842). The browser takes them from that cache itself; on a miss,
+// from the network. Not the pages: a navigation starts the worker, so the rules of the fetch handler apply to them.
 const CACHE_ROUTES = [
   // Only with a known version: with an unknown one the network comes first. search '': the cache has bare paths.
   ...(VERSIONED ? SHELL_FILES.filter((path) => path !== '/' && !path.endsWith('.html'))
@@ -106,7 +106,7 @@ function addStaticRoutes(event) {
   return Promise.all([
     add(NETWORK_ROUTES.map((pathname) => ({ condition: { urlPattern: new URLPattern({ pathname }) }, source: 'network' }))),
     add(CACHE_ROUTES.map(({ urlPattern, cacheName }) => ({
-      condition: { urlPattern: new URLPattern(urlPattern), runningStatus: 'not-running' }, source: { cacheName },
+      condition: { urlPattern: new URLPattern(urlPattern) }, source: { cacheName },
     }))),
   ]);
 }

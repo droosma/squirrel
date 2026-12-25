@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { artCacheName, artResponse, isStaleCache } from '../lib/art-cache.js';
+import { artCacheName, artResponse, isStaleCache, keepArt, keepLoadedArt } from '../lib/art-cache.js';
 import { cacheNameFor, routeFor } from '../lib/sw-rules.js';
 
 const route = (over) => routeFor({ method: 'GET', pathname: '/art/1/wood.webp', sameOrigin: true, versioned: true, ...over });
@@ -62,4 +62,58 @@ test('activate: a new app version drops the old shell cache and keeps the art ca
   const shell = cacheNameFor('bbbbbbbbbbbb');
   const keys = [cacheNameFor('aaaaaaaaaaaa'), shell, artCacheName(1), artCacheName(0), artCacheName(2)];
   assert.deepEqual(keys.filter((key) => isStaleCache(key, shell)), ['squirrel-aaaaaaaaaaaa', 'squirrel-art-0', 'squirrel-art-2']);
+});
+
+function addingCaches({ cached = [], add = async () => {} } = {}) {
+  const added = [];
+  const opened = [];
+  return {
+    added,
+    opened,
+    async open(name) {
+      opened.push(name);
+      return {
+        match: async (path) => (cached.includes(path) ? new Response('picture') : undefined),
+        add: async (path) => { added.push(path); await add(); },
+      };
+    },
+  };
+}
+
+const wood = 'https://squirrel.example/art/1/wood.webp';
+
+test('a picture the page loaded goes into the art cache once', async () => {
+  const missing = addingCaches();
+  await keepArt(wood, missing);
+  assert.deepEqual(missing.opened, [artCacheName(1)]);
+  assert.deepEqual(missing.added, ['/art/1/wood.webp']);
+  const present = addingCaches({ cached: ['/art/1/wood.webp'] });
+  await keepArt(wood, present);
+  assert.deepEqual(present.added, []);
+});
+
+test('only a plain path of the current art number goes into the art cache', async () => {
+  const storage = addingCaches();
+  for (const path of ['/art/2/wood.webp', '/art/1/stashed.webp?3', '/app.css']) await keepArt(`https://squirrel.example${path}`, storage);
+  assert.deepEqual(storage.opened, []);
+});
+
+test('a broken Cache Storage or a failed download of a picture does not reject', async () => {
+  await keepArt(wood, { open: async () => { throw new Error('quota'); } });
+  await keepArt(wood, addingCaches({ add: async () => { throw new TypeError('Failed to fetch'); } }));
+});
+
+test('the page watches its loaded resources, also the earlier ones', async () => {
+  const storage = addingCaches();
+  let options;
+  let report;
+  class Observer {
+    constructor(callback) { report = callback; }
+    observe(o) { options = o; }
+  }
+  keepLoadedArt({ cacheStorage: storage, Observer });
+  assert.deepEqual(options, { type: 'resource', buffered: true });
+  report({ getEntries: () => [{ name: wood }] });
+  await new Promise(setImmediate);
+  assert.deepEqual(storage.added, ['/art/1/wood.webp']);
 });
