@@ -28,9 +28,9 @@
 
   <ItemGroup>
     <PackageReference Include="AspNet.Security.OAuth.GitHub" Version="10.1.0" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.15" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" />
     <PackageReference Include="Microsoft.IdentityModel.Validators" Version="8.25.0" />
-    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" /> <!-- pin: transitive 10.0.2 to 10.0.15 has GHSA-jhxf-6qff-p2jg -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" /> <!-- pin: transitive 10.0.2 to 10.0.15 has GHSA-jhxf-6qff-p2jg -->
   </ItemGroup>
 
 </Project>
