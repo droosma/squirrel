@@ -180,92 +180,99 @@ test('without a socket the page polls', async () => {
   await p.waitFor(`document.querySelector('[data-section="answer"] .said')?.textContent === 'Polled 1.'`, { what: 'the polled answer' });
 });
 
-test('a new answer does not move the reader, and the focus stays', async () => {
+const LONGER = `${'A much longer answer that needs more lines than the old one. '.repeat(12)}[1]`;
+const topOf = (selector) => p.evaluate(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().top`);
+const barText = () => text('.research-new');
+const offered = () => p.waitFor(`document.querySelector('.research-new').textContent !== ''`, { what: 'the bar' });
+const showIt = () => click('.research-new button');
+const shownAnswer = (start) => p.waitFor(`document.querySelector('[data-section="answer"] .said').textContent.startsWith(${JSON.stringify(start)})`, { what: start });
+const activeText = () => p.evaluate(`document.activeElement.textContent`);
+const newAnswer = (patch = {}) => change({ answer: LONGER, citations: ['l1'], ...patch });
+
+test('at the top without focus a new answer shows at once, with no bar', async () => {
+  await open({ live: true });
+  assert.equal(await barText(), '');
+  newAnswer();
+  await shownAnswer('A much longer');
+  assert.equal(await barText(), '');
+  assert.equal(await p.evaluate(`scrollY`), 0);
+});
+
+for (const [name, target] of [
+  ['the findings', '.finds li:nth-child(2)'],
+  ['the sources', 'li.source:nth-child(3)'],
+  ['the topic lists', '#topic-lists section:last-child li'],
+]) {
+  test(`a reader of ${name} keeps the text, the place and the focus until "Show it"`, async () => {
+    await view(390, 400);
+    await open({ live: true });
+    await p.evaluate(`document.fonts.ready.then(() => true)`);
+    await p.evaluate(`document.querySelector('${target}').scrollIntoView({ block: 'start' })`);
+    const state = () => p.evaluate(`({ scroll: scrollY, top: document.querySelector('${target}').getBoundingClientRect().top, text: document.querySelector('#topic-page [data-section="answer"]').textContent + document.querySelector('.finds').textContent + document.querySelector('[data-section="sources"]').textContent, focus: document.activeElement.tagName })`);
+    const before = await state();
+    assert.ok(before.scroll > 0);
+    newAnswer({ findings: [...research().findings, finding('f4', 'A fourth finding [1]', ['l1'], 'one-source')] });
+    await offered();
+    assert.equal(await barText(), 'A new answer is readyShow it');
+    assert.equal(await p.evaluate(`document.querySelector('.research-new').getAttribute('role')`), 'status');
+    assert.equal(await p.evaluate(`document.querySelector('.research-new').getBoundingClientRect().bottom === innerHeight`), true);
+    assert.deepEqual(await state(), before);
+    await showIt();
+    assert.match(await answerText(), /^A much longer/);
+    assert.equal((await texts('.finds li')).length, 4);
+    assert.equal(await activeText(), 'The answer so far');
+    const top = await topOf('[data-section="answer"] h2');
+    assert.ok(top >= 0 && top < 100, `the heading at ${top}`);
+    assert.equal(await barText(), '');
+  });
+}
+
+test('focus in the research view holds a new answer, also at the top', async () => {
+  await view(1280, 1200);
   await open({ live: true });
   const MARKER = `document.querySelector('[data-section="found"] li:nth-child(2) button.number')`;
-  await p.evaluate(`${MARKER}.focus({ preventScroll: true }); ${MARKER}.scrollIntoView({ block: 'center' })`);
-  const before = await p.evaluate(`({ top: ${MARKER}.getBoundingClientRect().top, scroll: scrollY })`);
-  assert.ok(before.scroll > 0);
-  const longer = `${'A much longer answer that needs more lines than the old one. '.repeat(12)}[1]`;
-  await p.evaluate(`window.old = ${MARKER}`);
-  change({ answer: longer, citations: ['l1'], findings: renewed() });
-  await p.waitFor(`document.querySelector('[data-section="answer"] .said').textContent.startsWith('A much longer')`, { what: 'the new answer' });
-  assert.equal(await p.evaluate(`window.old.isConnected`), false);
-  assert.equal(await p.evaluate(`document.activeElement === ${MARKER}`), true);
-  assert.ok(Math.abs(await p.evaluate(`${MARKER}.getBoundingClientRect().top`) - before.top) < 2);
-  assert.ok(await p.evaluate(`scrollY`) > before.scroll);
+  await p.evaluate(`window.old = ${MARKER}; window.old.focus({ preventScroll: true })`);
+  newAnswer({ findings: research().findings.map((f) => ({ ...f, text: `Still so: ${f.text}` })) });
+  await offered();
+  assert.equal(await p.evaluate(`scrollY`), 0);
+  assert.equal(await p.evaluate(`document.activeElement === window.old`), true);
+  assert.match(await answerText(), /^Yes, for small daily jobs/);
 });
 
-const LONGER = `${'A much longer answer that needs more lines than the old one. '.repeat(12)}[1]`;
-const renewed = () => research().findings.map((f) => ({ ...f, id: `${f.id}-new`, text: `Still so: ${f.text}` }));
-const topOf = (selector) => p.evaluate(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().top`);
-const newAnswer = async (patch = {}) => {
-  change({ answer: LONGER, citations: ['l1'], ...patch });
-  await p.waitFor(`document.querySelector('[data-section="answer"] .said').textContent.startsWith('A much longer')`, { what: 'the new answer' });
-};
-
-test('a new answer does not move a reader of the topic lists', async () => {
-  await view(390, 300);
+test('the state line changes while the text waits', async () => {
+  await view(390, 400);
   await open({ live: true });
-  const ENTRY = '#topic-lists section:last-child li';
-  await p.evaluate(`document.querySelector('${ENTRY}').scrollIntoView({ block: 'start' })`);
-  assert.equal(await p.evaluate(`[...document.querySelectorAll('#research [data-place]')].some((n) => { const top = n.getBoundingClientRect().top; return top >= 0 && top < innerHeight; })`), false);
-  const before = await topOf(ENTRY);
-  await newAnswer();
-  assert.ok(Math.abs(await topOf(ENTRY) - before) < 2);
+  await p.evaluate(`scrollTo(0, 500)`);
+  newAnswer({ status: 'running' });
+  await offered();
+  assert.equal(await text('.research-state-line'), 'Working on it. This is the last answer.');
 });
 
-test('new findings with new ids do not move the reader of a long list', async () => {
-  research().findings = Array.from({ length: 30 }, (_, i) => finding(`f${i}`, `Finding number ${i} [1]`, ['l1'], 'one-source'));
-  await view(390, 500);
+test('a new status without new text brings no bar', async () => {
+  await view(390, 400);
   await open({ live: true });
-  const ROW = '.finds li:nth-child(15)';
-  await p.evaluate(`document.querySelector('${ROW}').scrollIntoView({ block: 'start' })`);
-  const before = await topOf(ROW);
-  await newAnswer({ findings: renewed() });
-  assert.ok(Math.abs(await topOf(ROW) - before) < 2);
+  await p.evaluate(`scrollTo(0, 500)`);
+  change({ status: 'pending' });
+  await p.waitFor(`document.querySelector('.research-state-line').textContent.startsWith('Working on it')`, { what: 'the state' });
+  assert.equal(await barText(), '');
+  assert.equal(await p.evaluate(`scrollY`), 500);
 });
 
-test('a longer answer after its last marker does not move the findings', async () => {
-  await view(390, 600);
+test('of two new answers "Show it" shows the last one, with the keyboard only', async () => {
+  await view(390, 400);
   await open({ live: true });
-  const MARKER = '[data-section="answer"] button.number:last-of-type';
-  const HEADING = '[data-section="found"] h2';
-  await p.evaluate(`document.fonts.ready.then(() => true)`);
-  await p.evaluate(`scrollBy(0, document.querySelector('${MARKER}').getBoundingClientRect().top - 1)`);
-  assert.equal(await p.evaluate(`document.querySelector('[data-section="answer"] h2').getBoundingClientRect().top < 0`), true);
-  const before = await topOf(HEADING);
-  assert.ok(before > 0 && before < 600);
-  const longer = `${research().answer}${' And this sentence was added later.'.repeat(8)}`;
-  change({ answer: longer });
-  await p.waitFor(`document.querySelector('[data-section="answer"] .said').textContent.endsWith('added later.')`, { what: 'the new answer' });
-  assert.ok(Math.abs(await topOf(HEADING) - before) < 2);
-});
-
-const noMarkStartsInView = () => p.evaluate(`![...document.querySelectorAll('#topic-page [data-place]')].some((n) => { const top = n.getBoundingClientRect().top; return top >= 0 && top < innerHeight; })`);
-
-test('a reader in the middle of a tall source card stays there', async () => {
-  research().sources = SOURCES.map((s) => (s.id === 'l3' ? { ...s, summary: 'A long summary of this source. '.repeat(60) } : s));
-  await view(390, 300);
-  await open({ live: true });
-  const CARD = 'li.source:nth-child(3)';
-  await p.evaluate(`document.fonts.ready.then(() => true)`);
-  await p.evaluate(`scrollBy(0, document.querySelector('${CARD} .summary').getBoundingClientRect().top + 200)`);
-  assert.equal(await noMarkStartsInView(), true);
-  const before = await topOf(CARD);
-  await newAnswer();
-  assert.ok(Math.abs(await topOf(CARD) - before) < 2);
-});
-
-test('a reader of a long list of open questions stays there', async () => {
-  research().questions = Array.from({ length: 30 }, (_, i) => ({ id: `q${i}`, text: `Open question number ${i}?`, origin: 'model' }));
-  await view(390, 300);
-  await open({ live: true });
-  const ROW = '.open-questions li:nth-child(15)';
-  await p.evaluate(`document.querySelector('${ROW}').scrollIntoView({ block: 'start' })`);
-  const before = await topOf(ROW);
-  await newAnswer({ questions: research().questions.map((q) => ({ ...q, id: `${q.id}-new`, text: `${q.text} Still open.` })) });
-  assert.ok(Math.abs(await topOf(ROW) - before) < 2);
+  await p.evaluate(`scrollTo(0, 500)`);
+  newAnswer();
+  await offered();
+  await p.evaluate(`document.querySelector('.research-new button').focus({ preventScroll: true }); window.show = document.activeElement`);
+  change({ status: 'running' });
+  change({ status: 'ready', answer: 'The last answer [1].' });
+  await p.waitFor(`document.querySelector('.research-state-line').textContent === 'Answer ready'`, { what: 'the second answer' });
+  assert.equal(await p.evaluate(`document.activeElement === window.show`), true);
+  await new Promise((r) => setTimeout(r, 200));
+  for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : '' }, p.sessionId);
+  await shownAnswer('The last answer');
+  assert.equal(await activeText(), 'The answer so far');
 });
 
 test('a source that is replaced by another item with the same title gets a new button', async () => {
@@ -277,18 +284,6 @@ test('a source that is replaced by another item with the same title gets a new b
   await p.waitFor(`document.querySelector('li.source a[href="/index.html?item=l9"]') !== null`, { what: 'the new source' });
   await click('[data-section="found"] li:nth-child(2) button.number');
   await p.waitFor(`location.search === '?item=l9'`, { what: 'the page of the new link' });
-});
-
-test('at the top of the page a focused marker stays in its place', async () => {
-  await view(1280, 1200);
-  await open({ live: true });
-  const MARKER = '[data-section="found"] li:nth-child(2) button.number';
-  await p.evaluate(`document.querySelector('${MARKER}').focus({ preventScroll: true })`);
-  assert.equal(await p.evaluate(`scrollY`), 0);
-  const before = await topOf(MARKER);
-  await newAnswer({ findings: renewed() });
-  assert.equal(await p.evaluate(`document.activeElement === document.querySelector('${MARKER}')`), true);
-  assert.ok(Math.abs(await topOf(MARKER) - before) < 2);
 });
 
 test('a source that could not be read and is deleted later loses its button', async () => {
@@ -310,23 +305,17 @@ test('a first read that fails says so, and the page tries again', async () => {
   await p.waitFor(`document.querySelector('.research-state-line').textContent === 'Answer ready'`, { what: 'the research' });
 });
 
-test('an unchanged answer keeps the scroll position', async () => {
-  await open({ live: true });
-  await p.evaluate(`scrollTo(0, 300)`);
-  const scroll = await p.evaluate(`scrollY`);
-  change({ status: 'pending' });
-  await p.waitFor(`document.querySelector('.research-state-line').textContent.startsWith('Working on it')`, { what: 'the state' });
-  assert.equal(await p.evaluate(`scrollY`), scroll);
-});
-
-test('Change the question sends the new one', async () => {
+test('Change the question sends the new one, and it shows at once, also for a reader who is not at the top', async () => {
+  await view(390, 400);
   await open();
+  await p.evaluate(`scrollTo(0, 500)`);
   await click('.research-menu summary');
   await p.evaluate(`[...document.querySelectorAll('.research-menu button')].find((b) => b.textContent === 'Change the question').click()`);
   assert.equal(await p.evaluate(`document.querySelector('.research-dialog input').value`), 'Can I run a useful AI model at home?');
   await p.evaluate(`document.querySelector('.research-dialog input').value = 'Which computer should I buy?'`);
   await click('.research-dialog button[type=submit]');
   await p.waitFor(`document.querySelector('#research h1').textContent === 'Which computer should I buy?'`, { what: 'the new question' });
+  assert.equal(await barText(), '');
   assert.deepEqual(mock.state.requests.filter((r) => r.method === 'PATCH').map((r) => [r.path, r.body]), [['/api/research/res1', { question: 'Which computer should I buy?' }]]);
 });
 
@@ -394,4 +383,14 @@ test('screenshots', { skip: !process.env.SHOT }, async () => {
       await writeFile(`${process.env.SHOT}research-${width}-${scheme}.png`, Buffer.from(data, 'base64'));
     }
   }
+  await view(390);
+  await emulate('light');
+  await open({ live: true });
+  await p.evaluate(`document.fonts.ready.then(() => true)`);
+  await p.evaluate(`document.querySelector('[data-section="found"]').scrollIntoView()`);
+  change({ answer: 'A newer answer [1].' });
+  await offered();
+  await new Promise((r) => setTimeout(r, 700));
+  const { data } = await browser.send('Page.captureScreenshot', { format: 'png' }, p.sessionId);
+  await writeFile(`${process.env.SHOT}research-bar.png`, Buffer.from(data, 'base64'));
 });

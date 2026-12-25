@@ -36,8 +36,7 @@
 @media (prefers-color-scheme: dark) { .research-dialog { background: linear-gradient(var(--card), var(--card2)); } }
 @media (prefers-reduced-motion: reduce) { .research-dialog { animation: none; } }
 
-/* The research page. research.js keeps the reader in place, so the browser must not do it too. */
-html:has(#research:not([hidden])) { overflow-anchor: none; }
+/* The research page. */
 #research { overflow-wrap: anywhere; }
 #research h2 { margin: 1.5rem 0 0.5rem; font-size: 1.25rem; color: var(--fg); }
 #research h2:focus { outline: none; }
@@ -55,6 +54,11 @@ html:has(#research:not([hidden])) { overflow-anchor: none; }
 .finds li, .open-questions li { padding: 0.75rem 0; border-top: 1px solid var(--border); }
 :is(.finds, .open-questions) li:first-child { border: 0; padding-top: 0; }
 :is(.finds, .open-questions) li:last-child { padding-bottom: 0; }
+.research-new { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.75rem; padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--card); }
+.research-new:empty { padding: 0; border: 0; }
+.research-new button { min-height: 2.75rem; }
+/* The end of the page can scroll clear of the bar. */
+#topic-page:has(.research-new:not(:empty)) { padding-bottom: 6rem; }
 .number { display: inline-grid; place-items: center; min-width: 1.5rem; min-height: 1.5rem; padding: 0 0.3rem; margin: 0 1px; border: 1px solid var(--border); border-radius: 7px; background: var(--card); color: var(--leaf); font: 700 0.8125rem/1 system-ui, sans-serif; vertical-align: 1px; }
 /* A marker is small: the area around it takes the tap too. */
 button.number { --raise: none; --press: none; position: relative; text-shadow: none; }

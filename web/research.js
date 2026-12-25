@@ -107,7 +107,14 @@ function openStopDialog({ opener, send, done }) {
 export function showResearch(root, id) {
   let research = null;
   let renders = 0;
+  let waiting = null; // a new version that the reader did not ask to see yet
+  let asked = false; // the reader changed the research on this page, so the next version renders at once
   const extras = new Map(); // the cited items that `sources` does not list: a source, or null when deleted
+
+  const own = (next) => {
+    asked = true;
+    follower.set(next);
+  };
 
   const follower = followResearch({
     id,
@@ -118,7 +125,7 @@ export function showResearch(root, id) {
         const source = await readSource(item);
         if (source !== undefined) extras.set(item, source);
       }));
-      if (current === renders) keepPlace(() => render(next));
+      if (current === renders) arrive(next);
     },
     onRetry: () => { status.textContent = 'Could not load the research. Trying again.'; },
     onError: (error) => {
@@ -144,12 +151,12 @@ export function showResearch(root, id) {
         value: research.question,
         submit: 'Change the question',
         send: (text) => changeResearch(id, { question: text }),
-        done: follower.set,
+        done: own,
       });
     }),
     button('secondary', 'Stop research', () => {
       closeMenu();
-      openStopDialog({ opener: () => (research.stopped ? heading.answer : summary), send: () => changeResearch(id, { stopped: true }), done: follower.set });
+      openStopDialog({ opener: () => (research.stopped ? heading.answer : summary), send: () => changeResearch(id, { stopped: true }), done: own });
     }),
   );
   panel.append(actions);
@@ -178,26 +185,31 @@ export function showResearch(root, id) {
     const section = el('section');
     heading[key] = el('h2', '', label);
     heading[key].tabIndex = -1;
-    heading[key].dataset.place = key;
     body[key] = el('div');
     section.dataset.section = key;
     section.append(heading[key], body[key]);
     return section;
   });
-  root.replaceChildren(head, state, ...sections);
+  // The bar is over the page, so that it moves nothing. It stays in the page, so that a screen reader hears its text.
+  const bar = el('div', 'research-new');
+  bar.setAttribute('role', 'status');
+  const show = button('', 'Show it', () => {
+    renderNow(waiting);
+    heading.answer.scrollIntoView();
+    heading.answer.focus({ preventScroll: true });
+  });
+  root.replaceChildren(head, state, ...sections, bar);
   root.hidden = false;
 
-  function fill(key, data, build) {
-    const signature = JSON.stringify(data);
+  function fill(key, signature, build) {
     if (shown[key] === signature) return;
     shown[key] = signature;
     body[key].replaceChildren(...build());
   }
 
   /** The text of a statement with one button per marker. */
-  function cited(text, citations, numbers, scope) {
+  function cited(text, citations, numbers) {
     const p = el('p', 'said');
-    let marker = 0;
     p.append(...citedParts(text, citations).map((part) => {
       if (!part.id) return part.text;
       const { n, source } = numbers.get(part.id);
@@ -208,8 +220,6 @@ export function showResearch(root, id) {
       }
       const open = button('number', String(n), () => location.assign(itemHref(part.id)));
       open.setAttribute('aria-label', source.title || `Source ${n}`);
-      open.dataset.place = `${scope}:${marker++}:${part.id}`;
-      open.dataset.source = part.id;
       return open;
     }));
     return p;
@@ -221,63 +231,93 @@ export function showResearch(root, id) {
     return node;
   };
 
-  function render(next) {
+  /** The status of the research. Its words may change at any time. */
+  function renderState(next) {
+    menu.hidden = next.stopped;
+    state.classList.toggle('resting', !isBusyResearch(next));
+    const line = stateLine(next);
+    if (status.textContent !== line) status.textContent = line;
+  }
+
+  /** The text of the page as `next` gives it: the numbered sources and one signature per part. */
+  function contentOf(next) {
     const numbers = numberSources(next, extras);
     const used = (citations) => citations.map((item) => {
       const { n, source } = numbers.get(item);
       return [item, n, source === null, source?.title ?? null];
     });
-    document.title = `Squirrel: ${next.question}`;
-    if (question.textContent !== next.question) question.textContent = next.question;
-    menu.hidden = next.stopped;
-    state.classList.toggle('resting', !isBusyResearch(next));
-    const line = stateLine(next);
-    if (status.textContent !== line) status.textContent = line;
-
     const updated = next.updatedAt ? `Updated ${new Date(next.updatedAt).toLocaleDateString()}, from ${next.sources.length} ${next.sources.length === 1 ? 'source' : 'sources'}` : '';
-    fill('answer', [next.answer, used(next.citations), next.answer ? updated : missingAnswer(next)], () => {
+    const sources = [...numbers.values()].filter(({ source }) => source);
+    const signatures = Object.fromEntries(Object.entries({
+      question: next.question,
+      answer: [next.answer, used(next.citations), next.answer ? updated : missingAnswer(next)],
+      found: next.findings.map((finding) => [finding.text, kindWords(finding), used(finding.citations)]),
+      open: next.questions.map((open) => open.text),
+      sources,
+    }).map(([key, data]) => [key, JSON.stringify(data)]));
+    return { numbers, updated, sources, signatures };
+  }
+
+  /**
+   * Shows a version of the research. New text replaces the old one at once only when it cannot move the reader: on the first
+   * load, after a change of the reader, and at the top of the page without focus in the view. Else the bar offers it.
+   */
+  function arrive(next) {
+    const { signatures } = contentOf(next);
+    const changed = Object.keys(signatures).some((key) => shown[key] !== signatures[key]);
+    const reading = question.getBoundingClientRect().bottom <= 0 || root.contains(document.activeElement);
+    if (!changed || asked || shown.answer === undefined || !reading) return renderNow(next);
+    renderState(next);
+    waiting = next;
+    if (!bar.hasChildNodes()) bar.append(el('span', '', 'A new answer is ready'), show);
+  }
+
+  function renderNow(next) {
+    asked = false;
+    waiting = null;
+    bar.replaceChildren();
+    renderState(next);
+    render(next);
+  }
+
+  function render(next) {
+    const { numbers, updated, sources, signatures } = contentOf(next);
+    document.title = `Squirrel: ${next.question}`;
+    shown.question = signatures.question;
+    if (question.textContent !== next.question) question.textContent = next.question;
+
+    fill('answer', signatures.answer, () => {
       if (!next.answer) return [el('p', 'status', missingAnswer(next))];
-      const content = [cited(next.answer, next.citations, numbers, 'answer')];
+      const content = [cited(next.answer, next.citations, numbers)];
       if (updated) content.push(el('p', 'quiet-text', updated));
       return [sheet(...content)];
     });
 
-    fill('found', next.findings.map((finding) => [finding.text, kindWords(finding), used(finding.citations)]), () => {
+    fill('found', signatures.found, () => {
       if (next.findings.length === 0) return [el('p', 'status', 'No findings yet.')];
       const list = el('ul', 'finds');
-      list.append(...next.findings.map((finding, index) => {
+      list.append(...next.findings.map((finding) => {
         const li = el('li');
-        li.dataset.place = `finding:${finding.id}`;
-        li.dataset.row = `finding:${index}`;
-        li.append(cited(finding.text, finding.citations, numbers, `finding:${finding.id}`), el('p', 'quiet-text kind', kindWords(finding)));
+        li.append(cited(finding.text, finding.citations, numbers), el('p', 'quiet-text kind', kindWords(finding)));
         return li;
       }));
       return [sheet(list)];
     });
 
-    fill('open', next.questions.map((open) => open.text), () => {
+    fill('open', signatures.open, () => {
       if (next.questions.length === 0) return [el('p', 'status', 'No open questions.')];
       const list = el('ul', 'open-questions');
-      list.append(...next.questions.map((open, index) => {
-        const li = el('li', '', open.text);
-        li.dataset.place = `question:${open.id}`;
-        li.dataset.row = `question:${index}`;
-        return li;
-      }));
+      list.append(...next.questions.map((open) => el('li', '', open.text)));
       return [sheet(list)];
     });
 
-    const sources = [...numbers.values()].filter(({ source }) => source);
-    fill('sources', sources, () => {
+    fill('sources', signatures.sources, () => {
       if (sources.length === 0) return [el('p', 'status', 'No sources yet.')];
       const list = el('ul', 'items');
       list.append(...sources.map(({ n, source }) => {
         const li = el('li', 'item source');
-        li.dataset.place = `source:${source.id}`;
         const title = el('h3');
         const open = link(source.title || `Source ${n}`, itemHref(source.id));
-        open.dataset.place = `title:${source.id}`;
-        open.dataset.source = source.id;
         title.append(el('span', 'number', String(n)), open);
         li.append(title);
         const meta = el('p', 'meta', [source.sourceType, source.capturedAt && new Date(source.capturedAt).toLocaleDateString()].filter(Boolean).join(' · '));
@@ -288,49 +328,6 @@ export function showResearch(root, id) {
       }));
       return [list];
     });
-  }
-
-  /** Runs `change` so that what the user reads stays where it is on the screen, and the focus stays. */
-  function keepPlace(change) {
-    const focused = root.contains(document.activeElement) ? document.activeElement : null;
-    const section = focused?.closest('[data-section]')?.dataset.section;
-    const top = (node) => node.getBoundingClientRect().top;
-    // The topic lists are below the research, so the marks come from the whole topic page.
-    const page = root.parentElement;
-    const find = (place) => page.querySelector(`[data-place="${CSS.escape(place)}"]`);
-    const all = [focused, ...page.querySelectorAll('[data-place]')]
-      .filter((node) => node?.dataset.place)
-      .map((node) => {
-        const row = node.closest('[data-row]');
-        return { node, place: node.dataset.place, top: top(node), row: row?.dataset.row, rowTop: row && top(row) };
-      });
-    // The marks in view, the focused one first. When none starts in view, the nearest one above the screen leads.
-    const inView = all.filter((mark) => mark.top >= 0 && mark.top < innerHeight);
-    const marks = inView.length > 0 ? inView : all.filter((mark) => mark.top < 0).sort((a, b) => b.top - a.top);
-    // At the top of the page only a focused mark is kept: a longer answer would push it down.
-    const keep = scrollY > 0 || (focused !== null && marks[0]?.node === focused);
-
-    change();
-
-    if (focused && !focused.isConnected) {
-      const again = (focused.dataset.place && find(focused.dataset.place))
-        ?? (focused.dataset.source && root.querySelector(`[data-section="${section}"] [data-source="${CSS.escape(focused.dataset.source)}"]`))
-        ?? heading[section];
-      again?.focus({ preventScroll: true });
-    }
-    if (!keep) return;
-    // A mark that stayed in the page is surer than one in replaced text: the text before it can have grown after it.
-    const rank = ({ node }) => (node === focused ? 0 : node.isConnected ? 1 : 2);
-    if (inView.length > 0) marks.sort((a, b) => rank(a) - rank(b));
-    // A mark can leave the page, so the others stand in for it. A row can come back with a new id: then its place in
-    // the list stands in.
-    for (const mark of marks) {
-      const same = mark.node.isConnected ? mark.node : find(mark.place);
-      const node = same ?? (mark.row !== undefined && root.querySelector(`[data-row="${mark.row}"]`));
-      if (!node) continue;
-      scrollBy(0, top(node) - (same ? mark.top : mark.rowTop));
-      return;
-    }
   }
 
   connectLive({ onResearch: follower.notify, onState: follower.setLive });

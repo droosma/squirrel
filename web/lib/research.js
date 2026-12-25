@@ -105,12 +105,13 @@ export function stateLine(research) {
 export const NO_SOURCES = 'Nothing saved about this yet. Links that you save from now on are used.';
 
 const NO_SOURCES_STOPPED = 'Nothing saved about this yet.';
+const NO_ANSWER = 'No answer yet.';
 
 /** The text in the place of the answer when there is none. */
 export function missingAnswer(research) {
-  if (isBusyResearch(research)) return 'No answer yet. Squirrel is reading your links.';
+  if (isBusyResearch(research)) return research.status === 'waiting-quota' ? NO_ANSWER : 'No answer yet. Squirrel is reading your links.';
   if (research.sources.length === 0) return research.stopped ? NO_SOURCES_STOPPED : NO_SOURCES;
-  return research.status === 'ready' ? 'Your saved links do not hold an answer yet.' : 'No answer yet.';
+  return research.status === 'ready' ? 'Your saved links do not hold an answer yet.' : NO_ANSWER;
 }
 
 const KINDS = { agree: 'Two sources agree', 'one-source': 'One source', disagree: 'Your sources disagree' };
