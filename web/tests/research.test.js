@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getResearch, questionProblem, startResearch, stateWords } from '../lib/research.js';
+import {
+  changeResearch, citedParts, followResearch, getResearch, IDLE_POLL_MS, kindWords, missingAnswer, NO_SOURCES, numberSources,
+  POLL_MS, questionProblem, readResearch, readSource, startResearch, stateLine, stateWords, unlistedCitations,
+} from '../lib/research.js';
 import { hasResearch, orderTopics } from '../lib/topics.js';
 
 const answer = (status, body) => async () => ({ status, ok: status < 300, json: async () => body });
@@ -49,4 +52,101 @@ test('orderTopics puts research first, then active topics, then suggestions', ()
 
 test('hasResearch is false only for topics without researchId', () => {
   assert.deepEqual([[], [{ researchId: null }], [{ id: 't' }]].map(hasResearch), [true, true, false]);
+});
+
+const research = (patch = {}) => ({ status: 'ready', stopped: false, answer: 'A [1]', citations: ['a'], findings: [], sources: [{ id: 'a' }], error: null, ...patch });
+
+test('the state line says that the answer is the old one while a run is busy and after a failed run', () => {
+  assert.equal(stateLine(research()), 'Answer ready');
+  assert.equal(stateLine(research({ status: 'running' })), 'Working on it. This is the last answer.');
+  assert.equal(stateLine(research({ status: 'running', answer: null })), 'Working on it');
+  assert.equal(stateLine(research({ status: 'failed', error: 'No luck.' })), 'Stopped with an error: No luck. This is the last answer.');
+  assert.equal(stateLine(research({ stopped: true })), 'Stopped. The answer is not renewed.');
+});
+
+test('missingAnswer names why there is no answer', () => {
+  assert.equal(missingAnswer(research({ sources: [] })), NO_SOURCES);
+  assert.equal(missingAnswer(research({ status: 'pending' })), 'No answer yet. Squirrel is reading your links.');
+  assert.equal(missingAnswer(research()), 'Your saved links do not hold an answer yet.');
+  assert.equal(missingAnswer(research({ status: 'failed' })), 'No answer yet.');
+});
+
+test('a finding shows its kind in words, and a kept chat answer says so', () => {
+  const words = (kind, origin = 'model') => kindWords({ kind, origin });
+  assert.deepEqual([words('agree'), words('one-source'), words('disagree'), words('disagree', 'chat'), words('new')],
+    ['Two sources agree', 'One source', 'Your sources disagree', 'Kept from the chat', 'new']);
+});
+
+test('sources keep one number on the page, and a deleted item has no source', () => {
+  const page = research({ citations: ['gone'], findings: [{ citations: ['other', 'a'] }] });
+  assert.deepEqual(unlistedCitations(page), ['gone', 'other']);
+  const numbers = numberSources(page, new Map([['gone', null]]));
+  assert.deepEqual([...numbers].map(([id, { n, source }]) => [id, n, source]), [['a', 1, { id: 'a' }], ['gone', 2, null], ['other', 3, { id: 'other' }]]);
+});
+
+test('citedParts keeps each citation openable', () => {
+  assert.deepEqual(citedParts('x [2] y [9]', ['a', 'b']), [{ text: 'x ' }, { id: 'b' }, { text: ' y [9]' }, { text: ' ' }, { id: 'a' }]);
+});
+
+test('readSource tells a deleted item from one that cannot be read', async () => {
+  assert.equal(await readSource('a', answer(404, null)), null);
+  assert.equal(await readSource('a', answer(500, null)), undefined);
+  assert.equal(await readSource('a', async () => { throw new Error('offline'); }), undefined);
+  assert.equal((await readSource('a', answer(200, { url: 'https://x.example' }))).title, 'https://x.example');
+});
+
+test('changeResearch sends a PATCH and names a refusal', async () => {
+  let sent;
+  assert.deepEqual(await changeResearch('r 1', { stopped: true }, async (path, init) => { sent = [path, init.method, init.body]; return { status: 200, json: async () => ({ id: 'r' }) }; }), { research: { id: 'r' } });
+  assert.deepEqual(sent, ['/api/research/r%201', 'PATCH', '{"stopped":true}']);
+  assert.equal((await changeResearch('r', {}, answer(404, null))).error, 'This research is not there any more.');
+  assert.equal((await changeResearch('r', {}, answer(500, null))).error, 'Could not change the research. Try again.');
+  assert.equal((await changeResearch('r', {}, async () => { throw new Error('offline'); })).error, 'Could not change the research. Try again.');
+});
+
+test('readResearch throws with the status', async () => {
+  await assert.rejects(readResearch('r', answer(404, null)), { status: 404 });
+  await assert.rejects(readResearch('r', async () => { throw new Error('offline'); }), { status: 0 });
+  await assert.rejects(readResearch('r', async () => ({ type: 'opaqueredirect', ok: false, status: 0 })), { status: 401 });
+  assert.deepEqual(await readResearch('r', answer(200, { id: 'r' })), { id: 'r' });
+});
+
+test('followResearch polls without a socket, reads on a live message and drops a late read', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const seen = [];
+  const reads = [];
+  const follower = followResearch({ id: 'r', onResearch: (r) => seen.push(r.answer), onError: () => seen.push('error'), read: () => new Promise((resolve, reject) => reads.push({ resolve, reject })) });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const answered = async (value) => { reads.at(-1).resolve(value); await settle(); };
+
+  follower.refresh();
+  await answered({ status: 'running', answer: 'one' });
+  t.mock.timers.tick(POLL_MS);
+  assert.equal(reads.length, 2);
+  await answered({ status: 'ready', answer: 'two' });
+  t.mock.timers.tick(POLL_MS);
+  assert.equal(reads.length, 2);
+  t.mock.timers.tick(IDLE_POLL_MS);
+  assert.equal(reads.length, 3);
+
+  follower.setLive(true);
+  follower.notify({ id: 'other' });
+  assert.equal(reads.length, 4);
+  follower.notify({ id: 'r' });
+  await answered({ status: 'ready', answer: 'new' });
+  reads.at(-2).resolve({ status: 'ready', answer: 'late' });
+  await settle();
+  t.mock.timers.tick(IDLE_POLL_MS * 2);
+  assert.equal(reads.length, 5);
+
+  follower.notify({ id: 'r' });
+  reads.at(-1).reject(Object.assign(new Error(), { status: 500 }));
+  await settle();
+  t.mock.timers.tick(IDLE_POLL_MS);
+  assert.equal(reads.length, 7);
+  reads.at(-1).reject(Object.assign(new Error(), { status: 404 }));
+  await settle();
+  t.mock.timers.tick(IDLE_POLL_MS * 2);
+  assert.equal(reads.length, 7);
+  assert.deepEqual(seen, ['one', 'two', 'new', 'error']);
 });

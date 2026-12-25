@@ -1,0 +1,280 @@
+// The research view of topics.html?id=<topic> (capture contract v18) in headless Chromium against the mock API.
+// Run: cd web && npm run e2e. SHOT=<path prefix> also writes the page at 390 and 1280 px, by day and by night.
+import { after, before, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { launch } from './browser.mjs';
+import { createMockApi } from './mock-api.mjs';
+
+let mock;
+let base;
+let browser;
+let p;
+
+// The sample research of the design sketch.
+const SOURCES = [
+  ['l1', 'Small models on a laptop', 'web', '2026-12-20', 'What runs well on a normal laptop, with measured speeds for three model sizes.'],
+  ['l2', 'I built a quiet AI server for my cupboard', 'youtube', '2026-12-18', 'A builder shows his parts, the noise and the power bill after three months.'],
+  ['l3', 'ollama/ollama', 'github', '2026-12-14', 'Runs language models on your own computer with one command.'],
+  ['l4', 'Why memory speed decides everything', 'web', '2026-12-11', 'Explains why a model waits for memory and not for the processor.'],
+  ['l5', 'Local or hosted: a year of both', 'podcast', '2026-12-09', 'Two developers compare a year of using each.'],
+].map(([id, title, sourceType, day, summary]) => ({ id, title, url: `https://example.com/${id}`, sourceType, capturedAt: `${day}T10:00:00.000Z`, summary }));
+
+const finding = (id, text, citations, kind, origin = 'model') => ({ id, text, citations, kind, origin });
+
+const sample = () => ({
+  id: 'res1', topicId: 'r1', name: 'AI at home', question: 'Can I run a useful AI model at home?', status: 'ready', stopped: false,
+  answer: 'Yes, for small daily jobs such as summaries and drafts. A laptop with 16 GB of memory is enough to start [1]. For long documents a hosted model is still clearly better [2].',
+  citations: ['l1', 'l5'],
+  findings: [
+    finding('f1', 'A small model runs on an ordinary laptop with 16 GB of memory [1][2]', ['l1', 'l3'], 'agree'),
+    finding('f2', 'Fast memory helps more than a fast processor [1]', ['l4'], 'one-source'),
+    finding('f3', 'Running costs: cheap according to the builder [1], not cheap according to the podcast [2]', ['l2', 'l5'], 'disagree'),
+  ],
+  questions: [{ id: 'q1', text: 'What does it cost in electricity per month?', origin: 'model' }, { id: 'q2', text: 'Which model writes good Dutch?', origin: 'user' }],
+  sources: SOURCES, updatedAt: '2026-12-24T10:00:00.000Z', error: null,
+});
+
+const view = (width) => browser.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 700 }, p.sessionId);
+const emulate = (scheme) => browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: 'reduce' }] }, p.sessionId);
+const textSize = (standard) => browser.send('Page.setFontSizes', { fontSizes: { standard } }, p.sessionId);
+const text = (selector) => p.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
+const texts = (selector) => p.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((n) => n.textContent)`);
+const click = (selector) => p.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+const answerText = () => text('[data-section="answer"] .said');
+const research = () => mock.state.research[0];
+const change = (patch) => {
+  Object.assign(research(), patch);
+  mock.push({ type: 'research', id: 'res1', status: research().status });
+};
+
+async function open({ live = false } = {}) {
+  mock.state.live = live;
+  await p.goto(`${base}/topics.html?id=r1`);
+  await p.waitFor(`document.querySelector('[data-section="sources"] li, [data-section="sources"] .status') !== null`, { what: 'the research' });
+  if (live) {
+    for (let i = 0; i < 100 && mock.liveClients() === 0; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(mock.liveClients() > 0, 'the live socket');
+  }
+}
+
+before(async () => {
+  mock = createMockApi();
+  base = await mock.listen();
+  browser = await launch({ extraArgs: process.env.CI ? ['--no-sandbox'] : [] });
+  p = await browser.newPage();
+  await browser.send('Page.enable', {}, p.sessionId);
+});
+
+beforeEach(async () => {
+  await p.goto(`${base}/__mock/blank`);
+  Object.assign(mock.state, { live: false, researchServed: true, requests: [] });
+  mock.state.items.clear();
+  mock.seed(SOURCES.map((s) => ({ id: s.id, url: s.url, title: s.title, status: 'summarised', tags: [], capturedAt: s.capturedAt, summary: s.summary })));
+  mock.state.topics = [{
+    id: 'r1', name: 'AI at home', state: 'active', digest: 'A digest that research does not show.', itemIds: ['l1', 'l3'],
+    entities: { project: [{ name: 'ollama/ollama', itemIds: ['l3'] }], book: [{ name: 'AI Engineering', itemIds: ['l1'] }] },
+  }];
+  mock.state.research = [sample()];
+  await textSize(16);
+  await view(390);
+  await emulate('light');
+});
+
+after(async () => {
+  await browser?.close();
+  await mock?.close();
+});
+
+test('the page shows the parts in the order of the sketch, and no digest', async () => {
+  await open();
+  assert.equal(await text('#research h1'), 'Can I run a useful AI model at home?');
+  assert.equal(await text('.research-state-line'), 'Answer ready');
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#topic-page h2')].filter((h) => h.checkVisibility()).map((h) => h.textContent)`),
+    ['The answer so far', 'What it found', 'Still open', 'Sources', 'Books', 'Repos and projects']);
+  assert.equal(await p.evaluate(`document.body.innerText.includes('A digest that research does not show.')`), false);
+  assert.deepEqual(await texts('.finds .kind'), ['Two sources agree', 'One source', 'Your sources disagree']);
+  assert.deepEqual(await texts('.open-questions li'), ['What does it cost in electricity per month?', 'Which model writes good Dutch?']);
+  assert.equal((await texts('li.source h3')).length, 5);
+});
+
+test('every marker is a button with the title of its source, and it opens the page of that link', async () => {
+  await open();
+  const markers = await p.evaluate(`[...document.querySelectorAll('#research button.number')].map((b) => [b.textContent, b.getAttribute('aria-label')])`);
+  assert.deepEqual(markers, [
+    ['1', 'Small models on a laptop'], ['5', 'Local or hosted: a year of both'],
+    ['1', 'Small models on a laptop'], ['3', 'ollama/ollama'], ['4', 'Why memory speed decides everything'],
+    ['2', 'I built a quiet AI server for my cupboard'], ['5', 'Local or hosted: a year of both'],
+  ]);
+  await click('[data-section="found"] li:nth-child(2) button.number');
+  await p.waitFor(`location.pathname === '/index.html' && location.search === '?item=l4'`, { what: 'the page of the link' });
+});
+
+test('a source card and an entry of the lists open the page of the link', async () => {
+  await open();
+  assert.equal(await p.evaluate(`document.querySelector('li.source h3 a').getAttribute('href')`), '/index.html?item=l1');
+  assert.equal(await p.evaluate(`document.querySelector('#topic-lists .meta a').getAttribute('href')`), '/index.html?item=l1');
+});
+
+test('an answer with markup shows as text', async () => {
+  research().answer = '<img src=x onerror="window.pwned=1"> <b>bold</b> [1]';
+  research().citations = ['l1'];
+  research().findings = [finding('f1', '<script>window.pwned=1</script> [1]', ['l1'], 'one-source')];
+  await open();
+  assert.equal(await answerText(), '<img src=x onerror="window.pwned=1"> <b>bold</b> 1');
+  assert.equal(await p.evaluate(`window.pwned === undefined && document.querySelector('#research img, #research b, #research script') === null`), true);
+});
+
+test('a deleted source: its number is not a button, and the text says so', async () => {
+  research().sources = SOURCES.filter((s) => s.id !== 'l4');
+  mock.state.items.delete('l4');
+  await open();
+  assert.equal(await text('[data-section="found"] li:nth-child(2) .removed-source'), '5 This link was removed');
+  assert.equal(await p.evaluate(`document.querySelector('[data-section="found"] li:nth-child(2) button')`), null);
+  assert.equal((await texts('li.source')).length, 4);
+});
+
+test('a cited link that is not among the sources is read and listed', async () => {
+  research().sources = SOURCES.filter((s) => s.id !== 'l4');
+  await open();
+  assert.equal(await p.evaluate(`document.querySelector('[data-section="found"] li:nth-child(2) button.number').getAttribute('aria-label')`), 'Why memory speed decides everything');
+  assert.equal((await texts('li.source')).length, 5);
+});
+
+test('an empty research says that links saved from now on are used', async () => {
+  Object.assign(research(), { status: 'ready', answer: null, citations: [], findings: [], questions: [], sources: [], updatedAt: null });
+  await open();
+  assert.equal(await text('[data-section="answer"] .status'), 'Nothing saved about this yet. Links that you save from now on are used.');
+  assert.equal(await text('[data-section="found"] .status'), 'No findings yet.');
+  assert.equal(await text('[data-section="open"] .status'), 'No open questions.');
+});
+
+test('a failed run keeps the old answer and names the error', async () => {
+  Object.assign(research(), { status: 'failed', error: 'The model did not answer.' });
+  await open();
+  assert.equal(await text('.research-state-line'), 'Stopped with an error: The model did not answer. This is the last answer.');
+  assert.match(await answerText(), /^Yes, for small daily jobs/);
+});
+
+test('a wait for the Claude limit keeps the old answer and says so', async () => {
+  research().status = 'waiting-quota';
+  await open();
+  assert.equal(await text('.research-state-line'), 'Waiting for your Claude limit. This is the last answer.');
+  assert.match(await answerText(), /^Yes, for small daily jobs/);
+});
+
+test('a live message brings the new answer', async () => {
+  research().status = 'running';
+  await open({ live: true });
+  assert.equal(await text('.research-state-line'), 'Working on it. This is the last answer.');
+  change({ status: 'ready', answer: 'Now it is certain [1].', citations: ['l1'] });
+  await p.waitFor(`document.querySelector('[data-section="answer"] .said')?.textContent === 'Now it is certain 1.'`, { what: 'the new answer' });
+  assert.equal(await text('.research-state-line'), 'Answer ready');
+});
+
+test('without a socket the page polls', async () => {
+  research().status = 'running';
+  await open();
+  Object.assign(research(), { status: 'ready', answer: 'Polled [1].', citations: ['l1'] });
+  await p.waitFor(`document.querySelector('[data-section="answer"] .said')?.textContent === 'Polled 1.'`, { what: 'the polled answer' });
+});
+
+test('a new answer does not move the reader, and the focus stays', async () => {
+  await open({ live: true });
+  const MARKER = `document.querySelector('[data-section="found"] li:nth-child(2) button.number')`;
+  await p.evaluate(`${MARKER}.focus({ preventScroll: true }); ${MARKER}.scrollIntoView({ block: 'center' })`);
+  const before = await p.evaluate(`({ top: ${MARKER}.getBoundingClientRect().top, scroll: scrollY })`);
+  assert.ok(before.scroll > 0);
+  const longer = `${'A much longer answer that needs more lines than the old one. '.repeat(12)}[1]`;
+  change({ answer: longer, citations: ['l1'], findings: research().findings.map((f) => ({ ...f, id: `${f.id}-new` })) });
+  await p.waitFor(`document.querySelector('[data-section="answer"] .said').textContent.startsWith('A much longer')`, { what: 'the new answer' });
+  assert.equal(await p.evaluate(`document.activeElement === ${MARKER}`), true);
+  assert.ok(Math.abs(await p.evaluate(`${MARKER}.getBoundingClientRect().top`) - before.top) < 2);
+  assert.ok(await p.evaluate(`scrollY`) > before.scroll);
+});
+
+test('an unchanged answer keeps the scroll position', async () => {
+  await open({ live: true });
+  await p.evaluate(`scrollTo(0, 300)`);
+  const scroll = await p.evaluate(`scrollY`);
+  change({ status: 'pending' });
+  await p.waitFor(`document.querySelector('.research-state-line').textContent.startsWith('Working on it')`, { what: 'the state' });
+  assert.equal(await p.evaluate(`scrollY`), scroll);
+});
+
+test('Change the question sends the new one', async () => {
+  await open();
+  await click('.research-menu summary');
+  await p.evaluate(`[...document.querySelectorAll('.research-menu button')].find((b) => b.textContent === 'Change the question').click()`);
+  assert.equal(await p.evaluate(`document.querySelector('.research-dialog input').value`), 'Can I run a useful AI model at home?');
+  await p.evaluate(`document.querySelector('.research-dialog input').value = 'Which computer should I buy?'`);
+  await click('.research-dialog button[type=submit]');
+  await p.waitFor(`document.querySelector('#research h1').textContent === 'Which computer should I buy?'`, { what: 'the new question' });
+  assert.deepEqual(mock.state.requests.filter((r) => r.method === 'PATCH').map((r) => [r.path, r.body]), [['/api/research/res1', { question: 'Which computer should I buy?' }]]);
+});
+
+test('Stop research asks first', async () => {
+  await open();
+  const stop = `[...document.querySelectorAll('.research-menu button')].find((b) => b.textContent === 'Stop research').click()`;
+  const patches = () => mock.state.requests.filter((r) => r.method === 'PATCH').map((r) => r.body);
+  await p.evaluate(stop);
+  await p.evaluate(`[...document.querySelectorAll('.research-dialog button')].find((b) => b.textContent === 'Keep going').click()`);
+  await p.waitFor(`document.querySelector('.research-dialog') === null`, { what: 'closed' });
+  assert.deepEqual(patches(), []);
+  await p.evaluate(stop);
+  await click('.research-dialog button[type=submit]');
+  await p.waitFor(`document.querySelector('.research-state-line').textContent === 'Stopped. The answer is not renewed.'`, { what: 'stopped' });
+  assert.deepEqual(patches(), [{ stopped: true }]);
+  assert.equal(await p.evaluate(`document.querySelector('.research-menu').hidden`), true);
+});
+
+test('a research that is gone, and an ended session, say so', async () => {
+  await open({ live: true });
+  mock.state.research = [];
+  mock.push({ type: 'research', id: 'res1', status: 'ready' });
+  await p.waitFor(`document.querySelector('.research-state-line').textContent === 'This research is not there any more.'`, { what: 'gone' });
+  mock.state.research = [sample()];
+  await p.goto(`${base}/__mock/blank`);
+  await open({ live: true });
+  mock.state.auth = false;
+  mock.push({ type: 'research', id: 'res1', status: 'ready' });
+  await p.waitFor(`document.querySelector('.research-state-line').textContent === 'You are not signed in.' && !document.getElementById('banner').hidden`, { what: 'signed out' });
+  mock.state.auth = true;
+});
+
+test('a refused change or stop says why and keeps the dialog', async () => {
+  for (const name of ['Change the question', 'Stop research']) {
+    mock.state.research = [sample()];
+    await p.goto(`${base}/__mock/blank`);
+    await open();
+    await p.evaluate(`[...document.querySelectorAll('.research-menu button')].find((b) => b.textContent === '${name}').click()`);
+    mock.state.research = [];
+    await click('.research-dialog button[type=submit]');
+    await p.waitFor(`document.querySelector('.research-dialog .error')?.textContent === 'This research is not there any more.'`, { what: name });
+  }
+});
+
+test('200% text at 390 px: no sideways scrolling', async () => {
+  research().question = 'Can I run a useful AI model at home, on the computer that I already have?';
+  mock.state.items.delete('l4');
+  research().sources = SOURCES.filter((s) => s.id !== 'l4');
+  await textSize(32);
+  await open();
+  await p.evaluate(`document.fonts.ready.then(() => true)`);
+  assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 390`), true);
+  await click('.research-menu summary');
+  assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 390`), true);
+});
+
+test('screenshots', { skip: !process.env.SHOT }, async () => {
+  for (const scheme of ['light', 'dark']) {
+    for (const width of [390, 1280]) {
+      await view(width);
+      await emulate(scheme);
+      await open();
+      await p.evaluate(`document.fonts.ready.then(() => new Promise((r) => setTimeout(r, 700)))`);
+      const { data } = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true }, p.sessionId);
+      await writeFile(`${process.env.SHOT}research-${width}-${scheme}.png`, Buffer.from(data, 'base64'));
+    }
+  }
+});

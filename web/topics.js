@@ -1,10 +1,13 @@
-// Topics page: the list with the "New research" and "Build digest" buttons, and (topics.html?id=<id>) one topic with its digest, items and lists.
+// Topics page: the list with the "New research" and "Build digest" buttons, and (topics.html?id=<id>) one topic with its digest, items and
+// lists. A topic with research shows its research (research.js) in place of the digest and the items.
 // Every value from the API is set with textContent (D21): a digest with markup shows as text.
+import { itemHref } from './lib/ask.js';
 import { isHttpUrl } from './lib/capture.js';
 import { link, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
-import { getResearch, questionProblem, startResearch, stateWords } from './lib/research.js';
+import { getResearch, startResearch, stateWords } from './lib/research.js';
 import { mountAir } from './lib/scene.js';
 import { getTopic, hasResearch, isBusy, LIST_GROUPS, listTopics, orderTopics, requestDigest } from './lib/topics.js';
+import { openQuestionDialog, showResearch } from './research.js';
 
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 2000;
@@ -52,7 +55,7 @@ async function showList() {
       $('topics-status').textContent = 'Could not start the digest.';
     }
   });
-  $('new-research').addEventListener('click', () => openResearchDialog({ opener: () => $('new-research') }));
+  $('new-research').addEventListener('click', () => openNewResearch({ opener: () => $('new-research') }));
   await load();
 }
 
@@ -79,61 +82,20 @@ function topicCard(topic, research, supported) {
     button.dataset.topic = topic.id;
     button.setAttribute('aria-describedby', heading.id);
     const opener = () => document.querySelector(`[data-topic="${CSS.escape(topic.id)}"]`);
-    button.addEventListener('click', () => openResearchDialog({ opener, topic }));
+    button.addEventListener('click', () => openNewResearch({ opener, topic }));
     li.append(button);
   }
   return li;
 }
 
-// `opener` finds the button again: the list can be drawn anew while the dialog is open.
-function openResearchDialog({ opener, topic }) {
-  const dialog = el('dialog', 'research-dialog');
-  dialog.setAttribute('aria-labelledby', 'research-title');
-  const form = el('form');
-  form.noValidate = true;
-  const title = el('h2', '', 'What do you want to know?');
-  title.id = 'research-title';
-  const close = el('button', 'close', '×');
-  close.type = 'button';
-  close.setAttribute('aria-label', 'Close');
-  close.addEventListener('click', () => dialog.close());
-  const label = el('label', '', 'Your question');
-  const input = el('input');
-  Object.assign(input, { type: 'text', name: 'question', autocomplete: 'off' });
-  input.setAttribute('aria-describedby', 'research-error');
-  label.append(input);
-  const error = el('p', 'error');
-  error.id = 'research-error';
-  error.setAttribute('role', 'alert');
-  const start = el('button', '', 'Start research');
-  start.type = 'submit';
-  form.append(title, close);
-  if (topic) form.append(el('p', 'meta', `About the topic “${topic.name}”`));
-  form.append(label, error, start);
-  dialog.append(form);
-  dialog.addEventListener('close', () => { dialog.remove(); opener()?.focus(); });
-
-  const fail = (message) => {
-    error.textContent = message;
-    input.setAttribute('aria-invalid', 'true');
-    input.focus();
-  };
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const problem = questionProblem(input.value);
-    if (problem) return fail(problem);
-    error.textContent = '';
-    input.removeAttribute('aria-invalid');
-    start.disabled = true;
-    const result = await startResearch({ question: input.value, topicId: topic?.id });
-    if (result.research) return location.assign(`/topics.html?id=${encodeURIComponent(result.research.topicId)}`);
-    start.disabled = false;
-    fail(result.error);
+function openNewResearch({ opener, topic }) {
+  openQuestionDialog({
+    opener,
+    note: topic && `About the topic “${topic.name}”`,
+    submit: 'Start research',
+    send: (question) => startResearch({ question, topicId: topic?.id }),
+    done: (research) => location.assign(`/topics.html?id=${encodeURIComponent(research.topicId)}`),
   });
-
-  document.body.append(dialog);
-  dialog.showModal();
-  input.focus();
 }
 
 async function showTopic(topicId) {
@@ -145,9 +107,15 @@ async function showTopic(topicId) {
     return;
   }
   $('topic-name').textContent = topic.name;
+  const titles = new Map(topic.items.map((item) => [item.id, item.title]));
+  if (topic.researchId) {
+    for (const part of document.querySelectorAll('.topic-only')) part.hidden = true;
+    showLists(topic, titles, (itemId) => itemHref(itemId));
+    showResearch($('research'), topic.researchId);
+    return;
+  }
   $('topic-meta').textContent = `${topic.kind} · ${topic.state}`;
   $('topic-digest').textContent = topic.digest ?? 'No digest yet. Press Build digest on the topics page.';
-  const titles = new Map(topic.items.map((item) => [item.id, item.title]));
   $('topic-items').replaceChildren(...topic.items.map((item) => {
     const li = el('li', 'item');
     li.id = `item-${item.id}`;
@@ -156,6 +124,11 @@ async function showTopic(topicId) {
     li.append(heading);
     return li;
   }));
+  showLists(topic, titles, (itemId) => `#item-${itemId}`);
+}
+
+/** The lists of a topic. `href` gives the place of an item that an entry names. */
+function showLists(topic, titles, href) {
   const lists = [];
   for (const [type, label] of LIST_GROUPS) {
     const entries = topic.entities?.[type] ?? [];
@@ -173,7 +146,7 @@ async function showTopic(topicId) {
       const items = el('p', 'meta', 'Items: ');
       entry.itemIds.forEach((itemId, i) => {
         if (i > 0) items.append(', ');
-        items.append(link(titles.get(itemId) ?? itemId, `#item-${itemId}`));
+        items.append(link(titles.get(itemId) ?? itemId, href(itemId)));
       });
       li.append(items);
       return li;

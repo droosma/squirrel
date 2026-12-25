@@ -1,4 +1,4 @@
-/* Research (capture contract v18): the lantern of a topic with research and the dialog that starts one. */
+/* Research (capture contract v18): the lantern, the research page and its dialogs. */
 
 .head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; margin-left: auto; }
 #topic-list .saved-head { flex-wrap: wrap; align-items: center; margin-bottom: 0.75rem; }
@@ -20,9 +20,9 @@
   background: url("art/1/paper.webp"), linear-gradient(var(--card), var(--card2));
   color: var(--fg);
   box-shadow: inset 0 1.5px 0 var(--shine), 0 2px 0 var(--border), 0 16px 22px -15px var(--lift), 0 4px 8px -4px var(--lift);
-  animation: rise 0.32s cubic-bezier(0.2, 1.3, 0.4, 1);
+  animation: research-rise 0.32s cubic-bezier(0.2, 1.3, 0.4, 1);
 }
-@keyframes rise { from { transform: translateY(40px); opacity: 0; } }
+@keyframes research-rise { from { transform: translateY(40px); opacity: 0; } }
 .research-dialog::backdrop { background: rgba(10, 16, 8, 0.55); }
 .research-dialog form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .research-dialog h2 { margin: 0; padding-right: 44px; font-size: 1.3rem; color: var(--fg); }
@@ -35,3 +35,34 @@
 @media (min-width: 700px) { .research-dialog { margin: auto; } }
 @media (prefers-color-scheme: dark) { .research-dialog { background: linear-gradient(var(--card), var(--card2)); } }
 @media (prefers-reduced-motion: reduce) { .research-dialog { animation: none; } }
+
+/* The research page. research.js keeps the reader in place, so the browser must not do it too. */
+html:has(#research:not([hidden])) { overflow-anchor: none; }
+#research { overflow-wrap: anywhere; }
+#research h2 { margin: 1.5rem 0 0.5rem; font-size: 1.25rem; color: var(--fg); }
+#research h2:focus { outline: none; }
+.research-head { display: flex; align-items: flex-start; gap: 0.5rem; }
+.research-head h1 { flex: 1; min-width: 0; font-size: 1.6875rem; line-height: 1.15; }
+.research-menu { position: relative; top: auto; right: auto; flex: none; }
+.research-state-line { display: flex; align-items: center; gap: 9px; margin: 0.25rem 0 0; color: var(--muted); }
+.research-state-line .lamp { margin: 0; }
+.research-state-line.resting .lamp { background: var(--groove); box-shadow: 0 0 0 1px var(--border); }
+#research .sheet { display: block; }
+#research .sheet p { margin: 0; }
+#research .said { white-space: pre-wrap; }
+#research .quiet-text { margin-top: 0.25rem; font-size: 0.9rem; color: var(--muted); }
+.finds, .open-questions { list-style: none; margin: 0; padding: 0; }
+.finds li, .open-questions li { padding: 0.75rem 0; border-top: 1px solid var(--border); }
+:is(.finds, .open-questions) li:first-child { border: 0; padding-top: 0; }
+:is(.finds, .open-questions) li:last-child { padding-bottom: 0; }
+.number { display: inline-grid; place-items: center; min-width: 1.5rem; min-height: 1.5rem; padding: 0 0.3rem; margin: 0 1px; border: 1px solid var(--border); border-radius: 7px; background: var(--card); color: var(--leaf); font: 700 0.8125rem/1 system-ui, sans-serif; vertical-align: 1px; }
+/* A marker is small: the area around it takes the tap too. */
+button.number { --raise: none; --press: none; position: relative; text-shadow: none; }
+button.number::after { content: ""; position: absolute; inset: -9px -3px; }
+button.number:active:not(:disabled) { transform: none; }
+.removed-source { font-size: 0.875rem; color: var(--muted); }
+.source h3 .number { margin-right: 0.4rem; }
+#research .source .meta { padding-right: 0; }
+/* There is no filter pane here, so the research page is one column in the middle (app.css keeps room for the pane). */
+@media (min-width: 1024px) { body:has(#research:not([hidden])) main { max-width: 44rem; margin: 0 auto; padding: 1rem; } }
+#research:not([hidden]) ~ #topic-lists h2 { margin: 1.5rem 0 0.5rem; font-size: 1.25rem; color: var(--fg); }

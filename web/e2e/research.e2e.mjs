@@ -48,7 +48,7 @@ beforeEach(async () => {
     topic('s2', '3D printing', 'proposed'),
     topic('r1', 'AI at home', 'active'),
   ];
-  mock.state.research = [{ id: 'res1', topicId: 'r1', name: 'AI at home', question: 'Can I run a useful AI model at home?', status: 'running', stopped: false }];
+  mock.state.research = [{ id: 'res1', topicId: 'r1', name: 'AI at home', question: 'Can I run a useful AI model at home?', status: 'running', stopped: false, answer: null, citations: [], findings: [], questions: [], sources: [], updatedAt: null, error: null }];
   await view(390);
   await emulate('light');
 });
