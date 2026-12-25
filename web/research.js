@@ -225,7 +225,7 @@ export function showResearch(root, id) {
     const numbers = numberSources(next, extras);
     const used = (citations) => citations.map((item) => {
       const { n, source } = numbers.get(item);
-      return [n, source === null, source?.title ?? null];
+      return [item, n, source === null, source?.title ?? null];
     });
     document.title = `Squirrel: ${next.question}`;
     if (question.textContent !== next.question) question.textContent = next.question;
@@ -248,7 +248,7 @@ export function showResearch(root, id) {
       list.append(...next.findings.map((finding, index) => {
         const li = el('li');
         li.dataset.place = `finding:${finding.id}`;
-        li.dataset.row = index;
+        li.dataset.row = `finding:${index}`;
         li.append(cited(finding.text, finding.citations, numbers, `finding:${finding.id}`), el('p', 'quiet-text kind', kindWords(finding)));
         return li;
       }));
@@ -258,7 +258,12 @@ export function showResearch(root, id) {
     fill('open', next.questions.map((open) => open.text), () => {
       if (next.questions.length === 0) return [el('p', 'status', 'No open questions.')];
       const list = el('ul', 'open-questions');
-      list.append(...next.questions.map((open) => el('li', '', open.text)));
+      list.append(...next.questions.map((open, index) => {
+        const li = el('li', '', open.text);
+        li.dataset.place = `question:${open.id}`;
+        li.dataset.row = `question:${index}`;
+        return li;
+      }));
       return [sheet(list)];
     });
 
@@ -293,14 +298,15 @@ export function showResearch(root, id) {
     // The topic lists are below the research, so the marks come from the whole topic page.
     const page = root.parentElement;
     const find = (place) => page.querySelector(`[data-place="${CSS.escape(place)}"]`);
-    // The marks in view, the focused one first. A mark can leave the page, so the others stand in for it.
-    // A finding can come back with a new id: then its row, the same place in the list, stands in.
-    const marks = [focused, ...page.querySelectorAll('[data-place]')]
-      .filter((node) => node?.dataset.place && top(node) >= 0 && top(node) < innerHeight)
+    const all = [focused, ...page.querySelectorAll('[data-place]')]
+      .filter((node) => node?.dataset.place)
       .map((node) => {
         const row = node.closest('[data-row]');
         return { node, place: node.dataset.place, top: top(node), row: row?.dataset.row, rowTop: row && top(row) };
       });
+    // The marks in view, the focused one first. When none starts in view, the nearest one above the screen leads.
+    const inView = all.filter((mark) => mark.top >= 0 && mark.top < innerHeight);
+    const marks = inView.length > 0 ? inView : all.filter((mark) => mark.top < 0).sort((a, b) => b.top - a.top);
     // At the top of the page only a focused mark is kept: a longer answer would push it down.
     const keep = scrollY > 0 || (focused !== null && marks[0]?.node === focused);
 
@@ -313,8 +319,13 @@ export function showResearch(root, id) {
       again?.focus({ preventScroll: true });
     }
     if (!keep) return;
+    // A mark that stayed in the page is surer than one in replaced text: the text before it can have grown after it.
+    const rank = ({ node }) => (node === focused ? 0 : node.isConnected ? 1 : 2);
+    if (inView.length > 0) marks.sort((a, b) => rank(a) - rank(b));
+    // A mark can leave the page, so the others stand in for it. A row can come back with a new id: then its place in
+    // the list stands in.
     for (const mark of marks) {
-      const same = find(mark.place);
+      const same = mark.node.isConnected ? mark.node : find(mark.place);
       const node = same ?? (mark.row !== undefined && root.querySelector(`[data-row="${mark.row}"]`));
       if (!node) continue;
       scrollBy(0, top(node) - (same ? mark.top : mark.rowTop));

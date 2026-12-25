@@ -69,6 +69,7 @@ test('missingAnswer names why there is no answer', () => {
   assert.equal(missingAnswer(research({ sources: [] })), NO_SOURCES);
   assert.equal(missingAnswer(research({ sources: [], stopped: true })), 'Nothing saved about this yet.');
   assert.equal(missingAnswer(research({ status: 'pending' })), 'No answer yet. Squirrel is reading your links.');
+  assert.equal(missingAnswer(research({ status: 'pending', sources: [] })), 'No answer yet. Squirrel is reading your links.');
   assert.equal(missingAnswer(research()), 'Your saved links do not hold an answer yet.');
   assert.equal(missingAnswer(research({ status: 'failed' })), 'No answer yet.');
 });

@@ -108,8 +108,8 @@ const NO_SOURCES_STOPPED = 'Nothing saved about this yet.';
 
 /** The text in the place of the answer when there is none. */
 export function missingAnswer(research) {
-  if (research.sources.length === 0) return research.stopped ? NO_SOURCES_STOPPED : NO_SOURCES;
   if (isBusyResearch(research)) return 'No answer yet. Squirrel is reading your links.';
+  if (research.sources.length === 0) return research.stopped ? NO_SOURCES_STOPPED : NO_SOURCES;
   return research.status === 'ready' ? 'Your saved links do not hold an answer yet.' : 'No answer yet.';
 }
 
