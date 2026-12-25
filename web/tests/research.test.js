@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addOpenQuestion, changeResearch, citedParts, followMessages, followResearch, getResearch, IDLE_POLL_MS, kindWords, missingAnswer, NO_SOURCES, numberSources,
-  keepAnswer, POLL_MS, questionProblem, readMessages, readResearch, readSource, sendMessage, startingQuestions, startResearch, stateLine, stateWords, unlistedCitations,
+  keepAnswer, kindTone, POLL_MS, questionProblem, readMessages, readResearch, readSource, sendMessage, startingQuestions, startResearch, stateLine, stateWords, unlistedCitations, updatedWords,
 } from '../lib/research.js';
 import { hasResearch, orderTopics } from '../lib/topics.js';
 
@@ -267,4 +267,19 @@ test('a change during a read reads again, so that the answer of that read is not
   assert.equal(pending.length, 3);
   assert.deepEqual(shown, next);
   follower.stop();
+});
+
+test('the marker of a finding has the second colour only for sources that disagree', () => {
+  const tone = (kind, origin = 'model') => kindTone({ kind, origin });
+  assert.deepEqual([tone('agree'), tone('one-source'), tone('disagree'), tone('disagree', 'chat')], ['tone-ok', 'tone-ok', 'tone-info', 'tone-ok']);
+});
+
+test('the update line says today, yesterday or the date, by the local day', () => {
+  const now = new Date(2027, 0, 1, 0, 30);
+  const line = (date, count = 5) => updatedWords(date.toISOString(), count, now);
+  assert.equal(line(new Date(2027, 0, 1, 0, 1)), 'Updated today, from 5 sources');
+  assert.equal(line(new Date(2026, 11, 31, 23, 59), 1), 'Updated yesterday, from 1 source');
+  assert.equal(line(new Date(2026, 11, 31, 0, 0)), 'Updated yesterday, from 5 sources');
+  const older = new Date(2026, 11, 30, 23, 59);
+  assert.equal(line(older), `Updated ${older.toLocaleDateString()}, from 5 sources`);
 });

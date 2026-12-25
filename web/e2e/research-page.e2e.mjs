@@ -98,6 +98,46 @@ test('the page shows the parts in the order of the sketch, and no digest', async
   assert.equal((await texts('li.source h3')).length, 5);
 });
 
+test('the heading of the answer is in its sheet, and each finding has its marker', async () => {
+  await open();
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#research .sheet h2')].map((h) => h.textContent)`), ['The answer so far']);
+  assert.equal(await p.evaluate(`document.querySelector('[data-section="answer"]').matches('.sheet') && document.querySelector('[data-section="answer"] .sheet') === null`), true);
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('.finds li')].map((li) => {
+    const gem = li.querySelector('.gem');
+    return [gem.getAttribute('aria-hidden'), getComputedStyle(gem).getPropertyValue('--a') === getComputedStyle(gem).getPropertyValue('--info') ? 'info' : getComputedStyle(gem).getPropertyValue('--a') === getComputedStyle(gem).getPropertyValue('--ok') ? 'ok' : 'none'];
+  })`), [['true', 'ok'], ['true', 'ok'], ['true', 'info']]);
+});
+
+test('the update line says yesterday, and the passing of a day changes its words without a bar', async () => {
+  research().updatedAt = new Date().toISOString();
+  await view(390, 400);
+  await open({ live: true });
+  const line = () => text('[data-section="answer"] .updated');
+  const nextDay = () => p.evaluate(`(() => {
+    const Real = Date;
+    window.Date = class extends Real { constructor(...args) { super(...(args.length ? args : [Real.now() + 86400000])); } };
+  })()`);
+  assert.equal(await line(), 'Updated today, from 5 sources');
+  await nextDay();
+  change({});
+  await p.waitFor(`document.querySelector('.updated').textContent === 'Updated yesterday, from 5 sources'`, { what: 'the day' });
+  assert.equal(await barText(), '');
+});
+
+test('the words of the update line also change while a new version waits', async () => {
+  research().updatedAt = new Date().toISOString();
+  await view(390, 400);
+  await open({ live: true });
+  await p.evaluate(`scrollTo(0, 500)`);
+  await p.evaluate(`(() => {
+    const Real = Date;
+    window.Date = class extends Real { constructor(...args) { super(...(args.length ? args : [Real.now() + 86400000])); } };
+  })()`);
+  change({ question: 'Which computer should I buy?' });
+  await offered();
+  assert.equal(await text('[data-section="answer"] .updated'), 'Updated yesterday, from 5 sources');
+});
+
 test('every marker is a button with the title of its source, and it opens the page of that link', async () => {
   await open();
   const markers = await p.evaluate(`[...document.querySelectorAll('#research button.number')].map((b) => [b.textContent, b.getAttribute('aria-label')])`);

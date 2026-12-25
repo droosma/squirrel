@@ -124,6 +124,19 @@ const KINDS = { agree: 'Two sources agree', 'one-source': 'One source', disagree
 /** The kind of a finding in words. A finding from the chat says so, whatever its sources say. */
 export const kindWords = ({ kind, origin }) => (origin === 'chat' ? 'Kept from the chat' : KINDS[kind] ?? kind);
 
+/** The colour of the marker of a finding, next to its words: green, or the second colour for sources that disagree. */
+export const kindTone = ({ kind, origin }) => (origin !== 'chat' && kind === 'disagree' ? 'tone-info' : 'tone-ok');
+
+/** The line under the answer. It names the day of the last change: today, yesterday or the date. */
+export function updatedWords(updatedAt, sourceCount, now = new Date()) {
+  const day = new Date(updatedAt);
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const same = (other) => day.toDateString() === other.toDateString();
+  const words = same(now) ? 'today' : same(yesterday) ? 'yesterday' : day.toLocaleDateString();
+  return `Updated ${words}, from ${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}`;
+}
+
 /** The cited ids that `sources` does not hold, in the order in which the page cites them. */
 export function unlistedCitations(research) {
   const listed = new Set(research.sources.map((source) => source.id));
