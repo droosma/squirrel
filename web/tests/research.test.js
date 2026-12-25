@@ -253,3 +253,18 @@ test('an older read does not drop a message that was sent meanwhile', async () =
   assert.deepEqual(shown, [{ id: 'm1', status: 'answered' }]);
   follower.stop();
 });
+
+test('a change during a read reads again, so that the answer of that read is not lost', async () => {
+  const pending = [];
+  let shown = null;
+  const follower = followMessages({ id: 'r1', onMessages: (next) => { shown = next; }, onError: () => {}, read: () => new Promise((r) => pending.push(r)) });
+  follower.add({ id: 'm1', status: 'answered' });
+  follower.notify({ researchId: 'r1' });
+  follower.change('m1', { keptFindingId: 'f1' });
+  const next = [{ id: 'm1', status: 'answered', keptFindingId: 'f1' }, { id: 'm2', status: 'answered' }];
+  pending.at(-1)(next);
+  await tick();
+  assert.equal(pending.length, 3);
+  assert.deepEqual(shown, next);
+  follower.stop();
+});
