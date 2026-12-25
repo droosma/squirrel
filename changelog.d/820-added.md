@@ -1,0 +1,1 @@
+- Ask more about a research topic in a chat, from the field "Ask about this topic" at the bottom of its page. Under an answer, "Keep as finding" puts it on the research page, and "Put it on the open list" keeps a question that your sources do not hold. (#820)

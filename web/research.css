@@ -69,5 +69,37 @@ button.number:active:not(:disabled) { transform: none; }
 .source h3 .number { margin-right: 0.4rem; }
 #research .source .meta { padding-right: 0; }
 /* There is no filter pane here, so the research page is one column in the middle (app.css keeps room for the pane). */
-@media (min-width: 1024px) { body:has(#research:not([hidden])) main { max-width: 44rem; margin: 0 auto; padding: 1rem; } }
+@media (min-width: 1024px) { body:has(:is(#research, #research-chat):not([hidden])) main { max-width: 44rem; margin: 0 auto; padding: 1rem; } }
 #research:not([hidden]) ~ #topic-lists h2 { margin: 1.5rem 0 0.5rem; font-size: 1.25rem; color: var(--fg); }
+
+/* The field at the end of the research page that opens the chat, and the field of the chat. Both stay at the bottom. */
+.ask-dock, .chat-form { position: sticky; bottom: 0; z-index: 5; padding: 0.75rem 0 calc(0.75rem + env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--bg2) 26%); }
+.ask-dock { display: block; margin-top: 0.75rem; text-decoration: none; }
+.ask-dock span { display: flex; align-items: center; min-height: 48px; padding: 0 1rem; border: 1px solid var(--border); border-radius: 16px; background: var(--well); color: var(--muted); box-shadow: inset 0 2px 5px rgba(50, 34, 4, 0.2), 0 8px 16px -8px var(--lift); }
+/* The bar of a new answer takes the place of the field. */
+#topic-page:has(.research-new:not(:empty)) .ask-dock { visibility: hidden; }
+
+/* The chat: questions at the right in wood, answers at the left on paper. */
+#research-chat { overflow-wrap: anywhere; }
+#research-chat h1 { font-size: 1.6875rem; line-height: 1.15; margin: 0.25rem 0; }
+.chat-back { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-weight: 600; text-decoration: none; }
+.chat-note { margin: 0 0 1rem; color: var(--muted); }
+.turns { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+.turn { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+.turn .me { justify-self: end; max-width: 84%; margin: 0; padding: 10px 14px; border-radius: 17px 17px 5px 17px; background: url("art/1/wood.webp"), linear-gradient(var(--wood1), var(--wood2)); color: var(--wood-fg); text-shadow: 0 1px 1px rgba(30, 12, 0, 0.65); white-space: pre-wrap; }
+.reply { justify-self: start; max-width: 94%; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 0.5rem; }
+.reply .sheet { border-radius: 17px 17px 17px 5px; gap: 10px; align-items: flex-start; }
+.reply p { margin: 0; }
+.reply .said { white-space: pre-wrap; line-height: 2; }
+.reply .run-art { margin: 0; }
+.reply button[aria-disabled="true"] { color: var(--muted); cursor: default; }
+.reply button[aria-disabled="true"]:active { transform: none; }
+.reply .error { color: var(--warn); }
+.starters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 0.75rem; }
+.starters button { line-height: 1.25; text-align: left; }
+.chat-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin: 0.75rem 0 0; }
+.chat-form textarea { flex: 1; width: auto; min-height: 48px; padding-block: 0.7rem; max-height: 8rem; resize: none; field-sizing: content; }
+.chat-form button { min-height: 48px; }
+.chat-form .error { flex-basis: 100%; margin: 0; color: var(--warn); }
+.chat-form .error:empty { display: none; }
+.heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  changeResearch, citedParts, followResearch, getResearch, IDLE_POLL_MS, kindWords, missingAnswer, NO_SOURCES, numberSources,
-  POLL_MS, questionProblem, readResearch, readSource, startResearch, stateLine, stateWords, unlistedCitations,
+  addOpenQuestion, changeResearch, citedParts, followMessages, followResearch, getResearch, IDLE_POLL_MS, kindWords, missingAnswer, NO_SOURCES, numberSources,
+  keepAnswer, POLL_MS, questionProblem, readMessages, readResearch, readSource, sendMessage, startingQuestions, startResearch, stateLine, stateWords, unlistedCitations,
 } from '../lib/research.js';
 import { hasResearch, orderTopics } from '../lib/topics.js';
 
@@ -189,5 +189,67 @@ test('followResearch reports a failed read only while it has no research', async
   fail = true;
   await follower.refresh();
   assert.deepEqual(retries, [500]);
+  follower.stop();
+});
+
+const json = (status, body) => ({ status, ok: status < 300, json: async () => body });
+
+test('the chat requests give the body, or a text that says why not', async () => {
+  const calls = [];
+  const answers = (status, body) => async (url, init) => { calls.push([init?.method ?? 'GET', url, init?.body]); return json(status, body); };
+  assert.deepEqual(await sendMessage('r 1', 'Why?', answers(202, { id: 'm1' })), { body: { id: 'm1' } });
+  assert.deepEqual(await keepAnswer('r1', 'm1', answers(200, { id: 'f1' })), { body: { id: 'f1' } });
+  assert.deepEqual(await addOpenQuestion('r1', 'Why?', answers(201, { id: 'q1' })), { body: { id: 'q1' } });
+  assert.deepEqual(calls, [
+    ['POST', '/api/research/r%201/messages', '{"question":"Why?"}'],
+    ['POST', '/api/research/r1/messages/m1/keep', undefined],
+    ['POST', '/api/research/r1/questions', '{"text":"Why?"}'],
+  ]);
+  assert.deepEqual(await sendMessage('r1', 'Why?', answers(409, { error: 'research-stopped' })), { error: 'This research is stopped. It takes no new questions.' });
+  assert.deepEqual(await addOpenQuestion('r1', 'Why?', answers(409, { error: 'too-many-questions' })), { error: 'The open list is full.' });
+  assert.deepEqual(await keepAnswer('r1', 'm1', answers(409, { error: 'nothing-to-keep' })), { error: 'There is nothing to keep in this answer.' });
+  assert.deepEqual(await sendMessage('r1', 'Why?', async () => { throw new Error('offline'); }), { error: 'Could not send your question. Try again.' });
+  await assert.rejects(readMessages('r1', answers(404, {})), { status: 404 });
+  await assert.rejects(readMessages('r1', async () => { throw new Error('offline'); }), { status: 0 });
+});
+
+test('a conversation starts with at most three open questions', () => {
+  const questions = ['a', 'b', 'c', 'd'].map((text) => ({ text }));
+  assert.deepEqual(startingQuestions({ questions }), ['a', 'b', 'c']);
+});
+
+const tick = () => new Promise((r) => setImmediate(r));
+
+test('a conversation polls only without a socket and while an answer is not final', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let status = 'answering';
+  let reads = 0;
+  const follower = followMessages({ id: 'r1', onMessages: () => {}, onError: () => {}, read: async () => { reads++; return [{ id: 'm1', status }]; } });
+  await follower.refresh();
+  t.mock.timers.tick(POLL_MS);
+  await tick();
+  assert.equal(reads, 2);
+  status = 'answered';
+  t.mock.timers.tick(POLL_MS);
+  await tick();
+  t.mock.timers.tick(POLL_MS * 10);
+  assert.equal(reads, 3);
+  follower.notify({ researchId: 'other' });
+  assert.equal(reads, 3);
+  follower.notify({ researchId: 'r1' });
+  assert.equal(reads, 4);
+});
+
+test('an older read does not drop a message that was sent meanwhile', async () => {
+  let release;
+  const waiting = new Promise((r) => { release = r; });
+  const reads = [() => waiting, async () => [{ id: 'm1', status: 'answered' }]];
+  let shown = null;
+  const follower = followMessages({ id: 'r1', onMessages: (next) => { shown = next; }, onError: () => {}, read: () => reads.shift()() });
+  const old = follower.refresh();
+  await follower.add({ id: 'm1', status: 'pending' });
+  release([]);
+  await old;
+  assert.deepEqual(shown, [{ id: 'm1', status: 'answered' }]);
   follower.stop();
 });

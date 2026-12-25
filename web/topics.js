@@ -7,6 +7,7 @@ import { link, renderAuthLink, showAuthProblem, startServiceWorker } from './lib
 import { getResearch, startResearch, stateWords } from './lib/research.js';
 import { mountAir } from './lib/scene.js';
 import { getTopic, hasResearch, isBusy, LIST_GROUPS, listTopics, orderTopics, requestDigest } from './lib/topics.js';
+import { showChat } from './research-chat.js';
 import { openQuestionDialog, showResearch } from './research.js';
 
 const $ = (id) => document.getElementById(id);
@@ -111,7 +112,7 @@ async function showTopic(topicId) {
   if (topic.researchId) {
     for (const part of document.querySelectorAll('.topic-only')) part.hidden = true;
     showLists(topic, titles, (itemId) => itemHref(itemId));
-    showResearch($('research'), topic.researchId);
+    showResearchViews(topic);
     return;
   }
   $('topic-meta').textContent = `${topic.kind} · ${topic.state}`;
@@ -125,6 +126,72 @@ async function showTopic(topicId) {
     return li;
   }));
   showLists(topic, titles, (itemId) => `#item-${itemId}`);
+}
+
+/**
+ * The research page of a topic and its chat (&view=chat), in one document: the research page stays as it is while the
+ * chat shows, so Back returns to the same place on it.
+ */
+function showResearchViews(topic) {
+  const page = `/topics.html?id=${encodeURIComponent(topic.id)}`;
+  const dock = $('ask-topic');
+  dock.href = `${page}&view=chat`;
+  let research = null;
+  let chat = null;
+  let kept = false;
+  let shown = false;
+
+  // The place that the reader left for the chat is in the history entry of the research page.
+  const returnToPlace = () => {
+    const place = history.state?.place;
+    if (place === undefined) return;
+    scrollTo(0, place);
+    history.replaceState(null, '');
+    history.scrollRestoration = 'auto';
+  };
+
+  function route() {
+    const talk = new URLSearchParams(location.search).get('view') === 'chat';
+    for (const part of [$('all-topics'), $('research'), $('topic-lists'), dock]) part.hidden = talk;
+    $('research-chat').hidden = !talk;
+    if (talk) {
+      chat ??= showChat($('research-chat'), {
+        id: topic.researchId,
+        name: topic.name,
+        sources: topic.items.length,
+        back: page,
+        onBack: () => {
+          if (history.state?.fromResearch) return history.back();
+          history.replaceState(null, '', page);
+          route();
+        },
+        onKept: () => { kept = true; },
+      });
+      return;
+    }
+    chat?.close();
+    chat = null;
+    if (!research) {
+      research = showResearch($('research'), topic.researchId, { onShown: () => { shown = true; returnToPlace(); } });
+      return;
+    }
+    $('research').hidden = false;
+    if (shown) returnToPlace();
+    if (kept) research.reread();
+    kept = false;
+  }
+
+  dock.addEventListener('click', (event) => {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    history.scrollRestoration = 'manual';
+    history.replaceState({ place: scrollY }, '');
+    history.pushState({ fromResearch: true }, '', dock.href);
+    scrollTo(0, 0);
+    route();
+  });
+  window.addEventListener('popstate', route);
+  route();
 }
 
 /** The lists of a topic. `href` gives the place of an item that an entry names. */
