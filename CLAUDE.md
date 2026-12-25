@@ -25,3 +25,4 @@ Read `HANDOFF.md` (if present), then `DESIGN.md`, `PROGRESS.md`, `docs/capture-c
 - No secrets in files. Config values come from environment variables or local, git-ignored settings files.
 - LF line endings.
 - .NET: mutation testing (Stryker) runs in the PR flow, not per commit.
+- A change that adds an error path, or a connection between two parts, has a test that fails when that path or connection is removed.
