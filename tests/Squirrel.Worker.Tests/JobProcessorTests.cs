@@ -845,7 +845,7 @@ public class SweeperTests
     public async Task Queues_a_job_for_each_old_chat_message_that_is_not_final()
     {
         var owner = new KnowledgeOwner("github", "42");
-        var id = (await research.StartAsync(owner, "t1", "Question?", CancellationToken.None))!.Id;
+        var id = (await research.StartAsync(owner, "t1", "Question?", false, CancellationToken.None))!.Id;
         var pending = (await research.AddMessageAsync(owner, id, "Pending?", CancellationToken.None))!;
         var answering = (await research.AddMessageAsync(owner, id, "Answering?", CancellationToken.None))!;
         await research.SetMessageStatusAsync(answering.Id, AskStatus.Answering, null, CancellationToken.None);
@@ -864,7 +864,7 @@ public class SweeperTests
     public async Task Queues_no_chat_job_when_the_worker_does_not_serve_lane_ask()
     {
         var owner = new KnowledgeOwner("github", "42");
-        var id = (await research.StartAsync(owner, "t1", "Question?", CancellationToken.None))!.Id;
+        var id = (await research.StartAsync(owner, "t1", "Question?", false, CancellationToken.None))!.Id;
         await research.AddMessageAsync(owner, id, "Pending?", CancellationToken.None);
         time.Now += TimeSpan.FromMinutes(11);
 
