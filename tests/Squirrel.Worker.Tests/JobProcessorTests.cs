@@ -800,7 +800,9 @@ public class SweeperTests
     {
         var first = await QueuedRunAsync("t1");
         var second = await QueuedRunAsync("t2");
-        await research.StartAsync(new KnowledgeOwner("github", "42"), "t3", "Question?", false, CancellationToken.None);
+        var owner = new KnowledgeOwner("github", "42");
+        var stopped = (await research.StartAsync(owner, "t3", "Question?", false, CancellationToken.None))!;
+        await research.ChangeAsync(owner, stopped.Id, null, true, null, CancellationToken.None);
 
         Assert.Equal(2, await Sweeper("default,knowledge").SweepAsync(CancellationToken.None));
 
@@ -831,7 +833,7 @@ public class SweeperTests
     public async Task Queues_a_run_for_research_that_stays_running_or_waiting_with_no_job()
     {
         var running = await QueuedRunAsync("t1");
-        await research.BeginRunAsync(running, CancellationToken.None);
+        var run = (await research.BeginRunAsync(running, CancellationToken.None))!.Value;
         var waiting = await QueuedRunAsync("t2");
         await research.WaitRunAsync(waiting, (await research.BeginRunAsync(waiting, CancellationToken.None))!.Value, CancellationToken.None);
 
@@ -839,6 +841,7 @@ public class SweeperTests
 
         Assert.Equal(new[] { running, waiting }.Order(StringComparer.Ordinal), queue.Messages.Select(m => m.ItemId).Order(StringComparer.Ordinal));
         Assert.All(queue.Messages, m => Assert.Equal(JobKinds.ResearchRun, m.Kind));
+        Assert.False(await research.FailRunAsync(running, "boom", run, CancellationToken.None));
     }
 
     [Fact]
@@ -868,7 +871,7 @@ public class SweeperTests
         await research.AddMessageAsync(owner, id, "Pending?", CancellationToken.None);
         time.Now += TimeSpan.FromMinutes(11);
 
-        Assert.Equal(0, await Sweeper("default,knowledge").SweepAsync(CancellationToken.None));
+        Assert.Equal(0, await Sweeper("default,media").SweepAsync(CancellationToken.None));
         Assert.Empty(queue.Messages);
     }
 

@@ -226,7 +226,7 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
     public async Task<IReadOnlyList<string>> ListQueuedRunsAsync(CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
-        return await db.Researches.Where(r => r.RunQueued && !r.Stopped).Select(r => r.Id).ToListAsync(ct);
+        return await db.Researches.Where(r => !r.Stopped && (r.RunQueued || r.Status == ResearchStatus.Pending)).Select(r => r.Id).ToListAsync(ct);
     }
 
     public async Task<IReadOnlyList<string>> ListBusyRunsAsync(CancellationToken ct)
