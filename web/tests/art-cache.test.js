@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { artCacheName, artResponse, isStaleCache, keepArt, keepLoadedArt } from '../lib/art-cache.js';
+import { artCacheName, artResponse, isStaleCache, keepArt, keepLoadedArt, reportArt } from '../lib/art-cache.js';
 import { cacheNameFor, routeFor } from '../lib/sw-rules.js';
 
 const route = (over) => routeFor({ method: 'GET', pathname: '/art/1/wood.webp', sameOrigin: true, versioned: true, ...over });
@@ -82,38 +82,69 @@ function addingCaches({ cached = [], add = async () => {} } = {}) {
 
 const wood = 'https://squirrel.example/art/1/wood.webp';
 
-test('a picture the page loaded goes into the art cache once', async () => {
+test('the worker adds a missing picture once', async () => {
   const missing = addingCaches();
-  await keepArt(wood, missing);
+  await keepArt('/art/1/wood.webp', missing);
   assert.deepEqual(missing.opened, [artCacheName(1)]);
   assert.deepEqual(missing.added, ['/art/1/wood.webp']);
   const present = addingCaches({ cached: ['/art/1/wood.webp'] });
-  await keepArt(wood, present);
+  await keepArt('/art/1/wood.webp', present);
   assert.deepEqual(present.added, []);
 });
 
-test('only a plain path of the current art number goes into the art cache', async () => {
+test('the worker adds only a plain path of the current art number', async () => {
   const storage = addingCaches();
-  for (const path of ['/art/2/wood.webp', '/art/1/stashed.webp?3', '/app.css']) await keepArt(`https://squirrel.example${path}`, storage);
+  for (const path of ['/art/2/wood.webp', '/art/1/stashed.webp?3', '/app.css', undefined]) await keepArt(path, storage);
   assert.deepEqual(storage.opened, []);
 });
 
 test('a broken Cache Storage or a failed download of a picture does not reject', async () => {
-  await keepArt(wood, { open: async () => { throw new Error('quota'); } });
-  await keepArt(wood, addingCaches({ add: async () => { throw new TypeError('Failed to fetch'); } }));
+  await keepArt('/art/1/wood.webp', { open: async () => { throw new Error('quota'); } });
+  await keepArt('/art/1/wood.webp', addingCaches({ add: async () => { throw new TypeError('Failed to fetch'); } }));
+});
+
+function reporting({ cached = false, installing = null, waiting = null } = {}) {
+  const messages = [];
+  const registration = { installing, waiting, active: { postMessage: (m) => messages.push(m) } };
+  return {
+    messages,
+    cacheStorage: { match: async () => (cached ? new Response('picture') : undefined) },
+    serviceWorker: { getRegistration: async () => registration },
+  };
+}
+
+test('the page reports a loaded picture that is missing in the art cache', async () => {
+  const missing = reporting();
+  await reportArt(wood, missing);
+  assert.deepEqual(missing.messages, [{ type: 'keep-art', path: '/art/1/wood.webp' }]);
+  for (const [name, context, url] of [
+    ['cached', reporting({ cached: true }), wood],
+    ['other file', reporting(), 'https://squirrel.example/app.css'],
+    ['query string', reporting(), `${wood}?3`],
+  ]) {
+    await reportArt(url, context);
+    assert.deepEqual(context.messages, [], name);
+  }
+});
+
+test('the page sends nothing to the old worker while an update is pending', async () => {
+  for (const context of [reporting({ installing: {} }), reporting({ waiting: {} })]) {
+    await reportArt(wood, context);
+    assert.deepEqual(context.messages, []);
+  }
 });
 
 test('the page watches its loaded resources, also the earlier ones', async () => {
-  const storage = addingCaches();
+  const context = reporting();
   let options;
   let report;
   class Observer {
     constructor(callback) { report = callback; }
     observe(o) { options = o; }
   }
-  keepLoadedArt({ cacheStorage: storage, Observer });
+  keepLoadedArt({ ...context, Observer });
   assert.deepEqual(options, { type: 'resource', buffered: true });
   report({ getEntries: () => [{ name: wood }] });
   await new Promise(setImmediate);
-  assert.deepEqual(storage.added, ['/art/1/wood.webp']);
+  assert.deepEqual(context.messages, [{ type: 'keep-art', path: '/art/1/wood.webp' }]);
 });
