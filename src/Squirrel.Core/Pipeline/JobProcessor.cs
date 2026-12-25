@@ -378,7 +378,8 @@ public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProce
 
     /// <summary>
     /// Only when the queue is empty in the lanes of this worker (BUG-4: never a second job for an item that has one): enqueues a sweep job for every item
-    /// in captured with receivedAt before now - StuckAfter; when the lanes hold knowledge, a research-run job for every research with a queued or busy run or in pending;
+    /// in captured with receivedAt before now - StuckAfter; when the lanes hold knowledge, a research-run job for every research with a queued or busy run or in pending
+    /// and a research-look job for every looking question;
     /// and, when they hold ask, a research-chat job for every message that is not final and was created before now - StuckAfter.
     /// Returns the number of jobs.
     /// </summary>
@@ -441,7 +442,18 @@ public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProce
             logger.LogInformation("Sweep: {Count} research runs with no job queued.", ids.Count);
         }
 
-        return ids.Count;
+        var looks = await research.ListLookingQuestionsAsync(cancellationToken);
+        foreach (var id in looks)
+        {
+            await queue.EnqueueAsync(ResearchJobs.LookQuestion(id), cancellationToken);
+        }
+
+        if (looks.Count > 0)
+        {
+            logger.LogInformation("Sweep: {Count} looks queued.", looks.Count);
+        }
+
+        return ids.Count + looks.Count;
     }
 
     private async Task<int> SweepChatAsync(DateTimeOffset cutoff, CancellationToken cancellationToken)
