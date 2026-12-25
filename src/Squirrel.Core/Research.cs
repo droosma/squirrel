@@ -3,15 +3,51 @@ namespace Squirrel.Core;
 /// <summary>
 /// A question on one topic of the owner, with its stored answer (D809, capture contract v18 "The research shape").
 /// <see cref="Status"/> is one of <see cref="ResearchStatus"/>. <see cref="Citations"/> holds item ids.
+/// <see cref="Web"/> is the switch for new sources (D824), <see cref="NextLookAt"/> the earliest time of the next weekly look,
+/// and <see cref="Changes"/> goes up when the suggestions or the state of a question change.
 /// </summary>
 public sealed record Research(string Id, KnowledgeOwner Owner, string TopicId, string Question, string Status, bool Stopped,
-    string? Answer, IReadOnlyList<string> Citations, string CreatedAt, string? UpdatedAt, string? Error);
+    string? Answer, IReadOnlyList<string> Citations, string CreatedAt, string? UpdatedAt, string? Error,
+    bool Web, string? NextLookAt, int Changes);
 
 /// <summary>A statement with its sources. <see cref="Kind"/> is one of <see cref="FindingKind"/>, <see cref="Origin"/> one of <see cref="ResearchOrigin"/>.</summary>
 public sealed record ResearchFinding(string Id, string Text, IReadOnlyList<string> Citations, string Kind, string Origin);
 
-/// <summary>An open question. <see cref="Origin"/> is <see cref="ResearchOrigin.Model"/> or <see cref="ResearchOrigin.User"/>.</summary>
-public sealed record ResearchQuestion(string Id, string Text, string Origin);
+/// <summary>
+/// An open question. <see cref="Origin"/> is <see cref="ResearchOrigin.Model"/> or <see cref="ResearchOrigin.User"/>,
+/// <see cref="State"/> one of <see cref="QuestionState"/>.
+/// </summary>
+public sealed record ResearchQuestion(string Id, string Text, string Origin, string State);
+
+/// <summary>An open question with the id of its research, for the worker.</summary>
+public sealed record ResearchLookQuestion(string ResearchId, ResearchQuestion Question);
+
+/// <summary>A source found on the web, which counts only after "Keep" (D824). <see cref="State"/> is one of <see cref="SuggestionState"/>.</summary>
+public sealed record ResearchSuggestion(string Id, string Title, string Url, string Place, string Reason, string State, string FoundAt, string? ItemId);
+
+/// <summary>What <see cref="IResearchStore.BeginLookAsync"/> did.</summary>
+public enum LookStart
+{
+    Started,
+    AlreadyLooking,
+    LimitReached,
+    Unknown,
+}
+
+/// <summary>The values of <see cref="ResearchQuestion.State"/>.</summary>
+public static class QuestionState
+{
+    public const string Open = "open";
+    public const string Looking = "looking";
+}
+
+/// <summary>The values of <see cref="ResearchSuggestion.State"/>.</summary>
+public static class SuggestionState
+{
+    public const string Waiting = "waiting";
+    public const string Kept = "kept";
+    public const string Skipped = "skipped";
+}
 
 /// <summary>One turn of the chat. <see cref="Status"/> is one of <see cref="AskStatus"/>.</summary>
 public sealed record ResearchMessage(string Id, string ResearchId, string Question, string Status, string? Answer,
@@ -62,6 +98,13 @@ public static class ResearchLimits
 {
     public const int MaxUserQuestions = 20;
     public const int MaxListedMessages = 200;
+    public const int MaxModelQuestions = 6;
+
+    /// <summary>A longer address (UTF-8 bytes) is not stored as a suggestion.</summary>
+    public const int MaxSuggestionUrlBytes = 2000;
+
+    /// <summary>The span in which <c>maxPerWeek</c> of <see cref="IResearchStore.AddSuggestionsAsync"/> counts.</summary>
+    public static readonly TimeSpan SuggestionWindow = TimeSpan.FromDays(7);
 }
 
 /// <summary>
@@ -75,7 +118,7 @@ public interface IResearchStore
     /// A <see cref="ResearchStatus.Pending"/> research. Opens the stopped research of the topic again when there is one.
     /// Null when the topic has running research. The caller checked the topic and the limit of running research.
     /// </summary>
-    Task<Research?> StartAsync(KnowledgeOwner owner, string topicId, string question, CancellationToken ct);
+    Task<Research?> StartAsync(KnowledgeOwner owner, string topicId, string question, bool web, CancellationToken ct);
 
     Task<Research?> GetAsync(KnowledgeOwner owner, string id, CancellationToken ct);
 
@@ -84,8 +127,11 @@ public interface IResearchStore
     /// <summary>The owner's research, createdAt descending, ties by id ascending (ordinal), stopped ones included.</summary>
     Task<IReadOnlyList<Research>> ListAsync(KnowledgeOwner owner, CancellationToken ct);
 
-    /// <summary>Writes the given values; null leaves a value. A stop ends the current run. Null when unknown.</summary>
-    Task<Research?> ChangeAsync(KnowledgeOwner owner, string id, string? question, bool? stopped, CancellationToken ct);
+    /// <summary>
+    /// Writes the given values; null leaves a value. A stop ends the current run. A stop, or <paramref name="web"/> off, ends the looks.
+    /// Null when unknown.
+    /// </summary>
+    Task<Research?> ChangeAsync(KnowledgeOwner owner, string id, string? question, bool? stopped, bool? web, CancellationToken ct);
 
     /// <summary>True: the caller queues a run job (docs/pipeline-contract.md "Run state").</summary>
     Task<bool> RequestRunAsync(string id, CancellationToken ct);
@@ -136,4 +182,37 @@ public interface IResearchStore
     /// or its sources do not hold the answer.
     /// </summary>
     Task<ResearchFinding?> KeepAsync(KnowledgeOwner owner, string id, string messageId, CancellationToken ct);
+
+    /// <summary>
+    /// Stores in order and returns the number stored. Of each entry only title, address, place and reason count: the store sets the id,
+    /// <see cref="SuggestionState.Waiting"/> and the time. Not stored: an address the research has in any state, after
+    /// <see cref="UrlResolver.Normalize"/>, and everything once <paramref name="maxPerWeek"/> were found within
+    /// <see cref="ResearchLimits.SuggestionWindow"/>. Nothing for a research that is gone, stopped or off.
+    /// </summary>
+    Task<int> AddSuggestionsAsync(string researchId, IReadOnlyList<ResearchSuggestion> found, int maxPerWeek, CancellationToken ct);
+
+    /// <summary>All suggestions in every state, oldest first, ties by id. Null when unknown.</summary>
+    Task<IReadOnlyList<ResearchSuggestion>?> ListSuggestionsAsync(KnowledgeOwner owner, string researchId, CancellationToken ct);
+
+    /// <summary>
+    /// Changes only a waiting suggestion, to kept with <paramref name="itemId"/> or to skipped. Returns it as it then is. Null when unknown.
+    /// </summary>
+    Task<ResearchSuggestion?> DecideAsync(KnowledgeOwner owner, string researchId, string suggestionId, string state, string? itemId, CancellationToken ct);
+
+    /// <summary>Sets an open question to looking, when the owner has fewer than <paramref name="maxPerDay"/> looks on this UTC day.</summary>
+    Task<LookStart> BeginLookAsync(KnowledgeOwner owner, string researchId, string questionId, int maxPerDay, CancellationToken ct);
+
+    Task<ResearchLookQuestion?> GetQuestionForWorkerAsync(string questionId, CancellationToken ct);
+
+    /// <summary>Sets the question to open. Nothing when it is gone.</summary>
+    Task EndLookAsync(string questionId, CancellationToken ct);
+
+    /// <summary>The ids of the looking questions.</summary>
+    Task<IReadOnlyList<string>> ListLookingQuestionsAsync(CancellationToken ct);
+
+    /// <summary>At most <paramref name="limit"/> research that is due for a weekly look, the longest due first.</summary>
+    Task<IReadOnlyList<string>> DueForLookAsync(DateTimeOffset now, int limit, CancellationToken ct);
+
+    /// <summary>Writes the time of the next weekly look. Nothing for a research that is gone, stopped or off.</summary>
+    Task ScheduleLookAsync(string researchId, DateTimeOffset at, CancellationToken ct);
 }

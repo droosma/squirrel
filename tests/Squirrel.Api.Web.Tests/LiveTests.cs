@@ -419,7 +419,7 @@ public sealed class LiveTests : IDisposable
         using var socketB = await Connect("github:43");
         await AdvanceUntil(() => store.ReadsOf(scopeB) >= 1);
 
-        var research = (await Research.StartAsync(new KnowledgeOwner("github", "42"), "topic", "Why?", default))!;
+        var research = (await Research.StartAsync(new KnowledgeOwner("github", "42"), "topic", "Why?", false, default))!;
         var before = store.ReadsOf(scopeA);
         await AdvanceUntil(() => store.ReadsOf(scopeA) > before);
         Assert.Equal(ResearchChange(research.Id, "pending"), await Receive(socketA));
@@ -438,7 +438,7 @@ public sealed class LiveTests : IDisposable
         var open = new List<string>();
         foreach (var status in new[] { "pending", "running", "waiting-quota", "ready", "failed" })
         {
-            var research = (await Research.StartAsync(owner, status, status, default))!;
+            var research = (await Research.StartAsync(owner, status, status, false, default))!;
             if (status != "pending")
             {
                 await Research.RequestRunAsync(research.Id, default);
@@ -479,7 +479,7 @@ public sealed class LiveTests : IDisposable
         var scopeA = new OwnerScope(new("github", "42"), true);
         var scopeB = new OwnerScope(new("github", "43"), false);
         allowList = AllowList.Parse("github:42,github:43");
-        var research = (await Research.StartAsync(owner, "topic", "Why?", default))!;
+        var research = (await Research.StartAsync(owner, "topic", "Why?", false, default))!;
         var done = (await Research.AddMessageAsync(owner, research.Id, "done", default))!;
         await Research.CompleteMessageAsync(done.Id, "Yes.", [], false, FindingKind.OneSource, default);
         time.Advance(TimeSpan.FromSeconds(1));

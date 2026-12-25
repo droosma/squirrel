@@ -14,7 +14,7 @@ public static class ResearchPrompt
     public const int MaxFindingLength = 500;
     public const int MaxFindings = 12;
     public const int MaxOpenQuestionLength = 500;
-    public const int MaxOpenQuestions = 6;
+    public const int MaxOpenQuestions = ResearchLimits.MaxModelQuestions;
 
     public const string SystemPrompt = """
         You research a question of the owner of a personal reading archive, from the links that the owner saved.

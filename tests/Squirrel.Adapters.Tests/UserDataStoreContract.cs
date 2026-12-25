@@ -52,8 +52,10 @@ public abstract class UserDataStoreContract
         await stores.Queue.EnqueueAsync(new ProcessingMessage(ask.Id, ProcessingReason.Ask, Kind: JobKinds.Ask), Ct);
         await stores.Queue.EnqueueAsync(new ProcessingMessage(run.Id, ProcessingReason.Reprocess, Kind: JobKinds.TopicDigest), Ct);
         var research = stores.Research;
-        var started = (await research.StartAsync(graph, topic.Id, "What is new?", Ct))!;
+        var started = (await research.StartAsync(graph, topic.Id, "What is new?", false, Ct))!;
         var message = (await research.AddMessageAsync(graph, started.Id, "Why?", Ct))!;
+        var question = (await research.AddQuestionAsync(graph, started.Id, "Cost?", Ct))!;
+        Assert.Equal(LookStart.Started, await research.BeginLookAsync(graph, started.Id, question.Id, 1, Ct));
         await stores.Queue.EnqueueAsync(new ProcessingMessage(started.Id, ProcessingReason.ResearchRun, Kind: JobKinds.ResearchRun), Ct);
         await stores.Queue.EnqueueAsync(new ProcessingMessage(message.Id, ProcessingReason.ResearchChat, Kind: JobKinds.ResearchChat), Ct);
         return new Filled(id, topic.Id, entity.Id, ask.Id, run.Id, started.Id, message.Id);
@@ -114,6 +116,17 @@ public abstract class UserDataStoreContract
 
         await AssertKeptAsync(stores, Stays, stays);
         Assert.Equal(stays.JobIds, await ClaimAllAsync(stores.Queue));
+        Assert.Equal(LookStart.Started, await LookAgainAsync(stores, Gone));
+        Assert.Equal(LookStart.LimitReached, await LookAgainAsync(stores, Stays));
+    }
+
+    private static async Task<LookStart> LookAgainAsync(UserDataStores stores, ItemOwner owner)
+    {
+        var graph = new KnowledgeOwner(owner.Provider, owner.UserId);
+        var topic = (await stores.Knowledge.CreateTopicAsync(graph, "again", "topic", "active", null, null, Ct))!;
+        var research = (await stores.Research.StartAsync(graph, topic.Id, "Again?", false, Ct))!;
+        var question = (await stores.Research.AddQuestionAsync(graph, research.Id, "Cost?", Ct))!;
+        return await stores.Research.BeginLookAsync(graph, research.Id, question.Id, 1, Ct);
     }
 
     /// <summary>#650: what a job writes under a hold, also after the delete started, goes with the user.</summary>

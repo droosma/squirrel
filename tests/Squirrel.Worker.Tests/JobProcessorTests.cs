@@ -800,7 +800,7 @@ public class SweeperTests
     {
         var first = await QueuedRunAsync("t1");
         var second = await QueuedRunAsync("t2");
-        await research.StartAsync(new KnowledgeOwner("github", "42"), "t3", "Question?", CancellationToken.None);
+        await research.StartAsync(new KnowledgeOwner("github", "42"), "t3", "Question?", false, CancellationToken.None);
 
         Assert.Equal(2, await Sweeper("default,knowledge").SweepAsync(CancellationToken.None));
 
@@ -829,7 +829,7 @@ public class SweeperTests
 
     private async Task<string> QueuedRunAsync(string topicId)
     {
-        var started = (await research.StartAsync(new KnowledgeOwner("github", "42"), topicId, "Question?", CancellationToken.None))!;
+        var started = (await research.StartAsync(new KnowledgeOwner("github", "42"), topicId, "Question?", false, CancellationToken.None))!;
         Assert.True(await research.RequestRunAsync(started.Id, CancellationToken.None));
         return started.Id;
     }

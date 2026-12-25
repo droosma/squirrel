@@ -15,7 +15,7 @@ namespace Squirrel.Adapters.Postgres;
 /// <summary>
 /// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, the old steps jsonb column is dropped, #23),
 /// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51),
-/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80), reading_queue (D104), asks (D108), researches with research_findings, research_questions and research_messages (D809), users (D113), instance_settings with instance_settings_version (D118), setup_state (D124) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
+/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80), reading_queue (D104), asks (D108), researches with research_findings, research_questions and research_messages (D809), research_suggestions and research_looks (D824), users (D113), instance_settings with instance_settings_version (D118), setup_state (D124) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
 /// The recall search columns (D102): captures, capture_contents, claims, entities, entity_aliases and topics carry a
 /// generated <c>search</c> tsvector column with a GIN index (migration RecallSearch). The columns are not mapped
 /// here; the recall adapter reads and writes them with raw SQL, so the previous release never sees them.
@@ -65,6 +65,10 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
     public DbSet<ResearchQuestionRow> ResearchQuestions => Set<ResearchQuestionRow>();
 
     public DbSet<ResearchMessageRow> ResearchMessages => Set<ResearchMessageRow>();
+
+    public DbSet<ResearchSuggestionRow> ResearchSuggestions => Set<ResearchSuggestionRow>();
+
+    public DbSet<ResearchLookRow> ResearchLooks => Set<ResearchLookRow>();
 
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -212,6 +216,8 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             row.HasKey(r => r.Id);
             row.Property(r => r.Citations).HasColumnType("jsonb");
             row.Property(r => r.Run).HasDefaultValue(0);
+            row.Property(r => r.Web).HasDefaultValue(false);
+            row.Property(r => r.Changes).HasDefaultValue(0);
             row.HasOne<TopicRow>().WithMany().HasForeignKey(r => r.TopicId).OnDelete(DeleteBehavior.Cascade);
             row.HasIndex(r => r.TopicId).IsUnique().HasFilter("NOT stopped");
             row.HasIndex(r => new { r.OwnerProvider, r.OwnerUserId, r.CreatedAt }).IsDescending(false, false, true);
@@ -227,6 +233,7 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
         {
             row.ToTable("research_questions");
             row.HasKey(q => q.Id);
+            row.Property(q => q.State).HasDefaultValue("open");
             row.HasOne<ResearchRow>().WithMany().HasForeignKey(q => q.ResearchId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<ResearchMessageRow>(row =>
@@ -236,6 +243,19 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             row.Property(m => m.Citations).HasColumnType("jsonb");
             row.HasOne<ResearchRow>().WithMany().HasForeignKey(m => m.ResearchId).OnDelete(DeleteBehavior.Cascade);
             row.HasIndex(m => new { m.ResearchId, m.CreatedAt });
+        });
+        modelBuilder.Entity<ResearchSuggestionRow>(row =>
+        {
+            row.ToTable("research_suggestions");
+            row.HasKey(s => s.Id);
+            row.HasOne<ResearchRow>().WithMany().HasForeignKey(s => s.ResearchId).OnDelete(DeleteBehavior.Cascade);
+            row.HasIndex(s => new { s.ResearchId, s.Url }).IsUnique();
+        });
+        modelBuilder.Entity<ResearchLookRow>(row =>
+        {
+            row.ToTable("research_looks");
+            row.HasKey(l => l.Id);
+            row.HasIndex(l => new { l.OwnerProvider, l.OwnerUserId, l.LookedAt });
         });
 
         // The knowledge model (D80). New tables only. Names are matched on the lower-case key; prefix indexes use text_pattern_ops (no pg_trgm, D81).
@@ -504,6 +524,46 @@ public sealed class ResearchRow
     public DateTimeOffset? UpdatedAt { get; set; }
 
     public string? Error { get; set; }
+
+    public bool Web { get; set; }
+
+    public DateTimeOffset? NextLookAt { get; set; }
+
+    public int Changes { get; set; }
+}
+
+/// <summary>One suggested source of a research (D824).</summary>
+public sealed class ResearchSuggestionRow
+{
+    public required string Id { get; set; }
+
+    public required string ResearchId { get; set; }
+
+    public required string Title { get; set; }
+
+    public required string Url { get; set; }
+
+    public required string Place { get; set; }
+
+    public required string Reason { get; set; }
+
+    public required string State { get; set; }
+
+    public DateTimeOffset FoundAt { get; set; }
+
+    public string? ItemId { get; set; }
+}
+
+/// <summary>One accepted "Look" of an owner, for the daily limit (D824). It stays when its research goes.</summary>
+public sealed class ResearchLookRow
+{
+    public required string Id { get; set; }
+
+    public required string OwnerProvider { get; set; }
+
+    public required string OwnerUserId { get; set; }
+
+    public DateTimeOffset LookedAt { get; set; }
 }
 
 /// <summary>One finding of a research. Position is the order of insert within the research.</summary>
@@ -536,6 +596,8 @@ public sealed class ResearchQuestionRow
     public required string Text { get; set; }
 
     public required string Origin { get; set; }
+
+    public required string State { get; set; }
 
     public int Position { get; set; }
 

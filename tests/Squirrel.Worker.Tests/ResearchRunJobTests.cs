@@ -80,7 +80,7 @@ public class ResearchRunJobTests
 
     private async Task<Research> StartAsync(string question = "Which laptop has the best keyboard?")
     {
-        var started = (await research.StartAsync(Owner, await TopicAsync(), question, Ct))!;
+        var started = (await research.StartAsync(Owner, await TopicAsync(), question, false, Ct))!;
         await RequestAsync(started.Id);
         return started;
     }
@@ -113,7 +113,7 @@ public class ResearchRunJobTests
     [Fact]
     public async Task A_request_with_no_job_runs_after_the_sweep()
     {
-        var started = (await research.StartAsync(Owner, await TopicAsync(), "Which laptop?", Ct))!;
+        var started = (await research.StartAsync(Owner, await TopicAsync(), "Which laptop?", false, Ct))!;
         Assert.True(await research.RequestRunAsync(started.Id, Ct));
         var sweeper = new Sweeper(store, research, queue, time, options, NullLogger<Sweeper>.Instance);
 
@@ -206,7 +206,7 @@ public class ResearchRunJobTests
         if (stopped)
         {
             id = (await StartAsync()).Id;
-            await research.ChangeAsync(Owner, id, null, true, Ct);
+            await research.ChangeAsync(Owner, id, null, true, null, Ct);
         }
         else
         {

@@ -66,7 +66,7 @@ public class ResearchChatJobTests
         if (current is null)
         {
             topicId = (await knowledge.CreateTopicAsync(Owner, "Laptops", "topic", "active", null, null, Ct))!.Id;
-            current = (await research.StartAsync(Owner, topicId, "Which laptop?", Ct))!;
+            current = (await research.StartAsync(Owner, topicId, "Which laptop?", false, Ct))!;
         }
 
         return current;
