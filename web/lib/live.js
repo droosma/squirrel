@@ -1,8 +1,8 @@
-// WebSocket /api/live (contract: Live updates). Pushes progress of running items, new captures and ask status; the poll watch stays the fallback.
+// WebSocket /api/live (contract: Live updates). Pushes progress of running items, new captures, ask status and research status; the poll watch stays the fallback.
 // Closed while the page is hidden. Reconnects after 1, 2, 5, 15 s, then every 15 s.
 export const RECONNECT_MS = [1000, 2000, 5000, 15000];
 
-export function connectLive({ onProgress, onSettled, onCreated, onAsk, onState }, { WebSocketImpl = WebSocket, doc = document, loc = location } = {}) {
+export function connectLive({ onProgress, onSettled, onCreated, onAsk, onResearch, onState }, { WebSocketImpl = WebSocket, doc = document, loc = location } = {}) {
   let socket = null;
   let timer = null;
   let attempt = 0;
@@ -21,6 +21,7 @@ export function connectLive({ onProgress, onSettled, onCreated, onAsk, onState }
       else if (msg?.type === 'settled') onSettled?.(msg);
       else if (msg?.type === 'created') onCreated?.(msg);
       else if (msg?.type === 'ask') onAsk?.(msg);
+      else if (msg?.type === 'research') onResearch?.(msg);
     };
     ws.onclose = () => {
       if (socket !== ws) return; // closed on purpose

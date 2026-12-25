@@ -311,7 +311,7 @@ export function createMockApi() {
       const t = state.topics.find((x) => x.id === id);
       if (!t) return send(res, 404, { error: 'not-found', message: 'No such topic.' });
       const items = t.itemIds.filter((i) => state.items.has(i)).map((i) => ({ id: i, title: state.items.get(i).title ?? state.items.get(i).url, url: state.items.get(i).url, capturedAt: state.items.get(i).capturedAt }));
-      return send(res, 200, { id: t.id, name: t.name, kind: t.kind ?? 'topic', state: t.state ?? 'active', description: t.description ?? null, digest: t.digest ?? null, items, entities: t.entities ?? {} });
+      return send(res, 200, { ...(state.researchServed ? { researchId: state.research.find((r) => r.topicId === t.id && !r.stopped)?.id ?? null } : {}), id: t.id, name: t.name, kind: t.kind ?? 'topic', state: t.state ?? 'active', description: t.description ?? null, digest: t.digest ?? null, items, entities: t.entities ?? {} });
     }
     if (req.method === 'POST' && url.pathname === '/api/topics/digest') {
       if (!['requested', 'running'].includes(state.digestRun?.status)) {
@@ -409,13 +409,20 @@ export function createMockApi() {
     return send(res, 404, { error: 'not-found', message: 'No route.' });
   }
 
-  // Contract v18 research: start and read. A research is { id, topicId, name, question, status, stopped }.
+  // Contract v18 research: start, read and change. A research has the research shape of the contract.
   function researchApi(req, res, url, body) {
     const refuse = (status, error) => send(res, status, { error, message: 'Refused by the mock.' });
     const id = url.pathname.split('/')[3];
     if (req.method === 'GET' && id) {
       const found = state.research.find((r) => r.id === id);
       return found ? send(res, 200, found) : refuse(404, 'not-found');
+    }
+    if (req.method === 'PATCH' && id) {
+      const found = state.research.find((r) => r.id === id);
+      if (!found) return refuse(404, 'not-found');
+      if (body.question !== undefined && body.question !== found.question) Object.assign(found, { question: body.question.trim(), status: 'pending' });
+      if (body.stopped !== undefined) Object.assign(found, { stopped: body.stopped, status: body.stopped ? 'ready' : 'pending' });
+      return send(res, 200, found);
     }
     if (req.method !== 'POST' || id) return refuse(404, 'not-found');
     const question = typeof body?.question === 'string' ? body.question.replaceAll('\0', '').trim() : null;
@@ -431,7 +438,7 @@ export function createMockApi() {
       state.topics.push(topic);
     }
     topic.state = 'active';
-    const research = { id: `research${state.research.length + 1}`, topicId: topic.id, name: topic.name, question, status: 'pending', stopped: false };
+    const research = { id: `research${state.research.length + 1}`, topicId: topic.id, name: topic.name, question, status: 'pending', stopped: false, answer: null, citations: [], findings: [], questions: [], sources: [], updatedAt: null, error: null };
     state.research.push(research);
     return send(res, 202, research);
   }

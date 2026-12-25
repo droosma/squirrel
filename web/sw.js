@@ -36,6 +36,7 @@ const SHELL_FILES = [
   '/list.js',
   '/note.js',
   '/topics.js',
+  '/research.js',
   '/ask.js',
   '/queue.js',
   '/settings.js',

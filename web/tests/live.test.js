@@ -64,3 +64,11 @@ test('passes progress and settled messages and the open state on', () => {
   ws.onmessage({ data: '{"type":"settled","id":"a"}' });
   assert.deepEqual(got, [true, ['p', 'a'], ['s', 'a']]);
 });
+
+test('passes the research message on', () => {
+  const env = setup();
+  const got = [];
+  connectLive({ onResearch: (m) => got.push([m.id, m.status]) }, env);
+  env.sockets[0].onmessage({ data: '{"type":"research","id":"r1","status":"ready"}' });
+  assert.deepEqual(got, [['r1', 'ready']]);
+});
