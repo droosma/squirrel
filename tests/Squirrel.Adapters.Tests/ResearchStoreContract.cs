@@ -258,7 +258,7 @@ public abstract class ResearchStoreContract
         await store.FinishRunAsync(ready.Id, await BeginAsync(store, ready.Id), Empty, Ct);
         await store.FailRunAsync(failed.Id, "boom", await BeginAsync(store, failed.Id), Ct);
         await BeginAsync(store, stopped.Id);
-        await store.ChangeAsync(Owner, stopped.Id, null, true, Ct);
+        await store.ChangeAsync(Owner, stopped.Id, null, true, null, Ct);
 
         Assert.Equal(new[] { running.Id, waiting.Id }.Order(StringComparer.Ordinal),
             (await store.ListBusyRunsAsync(Ct)).Order(StringComparer.Ordinal));
