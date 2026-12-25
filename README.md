@@ -124,7 +124,7 @@ Each step result goes into the step history (`docs/pipeline-contract.md`); `GET 
 
 | Key | Meaning |
 |---|---|
-| `Worker:Lanes` | The lanes the worker claims from, comma-separated, in priority order. Default `ask,default,media,knowledge`: `ask` answers questions (see "Ask"), `default` is the pipeline run of most items, `media` of videos, podcasts and reels, `knowledge` the knowledge jobs. Exactly the previous default `default,media,knowledge` is read as the new one. |
+| `Worker:Lanes` | The lanes the worker claims from, comma-separated, in priority order. Default `ask,default,media,knowledge`: `ask` answers questions and research chats (see "Ask" and "Research"), `default` is the pipeline run of most items, `media` of videos, podcasts and reels, `knowledge` the knowledge jobs and research runs. Exactly the previous default `default,media,knowledge` is read as the new one. |
 | `Worker:Lease`, `Worker:MaxAttempts` | Job lease (default 10 min) and runs per job (default 5). Then the job is poisoned and the item is `failed`. |
 | `Worker:RetryBaseDelay`, `Worker:RetryMaxDelay` | Back-off after a transient error: 30 s, doubled per attempt, at most 30 min. |
 | `Worker:PollInterval`, `Worker:SweepInterval`, `Worker:StuckAfter` | Empty-queue wait (5 s); the sweep (every 10 min) queues items that stay in `captured` longer than 10 min. |
@@ -409,6 +409,55 @@ A submit searches at once and also starts an ask, which the pipeline worker answ
 The search results come in four groups: **Items**, **Claims**, **People and things** and **Topics**. An item or a claim opens the item on its own page.
 The search covers titles, notes, summaries, tags, page text, claims, entities and topics, and includes archived items.
 The search ranks what matches your words. Type 1 to 200 characters. A quoted phrase matches as a phrase, `-word` excludes a word and `or` separates alternatives.
+
+## Research
+
+A research is a question on one topic, with an answer from what you saved, and a chat about it (self-hosted target only, DESIGN.md [D809](docs/decisions/D809.md)). Each user has their own research.
+
+Open **Topics** in the PWA header. Choose **New research** and type a question, or choose **Research this** on a suggested topic.
+For example, ask "Can I run a useful AI model at home?". The page of the topic then shows:
+
+- the answer so far;
+- what it found, each finding marked by whether the sources agree, disagree or are only one;
+- the open questions;
+- the sources. Each number in a text opens its source.
+
+At the bottom, **Ask about this topic** starts a chat. Under an answer, **Keep as finding** puts it on the research page. This is the only way in which the chat changes the page.
+When your sources do not hold an answer, **Put it on the open list** keeps the question.
+
+The answer is renewed by itself when a new link joins the topic. This needs the knowledge step, so set `Knowledge:Owner` on the worker. A topic with running research gets no topic digest.
+You can change the question, or stop the research. A stopped research stays readable and is not renewed.
+
+The worker needs to serve the lane `knowledge` for a run and the lane `ask` for the chat (`Worker:Lanes`).
+
+### What research reads
+
+Research reads only your own saved items. It does not search the web, and Claude gets no tools.
+
+- A run reads at most 30 items of the topic, newest first, and at most 20 more items that a search for the question finds. An item from the search that the result cites joins the topic.
+- A chat turn reads only the items of the topic.
+
+### What goes to Claude
+
+- For each item: the title (or the URL when there is no title), at most 1000 characters of the summary, at most 10 claims and the first 3000 characters of the page text. All items together are at most 80,000 characters.
+- A run also sends the question, the last answer and the open questions.
+- A chat turn also sends your new question, the answer and findings of the research, and at most 6 earlier answered turns.
+
+A statement that cites none of these items is dropped.
+
+### What counts against your Claude limit
+
+Research uses the Claude Code token of the server, the same as the summaries.
+
+- One call for each run. A run starts when you start a research, change its question or start a stopped one again, and when a new link joins its topic.
+- One call for each chat question.
+- A run or a chat question with no source makes no call.
+- A run or a chat question that fails with an error is tried again (not after a failed login), up to `Worker:MaxAttempts` times. Each try can be one more call.
+
+There is no daily limit. One user can have at most 10 running research topics. Stop a research that you no longer need.
+After a Claude usage limit, the research waits and the worker tries again later.
+
+The full rules are in [docs/pipeline-contract.md](docs/pipeline-contract.md), "Research", and the routes in [docs/capture-contract.md](docs/capture-contract.md).
 
 ## Connect Claude Code (MCP)
 
