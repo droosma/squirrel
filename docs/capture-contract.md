@@ -1,10 +1,111 @@
-# Capture contract v18
+# Capture contract v19
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v19
+
+v19 adds new sources for research (DESIGN.md [D824](decisions/D824.md)): for research that allows it, the server searches Hacker News, GitHub and arXiv, and the user keeps or skips what it found. It adds the field `web` to two request bodies, three fields to the research answers and three routes. It is additive: no field or status of v18 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only, like v18 (D47). How the worker searches: `docs/pipeline-contract.md`, "New sources".
+
+The rules of "What is new in v18" for owner, 401, 403, 415, 413 and 404 apply to each route here and are not repeated in the tables. `POST .../look`, `.../keep` and `.../skip` take no request body.
+
+### The research shape (v19)
+
+The shape of v18 has `web`, `nextLookAt` and `suggestions` too, and each open question has `state`:
+
+```json
+{ "web": true, "nextLookAt": "…",
+  "suggestions": [{ "id": "…", "title": "…", "url": "…", "place": "github", "reason": "…", "foundAt": "…" }],
+  "questions": [{ "id": "…", "text": "What does it cost per month?", "origin": "model", "state": "open" }] }
+```
+
+| Field | Meaning |
+|---|---|
+| `web` | The switch "look for new sources on the web". `false` for research from before v19: nobody agreed to it yet. |
+| `nextLookAt` | From when the next weekly look can run, in the format of `capturedAt`. It can be in the past: the look then runs at the next check of the worker. Null when `web` is `false` or the research is stopped. |
+| `suggestions` | Only the suggestions that wait for a decision, oldest first by `foundAt`, ties by id. A kept or skipped one is not in the list. A suggestion is not a source: no answer, finding or chat reads it. |
+| `suggestions[].title`, `.url` | From the search result: untrusted data. Render the title as text. `url` is an `http` or `https` address. The title has at most 200 characters. |
+| `suggestions[].place` | `hackernews`, `github` or `arxiv`. Clients show an unknown value as text. |
+| `suggestions[].reason` | Why it could help, at most 200 characters. Model output: render it as text. |
+| `questions[].state` | `open`, or `looking` while a look for this question waits or runs. |
+
+### POST /api/research: `web` (v19)
+
+Request body: `{ "question": "<text>", "topicId": "<optional>", "web": <optional boolean> }`. Without `web` the value is `true`. This also applies when the request opens a stopped research again. With `web` `true` the first weekly look can run at once.
+
+| Status | When | Body |
+|---|---|---|
+| 202 | As v18 | the research |
+| 400 | As v18, or `web` is not a boolean | `{ "error": "invalid-body", "message": "<text>" }` |
+
+The other rows of "POST /api/research (v18)" stay.
+
+### PATCH /api/research/{id}: `web` (v19)
+
+Request body: `{ "question": "<text>", "stopped": <boolean>, "web": <boolean> }`, all optional. A field that is absent does not change. `web` queues no run.
+
+- `web: true` on a research with `web` `false` lets the next weekly look run at once. On a stopped research the looks start when the research starts again.
+- `web: false` ends the looks: no new search request is made, and each `looking` question becomes `open`. The waiting suggestions stay.
+- `stopped: true` also makes each `looking` question `open`.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The change is stored | the research |
+| 400 | As v18, or `web` is not a boolean | `{ "error": "invalid-body", "message": "<text>" }` |
+
+The other rows of "PATCH /api/research/{id} (v18)" stay.
+
+### POST /api/research/{id}/questions/{qid}/look (v19)
+
+It looks for new sources for one open question, at once and not only in the weekly look. The question has the state `looking` until the look ends. It then has the state `open` again, also when the look found nothing or failed. What it found is in `suggestions`. A later run can remove the question. A call for a question that is already `looking` changes nothing and does not count for the daily limit.
+
+| Status | When | Body |
+|---|---|---|
+| 202 | The look is queued, or one already waits or runs | the open question, `state` `looking` |
+| 404 | No research of the caller with this id, or no open question `{qid}` in it | `{ "error": "not-found", "message": "<text>" }` |
+| 409 | The research is stopped | `{ "error": "research-stopped", "message": "<text>" }` |
+| 409 | `web` is `false` | `{ "error": "web-off", "message": "<text>" }` |
+| 429 | The caller used "Look" 10 times on this day (UTC) | `{ "error": "too-many-looks", "message": "<text>" }` |
+
+The rows are checked in this order: 404, `research-stopped`, `web-off`, already `looking`, 429. A look for a research that has 5 new suggestions in the last 7 days is accepted and counts, but sends no search. When the job cannot be queued, the server sets the question back to `open` and answers 500.
+
+### POST /api/research/{id}/suggestions/{sid}/keep (v19)
+
+It saves the suggestion as an item of the caller (`client` `research/1`, no note), and links it to the topic of the research. The item does not enter the reading queue. When the caller already has an item with that address, that item is linked and no item is made. The item is then a source, and a run renews the answer: for a new item after the pipeline has read it. It works also with `web` `false` and on a stopped research, which is not renewed.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The item is saved. A second call returns the same `itemId`, also when the item was deleted after the first call | `{ "itemId": "…" }` |
+| 404 | No research of the caller with this id, or no suggestion `{sid}` in it | `{ "error": "not-found", "message": "<text>" }` |
+| 409 | The suggestion is skipped | `{ "error": "already-decided", "message": "<text>" }` |
+
+When the pipeline job of the new item cannot be queued, the answer is still 200: the item is stored with status `captured`, and the sweep of the worker queues it later.
+
+### POST /api/research/{id}/suggestions/{sid}/skip (v19)
+
+It removes the suggestion for good: the same address is never suggested again for this research.
+
+| Status | When | Body |
+|---|---|---|
+| 204 | The suggestion is skipped, also on a second call | none |
+| 404 | No research of the caller with this id, or no suggestion `{sid}` in it | `{ "error": "not-found", "message": "<text>" }` |
+| 409 | The suggestion is kept | `{ "error": "already-decided", "message": "<text>" }` |
+
+### Live message `research` (v19)
+
+The message of v18 is also sent when the suggestions of a research change or the `state` of an open question changes. Its shape does not change: the client reads the research with `GET /api/research/{id}`.
+
+### Limits (v19)
+
+| Limit | Value |
+|---|---|
+| New suggestions of one research | at most 5 in any 7 days; kept and skipped ones count |
+| "Look" of one user | at most 10 on one day (UTC) |
+| Searches of one look | at most 3, each sent to the three places |
+| Title of a suggestion, reason of a suggestion | at most 200 characters each |
 
 ## What is new in v18
 
@@ -15,6 +116,8 @@ Every route here is for the caller only. A research or message of another user a
 A **running** research is one with `stopped` `false`, whatever its `status`.
 
 ### The research shape (v18)
+
+v19 adds fields to this shape: "The research shape (v19)".
 
 ```json
 { "id": "…", "topicId": "…", "name": "AI at home", "question": "Can I run a useful AI model at home?",
@@ -99,7 +202,7 @@ Request body: `{ "text": "<text>" }`, with the rules of `question` in "POST /api
 
 | Status | When | Body |
 |---|---|---|
-| 201 | The question is stored | `{ "id": "…", "text": "…", "origin": "user" }` |
+| 201 | The question is stored | `{ "id": "…", "text": "…", "origin": "user" }`, since v19 with `"state": "open"` |
 | 400 | The body is not a JSON object, or `text` is missing or not a string | `{ "error": "invalid-body", "message": "<text>" }` |
 | 400 | `text` is empty or longer than 500 characters | `{ "error": "invalid-question", "message": "<text>" }` |
 | 404 | No research of the caller with this id | `{ "error": "not-found", "message": "<text>" }` |
