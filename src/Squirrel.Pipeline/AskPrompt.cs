@@ -1,13 +1,11 @@
-using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Squirrel.Core;
 
 namespace Squirrel.Pipeline;
 
 /// <summary>The prompt, input, schema and citation check of an ask (D110; docs/pipeline-contract.md "Asks").</summary>
-public static partial class AskPrompt
+public static class AskPrompt
 {
     public const int MaxAnswerLength = 1500;
 
@@ -57,9 +55,8 @@ public static partial class AskPrompt
     }
 
     /// <summary>
-    /// The checked answer of a successful CLI call (untrusted model output). Markers that point to no evidence item go; the others are numbered
-    /// from 1 in the order of their first marker, and the citations are that list. The answer is cut to <see cref="MaxAnswerLength"/> characters,
-    /// never inside a marker. Throws <see cref="InvalidOperationException"/> when the output does not fit the schema or the answer is blank.
+    /// The checked answer of a successful CLI call (untrusted model output), with the citation check of <see cref="CitedText"/>.
+    /// Throws <see cref="InvalidOperationException"/> when the output does not fit the schema or the answer is blank.
     /// </summary>
     public static (string Answer, IReadOnlyList<string> Citations) Parse(string stdout, ISet<string> evidenceItemIds)
     {
@@ -77,47 +74,12 @@ public static partial class AskPrompt
         }
 
         var cited = citationValues.EnumerateArray().Select(c => c.GetString()!).ToList();
-        string? IdOf(Match marker) =>
-            int.TryParse(marker.Groups[1].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n >= 1 && n <= cited.Count
-                && evidenceItemIds.Contains(cited[n - 1])
-                ? cited[n - 1]
-                : null;
-
-        var answer = SummaryPrompt.WithoutControlCharacters(answerValue.GetString()!);
-        // Repeated: removing a marker can join the text around it into a new one, as in "[[9]1]".
-        while (Marker().Matches(answer).Any(m => IdOf(m) is null))
-        {
-            answer = Marker().Replace(answer, m => IdOf(m) is null ? "" : m.Value);
-        }
-
-        var citations = new List<string>();
-        answer = Marker().Replace(answer, m =>
-        {
-            var id = IdOf(m)!;
-            if (!citations.Contains(id))
-            {
-                citations.Add(id);
-            }
-
-            return $"[{citations.IndexOf(id) + 1}]";
-        }).Trim();
-
-        if (answer.Length > MaxAnswerLength)
-        {
-            var split = Marker().Matches(answer).FirstOrDefault(m => m.Index < MaxAnswerLength && m.Index + m.Length > MaxAnswerLength);
-            answer = CaptureValidator.Truncate(answer, split?.Index ?? MaxAnswerLength)!.TrimEnd();
-        }
-
+        var (answer, citations) = CitedText.Check(answerValue.GetString()!, cited, evidenceItemIds, MaxAnswerLength);
         if (answer.Length == 0)
         {
             throw new InvalidOperationException("Claude Code returned an empty answer.");
         }
 
-        // The numbers follow the first markers, so the ids that lost every marker to the cut are the last ones.
-        var kept = Marker().Matches(answer).Select(m => int.Parse(m.Groups[1].ValueSpan, CultureInfo.InvariantCulture)).DefaultIfEmpty(0).Max();
-        return (answer, citations.Take(kept).ToList());
+        return (answer, citations);
     }
-
-    [GeneratedRegex(@"\[([0-9]+)\]")]
-    private static partial Regex Marker();
 }
