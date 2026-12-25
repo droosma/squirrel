@@ -156,6 +156,21 @@ test('followResearch polls without a socket, reads on a live message and drops a
   assert.deepEqual(seen, ['one', 'two', 'new', 'error']);
 });
 
+test('followResearch keeps the idle poll running while each retry of the socket reports closed again', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let reads = 0;
+  const follower = followResearch({ id: 'r', onResearch: () => {}, onError: () => {}, read: async () => { reads++; return { status: 'ready' }; } });
+  follower.setLive(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  follower.setLive(false);
+  for (let i = 1; i < IDLE_POLL_MS / 15000; i++) {
+    t.mock.timers.tick(15000);
+    follower.setLive(false);
+  }
+  t.mock.timers.tick(15000);
+  assert.equal(reads, 2);
+});
+
 test('followResearch reports a failed read only while it has no research', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const retries = [];

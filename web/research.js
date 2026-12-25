@@ -193,6 +193,7 @@ export function showResearch(root, id) {
   // The bar is over the page, so that it moves nothing. It stays in the page, so that a screen reader hears its text.
   const bar = el('div', 'research-new');
   bar.setAttribute('role', 'status');
+  const offer = el('span');
   const show = button('', 'Show it', () => {
     renderNow(waiting);
     heading.answer.scrollIntoView();
@@ -269,7 +270,9 @@ export function showResearch(root, id) {
     if (!changed || asked || shown.answer === undefined || !reading) return renderNow(next);
     renderState(next);
     waiting = next;
-    if (!bar.hasChildNodes()) bar.append(el('span', '', 'A new answer is ready'), show);
+    const words = next.answer ? 'A new answer is ready' : 'The research has changed';
+    if (offer.textContent !== words) offer.textContent = words;
+    if (!bar.hasChildNodes()) bar.append(offer, show);
   }
 
   function renderNow(next) {
