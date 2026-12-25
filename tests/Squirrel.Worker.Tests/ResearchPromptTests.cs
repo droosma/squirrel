@@ -22,7 +22,7 @@ public class ResearchPromptTests
             findings = findings ?? [],
             openQuestions = openQuestions ?? [],
             answeredQuestions = answeredQuestions ?? [],
-        }), Sources, userQuestions);
+        }), Sources, userQuestions ?? []);
 
     [Fact]
     public void The_answer_keeps_only_markers_of_sources()
@@ -88,6 +88,14 @@ public class ResearchPromptTests
     }
 
     [Fact]
+    public void A_wrong_finding_after_the_first_12_fails_the_call()
+    {
+        var findings = Enumerable.Range(1, 12).Select(i => Finding($"{i} [1]", "one-source", "a")).Append(Finding("13 [1]", "maybe", "a"));
+
+        Assert.Throws<InvalidOperationException>(() => Parse(findings: [.. findings]));
+    }
+
+    [Fact]
     public void The_answer_and_each_finding_are_cut_to_their_limits()
     {
         var result = Parse("[1]" + new string('x', 2000), ["a"], [Finding("[1]" + new string('y', 600), "one-source", "a")]);
@@ -104,6 +112,16 @@ public class ResearchPromptTests
             userQuestions: ["is it cheap? "]);
 
         Assert.Equal([new string('q', 500), "two", "3", "4", "5", "6"], result.OpenQuestions);
+    }
+
+    [Theory]
+    [InlineData("Is it\u0007 cheap?")]
+    [InlineData("long")]
+    public void A_question_of_the_user_is_cleaned_and_cut_like_one_of_the_model(string question)
+    {
+        var asked = question == "long" ? new string('q', 600) : question;
+
+        Assert.Empty(Parse(openQuestions: [asked], userQuestions: [asked]).OpenQuestions);
     }
 
     [Fact]
@@ -123,14 +141,14 @@ public class ResearchPromptTests
     public void Output_that_does_not_fit_the_schema_is_refused_with_a_short_text(string structured)
     {
         var error = Assert.Throws<InvalidOperationException>(
-            () => ResearchPrompt.Parse($$"""{"is_error":false,"structured_output":{{structured}}}""", Sources));
+            () => ResearchPrompt.Parse($$"""{"is_error":false,"structured_output":{{structured}}}""", Sources, []));
 
         Assert.Equal("Claude Code returned no research result that fits the schema.", error.Message);
     }
 
     [Fact]
     public void A_failed_call_is_refused() =>
-        Assert.Throws<InvalidOperationException>(() => ResearchPrompt.Parse("""{"is_error":true,"result":"boom"}""", Sources));
+        Assert.Throws<InvalidOperationException>(() => ResearchPrompt.Parse("""{"is_error":true,"result":"boom"}""", Sources, []));
 
     [Fact]
     public void Questions_page_and_sources_stay_data_in_their_blocks()

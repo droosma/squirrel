@@ -53,7 +53,7 @@ public static class ResearchPrompt
     /// output does not fit the schema.
     /// </summary>
     /// <param name="userQuestions">The open questions of the user. The model cannot add one of them a second time.</param>
-    public static ResearchResult Parse(string stdout, ISet<string> sourceIds, IReadOnlyList<string>? userQuestions = null)
+    public static ResearchResult Parse(string stdout, ISet<string> sourceIds, IReadOnlyList<string> userQuestions)
     {
         var envelope = ClaudeOutput.ParseEnvelope(new ClaudeCliResult(0, stdout, ""));
         if (envelope.Kind != ClaudeOutputKind.Success)
@@ -67,9 +67,9 @@ public static class ResearchPrompt
         // Every finding is read before the first 12 are taken, so a wrong one always fails the call.
         var findings = Array(root, "findings").Select(f => Finding(f, sourceIds)).ToList();
 
-        var asked = new HashSet<string>((userQuestions ?? []).Select(q => q.Trim()), StringComparer.OrdinalIgnoreCase);
+        var asked = new HashSet<string>(userQuestions.Select(Question), StringComparer.OrdinalIgnoreCase);
         var open = Texts(root, "openQuestions")
-            .Select(q => CaptureValidator.Truncate(Plain(q), MaxOpenQuestionLength)!.TrimEnd())
+            .Select(Question)
             .Where(q => q.Length > 0 && !asked.Contains(q))
             .Take(MaxOpenQuestions)
             .ToList();
@@ -102,6 +102,8 @@ public static class ResearchPrompt
 
         return new ResearchResultFinding(text, citations, kind);
     }
+
+    private static string Question(string value) => CaptureValidator.Truncate(Plain(value), MaxOpenQuestionLength)!.TrimEnd();
 
     private static string Plain(string value) => SummaryPrompt.WithoutControlCharacters(value).Trim();
 
