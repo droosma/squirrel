@@ -123,9 +123,10 @@ export function cited(text, citations, numbers) {
 
 /**
  * Shows the research `id` in `root` and keeps it up to date. `onShown` runs once, after the first text is on screen.
+ * `onState` runs with each version whose status the page shows.
  * `reread` reads the research again after a change of the reader, so that its text shows at once.
  */
-export function showResearch(root, id, { onShown } = {}) {
+export function showResearch(root, id, { onShown, onState } = {}) {
   let research = null;
   let renders = 0;
   let onScreen = null; // the version whose text the page shows
@@ -263,6 +264,7 @@ export function showResearch(root, id, { onShown } = {}) {
     state.classList.toggle('resting', !isBusyResearch(next));
     const line = stateLine(next);
     if (status.textContent !== line) status.textContent = line;
+    onState?.(next);
   }
 
   /** The line under the answer on screen. Its day words change as time passes. */

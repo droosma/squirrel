@@ -1,5 +1,6 @@
 // Topics page: the list with the "New research" and "Build digest" buttons, and (topics.html?id=<id>) one topic with its digest, items and
-// lists. A topic with research, running or stopped, shows its research (research.js) in place of the digest and the items.
+// lists. A topic with research shows its research (research.js). Running research takes the place of the digest and the items; a stopped one
+// shows them below it.
 // Every value from the API is set with textContent (D21): a digest with markup shows as text.
 import { itemHref } from './lib/ask.js';
 import { isHttpUrl } from './lib/capture.js';
@@ -110,14 +111,6 @@ async function showTopic(topicId) {
   }
   $('topic-name').textContent = topic.name;
   const titles = new Map(topic.items.map((item) => [item.id, item.title]));
-  const researchId = topic.researchId ?? topic.stoppedResearchId;
-  if (researchId) {
-    for (const part of document.querySelectorAll('.topic-only')) part.hidden = true;
-    showLists(topic, titles, (itemId) => itemHref(itemId));
-    showResearchViews(topic, researchId);
-    return;
-  }
-  $('topic-meta').textContent = `${topic.kind} · ${topic.state}`;
   $('topic-digest').textContent = topic.digest ?? 'No digest yet. Press Build digest on the topics page.';
   $('topic-items').replaceChildren(...topic.items.map((item) => {
     const li = el('li', 'item');
@@ -127,6 +120,14 @@ async function showTopic(topicId) {
     li.append(heading);
     return li;
   }));
+  const researchId = topic.researchId ?? topic.stoppedResearchId;
+  if (researchId) {
+    for (const part of document.querySelectorAll('.topic-only')) part.hidden = true;
+    showLists(topic, titles, (itemId) => itemHref(itemId));
+    showResearchViews(topic, researchId);
+    return;
+  }
+  $('topic-meta').textContent = `${topic.kind} · ${topic.state}`;
   showLists(topic, titles, (itemId) => `#item-${itemId}`);
 }
 
@@ -142,6 +143,10 @@ function showResearchViews(topic, researchId) {
   let chat = null;
   let kept = false;
   let shown = false;
+  let stopped = !topic.researchId;
+  const showReading = () => {
+    $('topic-reading').hidden = !stopped || !$('research-chat').hidden;
+  };
 
   // The place that the reader left for the chat is in the history entry of the research page.
   const returnToPlace = () => {
@@ -156,6 +161,7 @@ function showResearchViews(topic, researchId) {
     const talk = new URLSearchParams(location.search).get('view') === 'chat';
     for (const part of [$('all-topics'), $('research'), $('topic-lists'), dock]) part.hidden = talk;
     $('research-chat').hidden = !talk;
+    showReading();
     if (talk) {
       chat ??= showChat($('research-chat'), {
         id: researchId,
@@ -177,7 +183,13 @@ function showResearchViews(topic, researchId) {
     chat?.close();
     chat = null;
     if (!research) {
-      research = showResearch($('research'), researchId, { onShown: () => { shown = true; returnToPlace(); } });
+      research = showResearch($('research'), researchId, {
+        onShown: () => { shown = true; returnToPlace(); },
+        onState: (next) => {
+          stopped = next.stopped;
+          showReading();
+        },
+      });
       return;
     }
     $('research').hidden = false;
