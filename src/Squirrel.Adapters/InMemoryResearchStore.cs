@@ -254,7 +254,7 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
         lock (gate)
         {
             return Task.FromResult<IReadOnlyList<string>>(
-                [.. entries.Values.Where(e => e.RunQueued && !e.Research.Stopped).Select(e => e.Research.Id)]);
+                [.. entries.Values.Where(e => !e.Research.Stopped && (e.RunQueued || e.Research.Status == ResearchStatus.Pending)).Select(e => e.Research.Id)]);
         }
     }
 

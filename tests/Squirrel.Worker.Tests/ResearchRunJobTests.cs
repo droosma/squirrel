@@ -123,6 +123,18 @@ public class ResearchRunJobTests
     }
 
     [Fact]
+    public async Task A_start_with_no_request_runs_after_the_sweep()
+    {
+        var started = (await research.StartAsync(Owner, await TopicAsync(), "Which laptop?", false, Ct))!;
+        var sweeper = new Sweeper(store, research, queue, time, options, NullLogger<Sweeper>.Instance);
+
+        Assert.Equal(1, await sweeper.SweepAsync(Ct));
+
+        Assert.False(await research.RequestRunAsync(started.Id, Ct));
+        Assert.Equal(ResearchStatus.Ready, (await RunAsync(started.Id)).Status);
+    }
+
+    [Fact]
     public async Task ResearchRun_stores_the_answer_findings_and_open_questions_with_their_sources()
     {
         await AddAsync("a", summary: "Keyboard of A.", text: "Long text of A.");

@@ -233,7 +233,7 @@ public abstract class ResearchStoreContract
     {
         var store = await StoreAsync();
         var research = await StartAsync(store);
-        Assert.Empty(await store.ListQueuedRunsAsync(Ct));
+        Assert.Equal([research.Id], await store.ListQueuedRunsAsync(Ct));
         Assert.Null(await store.BeginRunAsync(research.Id, Ct));
 
         Assert.True(await store.RequestRunAsync(research.Id, Ct));

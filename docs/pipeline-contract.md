@@ -693,14 +693,13 @@ Operations with an owner answer null or false for another owner's id (`ListAsync
 | `WaitRunAsync(id, run)` | Sets `waiting-quota` |
 | `FailRunAsync(id, error, run)` | Ends a run, or a request that has no job (`run` null), with an error. The last answer, findings and questions stay. True: the caller queues one more job. See "Run state" |
 | `FinishRunAsync(id, run, result)` | Writes the result of a run. True: the caller queues one more job. See "Run state" |
-| `ListQueuedRunsAsync()` | The ids of the research that is not stopped and has `run_queued`. Only the worker calls it |
+| `ListQueuedRunsAsync()` | The ids of the research that is not stopped and has `run_queued` or status `pending`. Only the worker calls it |
 | `ListFindingsAsync(owner, id)`, `ListQuestionsAsync(owner, id)` | In the order of the capture contract |
 | `AddQuestionAsync(owner, id, text)` | An open question with origin `user`. Null when the research is unknown or has 20 of them |
 | `AddMessageAsync(owner, id, question)` | A `pending` message |
 | `ListMessagesAsync(owner, id)` | The newest 200 messages, oldest first by `created_at`, ties by id ascending (ordinal) |
 | `ListRecentMessagesAsync(owner, count)` | The newest messages of all research of the owner, newest first by `created_at`, ties by id ascending (ordinal), for the live loop |
 | `GetMessageForWorkerAsync(messageId)` | The message, or null |
-| `ListQueuedRunsAsync()` | The ids of the research that is not stopped and has `run_queued` |
 | `ListBusyRunsAsync()` | The ids of the research that is not stopped and is `running` or `waiting-quota` |
 | `ListOpenMessagesAsync(createdBefore)` | The ids of the messages of all owners that are not `answered` or `failed` and have `created_at` before `createdBefore` |
 | `SetMessageStatusAsync(messageId, status, error)`, `CompleteMessageAsync(messageId, answer, citations, answered, kind)` | As `SetStatusAsync` and `CompleteAsync` of the ask store: false, and nothing changes, when the message is gone or final |
@@ -715,7 +714,7 @@ Operations with an owner answer null or false for another owner's id (`ListAsync
 - `FailRunAsync`: with `run_again` and a `run` it sets `pending` and `run_queued`, clears `run_again` and `error` and returns true: the request that came during the run gets its own run. Else it sets `failed` and the error, clears `run_queued` and `run_again` and returns false.
 - `FailRunAsync` with `run` null is for a caller that could not queue the job. It changes nothing for a research that is gone or stopped. Else it sets `failed` and the error, clears `run_queued` and `run_again` and returns false.
 
-**A request with no job.** Each caller that gets true and cannot queue the job calls `FailRunAsync` with `run` null. A process that is killed between the true and the job leaves `run_queued` set with no job. A store that fails while the last attempt records the failure leaves the research `running` or `waiting-quota` with no job. The sweep (D19) repairs both: when the queue is empty for the lanes in `Worker:Lanes` and these hold `knowledge`, it queues `research-run` for each id of `ListQueuedRunsAsync` and of `ListBusyRunsAsync`. A second job for a queued run does no work, because `BeginRunAsync` returns null. A second job for a busy research is a retry: only the latest run writes.
+**A request with no job.** Each caller that gets true and cannot queue the job calls `FailRunAsync` with `run` null. A process that is killed between the true and the job leaves `run_queued` set with no job. A store that fails while the last attempt records the failure leaves the research `running` or `waiting-quota` with no job. The sweep (D19) repairs both: when the queue is empty for the lanes in `Worker:Lanes` and these hold `knowledge`, it queues `research-run` for each id of `ListQueuedRunsAsync` and of `ListBusyRunsAsync`. Before it queues the job for an id of `ListQueuedRunsAsync`, it calls `RequestRunAsync`. A process that is killed between `StartAsync` and `RequestRunAsync` leaves `pending` without `run_queued`: the `RequestRunAsync` of the sweep sets it. When the caller of that start is still alive, its own `RequestRunAsync` then returns false, so it queues no second job. A second job for a queued run does no work, because `BeginRunAsync` returns null. A second job for a busy research is a retry: only the latest run writes.
 
 **A chat message with no job.** The API stores a message and then queues its job. A process that is killed between the two, or a store that fails while the last attempt records the failure, leaves a message that is not final and has no job. When the queue is empty for the lanes in `Worker:Lanes` and these hold `ask`, the sweep queues `research-chat` for each id of `ListOpenMessagesAsync(now - Worker:StuckAfter)`. The job does nothing for a message that is final.
 

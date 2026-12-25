@@ -378,7 +378,7 @@ public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProce
 
     /// <summary>
     /// Only when the queue is empty in the lanes of this worker (BUG-4: never a second job for an item that has one): enqueues a sweep job for every item
-    /// in captured with receivedAt before now - StuckAfter; when the lanes hold knowledge, a research-run job for every research with a queued or busy run;
+    /// in captured with receivedAt before now - StuckAfter; when the lanes hold knowledge, a research-run job for every research with a queued or busy run or in pending;
     /// and, when they hold ask, a research-chat job for every message that is not final and was created before now - StuckAfter.
     /// Returns the number of jobs.
     /// </summary>
@@ -422,8 +422,15 @@ public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProce
             return 0;
         }
 
+        var queued = await research.ListQueuedRunsAsync(cancellationToken);
+        foreach (var id in queued)
+        {
+            // A host that died after the start left no request: without it the job would do nothing.
+            await research.RequestRunAsync(id, cancellationToken);
+        }
+
         // The queue is empty, so a busy run has no job either: its last attempt could not record the failure.
-        List<string> ids = [.. await research.ListQueuedRunsAsync(cancellationToken), .. await research.ListBusyRunsAsync(cancellationToken)];
+        List<string> ids = [.. queued, .. await research.ListBusyRunsAsync(cancellationToken)];
         foreach (var id in ids)
         {
             await queue.EnqueueAsync(ResearchJobs.Run(id), cancellationToken);

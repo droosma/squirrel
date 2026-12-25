@@ -151,7 +151,7 @@ public interface IResearchStore
     /// <summary>Writes the result of a run. True: the caller queues one more job.</summary>
     Task<bool> FinishRunAsync(string id, int run, ResearchResult result, CancellationToken ct);
 
-    /// <summary>The ids of the research that is not stopped and has a queued run.</summary>
+    /// <summary>The ids of the research that is not stopped and has a queued run or is <see cref="ResearchStatus.Pending"/>.</summary>
     Task<IReadOnlyList<string>> ListQueuedRunsAsync(CancellationToken ct);
 
     /// <summary>The ids of the research that is not stopped and is running or waiting for quota.</summary>
