@@ -35,7 +35,7 @@ const sample = () => ({
   sources: SOURCES, updatedAt: '2026-12-24T10:00:00.000Z', error: null,
 });
 
-const view = (width) => browser.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 700 }, p.sessionId);
+const view = (width, height = 844) => browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 700 }, p.sessionId);
 const emulate = (scheme) => browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: 'reduce' }] }, p.sessionId);
 const textSize = (standard) => browser.send('Page.setFontSizes', { fontSizes: { standard } }, p.sessionId);
 const text = (selector) => p.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
@@ -68,7 +68,7 @@ before(async () => {
 
 beforeEach(async () => {
   await p.goto(`${base}/__mock/blank`);
-  Object.assign(mock.state, { live: false, researchServed: true, requests: [] });
+  Object.assign(mock.state, { live: false, researchServed: true, requests: [], researchFailures: 0, itemFailures: 0 });
   mock.state.items.clear();
   mock.seed(SOURCES.map((s) => ({ id: s.id, url: s.url, title: s.title, status: 'summarised', tags: [], capturedAt: s.capturedAt, summary: s.summary })));
   mock.state.topics = [{
@@ -144,6 +144,7 @@ test('a cited link that is not among the sources is read and listed', async () =
 test('an empty research says that links saved from now on are used', async () => {
   Object.assign(research(), { status: 'ready', answer: null, citations: [], findings: [], questions: [], sources: [], updatedAt: null });
   await open();
+  assert.equal(await text('.research-state-line'), 'Up to date');
   assert.equal(await text('[data-section="answer"] .status'), 'Nothing saved about this yet. Links that you save from now on are used.');
   assert.equal(await text('[data-section="found"] .status'), 'No findings yet.');
   assert.equal(await text('[data-section="open"] .status'), 'No open questions.');
@@ -186,11 +187,74 @@ test('a new answer does not move the reader, and the focus stays', async () => {
   const before = await p.evaluate(`({ top: ${MARKER}.getBoundingClientRect().top, scroll: scrollY })`);
   assert.ok(before.scroll > 0);
   const longer = `${'A much longer answer that needs more lines than the old one. '.repeat(12)}[1]`;
-  change({ answer: longer, citations: ['l1'], findings: research().findings.map((f) => ({ ...f, id: `${f.id}-new` })) });
+  await p.evaluate(`window.old = ${MARKER}`);
+  change({ answer: longer, citations: ['l1'], findings: renewed() });
   await p.waitFor(`document.querySelector('[data-section="answer"] .said').textContent.startsWith('A much longer')`, { what: 'the new answer' });
+  assert.equal(await p.evaluate(`window.old.isConnected`), false);
   assert.equal(await p.evaluate(`document.activeElement === ${MARKER}`), true);
   assert.ok(Math.abs(await p.evaluate(`${MARKER}.getBoundingClientRect().top`) - before.top) < 2);
   assert.ok(await p.evaluate(`scrollY`) > before.scroll);
+});
+
+const LONGER = `${'A much longer answer that needs more lines than the old one. '.repeat(12)}[1]`;
+const renewed = () => research().findings.map((f) => ({ ...f, id: `${f.id}-new`, text: `Still so: ${f.text}` }));
+const topOf = (selector) => p.evaluate(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().top`);
+const newAnswer = async (patch = {}) => {
+  change({ answer: LONGER, citations: ['l1'], ...patch });
+  await p.waitFor(`document.querySelector('[data-section="answer"] .said').textContent.startsWith('A much longer')`, { what: 'the new answer' });
+};
+
+test('a new answer does not move a reader of the topic lists', async () => {
+  await view(390, 300);
+  await open({ live: true });
+  const ENTRY = '#topic-lists section:last-child li';
+  await p.evaluate(`document.querySelector('${ENTRY}').scrollIntoView({ block: 'start' })`);
+  assert.equal(await p.evaluate(`[...document.querySelectorAll('#research [data-place]')].some((n) => { const top = n.getBoundingClientRect().top; return top >= 0 && top < innerHeight; })`), false);
+  const before = await topOf(ENTRY);
+  await newAnswer();
+  assert.ok(Math.abs(await topOf(ENTRY) - before) < 2);
+});
+
+test('new findings with new ids do not move the reader of a long list', async () => {
+  research().findings = Array.from({ length: 30 }, (_, i) => finding(`f${i}`, `Finding number ${i} [1]`, ['l1'], 'one-source'));
+  await view(390, 500);
+  await open({ live: true });
+  const ROW = '.finds li:nth-child(15)';
+  await p.evaluate(`document.querySelector('${ROW}').scrollIntoView({ block: 'start' })`);
+  const before = await topOf(ROW);
+  await newAnswer({ findings: renewed() });
+  assert.ok(Math.abs(await topOf(ROW) - before) < 2);
+});
+
+test('at the top of the page a focused marker stays in its place', async () => {
+  await view(1280, 1200);
+  await open({ live: true });
+  const MARKER = '[data-section="found"] li:nth-child(2) button.number';
+  await p.evaluate(`document.querySelector('${MARKER}').focus({ preventScroll: true })`);
+  assert.equal(await p.evaluate(`scrollY`), 0);
+  const before = await topOf(MARKER);
+  await newAnswer({ findings: renewed() });
+  assert.equal(await p.evaluate(`document.activeElement === document.querySelector('${MARKER}')`), true);
+  assert.ok(Math.abs(await topOf(MARKER) - before) < 2);
+});
+
+test('a source that could not be read and is deleted later loses its button', async () => {
+  research().sources = SOURCES.filter((s) => s.id !== 'l4');
+  mock.state.itemFailures = 1;
+  await open({ live: true });
+  const ROW = '[data-section="found"] li:nth-child(2)';
+  if (await p.evaluate(`document.querySelector('${ROW} button.number') === null`)) assert.fail('no button for the unread source');
+  mock.state.items.delete('l4');
+  change({});
+  await p.waitFor(`document.querySelector('${ROW} .removed-source') !== null`, { what: 'the removed source' });
+  assert.equal(await p.evaluate(`document.querySelector('${ROW} button')`), null);
+});
+
+test('a first read that fails says so, and the page tries again', async () => {
+  mock.state.researchFailures = 1;
+  await p.goto(`${base}/topics.html?id=r1`);
+  await p.waitFor(`document.querySelector('.research-state-line')?.textContent === 'Could not load the research. Trying again.'`, { what: 'the failure' });
+  await p.waitFor(`document.querySelector('.research-state-line').textContent === 'Answer ready'`, { what: 'the research' });
 });
 
 test('an unchanged answer keeps the scroll position', async () => {

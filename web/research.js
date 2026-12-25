@@ -120,6 +120,7 @@ export function showResearch(root, id) {
       }));
       if (current === renders) keepPlace(() => render(next));
     },
+    onRetry: () => { status.textContent = 'Could not load the research. Trying again.'; },
     onError: (error) => {
       status.textContent = error.status === 404 ? 'This research is not there any more.' : 'You are not signed in.';
       if (error.status !== 404) showAuthProblem(document.getElementById('banner'));
@@ -222,7 +223,10 @@ export function showResearch(root, id) {
 
   function render(next) {
     const numbers = numberSources(next, extras);
-    const used = (citations) => citations.map((item) => [numbers.get(item).n, numbers.get(item).source?.title ?? null]);
+    const used = (citations) => citations.map((item) => {
+      const { n, source } = numbers.get(item);
+      return [n, source === null, source?.title ?? null];
+    });
     document.title = `Squirrel: ${next.question}`;
     if (question.textContent !== next.question) question.textContent = next.question;
     menu.hidden = next.stopped;
@@ -241,8 +245,10 @@ export function showResearch(root, id) {
     fill('found', next.findings.map((finding) => [finding.text, kindWords(finding), used(finding.citations)]), () => {
       if (next.findings.length === 0) return [el('p', 'status', 'No findings yet.')];
       const list = el('ul', 'finds');
-      list.append(...next.findings.map((finding) => {
+      list.append(...next.findings.map((finding, index) => {
         const li = el('li');
+        li.dataset.place = `finding:${finding.id}`;
+        li.dataset.row = index;
         li.append(cited(finding.text, finding.citations, numbers, `finding:${finding.id}`), el('p', 'quiet-text kind', kindWords(finding)));
         return li;
       }));
@@ -284,12 +290,19 @@ export function showResearch(root, id) {
     const focused = root.contains(document.activeElement) ? document.activeElement : null;
     const section = focused?.closest('[data-section]')?.dataset.section;
     const top = (node) => node.getBoundingClientRect().top;
-    const find = (place) => root.querySelector(`[data-place="${CSS.escape(place)}"]`);
+    // The topic lists are below the research, so the marks come from the whole topic page.
+    const page = root.parentElement;
+    const find = (place) => page.querySelector(`[data-place="${CSS.escape(place)}"]`);
     // The marks in view, the focused one first. A mark can leave the page, so the others stand in for it.
-    const marks = [focused, ...root.querySelectorAll('[data-place]')]
+    // A finding can come back with a new id: then its row, the same place in the list, stands in.
+    const marks = [focused, ...page.querySelectorAll('[data-place]')]
       .filter((node) => node?.dataset.place && top(node) >= 0 && top(node) < innerHeight)
-      .map((node) => [node.dataset.place, top(node)]);
-    const scrolled = scrollY > 0;
+      .map((node) => {
+        const row = node.closest('[data-row]');
+        return { node, place: node.dataset.place, top: top(node), row: row?.dataset.row, rowTop: row && top(row) };
+      });
+    // At the top of the page only a focused mark is kept: a longer answer would push it down.
+    const keep = scrollY > 0 || (focused !== null && marks[0]?.node === focused);
 
     change();
 
@@ -299,8 +312,14 @@ export function showResearch(root, id) {
         ?? heading[section];
       again?.focus({ preventScroll: true });
     }
-    const mark = scrolled && marks.find(([place]) => find(place));
-    if (mark) scrollBy(0, top(find(mark[0])) - mark[1]);
+    if (!keep) return;
+    for (const mark of marks) {
+      const same = find(mark.place);
+      const node = same ?? (mark.row !== undefined && root.querySelector(`[data-row="${mark.row}"]`));
+      if (!node) continue;
+      scrollBy(0, top(node) - (same ? mark.top : mark.rowTop));
+      return;
+    }
   }
 
   connectLive({ onResearch: follower.notify, onState: follower.setLive });

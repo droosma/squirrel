@@ -97,15 +97,18 @@ export function stateLine(research) {
   if (research.stopped) return 'Stopped. The answer is not renewed.';
   let line = stateWords(research.status);
   if (research.status === 'failed' && research.error) line += `: ${research.error}`;
+  if (!research.answer && research.status === 'ready') return 'Up to date';
   if (research.answer && research.status !== 'ready') line += `${/[.!?…]$/.test(line) ? '' : '.'} This is the last answer.`;
   return line;
 }
 
 export const NO_SOURCES = 'Nothing saved about this yet. Links that you save from now on are used.';
 
+const NO_SOURCES_STOPPED = 'Nothing saved about this yet.';
+
 /** The text in the place of the answer when there is none. */
 export function missingAnswer(research) {
-  if (research.sources.length === 0) return NO_SOURCES;
+  if (research.sources.length === 0) return research.stopped ? NO_SOURCES_STOPPED : NO_SOURCES;
   if (isBusyResearch(research)) return 'No answer yet. Squirrel is reading your links.';
   return research.status === 'ready' ? 'Your saved links do not hold an answer yet.' : 'No answer yet.';
 }
@@ -163,9 +166,9 @@ export const IDLE_POLL_MS = 30000;
 /**
  * Follows the research on screen. The live `research` message triggers a read; while the socket is down, it reads every
  * POLL_MS during a run and every IDLE_POLL_MS else (a new link starts a new run). `onResearch` gets every new version,
- * `onError` an error that ends the following (401, 403, 404).
+ * `onError` an error that ends the following (401, 403, 404), `onRetry` a failed read while there is no research yet.
  */
-export function followResearch({ id, onResearch, onError, read = readResearch, hidden = () => false }) {
+export function followResearch({ id, onResearch, onError, onRetry = () => {}, read = readResearch, hidden = () => false }) {
   let research = null;
   let live = false;
   let done = false;
@@ -189,7 +192,10 @@ export function followResearch({ id, onResearch, onError, read = readResearch, h
       if ([401, 403, 404].includes(error.status)) {
         stop();
         onError(error);
-      } else schedule(true);
+      } else {
+        if (!research) onRetry(error);
+        schedule(true);
+      }
     }
   }
 

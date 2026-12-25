@@ -35,7 +35,7 @@ export const ASK_FIXTURE = {
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, researchFailures: 0, itemFailures: 0 };
   const now = () => new Date(state.clock += 1000).toISOString();
   Object.assign(state, {
     // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
@@ -386,6 +386,7 @@ export function createMockApi() {
     }
     const item = state.items.get(id);
     if (req.method === 'GET' && id && url.pathname.split('/').length === 4) {
+      if (state.itemFailures > 0) { state.itemFailures--; return send(res, 500, { error: 'server-error', message: 'Test failure.' }); }
       return item ? send(res, 200, item) : send(res, 404, { error: 'not-found', message: 'No such item.' });
     }
     if (req.method === 'POST' && id && url.pathname.endsWith('/reprocess')) {
@@ -414,6 +415,7 @@ export function createMockApi() {
     const refuse = (status, error) => send(res, status, { error, message: 'Refused by the mock.' });
     const id = url.pathname.split('/')[3];
     if (req.method === 'GET' && id) {
+      if (state.researchFailures > 0) { state.researchFailures--; return refuse(500, 'server-error'); }
       const found = state.research.find((r) => r.id === id);
       return found ? send(res, 200, found) : refuse(404, 'not-found');
     }
