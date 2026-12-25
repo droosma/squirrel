@@ -70,7 +70,7 @@ It looks for new sources for one open question, at once and not only in the week
 | 409 | `web` is `false` | `{ "error": "web-off", "message": "<text>" }` |
 | 429 | The caller used "Look" 10 times on this day (UTC) | `{ "error": "too-many-looks", "message": "<text>" }` |
 
-The rows are checked in this order: 404, `research-stopped`, `web-off`, already `looking`, 429. A look for a research that has 5 new suggestions in the last 7 days is accepted and counts, but sends no search. When the job cannot be queued, the server sets the question back to `open` and answers 500.
+The rows are checked in this order: 404, `research-stopped`, `web-off`, already `looking`, 429. A look for a research that has 5 new suggestions in the last 7 days is accepted and counts, but sends no search. When the job cannot be queued, the server sets the question back to `open` and answers 500. That call counts for the daily limit.
 
 ### POST /api/research/{id}/suggestions/{sid}/keep (v19)
 
