@@ -147,7 +147,8 @@ public class FoundItemsTests
     public async Task A_user_deleted_during_the_run_keeps_no_found_item()
     {
         var reel = await SaveAsync("reel", Reel);
-        var users = new InMemoryUserDataStore(items, knowledge, readingQueue, new InMemoryAskStore(time), new InMemoryAccessTokenStore(), queue);
+        var users = new InMemoryUserDataStore(items, knowledge, readingQueue, new InMemoryAskStore(time), new InMemoryResearchStore(time),
+            new InMemoryAccessTokenStore(), queue);
         Task? delete = null;
         var store = DispatchProxy.Create<ICaptureStore, BeforeCreate>();
         ((BeforeCreate)store).Inner = items;

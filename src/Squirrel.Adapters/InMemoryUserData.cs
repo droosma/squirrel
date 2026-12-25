@@ -7,7 +7,8 @@ namespace Squirrel.Adapters;
 /// no step of them can fail, so it needs no transaction. It waits for the holds of <see cref="InMemoryKnowledgeStore.HoldItemAsync"/>. <paramref name="queue"/> is null when the host uses another queue adapter.
 /// </summary>
 public sealed class InMemoryUserDataStore(InMemoryCaptureStore captures, InMemoryKnowledgeStore knowledge, InMemoryReadingQueueStore readingQueue,
-    InMemoryAskStore asks, InMemoryAccessTokenStore tokens, InMemoryProcessingQueue? queue) : IUserDataStore
+    InMemoryAskStore asks, InMemoryResearchStore research,
+    InMemoryAccessTokenStore tokens, InMemoryProcessingQueue? queue) : IUserDataStore
 {
     public async Task DeleteAllAsync(ItemOwner owner, CancellationToken ct)
     {
@@ -26,7 +27,9 @@ public sealed class InMemoryUserDataStore(InMemoryCaptureStore captures, InMemor
     {
         var itemIds = captures.DeleteOwner(owner);
         var askIds = asks.DeleteOwner(owner);
-        var runIds = knowledge.DeleteOwner(new KnowledgeOwner(owner.Provider, owner.UserId));
+        var graph = new KnowledgeOwner(owner.Provider, owner.UserId);
+        var runIds = knowledge.DeleteOwner(graph);
+        var (researchIds, messageIds) = research.DeleteOwner(graph);
         readingQueue.DeleteOwner(owner);
         tokens.DeleteOwner(owner);
         queue?.Remove(message => message.Kind switch
@@ -34,6 +37,8 @@ public sealed class InMemoryUserDataStore(InMemoryCaptureStore captures, InMemor
             null => itemIds.Contains(message.ItemId),
             JobKinds.Ask => askIds.Contains(message.ItemId),
             JobKinds.TopicDigest => runIds.Contains(message.ItemId),
+            JobKinds.ResearchRun => researchIds.Contains(message.ItemId),
+            JobKinds.ResearchChat => messageIds.Contains(message.ItemId),
             _ => false,
         });
     }
