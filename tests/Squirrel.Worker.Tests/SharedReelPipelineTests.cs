@@ -60,7 +60,7 @@ public sealed class SharedReelPipelineTests : IDisposable
             new ReadabilityExtract(new ExtractOptions()),
             new ClaudeCodeHeadless(claude, items, new OwnerPolicy(Mine), claudeOptions),
             new GitHubLinks(github),
-            new KnowledgeDistil(claude, knowledge, Me, claudeOptions),
+            new KnowledgeDistil(claude, knowledge, Me, claudeOptions, new InMemoryResearchStore(TimeProvider.System), queue, NullLogger<KnowledgeDistil>.Instance),
             new ToolRepos(claude, github, new RepoCandidates(github), knowledge, Me, claudeOptions),
             new EntityConfirm(knowledge, [], github, confirm),
             new FoundItems(items, items, items, queue, knowledge, Me, new FoundOptions(), TimeProvider.System, NullLogger<FoundItems>.Instance),

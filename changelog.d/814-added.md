@@ -1,0 +1,1 @@
+- A research renews its answer by itself when a new link joins its topic. A topic digest run skips topics with running research. (#814)
