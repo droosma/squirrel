@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Squirrel.Core;
 
 namespace Squirrel.Tests;
 
@@ -66,10 +68,39 @@ public class ResearchTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Null(ResearchId(Json((await Send(client, HttpMethod.Get, $"/api/topics/{topicId}")).Body)));
     }
 
+    [Fact]
+    public async Task A_question_is_asked_listed_and_its_answer_kept()
+    {
+        using var factory = new WebHostFactory("Development", true);
+        var client = factory.Client();
+        var id = Json((await Send(client, HttpMethod.Post, "/api/research", """{"question":"Can I run AI at home?"}""")).Body).GetProperty("id").GetString()!;
+
+        const string question = """{"question":"Is it cheaper than a subscription?"}""";
+        var asked = await Send(client, HttpMethod.Post, $"/api/research/{id}/messages", question);
+        Assert.Equal(HttpStatusCode.Accepted, asked.Status);
+        Assert.Equal("pending", Json(asked.Body).GetProperty("status").GetString());
+        var messageId = Json(asked.Body).GetProperty("id").GetString()!;
+        var store = factory.Services.GetRequiredService<IResearchStore>();
+        await store.CompleteMessageAsync(messageId, "Yes, after two years [1].", ["itemA"], true, FindingKind.OneSource, default);
+
+        var listed = await Send(client, HttpMethod.Get, $"/api/research/{id}/messages");
+        Assert.Equal(HttpStatusCode.OK, listed.Status);
+        Assert.Equal(messageId, Assert.Single(Json(listed.Body).GetProperty("messages").EnumerateArray()).GetProperty("id").GetString());
+
+        var kept = await Send(client, HttpMethod.Post, $"/api/research/{id}/messages/{messageId}/keep");
+        Assert.Equal(HttpStatusCode.OK, kept.Status);
+        Assert.Equal("chat", Json(kept.Body).GetProperty("origin").GetString());
+        var again = await Send(client, HttpMethod.Post, $"/api/research/{id}/messages/{messageId}/keep");
+        Assert.Equal(kept, again);
+        output.WriteLine($"POST /api/research/{id}/messages {question}\n{(int)asked.Status} {asked.Body}\nPOST /api/research/{id}/messages/{messageId}/keep\n{(int)kept.Status} {kept.Body}\nPOST (second call)\n{(int)again.Status} {again.Body}");
+    }
+
     [Theory]
     [InlineData("POST", "/api/research")]
     [InlineData("PATCH", "/api/research/some-id")]
     [InlineData("POST", "/api/research/some-id/questions")]
+    [InlineData("POST", "/api/research/some-id/messages")]
+    [InlineData("POST", "/api/research/some-id/messages/some-mid/keep")]
     public async Task The_writes_refuse_no_login_and_another_origin(string method, string path)
     {
         using var factory = new WebHostFactory("Development", true);

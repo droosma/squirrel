@@ -473,6 +473,34 @@ public sealed class LiveTests : IDisposable
     }
 
     [Fact]
+    public async Task A_research_message_change_reaches_only_the_owner()
+    {
+        var owner = new KnowledgeOwner("github", "42");
+        var scopeA = new OwnerScope(new("github", "42"), true);
+        var scopeB = new OwnerScope(new("github", "43"), false);
+        allowList = AllowList.Parse("github:42,github:43");
+        var research = (await Research.StartAsync(owner, "topic", "Why?", default))!;
+        var done = (await Research.AddMessageAsync(owner, research.Id, "done", default))!;
+        await Research.CompleteMessageAsync(done.Id, "Yes.", [], false, FindingKind.OneSource, default);
+        time.Advance(TimeSpan.FromSeconds(1));
+        var waiting = (await Research.AddMessageAsync(owner, research.Id, "waiting", default))!;
+        static string Change(string researchId, string id, string status) =>
+            $$"""{"type":"research-message","researchId":"{{researchId}}","id":"{{id}}","status":"{{status}}"}""";
+
+        using var socketA = await Connect("github:42");
+        Assert.Equal(ResearchChange(research.Id, "pending"), await Receive(socketA));
+        Assert.Equal(Change(research.Id, waiting.Id, "pending"), await Receive(socketA));
+        using var socketB = await Connect("github:43");
+        await AdvanceUntil(() => store.ReadsOf(scopeB) >= 1);
+
+        await Research.SetMessageStatusAsync(waiting.Id, "answering", null, default);
+        var before = store.ReadsOf(scopeA);
+        await AdvanceUntil(() => store.ReadsOf(scopeA) > before);
+        Assert.Equal(Change(research.Id, waiting.Id, "answering"), await Receive(socketA));
+        Assert.Null(await Receive(socketB, 200));
+    }
+
+    [Fact]
     public async Task A_failing_ask_store_does_not_stop_the_item_messages()
     {
         askStore.FailReads = true;

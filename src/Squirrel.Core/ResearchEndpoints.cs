@@ -22,6 +22,25 @@ public sealed record ResearchView(
     string? UpdatedAt,
     string? Error);
 
+/// <summary>The message shape of the research chat (capture contract v18 "The message shape").</summary>
+public sealed record ResearchMessageView(
+    string Id,
+    string Question,
+    string Status,
+    string? Answer,
+    IReadOnlyList<string> Citations,
+    bool? Answered,
+    string? KeptFindingId,
+    string CreatedAt,
+    string? Error)
+{
+    public static ResearchMessageView From(ResearchMessage message) => new(message.Id, message.Question, message.Status, message.Answer,
+        message.Citations, message.Answered, message.KeptFindingId, message.CreatedAt, message.Error);
+}
+
+/// <summary>The body of GET /api/research/{id}/messages.</summary>
+public sealed record ResearchMessagesResponse(IReadOnlyList<ResearchMessageView> Messages);
+
 /// <summary>The research routes (capture contract v18), scoped to the caller. Self-hosted host only (D47).</summary>
 public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore knowledge, ICaptureStore items, IProcessingQueue queue, IAccessPolicy policy, OwnerPolicy owners, ILogger<ResearchEndpoints> log)
 {
@@ -191,6 +210,91 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
             ? new EndpointResult(201, added)
             : new EndpointResult(409, new ErrorResponse("too-many-questions",
                 $"A research holds at most {ResearchLimits.MaxUserQuestions} open questions of its owner."));
+    }
+
+    /// <summary>GET /api/research/{id}/messages: 200 with the newest messages, oldest first.</summary>
+    public async Task<EndpointResult> ListMessagesAsync(CallerIdentity? caller, string id, CancellationToken ct)
+    {
+        if (policy.Deny(caller, log) is { } denied)
+        {
+            return denied;
+        }
+
+        return await research.ListMessagesAsync(Owner(caller!), id, ct) is { } messages
+            ? new EndpointResult(200, new ResearchMessagesResponse([.. messages.Select(ResearchMessageView.From)]))
+            : NotFound(id);
+    }
+
+    /// <summary>POST /api/research/{id}/messages: 202 with the stored, queued message.</summary>
+    public async Task<EndpointResult> AddMessageAsync(CallerIdentity? caller, string id, string body, CancellationToken ct)
+    {
+        if (policy.Deny(caller, log) is { } denied)
+        {
+            return denied;
+        }
+
+        if (Parse(body) is not { } root || !root.TryGetProperty("question", out var rawQuestion) || !TryText(rawQuestion, out var raw))
+        {
+            return InvalidBody("The body must be a JSON object with a string question.");
+        }
+
+        if (Clean(raw!) is not { } question)
+        {
+            return InvalidQuestion("question");
+        }
+
+        var owner = Owner(caller!);
+        if (await research.GetAsync(owner, id, ct) is not { } found)
+        {
+            return NotFound(id);
+        }
+
+        if (found.Stopped)
+        {
+            return new EndpointResult(409, new ErrorResponse("research-stopped", "This research is stopped. Start it again to ask a question."));
+        }
+
+        if (await research.AddMessageAsync(owner, id, question, ct) is not { } message)
+        {
+            return NotFound(id);
+        }
+
+        try
+        {
+            await queue.EnqueueAsync(new ProcessingMessage(message.Id, ProcessingReason.ResearchChat, Kind: JobKinds.ResearchChat, Lane: QueueLanes.Ask), ct);
+        }
+        catch
+        {
+            // No job: without this the message would stay pending for ever.
+            await research.SetMessageStatusAsync(message.Id, AskStatus.Failed, "The question could not be queued.", CancellationToken.None);
+            throw;
+        }
+
+        return new EndpointResult(202, ResearchMessageView.From(message));
+    }
+
+    /// <summary>POST /api/research/{id}/messages/{mid}/keep: 200 with the finding of the answer, the same one on each call.</summary>
+    public async Task<EndpointResult> KeepAsync(CallerIdentity? caller, string id, string messageId, CancellationToken ct)
+    {
+        if (policy.Deny(caller, log) is { } denied)
+        {
+            return denied;
+        }
+
+        var owner = Owner(caller!);
+        if (await research.GetAsync(owner, id, ct) is null)
+        {
+            return NotFound(id);
+        }
+
+        if (await research.GetMessageForWorkerAsync(messageId, ct) is not { } message || message.ResearchId != id)
+        {
+            return new EndpointResult(404, new ErrorResponse("not-found", $"No message with id '{messageId}'."));
+        }
+
+        return await research.KeepAsync(owner, id, messageId, ct) is { } finding
+            ? new EndpointResult(200, finding)
+            : new EndpointResult(409, new ErrorResponse("nothing-to-keep", "Only an answer with a source can be kept."));
     }
 
     private async Task RequestRunAsync(string id, CancellationToken ct)
