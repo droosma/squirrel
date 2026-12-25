@@ -29,7 +29,7 @@ public sealed class InMemoryUserDataStore(InMemoryCaptureStore captures, InMemor
         var askIds = asks.DeleteOwner(owner);
         var graph = new KnowledgeOwner(owner.Provider, owner.UserId);
         var runIds = knowledge.DeleteOwner(graph);
-        var (researchIds, messageIds) = research.DeleteOwner(graph);
+        var (researchIds, messageIds, questionIds) = research.DeleteOwner(graph);
         readingQueue.DeleteOwner(owner);
         tokens.DeleteOwner(owner);
         queue?.Remove(message => message.Kind switch
@@ -39,6 +39,7 @@ public sealed class InMemoryUserDataStore(InMemoryCaptureStore captures, InMemor
             JobKinds.TopicDigest => runIds.Contains(message.ItemId),
             JobKinds.ResearchRun => researchIds.Contains(message.ItemId),
             JobKinds.ResearchChat => messageIds.Contains(message.ItemId),
+            JobKinds.ResearchLook => researchIds.Contains(message.ItemId) || questionIds.Contains(message.ItemId),
             _ => false,
         });
     }

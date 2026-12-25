@@ -68,6 +68,12 @@ public static class ResearchJobs
 
     public static ProcessingMessage Chat(string messageId) =>
         new(messageId, ProcessingReason.ResearchChat, Kind: JobKinds.ResearchChat, Lane: QueueLanes.Ask);
+
+    public static ProcessingMessage Look(string researchId) =>
+        new(researchId, ProcessingReason.ResearchLook, Kind: JobKinds.ResearchLook, Lane: QueueLanes.Knowledge);
+
+    public static ProcessingMessage LookQuestion(string questionId) =>
+        new(questionId, ProcessingReason.ResearchLookQuestion, Kind: JobKinds.ResearchLook, Lane: QueueLanes.Knowledge);
 }
 
 /// <summary>The values of <see cref="Research.Status"/>.</summary>
@@ -105,6 +111,9 @@ public static class ResearchLimits
 
     /// <summary>A longer address (UTF-8 bytes) is not stored as a suggestion.</summary>
     public const int MaxSuggestionUrlBytes = 2000;
+
+    /// <summary>The most suggestions one research gets within <see cref="SuggestionWindow"/>.</summary>
+    public const int MaxSuggestionsPerWeek = 5;
 
     /// <summary>The span in which <c>maxPerWeek</c> of <see cref="IResearchStore.AddSuggestionsAsync"/> counts.</summary>
     public static readonly TimeSpan SuggestionWindow = TimeSpan.FromDays(7);

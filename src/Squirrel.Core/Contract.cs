@@ -467,6 +467,8 @@ public static class ProcessingReason
     public const string Ask = "ask";
     public const string ResearchRun = "research-run";
     public const string ResearchChat = "research-chat";
+    public const string ResearchLook = "research-look";
+    public const string ResearchLookQuestion = "research-look-question";
 }
 
 public static class SquirrelJson

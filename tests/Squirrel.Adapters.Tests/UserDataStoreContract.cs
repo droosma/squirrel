@@ -21,10 +21,10 @@ public abstract class UserDataStoreContract
     private static readonly DateTimeOffset Now = new(2026, 12, 23, 12, 0, 0, TimeSpan.Zero);
 
     /// <summary>The ids of what <see cref="FillAsync"/> stored for one user.</summary>
-    protected sealed record Filled(string ItemId, string TopicId, string EntityId, string AskId, string RunId, string ResearchId, string MessageId)
+    protected sealed record Filled(string ItemId, string TopicId, string EntityId, string AskId, string RunId, string ResearchId, string MessageId, string QuestionId)
     {
         /// <summary>The queued job ids, in the order of their enqueue.</summary>
-        public IReadOnlyList<string> JobIds => [ItemId, AskId, RunId, ResearchId, MessageId];
+        public IReadOnlyList<string> JobIds => [ItemId, AskId, RunId, ResearchId, MessageId, ResearchId, QuestionId];
     }
 
     /// <summary>Gives the user one row of every kind.</summary>
@@ -58,7 +58,9 @@ public abstract class UserDataStoreContract
         Assert.Equal(LookStart.Started, await research.BeginLookAsync(graph, started.Id, question.Id, 1, Ct));
         await stores.Queue.EnqueueAsync(new ProcessingMessage(started.Id, ProcessingReason.ResearchRun, Kind: JobKinds.ResearchRun), Ct);
         await stores.Queue.EnqueueAsync(new ProcessingMessage(message.Id, ProcessingReason.ResearchChat, Kind: JobKinds.ResearchChat), Ct);
-        return new Filled(id, topic.Id, entity.Id, ask.Id, run.Id, started.Id, message.Id);
+        await stores.Queue.EnqueueAsync(ResearchJobs.Look(started.Id) with { Lane = null }, Ct);
+        await stores.Queue.EnqueueAsync(ResearchJobs.LookQuestion(question.Id) with { Lane = null }, Ct);
+        return new Filled(id, topic.Id, entity.Id, ask.Id, run.Id, started.Id, message.Id, question.Id);
     }
 
     private static async Task<List<string>> ClaimAllAsync(IProcessingQueue queue)

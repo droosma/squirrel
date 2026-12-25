@@ -608,7 +608,7 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
     }
 
     /// <summary>Deletes the research of <paramref name="owner"/>. Returns the research ids and the message ids, for their jobs.</summary>
-    internal (HashSet<string> ResearchIds, HashSet<string> MessageIds) DeleteOwner(KnowledgeOwner owner)
+    internal (HashSet<string> ResearchIds, HashSet<string> MessageIds, HashSet<string> QuestionIds) DeleteOwner(KnowledgeOwner owner)
     {
         lock (gate)
         {
@@ -621,7 +621,8 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
             looks.RemoveAll(l => l.Owner == owner);
 
             return (gone.Select(e => e.Research.Id).ToHashSet(StringComparer.Ordinal),
-                gone.SelectMany(e => e.Messages.Keys).ToHashSet(StringComparer.Ordinal));
+                gone.SelectMany(e => e.Messages.Keys).ToHashSet(StringComparer.Ordinal),
+                gone.SelectMany(e => e.Questions.Select(q => q.Id)).ToHashSet(StringComparer.Ordinal));
         }
     }
 

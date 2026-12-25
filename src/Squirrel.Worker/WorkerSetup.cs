@@ -147,6 +147,8 @@ public static class WorkerSetup
         services.AddSingleton(sp => SourceSearch.All(fetch, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILoggerFactory>()));
         services.AddSingleton<IKindJob, ResearchRunJob>();
         services.AddSingleton<IKindJob, ResearchChatJob>();
+        services.AddSingleton<IKindJob, ResearchLookJob>();
+        services.AddHostedService<ResearchLookCheck>();
         services.AddHostedService<KnowledgeMoveStarter>();
         services.AddHostedService<OwnerBackfillStarter>();
         // D122: before the worker loop, so the first job already runs with the stored token.
