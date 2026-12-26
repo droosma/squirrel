@@ -830,14 +830,9 @@ check "the run without a client id ends with a key" grep -q 'Key: *[0-9a-f]\{32\
 echo "== ct/squirrel.sh on the Proxmox host (dry run: no Proxmox here)"
 ct_dry() { env SQUIRREL_HOSTNAME="$HOST" SQUIRREL_NGINX_IP="$NGINX_IP" var_backup=no bash deploy/proxmox/ct/squirrel.sh --dry-run "$@" </dev/null 2>&1; }
 ct_install() { local out; if out="$(ct_dry --version v0.1.0)" && [[ "$out" == *"squirrel-setup/squirrel-install.sh"* && "$out" == *"/root/squirrel-setup --version v0.1.0"* ]]; then return 0; fi; echo "$out"; return 1; }
-# A fake curl gives the newest release, so this needs no GitHub.
-ct_curl="$(mktemp -d)"
-printf '#!/bin/sh\necho %s\n' "'{\"tag_name\": \"v0.1.0\"}'" > "$ct_curl/curl"
-chmod +x "$ct_curl/curl"
-ct_update() { local out; if out="$(PATH="$ct_curl:$PATH" ct_dry --update 123)" && [[ "$out" == *"sh /root/squirrel-update --version v0.1.0"* && "$out" == *"pct snapshot 123"* ]]; then return 0; fi; echo "$out"; return 1; }
+ct_update() { local out rc=0; out="$(ct_dry --update 123)" || rc=$?; if [ "$rc" = 1 ] && [[ "$out" == *"pct enter 123"*"then type: update"* && "$out" != *"+ pct"* ]]; then return 0; fi; echo "$out"; return 1; }
 check "ct install: the container gets release v0.1.0 itself" ct_install
-check "ct --update without --version: squirrel-update gets the latest release" ct_update
-rm -rf "$ct_curl"
+check "ct --update changes nothing and names update in the container" ct_update
 ct_needs_yes() { local out; if ! out="$(bash deploy/proxmox/ct/squirrel.sh </dev/null 2>&1)" && [[ "$out" == *"give --yes"* ]]; then return 0; fi; echo "$out"; return 1; }
 check "ct install without a terminal needs --yes" ct_needs_yes
 
