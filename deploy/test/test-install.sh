@@ -1000,7 +1000,7 @@ save_stored_setting() {
 check "A: a setting is saved in the app" save_stored_setting
 pg() { pg_sql "$1" "${2:-squirrel}"; }
 pg "INSERT INTO users (provider, user_id, role, status, created_at) VALUES ('github', '42', 'admin', 'active', now()) ON CONFLICT (provider, user_id) DO UPDATE SET role = 'admin', status = 'active';
-INSERT INTO users (provider, user_id, role, status, created_at) VALUES ('github', '43', 'member', 'active', now()) ON CONFLICT DO NOTHING;
+INSERT INTO users (provider, user_id, role, status, created_at) VALUES ('github', '43', 'user', 'active', now()) ON CONFLICT DO NOTHING;
 INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, owner_provider, owner_user_id) VALUES ('moved-1', 2, 'https://example.com/1', 'web', 'summarised', now(), now(), 'test', 'github', '42'), ('moved-2', 2, 'https://example.com/2', 'web', 'summarised', now(), now(), 'test', 'github', '42');
 INSERT INTO topics (id, provider, user_id, name, name_key, kind, state, created_at, updated_at) VALUES ('topic-881', 'github', '42', 'Move', 'move-881', 'topic', 'active', now(), now());
 INSERT INTO researches (id, owner_provider, owner_user_id, topic_id, question, status, stopped, citations, run_queued, run_again, created_at) VALUES ('research-881', 'github', '42', 'topic-881', 'Does it move?', 'done', false, '[]', false, false, now());
@@ -1028,7 +1028,7 @@ on_a; to_b /root/a.squirrel a.squirrel; on_b
 
 # Everything that must be the same after a refused or failed import.
 server_state() {
-    lxc "sha256sum /etc/squirrel/*; ls /etc/squirrel; su -s /bin/sh postgres -c \"psql -XtAq -d postgres -c 'SELECT datname FROM pg_database ORDER BY 1'\""
+    lxc "sha256sum /etc/squirrel/*; ls /etc/squirrel; ls /var/backups/squirrel-import 2>/dev/null; su -s /bin/sh postgres -c \"psql -XtAq -d postgres -c 'SELECT datname FROM pg_database ORDER BY 1'\""
     numbers
     pg "SELECT name || encode(data, 'hex') FROM instance_settings ORDER BY 1"
 }
@@ -1152,6 +1152,49 @@ first_start "exec /usr/bin/systemctl start squirrel-web"
 check "import: not healthy with the export: the old server runs again" failed "Squirrel is not healthy with the data of the export"
 echo "--- an import that goes back"; cat "$transfer/failed.out"; echo "---"
 check "import: the way back says that nothing changed" grep -q "The old data and settings run again. Nothing was changed." "$transfer/failed.out"
+docker exec -i "$B" sh -c 'cat > /root/hold.sh' <<'STUB'
+su postgres -c "psql -d squirrel -c 'SELECT pg_sleep(600)'" >/dev/null 2>&1 &
+for i in $(seq 100); do
+    [ "$(su postgres -c "psql -d postgres -Atc \"SELECT count(*) FROM pg_stat_activity WHERE datname = 'squirrel' AND query LIKE 'SELECT pg_sleep%'\"")" = 1 ] && exit 0
+    sleep 0.1
+done
+touch /tmp/no-session
+STUB
+first_start "sh /root/hold.sh; exit 1"
+check "import: a session on the database does not stop the way back" failed "a service did not start"
+check "import: the session was there" lxc "[ ! -e /tmp/no-session ]"
+saved_folders() { lxc "find /var/backups/squirrel-import -mindepth 1 -maxdepth 1 -type d"; }
+services_down() { lxc "! systemctl is-active squirrel-web && ! systemctl is-active squirrel-worker"; }
+state_before="$(server_state)"
+first_start "su postgres -c 'createdb squirrel_import'; exit 1"
+no_rename() {
+    local out rc=0
+    out="$(import "$password" /root/a.squirrel)" || rc=$?
+    if [ "$rc" = 1 ] && [[ "$out" == *"cannot rename the database back: the services are stopped"* ]] && services_down && [ -n "$(saved_folders)" ]; then return 0; fi
+    echo "exit $rc: $out"; return 1
+}
+check "import: a rename that fails on the way back says that the services are stopped" no_rename
+saved="$(saved_folders)"
+old_database="$(pg "SELECT datname FROM pg_database WHERE datname LIKE 'squirrel_before_import_%'" postgres)"
+pg "DROP DATABASE squirrel WITH (FORCE)" postgres
+pg "ALTER DATABASE $old_database RENAME TO squirrel" postgres
+lxc "cd $saved && cp -p squirrel.env worker.env claude.env settings.key /etc/squirrel/ && cd / && rm -rf $saved && rm /usr/local/sbin/systemctl && systemctl reset-failed squirrel-web squirrel-worker; systemctl start squirrel-web squirrel-worker"
+for _ in $(seq 30); do healthy >/dev/null 2>&1 && break; sleep 2; done
+check "import: the named database and files bring the old server back" [ "$(server_state)" = "$state_before" ]
+docker exec -i "$B" sh -c 'cat > /usr/local/sbin/systemctl && chmod 0755 /usr/local/sbin/systemctl' <<'STUB'
+#!/bin/sh
+[ "$1" != start ] || exit 1
+exec /usr/bin/systemctl "$@"
+STUB
+unhealthy_way_back() {
+    local out rc=0
+    out="$(import "$password" /root/a.squirrel)" || rc=$?
+    if [ "$rc" = 1 ] && [[ "$out" == *"are back, but Squirrel is not healthy"* ]] && [ -n "$(saved_folders)" ]; then return 0; fi
+    echo "exit $rc: $out"; return 1
+}
+check "import: an unhealthy way back keeps the copy of the files" unhealthy_way_back
+lxc "rm -rf /usr/local/sbin/systemctl /var/backups/squirrel-import/* && systemctl reset-failed squirrel-web squirrel-worker; systemctl start squirrel-web squirrel-worker"
+for _ in $(seq 30); do healthy >/dev/null 2>&1 && break; sleep 2; done
 
 # terminal <command> <step>...: as above, on server $LXC.
 typed() { prompt 'Password of the export' && printf '%s\r' "$password"; }
@@ -1177,7 +1220,16 @@ lxc "rm /usr/local/sbin/systemctl"
 # A good import on the new server, without --replace, under the PATH of pct enter and pct exec.
 db_passwords() { lxc "grep -h Password= /etc/squirrel/squirrel.env /etc/squirrel/worker.env /etc/squirrel/migrate.env; grep -E '^(SQUIRREL_NGINX_IP|SQUIRREL_PORT|ASPNETCORE_URLS|ReverseProxy__)' /etc/squirrel/squirrel.env; cat /etc/nftables.d/squirrel.nft"; }
 kept_before="$(db_passwords)"
+docker exec -i "$B" sh -c 'cat > /usr/local/sbin/systemctl && chmod 0755 /usr/local/sbin/systemctl' <<'STUB'
+#!/bin/sh
+if [ "$1" = stop ] && [ ! -e /tmp/late ]; then
+    touch /tmp/late
+    su postgres -c "psql -q -d squirrel -c \"INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client) VALUES ('late-881', 2, 'https://example.com/late', 'web', 'summarised', now(), now(), 'test')\""
+fi
+exec /usr/bin/systemctl "$@"
+STUB
 import_output="$(import "$password" /root/a.squirrel)" && import_rc=0 || import_rc=$?
+lxc "rm /usr/local/sbin/systemctl"
 echo "--- squirrel-import (exit $import_rc)"; printf '%s\n' "$import_output"; echo "---"
 check "import: exit 0" [ "$import_rc" = 0 ]
 check "import: shows the export and this server" grep -qE '^Items +2 +0$' <<< "$import_output"
@@ -1194,6 +1246,8 @@ check "import: the settings key is the key of A, root:squirrel-settings 0640" [ 
 check "import: the env files keep their owner and mode" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/squirrel.env /etc/squirrel/worker.env /etc/squirrel/claude.env | tr '\n' ' ')\" = 'root:squirrel 640 root:squirrel-worker 640 root:squirrel-claude 640 ' ]"
 check "import: the setup port is closed" no_setup_port
 check "import: only the database squirrel is left" [ "$(pg "SELECT count(*) FROM pg_database WHERE datname LIKE 'squirrel_%'" postgres)" = 0 ]
+late_backup="$(sed -n 's/^Before: *//p' <<< "$import_output")"
+check "import: the backup holds an item that arrived before the services stopped" lxc "pg_restore -a -t captures -f - '$late_backup' | grep -q late-881"
 check "import: a backup and a copy of the key and env files exist" lxc "ls /var/backups/squirrel/squirrel-*.dump && ls /var/backups/squirrel-import/*/settings.key /var/backups/squirrel-import/*/squirrel.env && [ \"\$(stat -c %a /var/backups/squirrel-import)\" = 700 ]"
 same_schema() { schema > "$transfer/schema.after" && diff "$transfer/schema.fresh" "$transfer/schema.after"; }
 check "import: the schema is that of a fresh install" same_schema
@@ -1204,14 +1258,15 @@ pg "INSERT INTO captures (id, schema_version, url, source_type, status, captured
 check "import: a server with items is refused" import_refused "this server already has items or an admin" /root/a.squirrel
 check "import: --replace without the word changes nothing" import_refused "not confirmed" "--replace /root/a.squirrel" "$password
 yes"
-backups_before="$(lxc "ls /var/backups/squirrel-import | wc -l")"
+lxc "for n in 1 2 3 4 5 6; do mkdir /var/backups/squirrel-import/20000101-00000\$n.old; done"
 replaced() {
     local out
     out="$(import "$password
 replace" "--replace /root/a.squirrel")" || { echo "$out"; return 1; }
-    if [ "$(numbers)" != "$a_numbers" ] || [ "$(lxc "ls /var/backups/squirrel-import | wc -l")" != $((backups_before + 1)) ] || ! healthy; then echo "$out"; return 1; fi
+    if [ "$(numbers)" != "$a_numbers" ] || [ "$(lxc "ls /var/backups/squirrel-import | grep -vc old")" != 2 ] || ! healthy; then echo "$out"; return 1; fi
 }
 check "import: --replace and the word replace the server, with a backup" replaced
+check "import: only the last 5 folders with copies stay" lxc "[ \"\$(ls /var/backups/squirrel-import | wc -l)\" = 5 ] && [ ! -e /var/backups/squirrel-import/20000101-000003.old ] && [ -d /var/backups/squirrel-import/20000101-000004.old ]"
 # The command that a refusal prints, typed in the shell of pct enter.
 printed="$(import "$password" /root/a.squirrel | sed -n 's/.*To replace them, run: //p' || true)"
 printed_works() { export_run "$password
@@ -1247,6 +1302,52 @@ replace" "--replace /root/older.squirrel")" || { echo "$out"; return 1; }
     fi
 }
 check "import: an export of the release before this one is migrated and healthy" older
+
+replace_with() {
+    local out
+    out="$(import "$password
+replace" "--replace /root/$1.squirrel")" || { echo "$out"; return 1; }
+    healthy || { echo "$out"; return 1; }
+    printf '%s\n' "$out" > "$transfer/replace.out"
+}
+worker_has() { lxc "grep -qx \"$1\" /etc/squirrel/worker.env"; }
+azure_values() {
+    replace_with azure && worker_has "Media__Enabled='true'" && worker_has "Media__Transcriber='azure-speech'" \
+        && worker_has "Media__AzureSpeech__Endpoint='https://speech.example.test'" && worker_has "Media__AzureSpeech__Key='azure-key-881'" \
+        && lxc "! grep -q '^Media__Whisper' /etc/squirrel/worker.env"
+}
+remake azure "printf '%s\\n' \"Media__Enabled='true'\" \"Media__Transcriber='azure-speech'\" \"Media__AzureSpeech__Endpoint='https://speech.example.test'\" \"Media__AzureSpeech__Key='azure-key-881'\" >> files.env"
+check "import: the Azure Speech values go to the worker, without whisper paths" azure_values
+whisper_values() {
+    replace_with whisper && worker_has "Media__Enabled='true'" && worker_has "Media__WhisperPath='/opt/squirrel/current/whisper/whisper-cli'" \
+        && worker_has "Media__WhisperModelPath='/var/lib/squirrel-models/ggml-small.bin'" \
+        && lxc "! grep -Eq '^Media__(Transcriber|AzureSpeech)' /etc/squirrel/worker.env"
+}
+remake whisper "echo \"Media__Enabled='true'\" >> files.env"
+check "import: media without Azure Speech gets the whisper paths" whisper_values
+
+remake noadmin "$(dump_edit "UPDATE users SET role = 'user';")"
+lxc "echo y | /usr/local/bin/squirrel-setup >/dev/null"
+pg_dump_fails_on_old() {
+    docker exec -i "$B" sh -c 'cat > /usr/local/bin/pg_dump && chmod 0755 /usr/local/bin/pg_dump' <<'STUB'
+#!/bin/sh
+case "$*" in *squirrel_before_import_*) exit 1 ;; esac
+exec /usr/bin/pg_dump "$@"
+STUB
+}
+pg_dump_fails_on_old
+no_admin() {
+    replace_with noadmin || return 1
+    if grep -qx 'The export has no admin. To make one, run: /usr/local/bin/squirrel-setup' "$transfer/replace.out" && lxc "[ -e /etc/nftables.d/squirrel-setup.nft ]"; then return 0; fi
+    cat "$transfer/replace.out"; return 1
+}
+check "import: an export without an admin says so and leaves the setup port open" no_admin
+lxc "rm /usr/local/bin/pg_dump"
+old_kept() {
+    grep -q 'warning: cannot back up the old database: it is kept as squirrel_before_import_' "$transfer/replace.out" \
+        && [ "$(pg "SELECT count(*) FROM pg_database WHERE datname LIKE 'squirrel_before_import_%'" postgres)" = 1 ]
+}
+check "import: a failed backup of the old database keeps that database" old_kept
 docker rm -f "$B" >/dev/null
 rm -rf "$transfer"
 on_a

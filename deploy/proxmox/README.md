@@ -497,7 +497,11 @@ The command shows what the export holds and what the server holds. A server that
 
 The command restores the export into a new database while the old one stays in use. Then it stops the services for a short time, puts the export in place and checks the health. When a step fails or you stop the command, the old data and settings run again. An export of a newer Squirrel is refused: run `update` first.
 
-The nginx address, the port, the database passwords and the paths of the new server stay. Before the change, the command makes a backup in `/var/backups/squirrel/` and copies `settings.key` and the env files to `/var/backups/squirrel-import/`.
+The nginx address, the port, the database passwords and the paths of the new server stay. Before the change, the command makes a backup in `/var/backups/squirrel/` and copies `settings.key` and the env files to `/var/backups/squirrel-import/`. After a good import, the command makes the backup again from the old database, so that it also holds the items that arrived during the import. When this fails, the old database stays as `squirrel_before_import_<time>`.
+
+The copies in `/var/backups/squirrel-import/` hold secrets. The command keeps the last 5 folders. A failed import removes its folder when the old data and settings run again.
+
+The command runs the SQL of the export as the database owner of Squirrel. Import only a file that you made with `squirrel-export`.
 
 After the import:
 
