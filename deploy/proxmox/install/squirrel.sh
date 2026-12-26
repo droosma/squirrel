@@ -817,6 +817,8 @@ start_update_log() {
 # The EXIT trap of cmd_update. It waits for tee, so the output is complete when the command returns.
 end_update() {
     rm -rf "${WORK:-}"
+    rm -f "${BACKUP_TMP:-}"
+    [ -z "$TTY_STATE" ] || { stty "$TTY_STATE" < /dev/tty; } 2>/dev/null || true
     exec >&7 2>&7
     wait "$LOG_PID" || true
 }
@@ -843,6 +845,7 @@ cmd_update() {
     trap '' PIPE
     trap 'echo "error: the terminal closed: nothing changed" >&2; exit 1' HUP
     start_update_log
+    WORK="" BACKUP_TMP="" TTY_STATE=""
     trap end_update EXIT
     load_env
     old="$(current_version)"
@@ -882,6 +885,8 @@ cmd_update() {
     # From here on the update goes to its end. The empty line stops it now when nobody reads the output.
     trap '' HUP
     printf '\n' >&7 2>/dev/null || die "nobody reads the output: nothing changed"
+    # su catches SIGINT even when this script ignores it, so the terminal must not send it: no Ctrl-C until the end.
+    if TTY_STATE="$( { stty -g < /dev/tty; } 2>/dev/null)"; then { stty -isig < /dev/tty; } 2>/dev/null || true; fi
 
     log "Installing release $new"
     mkdir -p "$ROOT/releases"
@@ -912,7 +917,7 @@ cmd_update() {
         log "Squirrel $new is running and healthy"
         if [ -n "$old" ]; then
             echo "backup:  $backup"
-            echo "go back: squirrel-rollback"
+            echo "go back: /usr/local/bin/squirrel-rollback"
         fi
         return 0
     fi
@@ -944,7 +949,7 @@ cmd_rollback() {
     restart_at="$(now_utc)"
     restart_services || echo "warning: a service did not restart" >&2
     wait_healthy "$restart_at" || die "release $target is not healthy. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
-    log "Squirrel $target is running and healthy (run squirrel-rollback again to return to $old)"
+    log "Squirrel $target is running and healthy (run /usr/local/bin/squirrel-rollback again to return to $old)"
 }
 
 cmd_status() {
@@ -967,6 +972,7 @@ cmd_backup() {
     chown postgres:postgres "$BACKUP_DIR" || return 1
     chmod 0700 "$BACKUP_DIR" || return 1
     file="$BACKUP_DIR/squirrel-$(date +%Y%m%d-%H%M%S).dump"
+    BACKUP_TMP="$file.tmp"
     if ! (umask 077; su -s /bin/sh postgres -c "pg_dump --format=custom --file='$file.tmp' squirrel"); then
         rm -f "$file.tmp"
         return 1

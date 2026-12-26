@@ -574,7 +574,9 @@ V4_NAME="$(basename "$(tarball "$V4")")"
 check "/usr/bin/update is the update command" lxc "[ \"\$(readlink -f /usr/bin/update)\" = /usr/local/lib/squirrel/squirrel.sh ]"
 already_current() {
     local before out; before="$(ct_state)"
-    out="$(in_ct update)" || { echo "$out"; return 1; }
+    lxc "mkdir -p /root/keep"
+    out="$(in_ct WORK=/root/keep update)" || { echo "$out"; return 1; }
+    lxc "[ -d /root/keep ]" || { echo "a folder from the WORK variable of the caller is gone"; return 1; }
     [[ "$out" == *"release: $V4 -> $V4"* && "$out" == *"already the current release"* && "$out" != *Downloading* && "$(ct_state)" = "$before" ]] || { echo "$out"; return 1; }
 }
 check "update: already current: exit 0, says so, no download, no backup, no restart" already_current
@@ -629,6 +631,22 @@ check "update: SIGHUP before the install: nothing changed" [ "$(ct_services)" = 
 check "update: SIGHUP before the install: the log says so" lxc "tail -n 3 /var/log/squirrel/update.log | grep -q 'the terminal closed: nothing changed'"
 job_done
 
+# The terminal closes while pg_dump writes: the unfinished dump goes away.
+docker exec -i "$LXC" sh -c 'cat > /usr/local/bin/pg_dump && chmod 0755 /usr/local/bin/pg_dump' <<'STUB'
+#!/bin/sh
+for arg; do case "$arg" in --file=*) : > "${arg#--file=}" ;; esac; done
+touch /tmp/in-dump
+sleep 60
+STUB
+lxc "rm -f /tmp/in-dump"
+start_update SQUIRREL_QUIET_WAIT=3 --skip-provenance
+lxc "for i in \$(seq 600); do [ -e /tmp/in-dump ] && exit 0; sleep 0.1; done; cat /tmp/update.out; exit 1" || fail "update starts the backup"
+close_terminal
+update_ends || fail "update ends after SIGHUP during the backup"
+lxc "rm /usr/local/bin/pg_dump"
+check "update: SIGHUP during the backup: exit 1" [ "$(update_rc)" != 0 ]
+check "update: SIGHUP during the backup: no unfinished dump is left" lxc "! ls /var/backups/squirrel/*.tmp 2>/dev/null"
+
 nobody_reads() {
     local before; before="$(ct_services)"
     lxc "$CT_ENV update --skip-provenance 2>&1 | head -n 1"
@@ -655,6 +673,24 @@ check "update: SIGHUP during the install: it goes to its end" [ "$(update_rc)" =
 check "update: SIGHUP during the install: $V4 runs" current_is "$V4"
 check "update: SIGHUP during the install: /health is 200" healthy
 
+# Ctrl-C in a terminal (script makes one) while the install grants the database rights through su.
+old_release || fail "back to $V1 before the Ctrl-C during the install"
+docker exec -i "$LXC" sh -c 'cat > /usr/local/bin/psql && chmod 0755 /usr/local/bin/psql' <<'STUB'
+#!/bin/sh
+[ "$*" != "-q -v ON_ERROR_STOP=1 -d squirrel" ] || { touch /tmp/in-grant; sleep 5; }
+exec /usr/bin/psql "$@"
+STUB
+lxc "rm -f /tmp/in-grant /tmp/update.rc /tmp/update.tty"
+{
+    lxc "for i in \$(seq 1200); do [ -e /tmp/in-grant ] && exit 0; sleep 0.2; done; exit 1" && printf '\003'
+    update_ends >&2
+} | timeout 600 docker exec -i "$LXC" script -qefc "$CT_ENV update --skip-provenance; echo \$? >/tmp/update.rc; stty -a >/tmp/update.tty" /tmp/update.out >/dev/null || true
+lxc "rm /usr/local/bin/psql"
+check "update: Ctrl-C during the install: it goes to its end" [ "$(update_rc)" = 0 ]
+check "update: Ctrl-C during the install: $V4 runs" current_is "$V4"
+check "update: Ctrl-C during the install: /health is 200" healthy
+check "update: the terminal has its Ctrl-C again after the update" lxc "grep -Eq '(^| )isig' /tmp/update.tty"
+
 # The owner's run, without an argument. The test releases have no attestation: a stub before cosign in PATH stands in for it.
 old_release || fail "back to $V1 before the owner's update"
 pg_sql "INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client) VALUES ('kept-876', 2, 'https://example.com/kept', 'web', 'summarised', now(), now(), 'test')" squirrel
@@ -674,10 +710,15 @@ check "update: /health is 200" healthy
 check "update: the item is kept" [ "$(pg_sql "SELECT count(*) FROM captures WHERE id = 'kept-876'" squirrel)" = 1 ]
 check "update: a new backup exists" [ "$(ct_backup)" != "$backup_before" ]
 check "update: prints the backup file" grep -qx "backup:  /var/backups/squirrel/$(ct_backup)" <<< "$owner_output"
-check "update: prints how to go back" grep -qx "go back: squirrel-rollback" <<< "$owner_output"
+check "update: prints how to go back" grep -qx "go back: /usr/local/bin/squirrel-rollback" <<< "$owner_output"
 check "update: no temporary folder is left" [ "$(lxc "ls -d /tmp/tmp.* 2>/dev/null | wc -l")" = "$temporary_before" ]
-check "update: the output is in update.log" lxc "grep -qx 'release: $V1 -> $V4' /var/log/squirrel/update.log && grep -qx 'go back: squirrel-rollback' /var/log/squirrel/update.log"
+check "update: the output is in update.log" lxc "grep -qx 'release: $V1 -> $V4' /var/log/squirrel/update.log && grep -qx 'go back: /usr/local/bin/squirrel-rollback' /var/log/squirrel/update.log"
 check "update: update.log holds no secret" lxc "! grep -qE 'test-claude-token|test-client-secret|Password=' /var/log/squirrel/update.log"
+
+go_back="$(sed -n 's/^go back: //p' <<< "$owner_output")"
+printed_way_back() { in_ct "$go_back" && current_is "$1"; }
+check "update: the printed way back works with the PATH of pct enter and pct exec" printed_way_back "$V1"
+check "update: the same command goes forward again" printed_way_back "$V4"
 
 lxc "cp /root/$(basename "$(tarball "$V3")") /root/$(basename "$(tarball "$V3")").sha256 /srv/fakegh/dl/"
 serve "$(fake_release "v$V3" "$V3")"

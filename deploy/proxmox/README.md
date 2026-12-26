@@ -312,11 +312,11 @@ update --from /root/squirrel-0.18.0-linux-x64.tar.gz   # a file, with .sha256 an
 2. It gets and checks the release.
 3. It waits up to 500 seconds until no job runs, makes a backup and checks again that no job runs. A busy container or a failed backup stops it (exit 1) with nothing changed.
 4. It installs the release. When the new release is not healthy, it switches back to the old one.
-5. It prints the release that runs, the backup file and how to go back (`squirrel-rollback`).
+5. It prints the release that runs, the backup file and how to go back (`/usr/local/bin/squirrel-rollback`).
 
-A second update at the same time stops with a message. A closed terminal stops the update with nothing changed before step 4; from step 4 on it goes to its end. The output is also in `/var/log/squirrel/update.log`. Unlike the host script, it takes no snapshot.
+A second update at the same time stops with a message. A closed terminal stops the update with nothing changed before step 4; from step 4 on it goes to its end. During step 4, Ctrl-C does nothing. The output is also in `/var/log/squirrel/update.log`. Unlike the host script, it takes no snapshot.
 
-A release from before this command does not know the word `update`. Use `squirrel-update` there.
+A release from before this command does not know the word `update`. Use `/usr/local/bin/squirrel-update` there.
 
 With a downloaded `squirrel.sh` on the Proxmox host:
 
@@ -349,14 +349,14 @@ When another apt run holds a lock (for example `apt-daily.service`), the update 
 
 | Command | Does |
 |---|---|
-| `update [--version <tag> \| --from <tarball>] [--skip-provenance]` | Waits until no job runs, makes a backup, then gets, checks and installs a release. Without options: the latest release. `squirrel-update` is the same |
+| `update [--version <tag> \| --from <tarball>] [--skip-provenance]` | Gets and checks a release, waits until no job runs, makes a backup, then installs. Without options: the latest release. `squirrel-update` is the same |
 | `squirrel-rollback` | Switches back to the previous release. Run it again to go forward |
 | `squirrel-status` | Release, services, `/health`, newest backup, the OAuth callback URLs |
 | `squirrel-backup` | A `pg_dump` now |
 | `squirrel-setup` | Makes a new setup key, opens the app port to the subnet of `eth0` for 24 hours and prints the address and the key. On a server with an admin it asks first: this is the way back in when no admin can sign in. |
 | `bash /usr/local/lib/squirrel/squirrel.sh wait-quiet <seconds>` | Waits until no job runs, for example before an update (`0` = check once). Exit 0 quiet, 1 still busy (prints the kind of each running job and the time since it was queued), 2 the check failed |
 
-From the host, `pct exec <ctid> --` has no `/usr/local/bin` in its PATH. Use the full path, for example `pct exec <ctid> -- /usr/local/bin/squirrel-status`.
+`pct enter` and `pct exec <ctid> --` have no `/usr/local/bin` in their PATH. Use the full path, for example `pct exec <ctid> -- /usr/local/bin/squirrel-status`.
 
 An update unpacks the release into a new folder, runs the migration bundle (as the owner role), grants `squirrel_app` its rights,
 switches `current`, restarts `squirrel-web` and `squirrel-worker`, and waits up to 90 seconds for `/health` = 200 with a worker

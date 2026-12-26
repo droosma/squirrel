@@ -31,10 +31,11 @@ done
 
 # The root check, lock, log, job wait and backup of cmd_update (test-install.sh tests them).
 stub_update_guards() {
-    UPDATE_LOCK="$1/lock" UPDATE_LOG="$1/update.log"
+    stub_dir="$1"
+    UPDATE_LOCK="$stub_dir/lock" UPDATE_LOG="$stub_dir/update.log"
     id() { echo 0; }
     cmd_wait_quiet() { :; }
-    cmd_backup() { BACKUP_FILE="$1/backup"; }
+    cmd_backup() { BACKUP_FILE="$stub_dir/backup"; }
 }
 
 # cmd_update with stubs: a failed restart goes through the gate, and the tools of the new release are installed.
