@@ -29,6 +29,14 @@ for script in squirrel.sh; do
     wait_healthy "2026-12-03T10:00:00" >/dev/null 2>&1 && { echo "FAIL $script: no heartbeat passes"; fail=1; } || echo "ok   $script: no heartbeat fails"
 done
 
+# The root check, lock, log, job wait and backup of cmd_update (test-install.sh tests them).
+stub_update_guards() {
+    UPDATE_LOCK="$1/lock" UPDATE_LOG="$1/update.log"
+    id() { echo 0; }
+    cmd_wait_quiet() { :; }
+    cmd_backup() { BACKUP_FILE="$1/backup"; }
+}
+
 # cmd_update with stubs: a failed restart goes through the gate, and the tools of the new release are installed.
 update_case() { # name, gate result (0|1), expected current release
     local t gate="$2"
@@ -48,6 +56,7 @@ EOF
         set +u
         ROOT="$t/root" LIB_DIR="$t/lib" OPT_FROM="$t/rel.tgz" OPT_TAG="" OPT_TO="" OPT_SKIP=1
         load_env() { :; }; get_release() { TARBALL="$t/rel.tgz" RELEASE_VERSION=2.0.0; }
+        stub_update_guards "$t"
         chown() { :; }; install_tools() { cp "$1/deploy/proxmox/install/squirrel.sh" "$LIB_DIR/squirrel.sh"; }; migrate() { :; }; ensure_utf8_database() { :; }; grant_app_role() { :; }; prune_releases() { :; }
         systemctl() { return 1; }
         sleep() { :; }
@@ -82,6 +91,7 @@ switch_back_case() {
         set +u
         ROOT="$t/root" LIB_DIR="$t/lib" OPT_FROM="$t/rel.tgz" OPT_TAG="" OPT_TO="" OPT_SKIP=1
         load_env() { :; }; get_release() { TARBALL="$t/rel.tgz" RELEASE_VERSION=2.0.0; }
+        stub_update_guards "$t"
         chown() { :; }; migrate() { :; }; ensure_utf8_database() { :; }; grant_app_role() { :; }; systemctl() { return 0; }; sleep() { :; }
         # Both release scripts write the init script of their own version through the tools hook.
         install_tools() { cp "$1/deploy/proxmox/install/squirrel.sh" "$LIB_DIR/squirrel.sh"; bash "$LIB_DIR/squirrel.sh" tools "$1"; }
