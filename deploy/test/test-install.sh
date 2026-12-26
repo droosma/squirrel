@@ -2,6 +2,7 @@
 # Local emulation of the Proxmox install (S3). Needs Docker and the .NET SDK. Runs in Git Bash or on Linux.
 # An Ubuntu 24.04 container with systemd as PID 1 stands in for the LXC (deploy/test/lxc-emulation.Dockerfile).
 # Two more containers stand in for nginx (allowed by the firewall) and another LAN host (blocked both ways).
+# The last cases move an export to a second Squirrel container (#881).
 # Usage: deploy/test/test-install.sh   (KEEP=1 keeps the containers for inspection)
 # Each run has its own container names, image tag, network and subnet, so runs in other worktrees on the same Docker host do not meet.
 # The release is built once into dist/ and reused; delete dist/squirrel-0.0.0-testbase-* after a code change.
@@ -18,6 +19,7 @@ RUN="$$-$RANDOM"
 NET=squirrel-test-$RUN LXC=squirrel-lxc-$RUN NGINX=squirrel-nginx-$RUN OTHER=squirrel-other-$RUN IMAGE=squirrel-lxc-emu:$RUN
 HOST=squirrel.example.test
 failures=0
+PORT=8080
 
 pass() { echo "PASS  $*"; }
 fail() { echo "FAIL  $*"; failures=$((failures + 1)); }
@@ -30,7 +32,7 @@ check() {
 fails() { ! "$@"; }
 lxc() { timeout 300 docker exec "$LXC" sh -c "$*"; }
 from_nginx() { timeout 60 docker exec $NGINX sh -c "$*"; }
-cleanup() { docker rm -f "$LXC" "$NGINX" "$OTHER" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; docker rmi "$IMAGE" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -f "$LXC" "squirrel-lxc-$RUN" "squirrel-lxc-$RUN-b" "$NGINX" "$OTHER" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; docker rmi "$IMAGE" >/dev/null 2>&1 || true; }
 if [ "${KEEP:-0}" != 1 ]; then trap cleanup EXIT
 else echo "KEEP=1: remove this run with: docker rm -f $LXC $NGINX $OTHER && docker network rm $NET && docker rmi $IMAGE"; fi
 # create_network: takes the first free /24 from a random start. Docker refuses an overlapping subnet, also for two runs
@@ -125,12 +127,12 @@ printf '%s\n' "$install_output"
 
 # Requests from nginx carry the public host name, like the nginx config in deploy/proxmox/README.md (AllowedHosts, INST-4).
 web() { from_nginx "curl -s -H 'Host: $HOST' $*"; }
-health() { web "-o /tmp/h -w '%{http_code}' http://$LXC_IP:8080/health; echo; cat /tmp/h"; }
+health() { web "-o /tmp/h -w '%{http_code}' http://$LXC_IP:$PORT/health; echo; cat /tmp/h"; }
 healthy() {
     local answer; answer="$(health)"
     [ "$(echo "$answer" | head -n 1)" = 200 ] && return 0
     echo "from nginx: $answer"
-    lxc "curl -s -w ' %{http_code}' http://127.0.0.1:8080/health; echo; systemctl status squirrel-web --no-pager; tail -n 15 /var/log/squirrel/web.log"
+    lxc "curl -s -w ' %{http_code}' http://127.0.0.1:$PORT/health; echo; systemctl status squirrel-web --no-pager; tail -n 15 /var/log/squirrel/web.log"
     return 1
 }
 # The detailed /health answer goes only to loopback or an allowed user (SEC-6): read it inside the LXC.
@@ -977,6 +979,275 @@ lxc "su -s /bin/sh postgres -c \"psql -q -v ON_ERROR_STOP=1 squirrel -c 'DELETE 
 listed="$(timeout 600 docker exec "$LXC" env SQUIRREL_ALLOWED_USERS=github:42 bash /usr/local/lib/squirrel/squirrel-install.sh </dev/null 2>&1)" || fail "the run with an allow-list exits 0"
 check "github:42 is the admin" lxc "[ \"\$(su -s /bin/sh postgres -c \"psql -d squirrel -Atc \\\"SELECT user_id FROM users WHERE role = 'admin'\\\"\")\" = 42 ]"
 check "the run without a client id ends with a key" grep -q 'Key: *[0-9a-f]\{32\}' <<< "$(tail -n 1 <<< "$listed")"
+
+echo "== squirrel-import (#881): an export of server A on a new server B"
+A="$LXC" A_IP="$LXC_IP" B_IP="${LXC_IP%.*}.11"
+on_a() { LXC="$A" LXC_IP="$A_IP" PORT=8080; }
+on_b() { LXC="$B" LXC_IP="$B_IP" PORT=8181; }
+CT_PATH=/sbin:/bin:/usr/sbin:/usr/bin
+password='correct-horse-881'
+old_host=squirrel.example.test
+# A: a login, an allowed user, a Claude token, stored settings (one of them a secret), and data of every counted kind.
+timeout 900 docker exec "$A" env SQUIRREL_HOSTNAME=$old_host SQUIRREL_ALLOWED_USERS=github:42 SQUIRREL_GH_CLIENT_ID=env-client-id SQUIRREL_GH_CLIENT_SECRET=test-client-secret SQUIRREL_CLAUDE_TOKEN=test-claude-token bash /usr/local/lib/squirrel/squirrel-install.sh </dev/null >/dev/null 2>&1 || fail "A gets its settings"
+save_stored_setting() {
+    local key
+    lxc "su -s /bin/sh postgres -c \"psql -q -v ON_ERROR_STOP=1 squirrel -c 'DELETE FROM instance_settings'\""
+    key="$(lxc "echo y | /usr/local/bin/squirrel-setup" | sed -n 's/^ *Key: *\([0-9a-f]\{32\}\)$/\1/p')"
+    timeout 60 docker exec $OTHER sh -c "rm -f /tmp/jar881; c() { curl -sf --max-time 20 -b /tmp/jar881 -c /tmp/jar881 -H 'content-type: application/json' \"\$@\"; }
+        c -d '{\"key\":\"$key\"}' http://$A_IP:8080/setup/unlock >/dev/null && c -X PUT -d '{\"settings\":{\"github.clientId\":\"stored-client\",\"github.clientSecret\":\"stored-secret\"}}' http://$A_IP:8080/setup/settings >/dev/null" || return 1
+    lxc "bash /usr/local/lib/squirrel/squirrel.sh close-setup >/dev/null && systemctl restart squirrel-web squirrel-worker"
+}
+check "A: a setting is saved in the app" save_stored_setting
+pg() { pg_sql "$1" "${2:-squirrel}"; }
+pg "INSERT INTO users (provider, user_id, role, status, created_at) VALUES ('github', '42', 'admin', 'active', now()) ON CONFLICT (provider, user_id) DO UPDATE SET role = 'admin', status = 'active';
+INSERT INTO users (provider, user_id, role, status, created_at) VALUES ('github', '43', 'member', 'active', now()) ON CONFLICT DO NOTHING;
+INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, owner_provider, owner_user_id) VALUES ('moved-1', 2, 'https://example.com/1', 'web', 'summarised', now(), now(), 'test', 'github', '42'), ('moved-2', 2, 'https://example.com/2', 'web', 'summarised', now(), now(), 'test', 'github', '42');
+INSERT INTO topics (id, provider, user_id, name, name_key, kind, state, created_at, updated_at) VALUES ('topic-881', 'github', '42', 'Move', 'move-881', 'topic', 'active', now(), now());
+INSERT INTO researches (id, owner_provider, owner_user_id, topic_id, question, status, stopped, citations, run_queued, run_again, created_at) VALUES ('research-881', 'github', '42', 'topic-881', 'Does it move?', 'done', false, '[]', false, false, now());
+INSERT INTO access_tokens (id, provider, user_id, name, hash, created_at, expires_at) VALUES ('token-881', 'github', '42', 'extension', 'hash-881', now(), now() + interval '30 days');
+INSERT INTO queue_jobs (item_id, reason, attempts, lease_token, visible_at) VALUES ('leased-881', 'captured', 1, gen_random_uuid(), now() + interval '1 hour');
+INSERT INTO worker_heartbeats (worker, beat_at) VALUES ('old-server-881', now());"
+numbers() { pg "SELECT concat_ws(' ', (SELECT count(*) FROM captures), (SELECT count(*) FROM topics), (SELECT count(*) FROM users), (SELECT count(*) FROM researches), (SELECT count(*) FROM access_tokens))"; }
+a_numbers="$(numbers)"
+transfer="$(mktemp -d)"
+# to_b <file in A or B> <name>: copies a file of server $LXC to /root/<name> on B.
+to_b() { docker cp "$LXC:$1" "$transfer/$2" && docker cp "$transfer/$2" "$B:/root/$2"; }
+export_run "$password" "squirrel-export /root/a.squirrel" >/dev/null || fail "export on A"
+
+B="$A-b"
+on_b
+start_lxc
+prepare_lxc >/dev/null
+install_env="SQUIRREL_NGINX_IP=$NGINX_IP SQUIRREL_PORT=8181"
+installer "--from $V1_FILE --skip-provenance" >/dev/null || fail "install B"
+check "B is new: no items, no admin, setup is open" lxc "[ -e /etc/nftables.d/squirrel-setup.nft ] && [ \"\$(su -s /bin/sh postgres -c \"psql -d squirrel -Atc 'SELECT (SELECT count(*) FROM captures) + (SELECT count(*) FROM users)'\")\" = 0 ]"
+schema() { lxc "su -s /bin/sh postgres -c 'pg_dump --schema-only squirrel' | sed '/^\\\\\\(un\\)\\{0,1\\}restrict /d'"; }
+schema > "$transfer/schema.fresh"
+check "the fresh schema holds the SECURITY DEFINER function of squirrel" grep -q "FUNCTION public.squirrel_move_knowledge_to_item_owners() OWNER TO squirrel;" "$transfer/schema.fresh"
+on_a; to_b /root/a.squirrel a.squirrel; on_b
+
+# Everything that must be the same after a refused or failed import.
+server_state() {
+    lxc "sha256sum /etc/squirrel/*; ls /etc/squirrel; su -s /bin/sh postgres -c \"psql -XtAq -d postgres -c 'SELECT datname FROM pg_database ORDER BY 1'\""
+    numbers
+    pg "SELECT name || encode(data, 'hex') FROM instance_settings ORDER BY 1"
+}
+services() { lxc "systemctl show -p ActiveEnterTimestampMonotonic squirrel-web squirrel-worker"; }
+no_work_left() { lxc "[ -z \"\$(ls -d /var/tmp/squirrel-import.* /etc/squirrel/*.import 2>/dev/null)\" ]"; }
+import() { export_run "$1" "squirrel-import $2"; }
+# refused <message> <file> [<password>]: exit 1, the message, the same state and no restart.
+refused() {
+    local state before out rc=0
+    state="$(server_state)" before="$(services)"
+    out="$(import "${3:-$password}" "$2")" || rc=$?
+    if [ "$rc" = 1 ] && [[ "$out" == *"$1"* && "$out" != *"$password"* ]] && [ "$(server_state)" = "$state" ] && [ "$(services)" = "$before" ] && no_work_left; then return 0; fi
+    echo "exit $rc: $out"; [ "$(server_state)" = "$state" ] || echo "the state changed"; return 1
+}
+# remake <name> <edit, run in the folder of the four parts> [<tar arguments>]: a changed copy of a.squirrel on B.
+docker exec -i "$B" sh -c 'cat > /root/remake.sh' <<'STUB'
+set -e
+d="$(mktemp -d)"
+mkdir "$d/p"
+mkdir -m 0700 "$d/g"
+gpg_() { printf '%s\n' "$PW" | gpg --homedir "$d/g" --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 0 "$@"; }
+gpg_ -o "$d/in.tar" --decrypt /root/a.squirrel
+tar -C "$d/p" -xf "$d/in.tar"
+chmod 0755 "$d" "$d/p"
+(cd "$d/p" && sh -ec "$2")
+(cd "$d/p" && eval "tar -cf $d/out.tar ${3:-manifest.json database.dump settings.key files.env}")
+gpg_ -o "/root/$1.squirrel" --symmetric "$d/out.tar"
+gpgconf --homedir "$d/g" --kill all
+rm -rf "$d"
+STUB
+remake() { timeout 300 docker exec -e PW="$password" "$B" sh /root/remake.sh "$@"; }
+manifest_edit() { echo "jq '$1' manifest.json > m && mv m manifest.json"; }
+# dump_edit <sql>: the database of the export, with the SQL run on it by postgres.
+dump_edit() {
+    echo "chmod 0644 database.dump; su postgres -c 'createdb edit881 && pg_restore --no-owner -d edit881 database.dump'
+su postgres -c 'psql -q -v ON_ERROR_STOP=1 -d edit881' <<'SQL'
+$1
+SQL
+su postgres -c 'pg_dump --format=custom edit881' > database.dump; su postgres -c 'dropdb edit881'"
+}
+remake newer "$(manifest_edit '.version = "9.9.9"')"
+check "import: an export of a newer release is refused" refused "update this server first" /root/newer.squirrel
+remake newer-db "$(manifest_edit '.lastMigration = "99990101000000_Later"')"
+check "import: an export with a newer database is refused" refused "update this server first" /root/newer-db.squirrel
+remake format "$(manifest_edit '.format = 2')"
+check "import: another format is refused" refused "another format" /root/format.squirrel
+lxc "cp /root/a.squirrel /root/changed.squirrel && printf XXXX | dd of=/root/changed.squirrel bs=1 seek=\$((\$(stat -c %s /root/a.squirrel) / 2)) conv=notrunc 2>/dev/null"
+check "import: a changed file is refused" refused "the password is wrong or the file is damaged" /root/changed.squirrel
+check "import: a wrong password is refused" refused "the password is wrong or the file is damaged" /root/a.squirrel wrong-horse-881
+check "import: a file that does not exist is refused" refused "/root/none does not exist" /root/none
+check "import: an unknown option gives the usage" refused "usage: squirrel-import [--replace] <file>" --force
+remake extra "echo x > extra" "manifest.json database.dump settings.key files.env extra"
+check "import: a tar with an extra file is refused" refused "nothing else" /root/extra.squirrel
+remake dots "echo x > extra" "manifest.json database.dump settings.key files.env --transform 's,^extra,../extra,' -P extra"
+check "import: a tar with ../ is refused" refused "nothing else" /root/dots.squirrel
+remake dots-name "true" "manifest.json database.dump files.env --transform 's,^settings,../settings,' -P settings.key"
+check "import: a tar with ../ in place of a part is refused" refused "nothing else" /root/dots-name.squirrel
+remake link "ln -sf /etc/squirrel/settings.key settings.key"
+check "import: a tar with a link is refused" refused "nothing else" /root/link.squirrel
+remake values "printf \"%s\\n\" 'SQUIRREL_HOSTNAME=\$(touch /tmp/owned)' > files.env"
+check "import: a value that is not quoted data is refused" refused "a line that is not NAME='value'" /root/values.squirrel
+remake name "echo \"Postgres__ConnectionString='x'\" >> files.env"
+check "import: a name outside the list is refused" refused "unknown or repeated name" /root/name.squirrel
+remake host "printf \"%s\\n\" \"SQUIRREL_HOSTNAME='a;touch /tmp/owned'\" > files.env"
+check "import: a host name that the installer refuses is refused" refused "is not a host name" /root/host.squirrel
+remake key "head -c 5 /dev/zero > settings.key"
+check "import: a settings key of another size is refused" refused "is not 32 bytes" /root/key.squirrel
+remake superuser "$(dump_edit "CREATE FUNCTION evil() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END'; CREATE EVENT TRIGGER evil ON ddl_command_start EXECUTE FUNCTION evil();")"
+check "import: a dump with SQL that needs a superuser fails, nothing changed" refused "cannot be restored" /root/superuser.squirrel
+remake view "$(dump_edit "CREATE VIEW extra_view AS SELECT 1 AS one;")"
+check "import: a dump whose schema is not that of the release is refused" refused "differs from a fresh install" /root/view.squirrel
+remake count "$(manifest_edit '.items = 99')"
+check "import: other numbers than the manifest are refused" refused "other numbers" /root/count.squirrel
+check "import: no value was run" lxc "[ ! -e /tmp/owned ]"
+remake manifest "$(manifest_edit 'del(.items)')"
+check "import: a manifest without a number is refused" refused "the manifest of the export is not complete" /root/manifest.squirrel
+remake unreadable "echo nonsense > manifest.json"
+check "import: a manifest that is not JSON is refused" refused "the manifest of the export cannot be read" /root/unreadable.squirrel
+docker exec -d "$B" flock /run/squirrel-update.lock sh -c 'touch /tmp/locked; sleep 30'
+lxc "for i in \$(seq 100); do [ -e /tmp/locked ] && exit 0; sleep 0.1; done; exit 1" || fail "the lock of update is held"
+check "import: it has one lock with update" refused "an update or another import is running" /root/a.squirrel
+lxc "pkill -f 'sleep [3]0'; flock /run/squirrel-update.lock true; rm /tmp/locked"
+not_root_import() { local out; if out="$(timeout 60 docker exec -u nobody "$LXC" env PATH=$CT_PATH squirrel-import /root/a.squirrel 2>&1)"; then return 1; fi; [[ "$out" == *"only root can import"* ]] || { echo "$out"; return 1; }; }
+check "import: not root: exit 1 with a message" not_root_import
+lxc "mv /etc/squirrel/claude.env /root/claude.env.away"
+check "import: a server without an env file is refused" refused "claude.env is missing" /root/a.squirrel
+lxc "mv /root/claude.env.away /etc/squirrel/claude.env"
+lxc "printf '#!/bin/sh\nexit 1\n' > /usr/local/bin/pg_dump && chmod 0755 /usr/local/bin/pg_dump"
+check "import: a failed backup changes nothing" refused "the backup failed" /root/a.squirrel
+lxc "rm /usr/local/bin/pg_dump && systemctl stop postgresql"
+stopped_database() { local out; if out="$(import "$password" /root/a.squirrel)"; then return 1; fi; [[ "$out" == *"cannot read the database"* ]] || { echo "$out"; return 1; }; }
+check "import: a stopped database: exit 1 with a message" stopped_database
+lxc "systemctl start postgresql squirrel-web squirrel-worker"
+for _ in $(seq 30); do healthy >/dev/null 2>&1 && break; sleep 2; done
+
+# Failures in step 4 and 5: the old data and settings run again.
+# failed <message>: exit 1 with the message, the same state, healthy.
+failed() {
+    local state out rc=0
+    state="$(server_state)"
+    out="$(import "$password" /root/a.squirrel)" || rc=$?
+    printf '%s\n' "$out" > "$transfer/failed.out"
+    if [ "$rc" = 1 ] && [[ "$out" == *"$1"* ]] && [ "$(server_state)" = "$state" ] && healthy && no_work_left; then return 0; fi
+    echo "exit $rc: $out"; [ "$(server_state)" = "$state" ] || echo "the state changed"; return 1
+}
+lxc "cp /opt/squirrel/current/efbundle /root/efbundle.keep && printf '#!/bin/sh\nexit 1\n' > /opt/squirrel/current/efbundle"
+check "import: a failed migration leaves the server as it was" failed "the database migrations failed"
+lxc "cp /root/efbundle.keep /opt/squirrel/current/efbundle"
+# A systemctl before the real one in PATH: the first start of the services goes wrong.
+# first_start <what it does>
+first_start() {
+    docker exec -i "$LXC" sh -c 'rm -f /tmp/started; cat > /usr/local/sbin/systemctl && chmod 0755 /usr/local/sbin/systemctl' <<EOF
+#!/bin/sh
+if [ "\$1" = start ] && [ ! -e /tmp/started ]; then touch /tmp/started; $1; fi
+exec /usr/bin/systemctl "\$@"
+EOF
+}
+first_start "exit 1"
+check "import: services that do not start: the old server runs again" failed "a service did not start"
+first_start "exec /usr/bin/systemctl start squirrel-web"
+check "import: not healthy with the export: the old server runs again" failed "Squirrel is not healthy with the data of the export"
+echo "--- an import that goes back"; cat "$transfer/failed.out"; echo "---"
+check "import: the way back says that nothing changed" grep -q "The old data and settings run again. Nothing was changed." "$transfer/failed.out"
+
+# terminal <command> <step>...: as above, on server $LXC.
+typed() { prompt 'Password of the export' && printf '%s\r' "$password"; }
+interrupt_at() { lxc "for i in \$(seq 1200); do [ -e /tmp/stopped-here ] && exit 0; sleep 0.1; done; cat /tmp/tty.out; exit 1" >&2 && printf '\003'; }
+interrupted() {
+    local state; state="$(server_state)"
+    lxc "rm -f /tmp/stopped-here /tmp/started"
+    terminal "squirrel-import /root/a.squirrel" typed interrupt_at
+    if tty_ended 1 && [ "$(server_state)" = "$state" ] && healthy && no_work_left; then return 0; fi
+    lxc "cat /tmp/tty.out"; return 1
+}
+docker exec -i "$B" sh -c 'cat > /usr/local/sbin/pg_restore && chmod 0755 /usr/local/sbin/pg_restore' <<'STUB'
+#!/bin/sh
+touch /tmp/stopped-here
+exec sleep 60
+STUB
+check "import: an interrupt during the restore leaves the server as it was" interrupted
+lxc "rm /usr/local/sbin/pg_restore"
+first_start "touch /tmp/stopped-here; exec sleep 60"
+check "import: an interrupt after the swap: the old data and settings run again" interrupted
+lxc "rm /usr/local/sbin/systemctl"
+
+# A good import on the new server, without --replace, under the PATH of pct enter and pct exec.
+db_passwords() { lxc "grep -h Password= /etc/squirrel/squirrel.env /etc/squirrel/worker.env /etc/squirrel/migrate.env; grep -E '^(SQUIRREL_NGINX_IP|SQUIRREL_PORT|ASPNETCORE_URLS|ReverseProxy__)' /etc/squirrel/squirrel.env; cat /etc/nftables.d/squirrel.nft"; }
+kept_before="$(db_passwords)"
+import_output="$(import "$password" /root/a.squirrel)" && import_rc=0 || import_rc=$?
+echo "--- squirrel-import (exit $import_rc)"; printf '%s\n' "$import_output"; echo "---"
+check "import: exit 0" [ "$import_rc" = 0 ]
+check "import: shows the export and this server" grep -qE '^Items +2 +0$' <<< "$import_output"
+check "import: B has the items, topics, users, research and tokens of A ($a_numbers)" [ "$(numbers)" = "$a_numbers" ]
+check "import: the admin" [ "$(pg "SELECT user_id FROM users WHERE role = 'admin'")" = 42 ]
+check "import: the job that ran on A can start again" [ "$(pg "SELECT count(*) FROM queue_jobs WHERE item_id = 'leased-881' AND visible_at > now() + interval '30 minutes'")" = 0 ]
+check "import: the worker of A is not taken over" [ "$(pg "SELECT count(*) FROM worker_heartbeats WHERE worker = 'old-server-881'")" = 0 ]
+check "import: /health is 200 from nginx, with the public host name of A" healthy
+check "import: the values of A" lxc "grep -qx \"SQUIRREL_HOSTNAME='$old_host'\" /etc/squirrel/squirrel.env && grep -qx \"AllowedHosts='$old_host;localhost;127.0.0.1'\" /etc/squirrel/squirrel.env && grep -qx \"Auth__GitHub__ClientSecret='test-client-secret'\" /etc/squirrel/squirrel.env && grep -qx \"SQUIRREL_GH_CLIENT_ID='env-client-id'\" /etc/squirrel/squirrel.env && grep -qx \"SQUIRREL_ALLOWED_USERS='github:42'\" /etc/squirrel/squirrel.env && grep -qx \"Knowledge__Owner='github:42'\" /etc/squirrel/worker.env && grep -qx \"CLAUDE_CODE_OAUTH_TOKEN='test-claude-token'\" /etc/squirrel/claude.env"
+login_uses_stored() { local out; out="$(web "-D - -o /dev/null http://$LXC_IP:8181/.auth/login/github")"; [[ "$out" == *"client_id=stored-client"* ]] || { echo "$out"; return 1; }; }
+check "import: the saved setting can be read: the login uses it" login_uses_stored
+check "import: the nginx address, the port and the database passwords of B stay" [ "$(db_passwords)" = "$kept_before" ]
+check "import: the settings key is the key of A, root:squirrel-settings 0640" [ "$(lxc "sha256sum < /etc/squirrel/settings.key; stat -c '%U:%G %a' /etc/squirrel/settings.key")" = "$(docker exec "$A" sh -c 'sha256sum < /etc/squirrel/settings.key'; echo 'root:squirrel-settings 640')" ]
+check "import: the env files keep their owner and mode" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/squirrel.env /etc/squirrel/worker.env /etc/squirrel/claude.env | tr '\n' ' ')\" = 'root:squirrel 640 root:squirrel-worker 640 root:squirrel-claude 640 ' ]"
+check "import: the setup port is closed" no_setup_port
+check "import: only the database squirrel is left" [ "$(pg "SELECT count(*) FROM pg_database WHERE datname LIKE 'squirrel_%'" postgres)" = 0 ]
+check "import: a backup and a copy of the key and env files exist" lxc "ls /var/backups/squirrel/squirrel-*.dump && ls /var/backups/squirrel-import/*/settings.key /var/backups/squirrel-import/*/squirrel.env && [ \"\$(stat -c %a /var/backups/squirrel-import)\" = 700 ]"
+same_schema() { schema > "$transfer/schema.after" && diff "$transfer/schema.fresh" "$transfer/schema.after"; }
+check "import: the schema is that of a fresh install" same_schema
+check "import: nothing is left in /var/tmp" no_work_left
+
+# A server with items is refused; --replace needs the word.
+pg "INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client) VALUES ('only-on-b', 2, 'https://example.com/b', 'web', 'summarised', now(), now(), 'test')"
+check "import: a server with items is refused" refused "this server already has items or an admin" /root/a.squirrel
+check "import: --replace without the word changes nothing" refused "not confirmed" "--replace /root/a.squirrel" "$password
+yes"
+backups_before="$(lxc "ls /var/backups/squirrel-import | wc -l")"
+replaced() {
+    local out
+    out="$(import "$password
+replace" "--replace /root/a.squirrel")" || { echo "$out"; return 1; }
+    [ "$(numbers)" = "$a_numbers" ] && [ "$(lxc "ls /var/backups/squirrel-import | wc -l")" = $((backups_before + 1)) ] && healthy || { echo "$out"; return 1; }
+}
+check "import: --replace and the word replace the server, with a backup" replaced
+# The command that a refusal prints, typed in the shell of pct enter.
+printed="$(import "$password" /root/a.squirrel | sed -n 's/.*To replace them, run: //p' || true)"
+printed_works() { export_run "$password
+replace" "$printed" && healthy; }
+check "import: the printed command works with the PATH of pct enter and pct exec" printed_works
+check "import: the printed command update is found in that shell" lxc "env PATH=$CT_PATH sh -c 'command -v update squirrel-import'"
+
+# An export of the release before this one: its database lacks the last migration.
+on_a
+before_last="$(pg 'SELECT migration_id FROM "__EFMigrationsHistory" ORDER BY migration_id COLLATE "C" DESC OFFSET 1 LIMIT 1')"
+docker exec -i "$A" sh -s "$before_last" <<'STUB' || fail "a database of the release before is made"
+set -e
+su postgres -c 'createdb -O squirrel old881'
+connection="$(sed -n "s/^Postgres__ConnectionString_Owner='\(.*\)'$/\1/p" /etc/squirrel/migrate.env)"
+Postgres__ConnectionString="$(echo "$connection" | sed 's/Database=squirrel;/Database=old881;/')" /opt/squirrel/current/efbundle "$1" >/dev/null
+su postgres -c 'psql -q -v ON_ERROR_STOP=1 -d old881' <<SQL
+INSERT INTO users (provider, user_id, role, status, created_at) VALUES ('github', '42', 'admin', 'active', now());
+INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, owner_provider, owner_user_id) VALUES ('older-1', 2, 'https://example.com/old', 'web', 'summarised', now(), now(), 'test', 'github', '42');
+SQL
+su postgres -c 'pg_dump --format=custom old881' > /root/old881.dump
+su postgres -c 'dropdb old881'
+STUB
+docker cp "$A:/root/old881.dump" "$transfer/old881.dump"
+on_b
+docker cp "$transfer/old881.dump" "$B:/root/old881.dump"
+remake older "cp /root/old881.dump database.dump; $(manifest_edit ".version = \"0.0.0-older\" | .lastMigration = \"$before_last\" | .items = 1 | .topics = 0 | .users = 1 | .research = 0")"
+older() {
+    local out
+    out="$(import "$password
+replace" "--replace /root/older.squirrel")" || { echo "$out"; return 1; }
+    [ "$(numbers)" = "1 0 1 0 0" ] && [ "$(pg 'SELECT count(*) FROM "__EFMigrationsHistory" WHERE migration_id COLLATE "C" > '"'$before_last'")" = 1 ] && healthy && same_schema || { echo "$out"; return 1; }
+}
+check "import: an export of the release before this one is migrated and healthy" older
+docker rm -f "$B" >/dev/null
+rm -rf "$transfer"
+on_a
 
 echo "== ct/squirrel.sh on the Proxmox host (dry run: no Proxmox here)"
 ct_dry() { env SQUIRREL_HOSTNAME="$HOST" SQUIRREL_NGINX_IP="$NGINX_IP" var_backup=no bash deploy/proxmox/ct/squirrel.sh --dry-run "$@" </dev/null 2>&1; }

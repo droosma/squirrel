@@ -17,7 +17,7 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 |---|---|---|
 | `ct/squirrel.sh` | Proxmox host | Asks for the config, creates the LXC (`pveam`, `pct`), runs the installer in it, offers a backup job (`pvesh`). Finds an installed Squirrel and names how to update it. It only installs |
 | `install/squirrel-install.sh` | the LXC | Gets and checks the release, then packages, PostgreSQL, config files, firewall, cron jobs, log rotation, first release. Idempotent |
-| `install/squirrel.sh` | the LXC | `squirrel-update` (gets and checks a release), `squirrel-rollback`, `squirrel-status`, `squirrel-backup`, `squirrel-os-upgrade`, `squirrel-export` (see "Move to another server") |
+| `install/squirrel.sh` | the LXC | `squirrel-update` (gets and checks a release), `squirrel-rollback`, `squirrel-status`, `squirrel-backup`, `squirrel-os-upgrade`, `squirrel-export` and `squirrel-import` (see "Move to another server") |
 | `install/squirrel-ytdlp-update.sh`, `install/yt-dlp-public.key` | the LXC | `squirrel-ytdlp-update` (D74): gets the yt-dlp binary, checks the GPG signature of `SHA2-256SUMS` against the committed key and the SHA-256, smoke-tests, swaps atomically into `/usr/local/lib/squirrel/ytdlp/` (root only; the old binary stays as `yt-dlp.previous`) |
 | `install/squirrel-media-selftest.sh` | the LXC | `squirrel-media-selftest`: yt-dlp with `--js-runtimes quickjs` on a video with and one without captions, then whisper `small` on 10 minutes of audio. Prints versions, seconds per audio hour and peak RAM. Run it once after the install: it downloads the 466 MiB model |
 | `install/squirrel-browser-selftest.sh` | the LXC | `squirrel-browser-selftest` (D96): the worker renders one public page (`https://example.com/`) as `squirrel-browser` through `doas`. Prints the page title, the agent-browser and Chrome versions and the peak RSS (summed over all processes, so shared pages count once per process) of all `squirrel-browser` processes. Fails when a browser process is left after `close`. It does not run the loopback address-check proxy (D75): that is .NET code with its own tests |
@@ -484,6 +484,29 @@ The file holds:
 It does not hold the database passwords, the nginx address, the port, paths or other values of this one server. A value that you added by hand to an env file under another name is not in it either.
 
 Treat the file and the password as secrets, and delete each copy after the move. Nobody can open the file without the password.
+
+### Import on the new server
+
+Install Squirrel on the new server first (see "Install"), with the same release or a newer one. You do not have to set up a login: the export brings it.
+
+1. On the new Proxmox host, copy the file into the container: `pct push <ctid> <file> /root/<file>`.
+2. Enter the container: `pct enter <ctid>`.
+3. Run `squirrel-import /root/<file>` and type the password of the export.
+
+The command shows what the export holds and what the server holds. A server that already has items or an admin is refused. `squirrel-import --replace /root/<file>` replaces all of it after you type `replace`.
+
+The command restores the export into a new database while the old one stays in use. Then it stops the services for a short time, puts the export in place and checks the health. When a step fails or you stop the command, the old data and settings run again. An export of a newer Squirrel is refused: run `update` first.
+
+The nginx address, the port, the database passwords and the paths of the new server stay. Before the change, the command makes a backup in `/var/backups/squirrel/` and copies `settings.key` and the env files to `/var/backups/squirrel-import/`.
+
+After the import:
+
+1. Stop the old server, so that only one server runs the jobs.
+2. Point nginx to the address of the new server.
+3. Only when the public address changes: set the new address in the settings of Squirrel, and change the callback address of the login.
+4. Delete each copy of the export file.
+
+Without a terminal, the command reads the password from the first line of standard input and the word `replace` from the second line.
 
 ## nginx and Cloudflare (D27, D38)
 
