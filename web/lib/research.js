@@ -30,6 +30,9 @@ const REASONS = {
   'research-stopped': 'This research is stopped. It takes no new questions.',
   'too-many-questions': 'The open list is full.',
   'nothing-to-keep': 'There is nothing to keep in this answer.',
+  'web-off': 'The search on the web is off.',
+  'too-many-looks': () => lookAgainWords(),
+  'already-decided': 'This source was already kept or skipped.',
 };
 const FAILED = 'Could not start the research. Try again.';
 
@@ -37,16 +40,24 @@ async function reason(res, notFound) {
   if (res.status === 401 || res.status === 403) return 'You are not signed in. Sign in and try again.';
   if (res.status === 404) return notFound;
   const body = await res.json().catch(() => null);
-  return REASONS[body?.error] ?? null;
+  const words = REASONS[body?.error];
+  return (typeof words === 'function' ? words() : words) ?? null;
+}
+
+/** The limit of "Look" counts per day in UTC, so the text names the local time of the next UTC midnight. */
+export function lookAgainWords(now = new Date()) {
+  const again = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  const day = again.toDateString() === now.toDateString() ? 'today' : 'tomorrow';
+  return `You used “Look” 10 times today. It works again ${day} at ${again.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })}.`;
 }
 
 /** POST /api/research. Returns { research }, or { error } with a text for the user. */
-export async function startResearch({ question, topicId }, fetchFn = fetch) {
+export async function startResearch({ question, topicId, web }, fetchFn = fetch) {
   try {
     const res = await fetchFn('/api/research', {
       method: 'POST', credentials: 'same-origin', redirect: 'manual',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(topicId ? { question, topicId } : { question }),
+      body: JSON.stringify({ question, ...(topicId ? { topicId } : {}), ...(typeof web === 'boolean' ? { web } : {}) }),
     });
     return res.status === 202 ? { research: await res.json() } : { error: (await reason(res, topicId ? 'That topic is not there any more.' : 'This server cannot do research yet.')) ?? FAILED };
   } catch {
@@ -97,15 +108,60 @@ export async function readResearch(id, fetchFn = fetch) {
 
 export const isBusyResearch = (research) => !research.stopped && ['pending', 'running', 'waiting-quota'].includes(research.status);
 
-/** The state line. While a run is busy, and after a failed run, it says that the answer is the old one. */
-export function stateLine(research) {
+/** False only when the server sends research without `web`: it is older than the search for new sources. No research says nothing. */
+export const hasWeb = (researches) => {
+  const known = researches.filter(Boolean);
+  return known.length === 0 || known.some((research) => 'web' in research);
+};
+
+/** The day of the next weekly look. A time in the past runs at the next check of the worker, so it says "today". */
+export function lookDay(nextLookAt, now = new Date()) {
+  const day = new Date(nextLookAt);
+  return day <= now || day.toDateString() === now.toDateString() ? 'today' : `on ${day.toLocaleDateString('en', { weekday: 'long' })}`;
+}
+
+const RENEWABLE = ['ready', 'pending', 'running'];
+
+/**
+ * The state line. While a run is busy, and after a failed run, it says that the answer is the old one. `renewing` is
+ * true after "Keep" until a run has renewed the answer.
+ */
+export function stateLine(research, { renewing = false, now = new Date() } = {}) {
   if (research.stopped) return 'Stopped. The answer is not renewed.';
+  if (renewing && RENEWABLE.includes(research.status)) return `Renewing the answer with the new link${research.answer ? '. This is the last answer.' : ''}`;
+  const next = research.status === 'ready' && research.web && research.nextLookAt ? ` · Looks for more ${lookDay(research.nextLookAt, now)}` : '';
   let line = stateWords(research.status);
   if (research.status === 'failed' && research.error) line += `: ${research.error}`;
-  if (!research.answer && research.status === 'ready') return 'Up to date';
+  if (!research.answer && research.status === 'ready') return `Up to date${next}`;
   if (research.answer && research.status !== 'ready') line += `${/[.!?…]$/.test(line) ? '' : '.'} This is the last answer.`;
-  return line;
+  return `${line}${next}`;
 }
+
+const PLACES = { hackernews: 'Hacker News', github: 'GitHub', arxiv: 'arXiv' };
+
+/** The name of the place of a suggestion. An unknown value shows as it is. */
+export const placeName = (place) => PLACES[place] ?? place;
+
+export const WEB_NOTE = 'Search words go to Hacker News, GitHub and arXiv. You decide what counts.';
+
+const declineKey = (id) => `squirrel.web-declined.${id}`;
+
+/** The API does not tell "never asked" from "switched off", so this device remembers a no and does not ask again. */
+export function webDeclined(id, storage = globalThis.localStorage) {
+  return storage.getItem(declineKey(id)) !== null;
+}
+
+export function declineWeb(id, declined, storage = globalThis.localStorage) {
+  if (declined) storage.setItem(declineKey(id), '1');
+  else storage.removeItem(declineKey(id));
+}
+
+const READ_STATUS = { captured: 'Waiting to be read', processing: 'Being read', summarised: 'Read', processed: 'Read', failed: 'Could not be read', blocked: 'Could not be read', 'blocked-auth': 'Could not be read', 'needs-extractor': 'Could not be read' };
+
+export const itemStatusWords = (status) => READ_STATUS[status] ?? status;
+/** No run follows for an item that cannot be read. */
+export const unreadable = (status) => READ_STATUS[status] === 'Could not be read';
+export const isRead = (status) => READ_STATUS[status] === 'Read';
 
 export const NO_SOURCES = 'Nothing saved about this yet. Links that you save from now on are used.';
 
@@ -173,7 +229,7 @@ export async function readSource(id, fetchFn = fetch) {
     if (res.status === 404) return null;
     if (!res.ok) return undefined;
     const item = await res.json();
-    return { id, title: item.displayTitle || item.title || item.url, url: item.url, sourceType: item.sourceType, capturedAt: item.capturedAt, summary: item.summary };
+    return { id, title: item.displayTitle || item.title || item.url, url: item.url, sourceType: item.sourceType, capturedAt: item.capturedAt, summary: item.summary, status: item.status };
   } catch {
     return undefined;
   }
@@ -197,7 +253,8 @@ export function followResearch({ id, onResearch, onError, onRetry = () => {}, re
   const schedule = (retry = false) => {
     clearTimeout(timer);
     if (done || research?.stopped || (live && !retry)) return;
-    timer = setTimeout(poll, !research || isBusyResearch(research) ? POLL_MS : IDLE_POLL_MS);
+    const waits = !research || isBusyResearch(research) || research.questions?.some((open) => open.state === 'looking');
+    timer = setTimeout(poll, waits ? POLL_MS : IDLE_POLL_MS);
   };
 
   async function refresh() {
@@ -254,13 +311,14 @@ const GONE = 'This research is not there any more.';
 export const SEND_FAILED = 'Could not send your question. Try again.';
 
 /** A POST below /api/research/{id}. Returns { body }, or { error } with a text for the user. */
-async function postResearch(path, body, expected, failed, fetchFn) {
+async function postResearch(path, body, expected, failed, fetchFn, notFound = GONE) {
   try {
     const res = await fetchFn(`/api/research/${path}`, {
       method: 'POST', credentials: 'same-origin', redirect: 'manual',
       ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
     });
-    return res.status === expected ? { body: await res.json() } : { error: (await reason(res, GONE)) ?? failed };
+    if (res.status === expected) return { body: expected === 204 ? null : await res.json() };
+    return { error: (await reason(res, notFound)) ?? failed };
   } catch {
     return { error: failed };
   }
@@ -277,6 +335,18 @@ export const keepAnswer = (id, messageId, fetchFn = fetch) =>
 /** POST /api/research/{id}/questions: { body: the open question } or { error }. */
 export const addOpenQuestion = (id, text, fetchFn = fetch) =>
   postResearch(`${encodeURIComponent(id)}/questions`, { text }, 201, 'Could not add the question to the open list. Try again.', fetchFn);
+
+/** POST .../suggestions/{sid}/keep: { body: { itemId } } or { error }. */
+export const keepSource = (id, suggestionId, fetchFn = fetch) =>
+  postResearch(`${encodeURIComponent(id)}/suggestions/${encodeURIComponent(suggestionId)}/keep`, null, 200, 'Could not keep it. Try again.', fetchFn, 'It is not there any more.');
+
+/** POST .../suggestions/{sid}/skip: { body: null } or { error }. */
+export const skipSource = (id, suggestionId, fetchFn = fetch) =>
+  postResearch(`${encodeURIComponent(id)}/suggestions/${encodeURIComponent(suggestionId)}/skip`, null, 204, 'Could not skip it. Try again.', fetchFn, 'It is not there any more.');
+
+/** POST .../questions/{qid}/look: { body: the open question } or { error }. */
+export const lookForSources = (id, questionId, fetchFn = fetch) =>
+  postResearch(`${encodeURIComponent(id)}/questions/${encodeURIComponent(questionId)}/look`, null, 202, 'Could not look. Try again.', fetchFn, 'That question is not there any more.');
 
 /** GET /api/research/{id}/messages. Throws an Error with the HTTP `status` (0 when the network fails). */
 export async function readMessages(id, fetchFn = fetch) {

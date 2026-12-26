@@ -1,4 +1,4 @@
-/* Research (capture contract v18): the lantern, the research page and its dialogs. */
+/* Research (capture contract v19): the lantern, the research page and its dialogs. */
 
 .head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; margin-left: auto; }
 #topic-list .saved-head { flex-wrap: wrap; align-items: center; margin-bottom: 0.75rem; }
@@ -29,7 +29,9 @@
 .research-dialog p { margin: 0; overflow-wrap: anywhere; }
 .research-dialog p:empty { display: none; }
 .research-dialog .error { color: var(--warn); }
-.research-dialog input { display: block; width: 100%; margin-top: 6px; }
+.research-dialog input[type="text"] { display: block; width: 100%; margin-top: 6px; }
+.research-dialog .web-switch { min-height: 44px; }
+.research-dialog .web-switch input { flex: none; width: 1.25rem; height: 1.25rem; }
 .research-dialog button.close { --raise: none; --press: none; position: absolute; top: 4px; right: 4px; width: 44px; padding: 0; background: none; color: var(--muted); text-shadow: none; font-size: 1.4rem; }
 
 @media (min-width: 700px) { .research-dialog { margin: auto; } }
@@ -74,6 +76,21 @@ button.number:active:not(:disabled) { transform: none; }
 .removed-source { font-size: 0.875rem; color: var(--muted); }
 .source h3 .number { margin-right: 0.4rem; }
 #research .source .meta { padding-right: 0; }
+/* New sources (contract v19): one card each, above the sources. */
+.fresh, .fresh-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+.fresh { margin-top: 1.5rem; }
+.fresh:not(:has(> .web-ask:not([hidden]), .found-card, .said-skip:not(:empty))) { margin: 0; gap: 0; }
+#research .fresh .sheet { display: flex; }
+#research .fresh .eyebrow { margin: 0; font-weight: 600; }
+#research .fresh .meta { padding-right: 0; }
+#research .fresh .error, .research-menu .error { color: var(--warn); }
+#research .fresh .error:empty, .said-skip:empty, .research-menu .error:empty { display: none; }
+.research-menu .row-menu-panel > p { margin: 0.5rem 0 0; }
+.research-menu .row-menu-panel { width: min(17rem, calc(100vw - 3rem)); }
+.open-questions li > span { display: block; }
+.look { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 0.5rem; }
+.look button[aria-disabled="true"] { color: var(--muted); cursor: default; }
+#research .look p:empty { display: none; }
 /* There is no filter pane here, so the research page is one column in the middle (app.css keeps room for the pane). */
 @media (min-width: 1024px) { body:has(:is(#research, #research-chat):not([hidden])) main { max-width: 44rem; margin: 0 auto; padding: 1rem; } }
 #research:not([hidden]) ~ #topic-lists h2 { margin: 1.5rem 0 0.5rem; font-size: 1.25rem; color: var(--fg); }

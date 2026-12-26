@@ -35,7 +35,7 @@ export const ASK_FIXTURE = {
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, researchFailures: 0, itemFailures: 0, messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0 };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, webServed: true, researchFailures: 0, sourceFailures: 0, lookRefusal: null, itemFailures: 0, messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0 };
   const now = () => new Date(state.clock += 1000).toISOString();
   Object.assign(state, {
     // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
@@ -432,6 +432,8 @@ export function createMockApi() {
       if (body.question !== undefined && body.question !== found.question) Object.assign(found, { question: body.question.trim(), status: 'pending' });
       if (body.stopped === false && found.stopped && state.research.filter((r) => !r.stopped).length >= 10) return refuse(409, 'too-many-research');
       if (body.stopped !== undefined) Object.assign(found, { stopped: body.stopped, status: body.stopped ? 'ready' : 'pending' });
+      if (body.web !== undefined && state.webServed) Object.assign(found, { web: body.web, nextLookAt: body.web ? now() : null });
+      if (body.web === false || body.stopped) for (const open of found.questions) if (open.state === 'looking') open.state = 'open';
       return send(res, 200, found);
     }
     if (req.method !== 'POST' || id) return refuse(404, 'not-found');
@@ -448,7 +450,8 @@ export function createMockApi() {
       state.topics.push(topic);
     }
     topic.state = 'active';
-    const research = { id: `research${state.research.length + 1}`, topicId: topic.id, name: topic.name, question, status: 'pending', stopped: false, answer: null, citations: [], findings: [], questions: [], sources: [], updatedAt: null, error: null };
+    const web = body.web ?? true;
+    const research = { id: `research${state.research.length + 1}`, topicId: topic.id, name: topic.name, question, status: 'pending', stopped: false, answer: null, citations: [], findings: [], questions: [], sources: [], updatedAt: null, error: null, ...(state.webServed ? { web, nextLookAt: web ? now() : null, suggestions: [] } : {}) };
     state.research.push(research);
     return send(res, 202, research);
   }
@@ -494,9 +497,28 @@ export function createMockApi() {
       if (invalid(text)) return refuse(400, invalid(text));
       if (state.openListFailures > 0) { state.openListFailures--; return refuse(409, 'too-many-questions'); }
       if (research.questions.filter((q) => q.origin === 'user').length >= 20) return refuse(409, 'too-many-questions');
-      const open = { id: `q-${research.questions.length + 1}`, text, origin: 'user' };
+      const open = { id: `q-${research.questions.length + 1}`, text, origin: 'user', ...(state.webServed ? { state: 'open' } : {}) };
       research.questions.push(open);
       return send(res, 201, open);
+    }
+    // Contract v19: "Look" leaves the question in `looking`; a test ends the look by changing the research.
+    if (part === 'questions' && verb === 'look' && req.method === 'POST' && state.webServed) {
+      const open = research.questions.find((q) => q.id === messageId);
+      if (!open) return refuse(404, 'not-found');
+      if (state.lookRefusal) return refuse(...state.lookRefusal);
+      open.state = 'looking';
+      return send(res, 202, open);
+    }
+    if (part === 'suggestions' && (verb === 'keep' || verb === 'skip') && req.method === 'POST' && state.webServed) {
+      if (state.sourceFailures > 0) { state.sourceFailures--; return refuse(500, 'server-error'); }
+      const found = research.suggestions?.find((x) => x.id === messageId);
+      if (!found) return refuse(404, 'not-found');
+      research.suggestions = research.suggestions.filter((x) => x !== found);
+      if (verb === 'skip') return send(res, 204);
+      const item = { id: `kept-${found.id}`, url: found.url, title: found.title, status: 'captured', tags: [], capturedAt: now() };
+      seed([item]);
+      research.sources.push({ id: item.id, title: item.title, url: item.url, sourceType: 'web', capturedAt: item.capturedAt, summary: null });
+      return send(res, 200, { itemId: item.id });
     }
     return refuse(404, 'not-found');
   }
