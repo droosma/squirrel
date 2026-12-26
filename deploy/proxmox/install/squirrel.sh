@@ -25,6 +25,7 @@
 #                         old one; then the services stop and both are swapped. An error puts the old data and settings back.
 #                         A server with items or an admin is refused without --replace and the typed word "replace".
 #   squirrel.sh setup-expire   closes it when it has been open for 24 hours (squirrel-setup-close.timer runs it)
+#   squirrel.sh app-export, app-import  (root) the export and the import of the app, in units of their own (D882)
 #   squirrel.sh requests  runs the root actions that the web host asked for (squirrel-requests.service runs it, D121)
 #                         `update` starts in the unit squirrel-app-update; each update writes /var/lib/squirrel/update-state.json (D878)
 #   squirrel.sh wait-quiet <seconds>   waits until no job runs, so an update does not cut one off (0 = check once).
@@ -56,6 +57,9 @@ UPDATE_LOG=/var/log/squirrel/update.log
 UPDATE_LOCK=/run/squirrel-update.lock
 UPDATE_STATE=/var/lib/squirrel/update-state.json
 APP_UPDATE_UNIT=squirrel-app-update
+TRANSFER=/var/lib/squirrel/transfer
+TRANSFER_STATE=/var/lib/squirrel
+TRANSFER_WORK=/var/lib/squirrel/transfer-work
 # SQUIRREL_QUIET_WAIT (seconds) is a test hook.
 QUIET_WAIT="${SQUIRREL_QUIET_WAIT:-500}"
 SQUIRREL_REPO="${SQUIRREL_REPO:-droosma/squirrel}"
@@ -543,6 +547,9 @@ ensure_settings() {
     chmod 0755 "$(dirname "$REQUESTS")"
     chown squirrel:squirrel "$REQUESTS"
     chmod 0700 "$REQUESTS"
+    mkdir -p "$TRANSFER"
+    chown squirrel:squirrel "$TRANSFER"
+    chmod 0700 "$TRANSFER"
 }
 
 # D126: the setup port is one rule in one file, which /etc/nftables.conf includes, so it survives a reboot. Only that rule is
@@ -633,16 +640,23 @@ cmd_setup() {
     printf '\nSetup is open to %s for 24 hours.\n  Address: http://%s:%s/setup\n  Key:     %s\n' "$subnet" "$address" "$port" "$key"
 }
 
-# write_state <running|done|failed> <from> <to> <message>. The web host reads it: root writes, everybody reads, no secret.
-# pid and start name this process, so the web host sees a running update that is gone.
-write_state() {
+# The start time of this process, as /proc/<pid>/stat has it.
+process_start() {
     local stat
     stat="$(cat "/proc/$$/stat")"
     # shellcheck disable=SC2086 # one field per word, after the command name
-    set -- "$1" "$2" "$3" "$4" ${stat##*) }
+    set -- ${stat##*) }
+    echo "${20}"
+}
+
+# write_state <running|done|failed> <from> <to> <message>. The web host reads it: root writes, everybody reads, no secret.
+# pid and start name this process, so the web host sees a running update that is gone.
+write_state() {
+    local start
+    start="$(process_start)"
     mkdir -p "$(dirname "$UPDATE_STATE")" \
         && jq -n --arg state "$1" --arg from "$2" --arg to "$3" --arg message "$4" --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --argjson pid "$$" --argjson start "${24}" \
+            --argjson pid "$$" --argjson start "$start" \
             'def text: if . == "" then null else .[:300] end;
              {state: $state, from: ($from | text), to: ($to | text), time: $time, message: ($message | text), pid: $pid, start: $start}' \
             > "$UPDATE_STATE.new" \
@@ -651,28 +665,114 @@ write_state() {
         || echo "warning: the update state is not written" >&2
 }
 
+# start_unit <unit> <state file> <command>: runs squirrel.sh <command> in that unit and returns 0 when it wrote its state.
+start_unit() {
+    local before after
+    before="$(cat "$2" 2>/dev/null || true)"
+    systemd-run --quiet --collect --unit="$1" "$LIB_DIR/squirrel.sh" "$3" || return 1
+    for _ in $(seq 100); do
+        after="$(cat "$2" 2>/dev/null || true)"
+        if [ "$after" != "$before" ]; then return 0; fi
+        systemctl is-active --quiet "$1" || break
+        sleep 0.1
+    done
+    # It may have written its state and ended between the two looks.
+    [ "$(cat "$2" 2>/dev/null || true)" != "$before" ]
+}
+
 # The update restarts services, so it runs in a unit of its own. The request file stays until that unit has written its state:
 # until then the web host shows the update as running.
 start_app_update() {
-    local before after
+    local before
     if systemctl is-active --quiet "$APP_UPDATE_UNIT"; then
         log "An update already runs: nothing started"
         return 0
     fi
     before="$(cat "$UPDATE_STATE" 2>/dev/null || true)"
-    if systemd-run --quiet --collect --unit="$APP_UPDATE_UNIT" "$LIB_DIR/squirrel.sh" update; then
-        for _ in $(seq 100); do
-            after="$(cat "$UPDATE_STATE" 2>/dev/null || true)"
-            if [ "$after" != "$before" ]; then return 0; fi
-            systemctl is-active --quiet "$APP_UPDATE_UNIT" || break
-            sleep 0.1
-        done
-    fi
+    if start_unit "$APP_UPDATE_UNIT" "$UPDATE_STATE" update; then return 0; fi
     # Another update holds the lock: the state is its own.
     if [ "$(cat "$UPDATE_STATE" 2>/dev/null || true)" = "$before" ] && flock -n "$UPDATE_LOCK" true; then
         write_state failed "$(current_version)" "" "the update could not start: see journalctl -u $APP_UPDATE_UNIT"
         return 1
     fi
+}
+
+# write_transfer_state <export|import> <running|ready|done|failed> <message> [items] [users]: as write_state, for D882.
+write_transfer_state() {
+    local start file="$TRANSFER_STATE/$1-state.json"
+    start="$(process_start)"
+    mkdir -p "$TRANSFER_STATE" \
+        && jq -n --arg state "$2" --arg message "$3" --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg items "${4:-}" --arg users "${5:-}" \
+            --argjson pid "$$" --argjson start "$start" \
+            'def number: if . == "" then null else tonumber end;
+             {state: $state, message: (if $message == "" then null else $message[:300] end), items: ($items | number),
+              users: ($users | number), time: $time, pid: $pid, start: $start}' \
+            > "$file.new" \
+        && chmod 0644 "$file.new" \
+        && mv -f "$file.new" "$file" \
+        || echo "warning: the $1 state is not written" >&2
+}
+
+# The web host restarts during an import, so both actions run in a unit of their own, like the update.
+start_app_transfer() {
+    local kind="$1" unit="squirrel-app-$1" password="$TRANSFER/$1-password"
+    if systemctl is-active --quiet "$unit"; then
+        rm -f -- "$password"
+        log "An $kind already runs: nothing started"
+        return 0
+    fi
+    if start_unit "$unit" "$TRANSFER_STATE/$kind-state.json" "app-$kind"; then return 0; fi
+    rm -f -- "$password"
+    write_transfer_state "$kind" failed "the $kind could not start: see journalctl -u $unit"
+    return 1
+}
+
+# Takes the password that the web host left. Its folder belongs to the web host: a link there is not followed.
+take_password() {
+    local file="$TRANSFER/$1-password"
+    TRANSFER_PASSWORD="$(timeout 10 dd if="$file" iflag=nofollow,nonblock bs=8192 count=1 status=none 2>/dev/null)" || TRANSFER_PASSWORD=""
+    rm -f -- "$file"
+}
+
+first_error() { { sed -n 's/^error: //p' <<< "$1" || true; } | head -n 1; }
+
+# The export is made where only root writes and then moved: a move replaces a link of the web host and never follows it.
+cmd_app_export() {
+    local work="$TRANSFER_WORK/export" output rc=0
+    take_password export
+    write_transfer_state export running ""
+    rm -rf "$work"
+    (umask 077; mkdir -p "$work")
+    output="$(printf '%s\n' "$TRANSFER_PASSWORD" | bash "${BASH_SOURCE[0]}" export "$work/export.squirrel" 2>&1)" || rc=$?
+    printf '%s\n' "$output"
+    if [ "$rc" = 0 ] && chown squirrel:squirrel "$work/export.squirrel" && mv -fT "$work/export.squirrel" "$TRANSFER/export.squirrel"; then
+        write_transfer_state export ready ""
+    else
+        write_transfer_state export failed "$(first_error "$output")"
+        rc=1
+    fi
+    rm -rf "$work"
+    return "$rc"
+}
+
+# A failed import keeps the upload, so the owner can try again. The setup port stays open until the browser read the result.
+cmd_app_import() {
+    local file="$TRANSFER/import.squirrel" output rc=0 numbers items="" users=""
+    take_password import
+    write_transfer_state import running ""
+    if [ ! -f "$file" ] || [ -L "$file" ]; then
+        write_transfer_state import failed "the uploaded file is gone: upload it again"
+        return 1
+    fi
+    output="$(printf '%s\n' "$TRANSFER_PASSWORD" | SQUIRREL_KEEP_SETUP=1 bash "${BASH_SOURCE[0]}" import "$file" 2>&1)" || rc=$?
+    printf '%s\n' "$output"
+    if [ "$rc" != 0 ]; then
+        write_transfer_state import failed "$(first_error "$output")"
+        return "$rc"
+    fi
+    rm -f -- "$file"
+    if numbers="$(server_numbers)"; then read -r items _ users _ <<< "$numbers"; fi
+    write_transfer_state import "done" "" "$items" "$users"
 }
 
 # D121: the web host has no root. An empty file of a fixed name asks for one fixed action. This runs as root in a folder that
@@ -687,6 +787,13 @@ cmd_requests() {
                 if [ -f "$file" ] && [ ! -L "$file" ]; then
                     log "Request $name"
                     start_app_update || failed=1
+                    rm -f -- "$file"
+                    continue
+                fi ;;
+            export | import)
+                if [ -f "$file" ] && [ ! -L "$file" ]; then
+                    log "Request $name"
+                    start_app_transfer "$name" || failed=1
                     rm -f -- "$file"
                     continue
                 fi ;;
@@ -1547,7 +1654,7 @@ cmd_import() {
     find "$IMPORT_SAVE_DIR" -mindepth 1 -maxdepth 1 -type d | sort -r | tail -n +$((KEEP_IMPORT_SAVES + 1)) | xargs -r rm -rf
     numbers="$(server_numbers)" || numbers="$IMPORT_NUMBERS 0"
     read -r _ _ _ _ admins <<< "$numbers"
-    if [ "$admins" != 0 ]; then (close_setup) || echo "warning: the setup port is still open" >&2; fi
+    if [ "$admins" != 0 ] && [ -z "${SQUIRREL_KEEP_SETUP:-}" ]; then (close_setup) || echo "warning: the setup port is still open" >&2; fi
     address="$(ip -4 -o addr show dev eth0 scope global | awk 'NR == 1 { sub(/\/.*/, "", $4); print $4 }')"
     read -r items topics users research _ <<< "$numbers"
     cat <<EOF
@@ -1591,6 +1698,8 @@ main() {
         whisper-model) ensure_whisper_model ;;
         tools) install_tools "${1:?usage: squirrel.sh tools <release-dir>}"; ensure_settings ;;
         requests) cmd_requests ;;
+        app-export) cmd_app_export ;;
+        app-import) cmd_app_import ;;
         setup) cmd_setup "$@" ;;
         close-setup) close_setup ;;
         setup-expire) expire_setup ;;

@@ -2,7 +2,7 @@
 # Local emulation of the Proxmox install (S3). Needs Docker and the .NET SDK. Runs in Git Bash or on Linux.
 # An Ubuntu 24.04 container with systemd as PID 1 stands in for the LXC (deploy/test/lxc-emulation.Dockerfile).
 # Two more containers stand in for nginx (allowed by the firewall) and another LAN host (blocked both ways).
-# The last cases move an export to a second Squirrel container (#881).
+# The last cases move an export to a second Squirrel container (#881), also as the app does it (#882).
 # Usage: deploy/test/test-install.sh   (KEEP=1 keeps the containers for inspection)
 # Each run has its own container names, image tag, network and subnet, so runs in other worktrees on the same Docker host do not meet.
 # The release is built once into dist/ and reused; delete dist/squirrel-0.0.0-testbase-* after a code change.
@@ -1414,6 +1414,51 @@ old_kept() {
         && [ "$(pg "SELECT count(*) FROM pg_database WHERE datname LIKE 'squirrel_before_import_%'" postgres)" = 1 ]
 }
 check "import: a failed backup of the old database keeps that database" old_kept
+
+echo "== Export and import of the app (#882): the request folder on A, the setup session on B"
+transfer_password='correct-horse-882'
+# state_is <kind> <jq filter>: waits until the state file of server $LXC matches.
+state_is() { lxc "for i in \$(seq 1500); do jq -e '$2' /var/lib/squirrel/$1-state.json >/dev/null 2>&1 && exit 0; sleep 0.2; done; cat /var/lib/squirrel/$1-state.json; journalctl -u squirrel-app-$1 --no-pager | tail -n 30; exit 1"; }
+# no_password: the password is in no log, journal or state file, and its file is gone.
+no_password() { lxc "[ ! -e /var/lib/squirrel/transfer/export-password ] && [ ! -e /var/lib/squirrel/transfer/import-password ] && ! journalctl --no-pager | grep -q '$transfer_password' && ! grep -rqs '$transfer_password' /var/log/squirrel /var/lib/squirrel"; }
+on_a
+a_numbers="$(numbers)"
+check "app export: the transfer folder is the web user's alone" lxc "[ \"\$(stat -c '%U:%G %a' /var/lib/squirrel/transfer)\" = 'squirrel:squirrel 700' ]"
+ask_export() { lxc "su -s /bin/sh squirrel -c 'umask 077; printf \"%s\\n\" $1 > /var/lib/squirrel/transfer/export-password && touch /var/lib/squirrel/requests/export'"; }
+ask_export short
+check "app export: a short password ends as failed with the reason" state_is export '.state == "failed" and (.message | contains("at least 12 characters"))'
+ask_export "$transfer_password"
+check "app export: the state ends as ready" state_is export '.state == "ready" and .message == null'
+check "app export: the file is the web user's with mode 0600" lxc "[ \"\$(stat -c '%U:%G %a' /var/lib/squirrel/transfer/export.squirrel)\" = 'squirrel:squirrel 600' ]"
+check "app export: the request is gone and no working folder is left" lxc "[ ! -e /var/lib/squirrel/requests/export ] && [ ! -e /var/lib/squirrel/transfer-work/export ]"
+check "app export: the password is gone" no_password
+docker cp "$LXC:/var/lib/squirrel/transfer/export.squirrel" "$transfer/app.squirrel"
+docker cp "$transfer/app.squirrel" "$OTHER:/tmp/app.squirrel"
+
+on_b
+pg "DELETE FROM captures; DELETE FROM users;"
+key="$(lxc "echo y | /usr/local/bin/squirrel-setup" | sed -n 's/^ *Key: *\([0-9a-f]\{32\}\)$/\1/p')"
+# setup_curl <arguments>: a browser of the local network with its cookies.
+setup_curl() { timeout 120 docker exec "$OTHER" curl -s --max-time 100 -b /tmp/jar882 -c /tmp/jar882 "$@"; }
+b_url="http://$B_IP:8181/setup"
+setup_curl -f -H 'content-type: application/json' -d "{\"key\":\"$key\"}" "$b_url/unlock" >/dev/null || fail "unlock on B"
+upload_status="$(setup_curl -o /dev/null -w '%{http_code}' -X PUT -H 'content-type: application/octet-stream' --data-binary @/tmp/app.squirrel "$b_url/import/file")"
+check "app import: the upload is 204" [ "$upload_status" = 204 ]
+start_import() { setup_curl -o /dev/null -w '%{http_code}' -H 'content-type: application/json' -d "{\"password\":\"$1\"}" "$b_url/import"; }
+check "app import: the start is 202" [ "$(start_import wrong-horse-882)" = 202 ]
+check "app import: a wrong password ends as failed with the reason" state_is import '.state == "failed" and (.message | contains("the password is wrong"))'
+check "app import: the upload stays for another try" lxc "[ -f /var/lib/squirrel/transfer/import.squirrel ]"
+for _ in $(seq 30); do healthy >/dev/null 2>&1 && break; sleep 2; done
+check "app import: a second try without a new upload is 202" [ "$(start_import "$transfer_password")" = 202 ]
+check "app import: the state ends as done with the numbers" state_is import '.state == "done" and .items == 2 and .users == 2'
+check "app import: B has the items, topics, users, research and tokens of A ($a_numbers)" [ "$(numbers)" = "$a_numbers" ]
+check "app import: the upload is gone" lxc "[ ! -e /var/lib/squirrel/transfer/import.squirrel ]"
+for _ in $(seq 30); do healthy >/dev/null 2>&1 && break; sleep 2; done
+check "app import: the setup port stays open until the browser has the result" lxc "[ -e /etc/nftables.d/squirrel-setup.nft ]"
+result="$(setup_curl "$b_url/import")"
+check "app import: the browser reads done after the restart, after setup ended" jq -e '.state == "done" and .items == 2' <<< "$result"
+check "app import: then the setup port closes" lxc "for i in \$(seq 100); do [ ! -e /etc/nftables.d/squirrel-setup.nft ] && exit 0; sleep 0.1; done; exit 1"
+check "app import: the password is gone" no_password
 docker rm -f "$B" >/dev/null
 rm -rf "$transfer"
 on_a
