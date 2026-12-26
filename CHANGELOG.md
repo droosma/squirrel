@@ -11,6 +11,19 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.22.0] - 2026-12-26
+
+This release lets research look for new sources on the web, at most five a week, and you decide which ones count.
+
+### Added
+
+- The API can keep or skip a new source of a research, look for sources for one open question, and switch the search on the web on or off. A kept source is saved as a link of its own on the topic. New research has the search on unless the request says `"web": false`. (#828)
+- The research page shows each new source that Squirrel found as a card with "Keep" and "Skip", has "Look" at each open question and says when it looks again. The start dialog and the research menu switch the search on the web on or off. Only search words go to Hacker News, GitHub and arXiv; research from before this release searches only after you switch it on. (#829)
+
+### Fixed
+
+- When a research already got 5 new sources in the last 7 days, "Look" now says so and names when it works again, instead of "Nothing new found". Such a tap no longer counts for the 10 looks a day. (#870)
+
 ## [0.21.0] - 2026-12-26
 
 This release adds research: ask a question about a topic, and Squirrel writes an answer from your own links, with sources, keeps it current when you save more, and lets you chat about it.

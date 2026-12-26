@@ -1,1 +1,0 @@
-- The API can keep or skip a new source of a research, look for sources for one open question, and switch the search on the web on or off. A kept source is saved as a link of its own on the topic. New research has the search on unless the request says `"web": false`. (#828)
