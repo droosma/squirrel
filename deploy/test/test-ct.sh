@@ -155,7 +155,7 @@ cancelled() { [ "$rc" = 0 ] && grep -q 'Cancelled: nothing changed' <<<"$out" &&
 # names_update <ctid>: the two lines of help for that container.
 names_update() {
     grep -qx "Update Squirrel inside its container:  pct enter $1   then type: update" <<<"$out" \
-        && grep -qx 'Command not found? Type once:  /usr/local/bin/squirrel-update' <<<"$out"
+        && grep -qx 'Command not found? When no job runs, type once:  /usr/local/bin/squirrel-backup   then: /usr/local/bin/squirrel-update' <<<"$out"
 }
 menu() { sed -n '/already on this host/,/\[2\] install/p' <<<"$out" | sed 's/\(Enter: 1): \).*/\1/'; }
 check() { # check <name> <command...>
@@ -175,7 +175,7 @@ kept() { cancelled && grep -q 'LXC 100  squirrel  v0\.18\.0' <<<"$out" && names_
 check "17 a Squirrel exists: Enter changes nothing" kept
 menu
 on_terminal 2
-second_install() { [ "$rc" = 0 ] && installs && ! grep -q Cancelled <<<"$out"; }
+second_install() { [ "$rc" = 0 ] && installs && ! grep -q Cancelled <<<"$out" && names_update "<ctid>"; }
 check "18 2 installs a second one" second_install
 on_terminal 1
 check "19 1 cancels" cancelled
@@ -416,7 +416,7 @@ chmod +x "$stubs/id"
 echo "100 running squirrel squirrel 0.18.0" > "$PCT_FIXTURE"
 only_help() {
     [ "$rc" = 1 ] && [ "$out" = "Update Squirrel inside its container:  pct enter 100   then type: update
-Command not found? Type once:  /usr/local/bin/squirrel-update" ] && [ ! -s "$PCT_LOG" ] && [ ! -s "$CURL_LOG" ]
+Command not found? When no job runs, type once:  /usr/local/bin/squirrel-backup   then: /usr/local/bin/squirrel-update" ] && [ ! -s "$PCT_LOG" ] && [ ! -s "$CURL_LOG" ]
 }
 # no_update <name> [option...]
 no_update() {
