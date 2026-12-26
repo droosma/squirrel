@@ -11,6 +11,20 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.23.0] - 2026-12-26
+
+This release updates Squirrel with one word in its container, and moves a whole Squirrel to another server in one protected file.
+
+### Added
+
+- In the Squirrel container, `update` now updates Squirrel: it waits until no job runs, makes a backup, installs the newest release and switches back when that release is not healthy. `squirrel-update` does the same. (#876)
+- In the Squirrel container, `squirrel-export` writes the whole server (database, settings key, logins, Claude token and other config values) into one file that a password protects, to move Squirrel to another server. (#880)
+- In a new Squirrel container, `squirrel-import <file>` puts an export of `squirrel-export` in place with the same items, users, sign-in and settings; an export of a newer Squirrel is refused, and a failed import changes nothing. (#881)
+
+### Changed
+
+- The line that you paste on the Proxmox host now only installs Squirrel and no longer updates it or takes a snapshot. `--update <ctid>` changes nothing and exits 1. When a Squirrel exists, the script names it and offers cancel (default) or a second install. To update, run `pct enter <ctid>`, then `update` (the first time on an earlier release: when no job runs, `/usr/local/bin/squirrel-backup`, then `/usr/local/bin/squirrel-update`). (#877)
+
 ## [0.22.0] - 2026-12-26
 
 This release lets research look for new sources on the web, at most five a week, and you decide which ones count.

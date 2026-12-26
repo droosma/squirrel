@@ -1,1 +1,0 @@
-- In a new Squirrel container, `squirrel-import <file>` puts an export of `squirrel-export` in place with the same items, users, sign-in and settings; an export of a newer Squirrel is refused, and a failed import changes nothing. (#881)
