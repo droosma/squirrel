@@ -1,1 +1,0 @@
-- An admin of a self-hosted server can export the whole server through `/api/export`, and a new server takes the file in during setup, without a shell. (#882)

@@ -1,1 +1,0 @@
-- Move to another server in the browser: an admin makes one file in Settings, under "Move or keep a copy", and downloads it, and the setup page of a new server takes it in with "Bring over another Squirrel". (#883)

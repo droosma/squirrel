@@ -1,1 +1,0 @@
-- The server has `GET` and `POST /api/update`, with which an admin of a self-hosted server sees a newer release and starts the update without a shell. The app has no button for it yet. (#878)
