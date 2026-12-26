@@ -436,6 +436,21 @@ no_update "69 --update --version changes nothing" --version v0.18.0
 no_update "70 --update --tarball changes nothing" --tarball "$TMP/absent.tar.gz"
 rm "$stubs/id"
 
+# A step can end before the ticker has dropped the traps that it got from the script. It must stop all the same.
+cat > "$TMP/ticker.sh" <<'STUB'
+set -euo pipefail
+eval "$(sed -n '/^ticker_start() {/,/^}/p;/^ticker_stop() {/,/^}/p' "$1")"
+trap 'echo trapped' INT TERM
+FRAME=() COLS=80 LOG=/dev/null TICKER=""
+for ((i = 0; i < 500; i++)); do ticker_start; ticker_stop; done
+STUB
+ticker_stops() {
+    timeout -s KILL 30 bash "$TMP/ticker.sh" "$script" >/dev/null 2>&1 3>/dev/null && return 0
+    pkill -KILL -f "$TMP/ticker.sh"
+    return 1
+}
+check "160 the ticker of a step that ends at once stops" ticker_stops
+
 # The menu of ct/squirrel.sh (D895). Keys go into a pseudo-terminal (pty-keys.py). The stubs:
 #   CT_LIST       "<ctid> <status> <name> <tags> <release or -> <address, slow or ->"  containers
 #   CT_ROOTDIR    "<name> <free KiB>"                storages for a container disk
@@ -443,7 +458,7 @@ rm "$stubs/id"
 #   CT_OLD        "<ctid>..."                        ids that have a backup
 #   CT_JOBS       the JSON of the backup jobs
 #   CT_FREE       available memory in KiB
-#   CT_INSTALL    fail or wait                       what the installer in the container does
+#   CT_INSTALL    fail, wait, nolink or network      what the installer does, or a network that does not come up
 
 menu_stubs="$TMP/menu-stubs"
 mkdir -p "$menu_stubs"
@@ -455,15 +470,21 @@ case "$1" in
     list) echo "VMID       Status     Lock         Name"; awk '{printf "%-10s %-23s %s\n", $1, $2, $3}' "$CT_LIST" ;;
     config)
         echo "hostname: $(field "$2" 3)"; echo "tags: $(field "$2" 4)"
-        case "$(field "$2" 6)" in slow) sleep 20 ;; -) ;; *) echo "net0: name=eth0,bridge=vmbr0,ip=$(field "$2" 6)/24" ;; esac ;;
+        case "$(field "$2" 6)" in slow) sleep 20 ;; -) ;; dhcp) echo "net0: name=eth0,bridge=vmbr0,ip=dhcp" ;; *) echo "net0: name=eth0,bridge=vmbr0,ip=$(field "$2" 6)/24" ;; esac ;;
     exec)
         case "$*" in
             *"test -e"*) [ "$(field "$2" 5)" != - ] ;;
             *VERSION*) field "$2" 5 ;;
+            *"hostname -I"*) echo "fd00::23 10.0.0.23 172.17.0.1 " ;;
+            *getent*) [ "$CT_INSTALL" != network ] || sleep 30 ;;
             *--answers*)
                 echo "==> Installing packages"
                 [ "$CT_INSTALL" != wait ] || sleep 30
                 if [ "$CT_INSTALL" = fail ]; then echo "error: apt-get failed"; exit 1; fi
+                if [ "$CT_INSTALL" = nolink ]; then
+                    printf '  Address: http://10.0.0.50:8080/setup\n  Key:     ABCD-EFGH-JKLM\n'
+                    exit 0
+                fi
                 printf '\nSetup is open. Open this link:\n\nhttp://10.0.0.50:8080/setup#key=ABCD-EFGH-JKLM\n\nThe link works once, for 24 hours, from 10.0.0.0/24.\nTo type the key instead, open http://10.0.0.50:8080/setup\n  Key:     ABCD-EFGH-JKLM\n' ;;
         esac ;;
     create | start | push) ;;
@@ -603,6 +624,17 @@ check "113 the output is in the log, the key is not" no_secret_in_log
 no_dialog() { ! grep -q 'whiptail\|dialog' "$PCT_LOG"; }
 check "114 whiptail and dialog are never called" no_dialog
 
+# An installer that prints no setup link.
+defaults
+CT_INSTALL=nolink
+press "$first" "$enter" "${done_screen[@]}"
+address_and_key() {
+    local after log; after="$(tail_of)"; log="$(echo "$TMP"/logs/squirrel-install-*.log)"
+    installed && grep -qx 'Address: http://10.0.0.50:8080/setup' <<<"$after" && grep -qx 'Key: ABCD-EFGH-JKLM' <<<"$after" \
+        && ! grep -q '#key=' <<<"$after" && grep -q 'not written to the log' "$log" && ! grep -q 'ABCD' "$log"
+}
+check "114b no setup link: the address and the key stay, the key is not in the log" address_and_key
+
 # Change the disk and the memory, a bad value first. Disk is the third value, Memory the sixth.
 defaults
 press "$first" "$down" "$enter" 'expect:Back' "$down" "$down" "$enter" 'expect:Ctrl+U' "$erase" 'send:8G' "$enter" 'expect:without a unit' \
@@ -677,6 +709,10 @@ press "$first" "$enter" "${done_screen[@]}"
 next_without() { installed && as_created '^pct create 107 ' && shows 'Id 105, 106 is free but has backups'; }
 check "127 the next free id has backups: the next one without" next_without
 echo "     $created"
+MENU_ENV=(var_ctid=105)
+press "$first" "$enter" "${done_screen[@]}"
+chosen_with_backups() { installed && as_created '^pct create 105 ' && shows 'Id 105 has backups: they mix' && ! grep -q 'so it is skipped' <<<"$out"; }
+check "127b a chosen id with backups: a warning, not a skip" chosen_with_backups
 
 # nginx: found; none; two; a container that does not answer.
 defaults
@@ -684,6 +720,10 @@ echo "101 running web web -  10.0.0.7" > "$CT_LIST"
 press 'expect:No nginx container' 'send:10.0.0.300' "$enter" 'expect:must be an IPv4' "$erase" 'send:10.0.0.1' "$enter" "$first" "$enter" "${done_screen[@]}"
 asked() { installed && shows '10.0.0.1, app port'; }
 check "128 no nginx: it is asked before the proposal" asked
+echo "101 running npm web;nginxproxymanager - dhcp" > "$CT_LIST"
+press "$first" "$enter" "${done_screen[@]}"
+from_dhcp() { installed && shows '10.0.0.23, app port' 'found in LXC 101 (npm)' && grep -q '^pct exec 101 -- hostname -I' "$PCT_LOG"; }
+check "128b an nginx container on DHCP: its first IPv4 address" from_dhcp
 printf '%s\n' "101 running npm web;nginxproxymanager - 10.0.0.7" "102 running nginx-two web - 10.0.0.8" "103 stopped nginx web - 10.0.0.9" > "$CT_LIST"
 press 'expect:Another address' "$down" "$enter" "$first" "$enter" "${done_screen[@]}"
 from_list() { installed && shows '10.0.0.8, app port' 'found in LXC 102 (nginx-two)' && ! grep -q '10\.0\.0\.9' <<<"$out"; }
@@ -765,6 +805,18 @@ press "$first" "$enter" "${done_screen[@]}"
 smallest() { installed && shows '105, named squirrel' '16 GB on local-lvm' 'Daily backup *no' 'v7.8.9'; }
 check "143 60 by 18: the menu with every value" smallest
 defaults
+# The lines that the menu drew are narrower than the window: none wraps.
+drawn() { sed 's/\x1b\[[0-9;]*H/\n/g; s/\x1b\[[0-9;?]*[A-Za-z]//g' "$SCREEN" | tr '\r' '\n' | sed -n '/_  (/,/Esc cancel/p'; }
+defaults; COLS=60
+long=nginx-proxy-manager-for-the-house-and-the-shed
+printf '%s\n' "101 running $long web - 10.0.0.7" "102 running nginx-two web - 10.0.0.8" > "$CT_LIST"
+press 'expect:Another address' "$enter" "$first" "$enter" "${done_screen[@]}"
+narrow() {
+    installed && drawn | grep -q '(o.o) *Install Squirrel' && drawn | grep -q "> 10.0.0.7  LXC 101" \
+        && ! drawn | LC_ALL=C.UTF-8 grep '.\{60\}'
+}
+check "143b 60 columns: a long title and a long choice are cut" narrow
+defaults
 MENU_ENV=(LANG=C)
 press "$first" "$enter" "${done_screen[@]}"
 ascii() { installed && grep -q '+------' "$SCREEN" && ! grep -q '╭\|│' "$SCREEN"; }
@@ -826,5 +878,9 @@ check "157 Ctrl+C during the install" stopped_install
 press "$first" "$enter" 'expect:Ctrl+C stops' 'sleep:3' 'hup'
 closed() { [ "$rc" = 129 ] && given_back; }
 check "158 the window closes during the install" closed
+CT_INSTALL=network
+press "$first" "$enter" 'expect:Ctrl+C stops' 'sleep:3' "$ctrlc"
+clean_line() { [ "$rc" = 130 ] && given_back && grep -qF '  ==> Waiting for the network' "$SCREEN"; }
+check "159 a msg line is on the progress screen without colour codes" clean_line
 
 exit "$fail"
