@@ -57,11 +57,13 @@ max_concurrent = 2
 #   { name = "test",   run = ["cargo", "test", "--all"] },
 # ]
 # Subset of CI: runs the Postgres suite (Testcontainers, needs Docker) but skips the Azure emulator suite. CI runs both (DESIGN.md D78).
+# The tests need 127.0.0.1. With fail_fast off, each step that needs it checks it first (tools/check-loopback.mjs).
 steps = [
+  { name = "loopback",       run = ["node", "tools/check-loopback.mjs"] },
   { name = "browser",        run = ["node", "web/e2e/check-browser.mjs"] },
   { name = "build",          run = ["dotnet", "build", "Squirrel.slnx"] },
-  { name = "test-dotnet",    run = ["dotnet", "test", "Squirrel.slnx", "--no-build", "--filter", "Backend!=AzureEmulators"] },
-  { name = "test-web",       run = ["npm", "test", "--prefix", "web"] },
+  { name = "test-dotnet",    run = ["sh", "-c", "node tools/check-loopback.mjs && dotnet test Squirrel.slnx --no-build --filter 'Backend!=AzureEmulators'"] },
+  { name = "test-web",       run = ["sh", "-c", "node tools/check-loopback.mjs && npm test --prefix web"] },
   { name = "test-extension", run = ["npm", "test", "--prefix", "extension"] },
 ]
 
