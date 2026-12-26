@@ -11,6 +11,21 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.24.0] - 2026-12-26
+
+Installing is now one line, one menu and one link, and a whole Squirrel moves to another server from the browser.
+
+### Added
+
+- The server has `GET` and `POST /api/update`, with which an admin of a self-hosted server sees a newer release and starts the update without a shell. The app has no button for it yet. (#878)
+- An admin of a self-hosted server can export the whole server through `/api/export`, and a new server takes the file in during setup, without a shell. (#882)
+- Move to another server in the browser: an admin makes one file in Settings, under "Move or keep a copy", and downloads it, and the setup page of a new server takes it in with "Bring over another Squirrel". (#883)
+
+### Changed
+
+- The install on a Proxmox host now shows a menu with every default: press Enter to install, or change a value first. It finds the container id, the storage, the nginx container and a Proxmox Backup Server by itself. A new container gets 3072 MB of memory, 1024 MB of swap and a 16 GB disk. (#895)
+- The install and `squirrel-setup` end with one link that opens the setup page and enters the key by itself. The key alone is still printed. (#896)
+
 ## [0.23.0] - 2026-12-26
 
 This release updates Squirrel with one word in its container, and moves a whole Squirrel to another server in one protected file.

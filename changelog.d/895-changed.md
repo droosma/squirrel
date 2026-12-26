@@ -1,1 +1,0 @@
-- The install on a Proxmox host now shows a menu with every default: press Enter to install, or change a value first. It finds the container id, the storage, the nginx container and a Proxmox Backup Server by itself. A new container gets 3072 MB of memory, 1024 MB of swap and a 16 GB disk. (#895)
