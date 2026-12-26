@@ -345,6 +345,13 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
             return looking;
         }
 
+        if (ResearchLimits.WeekFullUntil(await research.ListSuggestionsAsync(owner, id, ct) ?? [], time.GetUtcNow()) is { } again)
+        {
+            return new EndpointResult(429, new WeekFullResponse("week-full",
+                $"This research got {ResearchLimits.MaxSuggestionsPerWeek} new sources in the last 7 days.",
+                CaptureValidator.FormatTimestamp(again)));
+        }
+
         switch (await research.BeginLookAsync(owner, id, questionId, ResearchLimits.MaxLooksPerDay, ct))
         {
             case LookStart.LimitReached:

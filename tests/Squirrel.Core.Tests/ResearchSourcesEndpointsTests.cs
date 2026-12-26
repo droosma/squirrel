@@ -356,6 +356,32 @@ public class ResearchSourcesEndpointsTests
     }
 
     [Fact]
+    public async Task A_look_is_refused_and_not_counted_while_the_week_is_full()
+    {
+        var id = (await Start()).Id;
+        var qid = await Question(id);
+        var found = Enumerable.Range(0, 5)
+            .Select(i => new ResearchSuggestion("", $"Found {i}", $"https://example.com/{i}", "github", "Why.", SuggestionState.Waiting, "", null))
+            .ToList();
+        Assert.Equal(5, await research.AddSuggestionsAsync(id, found, 5, default));
+        var oldest = (await research.ListSuggestionsAsync(Mine, id, default))!.Min(s => CaptureValidator.ParseTimestamp(s.FoundAt)!.Value);
+        queue.Messages.Clear();
+
+        var refused = await Look(id, qid);
+
+        Assert.Equal(429, refused.StatusCode);
+        var body = Assert.IsType<WeekFullResponse>(refused.Body);
+        Assert.Equal(("week-full", CaptureValidator.FormatTimestamp(oldest.AddDays(7))), (body.Error, body.LookAgainAt));
+        Assert.Empty(queue.Messages);
+        Assert.Equal("open", Assert.Single((await Read(id)).Questions).State);
+        var other = (await Start("""{"question":"other"}""")).Id;
+        for (var i = 0; i < 10; i++)
+        {
+            Assert.Equal(202, (await Look(other, await Question(other, $"Question {i}?"))).StatusCode);
+        }
+    }
+
+    [Fact]
     public async Task A_look_that_cannot_be_queued_leaves_the_question_open()
     {
         var id = (await Start()).Id;

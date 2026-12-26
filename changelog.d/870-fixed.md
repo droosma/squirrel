@@ -1,0 +1,1 @@
+- When a research already got 5 new sources in the last 7 days, "Look" now says so and names when it works again, instead of "Nothing new found". Such a tap no longer counts for the 10 looks a day. (#870)

@@ -867,7 +867,7 @@ The first is the weekly look, the second the "Look" at one question. Both are ki
 **`research-look`** (`ResearchLookJob`):
 
 1. Load the research, and for a question look the question. Do no work when one is gone, or the question is not `looking`.
-2. Do not search when the research is stopped or `web` is off, or when it has 5 suggestions of the last 7 days. For a weekly look with no room, schedule the time at which the oldest of the 5 is 7 days old.
+2. Do not search when the research is stopped or `web` is off, or when it has 5 suggestions of the last 7 days (the API already refuses a "Look" then, `week-full`). For a weekly look with no room, schedule the time at which the oldest of the 5 is 7 days old.
 3. Claude call 1 writes the searches. A weekly look gives it the question, the answer and the open questions. A question look gives it only that open question.
 4. Check the searches ("Search words"). With none left, the look ends.
 5. Send each search to each place. Read the research again before each request and after the last one, and stop when it is stopped or `web` is off.

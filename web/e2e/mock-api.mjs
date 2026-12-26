@@ -505,7 +505,10 @@ export function createMockApi() {
     if (part === 'questions' && verb === 'look' && req.method === 'POST' && state.webServed) {
       const open = research.questions.find((q) => q.id === messageId);
       if (!open) return refuse(404, 'not-found');
-      if (state.lookRefusal) return refuse(...state.lookRefusal);
+      if (state.lookRefusal) {
+        const [status, error, extra] = state.lookRefusal;
+        return send(res, status, { error, message: 'Refused by the mock.', ...extra });
+      }
       open.state = 'looking';
       return send(res, 202, open);
     }

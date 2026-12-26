@@ -111,16 +111,14 @@ public sealed class ResearchLookJob(IResearchStore research, ICaptureStore items
     /// <summary>Without room this week a weekly look waits until the oldest suggestion of the week is 7 days old.</summary>
     private async Task<bool> HasRoomAsync(Research current, IReadOnlyList<ResearchSuggestion> known, bool weekly, CancellationToken ct)
     {
-        var since = time.GetUtcNow() - ResearchLimits.SuggestionWindow;
-        var recent = known.Select(s => CaptureValidator.ParseTimestamp(s.FoundAt)!.Value).Where(at => at > since).Order().ToList();
-        if (recent.Count < ResearchLimits.MaxSuggestionsPerWeek)
+        if (ResearchLimits.WeekFullUntil(known, time.GetUtcNow()) is not { } again)
         {
             return true;
         }
 
         if (weekly)
         {
-            await research.ScheduleLookAsync(current.Id, recent[0] + ResearchLimits.SuggestionWindow, ct);
+            await research.ScheduleLookAsync(current.Id, again, ct);
         }
 
         return false;

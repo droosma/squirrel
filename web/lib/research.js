@@ -32,6 +32,7 @@ const REASONS = {
   'nothing-to-keep': 'There is nothing to keep in this answer.',
   'web-off': 'The search on the web is off.',
   'too-many-looks': () => lookAgainWords(),
+  'week-full': (body) => weekFullWords(body.lookAgainAt),
   'already-decided': 'This source was already kept or skipped.',
 };
 const FAILED = 'Could not start the research. Try again.';
@@ -41,7 +42,7 @@ async function reason(res, notFound) {
   if (res.status === 404) return notFound;
   const body = await res.json().catch(() => null);
   const words = REASONS[body?.error];
-  return (typeof words === 'function' ? words() : words) ?? null;
+  return (typeof words === 'function' ? words(body) : words) ?? null;
 }
 
 /** The limit of "Look" counts per day in UTC, so the text names the local time of the next UTC midnight. */
@@ -49,6 +50,13 @@ export function lookAgainWords(now = new Date()) {
   const again = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
   const day = again.toDateString() === now.toDateString() ? 'today' : 'tomorrow';
   return `You used “Look” 10 times today. It works again ${day} at ${again.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })}.`;
+}
+
+/** A research gets 5 new sources in 7 days, so the text names the local day and time at which one of them is old enough. */
+export function weekFullWords(lookAgainAt) {
+  const again = new Date(lookAgainAt);
+  const day = again.toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long' });
+  return `This research got 5 new sources in the last 7 days. “Look” works again on ${day} at ${again.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })}.`;
 }
 
 /** POST /api/research. Returns { research }, or { error } with a text for the user. */
