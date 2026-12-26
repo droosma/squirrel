@@ -60,28 +60,88 @@ public sealed class StoredSettingsStartupTests : IDisposable
         tokenFolder.Delete(recursive: true);
     }
 
+    [Fact]
+    public void A_listener_that_arrives_while_the_host_capture_is_disposed_does_not_break_it()
+    {
+        using var listener = new DiagnosticListener("Microsoft.Extensions.Hosting");
+        var built = new BuiltHost("no-host");
+        var late = new Disposal(() => { });
+        built.Keep(new Disposal(() =>
+        {
+            built.OnNext(listener);
+            built.Keep(late);
+        }));
+
+        built.Dispose();
+
+        Assert.True(late.Disposed);
+        Assert.False(listener.IsEnabled());
+    }
+
+    private sealed class Disposal(Action dispose) : IDisposable
+    {
+        public bool Disposed { get; private set; }
+
+        public void Dispose()
+        {
+            Disposed = true;
+            dispose();
+        }
+    }
+
     /// <summary>The host that the entry point builds, from the event that the host builder writes. Other tests build hosts too.</summary>
     private sealed class BuiltHost : IObserver<DiagnosticListener>, IObserver<KeyValuePair<string, object?>>, IDisposable
     {
         private readonly TaskCompletionSource<IHost> host = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly List<IDisposable> subscriptions = [];
+        private readonly Lock gate = new();
         private readonly string connectionString;
+        private bool disposed;
 
         public BuiltHost(string connectionString)
         {
             this.connectionString = connectionString;
-            subscriptions.Add(DiagnosticListener.AllListeners.Subscribe(this));
+            Keep(DiagnosticListener.AllListeners.Subscribe(this));
         }
 
         public Task<IHost> Host => host.Task;
 
-        public void Dispose() => subscriptions.ForEach(s => s.Dispose());
+        /// <summary>Listeners arrive from the threads of other tests, also during and after the disposal.</summary>
+        public void Keep(IDisposable subscription)
+        {
+            lock (gate)
+            {
+                if (!disposed)
+                {
+                    subscriptions.Add(subscription);
+                    return;
+                }
+            }
+
+            subscription.Dispose();
+        }
+
+        public void Dispose()
+        {
+            IDisposable[] kept;
+            lock (gate)
+            {
+                disposed = true;
+                kept = [.. subscriptions];
+            }
+
+            // Outside the lock: the AllListeners subscription takes the runtime's lock, which OnNext already holds.
+            foreach (var subscription in kept)
+            {
+                subscription.Dispose();
+            }
+        }
 
         public void OnNext(DiagnosticListener listener)
         {
             if (listener.Name == "Microsoft.Extensions.Hosting")
             {
-                subscriptions.Add(listener.Subscribe(this));
+                Keep(listener.Subscribe(this));
             }
         }
 
