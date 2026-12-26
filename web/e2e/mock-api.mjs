@@ -41,7 +41,7 @@ export function createMockApi() {
     // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
     // `restartDelayMs` for `restartMs`, like the host that stops and starts again.
     settings: {}, settingsFailure: null, restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0,
-    // Contract v16. null: setup is closed, so every /setup path answers 404. Else { key, wrong, unsaved, publicCheck, checkResult, claimDelay, checks, checkStatus }.
+    // Contract v16. null: setup is closed, so every /setup path answers 404. Else { key, used, expired, wrong, unsaved, publicCheck, checkResult, claimDelay, checks, checkStatus }.
     setup: null,
   });
 
@@ -82,10 +82,12 @@ export function createMockApi() {
     const setup = state.setup;
     if (url.pathname === '/setup/unlock') {
       if (setup.wrong >= 5) return send(res, 429, { error: 'locked', message: 'Too many wrong keys.' }, 'application/json', { 'retry-after': '900' });
-      if (String(body?.key).trim().toLowerCase() !== setup.key) {
+      if (setup.used || String(body?.key).trim().toLowerCase() !== setup.key) {
         setup.wrong++;
         return send(res, 400, { error: 'wrong-key', message: 'The key is wrong or was already used.' });
       }
+      if (setup.expired) return send(res, 410, { error: 'expired-key', message: 'The key is older than 24 hours.' });
+      setup.used = true;
       res.setHeader('set-cookie', 'squirrel.setup=ok; Path=/setup; HttpOnly; SameSite=Strict');
       return send(res, 200);
     }

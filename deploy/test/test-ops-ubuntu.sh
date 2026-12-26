@@ -241,13 +241,20 @@ ct strace -f -qq -s 4096 -e trace=execve -o /tmp/execve bash "$SH" setup > /tmp/
 key="$(cat /tmp/key-made)"
 sed "s/$key/<key>/; s/^/     /" /tmp/setup.out
 show "during setup"
-check "setup: prints the address and the key" '[ $rc = 0 ] && grep -q "Address: http://10.77.0.2:8080/setup" /tmp/setup.out && grep -q "Key:     $key$" /tmp/setup.out'
+check "setup: prints the key" '[ $rc = 0 ] && grep -q "Key:     $key$" /tmp/setup.out'
+check "setup: the link with the address of eth0 and the port is alone on its line" 'grep -qx "http://10.77.0.2:8080/setup#key=$key" /tmp/setup.out'
+check "setup: below the link, how long and from where it works" 'grep -A2 "^http://.*#key=" /tmp/setup.out | grep -qx "The link works once, for 24 hours, from 10.77.0.0/24."'
 check "setup: after, an address in the subnet can connect" 'from 10.77.0.1'
 check "setup: an address outside the subnet cannot" '! from 10.88.0.1'
 check "setup: the key is on no command line" '[ ${#key} = 32 ] && grep -q new-setup-key /tmp/execve && ! grep -q "$key" /tmp/execve'
 check "setup: the key is in no file of /var/log, /etc, /opt or /var/lib" '! grep -rqs "$key" /var/log /etc /opt /var/lib'
 ct bash "$SH" setup > /tmp/setup2.out 2>&1
 check "setup: a second run leaves one rule" '[ "$(ct nft list ruleset | grep -c squirrel-setup)" = 1 ]'
+echo "SQUIRREL_PORT='9090'" > /etc/squirrel/squirrel.env
+ct bash "$SH" setup > /tmp/setup-port.out 2>&1
+check "setup: the link has the configured port" 'grep -qx "http://10.77.0.2:9090/setup#key=$(cat /tmp/key-made)" /tmp/setup-port.out'
+echo "SQUIRREL_PORT='8080'" > /etc/squirrel/squirrel.env
+ct bash "$SH" setup > /tmp/setup2.out 2>&1
 # A boot loads /etc/nftables.conf again. Before 24 hours the port stays open; a fake clock then moves past them.
 ct nft -f /etc/nftables.conf && ct sh "$REPO/squirrel-onlink6.sh"
 ct bash "$SH" setup-expire

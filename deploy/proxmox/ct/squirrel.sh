@@ -19,7 +19,7 @@
 # A new install asks for the container id, the storage, the network, the nginx address, the port and the backup job, when
 # no variable gives them. It checks every value (also one from a variable), prints a summary without secrets and asks
 # "Continue? [y/N]" before it changes anything. --yes skips that question. The host name, the logins, the allowed users and
-# the Claude token come from the SQUIRREL_* variables, else the install ends with a setup address and key for the browser.
+# the Claude token come from the SQUIRREL_* variables, else the install ends with a setup link for the browser.
 # Without --version, an install with --tarball takes the tag from the file name. Without --tarball it takes RELEASE_TAG,
 # else the newest GitHub Release.
 # Install: the container downloads the GitHub Release with this tag, or gets --tarball (a local
@@ -585,7 +585,7 @@ start() {
     msg "$APP is installed in LXC $CTID. Shell: pct enter $CTID. Status: pct exec $CTID -- /usr/local/bin/squirrel-status"
     echo "    Point nginx at the container address, port ${SQUIRREL_PORT}. See deploy/proxmox/README.md."
     if needs_setup; then
-        echo "    Finish in the browser: open the setup address above and enter the key. A new key: pct exec $CTID -- /usr/local/bin/squirrel-setup"
+        echo "    Finish in the browser: open the setup link above. A new link: pct exec $CTID -- /usr/local/bin/squirrel-setup"
     fi
     update_help "$CTID"
 }

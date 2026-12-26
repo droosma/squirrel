@@ -16,7 +16,7 @@
 #                         libc6 or postgresql-16 changed), then the media tools (squirrel-install.sh, squirrel-update and CI use it)
 #   squirrel.sh browser   installs agent-browser and the pinned Chrome it drives (x86_64 only), the browser child user and worker.env lines (runtime runs it too)
 #   squirrel.sh utf8      converts a SQL_ASCII database to UTF8 (a no-op on a UTF8 database; runtime and squirrel-update run it too)
-#   squirrel-setup        makes a new setup key, opens the app port to the subnet of eth0 and prints the address and the key (D126, D127)
+#   squirrel-setup        makes a new setup key, opens the app port to the subnet of eth0 and prints the link with the key (D126, D127, D896)
 #                         (--if-no-admin, for squirrel-install.sh: does nothing on a server with an admin and a login)
 #   squirrel.sh close-setup    closes that port again (the request of the web host)
 #   squirrel-export [<file>]   (root) writes the database, the settings key and the values of the env files into one file that a
@@ -630,7 +630,9 @@ cmd_setup() {
     fi
     if [ "$rc" != 0 ] || [ -z "$key" ]; then die "cannot make a setup key"; fi
     open_setup "$subnet" "$port"
-    printf '\nSetup is open to %s for 24 hours.\n  Address: http://%s:%s/setup\n  Key:     %s\n' "$subnet" "$address" "$port" "$key"
+    # The key is in the fragment of the link: a browser never sends it in an address.
+    printf '\nSetup is open. Open this link:\n\nhttp://%s:%s/setup#key=%s\n\nThe link works once, for 24 hours, from %s.\nTo type the key instead, open http://%s:%s/setup\n  Key:     %s\n' \
+        "$address" "$port" "$key" "$subnet" "$address" "$port" "$key"
 }
 
 # write_state <running|done|failed> <from> <to> <message>. The web host reads it: root writes, everybody reads, no secret.

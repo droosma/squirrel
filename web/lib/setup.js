@@ -23,6 +23,12 @@ export const checkStep = (settings) => call('/setup/check', 'POST', { settings }
 export const startPublicCheck = () => call('/setup/public-check', 'POST');
 export const claim = (provider) => call('/setup/claim', 'POST', { provider });
 
+/**
+ * The key of a setup link, `/setup#key=...`: it is in the fragment, which a browser never sends. null: the fragment has
+ * no `key`.
+ */
+export const linkKey = (hash) => new URLSearchParams(hash.slice(1)).get('key')?.trim() ?? null;
+
 /** Sends the key. Returns { status, body, retryAfter } (seconds, only when the address is locked). */
 export async function unlock(key) {
   try {

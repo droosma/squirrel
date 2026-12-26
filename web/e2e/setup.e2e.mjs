@@ -361,6 +361,116 @@ test('Back and Next while a claim is in flight leaves one sign-in link', async (
   assert.equal(await p.evaluate(`${signInLinks}.length`), 1);
 });
 
+const unlocks = () => writes().filter(([, path]) => path === '/setup/unlock');
+const address = () => p.evaluate(`location.href`);
+const keyResult = `document.getElementById('key-result')`;
+
+/** A clean tab that opens a setup link. */
+async function openLink(suffix = `#key=${KEY}`) {
+  await p.goto(`${base}/__mock/blank`);
+  await browser.send('Network.clearBrowserCookies', {}, p.sessionId);
+  await p.evaluate(`sessionStorage.clear()`);
+  await browser.send('Page.navigate', { url: `${base}/setup${suffix}` }, p.sessionId);
+  await p.waitFor(`location.pathname === '/setup' && document.querySelector('[data-step]:not([hidden])') !== null`, { what: 'a step' });
+}
+
+test('a link opens the first step without a click; the key is in no address, history entry or console', async () => {
+  const sent = [];
+  const logged = [];
+  browser.onEvent(({ method, params, sessionId }) => {
+    if (sessionId !== p.sessionId) return;
+    if (method === 'Network.requestWillBeSent') sent.push(params.request);
+    if (method === 'Runtime.consoleAPICalled' || method === 'Log.entryAdded') logged.push(JSON.stringify(params));
+  });
+  for (const domain of ['Network', 'Runtime', 'Log']) await browser.send(`${domain}.enable`, {}, p.sessionId);
+  try {
+    await openLink();
+    await on('address');
+    assert.equal(await address(), `${base}/setup`);
+    const { entries } = await browser.send('Page.getNavigationHistory', {}, p.sessionId);
+    // `userTypedURL` of an entry is the browser's own record of what was typed, which no page can change (D896).
+    assert.deepEqual(entries.map((e) => e.url).filter((url) => url.includes(KEY)), []);
+    assert.equal((await everything()).includes(KEY), false);
+    assert.deepEqual(unlocks(), [['POST', '/setup/unlock', { key: KEY }]]);
+    // The browser reports the address of the document that the test opens with its fragment apart: it is not sent.
+    const carries = sent.filter((r) => `${r.url}${JSON.stringify(r.headers)}`.includes(KEY));
+    assert.deepEqual(carries.map((r) => r.url), []);
+    assert.deepEqual(sent.filter((r) => r.postData?.includes(KEY)).map((r) => new URL(r.url).pathname), ['/setup/unlock']);
+    assert.equal(logged.join().includes(KEY), false);
+  } finally {
+    for (const domain of ['Network', 'Runtime', 'Log']) await browser.send(`${domain}.disable`, {}, p.sessionId);
+  }
+});
+
+test('a reload after the link and the same link again keep the session and send no key', async () => {
+  await openLink();
+  await on('address');
+  await next('address');
+  await on('signin');
+  await p.type('#f-github-clientId', 'Iv1.demo');
+  await p.evaluate(`location.hash = 'key=${KEY}'`);
+  await p.waitFor(`location.hash === ''`, { what: 'fragment gone' });
+  await p.evaluate(`new Promise((resolve) => setTimeout(resolve, 500))`);
+  assert.equal(await current(), 'signin');
+  assert.equal(await value('f-github-clientId'), 'Iv1.demo');
+  await p.goto(`${base}/setup`);
+  await on('signin');
+  await p.goto(`${base}/__mock/blank`);
+  await browser.send('Page.navigate', { url: `${base}/setup#key=${KEY}` }, p.sessionId);
+  await on('signin');
+  assert.equal(await address(), `${base}/setup`);
+  assert.equal(unlocks().length, 1);
+});
+
+test('a page that is open already takes the key of a new link', async () => {
+  await open();
+  await p.evaluate(`location.hash = 'key=${KEY}'`);
+  await on('address');
+  assert.equal(await address(), `${base}/setup`);
+  assert.deepEqual(unlocks(), [['POST', '/setup/unlock', { key: KEY }]]);
+});
+
+for (const [name, change, key, text] of [
+  ['wrong', {}, 'wrong', 'The key is wrong or was already used.'],
+  ['used', { used: true }, KEY, 'The key is wrong or was already used.'],
+  ['expired', { expired: true }, KEY, 'The key is older than 24 hours.'],
+  ['locked, after five wrong ones,', { wrong: 5 }, KEY, 'Try again in 15 minutes.'],
+]) {
+  test(`a ${name} link leaves the form with the reason`, async () => {
+    Object.assign(mock.state.setup, change);
+    await openLink(`#key=${key}`);
+    await says(keyResult, text);
+    assert.equal(await current(), 'key');
+    assert.equal(await address(), `${base}/setup`);
+    assert.equal(await value('f-key'), '');
+  });
+}
+
+test('an empty fragment, another fragment and a key in the query make no call', async () => {
+  for (const suffix of ['#key=', `#${KEY}`, '#', `?key=${KEY}`]) {
+    await openLink(suffix);
+    await on('key');
+    await p.evaluate(`new Promise((resolve) => setTimeout(resolve, 300))`);
+    assert.equal(await current(), 'key', suffix);
+    assert.deepEqual(unlocks(), [], suffix);
+  }
+});
+
+test('proof shots of the first step after a link, by day and by night', async () => {
+  for (const scheme of ['light', 'dark']) {
+    await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+    for (const w of [390, 1280]) {
+      mock.state.settings = SETTINGS();
+      mock.state.setup = { key: KEY, wrong: 0, unsaved: false, publicCheck: null };
+      await width(w);
+      await openLink();
+      await on('address');
+      await shot(`link-${scheme === 'light' ? 'day' : 'night'}`, w);
+    }
+  }
+  await browser.send('Emulation.setEmulatedMedia', { features: [] }, p.sessionId);
+});
+
 test('proof shots at 390 px and 1280 px: the key, the sign-in step and a check with an error', async () => {
   for (const w of [390, 1280]) {
     mock.state.settings = SETTINGS();

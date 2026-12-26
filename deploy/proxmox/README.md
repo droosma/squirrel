@@ -177,18 +177,23 @@ The installer does not ask for the instance owner (`Auth:Owner`, D99). The worke
 
 ### Setup in the browser
 
-Without a complete login (client id and secret) and an allowed user in the variables, the install ends with the setup address
-and the setup key:
+Without a complete login (client id and secret) and an allowed user in the variables, the install ends with a link that holds
+the setup key:
 
 ```
-Setup is open to 192.168.1.0/24 for 24 hours.
-  Address: http://192.168.1.50:8080/setup
+Setup is open. Open this link:
+
+http://192.168.1.50:8080/setup#key=<32 hex characters>
+
+The link works once, for 24 hours, from 192.168.1.0/24.
+To type the key instead, open http://192.168.1.50:8080/setup
   Key:     <32 hex characters>
 ```
 
 Releases up to v0.18.0 have no setup page: their install asks for these values in the terminal.
 
-Open the address from a computer in the same subnet. Use the IP address as printed: the page does not answer on a host name,
+Open the link from a computer in the same subnet. The page takes the key from the link and opens the first step. The key is
+after `#`, so the browser does not send it in an address, and the page removes it from the address bar (D896). Use the IP address as printed: the page does not answer on a host name,
 or through nginx. The page is plain HTTP, so the key, the secrets and the token that you type cross your local network
 unencrypted (D128). The key works once, and the session that it opens lasts 1 hour. Five wrong keys lock your address for 15 minutes.
 
@@ -214,7 +219,7 @@ before that: it returns to the first step that is not done. An update never open
 pct exec <ctid> -- /usr/local/bin/squirrel-setup
 ```
 
-It makes a new key, opens the app port to the subnet for 24 hours and prints the address and the key. A new key ends all older
+It makes a new key, opens the app port to the subnet for 24 hours and prints the link and the key. A new key ends all older
 setup sessions and sign-in links. On a server with an admin it asks first. Saved values count as done steps: press **Back** to
 change one, then go on through **Check**, so that the web host restarts with the new value. The sign-in at the end makes that person an
 admin; the other users stay as they are.
@@ -370,7 +375,7 @@ When another apt run holds a lock (for example `apt-daily.service`), the update 
 | `squirrel-rollback` | Switches back to the previous release. Run it again to go forward |
 | `squirrel-status` | Release, services, `/health`, newest backup, the OAuth callback URLs |
 | `squirrel-backup` | A `pg_dump` now |
-| `squirrel-setup` | Makes a new setup key, opens the app port to the subnet of `eth0` for 24 hours and prints the address and the key. On a server with an admin it asks first: this is the way back in when no admin can sign in. |
+| `squirrel-setup` | Makes a new setup key, opens the app port to the subnet of `eth0` for 24 hours and prints the link with the key, and the key. On a server with an admin it asks first: this is the way back in when no admin can sign in. |
 | `bash /usr/local/lib/squirrel/squirrel.sh wait-quiet <seconds>` | Waits until no job runs, for example before an update (`0` = check once). Exit 0 quiet, 1 still busy (prints the kind of each running job and the time since it was queued), 2 the check failed |
 
 `pct enter` and `pct exec <ctid> --` have no `/usr/local/bin` in their PATH. Use the full path, for example `pct exec <ctid> -- /usr/local/bin/squirrel-status`.

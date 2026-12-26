@@ -1,0 +1,1 @@
+- The install and `squirrel-setup` end with one link that opens the setup page and enters the key by itself. The key alone is still printed. (#896)

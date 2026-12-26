@@ -1191,6 +1191,15 @@ The host never writes the key, the session cookie, a nonce, a ticket or a secret
 
 200: the setup page (HTML).
 
+**The link with the key.** `squirrel-setup` prints `http://<address>:<port>/setup#key=<key>`. The key is in the fragment: a browser does not send a fragment, so the key is in no log of the server or a proxy and in no `Referer`.
+
+- The page reads `key` from the fragment only, never from the query. It removes the fragment from the address bar and from the history entry (`history.replaceState`) before it makes a request.
+- With a key and no setup session, the page calls `POST /setup/unlock` as the key form does, and on 200 opens the first step that is not done. On every other answer it shows the key form with the same text as for a typed key. An empty `key` makes no call.
+- With a setup session, the page does not call `unlock`: it goes on where it was.
+- A page that is open already does the same when its fragment changes (`hashchange`).
+
+The rules of the key are those of a typed key (below). A link counts as one try.
+
 ### POST /setup/unlock
 
 Body: `{ "key": "<text>" }`. Spaces around the key and the case of its letters do not matter.
@@ -1290,7 +1299,7 @@ A sign-in with a valid ticket ends setup (below). A sign-in with a used, expired
 
 **Without a sign-in.** The firewall closes 24 hours after `squirrel-setup` opened it. The setup page can then no longer be reached directly from the local network. Run `squirrel-setup` again.
 
-**Open again.** `squirrel-setup` on the server makes a new key, opens the firewall and prints the address and the key. On a server with an admin it asks for a confirmation first. This is the way back in when no admin can sign in. A new key ends all older sessions and tickets. The sign-in with a ticket adds or activates an admin; other users and `instanceOwner` stay as they are.
+**Open again.** `squirrel-setup` on the server makes a new key, opens the firewall and prints the link with the key (see "GET /setup") and the key. On a server with an admin it asks for a confirmation first. This is the way back in when no admin can sign in. A new key ends all older sessions and tickets. The sign-in with a ticket adds or activates an admin; other users and `instanceOwner` stay as they are.
 
 ## Endpoints
 
