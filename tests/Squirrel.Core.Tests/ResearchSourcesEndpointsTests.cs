@@ -143,6 +143,58 @@ public class ResearchSourcesEndpointsTests
     }
 
     [Fact]
+    public async Task A_kept_page_inside_a_repository_is_saved_and_not_the_repository()
+    {
+        var id = (await Start()).Id;
+        await Save("https://github.com/acme/widget");
+        var sid = await Suggest(id, "https://github.com/acme/widget/issues/12");
+
+        var itemId = Kept(await Keep(id, sid));
+
+        Assert.NotEqual("saved", itemId);
+        Assert.Equal("https://github.com/acme/widget/issues/12", (await captures.GetAsync(itemId, default))!.Url);
+    }
+
+    [Fact]
+    public async Task A_second_keep_after_a_failed_link_adds_the_link_and_renews_the_answer()
+    {
+        var id = (await Start()).Id;
+        var sid = await Suggest(id);
+        await Save("https://github.com/acme/widget");
+        var run = (await research.BeginRunAsync(id, default))!.Value;
+        await research.FinishRunAsync(id, run, new ResearchResult("Yes.", [], [], [], []), default);
+        // The state after a first call that stored its decision and then failed to link.
+        await research.DecideAsync(Mine, id, sid, SuggestionState.Kept, "saved", default);
+        queue.Messages.Clear();
+
+        Assert.Equal("saved", Kept(await Keep(id, sid)));
+        Assert.Equal("saved", Kept(await Keep(id, sid)));
+
+        Assert.Equal("saved", Assert.Single((await Read(id)).Sources).Id);
+        var job = Assert.Single(queue.Messages);
+        Assert.Equal((id, "research-run"), (job.ItemId, job.Kind));
+    }
+
+    [Fact]
+    public async Task A_keep_that_decides_on_another_item_first_leaves_no_second_item()
+    {
+        var id = (await Start()).Id;
+        var sid = await Suggest(id);
+        queue.Messages.Clear();
+        hooked.BeforeCreate = async _ =>
+        {
+            await Save("https://github.com/acme/widget");
+            Kept(await Keep(id, sid));
+            queue.Messages.Clear();
+        };
+
+        Assert.Equal("saved", Kept(await Keep(id, sid)));
+
+        Assert.Equal("saved", Assert.Single(await Items()).Id);
+        Assert.DoesNotContain(queue.Messages, m => m.Kind is null);
+    }
+
+    [Fact]
     public async Task An_address_the_user_saved_meanwhile_is_used_and_renews_the_answer()
     {
         var id = (await Start()).Id;

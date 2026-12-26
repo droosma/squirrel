@@ -397,7 +397,12 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
 
         if (suggestion.State == SuggestionState.Kept)
         {
-            await LinkAsync(owner, found, suggestion.ItemId!, ct);
+            // A missing link means that the first call failed after its decision, so its run is missing too.
+            if (await LinkAsync(owner, found, suggestion.ItemId!, ct))
+            {
+                await RequestRunAsync(id, CancellationToken.None);
+            }
+
             return new EndpointResult(200, new KeptSourceResponse(suggestion.ItemId!));
         }
 
@@ -429,6 +434,13 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
             }
 
             return decided is null ? NoSuggestion(suggestionId) : Decided("This source was skipped.");
+        }
+
+        // A parallel keep decided on another item: the one of this call would be a second item of the source.
+        if (made && decided.ItemId != itemId)
+        {
+            await items.DeleteAsync(scope, itemId, CancellationToken.None);
+            made = false;
         }
 
         await LinkAsync(owner, found, decided.ItemId!, CancellationToken.None);
