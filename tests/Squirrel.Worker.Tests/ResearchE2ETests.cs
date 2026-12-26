@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -17,6 +18,7 @@ namespace Squirrel.Tests;
 /// <summary>
 /// One research from a saved link to a kept answer: the real web host and the real worker on one Postgres database, with the queue between them.
 /// Claude Code and the page fetch are fakes. A worker stops during the run and during the chat turn, and the next worker finishes both.
+/// The second test follows a new source from the search to the renewed answer.
 /// </summary>
 [Trait("Backend", "Postgres")]
 public partial class ResearchE2ETests : IAsyncLifetime
@@ -36,7 +38,7 @@ public partial class ResearchE2ETests : IAsyncLifetime
 
     public Task DisposeAsync() => Task.CompletedTask;
 
-    private enum Call { Summary, Distil, Run, Chat }
+    private enum Call { Summary, Distil, Run, Chat, Search, Choice }
 
     /// <summary>Answers by the schema in the arguments. A held call does not end before the worker stops.</summary>
     private sealed partial class FakeClaude : IClaudeCli
@@ -47,13 +49,18 @@ public partial class ResearchE2ETests : IAsyncLifetime
 
         public Task Held => (held ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
 
+        public ConcurrentQueue<(Call Call, IReadOnlyList<string> Arguments, string Stdin)> Calls { get; } = new();
+
         public async Task<ClaudeCliResult> RunAsync(IReadOnlyList<string> arguments, string stdin, TimeSpan timeout, CancellationToken cancellationToken)
         {
             var schema = arguments[arguments.ToList().IndexOf("--json-schema") + 1];
             var call = schema.Contains("\"openQuestions\"") ? Call.Run
                 : schema.Contains("\"answered\"") ? Call.Chat
                 : schema.Contains("\"topics\"") ? Call.Distil
+                : schema.Contains("\"searches\"") ? Call.Search
+                : schema.Contains("\"choices\"") ? Call.Choice
                 : Call.Summary;
+            Calls.Enqueue((call, arguments, stdin));
             if (call == Hold)
             {
                 Hold = null;
@@ -74,6 +81,9 @@ public partial class ResearchE2ETests : IAsyncLifetime
                     openQuestions = new[] { "What does it cost?" },
                     answeredQuestions = Array.Empty<string>(),
                 },
+                // The second one is the whole question, which may not leave the server.
+                Call.Search => new { searches = new[] { SearchWords, "Can I run AI at home?" } },
+                Call.Choice => new { choices = ResultUrl().Matches(stdin).Select(m => new { url = m.Groups[1].Value, reason = "It measures the hardware." }).ToArray() },
                 Call.Chat => new { answer = "Nothing yet, start on your laptop [1].", citations = ids.Take(1).ToArray(), answered = true, kind = "one-source" },
                 Call.Distil => new
                 {
@@ -89,9 +99,12 @@ public partial class ResearchE2ETests : IAsyncLifetime
 
         [GeneratedRegex("\\{\"id\":\"([^\"]+)\",\"title\":")]
         private static partial Regex SourceId();
+
+        [GeneratedRegex("\\{\"url\":\"([^\"]+)\",\"title\":")]
+        private static partial Regex ResultUrl();
     }
 
-    private async Task<IHost> StartWorkerAsync(FakeClaude claude)
+    private async Task<IHost> StartWorkerAsync(FakeClaude claude, IReadOnlyList<ISourceSearch>? places = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -106,6 +119,11 @@ public partial class ResearchE2ETests : IAsyncLifetime
         builder.Services.AddSquirrelStorage(builder.Configuration);
         builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
         builder.Services.Replace(ServiceDescriptor.Singleton<IClaudeCli>(claude));
+        if (places is not null)
+        {
+            builder.Services.Replace(ServiceDescriptor.Singleton(places));
+        }
+
         // The first handler of a step wins.
         builder.Services.Insert(0, ServiceDescriptor.Singleton<IHandler>(new FakeHandler(PipelineSteps.Fetch, "FakeFetch", c =>
         {
