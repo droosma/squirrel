@@ -16,9 +16,10 @@
 # On a terminal, the script first lists the running containers that have Squirrel, whatever their tags, and the stopped
 # ones with the tag squirrel, names how to update each, and offers cancel (default) or a second install. Without a terminal
 # there is no menu: an install needs --yes.
-# A new install asks for the container id, the storage, the network, the nginx address, the port and the backup job, when
-# no variable gives them. It checks every value (also one from a variable), prints a summary without secrets and asks
-# "Continue? [y/N]" before it changes anything. --yes skips that question. The host name, the logins, the allowed users and
+# A new install finds its own defaults (find_defaults) and, on a terminal with cursor control of 60 by 18 or more, shows
+# them in a menu of its own (guided_install, D895): Install, Change or Cancel. Every other terminal gets text questions and
+# "Continue? [y/N]". Both check every value (also one from a variable) and change nothing before the answer. --yes skips
+# that question. The menu needs only bash, stty and, when it is there, tput. The host name, the logins, the allowed users and
 # the Claude token come from the SQUIRREL_* variables, else the install ends with a setup link for the browser.
 # Without --version, an install with --tarball takes the tag from the file name. Without --tarball it takes RELEASE_TAG,
 # else the newest GitHub Release.
@@ -34,21 +35,21 @@ set -euo pipefail
 APP="Squirrel"
 var_tags="${var_tags:-squirrel}"
 var_cpu="${var_cpu:-2}"
-var_ram="${var_ram:-4096}"
-var_swap="${var_swap:-512}"
-var_disk="${var_disk:-8}"
+var_ram="${var_ram:-3072}"
+var_swap="${var_swap:-1024}"
+var_disk="${var_disk:-16}"
 var_os="${var_os:-ubuntu}"
 var_version="${var_version:-24.04}"
 var_unprivileged="${var_unprivileged:-1}"
 var_hostname="${var_hostname:-squirrel}"
 var_ctid="${var_ctid:-}"                          # empty: the next free id
-var_storage="${var_storage:-}"                    # root disk; empty: ask, default local-lvm
+var_storage="${var_storage:-}"                    # root disk; empty: local-lvm, else the storage with the most room
 var_template_storage="${var_template_storage:-local}"
 var_bridge="${var_bridge:-vmbr0}"
 var_net="${var_net:-}"                            # dhcp (default) or a static address, for example 192.168.1.50/24
 var_gateway="${var_gateway:-}"
 var_backup="${var_backup:-ask}"                   # yes | no | ask: a vzdump job for the container (D37)
-var_backup_storage="${var_backup_storage:-local}"
+var_backup_storage="${var_backup_storage:-}"     # empty: a Proxmox Backup Server storage, else local
 var_backup_schedule="${var_backup_schedule:-03:00}"
 SQUIRREL_REPO="${SQUIRREL_REPO:-droosma/squirrel}"
 RELEASE_TAG=""   # build-ct.sh writes the tag here in the release file; empty in the repository
@@ -59,10 +60,26 @@ SKIP_PROVENANCE=0
 TARBALL=""
 TAG=""
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+UI_OPEN=0      # the menu owns the terminal
+UI_RESIZED=0
+UI_READING=0   # bash read puts the terminal back after a trap: a signal waits until the read is over
+UI_SIGNAL=""
+UI_ESC_WAIT=0.7   # an arrow key can arrive in parts on a slow line
+CHANGING=0     # the host is being changed
+PROGRESS=0     # the output goes to the log
+CTID=""
+LOG=""
+TICKER=""
+END_TEXT=""    # set when the install is done: leaving then prints it
 
-msg() { echo -e "\e[1;32m==>\e[0m $*"; }
-die() { echo -e "\e[1;31merror:\e[0m $*" >&2; exit 1; }
+# tint <SGR> <text>: the text in that colour, plain with NO_COLOR.
+tint() { if [ -n "${NO_COLOR:-}" ]; then printf '%s' "$2"; else printf '\e[%sm%s\e[0m' "$1" "$2"; fi; }
+msg() { echo "$(tint "1;32" "==>") $*"; }
+die() {
+    if [ "$PROGRESS" != 1 ]; then ui_close; fi
+    echo "$(tint "1;31" "error:") $*" >&2
+    exit 1
+}
 
 # Runs a Proxmox command, or prints it with --dry-run.
 pve() {
@@ -160,13 +177,27 @@ find_squirrel() {
     done < <(awk 'NR > 1 {print $1, $2, $NF}' <<<"$list") # the Lock column can be empty: the name is the last one
 }
 
-cancel() { msg "Cancelled: nothing changed"; exit 0; }
+cancel() { ui_close; msg "Cancelled: nothing changed"; exit 0; }
 
 # Names every Squirrel that is already on this host and how to update it. Returns for a second install, or exits 0.
 offer_existing() {
-    local found ctid name release answer
+    local found
     found="$(find_squirrel)"
     [ -n "$found" ] || return 0
+    if ui_capable; then offer_existing_menu "$found"; return 0; fi
+    list_existing "$found"
+    local answer
+    while :; do
+        read -r -p "[1] cancel, [2] install a second Squirrel (Enter: 1): " answer || cancel
+        case "$answer" in
+            "" | 1) cancel ;;
+            2) return 0 ;;
+        esac
+    done
+}
+
+list_existing() {
+    local ctid name release
     msg "$APP is already on this host:"
     while read -r ctid name release; do
         if [ "$release" = stopped ]; then
@@ -175,14 +206,25 @@ offer_existing() {
             echo "    LXC $ctid  $name  $release"
         fi
         update_help "$ctid"
-    done <<<"$found"
-    while :; do
-        read -r -p "[1] cancel, [2] install a second Squirrel (Enter: 1): " answer || cancel
-        case "$answer" in
-            "" | 1) cancel ;;
-            2) return 0 ;;
-        esac
-    done
+    done <<<"$1"
+}
+
+offer_existing_menu() {
+    local ctid name release
+    ui_open
+    UI_BODY=()
+    UI_NOTES=("Update one inside its container: pct enter <id>, then type: update")
+    while read -r ctid name release; do
+        if [ "$release" = stopped ]; then release="stopped: pct start $ctid"; fi
+        UI_BODY+=("LXC $ctid  $name  $release")
+    done <<<"$1"
+    ui_menu "$APP is already on this host" 0 "Cancel" "Install a second Squirrel" || UI_CHOICE=0
+    if [ "$UI_CHOICE" = 0 ]; then
+        ui_close
+        list_existing "$1"
+        cancel
+    fi
+    ui_close
 }
 
 # The two install scripts that run first in the container. They check the release, so they must not come from the
@@ -352,19 +394,150 @@ check_required() {
 }
 
 # The active storages that can hold a container disk, with their free space. pvesm gives KiB.
-choose_storage() {
-    local default=local-lvm
+find_storages() {
     STORAGES=""
-    if command -v pvesm >/dev/null; then
-        STORAGES="$(pvesm status --content rootdir </dev/null | awk 'NR > 1 && $3 == "active" {print $1, $6}')" || die "pvesm status failed"
-        [ -n "$STORAGES" ] || die "no active storage for containers: enable the content 'Container' on a storage"
-        grep -q "^$default " <<<"$STORAGES" || default="${STORAGES%% *}"
-        if [ -z "$var_storage" ] && [ -t 0 ]; then
+    command -v pvesm >/dev/null || return 0
+    STORAGES="$(pvesm status --content rootdir </dev/null | awk 'NR > 1 && $3 == "active" {print $1, $6}')" || die "pvesm status failed"
+    [ -n "$STORAGES" ] || die "no active storage for containers: enable the content 'Container' on a storage"
+}
+
+# The storages with room for the disk of $1 GB.
+roomy_storages() { awk -v need="$1" '$2 >= need * 1048576' <<<"$STORAGES"; }
+
+# local-lvm, else the storage with the most free space. Without Proxmox: local-lvm.
+default_storage() {
+    local roomy
+    if [ -z "$STORAGES" ]; then echo local-lvm; return; fi
+    roomy="$(roomy_storages "$var_disk")"
+    [ -n "$roomy" ] || return 1
+    if grep -q '^local-lvm ' <<<"$roomy"; then echo local-lvm; else sort -k2,2 -rn <<<"$roomy" | awk 'NR == 1 {print $1}'; fi
+}
+
+gb() { awk -v kib="$1" 'BEGIN {printf "%.1f GB", kib / 1048576}'; }
+
+# A typed storage must also have room. One from a variable wins, as long as it is active.
+valid_roomy_storage() {
+    valid_storage "$1" || return 1
+    [ -z "$STORAGES" ] || roomy_storages "$var_disk" | grep -q "^$1 " || reason "has less than $var_disk GB free"
+}
+
+choose_storage() {
+    local default check=valid_roomy_storage
+    if [ -n "$var_storage" ]; then
+        check=valid_storage
+        default="$var_storage"
+    else
+        default="$(default_storage)" || die "no active storage for containers has $var_disk GB free: free some space, or set var_disk. Nothing changed"
+        if [ -n "$STORAGES" ] && [ -t 0 ]; then
             echo "Storages for the container disk:"
-            awk '{printf "    %s  %.1f GB free\n", $1, $2 / 1048576}' <<<"$STORAGES"
+            roomy_storages "$var_disk" | while read -r name kib; do printf '    %s  %s free\n' "$name" "$(gb "$kib")"; done
         fi
     fi
-    prompt_valid var_storage "Storage" "$default" valid_storage
+    prompt_valid var_storage "Storage" "$default" "$check"
+}
+
+# The active storages for backups: "<name> <type>" per line.
+find_backup_storages() {
+    BACKUP_STORAGES=""
+    command -v pvesm >/dev/null || return 0
+    BACKUP_STORAGES="$(pvesm status --content backup </dev/null | awk 'NR > 1 && $3 == "active" {print $1, $2}')" || die "pvesm status failed"
+}
+
+# A backup of an old guest with this id would mix with the new ones. An unreadable storage is named.
+has_backups() {
+    local name list
+    while read -r name _; do
+        [ -n "$name" ] || continue
+        if ! list="$(pvesm list "$name" --content backup --vmid "$1" </dev/null 2>/dev/null)"; then
+            UNREAD="$name"
+            continue
+        fi
+        awk 'NR > 1 && $1 ~ /:/ {found = 1} END {exit !found}' <<<"$list" && return 0
+    done <<<"$BACKUP_STORAGES"
+    return 1
+}
+
+# Sets NEXT_ID: the next free id without backups. SKIPPED lists the free ids that have backups.
+find_ctid() {
+    local id tries=0
+    NEXT_ID="" SKIPPED="" UNREAD=""
+    command -v pvesh >/dev/null || return 0
+    id="$(pvesh get /cluster/nextid </dev/null)" || die "pvesh get /cluster/nextid failed"
+    id="${id//\"/}"
+    while has_backups "$id"; do
+        SKIPPED="${SKIPPED:+$SKIPPED, }$id"
+        while :; do
+            id=$((id + 1))
+            tries=$((tries + 1))
+            [ "$tries" -le 1000 ] || die "no free container id without backups: give var_ctid"
+            pvesh get /cluster/nextid --vmid "$id" >/dev/null 2>&1 </dev/null && break
+        done
+    done
+    NEXT_ID="$id"
+}
+
+# NGINX holds "<address> <ctid> <name>" per running container whose name or tags name nginx.
+find_nginx() {
+    local list ctid status name config address
+    NGINX=()
+    command -v pct >/dev/null || return 0
+    list="$(timeout 10 pct list </dev/null)" || return 0
+    while read -r ctid status name; do
+        [ "$status" = running ] || continue
+        config="$(timeout 5 pct config "$ctid" </dev/null)" || continue
+        [[ "${name,,} $(sed -n 's/^tags: *//p' <<<"${config,,}")" == *nginx* ]] || continue
+        address="$(sed -n 's/^net0:.*[ ,]ip=\([0-9.]*\)\/.*/\1/p' <<<"$config")"
+        if [ -z "$address" ]; then
+            address="$(timeout 5 pct exec "$ctid" -- hostname -I </dev/null)" || continue
+            address="$(tr ' ' '\n' <<<"$address" | grep -m 1 -E '^[0-9]+(\.[0-9]+){3}$')" || continue
+        fi
+        valid_ipv4 "$address" >/dev/null || continue
+        NGINX+=("$address $ctid $name")
+    done < <(awk 'NR > 1 {print $1, $2, $NF}' <<<"$list")
+}
+
+# A vzdump job that names its guests one by one does not get the new container.
+listed_backup_job() {
+    command -v pvesh >/dev/null || return 1
+    pvesh get /cluster/backup --output-format json </dev/null 2>/dev/null \
+        | sed 's/"[^"]*":{[^{}]*}//g' | tr '}' '\n' | grep '"vmid":' | grep -qv '"enabled":0'
+}
+
+# Reads only. Each value that no variable gives gets its default, and a note says where it came from.
+find_defaults() {
+    local available
+    find_storages
+    find_backup_storages
+    find_ctid
+    if [ -t 0 ] && [ -z "${SQUIRREL_NGINX_IP:-}" ]; then find_nginx; else NGINX=(); fi
+    PBS="$(awk '$2 == "pbs" {print $1; exit}' <<<"$BACKUP_STORAGES")"
+    var_backup_storage="${var_backup_storage:-${PBS:-local}}"
+    # Without a terminal, only a variable makes a backup job.
+    if [ "$var_backup" = ask ] && [ -t 0 ] && [ -n "$PBS" ]; then BACKUP_DEFAULT=yes; else BACKUP_DEFAULT=no; fi
+    AVAILABLE_MB=""
+    if command -v free >/dev/null; then
+        available="$(free -k 2>/dev/null | awk '$1 == "Mem:" {print $7}')" || available=""
+        if [ -n "$available" ]; then AVAILABLE_MB=$((available / 1024)); fi
+    fi
+    LISTED_JOB=0
+    if listed_backup_job; then LISTED_JOB=1; fi
+}
+
+# What the operator should know about the proposal. Sets NOTES.
+advice() {
+    local address="${SQUIRREL_NGINX_IP:-}" found ip ctid name
+    NOTES=()
+    if [ "$var_net" = dhcp ] || [ -z "$var_net" ]; then NOTES+=("DHCP: reserve the address, nginx needs it to stay."); fi
+    for found in "${NGINX[@]}"; do
+        read -r ip ctid name <<<"$found"
+        if [ "$ip" = "$address" ]; then NOTES+=("nginx: found in LXC $ctid ($name)."); break; fi
+    done
+    if [ -n "$AVAILABLE_MB" ] && [[ "$var_ram" =~ ^[0-9]+$ ]] && [ "$AVAILABLE_MB" -lt "$var_ram" ]; then
+        NOTES+=("This host has $AVAILABLE_MB MB memory available, less than the limit of $var_ram MB.")
+    fi
+    if [ "$LISTED_JOB" = 1 ]; then NOTES+=("A backup job here names its guests: it does not include Squirrel."); fi
+    if [ -n "$SKIPPED" ]; then NOTES+=("Id $SKIPPED is free but has backups, so it is skipped."); fi
+    if [ -n "$UNREAD" ]; then NOTES+=("The backups on storage $UNREAD could not be read."); fi
 }
 
 # check_content NAME CONTENT: the storage in the variable NAME is active and holds CONTENT. Without Proxmox: no check.
@@ -376,25 +549,37 @@ check_content() {
         || die "$1 is not an active storage with the content $2"
 }
 
-# Asks for the config on the host and writes it to an answers file (0600) for squirrel-install.sh.
+# Asks for the config on the host, with text questions.
 ask_config() {
-    local next=""
+    local found ip ctid name default_ip=""
     msg "Configuration (environment variables with the same names skip the questions)"
-    if command -v pvesh >/dev/null; then next="$(pvesh get /cluster/nextid </dev/null)" || die "pvesh get /cluster/nextid failed"; fi
-    prompt_valid var_ctid "Container id" "$next" valid_ctid
+    prompt_valid var_ctid "Container id" "$NEXT_ID" valid_ctid
     choose_storage
     check_content var_template_storage vztmpl
     prompt_valid var_net "Network: dhcp or a static address such as 192.168.1.50/24" dhcp valid_net
     # Without a terminal, check_required has asked for the gateway of a static address.
     if [ "$var_net" != dhcp ]; then prompt_valid var_gateway "Gateway" "" valid_ipv4; fi
-    prompt_valid SQUIRREL_NGINX_IP "nginx IP address (the only source the firewall lets in)" "" valid_ipv4
+    if [ "${#NGINX[@]}" -gt 0 ]; then
+        echo "nginx found on this host:"
+        for found in "${NGINX[@]}"; do
+            read -r ip ctid name <<<"$found"
+            echo "    $ip  LXC $ctid  $name"
+        done
+        if [ "${#NGINX[@]}" = 1 ]; then default_ip="${NGINX[0]%% *}"; fi
+    fi
+    prompt_valid SQUIRREL_NGINX_IP "nginx IP address (the only source the firewall lets in)" "$default_ip" valid_ipv4
     prompt_valid SQUIRREL_PORT "App port" 8080 valid_port
     # Only a client id from a variable asks for its secret: everything else is set in the setup page.
     if [ -n "${SQUIRREL_MS_CLIENT_ID:-}" ]; then prompt_valid SQUIRREL_MS_CLIENT_SECRET "Microsoft client secret" "" valid_secret secret; fi
     if [ -n "${SQUIRREL_GH_CLIENT_ID:-}" ]; then prompt_valid SQUIRREL_GH_CLIENT_SECRET "GitHub client secret" "" valid_secret secret; fi
     if [ "$var_backup" = ask ]; then var_backup=""; fi
-    prompt_valid var_backup "Daily vzdump backup job ($var_backup_schedule, storage $var_backup_storage): yes or no" no valid_backup
+    prompt_valid var_backup "Daily vzdump backup job ($var_backup_schedule, storage $var_backup_storage): yes or no" "$BACKUP_DEFAULT" valid_backup
     case "$var_backup" in y | Y | yes) check_content var_backup_storage backup ;; esac
+}
+
+# The answers file (0600) for squirrel-install.sh.
+write_answers() {
+    local var
     (
         umask 077
         for var in SQUIRREL_HOSTNAME SQUIRREL_NGINX_IP SQUIRREL_PORT SQUIRREL_ALLOWED_USERS SQUIRREL_MS_CLIENT_ID \
@@ -432,12 +617,14 @@ summary() {
     if [ -n "${SQUIRREL_ALLOWED_USERS:-}" ]; then row "Allowed users" "$SQUIRREL_ALLOWED_USERS"; fi
     row "Media" "${SQUIRREL_MEDIA:-off}"
     if [ -n "${SQUIRREL_CLAUDE_TOKEN:-}" ]; then row "Claude token" set; fi
-    row "Setup page" "$(needs_setup && echo "yes: the install ends with its address and key" || echo "no: login and allowed users are given")"
+    row "Setup page" "$(needs_setup && echo "yes: the install ends with its setup link" || echo "no: login and allowed users are given")"
     if [ -n "${SQUIRREL_AZURE_SPEECH_KEY:-}" ]; then row "Azure Speech key" set; fi
     case "$var_backup" in
         y | Y | yes) row "Backup job" "daily at $var_backup_schedule on $var_backup_storage" ;;
         *) row "Backup job" "none" ;;
     esac
+    advice
+    for name in "${NOTES[@]}"; do echo "    Note: $name"; done
 }
 
 # Nothing is created before this. --yes skips the question; without a terminal, start has asked for --yes.
@@ -560,6 +747,646 @@ backup_job() {
     esac
 }
 
+# --- The menu (D895): bash, ANSI codes, stty and, when it is there, tput. ---
+
+ui_size() {
+    local size
+    size="$(stty size 2>/dev/null)" || size="0 0"
+    read -r ROWS COLS <<<"$size"
+}
+
+# A terminal with cursor control, of 60 by 18 or more.
+ui_capable() {
+    [ -t 0 ] && [ -t 1 ] || return 1
+    case "${TERM:-dumb}" in dumb | unknown) return 1 ;; esac
+    if command -v tput >/dev/null; then tput cup 0 0 >/dev/null 2>&1 || return 1; fi
+    ui_size
+    [ "${COLS:-0}" -ge 60 ] && [ "${ROWS:-0}" -ge 18 ]
+}
+
+ui_theme() {
+    C_OFF="" C_GREEN="" C_BROWN="" C_MARK="" C_WARN=""
+    if [ -z "${NO_COLOR:-}" ]; then
+        C_OFF=$'\e[0m' C_GREEN=$'\e[38;5;64m' C_BROWN=$'\e[38;5;130m' C_MARK=$'\e[1;38;5;214m' C_WARN=$'\e[38;5;166m'
+    fi
+    case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+        *[Uu][Tt][Ff]-8* | *[Uu][Tt][Ff]8*) B_TL="╭" B_TR="╮" B_BL="╰" B_BR="╯" B_H="─" B_V="│" ;;
+        *) B_TL="+" B_TR="+" B_BL="+" B_BR="+" B_H="-" B_V="|" ;;
+    esac
+}
+
+ui_open() {
+    [ "$UI_OPEN" = 0 ] || return 0
+    UI_STTY="$(stty -g)"
+    UI_OPEN=1
+    exec 3>&1 4>&2 5<&0
+    ui_theme
+    stty -echo -icanon min 1 time 0
+    printf '\e[?1049h\e[?25l' >&3
+    trap 'UI_RESIZED=1' WINCH
+}
+
+# Gives the terminal back as it was. Safe to call twice, and when the terminal is gone.
+ui_close() {
+    [ "$UI_OPEN" = 1 ] || return 0
+    UI_OPEN=0
+    ticker_stop
+    exec 1>&3 2>&4
+    PROGRESS=0
+    printf '\e[0m\e[?25h\e[?1049l' 2>/dev/null || true
+    stty "$UI_STTY" <&5 2>/dev/null || true
+    trap - WINCH
+}
+
+# Sets KEY: up, down, enter, esc, back, clear, resize, other or the character.
+ui_key() {
+    local char next rc
+    while :; do
+        if [ "$UI_RESIZED" = 1 ]; then UI_RESIZED=0; KEY=resize; return 0; fi
+        rc=0
+        UI_READING=1
+        IFS= read -rsN1 -t 0.5 char || rc=$?
+        UI_READING=0
+        ui_signals
+        [ "$rc" != 0 ] || break
+        [ "$rc" -gt 128 ] || leave # no timeout: the keyboard is gone
+    done
+    case "$char" in
+        $'\e')
+            KEY=esc
+            UI_READING=1
+            if IFS= read -rsN1 -t "$UI_ESC_WAIT" next; then
+                KEY=other
+                if [[ "$next" == "[" || "$next" == O ]]; then
+                    while IFS= read -rsN1 -t "$UI_ESC_WAIT" next; do [[ "$next" != [A-Za-z~] ]] || break; done
+                    case "$next" in A) KEY=up ;; B) KEY=down ;; esac
+                fi
+            fi
+            UI_READING=0
+            ui_signals ;;
+        $'\n' | $'\r') KEY=enter ;;
+        $'\x7f' | $'\b') KEY=back ;;
+        $'\x15') KEY=clear ;;
+        *) KEY="$char" ;;
+    esac
+}
+
+# Keys typed before a screen is there must not choose anything on it.
+ui_drain() {
+    local char
+    UI_READING=1
+    while IFS= read -rsN1 -t 0.05 char; do :; done
+    UI_READING=0
+    ui_signals
+}
+
+ui_line() { local text="$1"; printf '%s' "${text:0:COLS-1}"; }
+
+ui_rule() { # ui_rule <left> <right>
+    local i line=""
+    for ((i = 0; i < COLS - 4; i++)); do line+="$B_H"; done
+    printf ' %s%s%s%s%s' "$C_BROWN" "$1" "$line" "$2" "$C_OFF"
+}
+
+# The title, with a small squirrel when the screen is high enough.
+ui_header() { # ui_header <title> <art: 0|1>
+    if [ "$2" = 1 ]; then
+        FRAME+=("$C_BROWN   _  (\\_/)$C_OFF")
+        FRAME+=("$C_BROWN  ((  (o.o)$C_OFF    $C_GREEN$(ui_line "$1")$C_OFF")
+        FRAME+=("$C_BROWN   \\__(\")(\")$C_OFF")
+    else
+        FRAME+=(" $C_GREEN$1$C_OFF")
+    fi
+}
+
+ui_box() { # ui_box <line...>
+    local line width=$((COLS - 6))
+    FRAME+=("$(ui_rule "$B_TL" "$B_TR")")
+    for line in "$@"; do
+        line="${line:0:width}"
+        FRAME+=(" $C_BROWN$B_V$C_OFF $line$(printf '%*s' $((width - ${#line})) '') $C_BROWN$B_V$C_OFF")
+    done
+    FRAME+=("$(ui_rule "$B_BL" "$B_BR")")
+}
+
+ui_paint() { # ui_paint <keys>: FRAME, with the keys on the last line.
+    local i out=$'\e[H\e[2J'
+    for ((i = 0; i < ${#FRAME[@]} && i < ROWS - 1; i++)); do out+="${FRAME[i]}"$'\r\n'; done
+    out+=$'\e['"$ROWS;1H $C_GREEN$(ui_line "$1")$C_OFF"
+    printf '%s' "$out" >&3
+}
+
+# UI_BODY in a box, then UI_NOTES, then the choices with the marked one.
+ui_menu_draw() { # ui_menu_draw <title> <marked> <item...>
+    local title="$1" mark="$2" note wrapped=() art=0 box=0 used shown first=0 i
+    shift 2
+    local items=("$@")
+    ui_size
+    FRAME=()
+    for note in "${UI_NOTES[@]}"; do
+        while IFS= read -r i; do wrapped+=("$i"); done < <(fold -s -w $((COLS - 4)) <<<"$note")
+    done
+    used=$((${#UI_BODY[@]} + ${#wrapped[@]} + ${#items[@]} + 2))
+    if [ "${#UI_BODY[@]}" -gt 0 ] && [ $((used + 2)) -le "$ROWS" ]; then box=1; used=$((used + 2)); fi
+    if [ $((used + 4)) -le "$ROWS" ]; then art=1; used=$((used + 4)); fi
+    ui_header "$title" "$art"
+    if [ "$box" = 1 ]; then
+        ui_box "${UI_BODY[@]}"
+    else
+        for i in "${UI_BODY[@]}"; do FRAME+=("  $(ui_line "$i")"); done
+    fi
+    shown=$((ROWS - 1 - ${#FRAME[@]}))
+    if [ "${#items[@]}" -lt "$shown" ]; then shown=${#items[@]}; fi
+    for i in "${wrapped[@]}"; do
+        [ $((${#FRAME[@]} + shown)) -lt $((ROWS - 1)) ] || break
+        FRAME+=("  $i")
+    done
+    if [ $((${#FRAME[@]} + shown)) -lt $((ROWS - 1)) ]; then FRAME+=(""); fi
+    shown=$((ROWS - 1 - ${#FRAME[@]}))
+    if [ "$mark" -ge "$shown" ]; then first=$((mark - shown + 1)); fi
+    for ((i = first; i < ${#items[@]} && i < first + shown; i++)); do
+        if [ "$i" = "$mark" ]; then
+            FRAME+=(" $C_MARK> $(ui_line "${items[i]}")$C_OFF")
+        else
+            FRAME+=("   $(ui_line "${items[i]}")")
+        fi
+    done
+    ui_paint "Up/Down or j/k move, letter jumps, Enter ok, Esc cancel"
+}
+
+# ui_menu <title> <marked> <item...>: sets UI_CHOICE, or returns 1 for Escape.
+ui_menu() {
+    local title="$1" mark="$2" i at
+    shift 2
+    ui_drain
+    while :; do
+        ui_menu_draw "$title" "$mark" "$@"
+        ui_key
+        case "$KEY" in
+            enter) UI_CHOICE=$mark; return 0 ;;
+            esc) return 1 ;;
+            up | k) mark=$(((mark + $# - 1) % $#)) ;;
+            down | j) mark=$(((mark + 1) % $#)) ;;
+            ?)
+                for ((i = 1; i <= $#; i++)); do
+                    at=$(((mark + i) % $#))
+                    local item="${*:at+1:1}"
+                    if [ "${item:0:1}" = "${KEY^^}" ] || [ "${item:0:1}" = "${KEY,,}" ]; then mark=$at; break; fi
+                done ;;
+        esac
+    done
+}
+
+# ui_input <title> <value> <check> [secret]: UI_NOTES says what to type. A bad value stays with the reason. Sets UI_VALUE, or
+# returns 1 for Escape.
+ui_input() {
+    local title="$1" value="$2" check="$3" why="" shown note
+    ui_drain
+    while :; do
+        ui_size
+        FRAME=()
+        ui_header "$title" 1
+        for note in "${UI_NOTES[@]}"; do
+            while IFS= read -r shown; do FRAME+=("  $shown"); done < <(fold -s -w $((COLS - 4)) <<<"$note")
+        done
+        shown="$value"
+        if [ -n "${4:-}" ]; then shown="${value//?/*}"; fi
+        if [ "${#shown}" -gt $((COLS - 8)) ]; then shown="${shown: -$((COLS - 8))}"; fi
+        ui_box "${shown}_"
+        if [ -n "$why" ]; then
+            while IFS= read -r shown; do FRAME+=(" $C_WARN$shown$C_OFF"); done < <(fold -s -w $((COLS - 4)) <<<"! $why")
+        fi
+        ui_paint "Enter ok, Backspace or Ctrl+U erase, Esc cancel"
+        ui_key
+        case "$KEY" in
+            esc) return 1 ;;
+            enter)
+                if why="$("$check" "$value")"; then UI_VALUE="$value"; return 0; fi ;;
+            back) value="${value%?}" why="" ;;
+            clear) value="" why="" ;;
+            up | down | resize | other) ;;
+            *) if [[ "$KEY" == [[:print:]] ]]; then value+="$KEY" why=""; fi ;;
+        esac
+    done
+}
+
+# ui_ask NAME <title> <check> <help> [secret]: a box for the variable NAME. Escape cancels.
+ui_ask() {
+    UI_NOTES=("$4")
+    ui_input "$2" "${!1:-}" "$3" "${5:-}" || cancel
+    printf -v "$1" '%s' "$UI_VALUE"
+}
+
+ui_pick() { # ui_pick <title> <current> <item...>: the first word of an item is its value. Sets UI_VALUE. Escape cancels.
+    local title="$1" current="$2" i=0 mark=0 item
+    shift 2
+    for item in "$@"; do
+        if [ "${item%% *}" = "$current" ]; then mark=$i; fi
+        i=$((i + 1))
+    done
+    UI_BODY=()
+    ui_menu "$title" "$mark" "$@" || cancel
+    UI_VALUE="${*:UI_CHOICE+1:1}"
+    UI_VALUE="${UI_VALUE%% *}"
+}
+
+ui_nginx() {
+    local found ip ctid name items=()
+    if [ "${#NGINX[@]}" -gt 1 ] || { [ "${#NGINX[@]}" = 1 ] && [ "${NGINX[0]%% *}" != "${SQUIRREL_NGINX_IP:-}" ]; }; then
+        for found in "${NGINX[@]}"; do
+            read -r ip ctid name <<<"$found"
+            items+=("$ip  LXC $ctid  $name")
+        done
+        UI_NOTES=("Only this address can reach Squirrel.")
+        ui_pick "Which nginx?" "${SQUIRREL_NGINX_IP:-}" "${items[@]}" "Another address"
+        if [ "$UI_VALUE" != Another ]; then SQUIRREL_NGINX_IP="$UI_VALUE"; return; fi
+    fi
+    local help="The IP address of your nginx. Only this address can reach Squirrel."
+    if [ "${#NGINX[@]}" = 0 ]; then help="No nginx container was found on this host. $help"; fi
+    ui_ask SQUIRREL_NGINX_IP "nginx address" valid_ipv4 "$help"
+}
+
+# Only what cannot be found, before the proposal.
+ask_missing() {
+    if [ -z "$var_ctid" ]; then var_ctid="$NEXT_ID"; fi
+    var_net="${var_net:-dhcp}"
+    SQUIRREL_PORT="${SQUIRREL_PORT:-8080}"
+    if [ "$var_backup" = ask ]; then var_backup="$BACKUP_DEFAULT"; fi
+    case "$var_backup" in y | Y) var_backup=yes ;; n | N) var_backup=no ;; esac
+    if [ -z "$var_storage" ]; then
+        var_storage="$(default_storage)" || die "no active storage for containers has $var_disk GB free: free some space, or set var_disk. Nothing changed"
+    else
+        check_valid var_storage "$var_storage" valid_storage
+    fi
+    if [ -n "$var_ctid" ]; then check_valid var_ctid "$var_ctid" valid_ctid; fi
+    if [ -z "${SQUIRREL_NGINX_IP:-}" ]; then
+        if [ "${#NGINX[@]}" = 1 ]; then SQUIRREL_NGINX_IP="${NGINX[0]%% *}"; else ui_nginx; fi
+    fi
+    if [ "$var_net" != dhcp ] && [ -z "$var_gateway" ]; then ui_ask var_gateway "Gateway" valid_ipv4 "The gateway of $var_net."; fi
+    if [ -n "${SQUIRREL_MS_CLIENT_ID:-}" ] && [ -z "${SQUIRREL_MS_CLIENT_SECRET:-}" ]; then
+        ui_ask SQUIRREL_MS_CLIENT_SECRET "Microsoft client secret" valid_secret "The secret of the client id that you gave." secret
+    fi
+    if [ -n "${SQUIRREL_GH_CLIENT_ID:-}" ] && [ -z "${SQUIRREL_GH_CLIENT_SECRET:-}" ]; then
+        ui_ask SQUIRREL_GH_CLIENT_SECRET "GitHub client secret" valid_secret "The secret of the client id that you gave." secret
+    fi
+}
+
+field() { printf '%-13s %s' "$1" "$2"; }
+
+backup_text() {
+    case "$var_backup" in
+        yes) echo "yes, $var_backup_schedule on $var_backup_storage" ;;
+        *) echo "no" ;;
+    esac
+}
+
+network_text() {
+    local net="$var_net"
+    [ "$net" != dhcp ] || net="DHCP"
+    echo "$net on $var_bridge${var_gateway:+, gw $var_gateway}"
+}
+
+proposal() {
+    local name id secret
+    advice
+    UI_NOTES=("${NOTES[@]}")
+    UI_BODY=(
+        "$(field Container "${var_ctid:-next free}, named $var_hostname")"
+        "$(field "CPU, memory" "$var_cpu cores, $var_ram MB, swap $var_swap MB")"
+        "$(field Disk "$var_disk GB on $var_storage, template $var_template_storage")"
+        "$(field Network "$(network_text)")"
+        "$(field nginx "$SQUIRREL_NGINX_IP, app port $SQUIRREL_PORT")"
+        "$(field "Daily backup" "$(backup_text)")"
+        "$(field Release "$TAG")"
+    )
+    if [ -n "${SQUIRREL_HOSTNAME:-}" ]; then UI_BODY+=("$(field "Public name" "$SQUIRREL_HOSTNAME")"); fi
+    for name in MS:Microsoft GH:GitHub; do
+        id="SQUIRREL_${name%:*}_CLIENT_ID" secret="SQUIRREL_${name%:*}_CLIENT_SECRET"
+        if [ -n "${!id:-}" ]; then UI_BODY+=("$(field "${name#*:}" "client id ${!id}, secret ${!secret:+set}")"); fi
+    done
+    if [ -n "${SQUIRREL_ALLOWED_USERS:-}" ]; then UI_BODY+=("$(field "Users" "$SQUIRREL_ALLOWED_USERS")"); fi
+    if [ -n "${SQUIRREL_MEDIA:-}" ]; then UI_BODY+=("$(field Media "$SQUIRREL_MEDIA")"); fi
+    if [ -n "${SQUIRREL_CLAUDE_TOKEN:-}" ]; then UI_BODY+=("$(field "Claude token" set)"); fi
+    if [ -n "${SQUIRREL_AZURE_SPEECH_KEY:-}" ]; then UI_BODY+=("$(field "Azure key" set)"); fi
+}
+
+valid_disk() {
+    valid_count "$1" || return 1
+    [ -z "$STORAGES" ] || [ -n "$(roomy_storages "$1")" ] || reason "no storage has $1 GB free"
+}
+
+change_disk() {
+    ui_ask var_disk "Disk" valid_disk "The size of the root disk in GB."
+    [ -z "$STORAGES" ] || roomy_storages "$var_disk" | grep -q "^$var_storage " || var_storage="$(default_storage)"
+}
+
+change_storage() {
+    local name kib items=()
+    while read -r name kib; do
+        if [ -n "$name" ]; then items+=("$name  $(gb "$kib") free"); fi
+    done <<<"$(roomy_storages "$var_disk")"
+    if [ "${#items[@]}" = 0 ]; then return; fi
+    UI_NOTES=("Storages with $var_disk GB or more free.")
+    ui_pick "Storage" "$var_storage" "${items[@]}"
+    var_storage="$UI_VALUE"
+}
+
+change_templates() {
+    local items=()
+    command -v pvesm >/dev/null || return 0
+    mapfile -t items < <(pvesm status --content vztmpl </dev/null | awk 'NR > 1 && $3 == "active" {print $1}')
+    if [ "${#items[@]}" = 0 ]; then return; fi
+    UI_NOTES=("The storage for the Ubuntu template.")
+    ui_pick "Template storage" "$var_template_storage" "${items[@]}"
+    var_template_storage="$UI_VALUE"
+}
+
+change_network() {
+    ui_ask var_net "Network" valid_net "dhcp, or a static address with its prefix such as 192.168.1.50/24."
+    if [ "$var_net" = dhcp ]; then var_gateway=""; else ui_ask var_gateway "Gateway" valid_ipv4 "The gateway of $var_net."; fi
+}
+
+change_backup() {
+    UI_NOTES=("A vzdump job for this container, every day. The backups hold secrets.")
+    ui_pick "Daily backup" "$var_backup" yes no
+    var_backup="$UI_VALUE"
+    if [ "$var_backup" = yes ] && [ -n "$BACKUP_STORAGES" ] && ! grep -q "^$var_backup_storage " <<<"$BACKUP_STORAGES"; then
+        var_backup_storage="${BACKUP_STORAGES%% *}"
+    fi
+}
+
+change_backup_storage() {
+    local items=()
+    if [ -z "$BACKUP_STORAGES" ]; then return; fi
+    mapfile -t items <<<"$BACKUP_STORAGES"
+    UI_NOTES=("The storage for the backups.")
+    ui_pick "Backup storage" "$var_backup_storage" "${items[@]}"
+    var_backup_storage="$UI_VALUE"
+}
+
+# The list of values: change one and come back, until Back.
+change_values() {
+    local mark=0 items
+    while :; do
+        items=(
+            "$(field "Container id" "$var_ctid")"
+            "$(field "Name" "$var_hostname")"
+            "$(field "Disk" "$var_disk GB")"
+            "$(field "Storage" "$var_storage")"
+            "$(field "Templates" "$var_template_storage")"
+            "$(field "Memory" "$var_ram MB")"
+            "$(field "Swap" "$var_swap MB")"
+            "$(field "CPU" "$var_cpu cores")"
+            "$(field "Network" "$var_net")"
+            "$(field "Bridge" "$var_bridge")"
+            "$(field "nginx" "$SQUIRREL_NGINX_IP")"
+            "$(field "Port" "$SQUIRREL_PORT")"
+            "$(field "Daily backup" "$var_backup")"
+            "$(field "Backup on" "$var_backup_storage")"
+            "$(field "Time" "$var_backup_schedule")"
+            "Back"
+        )
+        UI_BODY=() UI_NOTES=()
+        ui_menu "Change" "$mark" "${items[@]}" || cancel
+        mark=$UI_CHOICE
+        case "$mark" in
+            0) ui_ask var_ctid "Container id" valid_ctid "A number of 100 or more that no VM or container has." ;;
+            1) ui_ask var_hostname "Name" valid_host "The host name of the container." ;;
+            2) change_disk ;;
+            3) change_storage ;;
+            4) change_templates ;;
+            5) ui_ask var_ram "Memory" valid_count "In MB. Claude Code and PostgreSQL share it." ;;
+            6) ui_ask var_swap "Swap" valid_swap "In MB." ;;
+            7) ui_ask var_cpu "CPU" valid_count "The number of cores." ;;
+            8) change_network ;;
+            9) ui_ask var_bridge "Bridge" valid_bridge "The network bridge of this host." ;;
+            10) ui_nginx ;;
+            11) ui_ask SQUIRREL_PORT "Port" valid_port "The port that nginx connects to." ;;
+            12) change_backup ;;
+            13) change_backup_storage ;;
+            14) ui_ask var_backup_schedule "Backup time" valid_schedule "A Proxmox schedule such as 03:00 or sat 02:00." ;;
+            *) return 0 ;;
+        esac
+    done
+}
+
+review() {
+    while :; do
+        proposal
+        ui_menu "Install Squirrel: a new container with these values" 0 "Install" "Change" "Cancel" || cancel
+        case "$UI_CHOICE" in
+            0) return 0 ;;
+            1) change_values ;;
+            *) cancel ;;
+        esac
+    done
+}
+
+# --- Progress (screen 4): the output goes to the log, the screen shows the steps. ---
+
+progress_draw() { # progress_draw <number of the step that runs>
+    local i mark
+    ui_size
+    FRAME=()
+    ui_header "Installing Squirrel in LXC ${CTID:-$var_ctid}" 1
+    FRAME+=("")
+    for i in "${!STEPS[@]}"; do
+        if [ "$i" -lt "$1" ]; then mark="[done]"; elif [ "$i" = "$1" ]; then mark="[ >> ]"; else mark="[    ]"; fi
+        FRAME+=("  $mark ${STEPS[i]}")
+    done
+    FRAME+=("" "  Log: $LOG" "")
+    ui_paint "This takes some minutes. Ctrl+C stops."
+}
+
+ticker_start() {
+    local row=$((${#FRAME[@]} + 1))
+    (
+        while sleep 1; do
+            line="$(tail -n 1 "$LOG" | tr -cd '[:print:]')"
+            printf '\e[%d;1H\e[2K  %s' "$row" "${line:0:COLS-4}" >&3
+        done
+    ) &
+    TICKER=$!
+}
+
+ticker_stop() {
+    [ -n "$TICKER" ] || return 0
+    kill "$TICKER" 2>/dev/null || true
+    wait "$TICKER" 2>/dev/null || true
+    TICKER=""
+}
+
+step() { # step <number> <command...>
+    local number="$1"; shift
+    ticker_stop
+    progress_draw "$number"
+    ticker_start
+    "$@" </dev/null
+}
+
+# Keeps the lines with the setup address and key for the last screen. The key does not go to the log.
+keep_key() {
+    local line
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        case "$line" in *"#key="* | *"Address: "* | *"Key: "* | *"link works"*) printf '%s\n' "$line" >> "$WORK/setup" ;; esac
+        case "$line" in
+            *"#key="* | *"Key: "*) echo "    (the setup key is not written to the log)" ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done
+}
+
+install_keeping_key() { install_in_container 2>&1 | keep_key; }
+
+remove_help() {
+    if [ -n "$CTID" ]; then echo "Look inside with 'pct enter $CTID', or remove the container with 'pct stop $CTID; pct destroy $CTID'"; fi
+}
+
+failed() { # failed <what>: after the menu closed, the last lines of the log and the way back.
+    echo "$1. The last lines of $LOG:"
+    tail -n 15 "$LOG" | sed 's/^/    /'
+    remove_help
+}
+
+install_with_progress() {
+    LOG="$(mktemp "${TMPDIR:-/tmp}/squirrel-install-XXXXXX.log")"
+    STEPS=("Get the Ubuntu template" "Create and start the container" "Install Squirrel in it" "Set the backup job")
+    : > "$WORK/setup"
+    CHANGING=1 PROGRESS=1
+    exec >>"$LOG" 2>&1
+    step 0 select_template
+    step 1 build_container
+    step 2 install_keeping_key
+    step 3 backup_job
+    ticker_stop
+    exec 1>&3 2>&4
+    PROGRESS=0 CHANGING=0
+}
+
+# The setup link, large and alone. Without a link (an installer before #896): the address and the key.
+end_text() {
+    local link
+    link="$(grep -o 'https\?://[^ ]*#key=[^ ]*' "$WORK/setup" | tail -n 1)" || link=""
+    echo "$APP is installed in LXC $CTID."
+    echo
+    if [ -n "$link" ]; then
+        echo "Open this link to set it up:"
+        echo
+        echo "$link"
+        echo
+        grep 'link works' "$WORK/setup" | sed 's/^ *//' || true
+    elif grep -q 'Key: ' "$WORK/setup"; then
+        echo "Open the address and enter the key to set it up:"
+        echo
+        sed -n 's/^ *\(Address:\|Key:\) */\1 /p' "$WORK/setup"
+        echo
+    fi
+    echo "Point nginx at the container address, port $SQUIRREL_PORT."
+    echo "Update later:  pct enter $CTID   then type: update"
+}
+
+# Closes the menu. After an install, the last screen is printed again in the normal screen.
+leave() {
+    [ -n "$END_TEXT" ] || cancel
+    ui_close
+    printf '\n%s\n' "$END_TEXT"
+    exit 0
+}
+
+end_screen() {
+    END_TEXT="$(end_text)"
+    if [ "$ASSUME_YES" = 0 ]; then
+        ui_drain
+        while :; do
+            ui_size
+            printf '\e[H\e[2J%s%s%s\r\n\r\n' "$C_GREEN" "Done" "$C_OFF" >&3
+            printf '%s\n' "$END_TEXT" >&3
+            printf '\r\nEnter closes this screen.' >&3
+            ui_key
+            case "$KEY" in enter | esc) break ;; esac
+        done
+    fi
+    leave
+}
+
+run_install() {
+    select_template
+    build_container
+    msg "Installing $APP in LXC $CTID"
+    install_in_container
+    backup_job
+}
+
+guided_install() {
+    ui_open
+    ask_missing
+    if [ "$ASSUME_YES" = 0 ]; then review; fi
+    check_content var_template_storage vztmpl
+    if [ "$var_backup" = yes ]; then check_content var_backup_storage backup; fi
+    write_answers
+    if [ "$DRY_RUN" = 1 ]; then
+        ui_close
+        summary
+        run_install
+        return
+    fi
+    install_with_progress
+    end_screen
+}
+
+text_install() {
+    ask_config
+    write_answers
+    summary
+    confirm
+    CHANGING=1
+    run_install
+    msg "$APP is installed in LXC $CTID. Shell: pct enter $CTID. Status: pct exec $CTID -- /usr/local/bin/squirrel-status"
+    echo "    Point nginx at the container address, port ${SQUIRREL_PORT}. See deploy/proxmox/README.md."
+    if needs_setup; then
+        echo "    Finish in the browser: open the setup link above. A new link: pct exec $CTID -- /usr/local/bin/squirrel-setup"
+    fi
+    update_help "$CTID"
+}
+
+# Every way out ends here: the terminal comes back first.
+on_exit() {
+    local rc=$? menu=$UI_OPEN
+    set +e
+    ui_close
+    if [ "$rc" != 0 ] && [ "$menu" = 1 ] && [ "$CHANGING" = 1 ]; then failed "The install failed"; fi
+    rm -rf "$WORK"
+}
+
+interrupted() {
+    local menu=$UI_OPEN
+    [ -z "$END_TEXT" ] || leave
+    ui_close
+    [ "$CHANGING" = 1 ] || cancel
+    CHANGING=0
+    if [ "$menu" = 1 ]; then failed "Stopped"; else echo "Stopped. $(remove_help)"; fi
+    exit 130
+}
+
+hung_up() {
+    ui_close 2>/dev/null
+    exit 129
+}
+
+# A signal that arrived during a key read.
+ui_signals() {
+    case "$UI_SIGNAL" in
+        INT) interrupted ;;
+        HUP) hung_up ;;
+    esac
+}
+
+on_signal() { # on_signal <INT or HUP>
+    UI_SIGNAL="$1"
+    [ "$UI_READING" = 1 ] || ui_signals
+}
+
 start() {
     if [ ! -t 0 ]; then
         check_env
@@ -574,21 +1401,17 @@ start() {
     TAG="${TAG:-$RELEASE_TAG}"
     if [ -z "$TAG" ]; then TAG="$(latest_tag)"; fi
     get_scripts
-    ask_config
-    summary
-    confirm
-    select_template
-    build_container
-    msg "Installing $APP in LXC $CTID"
-    install_in_container
-    backup_job
-    msg "$APP is installed in LXC $CTID. Shell: pct enter $CTID. Status: pct exec $CTID -- /usr/local/bin/squirrel-status"
-    echo "    Point nginx at the container address, port ${SQUIRREL_PORT}. See deploy/proxmox/README.md."
-    if needs_setup; then
-        echo "    Finish in the browser: open the setup link above. A new link: pct exec $CTID -- /usr/local/bin/squirrel-setup"
-    fi
-    update_help "$CTID"
+    find_defaults
+    if ui_capable; then guided_install; else text_install; fi
 }
 
+trap on_exit EXIT
+trap 'on_signal INT' INT TERM
+trap 'on_signal HUP' HUP
 parse_args "$@"
-start
+# With curl ... | bash, standard input is the script: the keys come from the terminal.
+if [ ! -t 0 ] && [ -p /dev/stdin ] && [ -z "${BASH_SOURCE[0]:-}${BASH_EXECUTION_STRING:-}" ] && { : </dev/tty; } 2>/dev/null; then
+    start </dev/tty
+else
+    start
+fi
