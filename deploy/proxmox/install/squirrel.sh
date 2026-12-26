@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Squirrel operations inside the LXC (DESIGN.md D33, D34, D37). Installed as /usr/local/lib/squirrel/squirrel.sh.
 # Run it through the links update (/usr/bin/update, the same as squirrel-update), squirrel-update, squirrel-rollback, squirrel-status, squirrel-backup, squirrel-os-upgrade,
-# squirrel-setup, squirrel-export (also /usr/bin/squirrel-export), or as: squirrel.sh <update|fetch|rollback|status|backup|os-upgrade|setup|export> [args].
+# squirrel-setup, squirrel-export and squirrel-import (both also in /usr/bin), or as: squirrel.sh <update|fetch|rollback|status|backup|os-upgrade|setup|export|import> [args].
 #
 #   update [--version <tag> | --from <tarball>] [--skip-provenance]   (root; the output is also in /var/log/squirrel/update.log)
 #                         It waits until no job runs, makes a backup, then installs. A closed terminal stops it with nothing
@@ -21,6 +21,9 @@
 #   squirrel.sh close-setup    closes that port again (the request of the web host)
 #   squirrel-export [<file>]   (root) writes the database, the settings key and the values of the env files into one file that a
 #                         password protects (default: /root/squirrel-<yyyymmdd-hhmmss>.squirrel). It never overwrites a file.
+#   squirrel-import [--replace] <file>   (root) puts that file in place on this server (D881). The new database is made next to the
+#                         old one; then the services stop and both are swapped. An error puts the old data and settings back.
+#                         A server with items or an admin is refused without --replace and the typed word "replace".
 #   squirrel.sh setup-expire   closes it when it has been open for 24 hours (squirrel-setup-close.timer runs it)
 #   squirrel.sh requests  runs the root actions that the web host asked for (squirrel-requests.service runs it, D121)
 #   squirrel.sh wait-quiet <seconds>   waits until no job runs, so an update does not cut one off (0 = check once).
@@ -46,7 +49,7 @@ BACKUP_DIR=/var/backups/squirrel
 LIB_DIR=/usr/local/lib/squirrel
 KEEP_RELEASES=3
 KEEP_BACKUPS="${SQUIRREL_KEEP_BACKUPS:-14}"
-COMMANDS="update rollback status backup os-upgrade setup export"
+COMMANDS="update rollback status backup os-upgrade setup export import"
 SERVICES="squirrel-web squirrel-worker"
 UPDATE_LOG=/var/log/squirrel/update.log
 UPDATE_LOCK=/run/squirrel-update.lock
@@ -317,6 +320,7 @@ install_tools() {
     # pct enter and pct exec have no /usr/local/bin in their PATH.
     ln -sfn "$LIB_DIR/squirrel.sh" /usr/bin/update
     ln -sfn "$LIB_DIR/squirrel.sh" /usr/bin/squirrel-export
+    ln -sfn "$LIB_DIR/squirrel.sh" /usr/bin/squirrel-import
     ln -sfn "$LIB_DIR/squirrel-ytdlp-update.sh" /usr/local/bin/squirrel-ytdlp-update
     ln -sfn "$LIB_DIR/squirrel-media-selftest.sh" /usr/local/bin/squirrel-media-selftest
     ln -sfn "$LIB_DIR/squirrel-browser-selftest.sh" /usr/local/bin/squirrel-browser-selftest
@@ -690,6 +694,7 @@ wait_healthy() {
         sleep 2
     done
     curl -sS "http://127.0.0.1:${SQUIRREL_PORT:-8080}/health" >&2 || true
+    echo >&2
     return 1
 }
 
@@ -720,19 +725,22 @@ SQL
 }
 
 # The migration bundle runs as the database owner role (INST-2). Its connection string is in a root-only file.
+# migrate <release> [<database>]
 migrate() {
-    local release="$1" connection
+    local release="$1" database="${2:-squirrel}" connection
     [ -r "$MIGRATE_ENV" ] || die "$MIGRATE_ENV is missing. Run squirrel-install.sh first."
     connection="$(sed -n "s/^Postgres__ConnectionString_Owner='\(.*\)'$/\1/p" "$MIGRATE_ENV")"
     [ -n "$connection" ] || die "$MIGRATE_ENV has no Postgres__ConnectionString_Owner"
+    connection="${connection/Database=squirrel;/Database=$database;}"
     # In the environment, not argv: any user can read /proc/<pid>/cmdline. The design-time factory reads this variable.
     Postgres__ConnectionString="$connection" "$ROOT/releases/$release/efbundle"
 }
 
 # The services' role squirrel_app gets data access only: no DDL, and the migration history is read-only (INST-2).
-# Runs after every migration, so new tables are covered.
+# Runs after every migration, so new tables are covered. Without arguments as postgres on "squirrel", else with the given psql.
 grant_app_role() {
-    su -s /bin/sh postgres -c "psql -q -v ON_ERROR_STOP=1 -d squirrel" <<'SQL'
+    if [ $# = 0 ]; then set -- su -s /bin/sh postgres -c "psql -q -v ON_ERROR_STOP=1 -d squirrel"; fi
+    "$@" <<'SQL'
 GRANT USAGE ON SCHEMA public TO squirrel_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO squirrel_app;
 GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO squirrel_app;
@@ -1040,14 +1048,17 @@ Media__AzureSpeech__Key $WORKER_ENV
 EOF
 }
 
+# read_password [open]: "open" asks once, for a file that exists.
 read_password() {
-    local LC_ALL=C.UTF-8 again=""
+    local LC_ALL=C.UTF-8 again="" prompt="Password for the export (at least $EXPORT_MIN_PASSWORD characters): "
+    if [ "${1:-}" = open ]; then prompt="Password of the export: "; fi
     if [ -t 0 ]; then
-        IFS= read -r -s -p "Password for the export (at least $EXPORT_MIN_PASSWORD characters): " EXPORT_PASSWORD || die "no password"
+        IFS= read -r -s -p "$prompt" EXPORT_PASSWORD || die "no password"
         echo >&2
     else
         IFS= read -r EXPORT_PASSWORD || [ -n "$EXPORT_PASSWORD" ] || die "no password on standard input"
     fi
+    if [ "${1:-}" = open ]; then return 0; fi
     [ "${#EXPORT_PASSWORD}" -ge "$EXPORT_MIN_PASSWORD" ] || die "the password must have at least $EXPORT_MIN_PASSWORD characters"
     if [ -t 0 ]; then
         IFS= read -r -s -p "The same password again: " again || die "no password"
@@ -1142,6 +1153,329 @@ Keep the file and the password safe, and delete each copy after the move.
 EOF
 }
 
+IMPORT_SAVE_DIR=/var/backups/squirrel-import
+IMPORT_PARTS="database.dump files.env manifest.json settings.key"
+# The names of files.env (D880), by the env file that holds them on this server.
+IMPORT_WEB_NAMES="SQUIRREL_HOSTNAME|Auth__Microsoft__ClientId|Auth__Microsoft__ClientSecret|Auth__GitHub__ClientId|Auth__GitHub__ClientSecret|Auth__AllowedUsers|Auth__ExtensionOrigins"
+IMPORT_WORKER_NAMES="Knowledge__Owner|Media__Enabled|Media__Transcriber|Media__AzureSpeech__Endpoint|Media__AzureSpeech__Key"
+IMPORT_CLAUDE_NAMES="CLAUDE_CODE_OAUTH_TOKEN"
+
+postgres_sql() { su -s /bin/sh postgres -c "psql -XtAq -v ON_ERROR_STOP=1 -d ${2:-postgres}" <<< "$1"; }
+
+# The owner role squirrel, never postgres: the database of an export can hold SQL. Needs OWNER_PASSWORD.
+owner_psql() { PGPASSWORD="$OWNER_PASSWORD" psql -h 127.0.0.1 -U squirrel -X -q -t -A -v ON_ERROR_STOP=1 -d "$1"; }
+
+# pg_dump puts a random token in its \restrict lines.
+schema_of() { PGPASSWORD="$OWNER_PASSWORD" pg_dump -h 127.0.0.1 -U squirrel --schema-only "$1" | sed '/^\\\(un\)\{0,1\}restrict /d'; }
+
+drop_database() { su -s /bin/sh postgres -c "PGOPTIONS='-c client_min_messages=warning' dropdb --if-exists --force $1"; }
+
+create_database() {
+    drop_database "$1"
+    su -s /bin/sh postgres -c "createdb -O squirrel -E UTF8 -T template0 --locale=C.UTF-8 $1"
+    postgres_sql "REVOKE ALL ON DATABASE $1 FROM PUBLIC; GRANT CONNECT ON DATABASE $1 TO squirrel_app"
+}
+
+# "items topics users research admins" of this server.
+server_numbers() {
+    postgres_sql "SELECT concat_ws(' ', (SELECT count(*) FROM captures), (SELECT count(*) FROM topics), (SELECT count(*) FROM users),
+        (SELECT count(*) FROM researches), (SELECT count(*) FROM users WHERE role = 'admin'))" squirrel
+}
+
+# Decrypts <file> into <work>/parts. The tar is read by these four names only: tar writes no path of its own.
+open_export() {
+    local file="$1" work="$2" tar="$2/export.tar" name
+    mkdir "$work/parts" "$work/gnupg"
+    gpg --homedir "$work/gnupg" --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" \
+        3< <(printf '%s\n' "$EXPORT_PASSWORD") > "$tar" 2>/dev/null \
+        || die "cannot open $file: the password is wrong or the file is damaged. Nothing was changed"
+    if [ "$(tar -tf "$tar" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')" != "$IMPORT_PARTS " ] \
+        || [ "$(tar -tvf "$tar" 2>/dev/null | cut -c 1 | tr -d '\n')" != ---- ]; then
+        die "$file is not a Squirrel export: it must hold the files $IMPORT_PARTS and nothing else. Nothing was changed"
+    fi
+    for name in $IMPORT_PARTS; do
+        tar -xOf "$tar" "$name" > "$work/parts/$name" || die "cannot read $name of $file. Nothing was changed"
+    done
+    rm -f "$tar"
+}
+
+# The version of this release is older than $1. A pre-release is older than its release.
+is_newer_release() {
+    local theirs="${1//-/\~}" ours="${2//-/\~}"
+    [ "$theirs" != "$ours" ] && [ "$(printf '%s\n%s\n' "$theirs" "$ours" | sort -V | tail -n 1)" = "$theirs" ]
+}
+
+# Checks the manifest, the key and the values. Sets IMPORT_VERSION and IMPORT_NUMBERS ("items topics users research").
+check_export() {
+    local parts="$1" format migration ours line name value seen=" "
+    format="$(jq -r '.format' "$parts/manifest.json" 2>/dev/null)" || die "the manifest of the export cannot be read. Nothing was changed"
+    [ "$format" = 1 ] || die "the export has another format than this Squirrel reads (1). Run: update, then import again. Nothing was changed"
+    jq -e '(.version | type == "string" and test("^[A-Za-z0-9._+-]+$")) and (.lastMigration | type == "string" and test("^[0-9]+_[A-Za-z0-9_]+$"))
+        and ([.items, .topics, .users, .research] | all(type == "number" and . >= 0 and . == floor))' "$parts/manifest.json" >/dev/null 2>&1 \
+        || die "the manifest of the export is not complete. Nothing was changed"
+    IMPORT_VERSION="$(jq -r .version "$parts/manifest.json")"
+    IMPORT_NUMBERS="$(jq -r '"\(.items) \(.topics) \(.users) \(.research)"' "$parts/manifest.json")"
+    migration="$(jq -r .lastMigration "$parts/manifest.json")"
+    ours="$(postgres_sql 'SELECT max(migration_id COLLATE "C") FROM "__EFMigrationsHistory"' squirrel)"
+    if is_newer_release "$IMPORT_VERSION" "$(current_version)" || [[ "$migration" > "$ours" ]]; then
+        die "the export is from a newer Squirrel ($IMPORT_VERSION, this server has $(current_version)): update this server first. Run: update. Nothing was changed"
+    fi
+    [ "$(stat -c %s "$parts/settings.key")" = 32 ] || die "the settings key of the export is not 32 bytes. Nothing was changed"
+    # The values are data: the env files are sourced, so only what the installer accepts goes in.
+    while IFS= read -r line || [ -n "$line" ]; do
+        [[ "$line" =~ ^([A-Za-z_]+)=\'([^\'[:cntrl:]]*)\'$ ]] || die "files.env of the export has a line that is not NAME='value'. Nothing was changed"
+        name="${BASH_REMATCH[1]}" value="${BASH_REMATCH[2]}"
+        [[ "|$IMPORT_WEB_NAMES|$IMPORT_WORKER_NAMES|$IMPORT_CLAUDE_NAMES|" == *"|$name|"* && "$seen" != *" $name "* ]] \
+            || die "files.env of the export has an unknown or repeated name ($name). Nothing was changed"
+        seen="$seen$name "
+        case "$name" in
+            SQUIRREL_HOSTNAME) [[ "$value" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "SQUIRREL_HOSTNAME of the export is not a host name. Nothing was changed" ;;
+            Media__Enabled) [[ "$value" =~ ^(true|false)$ ]] || die "Media__Enabled of the export must be true or false. Nothing was changed" ;;
+        esac
+    done < "$parts/files.env"
+}
+
+show_numbers() {
+    local version="$1" here_version="$2" items topics users research here_items here_topics here_users here_research
+    read -r items topics users research <<< "$3"
+    read -r here_items here_topics here_users here_research _ <<< "$4"
+    echo
+    printf '%-10s %-20s %s\n' "" "In the export" "On this server" \
+        Squirrel "$version" "$here_version" Items "$items" "$here_items" Topics "$topics" "$here_topics" \
+        Users "$users" "$here_users" Research "$research" "$here_research"
+    echo
+}
+
+# import_migrate <release> <database> <log>: the output of the bundle only on a failure.
+import_migrate() {
+    if ! migrate "$1" "$2" > "$3" 2>&1; then
+        tail -n 20 "$3" >&2
+        die "the database migrations failed. Nothing was changed"
+    fi
+}
+
+# Makes the new database next to the one in use, with the schema of a fresh install of this release.
+prepare_database() {
+    local parts="$1" work="$2" release numbers
+    release="$(current_version)"
+    log "Restoring into a new database (the old one stays in use)"
+    create_database squirrel_import
+    PGPASSWORD="$OWNER_PASSWORD" pg_restore -h 127.0.0.1 -U squirrel --no-owner --no-privileges --exit-on-error -d squirrel_import "$parts/database.dump" \
+        || die "the database of the export cannot be restored. Nothing was changed"
+    log "Applying database migrations"
+    import_migrate "$release" squirrel_import "$work/migrate.log"
+    grant_app_role owner_psql squirrel_import
+    create_database squirrel_schema
+    import_migrate "$release" squirrel_schema "$work/migrate.log"
+    grant_app_role owner_psql squirrel_schema
+    schema_of squirrel_schema > "$work/schema.expected"
+    schema_of squirrel_import > "$work/schema.import"
+    if ! diff "$work/schema.expected" "$work/schema.import" > "$work/schema.diff"; then
+        head -n 20 "$work/schema.diff" >&2
+        die "the database of the export differs from a fresh install of this release. Nothing was changed"
+    fi
+    drop_database squirrel_schema
+    numbers="$(owner_psql squirrel_import <<< "SELECT concat_ws(' ', (SELECT count(*) FROM captures), (SELECT count(*) FROM topics),
+        (SELECT count(*) FROM users), (SELECT count(*) FROM researches))")"
+    [ "$numbers" = "$IMPORT_NUMBERS" ] \
+        || die "the restored database holds other numbers ($numbers) than the manifest ($IMPORT_NUMBERS). Nothing was changed"
+    # A job that ran on the old server starts again. Its workers and an open setup stay behind.
+    owner_psql squirrel_import <<'SQL'
+UPDATE queue_jobs SET lease_token = NULL, visible_at = now() WHERE lease_token IS NOT NULL AND poisoned_at IS NULL;
+DELETE FROM worker_heartbeats;
+UPDATE setup_state SET key_hash = NULL, key_expires_at = NULL, epoch = NULL, reopened = FALSE;
+SQL
+}
+
+# stage_env <env file> <names> (stdin: the new lines): writes <env file>.import with the owner and mode of the file.
+stage_env() {
+    cp -p "$1" "$1.import"
+    { grep -vE "^($2)=" "$1" || true; cat; } > "$1.import"
+}
+
+# Writes the line NAME='value' of <target> when files.env holds <name>.
+take() { local value; value="$(file_value "$1" "$2")"; if [ -n "$value" ]; then printf "%s='%s'\n" "${3:-$2}" "$value"; fi; }
+
+# The new env files and key, next to the live ones. The nginx address, the port, the passwords and the paths stay.
+stage_files() {
+    local parts="$1" values="$1/files.env" host name
+    host="$(file_value "$values" SQUIRREL_HOSTNAME)"
+    {
+        take "$values" SQUIRREL_HOSTNAME
+        if [ -n "$host" ]; then echo "AllowedHosts='$host;localhost;127.0.0.1'"; else echo "AllowedHosts='*'"; fi
+        for name in Microsoft__ClientId:MS_CLIENT_ID Microsoft__ClientSecret:MS_CLIENT_SECRET GitHub__ClientId:GH_CLIENT_ID \
+            GitHub__ClientSecret:GH_CLIENT_SECRET AllowedUsers:ALLOWED_USERS ExtensionOrigins:EXTENSION_ORIGINS; do
+            take "$values" "Auth__${name%:*}" "SQUIRREL_${name#*:}"
+            take "$values" "Auth__${name%:*}"
+        done
+    } | stage_env "$ENV_FILE" "$IMPORT_WEB_NAMES|AllowedHosts|SQUIRREL_(MS_CLIENT_ID|MS_CLIENT_SECRET|GH_CLIENT_ID|GH_CLIENT_SECRET|ALLOWED_USERS|EXTENSION_ORIGINS)"
+    {
+        for name in ${IMPORT_WORKER_NAMES//|/ }; do take "$values" "$name"; done
+        # As the installer: whisper needs its paths when media is on without Azure Speech.
+        if [ "$(file_value "$values" Media__Enabled)" = true ] && [ -z "$(file_value "$values" Media__AzureSpeech__Key)" ]; then
+            grep -q '^Media__WhisperPath=' "$WORKER_ENV" || echo "Media__WhisperPath='/opt/squirrel/current/whisper/whisper-cli'"
+            grep -q '^Media__WhisperModelPath=' "$WORKER_ENV" || echo "Media__WhisperModelPath='$MODEL_DIR/ggml-small.bin'"
+        fi
+    } | stage_env "$WORKER_ENV" "$IMPORT_WORKER_NAMES"
+    take "$values" CLAUDE_CODE_OAUTH_TOKEN | stage_env "$CLAUDE_ENV" "$IMPORT_CLAUDE_NAMES"
+    cp -p "$SETTINGS_KEY" "$SETTINGS_KEY.import"
+    cat "$parts/settings.key" > "$SETTINGS_KEY.import"
+}
+
+# The way back, after any failure from the moment the services stop.
+revert_import() {
+    local file since
+    # su catches SIGINT even when this script ignores it: no Ctrl-C on the way back.
+    { stty -isig < /dev/tty; } 2>/dev/null || true
+    echo "error: the import failed: putting the old data and settings back" >&2
+    # shellcheck disable=SC2086 # one service name per word
+    systemctl stop $SERVICES >/dev/null
+    if [ "$(postgres_sql "SELECT count(*) FROM pg_database WHERE datname = '$IMPORT_OLD'")" != 0 ]; then
+        postgres_sql "BEGIN; ALTER DATABASE squirrel RENAME TO squirrel_import; ALTER DATABASE $IMPORT_OLD RENAME TO squirrel; COMMIT;" \
+            || { echo "error: cannot rename the database back. The old data is in the database $IMPORT_OLD, the old files are in $IMPORT_SAVED" >&2; return 1; }
+    fi
+    for file in "$ENV_FILE" "$WORKER_ENV" "$CLAUDE_ENV" "$SETTINGS_KEY"; do
+        if ! cp -p "$IMPORT_SAVED/$(basename "$file")" "$file.import" || ! mv -f "$file.import" "$file"; then
+            echo "error: cannot put $file back: copy it from $IMPORT_SAVED" >&2
+            return 1
+        fi
+    done
+    rm -f /run/squirrel-claude/token
+    since="$(now_utc)"
+    # shellcheck disable=SC2086
+    systemctl reset-failed $SERVICES 2>/dev/null
+    # shellcheck disable=SC2086
+    systemctl start $SERVICES >/dev/null
+    if wait_healthy "$since"; then
+        echo "The old data and settings run again. Nothing was changed." >&2
+    else
+        echo "error: the old data and settings are back, but Squirrel is not healthy. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log" >&2
+    fi
+}
+
+end_import() {
+    set +e
+    trap '' HUP INT TERM PIPE
+    if [ "$IMPORT_STATE" = swapping ]; then revert_import; fi
+    if [ -n "$IMPORT_STATE" ]; then
+        drop_database squirrel_import
+        drop_database squirrel_schema
+    fi
+    rm -f "${BACKUP_TMP:-}" "$ENV_FILE.import" "$WORKER_ENV.import" "$CLAUDE_ENV.import" "$SETTINGS_KEY.import"
+    if [ -n "$EXPORT_WORK" ]; then
+        gpgconf --homedir "$EXPORT_WORK/gnupg" --kill all 2>/dev/null
+        rm -rf "$EXPORT_WORK"
+    fi
+    [ -z "$TTY_STATE" ] || { stty "$TTY_STATE" < /dev/tty; } 2>/dev/null
+}
+
+swap_in() {
+    local since file
+    log "Stopping the services and putting the export in place"
+    IMPORT_STATE=swapping
+    # shellcheck disable=SC2086 # one service name per word
+    systemctl stop $SERVICES >/dev/null || die "a service did not stop"
+    postgres_sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('squirrel', 'squirrel_import') AND pid <> pg_backend_pid()" >/dev/null
+    postgres_sql "BEGIN; ALTER DATABASE squirrel RENAME TO $IMPORT_OLD; ALTER DATABASE squirrel_import RENAME TO squirrel; COMMIT;" \
+        || die "cannot swap the databases"
+    for file in "$ENV_FILE" "$WORKER_ENV" "$CLAUDE_ENV" "$SETTINGS_KEY"; do mv -f "$file.import" "$file"; done
+    # D122: the token that the old data stored. The worker writes the new one.
+    rm -f /run/squirrel-claude/token
+    since="$(now_utc)"
+    # shellcheck disable=SC2086
+    systemctl reset-failed $SERVICES 2>/dev/null || true
+    # shellcheck disable=SC2086
+    systemctl start $SERVICES >/dev/null || die "a service did not start"
+    wait_healthy "$since" || die "Squirrel is not healthy with the data of the export"
+    IMPORT_STATE="done"
+}
+
+cmd_import() {
+    local file="" replace=0 arg here items topics users research admins answer address numbers source
+    for arg; do
+        case "$arg" in
+            --replace) replace=1 ;;
+            -*) die "usage: squirrel-import [--replace] <file>" ;;
+            *) [ -z "$file" ] || die "usage: squirrel-import [--replace] <file>"; file="$arg" ;;
+        esac
+    done
+    [ -n "$file" ] || die "usage: squirrel-import [--replace] <file>"
+    [ "$(id -u)" = 0 ] || die "only root can import into Squirrel: run it as root"
+    [ -f "$file" ] || die "$file does not exist"
+    for source in "$ENV_FILE" "$WORKER_ENV" "$CLAUDE_ENV" "$SETTINGS_KEY" "$MIGRATE_ENV"; do
+        [ -r "$source" ] || die "$source is missing: install Squirrel on this server first"
+    done
+    exec 8> "$UPDATE_LOCK"
+    flock -n 8 || die "an update or another import is running: nothing changed"
+    load_env
+    here="$(server_numbers)" || die "cannot read the database: is PostgreSQL running? (systemctl status postgresql)"
+    OWNER_PASSWORD="$(sed -n "s/^Postgres__ConnectionString_Owner='.*Password=\([^;']*\).*/\1/p" "$MIGRATE_ENV")"
+    [ -n "$OWNER_PASSWORD" ] || die "$MIGRATE_ENV has no owner password"
+    EXPORT_WORK="" BACKUP_TMP="" IMPORT_STATE="" TTY_STATE=""
+    TTY_STATE="$( { stty -g < /dev/tty; } 2>/dev/null)" || TTY_STATE=""
+    trap end_import EXIT
+    trap 'echo "error: interrupted" >&2; exit 1' HUP INT TERM
+    trap '' PIPE
+    unset EXPORT_PASSWORD
+    read_password open
+    umask 077
+    EXPORT_WORK="$(mktemp -d "$EXPORT_TMP/squirrel-import.XXXXXX")"
+
+    log "Opening the export"
+    open_export "$file" "$EXPORT_WORK"
+    check_export "$EXPORT_WORK/parts"
+    show_numbers "$IMPORT_VERSION" "$(current_version)" "$IMPORT_NUMBERS" "$here"
+    read -r items _ _ _ admins <<< "$here"
+    if [ "$items" != 0 ] || [ "$admins" != 0 ]; then
+        [ "$replace" = 1 ] || die "this server already has items or an admin. Nothing was changed. To replace them, run: squirrel-import --replace $(printf '%q' "$file")"
+        answer=""
+        if [ -t 0 ]; then
+            read -r -p "Type replace to replace everything on this server with the export: " answer || answer=""
+        else
+            IFS= read -r answer || true
+        fi
+        [ "$answer" = replace ] || die "not confirmed: nothing was changed"
+    fi
+
+    cmd_backup || die "the backup failed: nothing changed"
+    mkdir -p "$IMPORT_SAVE_DIR"
+    chmod 0700 "$IMPORT_SAVE_DIR"
+    IMPORT_SAVED="$(mktemp -d "$IMPORT_SAVE_DIR/$(date +%Y%m%d-%H%M%S).XXXXXX")"
+    cp -p "$SETTINGS_KEY" "$ENV_FILE" "$WORKER_ENV" "$CLAUDE_ENV" "$MIGRATE_ENV" "$IMPORT_SAVED/"
+
+    IMPORT_STATE=prepare
+    IMPORT_OLD="squirrel_before_import_$(date +%Y%m%d_%H%M%S)"
+    prepare_database "$EXPORT_WORK/parts" "$EXPORT_WORK"
+    stage_files "$EXPORT_WORK/parts"
+    swap_in
+    trap '' HUP INT TERM
+
+    # The import is done: nothing below may undo it.
+    drop_database "$IMPORT_OLD" || echo "warning: the old database $IMPORT_OLD is still there" >&2
+    numbers="$(server_numbers)" || numbers="$IMPORT_NUMBERS 0"
+    read -r _ _ _ _ admins <<< "$numbers"
+    if [ "$admins" != 0 ]; then (close_setup) || echo "warning: the setup port is still open" >&2; fi
+    address="$(ip -4 -o addr show dev eth0 scope global | awk 'NR == 1 { sub(/\/.*/, "", $4); print $4 }')"
+    read -r items topics users research _ <<< "$numbers"
+    cat <<EOF
+
+Import done: Squirrel $(current_version) is healthy with the data of the export.
+Items:    $items
+Topics:   $topics
+Users:    $users
+Research: $research
+Before:   $BACKUP_FILE
+          $IMPORT_SAVED
+
+Left to do:
+1. Stop the old server, so that only one server runs the jobs.
+2. Point nginx to http://${address:-<address>}:${SQUIRREL_PORT:-8080}
+3. Only when the public address changes: set it in the settings of Squirrel, and change the callback address of the login.
+4. Delete each copy of the export file.
+EOF
+    if [ "$admins" = 0 ]; then echo "The export has no admin. To make one, run: /usr/local/bin/squirrel-setup"; fi
+}
+
 main() {
     local cmd stamp
     cmd="$(basename "$0")"
@@ -1171,6 +1505,7 @@ main() {
         status) cmd_status ;;
         backup) cmd_backup ;;
         export) cmd_export "$@" ;;
+        import) cmd_import "$@" ;;
         os-upgrade) cmd_os_upgrade ;;
         wait-quiet) cmd_wait_quiet "${1:-}" ;;
         wait-healthy) wait_healthy "${1:?usage: squirrel.sh wait-healthy <utc-time-before-restart>}" ;;
