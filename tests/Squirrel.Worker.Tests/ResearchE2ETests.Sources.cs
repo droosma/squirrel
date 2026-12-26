@@ -177,21 +177,18 @@ public partial class ResearchE2ETests
             client = factory.Client();
             await RestartAsync();
             var question = Text(renewed.GetProperty("questions")[0], "id");
-            var looks = new List<HttpStatusCode>();
-            for (var i = 0; i <= ResearchLimits.MaxLooksPerDay; i++)
+            // The week is full (5 suggestions), so "Look" is refused, also after a restart. The daily limit has its own endpoint test.
+            for (var i = 0; i < 2; i++)
             {
-                looks.Add((await SendAsync(client, HttpMethod.Post, $"{path}/questions/{question}/look")).Status);
-                await UntilAsync(client, path, b => Text(b.GetProperty("questions")[0], "state") == "open");
-                if (i == 4)
-                {
-                    factory.Dispose();
-                    factory = new WebHostFactory("Development", true, settings);
-                    client = factory.Client();
-                    await RestartAsync();
-                }
+                var (code, refusal) = await SendAsync(client, HttpMethod.Post, $"{path}/questions/{question}/look");
+                Assert.Equal((HttpStatusCode.TooManyRequests, "week-full"), (code, Text(refusal, "error")));
+                factory.Dispose();
+                factory = new WebHostFactory("Development", true, settings);
+                client = factory.Client();
+                await RestartAsync();
             }
 
-            Assert.Equal([.. Enumerable.Repeat(HttpStatusCode.Accepted, ResearchLimits.MaxLooksPerDay), HttpStatusCode.TooManyRequests], looks);
+            Assert.Equal("open", Text((await SendAsync(client, HttpMethod.Get, path)).Body.GetProperty("questions")[0], "state"));
             Assert.Equal(3, places.Requests.Count);
             Assert.Equal(3, Count((await SendAsync(client, HttpMethod.Get, path)).Body, "suggestions"));
 
