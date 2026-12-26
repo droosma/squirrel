@@ -200,9 +200,10 @@ jobs:
         working-directory: web
         run: npm test
       # The PWA in headless Chrome against the mock API (web/e2e/pwa.e2e.mjs). The runner image has Google Chrome.
+      # It takes about 5 minutes on the runner (2026-12-26).
       - name: E2E (mock API + headless Chrome)
         working-directory: web
-        timeout-minutes: 5
+        timeout-minutes: 10
         env:
           BROWSER_PATH: /usr/bin/google-chrome
         run: npm run e2e
