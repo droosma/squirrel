@@ -1,10 +1,11 @@
 // Setup page of a new server (capture contract v16): the key, then one step at a time. The steps save to the server;
 // this tab only remembers which steps were passed (no values). Text is set with textContent (D21).
+// The first step can instead bring over another server from one file (capture contract v21).
 import { failureText } from './lib/users.js';
-import { callbackUrls, changedSettings, fieldValue, SECRETS, STATUS_COMMAND, stateText } from './lib/settings.js';
+import { callbackUrls, changedSettings, fieldValue, SECRETS, sentence, STATUS_COMMAND, stateText } from './lib/settings.js';
 import {
   APP_PAGES, applySettings, checkStep, claim, firstOpenStep, hasLogin, linkKey, nginxBlock, publicCheckText, readState, readyLogins,
-  saveStep, startPublicCheck, STEPS, unlock, unlockFailure, wrongLogins,
+  saveStep, startPublicCheck, STEPS, unlock, unlockFailure, wrongLogins, arrivedText, readImport, startImport, uploadExport, uploadFailure,
 } from './lib/setup.js';
 
 const $ = (id) => document.getElementById(id);
@@ -16,6 +17,8 @@ let lastCheck = null;
 let watching = 0; // only the newest public check is polled
 let linking = 0; // only the newest run adds sign-in links
 let opened; // the page load and then each link, one after the other
+let sent = null; // the file of the last good upload
+let kept = false; // the server has a file to import
 const passed = new Set(JSON.parse(sessionStorage.getItem(PASSED) ?? '[]'));
 
 const el = (tag, className, value) => {
@@ -39,7 +42,7 @@ function show(step) {
   watching++;
   for (const node of document.querySelectorAll('[data-step]')) node.hidden = node.dataset.step !== step;
   const number = STEPS.indexOf(step);
-  $('progress').textContent = step === 'closed' ? '' : `Step ${number + 2} of ${STEPS.length + 1}`;
+  $('progress').textContent = number < 0 ? '' : `Step ${number + 2} of ${STEPS.length + 1}`;
   if (step === 'key') return $('f-key').focus();
   if (step === 'closed') return;
   result(step).textContent = '';
@@ -52,6 +55,11 @@ function show(step) {
 
 /** Next is off while the step lacks what it needs. */
 function gate() {
+  const bring = document.querySelector('input[name="start"]:checked').value === 'bring';
+  const start = section('start').querySelector('[type="submit"]');
+  $('bring').hidden = !bring;
+  start.textContent = bring ? 'Bring it over' : 'Next';
+  start.disabled = bring && (!$('f-export-password').value || !($('f-export').files.length || kept));
   const signin = section('signin').querySelector('form');
   signin.querySelector('[type="submit"]').disabled = !hasLogin(settings, fields(signin));
   section('address').querySelector('[type="submit"]').disabled = !$('f-publicAddress').value.trim();
@@ -92,7 +100,98 @@ async function load({ first = false } = {}) {
   return true;
 }
 
-const resume = () => show(firstOpenStep(settings, passed));
+/** The step to go on with. An import that runs, or that failed before a step was chosen, comes first. */
+async function resume() {
+  const { status, body } = await readImport();
+  const state = status === 200 ? body?.state : null;
+  if (state === 'running') return watchImport();
+  if (state === 'failed' && !passed.has('start')) return importFailed(body.message);
+  show(firstOpenStep(settings, passed));
+}
+
+/** An import brings its own login keys: a reload has no session any more, only the cookie of the import. */
+async function resumeImport() {
+  const { status, body } = await readImport();
+  if (status !== 200 || shown() !== 'key') return;
+  if (body?.state === 'running') watchImport();
+  else if (body?.state === 'done') arrived(body);
+}
+
+/** Sends the file, unless the server has it already, and then its password. */
+async function bring() {
+  const file = $('f-export').files[0];
+  const out = result('start');
+  const button = section('start').querySelector('[type="submit"]');
+  const password = $('f-export-password').value;
+  busy(true, 'start');
+  if (file && file !== sent) {
+    out.textContent = 'Sending the file\u2026';
+    $('upload').hidden = false;
+    const upload = await uploadExport(file, (percent) => {
+      $('upload-progress').value = percent;
+      $('upload-percent').textContent = `${percent}%`;
+    });
+    $('upload').hidden = true;
+    out.textContent = '';
+    if (upload.status !== 204) {
+      busy(false, 'start');
+      if (upload.body?.error === 'import-running') return watchImport();
+      if (ended(upload.status)) return;
+      out.textContent = uploadFailure(upload);
+      return button.focus();
+    }
+    sent = file;
+    kept = true;
+  }
+  const response = await startImport(password);
+  if (response.status === 202 || response.body?.error === 'import-running') {
+    busy(false, 'start');
+    return watchImport();
+  }
+  if (response.body?.error === 'no-file') {
+    sent = null;
+    kept = false;
+  }
+  busy(false, 'start');
+  if (ended(response.status)) return;
+  out.textContent = response.body?.error === 'no-file'
+    ? 'The server no longer has the file. Choose it and press \u201cBring it over\u201d again.'
+    : failureText(response);
+  button.focus();
+}
+
+/** Reads the import every second. The server restarts on the way, so no answer is no error. */
+async function watchImport() {
+  show('moving');
+  const run = watching;
+  let refusals = 0;
+  while (run === watching) {
+    await new Promise((resolve) => { setTimeout(resolve, 1000); });
+    const { status, body } = await readImport();
+    if (run !== watching) return;
+    if (status === 200 && body?.state === 'done') return arrived(body);
+    if (status === 200 && body?.state === 'failed') return importFailed(body.message);
+    // The server is there and does not know this browser any more: waiting does not help.
+    refusals = status === 401 || status === 404 ? refusals + 1 : 0;
+    if (refusals === 5) return ended(status);
+  }
+}
+
+function arrived({ items, users }) {
+  $('moved-heading').textContent = arrivedText(items, users);
+  $('moved-here').textContent = location.host;
+  show('moved');
+}
+
+function importFailed(message) {
+  kept = true;
+  document.querySelector('input[name="start"][value="bring"]').checked = true;
+  $('f-export-password').value = '';
+  show('start');
+  const again = $('f-export').files.length ? '' : ' The server still has the file: you do not have to choose it.';
+  result('start').textContent = `The import did not work: ${sentence(message)} To try again, type the password.${again}`;
+  $('f-export-password').focus();
+}
 
 function renderCallbacks() {
   $('callback-list').replaceChildren(...callbackUrls(settings.publicAddress?.value).map(([provider, url]) => {
@@ -292,10 +391,12 @@ async function enter(key) {
   }
   // A new key starts a new setup.
   passed.clear();
+  sent = null;
+  kept = false;
   sessionStorage.removeItem(PASSED);
   sessionStorage.removeItem(APPLIED);
   $('f-key').value = '';
-  if (await load()) resume();
+  if (await load()) await resume();
 }
 
 /** Takes the key of a setup link out of the address bar and the history, before any request. */
@@ -309,7 +410,7 @@ function takeKey() {
 async function follow(key) {
   const { status } = await readState();
   if (status !== 200) return enter(key);
-  if ((shown() ?? 'key') === 'key' && await load()) resume();
+  if ((shown() ?? 'key') === 'key' && await load()) await resume();
 }
 
 function setUp() {
@@ -322,6 +423,14 @@ function setUp() {
     await enter(key);
     button.disabled = false;
   });
+  const start = section('start').querySelector('form');
+  start.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (document.querySelector('input[name="start"]:checked').value === 'bring') bring();
+    else next('start');
+  });
+  start.addEventListener('input', gate);
+  start.addEventListener('change', gate);
   for (const step of ['address', 'signin', 'claude', 'media']) {
     const form = section(step).querySelector('form');
     form.addEventListener('submit', (event) => {
@@ -355,7 +464,7 @@ function start() {
     if (key) opened = opened.then(() => follow(key));
   });
   const key = takeKey();
-  opened = key ? follow(key) : load({ first: true }).then((ok) => ok && resume());
+  opened = key ? follow(key) : load({ first: true }).then((ok) => (ok ? resume() : resumeImport()));
 }
 
 start();

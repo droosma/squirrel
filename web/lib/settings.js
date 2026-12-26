@@ -11,6 +11,30 @@ export const readSettings = () => call(SETTINGS_URL);
 export const saveSettings = (settings) => call(SETTINGS_URL, 'PUT', { settings });
 export const checkSettings = (settings) => call(`${SETTINGS_URL}/check`, 'POST', { settings });
 
+// Export of the whole server (capture contract v21).
+export const EXPORT_URL = '/api/export';
+export const EXPORT_FILE_URL = `${EXPORT_URL}/file`;
+export const readExport = () => call(EXPORT_URL);
+export const startExport = (password) => call(EXPORT_URL, 'POST', { password });
+
+/** Why a new export cannot start with this pair, as { field: 'password' | 'repeat', text }, or null. */
+export function passwordProblem(password, repeat) {
+  if (password.length < 12) return { field: 'password', text: 'Use at least 12 characters.' };
+  if (password.length > 1024) return { field: 'password', text: 'Use at most 1024 characters.' };
+  if (password !== repeat) return { field: 'repeat', text: 'The two passwords differ. Type the same one again.' };
+  return null;
+}
+
+/** The size of a file for people: "12 MB". */
+export function sizeText(bytes) {
+  if (bytes >= 999.5e6) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 999.5e3) return `${Math.round(bytes / 1e6)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+}
+
+/** A message of the server as a sentence that another can follow. */
+export const sentence = (text) => String(text ?? '').trim().replace(/([^.!?])$/, '$1.');
+
 /** What a field shows for its setting. Empty for a secret: the server never sends one. */
 export function fieldValue(name, setting) {
   if (SECRETS.has(name) || setting?.value === undefined) return '';

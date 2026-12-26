@@ -504,6 +504,21 @@ The saved token wins over `claude.env`, so `SQUIRREL_CLAUDE_TOKEN` on a re-run h
 
 ## Move to another server
 
+### In the browser
+
+No shell is needed on either server.
+
+1. Install Squirrel on the new server (see "Install"), with the same release or a newer one. You do not have to set up a login: the export brings it.
+2. On the old server, sign in as an admin and open Settings. Under "Move or keep a copy", choose a password of at least 12 characters and press "Make the file". Press "Download" when the file is ready. The server deletes the file after the download, or after 1 hour.
+3. Open the setup link of the new server, choose "Bring over another Squirrel", and give the file and its password. Keep the page open until it says what arrived.
+4. Stop the old server, so that only one server runs the jobs.
+5. Point nginx to the address of the new server.
+6. Sign in as before, and delete each copy of the file.
+
+A wrong password changes nothing: type it again. The setup page takes a file only into a server without items or an admin.
+
+### In a shell
+
 `squirrel-export` makes one file that holds the whole Squirrel, protected with a password (D880). The file also works on a server with another CPU type, for example from arm64 to x64. The server keeps running during the export.
 
 1. On the Proxmox host, enter the container: `pct enter <ctid>`.
@@ -525,7 +540,7 @@ It does not hold the database passwords, the nginx address, the port, paths or o
 
 Treat the file and the password as secrets, and delete each copy after the move. Nobody can open the file without the password.
 
-### Import on the new server
+#### Import on the new server
 
 Install Squirrel on the new server first (see "Install"), with the same release or a newer one. You do not have to set up a login: the export brings it.
 

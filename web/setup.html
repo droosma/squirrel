@@ -34,6 +34,47 @@
         <p class="status" role="status" id="key-result"></p>
       </form>
     </section>
+    <section data-step="start" aria-labelledby="start-heading" hidden>
+      <h2 id="start-heading" tabindex="-1">Start</h2>
+      <form novalidate>
+        <fieldset class="choices">
+          <legend>How does this server start?</legend>
+          <label><input type="radio" name="start" value="fresh" checked> Start fresh</label>
+          <label><input type="radio" name="start" value="bring"> Bring over another Squirrel</label>
+        </fieldset>
+        <div id="bring" hidden>
+          <p>On the old server, open Settings and make the file under “Move or keep a copy”.</p>
+          <div class="field">
+            <label for="f-export">File of the old server</label>
+            <input type="file" id="f-export" accept=".squirrel">
+          </div>
+          <div class="field">
+            <label for="f-export-password">Password of the file</label>
+            <input type="password" id="f-export-password" autocomplete="off" autocapitalize="none" spellcheck="false">
+          </div>
+          <p id="upload" hidden><progress id="upload-progress" max="100" aria-label="Upload of the file"></progress> <span id="upload-percent"></span></p>
+        </div>
+        <div class="actions">
+          <button type="submit">Next</button>
+        </div>
+        <p class="status" role="status" data-result></p>
+      </form>
+    </section>
+    <section data-step="moving" aria-labelledby="moving-heading" hidden>
+      <h2 id="moving-heading" tabindex="-1">Putting everything in place…</h2>
+      <p>The server restarts on the way. Keep this page open.</p>
+      <p class="status" role="status" data-result></p>
+    </section>
+    <section data-step="moved" aria-labelledby="moved-heading" hidden>
+      <h2 id="moved-heading" tabindex="-1">Everything is here</h2>
+      <p>Left to do:</p>
+      <ol>
+        <li>Stop the old server, so that only one server runs the jobs.</li>
+        <li>Point nginx here, to <code id="moved-here"></code>.</li>
+        <li>Sign in as before.</li>
+      </ol>
+      <p class="status" role="status" data-result></p>
+    </section>
     <section data-step="address" aria-labelledby="address-heading" hidden>
       <h2 id="address-heading" tabindex="-1">Public address</h2>
       <form novalidate>
@@ -45,6 +86,7 @@
         </div>
           <div class="actions">
             <button type="submit">Next</button>
+            <button type="button" class="secondary" data-back>Back</button>
           </div>
           <p class="status" role="status" data-result></p>
       </form>

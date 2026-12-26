@@ -43,7 +43,60 @@ export function createMockApi() {
     settings: {}, settingsFailure: null, restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0,
     // Contract v16. null: setup is closed, so every /setup path answers 404. Else { key, used, expired, wrong, unsaved, publicCheck, checkResult, claimDelay, checks, checkStatus }.
     setup: null,
+    // Contract v21 export. `exportServed: false`: a host without the routes. `exported`: null or { state, size, message, readyAt, then }.
+    // A new export runs for `exportMs` and then becomes `exportOutcome`.
+    exportServed: true, exported: null, exportMs: 1500, exportOutcome: { state: 'ready', size: 12_300_000, message: null },
+    // /api/export and /setup/import drop the connection until this time, like a server that restarts.
+    awayUntil: 0,
   });
+
+  function exportApi(req, res, url, body) {
+    if (!state.exportServed) return send(res, 404);
+    if (!state.admin) return send(res, 403);
+    const none = () => send(res, 404, { error: 'no-export', message: 'There is no export.' });
+    if (state.exported?.state === 'running' && Date.now() >= state.exported.readyAt) state.exported = { ...state.exportOutcome };
+    if (url.pathname === '/api/export/file') {
+      if (state.exported?.state !== 'ready') return none();
+      state.exported = null;
+      return send(res, 200, 'the export', 'application/octet-stream', { 'content-disposition': 'attachment; filename="squirrel-mock.squirrel"' });
+    }
+    if (req.method === 'POST') {
+      if (typeof body?.password !== 'string' || body.password.length < 12) return send(res, 400, { error: 'invalid-password', message: 'The password must have 12 to 1024 characters.' });
+      if (state.exported?.state === 'running') return send(res, 409, { error: 'export-running', message: 'An export already runs.' });
+      state.exported = { state: 'running', size: null, message: null, readyAt: Date.now() + state.exportMs };
+      return send(res, 202, { id: 'x1', state: 'running' });
+    }
+    if (!state.exported) return none();
+    const { state: phase, size, message } = state.exported;
+    return send(res, 200, { id: 'x1', state: phase, size, message });
+  }
+
+  // Contract v21 "/setup/import". `setup.file`: the server has an upload. `setup.imports`: the running or last import,
+  // which ends after `setup.importMs`. A good one ends the setup session, so only the import cookie reads its result.
+  async function importApi(req, res, url, body) {
+    const setup = state.setup;
+    if (url.pathname === '/setup/import/file') {
+      await setup.uploadGate; // a test can hold the answer back
+      setup.file = { type: req.headers['content-type'], text: body };
+      return send(res, 204);
+    }
+    if (req.method === 'POST') {
+      if (!setup.file) return send(res, 409, { error: 'no-file', message: 'Upload the export first.' });
+      const failure = body.password !== setup.password
+        ? 'cannot open the file: the password is wrong or the file is damaged. Nothing was changed'
+        : setup.importFailure;
+      setup.imports = {
+        endsAt: Date.now() + (setup.importMs ?? 1500),
+        result: failure ? { state: 'failed', items: null, users: null, message: failure } : { state: 'done', items: 10, users: 1, message: null },
+      };
+      res.setHeader('set-cookie', 'squirrel.import=ok; Path=/setup/import; HttpOnly; SameSite=Strict');
+      return send(res, 202, { state: 'running' });
+    }
+    if (!setup.imports) return send(res, 404, { error: 'no-import', message: 'No import was started.' });
+    if (Date.now() < setup.imports.endsAt) return send(res, 200, { state: 'running', items: null, users: null, message: null });
+    setup.sessionEnded ||= setup.imports.result.state === 'done';
+    return send(res, 200, setup.imports.result);
+  }
 
   function settingsApi(req, res, url, body) {
     if (!state.admin) return send(res, 403);
@@ -91,7 +144,10 @@ export function createMockApi() {
       res.setHeader('set-cookie', 'squirrel.setup=ok; Path=/setup; HttpOnly; SameSite=Strict');
       return send(res, 200);
     }
-    if (!/(^|;\s*)squirrel\.setup=ok(;|$)/.test(req.headers.cookie ?? '')) return send(res, 401);
+    const session = !setup.sessionEnded && /(^|;\s*)squirrel\.setup=ok(;|$)/.test(req.headers.cookie ?? '');
+    const importing = req.method === 'GET' && url.pathname === '/setup/import' && /(^|;\s*)squirrel\.import=ok(;|$)/.test(req.headers.cookie ?? '');
+    if (!session && !importing) return send(res, 401);
+    if (url.pathname === '/setup/import' || url.pathname === '/setup/import/file') return importApi(req, res, url, body);
     const complete = (p) => state.settings[`${p}.clientId`]?.isSet && state.settings[`${p}.clientSecret`]?.isSet;
     switch (`${req.method} ${url.pathname}`) {
       case 'GET /setup/state': return send(res, 200, { settings: state.settings, publicCheck: setup.publicCheck });
@@ -286,6 +342,7 @@ export function createMockApi() {
     const id = decodeURIComponent(url.pathname.split('/')[3] ?? '');
     if (url.pathname === '/api/users' || url.pathname.startsWith('/api/users/')) return usersApi(req, res, url, body);
     if (url.pathname === '/api/settings' || url.pathname === '/api/settings/check') return settingsApi(req, res, url, body);
+    if (url.pathname === '/api/export' || url.pathname === '/api/export/file') return exportApi(req, res, url, body);
     if (!state.tokensServed && url.pathname.startsWith('/api/tokens')) return send(res, 404, { error: 'not-found', message: 'No route.' }); // Cosmos/Functions host (D47)
     if (url.pathname === '/api/tokens' && req.method === 'GET') return send(res, 200, { tokens: state.tokens.map(({ secret, ...t }) => t) });
     if (url.pathname === '/api/tokens' && req.method === 'POST') {
@@ -553,6 +610,9 @@ export function createMockApi() {
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
+    if (Date.now() < state.awayUntil && (url.pathname === '/api/export' || url.pathname === '/setup/import')) return req.socket.destroy();
+    // An upload that stops on the way.
+    if (state.setup?.uploadStops && url.pathname === '/setup/import/file') return void req.once('data', () => req.socket.destroy());
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const raw = Buffer.concat(chunks).toString('utf8');

@@ -1,6 +1,7 @@
 // Settings page. The stored settings (capture contract v15) are one form per section; Save waits for the restart.
 // Section Users (capture contract v14): requests on top, the list, add by GitHub name, role, block and
 // delete. After every change the list is read again, so it shows what the server has. Text is set with textContent (D21).
+// Section "Move or keep a copy" (capture contract v21): one export of the whole server, followed until it is gone.
 import { getPrincipal, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { mountAir } from './lib/scene.js';
 import {
@@ -9,7 +10,7 @@ import {
 } from './lib/users.js';
 import {
   callbackUrls, changedSettings, checkSettings, fieldValue, readSettings, saveSettings, SECRETS, STATUS_COMMAND,
-  stateText, tokenWarning, waitForRestart,
+  stateText, tokenWarning, waitForRestart, EXPORT_FILE_URL, passwordProblem, readExport, sentence, sizeText, startExport,
 } from './lib/settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -18,6 +19,8 @@ const ADMIN_ONLY = 'Only an admin can open this';
 let users = [];
 let loadSeq = 0; // only the newest read of the list is shown
 let settings = {}; // the last GET /api/settings
+let exportState = 'none';
+let exportRun = 0; // only the newest watch of the export goes on
 
 const el = (tag, className, value) => {
   const node = document.createElement(tag);
@@ -39,12 +42,17 @@ async function start() {
   $('users').hidden = false;
   $('add-user').addEventListener('submit', add);
   setUpSettings();
+  $('export-form').addEventListener('submit', makeExport);
+  $('export-download').href = EXPORT_FILE_URL;
+  watchExport();
   await Promise.all([load(), loadSettings()]);
 }
 
 function adminOnly() {
   $('users').hidden = true;
   $('config').hidden = true;
+  $('move').hidden = true;
+  exportRun++;
   $('settings-status').textContent = ADMIN_ONLY;
   $('settings-link')?.remove();
 }
@@ -277,4 +285,73 @@ async function save(form) {
   out.textContent = back
     ? 'Saved and restarted. The worker uses the change after its current job.'
     : `Saved, but the restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.${moved}`;
+}
+
+function showExport(state, { size, message } = {}) {
+  const before = exportState;
+  exportState = state;
+  $('move').hidden = false;
+  $('export-form').hidden = state === 'running' || state === 'ready';
+  const link = $('export-download');
+  link.hidden = state !== 'ready';
+  if (state === 'ready') link.textContent = `Download (${sizeText(size)})`;
+  if (state === before) return; // the same words again would be announced again
+  $('export-result').textContent = {
+    running: 'Making the file\u2026',
+    ready: 'The file is ready. The server deletes it after the download, or after 1 hour.',
+    failed: `The file was not made: ${sentence(message)} Solve this, then make the file again.`,
+    none: before === 'ready' ? 'The file is no longer on the server.' : '',
+  }[state];
+}
+
+/** Reads the export while it runs or waits for its download. A server that is away for a while is asked again. */
+async function watchExport() {
+  const run = ++exportRun;
+  for (;;) {
+    const { status, body } = await readExport();
+    if (run !== exportRun) return;
+    if (status === 401) return showAuthProblem($('banner'));
+    if (status === 200) showExport(body.state, body);
+    else if (status === 404 && body?.error === 'no-export') showExport('none');
+    else if (status === 403 || status === 404) return; // a host without export (D47)
+    if ((status === 200 || status === 404) && !['running', 'ready'].includes(exportState)) return;
+    await new Promise((resolve) => { setTimeout(resolve, exportState === 'ready' ? 5000 : 1000); });
+    if (run !== exportRun) return;
+  }
+}
+
+function wrongPassword(problem) {
+  for (const field of ['password', 'repeat']) {
+    const input = $(`f-export-${field}`);
+    const text = problem?.field === field ? problem.text : '';
+    $(`f-export-${field}-wrong`).textContent = text;
+    if (text) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+  }
+  if (problem) $(`f-export-${problem.field}`).focus();
+}
+
+async function makeExport(event) {
+  event.preventDefault();
+  const password = $('f-export-password').value;
+  const problem = passwordProblem(password, $('f-export-repeat').value);
+  wrongPassword(problem);
+  if (problem) return;
+  const submit = event.target.querySelector('button');
+  submit.disabled = true;
+  $('export-result').textContent = '';
+  const response = await startExport(password);
+  submit.disabled = false;
+  if (response.status === 202 || response.body?.error === 'export-running') {
+    event.target.reset();
+    showExport('running');
+    $('move-heading').focus(); // the form and its button are gone
+    watchExport();
+  } else if (response.body?.error === 'invalid-password') {
+    wrongPassword({ field: 'password', text: response.body.message });
+  } else {
+    $('export-result').textContent = response.body?.error === 'not-supported'
+      ? 'This server cannot make the file from the app. On the server, run: squirrel-export.'
+      : failureText(response);
+  }
 }

@@ -1,14 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applySettings, firstOpenStep, hasLogin, linkKey, nginxBlock, unlockFailure, wrongLogins } from '../lib/setup.js';
+import { applySettings, arrivedText, uploadFailure, firstOpenStep, hasLogin, linkKey, nginxBlock, unlockFailure, wrongLogins } from '../lib/setup.js';
 
 const server = (isSet) => ({ source: 'server', isSet });
 const stored = { source: 'stored', isSet: true };
 
 test('the first open step: passed in this tab or saved counts as done', () => {
   const settings = { publicAddress: server(true), 'github.clientId': server(false), 'github.clientSecret': server(false) };
-  assert.equal(firstOpenStep(settings, new Set()), 'address');
-  assert.equal(firstOpenStep(settings, new Set(['address'])), 'signin');
+  assert.equal(firstOpenStep(settings, new Set()), 'start');
+  assert.equal(firstOpenStep(settings, new Set(['start'])), 'address');
+  assert.equal(firstOpenStep(settings, new Set(['start', 'address'])), 'signin');
   const saved = { publicAddress: stored, 'github.clientId': stored, 'github.clientSecret': stored };
   assert.equal(firstOpenStep(saved, new Set()), 'claude');
   assert.equal(firstOpenStep(saved, new Set(['claude', 'media', 'check'])), 'finish');
@@ -71,4 +72,20 @@ test('apply goes on after a restart or when nothing restarts, and stops when the
   assert.equal((await apply(202, [true])).ok, true);
   assert.equal((await apply(202, [true, false])).ok, false);
   assert.equal((await apply(409, [true])).ok, false);
+});
+
+test('the heading after an import counts links and people, and says less when the server could not count', () => {
+  assert.equal(arrivedText(10, 1), '10 links and 1 person are here');
+  assert.equal(arrivedText(1, 2), '1 link and 2 people are here');
+  assert.equal(arrivedText(0, 0), '0 links and 0 people are here');
+  assert.equal(arrivedText(null, null), 'Everything is here');
+});
+
+test('an upload that the server did not take says what to do', () => {
+  assert.match(uploadFailure({ status: 0, body: null }), /upload stopped.*again/);
+  assert.match(uploadFailure({ status: 413, body: { error: 'body-too-large', message: 'x' } }), /more disk space/);
+  assert.match(uploadFailure({ status: 400, body: { error: 'empty-file' } }), /Choose the file/);
+  assert.match(uploadFailure({ status: 503, body: { error: 'not-supported' } }), /squirrel-import/);
+  assert.equal(uploadFailure({ status: 415, body: { message: 'Wrong type.' } }), 'Wrong type.');
+  assert.match(uploadFailure({ status: 500, body: null }), /500/);
 });

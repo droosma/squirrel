@@ -142,6 +142,28 @@
         </form>
       </section>
     </div>
+    <section id="move" aria-labelledby="move-heading" hidden>
+      <h2 id="move-heading" tabindex="-1">Move or keep a copy</h2>
+      <p>Everything in one file: links, research, people and settings. It holds your passwords, so choose a password for it.</p>
+      <form id="export-form" novalidate hidden>
+        <div class="field">
+          <label for="f-export-password">Password for the file</label>
+          <input type="password" id="f-export-password" autocomplete="new-password" aria-describedby="f-export-password-hint f-export-password-wrong">
+          <p class="meta" id="f-export-password-hint">At least 12 characters.</p>
+          <p class="error" id="f-export-password-wrong" role="alert"></p>
+        </div>
+        <div class="field">
+          <label for="f-export-repeat">The same password again</label>
+          <input type="password" id="f-export-repeat" autocomplete="new-password" aria-describedby="f-export-repeat-wrong">
+          <p class="error" id="f-export-repeat-wrong" role="alert"></p>
+        </div>
+        <div class="actions">
+          <button type="submit">Make the file</button>
+        </div>
+      </form>
+      <p id="export-result" class="status" role="status" data-result></p>
+      <p><a id="export-download" class="oauth" href="/api/export/file" download hidden></a></p>
+    </section>
     <dialog id="delete-dialog" class="token-dialog" aria-labelledby="delete-question">
       <p id="delete-question"></p>
       <form method="dialog" class="actions">
