@@ -101,12 +101,49 @@ public class ResearchTests(Xunit.Abstractions.ITestOutputHelper output)
         output.WriteLine($"POST /api/research/{id}/messages {question}\n{(int)asked.Status} {asked.Body}\nPOST /api/research/{id}/messages/{messageId}/keep\n{(int)kept.Status} {kept.Body}\nPOST (second call)\n{(int)again.Status} {again.Body}");
     }
 
+    [Fact]
+    public async Task A_suggested_source_is_kept_or_skipped_and_a_question_looked_at()
+    {
+        using var factory = new WebHostFactory("Development", true);
+        var client = factory.Client();
+        var id = Json((await Send(client, HttpMethod.Post, "/api/research", """{"question":"Can I run AI at home?"}""")).Body).GetProperty("id").GetString()!;
+        var store = factory.Services.GetRequiredService<IResearchStore>();
+        await store.AddSuggestionsAsync(id,
+        [
+            new ResearchSuggestion("", "Widget", "https://github.com/acme/widget", "github", "It runs at home.", "", "", null),
+            new ResearchSuggestion("", "Paper", "https://arxiv.org/abs/1", "arxiv", "It measures the cost.", "", "", null),
+        ], 5, default);
+        var suggestions = Json((await Send(client, HttpMethod.Get, $"/api/research/{id}")).Body).GetProperty("suggestions").EnumerateArray()
+            .ToDictionary(s => s.GetProperty("title").GetString()!, s => s.GetProperty("id").GetString()!);
+
+        var keep = $"/api/research/{id}/suggestions/{suggestions["Widget"]}/keep";
+        var kept = await Send(client, HttpMethod.Post, keep);
+        Assert.Equal(HttpStatusCode.OK, kept.Status);
+        Assert.Equal(kept, await Send(client, HttpMethod.Post, keep));
+        var itemId = Json(kept.Body).GetProperty("itemId").GetString()!;
+        Assert.DoesNotContain(itemId, (await Send(client, HttpMethod.Get, "/api/queue")).Body);
+        var skip = $"/api/research/{id}/suggestions/{suggestions["Paper"]}/skip";
+        var skipped = await Send(client, HttpMethod.Post, skip);
+        Assert.Equal((HttpStatusCode.NoContent, ""), skipped);
+        var refused = await Send(client, HttpMethod.Post, $"/api/research/{id}/suggestions/{suggestions["Paper"]}/keep");
+        Assert.Equal(HttpStatusCode.Conflict, refused.Status);
+        output.WriteLine($"POST {keep}\n{(int)kept.Status} {kept.Body}\nPOST {skip}\n{(int)skipped.Status}\nPOST (keep after skip)\n{(int)refused.Status} {refused.Body}");
+
+        var added = await Send(client, HttpMethod.Post, $"/api/research/{id}/questions", """{"text":"What does it cost?"}""");
+        var looked = await Send(client, HttpMethod.Post, $"/api/research/{id}/questions/{Json(added.Body).GetProperty("id").GetString()}/look");
+        Assert.Equal(HttpStatusCode.Accepted, looked.Status);
+        Assert.Equal("looking", Json(looked.Body).GetProperty("state").GetString());
+    }
+
     [Theory]
     [InlineData("POST", "/api/research")]
     [InlineData("PATCH", "/api/research/some-id")]
     [InlineData("POST", "/api/research/some-id/questions")]
     [InlineData("POST", "/api/research/some-id/messages")]
     [InlineData("POST", "/api/research/some-id/messages/some-mid/keep")]
+    [InlineData("POST", "/api/research/some-id/questions/some-qid/look")]
+    [InlineData("POST", "/api/research/some-id/suggestions/some-sid/keep")]
+    [InlineData("POST", "/api/research/some-id/suggestions/some-sid/skip")]
     public async Task The_writes_refuse_no_login_and_another_origin(string method, string path)
     {
         using var factory = new WebHostFactory("Development", true);

@@ -50,7 +50,7 @@ public static class LiveEndpoints
 /// <summary>The live message for a new or changed ask status (capture contract v11, "Live updates").</summary>
 public sealed record AskLiveMessage(string Type, string Id, string Status);
 
-/// <summary>The live message for a new or changed research status (capture contract v18, "Live messages").</summary>
+/// <summary>The live message for a new or changed research: its status, suggestions or question states (capture contract v19, "Live message research").</summary>
 public sealed record ResearchLiveMessage(string Type, string Id, string Status);
 
 /// <summary>The live message for a new or changed research chat message status (capture contract v18, "Live messages").</summary>
@@ -98,8 +98,8 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
         /// <summary>The status of each ask of the newest page at the last tick; null until the first tick, which reports only the open asks.</summary>
         public Dictionary<string, string>? Asks { get; set; }
 
-        /// <summary>The status of each research at the last tick; null until the first tick, which reports only the research that is not final.</summary>
-        public Dictionary<string, string>? Research { get; set; }
+        /// <summary>The status and change count of each research at the last tick; null until the first tick, which reports only the research that is not final.</summary>
+        public Dictionary<string, (string Status, int Changes)>? Research { get; set; }
 
         /// <summary>The status of each chat message of the newest page at the last tick; null until the first tick, which reports only the open messages.</summary>
         public Dictionary<string, string>? Chat { get; set; }
@@ -354,14 +354,14 @@ public sealed class LiveProgressHub(ICaptureStore captures, TimeProvider time, F
         {
             var changed = client.Research is null
                 ? research.Status is ResearchStatus.Pending or ResearchStatus.Running or ResearchStatus.WaitingQuota
-                : !client.Research.TryGetValue(research.Id, out var before) || before != research.Status;
+                : !client.Research.TryGetValue(research.Id, out var before) || before != (research.Status, research.Changes);
             if (changed)
             {
                 messages.Add(JsonSerializer.Serialize(new ResearchLiveMessage("research", research.Id, research.Status), SquirrelJson.Options));
             }
         }
 
-        client.Research = newest.ToDictionary(r => r.Id, r => r.Status);
+        client.Research = newest.ToDictionary(r => r.Id, r => (r.Status, r.Changes));
     }
 
     private static void AddChatMessages(Client client, IReadOnlyList<ResearchMessage> newest, List<string> messages)

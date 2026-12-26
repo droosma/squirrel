@@ -55,7 +55,7 @@ public sealed class YouTubeMetadataTests : IDisposable
     [InlineData("https://youtu.be/", null)]
     [InlineData("not a url", null)]
     public void The_video_id_is_taken_from_the_url_and_validated(string url, string? expected) =>
-        Assert.Equal(expected, YouTubeMetadata.VideoId(url));
+        Assert.Equal(expected, PageAddress.VideoId(url));
 
     [Fact]
     public void It_handles_only_youtube_items()

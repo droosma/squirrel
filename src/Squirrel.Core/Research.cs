@@ -109,6 +109,9 @@ public static class ResearchLimits
     public const int MaxListedMessages = 200;
     public const int MaxModelQuestions = 6;
 
+    /// <summary>The most "Look" calls of one user on one UTC day.</summary>
+    public const int MaxLooksPerDay = 10;
+
     /// <summary>A longer address (UTF-8 bytes) is not stored as a suggestion.</summary>
     public const int MaxSuggestionUrlBytes = 2000;
 

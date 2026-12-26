@@ -6,7 +6,13 @@ namespace Squirrel.Core;
 /// <summary>One entry of <c>sources</c> in the research shape (capture contract v18).</summary>
 public sealed record ResearchSourceView(string Id, string Title, string Url, string SourceType, string CapturedAt, string? Summary);
 
-/// <summary>The one shape of a research in every research route (capture contract v18 "The research shape").</summary>
+/// <summary>One entry of <c>suggestions</c> in the research shape (capture contract v19).</summary>
+public sealed record ResearchSuggestionView(string Id, string Title, string Url, string Place, string Reason, string FoundAt);
+
+/// <summary>The body of POST /api/research/{id}/suggestions/{sid}/keep.</summary>
+public sealed record KeptSourceResponse(string ItemId);
+
+/// <summary>The one shape of a research in every research route (capture contract v19 "The research shape").</summary>
 public sealed record ResearchView(
     string Id,
     string TopicId,
@@ -20,7 +26,10 @@ public sealed record ResearchView(
     IReadOnlyList<ResearchQuestion> Questions,
     IReadOnlyList<ResearchSourceView> Sources,
     string? UpdatedAt,
-    string? Error);
+    string? Error,
+    bool Web,
+    string? NextLookAt,
+    IReadOnlyList<ResearchSuggestionView> Suggestions);
 
 /// <summary>The message shape of the research chat (capture contract v18 "The message shape").</summary>
 public sealed record ResearchMessageView(
@@ -41,8 +50,8 @@ public sealed record ResearchMessageView(
 /// <summary>The body of GET /api/research/{id}/messages.</summary>
 public sealed record ResearchMessagesResponse(IReadOnlyList<ResearchMessageView> Messages);
 
-/// <summary>The research routes (capture contract v18), scoped to the caller. Self-hosted host only (D47).</summary>
-public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore knowledge, ICaptureStore items, IProcessingQueue queue, IAccessPolicy policy, OwnerPolicy owners, ILogger<ResearchEndpoints> log)
+/// <summary>The research routes (capture contract v19), scoped to the caller. Self-hosted host only (D47).</summary>
+public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore knowledge, ICaptureStore items, IProcessingQueue queue, IAccessPolicy policy, OwnerPolicy owners, TimeProvider time, ILogger<ResearchEndpoints> log)
 {
     public const int MaxQuestionLength = 500, MaxRunning = 10, MaxNameLength = 60, MaxTopicSources = 30;
 
@@ -64,6 +73,11 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
         if (root.TryGetProperty("topicId", out var rawTopic) && rawTopic.ValueKind != JsonValueKind.Null && !TryText(rawTopic, out topicId))
         {
             return InvalidBody("topicId must be a string or null.");
+        }
+
+        if (!TryFlag(root, "web", out var web))
+        {
+            return NotBoolean("web");
         }
 
         if (Clean(raw!) is not { } question)
@@ -97,7 +111,7 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
             await knowledge.SetTopicStateAsync(owner, topicId, "active", ct);
         }
 
-        if (await research.StartAsync(owner, topicId, question, web: false, ct) is not { } started)
+        if (await research.StartAsync(owner, topicId, question, web ?? true, ct) is not { } started)
         {
             return Exists();
         }
@@ -138,15 +152,14 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
             return InvalidBody("question must be a string.");
         }
 
-        bool? stopped = null;
-        if (root.TryGetProperty("stopped", out var rawStopped))
+        if (!TryFlag(root, "stopped", out var stopped))
         {
-            if (rawStopped.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-            {
-                return InvalidBody("stopped must be a boolean.");
-            }
+            return NotBoolean("stopped");
+        }
 
-            stopped = rawStopped.GetBoolean();
+        if (!TryFlag(root, "web", out var web))
+        {
+            return NotBoolean("web");
         }
 
         string? question = null;
@@ -167,7 +180,7 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
             return TooMany();
         }
 
-        if (await research.ChangeAsync(owner, id, question, stopped, web: null, ct) is not { } changed)
+        if (await research.ChangeAsync(owner, id, question, stopped, web, ct) is not { } changed)
         {
             return NotFound(id);
         }
@@ -297,6 +310,179 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
             : new EndpointResult(409, new ErrorResponse("nothing-to-keep", "Only an answer with a source can be kept."));
     }
 
+    /// <summary>POST /api/research/{id}/questions/{qid}/look: 202 with the open question, which a look works on.</summary>
+    public async Task<EndpointResult> LookAsync(CallerIdentity? caller, string id, string questionId, CancellationToken ct)
+    {
+        if (policy.Deny(caller, log) is { } denied)
+        {
+            return denied;
+        }
+
+        var owner = Owner(caller!);
+        if (await research.GetAsync(owner, id, ct) is not { } found)
+        {
+            return NotFound(id);
+        }
+
+        if ((await research.ListQuestionsAsync(owner, id, ct))?.FirstOrDefault(q => q.Id == questionId) is not { } question)
+        {
+            return NoQuestion(questionId);
+        }
+
+        if (found.Stopped)
+        {
+            return new EndpointResult(409, new ErrorResponse("research-stopped", "This research is stopped. Start it again to look for sources."));
+        }
+
+        if (!found.Web)
+        {
+            return new EndpointResult(409, new ErrorResponse("web-off", "Switch on the search for new sources first."));
+        }
+
+        var looking = new EndpointResult(202, question with { State = QuestionState.Looking });
+        if (question.State == QuestionState.Looking)
+        {
+            return looking;
+        }
+
+        switch (await research.BeginLookAsync(owner, id, questionId, ResearchLimits.MaxLooksPerDay, ct))
+        {
+            case LookStart.LimitReached:
+                return new EndpointResult(429, new ErrorResponse("too-many-looks",
+                    $"\"Look\" works {ResearchLimits.MaxLooksPerDay} times a day. Try again tomorrow."));
+            case LookStart.Unknown:
+                return NoQuestion(questionId);
+            case LookStart.AlreadyLooking:
+                return looking;
+        }
+
+        try
+        {
+            await queue.EnqueueAsync(ResearchJobs.LookQuestion(questionId), ct);
+        }
+        catch
+        {
+            // No job: without this the question would stay looking until the sweep.
+            await research.EndLookAsync(questionId, CancellationToken.None);
+            throw;
+        }
+
+        return looking;
+    }
+
+    /// <summary>POST /api/research/{id}/suggestions/{sid}/keep: 200 with the item of the source, the same one on each call.</summary>
+    public async Task<EndpointResult> KeepSuggestionAsync(CallerIdentity? caller, string id, string suggestionId, CancellationToken ct)
+    {
+        if (policy.Deny(caller, log) is { } denied)
+        {
+            return denied;
+        }
+
+        var owner = Owner(caller!);
+        if (await research.GetAsync(owner, id, ct) is not { } found
+            || await research.ListSuggestionsAsync(owner, id, ct) is not { } suggestions)
+        {
+            return NotFound(id);
+        }
+
+        if (suggestions.FirstOrDefault(s => s.Id == suggestionId) is not { } suggestion)
+        {
+            return NoSuggestion(suggestionId);
+        }
+
+        if (suggestion.State == SuggestionState.Skipped)
+        {
+            return Decided("This source was skipped.");
+        }
+
+        if (suggestion.State == SuggestionState.Kept)
+        {
+            await LinkAsync(owner, found, suggestion.ItemId!, ct);
+            return new EndpointResult(200, new KeptSourceResponse(suggestion.ItemId!));
+        }
+
+        var itemOwner = new ItemOwner(owner.Provider, owner.UserId);
+        var scope = owners.ScopeFor(caller!);
+        var address = PageAddress.Of(suggestion.Url);
+        var itemId = await AddressItems.FindAsync(items, scope, address, null, ct);
+        var made = false;
+        if (itemId is null)
+        {
+            var item = AddressItems.New(itemOwner, address, CaptureClients.Research, time.GetUtcNow());
+            var stored = await items.CreateIfAbsentAsync(item, ct);
+            if (!stored.Created && stored.ExistingOwner != itemOwner)
+            {
+                throw new InvalidOperationException($"The id of the kept item {item.Id} is taken by another owner.");
+            }
+
+            itemId = item.Id;
+            made = stored.Created;
+        }
+
+        // The item is stored: an aborted request must not leave it half way.
+        var decided = await research.DecideAsync(owner, id, suggestionId, SuggestionState.Kept, itemId, CancellationToken.None);
+        if (decided is not { State: SuggestionState.Kept })
+        {
+            if (made)
+            {
+                await items.DeleteAsync(scope, itemId, CancellationToken.None);
+            }
+
+            return decided is null ? NoSuggestion(suggestionId) : Decided("This source was skipped.");
+        }
+
+        await LinkAsync(owner, found, decided.ItemId!, CancellationToken.None);
+        if (made)
+        {
+            await QueueCaptureAsync(itemId, address.Url);
+        }
+        else
+        {
+            await RequestRunAsync(id, CancellationToken.None);
+        }
+
+        return new EndpointResult(200, new KeptSourceResponse(decided.ItemId!));
+    }
+
+    /// <summary>POST /api/research/{id}/suggestions/{sid}/skip: 204, also on a second call.</summary>
+    public async Task<EndpointResult> SkipSuggestionAsync(CallerIdentity? caller, string id, string suggestionId, CancellationToken ct)
+    {
+        if (policy.Deny(caller, log) is { } denied)
+        {
+            return denied;
+        }
+
+        var owner = Owner(caller!);
+        if (await research.GetAsync(owner, id, ct) is null)
+        {
+            return NotFound(id);
+        }
+
+        return await research.DecideAsync(owner, id, suggestionId, SuggestionState.Skipped, null, ct) switch
+        {
+            null => NoSuggestion(suggestionId),
+            { State: SuggestionState.Kept } => Decided("This source was kept."),
+            _ => new EndpointResult(204, null),
+        };
+    }
+
+    private Task<bool> LinkAsync(KnowledgeOwner owner, Research found, string itemId, CancellationToken ct) =>
+        knowledge.AddLinkAsync(owner, new KnowledgeLink("item-topic", itemId, found.TopicId, "owner"), ct);
+
+    /// <summary>As for a capture: the item is stored, so a failed enqueue is logged and the sweep (D19) queues it.</summary>
+    private async Task QueueCaptureAsync(string itemId, string url)
+    {
+        var message = new ProcessingMessage(itemId, ProcessingReason.Captured, Lane: QueueLanes.For(SourceTypes.FromUrl(url), url));
+        try
+        {
+            await queue.EnqueueAsync(message, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            log.LogError(ex, "Enqueue failed for kept item {ItemId}. The item is stored with status captured.", itemId);
+        }
+    }
+
     private async Task RequestRunAsync(string id, CancellationToken ct)
     {
         // The change is stored: an aborted request must not leave it without its run.
@@ -381,6 +567,7 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
             .Take(MaxTopicSources)
             .ToList();
         var listed = sources.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        var suggestions = await research.ListSuggestionsAsync(owner, found.Id, ct) ?? [];
         var scope = owners.ScopeFor(caller);
         foreach (var id in found.Citations.Concat(findings.SelectMany(f => f.Citations)))
         {
@@ -393,7 +580,9 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
         return new ResearchView(found.Id, found.TopicId, topic!.Name, found.Question, found.Status, found.Stopped, found.Answer, found.Citations,
             findings, questions,
             [.. sources.Select(i => new ResearchSourceView(i.Id, i.DisplayTitle ?? i.Title ?? i.Url, i.Url, i.SourceType, i.CapturedAt, i.Summary))],
-            found.UpdatedAt, found.Error);
+            found.UpdatedAt, found.Error, found.Web, found.NextLookAt,
+            [.. suggestions.Where(x => x.State == SuggestionState.Waiting)
+                .Select(x => new ResearchSuggestionView(x.Id, x.Title, x.Url, x.Place, x.Reason, x.FoundAt))]);
     }
 
     /// <summary>The root object of the body, or null when the body is not a JSON object.</summary>
@@ -429,6 +618,24 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
         }
     }
 
+    /// <summary>False when the field is there and is not a boolean. An absent field gives null.</summary>
+    private static bool TryFlag(JsonElement root, string name, out bool? value)
+    {
+        value = null;
+        if (!root.TryGetProperty(name, out var element))
+        {
+            return true;
+        }
+
+        if (element.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            return false;
+        }
+
+        value = element.GetBoolean();
+        return true;
+    }
+
     /// <summary>The question as stored: no NUL, trimmed. Null when the length does not fit.</summary>
     private static string? Clean(string raw)
     {
@@ -442,6 +649,14 @@ public sealed class ResearchEndpoints(IResearchStore research, IKnowledgeStore k
 
     private static EndpointResult InvalidQuestion(string field) =>
         new(400, new ErrorResponse("invalid-question", $"{field} must hold 1 to {MaxQuestionLength} characters."));
+
+    private static EndpointResult NotBoolean(string field) => InvalidBody($"{field} must be a boolean.");
+
+    private static EndpointResult NoQuestion(string id) => new(404, new ErrorResponse("not-found", $"No open question with id '{id}'."));
+
+    private static EndpointResult NoSuggestion(string id) => new(404, new ErrorResponse("not-found", $"No suggestion with id '{id}'."));
+
+    private static EndpointResult Decided(string message) => new(409, new ErrorResponse("already-decided", message));
 
     private static EndpointResult Exists() => new(409, new ErrorResponse("research-exists", "This topic has research already."));
 

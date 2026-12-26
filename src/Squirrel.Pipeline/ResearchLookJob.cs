@@ -166,6 +166,9 @@ public sealed class ResearchLookJob(IResearchStore research, ICaptureStore items
         return await OnAsync(researchId, ct) is null ? null : found;
     }
 
+    /// <summary>What two addresses of the same page share.</summary>
+    private static string Key(string url) => PageAddress.Of(url).Key;
+
     /// <summary>The results by their address, each once, without the saved items of the owner and the suggestions of the research.</summary>
     private async Task<Dictionary<string, Found>> NewAsync(Research current, List<Found> found, IReadOnlyList<ResearchSuggestion> known,
         CancellationToken ct)
@@ -182,34 +185,12 @@ public sealed class ResearchLookJob(IResearchStore research, ICaptureStore items
 
             var repository = PageAddress.RepositoryOf(normalized) is { IsRoot: true };
             var url = repository ? PageAddress.Canonical(normalized)!.Url : normalized;
-            if (seen.Add(Key(url)) && !await SavedAsync(scope, url, ct))
+            if (seen.Add(Key(url)) && await AddressItems.FindAsync(items, scope, PageAddress.Of(url), null, ct) is null)
             {
                 candidates.Add(url, one with { Source = one.Source with { Url = url } });
             }
         }
 
         return candidates;
-    }
-
-    /// <summary>What two addresses of the same page share.</summary>
-    private static string Key(string url) => PageAddress.Canonical(url)?.Key ?? url;
-
-    private async Task<bool> SavedAsync(OwnerScope scope, string url, CancellationToken ct)
-    {
-        var term = PageAddress.Canonical(url)?.Term ?? url;
-        var query = new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Terms = [term], Archived = ArchivedFilter.All };
-        do
-        {
-            var page = await items.ListAsync(scope, query, ct);
-            if (page.Items.Any(i => Key(i.Url) == Key(url)))
-            {
-                return true;
-            }
-
-            query = query with { ContinuationToken = page.ContinuationToken };
-        }
-        while (query.ContinuationToken is not null);
-
-        return false;
     }
 }

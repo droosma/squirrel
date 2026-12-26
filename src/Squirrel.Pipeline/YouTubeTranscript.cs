@@ -31,7 +31,7 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
 
     public IReadOnlyList<string> Outputs => [Artifacts.Text];
 
-    public bool CanHandle(CaptureItem item) => item.SourceType == SourceTypes.YouTube && YouTubeMetadata.VideoId(item.Url) is not null;
+    public bool CanHandle(CaptureItem item) => item.SourceType == SourceTypes.YouTube && PageAddress.VideoId(item.Url) is not null;
 
     /// <summary>Deletes run folders older than one hour: a killed worker leaves them (D76). Call once at worker start.</summary>
     public static void CleanStale(string tempRoot)
@@ -52,7 +52,7 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
     {
         var video = JsonNode.Parse(context.Get(Artifacts.VideoJson) ?? throw new InvalidOperationException("The transcript step needs video.json.")) as JsonObject
             ?? throw new InvalidOperationException("video.json is not a JSON object.");
-        if (YouTubeMetadata.VideoId($"https://www.youtube.com/watch?v={video["id"]?.GetValue<string>()}") is not { } id)
+        if (PageAddress.VideoId($"https://www.youtube.com/watch?v={video["id"]?.GetValue<string>()}") is not { } id)
         {
             return StepOutcome.Stop(StepStatus.NeedsExtractor, "youtube-extractor-failed: video.json has no valid video id.");
         }

@@ -1636,7 +1636,7 @@ Rename and merge of tags are not in v2.
 | `status` | string | v1 values: `captured`, `processing`, `summarised`, `needs-extractor`, `failed`, `blocked-auth`; **(v3)** `processed`, `blocked-quota`. The Capture port writes only `captured`. The worker writes the others (see "Item status"). Clients show an unknown value as text. |
 | `capturedAt` | string (ISO 8601) | From the client. |
 | `receivedAt` | string (ISO 8601) | Set by the server. |
-| `client` | string | From the client. **(v17)** `squirrel/found` for a found item. |
+| `client` | string | From the client. **(v17)** `squirrel/found` for a found item. **(v19)** `research/1` for a kept source. |
 | `summary` | string or null | The latest summary text. `null` at capture. The Summarise step sets it. |
 | `steps` | array | Empty at capture. Later each entry is `{ step, handler, version, status, startedAt, finishedAt, result, error, runId, configHash }`. See "Step results". Not in `CaptureListItem`. |
 | `links` | array or null | **(v3)** Links the worker found for the item (the GitHub lookup, D59). `null` when the lookup did not run. Each entry is `{ url, status, title }`. `status` is `confirmed` (the caption names the repository and the GitHub API found it) or `guess` (a repository found by name only from the page keywords with few stars, #348; an old item can also hold a legacy `guess`). `title` is the repository name (`owner/repo`). `url` is a `https://github.com/...` URL. Clients show a legacy `guess` as a guess, never as confirmed. The worker sets `links`; PATCH ignores it. |

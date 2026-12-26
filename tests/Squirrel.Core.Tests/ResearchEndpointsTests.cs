@@ -30,7 +30,7 @@ public class ResearchEndpointsTests
     {
         knowledge = new(captures);
         endpoints = new(research, knowledge, captures, queue, AllowList.Parse("github:11111111,github:22222222"),
-            OwnerPolicy.FromConfiguration("github:11111111", null), new ListLogger<ResearchEndpoints>());
+            OwnerPolicy.FromConfiguration("github:11111111", null), TimeProvider.System, new ListLogger<ResearchEndpoints>());
     }
 
     private Task<EndpointResult> Create(string question, string? topicId = null, CallerIdentity? caller = null) =>
@@ -341,7 +341,7 @@ public class ResearchEndpointsTests
         var clock = new Clock();
         var timed = new InMemoryResearchStore(clock);
         var routes = new ResearchEndpoints(timed, knowledge, captures, queue, AllowList.Parse("github:11111111"),
-            OwnerPolicy.FromConfiguration("github:11111111", null), new ListLogger<ResearchEndpoints>());
+            OwnerPolicy.FromConfiguration("github:11111111", null), TimeProvider.System, new ListLogger<ResearchEndpoints>());
         var id = View(await routes.CreateAsync(A, """{"question":"q"}""", default)).Id;
 
         Assert.Equal(202, (await routes.AddMessageAsync(A, id, """{"question":"first"}""", default)).StatusCode);
