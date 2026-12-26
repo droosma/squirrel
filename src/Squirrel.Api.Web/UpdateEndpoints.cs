@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Squirrel.Core;
@@ -121,41 +120,15 @@ public sealed partial class UpdateEndpoints(IHttpClientFactory clients, IConfigu
     private UpdateState? ReadState()
     {
         var file = config["Update:StateFile"] is { Length: > 0 } path ? path : DefaultStateFile;
-        try
+        var state = RootState.Read<UpdateState>(file, logger);
+        return state?.State switch
         {
-            if (!File.Exists(file))
-            {
-                return null;
-            }
-
-            var state = JsonSerializer.Deserialize<UpdateState>(File.ReadAllText(file), SquirrelJson.Options);
-            return state?.State switch
-            {
-                "done" or "failed" => state,
-                "running" => IsAlive(state) ? state : state with { State = "failed", Message = "The update stopped before its end." },
-                _ => null,
-            };
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
-        {
-            logger.LogWarning(e, "Cannot read the update state file {File}.", file);
-            return null;
-        }
-    }
-
-    private bool IsAlive(UpdateState state)
-    {
-        var proc = config["Update:ProcFolder"] is { Length: > 0 } path ? path : "/proc";
-        try
-        {
-            var stat = File.ReadAllText(Path.Combine(proc, state.Pid.ToString(CultureInfo.InvariantCulture), "stat"));
-            var fields = stat[(stat.LastIndexOf(')') + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            return fields.Length > 19 && fields[19] == state.Start.ToString(CultureInfo.InvariantCulture);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
+            "done" or "failed" => state,
+            "running" => RootState.IsAlive(config, state.Pid, state.Start)
+                ? state
+                : state with { State = "failed", Message = "The update stopped before its end." },
+            _ => null,
+        };
     }
 
     private static string? ReadCurrentVersion(IConfiguration config)

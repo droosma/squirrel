@@ -330,14 +330,6 @@ public sealed class UpdateTests : IDisposable
         Assert.Contains($"\n            {UpdateEndpoints.Request})\n", script);
     }
 
-    private sealed class MovingClock : TimeProvider
-    {
-        private TimeSpan offset;
-
-        public void Advance(TimeSpan by) => offset += by;
-
-        public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + offset;
-    }
 
     private sealed class FakeGitHub : HttpMessageHandler
     {
@@ -360,4 +352,13 @@ public sealed class UpdateTests : IDisposable
         {
         }
     }
+}
+
+internal sealed class MovingClock : TimeProvider
+{
+    private TimeSpan offset;
+
+    public void Advance(TimeSpan by) => offset += by;
+
+    public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + offset;
 }

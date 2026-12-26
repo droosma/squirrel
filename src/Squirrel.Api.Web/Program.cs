@@ -39,6 +39,9 @@ if (hasUsers)
     builder.Services.AddTransient<UserEndpoints>();
     builder.Services.AddHttpClient(UpdateEndpoints.HttpClientName, GitHubUsers.Configure);
     builder.Services.AddSingleton<UpdateEndpoints>();
+    builder.Services.AddSingleton<Transfer>();
+    builder.Services.AddSingleton<ExportEndpoints>();
+    builder.Services.AddHostedService<TransferSweep>();
 }
 else
 {
@@ -163,6 +166,7 @@ if (hasSetup)
     SetupUnlock.Map(app, webRoot);
     SetupEndpoints.Map(app);
     SetupClaim.Map(app);
+    ImportEndpoints.Map(app);
 }
 
 if (hasUsers)
@@ -214,6 +218,19 @@ if (hasUsers)
     });
     update.MapPost("", async (HttpContext context, UpdateEndpoints endpoints) =>
         ToResult(await endpoints.PostAsync(SquirrelAuth.Caller(context.User)!)));
+}
+
+if (hasUsers)
+{
+    var export = app.MapGroup("/api/export").WithApiGuards(adminOnly: true);
+    export.MapPost("", (HttpContext context, ExportEndpoints endpoints) =>
+        WithBody(context, body => endpoints.PostAsync(SquirrelAuth.Caller(context.User)!, body)));
+    export.MapGet("", (HttpContext context, ExportEndpoints endpoints) =>
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return ToResult(endpoints.Get());
+    });
+    export.MapGet("/file", (HttpContext context, ExportEndpoints endpoints) => endpoints.DownloadAsync(context));
 }
 
 // Admins change the stored settings (D118). No answer is kept by a browser or a proxy.

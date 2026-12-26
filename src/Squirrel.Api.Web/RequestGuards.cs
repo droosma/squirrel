@@ -81,6 +81,17 @@ public static class RequestGuards
         return request.ContentLength > MaxApiBodyBytes ? TooLarge() : null;
     }
 
+    /// <summary>The origin and content type checks of an upload. The route sets its own size limit.</summary>
+    public static IResult? CheckUpload(HttpContext context)
+    {
+        var request = context.Request;
+        return WriteRules.Check(
+                request.Headers.Origin.ToArray(), request.Headers["Sec-Fetch-Site"].ToString(), AppOrigin(request),
+                context.RequestServices.GetRequiredService<ExtensionOrigins>(), HasBody(request), request.ContentType, "application/octet-stream") is { } refused
+            ? Results.Json(refused.Body, SquirrelJson.Options, statusCode: refused.StatusCode)
+            : null;
+    }
+
     /// <summary>CSRF check (SEC-3) for a request that changes data; the rule lives in <see cref="WriteRules"/>.</summary>
     public static bool IsAllowedOrigin(HttpRequest request, ExtensionOrigins extensionOrigins) =>
         WriteRules.IsAllowedOrigin(request.Headers.Origin.ToArray(), request.Headers["Sec-Fetch-Site"].ToString(), AppOrigin(request), extensionOrigins);

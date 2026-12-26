@@ -20,7 +20,7 @@ public static class SetupGate
 
     /// <summary>The routes of the contract that need a setup session.</summary>
     private static readonly string[] SessionPaths =
-        ["/setup/state", "/setup/settings", "/setup/check", "/setup/public-check", "/setup/apply", "/setup/claim"];
+        ["/setup/state", "/setup/settings", "/setup/check", "/setup/public-check", "/setup/apply", "/setup/claim", "/setup/import", "/setup/import/file"];
 
     /// <summary>
     /// A direct request from the local network: a private or link-local peer that is not a proxy, no Forwarded, X-Forwarded-* or
@@ -81,6 +81,7 @@ public static class SetupGate
         var mode = app.Services.GetRequiredService<SetupMode>();
         var unlock = app.Services.GetRequiredService<SetupUnlock>();
         var tickets = app.Services.GetRequiredService<SetupTickets>();
+        var imports = app.Services.GetRequiredService<ImportEndpoints>();
         var proxies = HostSetup.KnownProxies(app.Configuration);
         var allowedHosts = app.Configuration["AllowedHosts"]?.Split(';', StringSplitOptions.RemoveEmptyEntries);
         var hostOptions = new FixedOptions(new HostFilteringOptions { AllowedHosts = allowedHosts is { Length: > 0 } ? allowedHosts : ["*"] });
@@ -102,9 +103,16 @@ public static class SetupGate
                     return;
                 }
 
-                var open = IsDirect(context.Request, context.Connection.RemoteIpAddress, OwnAddresses, proxies)
-                    ? await mode.OpenAsync(context.RequestAborted)
-                    : null;
+                var direct = IsDirect(context.Request, context.Connection.RemoteIpAddress, OwnAddresses, proxies);
+                // A good import ends setup and replaces its session, so the state has the cookie of the import.
+                if (direct && IsImportState(context.Request) && imports.HasSession(context.Request))
+                {
+                    context.Response.Headers.CacheControl = "no-store";
+                    await next(context);
+                    return;
+                }
+
+                var open = direct ? await mode.OpenAsync(context.RequestAborted) : null;
                 // Before the host check, which would answer 400 for a host name that AllowedHosts does not list.
                 if (open is null && IsSetupPath(context.Request, out _))
                 {
@@ -121,6 +129,12 @@ public static class SetupGate
                 var open = context.Features.Get<OpenSetup>();
                 if (IsSetupPath(context.Request, out var path))
                 {
+                    // Import never replaces the data of a server with an admin (D882).
+                    if (open is { HasAdmin: true } && path.StartsWithSegments("/setup/import"))
+                    {
+                        return Answer(context, StatusCodes.Status404NotFound);
+                    }
+
                     context.Response.OnStarting(() =>
                     {
                         context.Response.Headers.CacheControl = "no-store";
@@ -159,8 +173,13 @@ public static class SetupGate
         services.AddSingleton<SetupUnlock>();
         services.AddSingleton<SetupTickets>();
         services.AddSingleton<SetupClaim>();
+        services.AddSingleton<TransferDisk>();
+        services.AddSingleton<ImportEndpoints>();
         services.PostConfigure<HostFilteringOptions>(options => options.AllowedHosts = ["*"]);
     }
+
+    private static bool IsImportState(HttpRequest request) =>
+        HttpMethods.IsGet(request.Method) && IsSetupPath(request, out var path) && path.Equals("/setup/import", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The nonce of <c>GET /setup/public-check/{nonce}</c>, else null.</summary>
     private static string? PublicCheckNonce(HttpRequest request) =>

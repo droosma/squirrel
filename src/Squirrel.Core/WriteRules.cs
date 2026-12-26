@@ -11,17 +11,17 @@ public static class WriteRules
     /// <summary>
     /// Null when the request passes. 403 forbidden-origin: the Origin header is the app origin or an extension origin.
     /// "Origin: null" passes only with Sec-Fetch-Site same-origin. Without Origin, Sec-Fetch-Site must be same-origin or none.
-    /// A request with neither header is not from a browser, so it passes. 415 unsupported-media-type: a body needs Content-Type application/json.
+    /// A request with neither header is not from a browser, so it passes. 415 unsupported-media-type: a body needs the Content-Type of the route, application/json by default.
     /// </summary>
-    public static EndpointResult? Check(IReadOnlyList<string?> origins, string secFetchSite, string appOrigin, ExtensionOrigins extensionOrigins, bool hasBody, string? contentType)
+    public static EndpointResult? Check(IReadOnlyList<string?> origins, string secFetchSite, string appOrigin, ExtensionOrigins extensionOrigins, bool hasBody, string? contentType, string mediaType = "application/json")
     {
         if (!IsAllowedOrigin(origins, secFetchSite, appOrigin, extensionOrigins))
         {
             return new EndpointResult(403, new ErrorResponse("forbidden-origin", "The request must come from this site or an allowed browser extension."));
         }
 
-        return hasBody && !IsJson(contentType)
-            ? new EndpointResult(415, new ErrorResponse("unsupported-media-type", "The body must have Content-Type: application/json."))
+        return hasBody && !IsMediaType(contentType, mediaType)
+            ? new EndpointResult(415, new ErrorResponse("unsupported-media-type", $"The body must have Content-Type: {mediaType}."))
             : null;
     }
 
@@ -34,8 +34,8 @@ public static class WriteRules
             _ => false,
         };
 
-    private static bool IsJson(string? contentType) =>
-        MediaTypeHeaderValue.TryParse(contentType, out var parsed) && string.Equals(parsed.MediaType, "application/json", StringComparison.OrdinalIgnoreCase);
+    private static bool IsMediaType(string? contentType, string mediaType) =>
+        MediaTypeHeaderValue.TryParse(contentType, out var parsed) && string.Equals(parsed.MediaType, mediaType, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>

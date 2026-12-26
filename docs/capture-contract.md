@@ -1,10 +1,89 @@
-# Capture contract v20
+# Capture contract v21
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v21
+
+v21 adds export and import through the app (DESIGN.md [D882](decisions/D882.md)): the routes under `/api/export` for an admin, and under `/setup/import` for setup, of the self-hosted host. It is additive: no field, status or route of v20 goes away, and the `schemaVersion` of capture bodies stays 2. Azure has no such routes (D47).
+
+The password of an export never goes into an answer or a log. A password is one line: at most 1024 characters and no control character.
+
+### POST /api/export (v21)
+
+Body: `{ "password": "<text>" }`, at least 12 characters. It starts a new export and deletes an older one.
+
+| Status | When | Body |
+|---|---|---|
+| 202 | The export starts | `{ "id": "<text>", "state": "running" }` |
+| 400 | The body is not a JSON object with a text `password` | `{ "error": "invalid-body", "message": "<text>" }` |
+| 400 | The password is not allowed | `{ "error": "invalid-password", "message": "<text>" }` |
+| 409 | An export already runs or waits | `{ "error": "export-running", "message": "<text>" }` |
+| 503 | The server cannot make an export from the app | `{ "error": "not-supported", "message": "<text>" }` |
+
+The server checks the caller first: 401, then 403 without a body (no access, or not an admin). Then the write checks of "Request checks" apply. This order holds for all `/api/export` routes.
+
+### GET /api/export (v21)
+
+| Status | When | Body |
+|---|---|---|
+| 200 | There is an export that runs, is ready or failed | `{ "id": "<text>", "state": "running", "size": null, "message": null }` |
+| 404 | There is none: never made, downloaded or older than 1 hour | `{ "error": "no-export", "message": "<text>" }` |
+
+`state` is `running`, `ready` or `failed`. `size` is the number of bytes of a `ready` export, else null. `message` is one line that says why a `failed` export failed, else null. The answer has `Cache-Control: no-store`.
+
+### GET /api/export/file (v21)
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The export is `ready` | the file, `application/octet-stream`, `Content-Disposition: attachment` with a name that ends in `.squirrel` |
+| 403 | `Sec-Fetch-Site` is `cross-site` | `{ "error": "forbidden-origin", "message": "<text>" }` |
+| 404 | There is no `ready` export | `{ "error": "no-export", "message": "<text>" }` |
+
+The server deletes the file after a full download. A download that breaks keeps it. The server also deletes it 1 hour after it was made. The route answers no `Range`.
+
+### PUT /setup/import/file (v21)
+
+Body: the export file, `Content-Type: application/octet-stream`. It replaces an earlier upload. The routes under `/setup/import` follow "Who can reach the routes", with a setup session, and answer 404 on a server with an active admin.
+
+| Status | When | Body |
+|---|---|---|
+| 204 | The file is stored | none |
+| 400 | The body is empty | `{ "error": "empty-file", "message": "<text>" }` |
+| 409 | An import runs | `{ "error": "import-running", "message": "<text>" }` |
+| 413 | The file is larger than the free disk space of the server, or than 4 GB | `{ "error": "body-too-large", "message": "<text>" }` |
+| 503 | The server cannot import from the browser | `{ "error": "not-supported", "message": "<text>" }` |
+
+403 `forbidden-origin` and 415 are those of "Request checks", with `application/octet-stream` as the content type. The limit of 1 MiB does not apply. The server keeps no part of an upload that stops or is too large. It deletes an upload that nobody imports after 24 hours.
+
+### POST /setup/import (v21)
+
+Body: `{ "password": "<text>" }`. It puts the uploaded export in place. It never replaces the items or the admin of a server: the import then fails.
+
+| Status | When | Body |
+|---|---|---|
+| 202 | The import starts | `{ "state": "running" }`, and the import cookie |
+| 400 | The body is not a JSON object with a text `password` | `{ "error": "invalid-body", "message": "<text>" }` |
+| 400 | The password is empty or not one line | `{ "error": "invalid-password", "message": "<text>" }` |
+| 409 | No file is uploaded | `{ "error": "no-file", "message": "<text>" }` |
+| 409 | An import runs | `{ "error": "import-running", "message": "<text>" }` |
+| 503 | The server cannot import from the browser | `{ "error": "not-supported", "message": "<text>" }` |
+
+A failed import changes nothing and keeps the file, so a client can `POST` again without a new upload.
+
+### GET /setup/import (v21)
+
+| Status | When | Body |
+|---|---|---|
+| 200 | An import was started | `{ "state": "done", "items": 2, "users": 1, "message": null }` |
+| 404 | None was started | `{ "error": "no-import", "message": "<text>" }` |
+
+`state` is `running`, `done` or `failed`. `items` and `users` are numbers only with `done`, else null. `message` says why a `failed` import failed, else null.
+
+The server stops during the import, so a `GET` can fail for a short time: a client tries again. A good import ends setup and brings its own login keys, so the setup session stops working. This route therefore also accepts the import cookie (`squirrel.import`, `HttpOnly`, `SameSite=Strict`, path `/setup/import`, 24 hours), from the local network, also after setup ended. After the server answered `done` and has an admin, it closes the setup port.
 
 ## What is new in v20
 
@@ -1172,6 +1251,8 @@ The firewall is narrower than this definition: it lets only the IPv4 subnet of t
 | `GET /setup/public-check/{nonce}` | Anyone who has an unused nonce, also through nginx. No session |
 | `POST /setup/apply` | The local network, with a setup session |
 | `POST /setup/claim` | The local network, with a setup session |
+| `PUT /setup/import/file`, `POST /setup/import` | The local network, with a setup session, on a server without an active admin |
+| `GET /setup/import` | The local network, with a setup session on a server without an active admin, or with the import cookie |
 | `GET /.auth/login/{provider}?setup=<ticket>` | Anyone, also through nginx. Only an unused ticket gives more than a normal sign-in |
 
 For the routes under `/setup`, the host checks in this order:
