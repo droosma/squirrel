@@ -1035,8 +1035,8 @@ server_state() {
 services() { lxc "systemctl show -p ActiveEnterTimestampMonotonic squirrel-web squirrel-worker"; }
 no_work_left() { lxc "[ -z \"\$(ls -d /var/tmp/squirrel-import.* /etc/squirrel/*.import 2>/dev/null)\" ]"; }
 import() { export_run "$1" "squirrel-import $2"; }
-# refused <message> <file> [<password>]: exit 1, the message, the same state and no restart.
-refused() {
+# import_refused <message> <file> [<password>]: exit 1, the message, the same state and no restart.
+import_refused() {
     local state before out rc=0
     state="$(server_state)" before="$(services)"
     out="$(import "${3:-$password}" "$2")" || rc=$?
@@ -1070,54 +1070,54 @@ SQL
 su postgres -c 'pg_dump --format=custom edit881' > database.dump; su postgres -c 'dropdb edit881'"
 }
 remake newer "$(manifest_edit '.version = "9.9.9"')"
-check "import: an export of a newer release is refused" refused "update this server first" /root/newer.squirrel
+check "import: an export of a newer release is refused" import_refused "update this server first" /root/newer.squirrel
 remake newer-db "$(manifest_edit '.lastMigration = "99990101000000_Later"')"
-check "import: an export with a newer database is refused" refused "update this server first" /root/newer-db.squirrel
+check "import: an export with a newer database is refused" import_refused "update this server first" /root/newer-db.squirrel
 remake format "$(manifest_edit '.format = 2')"
-check "import: another format is refused" refused "another format" /root/format.squirrel
+check "import: another format is refused" import_refused "another format" /root/format.squirrel
 lxc "cp /root/a.squirrel /root/changed.squirrel && printf XXXX | dd of=/root/changed.squirrel bs=1 seek=\$((\$(stat -c %s /root/a.squirrel) / 2)) conv=notrunc 2>/dev/null"
-check "import: a changed file is refused" refused "the password is wrong or the file is damaged" /root/changed.squirrel
-check "import: a wrong password is refused" refused "the password is wrong or the file is damaged" /root/a.squirrel wrong-horse-881
-check "import: a file that does not exist is refused" refused "/root/none does not exist" /root/none
-check "import: an unknown option gives the usage" refused "usage: squirrel-import [--replace] <file>" --force
+check "import: a changed file is refused" import_refused "the password is wrong or the file is damaged" /root/changed.squirrel
+check "import: a wrong password is refused" import_refused "the password is wrong or the file is damaged" /root/a.squirrel wrong-horse-881
+check "import: a file that does not exist is refused" import_refused "/root/none does not exist" /root/none
+check "import: an unknown option gives the usage" import_refused "usage: squirrel-import [--replace] <file>" --force
 remake extra "echo x > extra" "manifest.json database.dump settings.key files.env extra"
-check "import: a tar with an extra file is refused" refused "nothing else" /root/extra.squirrel
+check "import: a tar with an extra file is refused" import_refused "nothing else" /root/extra.squirrel
 remake dots "echo x > extra" "manifest.json database.dump settings.key files.env --transform 's,^extra,../extra,' -P extra"
-check "import: a tar with ../ is refused" refused "nothing else" /root/dots.squirrel
+check "import: a tar with ../ is refused" import_refused "nothing else" /root/dots.squirrel
 remake dots-name "true" "manifest.json database.dump files.env --transform 's,^settings,../settings,' -P settings.key"
-check "import: a tar with ../ in place of a part is refused" refused "nothing else" /root/dots-name.squirrel
+check "import: a tar with ../ in place of a part is refused" import_refused "nothing else" /root/dots-name.squirrel
 remake link "ln -sf /etc/squirrel/settings.key settings.key"
-check "import: a tar with a link is refused" refused "nothing else" /root/link.squirrel
+check "import: a tar with a link is refused" import_refused "nothing else" /root/link.squirrel
 remake values "printf \"%s\\n\" 'SQUIRREL_HOSTNAME=\$(touch /tmp/owned)' > files.env"
-check "import: a value that is not quoted data is refused" refused "a line that is not NAME='value'" /root/values.squirrel
+check "import: a value that is not quoted data is refused" import_refused "a line that is not NAME='value'" /root/values.squirrel
 remake name "echo \"Postgres__ConnectionString='x'\" >> files.env"
-check "import: a name outside the list is refused" refused "unknown or repeated name" /root/name.squirrel
+check "import: a name outside the list is refused" import_refused "unknown or repeated name" /root/name.squirrel
 remake host "printf \"%s\\n\" \"SQUIRREL_HOSTNAME='a;touch /tmp/owned'\" > files.env"
-check "import: a host name that the installer refuses is refused" refused "is not a host name" /root/host.squirrel
+check "import: a host name that the installer refuses is refused" import_refused "is not a host name" /root/host.squirrel
 remake key "head -c 5 /dev/zero > settings.key"
-check "import: a settings key of another size is refused" refused "is not 32 bytes" /root/key.squirrel
+check "import: a settings key of another size is refused" import_refused "is not 32 bytes" /root/key.squirrel
 remake superuser "$(dump_edit "CREATE FUNCTION evil() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END'; CREATE EVENT TRIGGER evil ON ddl_command_start EXECUTE FUNCTION evil();")"
-check "import: a dump with SQL that needs a superuser fails, nothing changed" refused "cannot be restored" /root/superuser.squirrel
+check "import: a dump with SQL that needs a superuser fails, nothing changed" import_refused "cannot be restored" /root/superuser.squirrel
 remake view "$(dump_edit "CREATE VIEW extra_view AS SELECT 1 AS one;")"
-check "import: a dump whose schema is not that of the release is refused" refused "differs from a fresh install" /root/view.squirrel
+check "import: a dump whose schema is not that of the release is refused" import_refused "differs from a fresh install" /root/view.squirrel
 remake count "$(manifest_edit '.items = 99')"
-check "import: other numbers than the manifest are refused" refused "other numbers" /root/count.squirrel
+check "import: other numbers than the manifest are refused" import_refused "other numbers" /root/count.squirrel
 check "import: no value was run" lxc "[ ! -e /tmp/owned ]"
 remake manifest "$(manifest_edit 'del(.items)')"
-check "import: a manifest without a number is refused" refused "the manifest of the export is not complete" /root/manifest.squirrel
+check "import: a manifest without a number is refused" import_refused "the manifest of the export is not complete" /root/manifest.squirrel
 remake unreadable "echo nonsense > manifest.json"
-check "import: a manifest that is not JSON is refused" refused "the manifest of the export cannot be read" /root/unreadable.squirrel
+check "import: a manifest that is not JSON is refused" import_refused "the manifest of the export cannot be read" /root/unreadable.squirrel
 docker exec -d "$B" flock /run/squirrel-update.lock sh -c 'touch /tmp/locked; sleep 30'
 lxc "for i in \$(seq 100); do [ -e /tmp/locked ] && exit 0; sleep 0.1; done; exit 1" || fail "the lock of update is held"
-check "import: it has one lock with update" refused "an update or another import is running" /root/a.squirrel
+check "import: it has one lock with update" import_refused "an update or another import is running" /root/a.squirrel
 lxc "pkill -f 'sleep [3]0'; flock /run/squirrel-update.lock true; rm /tmp/locked"
 not_root_import() { local out; if out="$(timeout 60 docker exec -u nobody "$LXC" env PATH=$CT_PATH squirrel-import /root/a.squirrel 2>&1)"; then return 1; fi; [[ "$out" == *"only root can import"* ]] || { echo "$out"; return 1; }; }
 check "import: not root: exit 1 with a message" not_root_import
 lxc "mv /etc/squirrel/claude.env /root/claude.env.away"
-check "import: a server without an env file is refused" refused "claude.env is missing" /root/a.squirrel
+check "import: a server without an env file is refused" import_refused "claude.env is missing" /root/a.squirrel
 lxc "mv /root/claude.env.away /etc/squirrel/claude.env"
 lxc "printf '#!/bin/sh\nexit 1\n' > /usr/local/bin/pg_dump && chmod 0755 /usr/local/bin/pg_dump"
-check "import: a failed backup changes nothing" refused "the backup failed" /root/a.squirrel
+check "import: a failed backup changes nothing" import_refused "the backup failed" /root/a.squirrel
 lxc "rm /usr/local/bin/pg_dump && systemctl stop postgresql"
 stopped_database() { local out; if out="$(import "$password" /root/a.squirrel)"; then return 1; fi; [[ "$out" == *"cannot read the database"* ]] || { echo "$out"; return 1; }; }
 check "import: a stopped database: exit 1 with a message" stopped_database
@@ -1201,15 +1201,15 @@ check "import: nothing is left in /var/tmp" no_work_left
 
 # A server with items is refused; --replace needs the word.
 pg "INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client) VALUES ('only-on-b', 2, 'https://example.com/b', 'web', 'summarised', now(), now(), 'test')"
-check "import: a server with items is refused" refused "this server already has items or an admin" /root/a.squirrel
-check "import: --replace without the word changes nothing" refused "not confirmed" "--replace /root/a.squirrel" "$password
+check "import: a server with items is refused" import_refused "this server already has items or an admin" /root/a.squirrel
+check "import: --replace without the word changes nothing" import_refused "not confirmed" "--replace /root/a.squirrel" "$password
 yes"
 backups_before="$(lxc "ls /var/backups/squirrel-import | wc -l")"
 replaced() {
     local out
     out="$(import "$password
 replace" "--replace /root/a.squirrel")" || { echo "$out"; return 1; }
-    [ "$(numbers)" = "$a_numbers" ] && [ "$(lxc "ls /var/backups/squirrel-import | wc -l")" = $((backups_before + 1)) ] && healthy || { echo "$out"; return 1; }
+    if [ "$(numbers)" != "$a_numbers" ] || [ "$(lxc "ls /var/backups/squirrel-import | wc -l")" != $((backups_before + 1)) ] || ! healthy; then echo "$out"; return 1; fi
 }
 check "import: --replace and the word replace the server, with a backup" replaced
 # The command that a refusal prints, typed in the shell of pct enter.
@@ -1242,7 +1242,9 @@ older() {
     local out
     out="$(import "$password
 replace" "--replace /root/older.squirrel")" || { echo "$out"; return 1; }
-    [ "$(numbers)" = "1 0 1 0 0" ] && [ "$(pg 'SELECT count(*) FROM "__EFMigrationsHistory" WHERE migration_id COLLATE "C" > '"'$before_last'")" = 1 ] && healthy && same_schema || { echo "$out"; return 1; }
+    if [ "$(numbers)" != "1 0 1 0 0" ] || [ "$(pg 'SELECT count(*) FROM "__EFMigrationsHistory" WHERE migration_id COLLATE "C" > '"'$before_last'")" != 1 ] || ! healthy || ! same_schema; then
+        echo "$out"; return 1
+    fi
 }
 check "import: an export of the release before this one is migrated and healthy" older
 docker rm -f "$B" >/dev/null
