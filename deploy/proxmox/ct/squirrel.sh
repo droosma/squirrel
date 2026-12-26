@@ -536,7 +536,11 @@ advice() {
         NOTES+=("This host has $AVAILABLE_MB MB memory available, less than the limit of $var_ram MB.")
     fi
     if [ "$LISTED_JOB" = 1 ]; then NOTES+=("A backup job here names its guests: it does not include Squirrel."); fi
-    if [ -n "$SKIPPED" ]; then NOTES+=("Id $SKIPPED is free but has backups, so it is skipped."); fi
+    if [ -n "$var_ctid" ] && has_backups "$var_ctid"; then
+        NOTES+=("Id $var_ctid has backups: they mix with the new ones.")
+    elif [ -n "$SKIPPED" ]; then
+        NOTES+=("Id $SKIPPED is free but has backups, so it is skipped.")
+    fi
     if [ -n "$UNREAD" ]; then NOTES+=("The backups on storage $UNREAD could not be read."); fi
 }
 
@@ -840,7 +844,7 @@ ui_drain() {
     ui_signals
 }
 
-ui_line() { local text="$1"; printf '%s' "${text:0:COLS-1}"; }
+ui_line() { local text="$1"; printf '%s' "${text:0:COLS-1-${2:-0}}"; } # ui_line <text> [columns before it]
 
 ui_rule() { # ui_rule <left> <right>
     local i line=""
@@ -852,10 +856,10 @@ ui_rule() { # ui_rule <left> <right>
 ui_header() { # ui_header <title> <art: 0|1>
     if [ "$2" = 1 ]; then
         FRAME+=("$C_BROWN   _  (\\_/)$C_OFF")
-        FRAME+=("$C_BROWN  ((  (o.o)$C_OFF    $C_GREEN$(ui_line "$1")$C_OFF")
+        FRAME+=("$C_BROWN  ((  (o.o)$C_OFF    $C_GREEN$(ui_line "$1" 16)$C_OFF")
         FRAME+=("$C_BROWN   \\__(\")(\")$C_OFF")
     else
-        FRAME+=(" $C_GREEN$1$C_OFF")
+        FRAME+=(" $C_GREEN$(ui_line "$1" 1)$C_OFF")
     fi
 }
 
@@ -906,9 +910,9 @@ ui_menu_draw() { # ui_menu_draw <title> <marked> <item...>
     if [ "$mark" -ge "$shown" ]; then first=$((mark - shown + 1)); fi
     for ((i = first; i < ${#items[@]} && i < first + shown; i++)); do
         if [ "$i" = "$mark" ]; then
-            FRAME+=(" $C_MARK> $(ui_line "${items[i]}")$C_OFF")
+            FRAME+=(" $C_MARK> $(ui_line "${items[i]}" 3)$C_OFF")
         else
-            FRAME+=("   $(ui_line "${items[i]}")")
+            FRAME+=("   $(ui_line "${items[i]}" 3)")
         fi
     done
     ui_paint "Up/Down or j/k move, letter jumps, Enter ok, Esc cancel"
@@ -1202,7 +1206,7 @@ ticker_start() {
     local row=$((${#FRAME[@]} + 1))
     (
         while sleep 1; do
-            line="$(tail -n 1 "$LOG" | tr -cd '[:print:]')"
+            line="$(tail -n 1 "$LOG" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | tr -cd '[:print:]')"
             printf '\e[%d;1H\e[2K  %s' "$row" "${line:0:COLS-4}" >&3
         done
     ) &
@@ -1211,7 +1215,7 @@ ticker_start() {
 
 ticker_stop() {
     [ -n "$TICKER" ] || return 0
-    kill "$TICKER" 2>/dev/null || true
+    kill -KILL "$TICKER" 2>/dev/null || true
     wait "$TICKER" 2>/dev/null || true
     TICKER=""
 }

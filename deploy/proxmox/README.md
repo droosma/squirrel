@@ -131,6 +131,9 @@ the boxes are ASCII. `curl ... | bash` also works: the script then reads the key
 The script asks no host name, login, user, media choice or Claude token: you give those in the setup page. When a variable
 gives a client id and none gives its secret, the script asks for the secret.
 
+The first screen shows the release, but **Change** cannot change it: the install scripts come from the same tag. To install
+another release, give `--version <tag>` (see "The command").
+
 ### Defaults and overrides
 
 | Value | Default that the script finds |
