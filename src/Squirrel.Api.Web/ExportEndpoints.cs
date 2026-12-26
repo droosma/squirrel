@@ -104,26 +104,60 @@ public sealed class ExportEndpoints(Transfer transfer, TimeProvider time, ILogge
             return;
         }
 
-        if (View() is not { State: "ready" })
+        var (id, file) = await OpenAsync();
+        if (file is null)
         {
             await WriteAsync(context, NoExport());
             return;
         }
 
-        var path = transfer.FileOf(Transfer.Export);
         var name = $"squirrel-{time.GetUtcNow():yyyyMMdd-HHmmss}.squirrel";
-        await using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+        await using (file)
         {
             response.ContentType = "application/octet-stream";
             response.ContentLength = file.Length;
             response.Headers.ContentDisposition = $"attachment; filename=\"{name}\"";
+            // nginx would take the whole file at once, and the server would delete it before the browser has it.
+            response.Headers["X-Accel-Buffering"] = "no";
             await file.CopyToAsync(response.Body, context.RequestAborted);
             await response.Body.FlushAsync(context.RequestAborted);
         }
 
         if (!context.RequestAborted.IsCancellationRequested)
         {
-            transfer.Delete(path);
+            await DeleteAsync(id);
+        }
+    }
+
+    private async Task<(string Id, FileStream? File)> OpenAsync()
+    {
+        await gate.WaitAsync();
+        try
+        {
+            return View() is { State: "ready" } view
+                ? (view.Id, new FileStream(transfer.FileOf(Transfer.Export), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                : ("", null);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <summary>Deletes the export <paramref name="id"/>. A newer export has the same path and stays.</summary>
+    private async Task DeleteAsync(string id)
+    {
+        await gate.WaitAsync();
+        try
+        {
+            if (File.ReadAllText(IdFile) == id)
+            {
+                transfer.Delete(transfer.FileOf(Transfer.Export));
+            }
+        }
+        finally
+        {
+            gate.Release();
         }
     }
 

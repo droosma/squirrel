@@ -550,6 +550,12 @@ ensure_settings() {
     mkdir -p "$TRANSFER"
     chown squirrel:squirrel "$TRANSFER"
     chmod 0700 "$TRANSFER"
+    remove_stale_export
+}
+
+# A killed unit or a reboot leaves the working folder of the app export, with a whole or a partial export in it.
+remove_stale_export() {
+    if ! systemctl is-active --quiet squirrel-app-export; then rm -rf "$TRANSFER_WORK/export"; fi
 }
 
 # D126: the setup port is one rule in one file, which /etc/nftables.conf includes, so it survives a reboot. Only that rule is
@@ -718,6 +724,11 @@ write_transfer_state() {
 # The web host restarts during an import, so both actions run in a unit of their own, like the update.
 start_app_transfer() {
     local kind="$1" unit="squirrel-app-$1" password="$TRANSFER/$1-password"
+    # A unit that wrote its last state is about to end: a new request must not get lost on it.
+    for _ in $(seq 100); do
+        if ! systemctl is-active --quiet "$unit" || [ "$(jq -r .state "$TRANSFER_STATE/$kind-state.json" 2>/dev/null)" = running ]; then break; fi
+        sleep 0.1
+    done
     if systemctl is-active --quiet "$unit"; then
         rm -f -- "$password"
         log "An $kind already runs: nothing started"
@@ -744,16 +755,20 @@ cmd_app_export() {
     take_password export
     write_transfer_state export running ""
     rm -rf "$work"
+    trap 'rm -rf "$TRANSFER_WORK/export"' EXIT
     (umask 077; mkdir -p "$work")
     output="$(printf '%s\n' "$TRANSFER_PASSWORD" | bash "${BASH_SOURCE[0]}" export "$work/export.squirrel" 2>&1)" || rc=$?
     printf '%s\n' "$output"
-    if [ "$rc" = 0 ] && chown squirrel:squirrel "$work/export.squirrel" && mv -fT "$work/export.squirrel" "$TRANSFER/export.squirrel"; then
+    if [ "$rc" = 0 ] && ! { chown squirrel:squirrel "$work/export.squirrel" && mv -fT "$work/export.squirrel" "$TRANSFER/export.squirrel"; }; then
+        rc=1
+    fi
+    # Before the last state: who sees that state may ask for the next export at once.
+    rm -rf "$work"
+    if [ "$rc" = 0 ]; then
         write_transfer_state export ready ""
     else
         write_transfer_state export failed "$(first_error "$output")"
-        rc=1
     fi
-    rm -rf "$work"
     return "$rc"
 }
 
@@ -781,6 +796,7 @@ cmd_app_import() {
 # the web host writes: it never reads a file, never follows a link and passes nothing from the folder to an action.
 cmd_requests() {
     local file name failed=0
+    remove_stale_export
     shopt -s nullglob dotglob
     for file in "$REQUESTS"/*; do
         name="${file##*/}"

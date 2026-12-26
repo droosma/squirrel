@@ -43,7 +43,7 @@ The server checks the caller first: 401, then 403 without a body (no access, or 
 | 403 | `Sec-Fetch-Site` is `cross-site` | `{ "error": "forbidden-origin", "message": "<text>" }` |
 | 404 | There is no `ready` export | `{ "error": "no-export", "message": "<text>" }` |
 
-The server deletes the file after a full download. A download that breaks keeps it. The server also deletes it 1 hour after it was made. The route answers no `Range`.
+The server deletes the file after a full download. A download that breaks keeps it. A download of an older export does not delete a new one. The answer has `X-Accel-Buffering: no`, so nginx does not take the file before the browser does. The server also deletes it 1 hour after it was made. The route answers no `Range`.
 
 ### PUT /setup/import/file (v21)
 
@@ -53,7 +53,7 @@ Body: the export file, `Content-Type: application/octet-stream`. It replaces an 
 |---|---|---|
 | 204 | The file is stored | none |
 | 400 | The body is empty | `{ "error": "empty-file", "message": "<text>" }` |
-| 409 | An import runs | `{ "error": "import-running", "message": "<text>" }` |
+| 409 | An import runs, at the start or at the end of the upload | `{ "error": "import-running", "message": "<text>" }` |
 | 413 | The file is larger than the free disk space of the server, or than 4 GB | `{ "error": "body-too-large", "message": "<text>" }` |
 | 503 | The server cannot import from the browser | `{ "error": "not-supported", "message": "<text>" }` |
 
