@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Squirrel operations inside the LXC (DESIGN.md D33, D34, D37). Installed as /usr/local/lib/squirrel/squirrel.sh.
 # Run it through the links update (/usr/bin/update, the same as squirrel-update), squirrel-update, squirrel-rollback, squirrel-status, squirrel-backup, squirrel-os-upgrade,
-# squirrel-setup, or as: squirrel.sh <update|fetch|rollback|status|backup|os-upgrade|setup> [args].
+# squirrel-setup, squirrel-export (also /usr/bin/squirrel-export), or as: squirrel.sh <update|fetch|rollback|status|backup|os-upgrade|setup|export> [args].
 #
 #   update [--version <tag> | --from <tarball>] [--skip-provenance]   (root; the output is also in /var/log/squirrel/update.log)
 #                         It waits until no job runs, makes a backup, then installs. A closed terminal stops it with nothing
@@ -19,6 +19,8 @@
 #   squirrel-setup        makes a new setup key, opens the app port to the subnet of eth0 and prints the address and the key (D126, D127)
 #                         (--if-no-admin, for squirrel-install.sh: does nothing on a server with an admin and a login)
 #   squirrel.sh close-setup    closes that port again (the request of the web host)
+#   squirrel-export [<file>]   (root) writes the database, the settings key and the values of the env files into one file that a
+#                         password protects (default: /root/squirrel-<yyyymmdd-hhmmss>.squirrel). It never overwrites a file.
 #   squirrel.sh setup-expire   closes it when it has been open for 24 hours (squirrel-setup-close.timer runs it)
 #   squirrel.sh requests  runs the root actions that the web host asked for (squirrel-requests.service runs it, D121)
 #   squirrel.sh wait-quiet <seconds>   waits until no job runs, so an update does not cut one off (0 = check once).
@@ -44,7 +46,7 @@ BACKUP_DIR=/var/backups/squirrel
 LIB_DIR=/usr/local/lib/squirrel
 KEEP_RELEASES=3
 KEEP_BACKUPS="${SQUIRREL_KEEP_BACKUPS:-14}"
-COMMANDS="update rollback status backup os-upgrade setup"
+COMMANDS="update rollback status backup os-upgrade setup export"
 SERVICES="squirrel-web squirrel-worker"
 UPDATE_LOG=/var/log/squirrel/update.log
 UPDATE_LOCK=/run/squirrel-update.lock
@@ -207,7 +209,7 @@ settle_postgresql() {
 # runtime gets it before its migration bundle runs.
 ensure_runtime() {
     apt_get update
-    apt_get install "$RUNTIME_PACKAGE"
+    apt_get install "$RUNTIME_PACKAGE" gnupg
 }
 
 # The build provenance check (INST-1, D55). cosign verifies the Sigstore bundle against the Sigstore public-good trust root
@@ -314,6 +316,7 @@ install_tools() {
     for cmd in $COMMANDS; do ln -sfn "$LIB_DIR/squirrel.sh" "/usr/local/bin/squirrel-$cmd"; done
     # pct enter and pct exec have no /usr/local/bin in their PATH.
     ln -sfn "$LIB_DIR/squirrel.sh" /usr/bin/update
+    ln -sfn "$LIB_DIR/squirrel.sh" /usr/bin/squirrel-export
     ln -sfn "$LIB_DIR/squirrel-ytdlp-update.sh" /usr/local/bin/squirrel-ytdlp-update
     ln -sfn "$LIB_DIR/squirrel-media-selftest.sh" /usr/local/bin/squirrel-media-selftest
     ln -sfn "$LIB_DIR/squirrel-browser-selftest.sh" /usr/local/bin/squirrel-browser-selftest
@@ -1010,6 +1013,135 @@ cmd_os_upgrade() {
     wait_healthy "$restart_at" || die "Squirrel is not healthy after the OS update. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
 }
 
+EXPORT_TMP=/var/tmp
+EXPORT_MIN_PASSWORD=12
+
+file_value() { sed -n "s/^$2=//p" "$1" | tail -n 1 | sed "s/^'\(.*\)'\$/\1/;s/^\"\(.*\)\"\$/\1/"; }
+
+export_values() {
+    local name file value
+    while read -r name file; do
+        value="$(file_value "$file" "$name")"
+        if [ -n "$value" ]; then printf "%s='%s'\n" "$name" "$value"; fi
+    done <<EOF
+SQUIRREL_HOSTNAME $ENV_FILE
+Auth__Microsoft__ClientId $ENV_FILE
+Auth__Microsoft__ClientSecret $ENV_FILE
+Auth__GitHub__ClientId $ENV_FILE
+Auth__GitHub__ClientSecret $ENV_FILE
+Auth__AllowedUsers $ENV_FILE
+Auth__ExtensionOrigins $ENV_FILE
+Knowledge__Owner $WORKER_ENV
+CLAUDE_CODE_OAUTH_TOKEN $CLAUDE_ENV
+Media__Enabled $WORKER_ENV
+Media__Transcriber $WORKER_ENV
+Media__AzureSpeech__Endpoint $WORKER_ENV
+Media__AzureSpeech__Key $WORKER_ENV
+EOF
+}
+
+read_password() {
+    local LC_ALL=C.UTF-8 again=""
+    if [ -t 0 ]; then
+        IFS= read -r -s -p "Password for the export (at least $EXPORT_MIN_PASSWORD characters): " EXPORT_PASSWORD || die "no password"
+        echo >&2
+    else
+        IFS= read -r EXPORT_PASSWORD || [ -n "$EXPORT_PASSWORD" ] || die "no password on standard input"
+    fi
+    [ "${#EXPORT_PASSWORD}" -ge "$EXPORT_MIN_PASSWORD" ] || die "the password must have at least $EXPORT_MIN_PASSWORD characters"
+    if [ -t 0 ]; then
+        IFS= read -r -s -p "The same password again: " again || die "no password"
+        echo >&2
+        [ "$again" = "$EXPORT_PASSWORD" ] || die "the two passwords differ"
+    fi
+}
+
+dump_data() { pg_restore --data-only --table="$2" -f - "$1" | awk 'copy && $0 == "\\." { copy = 0 } copy { print } /^COPY / { copy = 1 }'; }
+
+free_bytes() { df -PB1 "$1" | awk 'NR == 2 { print $4 }'; }
+
+check_space() {
+    local need="$1" dir="$2" folder
+    if [ "$(stat -c %d "$EXPORT_TMP")" = "$(stat -c %d "$dir")" ]; then need=$((need * 2)); fi
+    for folder in "$EXPORT_TMP" "$dir"; do
+        [ "$(free_bytes "$folder")" -ge "$need" ] || die "not enough free disk space in $folder: $((need / 1048576 + 1)) MB needed"
+    done
+}
+
+end_export() {
+    trap '' HUP INT TERM
+    if [ -n "$EXPORT_WORK" ]; then
+        gpgconf --homedir "$EXPORT_WORK/gnupg" --kill all 2>/dev/null || true
+        rm -rf "$EXPORT_WORK"
+    fi
+    rm -f "${EXPORT_PART:-}"
+}
+
+cmd_export() {
+    local file dir parts size items topics users research migration version source
+    case "${1:-}" in -*) die "usage: squirrel-export [<file>]" ;; esac
+    [ $# -le 1 ] || die "usage: squirrel-export [<file>]"
+    [ "$(id -u)" = 0 ] || die "only root can export Squirrel: run it as root"
+    file="$(realpath -ms -- "${1:-/root/squirrel-$(date +%Y%m%d-%H%M%S).squirrel}")"
+    dir="$(dirname "$file")"
+    [ -d "$dir" ] || die "$dir is not a folder"
+    if [ -e "$file" ] || [ -L "$file" ]; then die "$file exists: nothing is overwritten"; fi
+    for source in "$ENV_FILE" "$WORKER_ENV" "$CLAUDE_ENV" "$SETTINGS_KEY"; do
+        [ -r "$source" ] || die "$source is missing: the export would not be complete"
+    done
+    version="$(current_version)"
+    size="$(su -s /bin/sh postgres -c "psql -XtAq -v ON_ERROR_STOP=1 -d squirrel -c \"SELECT pg_database_size('squirrel')\"")" \
+        || die "cannot read the database: is PostgreSQL running? (systemctl status postgresql)"
+    check_space "$size" "$dir"
+    EXPORT_WORK="" EXPORT_PART=""
+    trap end_export EXIT
+    trap 'echo "error: interrupted: no export was made" >&2; exit 1' HUP INT TERM
+    unset EXPORT_PASSWORD
+    read_password
+    umask 077
+    EXPORT_WORK="$(mktemp -d "$EXPORT_TMP/squirrel-export.XXXXXX")"
+    parts="$EXPORT_WORK/parts"
+    mkdir "$parts" "$EXPORT_WORK/gnupg"
+
+    log "Dumping the database"
+    su -s /bin/sh postgres -c "pg_dump --format=custom squirrel" > "$parts/database.dump" || die "the database dump failed"
+    cp "$SETTINGS_KEY" "$parts/settings.key"
+    export_values > "$parts/files.env"
+    items="$(dump_data "$parts/database.dump" captures | wc -l)"
+    topics="$(dump_data "$parts/database.dump" topics | wc -l)"
+    users="$(dump_data "$parts/database.dump" users | wc -l)"
+    research="$(dump_data "$parts/database.dump" researches | wc -l)"
+    migration="$(dump_data "$parts/database.dump" __EFMigrationsHistory | cut -f 1 | LC_ALL=C sort | tail -n 1)"
+    jq -n --arg version "$version" --arg migration "$migration" --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        --argjson items "$items" --argjson topics "$topics" --argjson users "$users" --argjson research "$research" \
+        '{format: 1, version: $version, lastMigration: $migration, time: $time, items: $items, topics: $topics, users: $users, research: $research}' \
+        > "$parts/manifest.json"
+
+    log "Encrypting"
+    EXPORT_PART="$(mktemp "$dir/.squirrel-export.XXXXXX")"
+    tar -C "$parts" -cf - manifest.json database.dump settings.key files.env \
+        | gpg --homedir "$EXPORT_WORK/gnupg" --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3 \
+            --symmetric --cipher-algo AES256 --s2k-digest-algo SHA512 --compress-algo none 3< <(printf '%s\n' "$EXPORT_PASSWORD") > "$EXPORT_PART" \
+        || die "cannot write the export: no file was made"
+    ln "$EXPORT_PART" "$file" || die "cannot create $file: nothing is overwritten"
+
+    cat <<EOF
+
+Export:   $file ($(stat -c %s "$file" | numfmt --to=iec))
+Squirrel: $version
+Items:    $items
+Topics:   $topics
+Users:    $users
+Research: $research
+
+To copy it to the Proxmox host, run on the host:
+pct pull <ctid> $(printf '%q %q' "$file" "$file")
+
+The file holds secrets: all data, the settings key, the logins and the Claude token.
+Keep the file and the password safe, and delete each copy after the move.
+EOF
+}
+
 main() {
     local cmd stamp
     cmd="$(basename "$0")"
@@ -1038,6 +1170,7 @@ main() {
         rollback) cmd_rollback ;;
         status) cmd_status ;;
         backup) cmd_backup ;;
+        export) cmd_export "$@" ;;
         os-upgrade) cmd_os_upgrade ;;
         wait-quiet) cmd_wait_quiet "${1:-}" ;;
         wait-healthy) wait_healthy "${1:?usage: squirrel.sh wait-healthy <utc-time-before-restart>}" ;;

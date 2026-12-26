@@ -71,7 +71,7 @@ repack "$V3"
 repack "$V4"
 
 start_lxc() {
-    docker run -d --name "$LXC" --hostname squirrel --network "$NET" --ip "$LXC_IP" --cap-add NET_ADMIN --memory 4g --cgroupns=private --security-opt writable-cgroups=true --tmpfs /run --tmpfs /run/lock "$IMAGE" >/dev/null
+    docker run -d --name "$LXC" --hostname squirrel --network "$NET" --ip "$LXC_IP" --cap-add NET_ADMIN --memory 4g --cgroupns=private --security-opt writable-cgroups=true --tmpfs /run --tmpfs /run/lock --tmpfs /mnt/full:size=64k "$IMAGE" >/dev/null
 }
 # prepare_lxc: the resolver, the release tarballs and the install scripts.
 prepare_lxc() {
@@ -757,6 +757,157 @@ check "healthy fails while squirrel-web is stopped" fails healthy
 lxc "systemctl start squirrel-web"
 for _ in $(seq 30); do healthy >/dev/null 2>&1 && break; sleep 2; done
 check "healthy passes again after squirrel-web starts" healthy
+
+echo "== squirrel-export (#880): one file with the whole server, protected with a password"
+password='correct-horse-880'
+pg_sql "INSERT INTO users (provider, user_id, role, status, created_at) VALUES ('github', '43', 'member', 'active', now())" squirrel
+pg_sql "INSERT INTO topics (id, provider, user_id, name, name_key, kind, state, created_at, updated_at) VALUES ('topic-880', 'github', '42', 'Export', 'export-880', 'topic', 'active', now(), now())" squirrel
+pg_sql "INSERT INTO researches (id, owner_provider, owner_user_id, topic_id, question, status, stopped, citations, run_queued, run_again, created_at) VALUES ('research-880', 'github', '42', 'topic-880', 'Does it move?', 'done', false, '[]', false, false, now())" squirrel
+pg_sql "INSERT INTO instance_settings (name, data, updated_at) VALUES ('test.export', '\\x0880', now())" squirrel
+rows() { pg_sql "SELECT count(*) FROM $1" squirrel; }
+# export_run <password> <command>: as pct exec without a terminal, the password on standard input.
+export_run() { printf '%s\n' "$1" | timeout 300 docker exec -i "$LXC" env PATH=$CT_PATH sh -c "$2" 2>&1; }
+no_leftovers() { lxc "[ -z \"\$(ls -d /var/tmp/squirrel-export.* 2>/dev/null)\" ] && [ -z \"\$(find / -xdev -name '.squirrel-export.*' 2>/dev/null)\$(find /mnt/full -name '.squirrel-export.*')\" ]"; }
+# export_refused <message> <password> <command> <target>: exit 1 with the message, no file at the target, no half file and no working folder.
+export_refused() {
+    local out rc=0
+    out="$(export_run "$2" "$3")" || rc=$?
+    if [ "$rc" = 1 ] && [[ "$out" == *"$1"* && "$out" != *"$password"* ]] && lxc "[ ! -e $4 ]" && no_leftovers; then return 0; fi
+    echo "exit $rc: $out"; return 1
+}
+secrets="$password|test-claude-token|test-client-secret|test-key|Password="
+
+# gpg is replaced by a recorder: the arguments and the environment of every process while the export holds the password.
+docker exec -i "$LXC" sh -c 'cat > /usr/local/sbin/gpg && chmod 0755 /usr/local/sbin/gpg' <<'STUB'
+#!/bin/sh
+ps axeww -o args= > /root/ps.txt
+exec /usr/bin/gpg "$@"
+STUB
+# Lines added by hand, without quotes and with double quotes: the last line of a name counts, as for systemd.
+lxc "echo 'Auth__ExtensionOrigins=moz-extension://by-hand' >> /etc/squirrel/squirrel.env && echo 'Knowledge__Owner=\"github:43\"' >> /etc/squirrel/worker.env"
+export_output="$(export_run "$password" squirrel-export)" && export_rc=0 || export_rc=$?
+lxc "rm /usr/local/sbin/gpg; sed -s -i '\$d' /etc/squirrel/squirrel.env /etc/squirrel/worker.env"
+echo "--- squirrel-export (exit $export_rc)"; printf '%s\n' "$export_output"; echo "---"
+file="$(sed -n 's/^Export:   \([^ ]*\) .*/\1/p' <<< "$export_output")"
+check "export: exit 0 under the PATH of pct enter and pct exec" [ "$export_rc" = 0 ]
+check "export: the default name" grep -qE '^/root/squirrel-[0-9]{8}-[0-9]{6}\.squirrel$' <<< "$file"
+check "export: the file is root's with mode 0600" lxc "[ \"\$(stat -c '%U %a' $file)\" = 'root 600' ]"
+check "export: prints the line for the host" grep -qx "pct pull <ctid> $file $file" <<< "$export_output"
+check "export: says that the file holds secrets" grep -q "The file holds secrets" <<< "$export_output"
+check "export: the output holds no secret" fails grep -qE "$secrets" <<< "$export_output"
+check "export: the process list was recorded while the export ran" lxc "grep -q 'squirrel-export' /root/ps.txt"
+check "export: no secret in the arguments or environments of the processes" lxc "! grep -qE '$secrets' /root/ps.txt"
+check "export: no secret in the logs" lxc "! grep -rqsE '$password' /var/log && ! journalctl --no-pager | grep -qE '$password'"
+check "export: no half file and no working folder" no_leftovers
+
+check "export: nothing is readable in the file" lxc "! grep -qaE 'manifest.json|database.dump|settings.key|files.env|PGDMP|test-client-secret|test-claude-token' $file"
+decrypt() { export_run "$1" "rm -rf /root/opened && mkdir /root/opened && gpg --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 0 --decrypt $2 > /root/opened/export.tar"; }
+check "export: a wrong password is refused" fails decrypt wrong-horse-880 "$file"
+check "export: a wrong password gives nothing" lxc "[ ! -s /root/opened/export.tar ]"
+check "export: a changed file is refused" sh -c "timeout 60 docker exec $LXC sh -c 'cp $file /root/changed && printf X | dd of=/root/changed bs=1 seek=\$((\$(stat -c %s /root/changed) / 2)) conv=notrunc 2>/dev/null && ! cmp -s $file /root/changed'"
+check "export: the changed file does not decrypt" fails decrypt "$password" /root/changed
+check "export: the password opens it" decrypt "$password" "$file"
+check "export: the tar holds the four parts and nothing else" lxc "[ \"\$(tar -tf /root/opened/export.tar | sort | tr '\n' ' ')\" = 'database.dump files.env manifest.json settings.key ' ] && tar -C /root/opened -xf /root/opened/export.tar"
+manifest() { lxc "jq -r '$1' /root/opened/manifest.json"; }
+migration="$(pg_sql 'SELECT max(migration_id COLLATE "C") FROM "__EFMigrationsHistory"' squirrel)"
+check "export: manifest format, version and last migration" [ "$(manifest '"\(.format) \(.version) \(.lastMigration)"')" = "1 $(lxc "basename \$(readlink /opt/squirrel/current)") $migration" ]
+check "export: manifest time" grep -qE '^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' <<< "$(manifest .time)"
+numbers="$(rows captures) $(rows topics) $(rows users) $(rows researches)"
+check "export: the data has items, two users and a research" sh -c "set -- $numbers; [ \$1 -gt 0 ] && [ \$2 -gt 0 ] && [ \$3 = 2 ] && [ \$4 = 1 ]"
+check "export: the manifest numbers are those of the database ($numbers)" [ "$(manifest '"\(.items) \(.topics) \(.users) \(.research)"')" = "$numbers" ]
+check "export: the printed numbers are those of the manifest" [ "$(sed -n 's/^\(Items\|Topics\|Users\|Research\): *//p' <<< "$export_output" | tr '\n' ' ')" = "$numbers " ]
+check "export: the settings key is the key of the server" lxc "cmp /root/opened/settings.key /etc/squirrel/settings.key"
+check "export: the dump is a custom format dump with the saved setting" lxc "pg_restore --data-only --table=instance_settings -f - /root/opened/database.dump | grep -q '^test.export'"
+expected_values="SQUIRREL_HOSTNAME='$HOST'
+Auth__GitHub__ClientId='test-client-id'
+Auth__GitHub__ClientSecret='test-client-secret'
+Auth__AllowedUsers='github:42'
+Auth__ExtensionOrigins='moz-extension://by-hand'
+Knowledge__Owner='github:43'
+CLAUDE_CODE_OAUTH_TOKEN='test-claude-token'
+Media__Enabled='true'
+Media__Transcriber='azure-speech'
+Media__AzureSpeech__Endpoint='https://example.cognitiveservices.azure.com'
+Media__AzureSpeech__Key='test-key'"
+check "export: files.env holds the values that are set, and no other name" [ "$(lxc 'cat /root/opened/files.env')" = "$expected_values" ]
+echo "--- names in files.env"; lxc "cut -d = -f 1 /root/opened/files.env"; echo "---"
+lxc "rm -rf /root/opened /root/changed /root/ps.txt"
+
+# The printed line, as the host runs it: pct pull copies the path of the container to the same path on the host.
+pulled="$(mktemp -d)"
+docker cp "$LXC:$file" "$pulled/export"
+check "export: the printed file path can be copied out" [ "$(sha256sum < "$pulled/export" | cut -d ' ' -f 1)" = "$(lxc "sha256sum $file" | cut -d ' ' -f 1)" ]
+rm -rf "$pulled"
+
+sha="$(lxc "sha256sum $file")"
+check "export: an existing file is refused" export_refused "exists: nothing is overwritten" "$password" "squirrel-export $file" /root/absent
+check "export: the existing file is unchanged" [ "$(lxc "sha256sum $file")" = "$sha" ]
+# The pg_dump stub runs as postgres: the file that appears is in /tmp, which it can write.
+target=/tmp/refused.squirrel
+docker exec -i "$LXC" sh -c 'cat > /usr/local/bin/pg_dump && chmod 0755 /usr/local/bin/pg_dump' <<STUB
+#!/bin/sh
+echo other > $target
+exec /usr/bin/pg_dump "\$@"
+STUB
+late_file() { local out rc=0; out="$(export_run "$password" "squirrel-export $target")" || rc=$?; if [ "$rc" = 1 ] && [[ "$out" == *"cannot create $target"* ]] && lxc "[ \"\$(cat $target)\" = other ]" && no_leftovers; then return 0; fi; echo "exit $rc: $out"; return 1; }
+check "export: a file that appears during the run is not overwritten" late_file
+lxc "rm /usr/local/bin/pg_dump $target"
+target=/root/refused.squirrel
+check "export: a short password is refused" export_refused "at least 12 characters" elevenchars "squirrel-export $target" $target
+check "export: eleven characters of two bytes each are short" export_refused "at least 12 characters" ééééééééééé "squirrel-export $target" $target
+check "export: no standard input is refused" export_refused "no password on standard input" "" "squirrel-export $target </dev/null" $target
+check "export: a folder that does not exist is refused" export_refused "/root/no-such is not a folder" "$password" "squirrel-export /root/no-such/x" /root/no-such
+check "export: an unknown option gives the usage" export_refused "usage: squirrel-export [<file>]" "$password" "squirrel-export --force" /root/--force
+not_root_export() { local out rc=0; out="$(timeout 60 docker exec -u nobody "$LXC" env PATH=$CT_PATH squirrel-export 2>&1)" || rc=$?; if [ "$rc" = 1 ] && [[ "$out" == *"only root can export"* ]]; then return 0; fi; echo "exit $rc: $out"; return 1; }
+check "export: not root: exit 1 with a message" not_root_export
+lxc "mv /etc/squirrel/settings.key /root/settings.key.away"
+check "export: without the settings key: exit 1" export_refused "settings.key is missing" "$password" "squirrel-export $target" $target
+lxc "mv /root/settings.key.away /etc/squirrel/settings.key"
+
+check "export: a disk without enough free space: exit 1" export_refused "not enough free disk space in /mnt/full" "$password" "squirrel-export /mnt/full/x" /mnt/full/x
+# df promises space that the disk does not have, so the write itself meets the full disk.
+lxc "printf '#!/bin/sh\necho header\necho fs 1 1 999999999999\n' > /usr/local/sbin/df && chmod 0755 /usr/local/sbin/df && dd if=/dev/zero of=/mnt/full/filler bs=1k count=60 2>/dev/null"
+check "export: the disk fills during the write: exit 1, no half file" export_refused "cannot write the export" "$password" "squirrel-export /mnt/full/x" /mnt/full/x
+lxc "rm /usr/local/sbin/df /mnt/full/filler"
+lxc "printf '#!/bin/sh\nexit 1\n' > /usr/local/bin/pg_dump && chmod 0755 /usr/local/bin/pg_dump"
+check "export: the dump fails: exit 1" export_refused "the database dump failed" "$password" "squirrel-export $target" $target
+lxc "rm /usr/local/bin/pg_dump"
+lxc "systemctl stop postgresql"
+check "export: a stopped database: exit 1" export_refused "cannot read the database" "$password" "squirrel-export $target" $target
+lxc "systemctl start postgresql squirrel-web squirrel-worker"
+
+# A terminal (script makes one). terminal <command> <step>...: runs the steps, which type into it. Output in /tmp/tty.out, exit code in /tmp/tty.rc.
+terminal() {
+    local command="$1"; shift
+    lxc "rm -f /tmp/tty.out /tmp/tty.rc /tmp/tty.stty /tmp/in-dump"
+    { local step; for step in "$@"; do eval "$step"; done; lxc "for i in \$(seq 600); do [ -s /tmp/tty.stty ] && exit 0; sleep 0.1; done" >&2; } \
+        | timeout 300 docker exec -i "$LXC" script -qefc "trap : INT; env PATH=$CT_PATH $command; echo \$? >/tmp/tty.rc; stty -a >/tmp/tty.stty" /tmp/tty.out >/dev/null || true
+}
+prompt() { lxc "for i in \$(seq 600); do grep -q '$1' /tmp/tty.out 2>/dev/null && exit 0; sleep 0.1; done; cat /tmp/tty.out; exit 1" >&2 && sleep 0.5; }
+tty_ended() { if [ "$(lxc 'cat /tmp/tty.rc')" = "$1" ] && lxc "grep -Eq '(^| )echo( |\$)' /tmp/tty.stty"; then return 0; fi; lxc "cat /tmp/tty.out"; return 1; }
+terminal "squirrel-export /root/typed.squirrel" "prompt 'at least 12' && printf '$password\r'" "prompt 'again' && printf '$password\r'"
+check "export: on a terminal it asks twice and writes the file" tty_ended 0
+check "export: the typed password opens the file" decrypt "$password" /root/typed.squirrel
+check "export: the typed password is not shown" lxc "! grep -q '$password' /tmp/tty.out"
+terminal "squirrel-export $target" "prompt 'at least 12' && printf '$password\r'" "prompt 'again' && printf 'other-horse-880\r'"
+check "export: two different passwords: exit 1" tty_ended 1
+check "export: two different passwords: says so, no file" lxc "grep -q 'the two passwords differ' /tmp/tty.out && [ ! -e $target ]"
+terminal "squirrel-export $target" "prompt 'at least 12' && printf '\003'"
+check "export: Ctrl-C at the password: exit 1 and the terminal echoes again" tty_ended 1
+docker exec -i "$LXC" sh -c 'cat > /usr/local/bin/pg_dump && chmod 0755 /usr/local/bin/pg_dump' <<'STUB'
+#!/bin/sh
+echo half
+touch /tmp/in-dump
+exec sleep 60
+STUB
+terminal "squirrel-export $target" "prompt 'at least 12' && printf '$password\r'" "prompt 'again' && printf '$password\r'" \
+    "lxc 'for i in \$(seq 600); do [ -e /tmp/in-dump ] && exit 0; sleep 0.1; done; exit 1' >&2 && printf '\003'"
+lxc "rm /usr/local/bin/pg_dump"
+check "export: Ctrl-C during the run: exit 1" tty_ended 1
+check "export: Ctrl-C during the run: no file and no working folder" lxc "[ -e /tmp/in-dump ] && [ ! -e $target ]"
+check "export: Ctrl-C during the run: nothing left" no_leftovers
+check "export: squirrel-web runs on" lxc "systemctl is-active squirrel-web"
+lxc "rm -rf /root/opened /root/typed.squirrel $file /tmp/tty.out /tmp/tty.rc /tmp/tty.stty"
 
 echo "== An install without any SQUIRREL_* login or host name ends with the setup address and key"
 docker rm -f "$LXC" >/dev/null
