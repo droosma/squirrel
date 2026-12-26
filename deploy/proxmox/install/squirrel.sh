@@ -736,11 +736,12 @@ migrate() {
     Postgres__ConnectionString="$connection" "$ROOT/releases/$release/efbundle"
 }
 
+squirrel_as_postgres() { su -s /bin/sh postgres -c "psql -q -v ON_ERROR_STOP=1 -d squirrel"; }
+
 # The services' role squirrel_app gets data access only: no DDL, and the migration history is read-only (INST-2).
 # Runs after every migration, so new tables are covered. Without arguments as postgres on "squirrel", else with the given psql.
 grant_app_role() {
-    if [ $# = 0 ]; then set -- su -s /bin/sh postgres -c "psql -q -v ON_ERROR_STOP=1 -d squirrel"; fi
-    "$@" <<'SQL'
+    "${@:-squirrel_as_postgres}" <<'SQL'
 GRANT USAGE ON SCHEMA public TO squirrel_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO squirrel_app;
 GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO squirrel_app;
