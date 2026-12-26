@@ -155,6 +155,25 @@ test('followResearch polls without a socket, reads on a live message and drops a
   assert.deepEqual(seen, ['one', 'two', 'new', 'error']);
 });
 
+test('followResearch polls fast also with a socket while something is pending', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let reads = 0;
+  let waiting = true;
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const follower = followResearch({ id: 'r', onResearch: () => {}, onError: () => {}, read: async () => { reads++; return { status: 'ready' }; }, pending: () => waiting });
+  follower.setLive(true);
+  await settle();
+  t.mock.timers.tick(POLL_MS);
+  await settle();
+  assert.equal(reads, 2);
+  waiting = false;
+  t.mock.timers.tick(POLL_MS);
+  await settle();
+  t.mock.timers.tick(IDLE_POLL_MS);
+  assert.equal(reads, 3);
+  follower.stop();
+});
+
 test('followResearch keeps the idle poll running while each retry of the socket reports closed again', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let reads = 0;

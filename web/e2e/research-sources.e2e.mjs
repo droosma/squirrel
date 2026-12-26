@@ -192,6 +192,49 @@ test('a kept link that cannot be read ends the words about a renewed answer', as
   assert.match(await text('li.source:nth-child(2) .meta'), /Could not be read/);
 });
 
+test('a second kept link that cannot be read ends the words, after a first one that was read', async () => {
+  await open();
+  await p.evaluate(`${control(CARD(1), 'Keep')}.click()`);
+  await p.waitFor(`document.querySelectorAll('li.source').length === 2`, { what: 'the first source' });
+  mock.state.items.get('kept-s1').status = 'summarised';
+  research().updatedAt = '2026-12-26T10:00:00.000Z';
+  push();
+  await p.waitFor(`document.querySelector('.research-state-line').textContent.startsWith('Answer ready')`, { what: 'the renewed answer' });
+  await p.evaluate(`${control(CARD(1), 'Keep')}.click()`);
+  await p.waitFor(`document.querySelector('.research-state-line').textContent.startsWith('Renewing')`, { what: 'the second renewal' });
+  mock.state.items.get('kept-s2').status = 'failed';
+  push();
+  await p.waitFor(`document.querySelector('.research-state-line').textContent.startsWith('Answer ready')`, { what: 'no renewal' });
+});
+
+test('with a socket and no research message the page still sees that a kept link cannot be read', async () => {
+  await open();
+  await p.evaluate(`${control(CARD(1), 'Keep')}.click()`);
+  await p.waitFor(`document.querySelectorAll('li.source').length === 2`, { what: 'the source' });
+  mock.state.items.get('kept-s1').status = 'failed';
+  await p.waitFor(`document.querySelector('.research-state-line').textContent.startsWith('Answer ready')`, { what: 'no renewal' });
+});
+
+test('a kept link that is deleted ends the words about a renewed answer', async () => {
+  await open();
+  await p.evaluate(`${control(CARD(1), 'Keep')}.click()`);
+  await p.waitFor(`document.querySelectorAll('li.source').length === 2`, { what: 'the source' });
+  mock.state.items.delete('kept-s1');
+  push();
+  await p.waitFor(`document.querySelector('.research-state-line').textContent.startsWith('Answer ready')`, { what: 'no renewal' });
+});
+
+test('a look that the reader cancels leaves no words at the question', async () => {
+  await open();
+  await p.evaluate(`${LOOK}.click()`);
+  await p.waitFor(`${LOOK}.textContent === 'Looking...'`, { what: 'looking' });
+  await p.evaluate(`${menu('Stop looking for new sources')}.click()`);
+  await p.waitFor(`document.querySelector('.look') === null`, { what: 'no Look' });
+  await p.evaluate(`${menu('Look for new sources on the web')}.click()`);
+  await p.waitFor(`document.querySelector('.look') !== null`, { what: 'on again' });
+  assert.equal(await text('[data-question="q1"] .look p'), '');
+});
+
 test('Look that finds nothing says so', async () => {
   await open();
   await p.evaluate(`${LOOK}.click()`);
@@ -241,6 +284,16 @@ test('"Not now" puts the card away, also after a reload', async () => {
   await p.goto(`${base}/__mock/blank`);
   await open();
   assert.equal(await p.evaluate(`document.querySelector('.web-ask').checkVisibility()`), false);
+});
+
+test('after "Not now" the same research offers no new version', async () => {
+  Object.assign(research(), { web: false, nextLookAt: null, suggestions: [] });
+  await open();
+  await p.evaluate(`${control('.web-ask', 'Not now')}.click()`);
+  research().status = 'running';
+  push();
+  await p.waitFor(`document.querySelector('.research-state-line').textContent.startsWith('Working on it')`, { what: 'the next version' });
+  assert.equal(await text('.research-new'), '');
 });
 
 test('a server without web has no card, no Look and no switch in the menu', async () => {

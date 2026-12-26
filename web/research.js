@@ -156,6 +156,7 @@ export function showResearch(root, id, { onShown, onState } = {}) {
   const lookNotes = new Map(); // question id -> the words about the last look
   const decided = new Set(); // suggestions that this page kept or skipped
   const keptItems = new Map(); // item id -> its pipeline status
+  const renewalItems = new Set(); // the kept items that the current renewal waits for
   const cards = new Map(); // suggestion id -> its card
   let renewFrom; // after "Keep": the `updatedAt` of the answer that a run has to replace
   let unfolded = false;
@@ -181,6 +182,7 @@ export function showResearch(root, id, { onShown, onState } = {}) {
       await Promise.all([...keptItems].filter(([, status]) => !isRead(status)).map(async ([item]) => {
         const source = await readSource(item);
         if (source) keptItems.set(item, source.status);
+        else if (source === null) keptItems.delete(item);
       }));
       if (current === renders) arrive(next);
     },
@@ -190,6 +192,7 @@ export function showResearch(root, id, { onShown, onState } = {}) {
       if (error.status !== 404) showAuthProblem(document.getElementById('banner'));
     },
     hidden: () => document.hidden,
+    pending: () => [...keptItems.values()].some((status) => !isRead(status) && !unreadable(status)),
   });
 
   const head = el('div', 'research-head');
@@ -294,6 +297,7 @@ export function showResearch(root, id, { onShown, onState } = {}) {
   const notNow = button('secondary', 'Not now', () => {
     declineWeb(research.id, true);
     renderCards(onScreen);
+    shown.new = contentOf(onScreen).signatures.new;
     heading.sources.focus({ preventScroll: true });
   });
   const askActions = el('div', 'actions');
@@ -386,7 +390,11 @@ export function showResearch(root, id, { onShown, onState } = {}) {
     if (send === skipSource) said.textContent = 'Skipped. It will not be suggested again.';
     else {
       keptItems.set(result.body.itemId, 'captured');
-      if (!research.stopped) renewFrom = research.updatedAt;
+      if (!research.stopped) {
+        if (!isRenewing(research)) renewalItems.clear();
+        renewalItems.add(result.body.itemId);
+        renewFrom = research.updatedAt;
+      }
       asked = true;
       renderState(research);
     }
@@ -464,6 +472,7 @@ export function showResearch(root, id, { onShown, onState } = {}) {
       const open = next.questions.find((question) => question.id === questionId);
       if (open?.state === 'looking') continue;
       looks.delete(questionId);
+      if (next.web !== true || next.stopped) continue; // the look was cancelled
       const found = waitingSuggestions(next).some((suggestion) => !known.has(suggestion.id));
       if (found) asked = true;
       lookNotes.set(questionId, found ? 'Found something new. It is above the sources.' : 'Nothing new found');
@@ -485,7 +494,8 @@ export function showResearch(root, id, { onShown, onState } = {}) {
     menu.hidden = next.stopped;
     again.hidden = !next.stopped;
     if (!next.stopped) againError.textContent = '';
-    if (renewFrom !== undefined && (next.updatedAt !== renewFrom || [...keptItems.values()].every(unreadable))) renewFrom = undefined;
+    const noneToRead = () => [...renewalItems].every((item) => !keptItems.has(item) || unreadable(keptItems.get(item)));
+    if (renewFrom !== undefined && (next.updatedAt !== renewFrom || noneToRead())) renewFrom = undefined;
     const renewing = isRenewing(next);
     state.classList.toggle('resting', !isBusyResearch(next) && !renewing);
     webButton.hidden = typeof next.web !== 'boolean';
