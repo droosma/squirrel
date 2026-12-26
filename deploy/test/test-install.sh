@@ -745,6 +745,14 @@ lxc "systemctl set-environment SQUIRREL_GITHUB_API=$API SQUIRREL_QUIET_WAIT=120"
 old_release || fail "back to $V1 before the update from the app"
 serve "$(with_bundle "$V4")"
 lxc "rm -f $state_file"
+job_runs
+as_web "touch $requests/update"
+lxc "for i in \$(seq 1200); do journalctl -u squirrel-app-update --no-pager | grep -q 'Waiting until no job runs' && exit 0; sleep 0.1; done; exit 1" || fail "the app update waits for the job"
+lxc "systemctl stop squirrel-app-update"
+check "app update: a unit that is stopped while the update waits ends as failed" state_has ".state == \"failed\" and .from == \"$V1\" and .to == \"$V4\""
+check "app update: the stopped update changed nothing" current_is "$V1"
+job_done
+lxc "rm -f $state_file"
 web_before="$(web_started)"
 starts_before="$(unit_starts)"
 job_runs

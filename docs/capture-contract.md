@@ -10,7 +10,7 @@ Targets: the self-hosted host implements every endpoint. Azure is a capture-only
 
 v20 adds an update from the app (DESIGN.md [D878](decisions/D878.md)): the routes `GET /api/update` and `POST /api/update` for an admin of the self-hosted host. It is additive: no field, status or route of v19 goes away, and the `schemaVersion` of capture bodies stays 2. Azure has no such routes (D47).
 
-The server checks the caller first: 401, then 403 without a body (no access, or not an admin). Then the write checks of "Request checks" apply to `POST` (403 `forbidden-origin`). `POST` takes no request body. Each `GET` answer has `Cache-Control: no-store`.
+The server checks the caller first: 401, then 403 without a body (no access, or not an admin). Then the write checks of "Request checks" apply to `POST` (403 `forbidden-origin`). `POST` takes no request body. Each 200 answer to `GET` has `Cache-Control: no-store`.
 
 ### The update shape (v20)
 

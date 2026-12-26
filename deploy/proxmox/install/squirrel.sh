@@ -633,8 +633,6 @@ cmd_setup() {
     printf '\nSetup is open to %s for 24 hours.\n  Address: http://%s:%s/setup\n  Key:     %s\n' "$subnet" "$address" "$port" "$key"
 }
 
-# D121: the web host has no root. An empty file of a fixed name asks for one fixed action. This runs as root in a folder that
-# the web host writes: it never reads a file, never follows a link and passes nothing from the folder to an action.
 # write_state <running|done|failed> <from> <to> <message>. The web host reads it: root writes, everybody reads, no secret.
 # pid and start name this process, so the web host sees a running update that is gone.
 write_state() {
@@ -677,6 +675,8 @@ start_app_update() {
     fi
 }
 
+# D121: the web host has no root. An empty file of a fixed name asks for one fixed action. This runs as root in a folder that
+# the web host writes: it never reads a file, never follows a link and passes nothing from the folder to an action.
 cmd_requests() {
     local file name failed=0
     shopt -s nullglob dotglob
@@ -879,10 +879,10 @@ start_update_log() {
 }
 
 # The EXIT trap of cmd_update. It waits for tee, so the output is complete when the command returns.
+# A signal such as SIGTERM also runs it, with the status 0 of the last command: only UPDATE_DONE says that the update is done.
 end_update() {
-    local rc=$?
     if [ -n "$STATE_FROM" ]; then
-        if [ "$rc" = 0 ]; then
+        if [ -n "$UPDATE_DONE" ]; then
             write_state "done" "$STATE_FROM" "$STATE_TO" ""
         else
             write_state failed "$STATE_FROM" "$STATE_TO" "${DIE_MESSAGE:-the update failed: see $UPDATE_LOG}"
@@ -917,7 +917,7 @@ cmd_update() {
     trap '' PIPE
     trap 'echo "error: the terminal closed: nothing changed" >&2; exit 1' HUP
     start_update_log
-    WORK="" BACKUP_TMP="" TTY_STATE="" STATE_FROM="" STATE_TO="" DIE_MESSAGE=""
+    WORK="" BACKUP_TMP="" TTY_STATE="" STATE_FROM="" STATE_TO="" DIE_MESSAGE="" UPDATE_DONE=""
     trap end_update EXIT
     load_env
     old="$(current_version)"
@@ -933,6 +933,7 @@ cmd_update() {
         echo "release: ${old:-none} -> ${latest#v}"
         if [ "${latest#v}" = "$old" ]; then
             log "Squirrel $old is already the current release ($latest)"
+            UPDATE_DONE=1
             return 0
         fi
     fi
@@ -949,6 +950,7 @@ cmd_update() {
         echo "release: ${old:-none} -> $new"
         if [ "$new" = "$old" ]; then
             log "Squirrel $new is already the current release"
+            UPDATE_DONE=1
             return 0
         fi
     fi
@@ -998,6 +1000,7 @@ cmd_update() {
             echo "backup:  $backup"
             echo "go back: /usr/local/bin/squirrel-rollback"
         fi
+        UPDATE_DONE=1
         return 0
     fi
     if [ -n "$old" ]; then
