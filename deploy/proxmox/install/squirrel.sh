@@ -555,7 +555,7 @@ ensure_settings() {
 
 # A killed unit or a reboot leaves the working folder of the app export, with a whole or a partial export in it.
 remove_stale_export() {
-    if ! systemctl is-active --quiet squirrel-app-export; then rm -rf "$TRANSFER_WORK/export"; fi
+    if [ -d "$TRANSFER_WORK/export" ] && ! systemctl is-active --quiet squirrel-app-export; then rm -rf "$TRANSFER_WORK/export"; fi
 }
 
 # D126: the setup port is one rule in one file, which /etc/nftables.conf includes, so it survives a reboot. Only that rule is
