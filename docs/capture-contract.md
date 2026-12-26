@@ -1,10 +1,55 @@
-# Capture contract v19
+# Capture contract v20
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v20
+
+v20 adds an update from the app (DESIGN.md [D878](decisions/D878.md)): the routes `GET /api/update` and `POST /api/update` for an admin of the self-hosted host. It is additive: no field, status or route of v19 goes away, and the `schemaVersion` of capture bodies stays 2. Azure has no such routes (D47).
+
+The server checks the caller first: 401, then 403 without a body (no access, or not an admin). Then the write checks of "Request checks" apply to `POST` (403 `forbidden-origin`). `POST` takes no request body. Each `GET` answer has `Cache-Control: no-store`.
+
+### The update shape (v20)
+
+```json
+{ "current": "0.23.0", "latest": "0.24.0", "available": true,
+  "notesUrl": "https://github.com/droosma/squirrel/releases/tag/v0.24.0",
+  "state": "idle", "from": null, "to": null, "message": null }
+```
+
+| Field | Meaning |
+|---|---|
+| `current` | The release of the web host that answers, or null when the server is not installed from a release. |
+| `latest` | The newest release, or null when the server does not know it: GitHub did not answer with a release named `v<MAJOR>.<MINOR>.<PATCH>`, or the server cannot update from the app. |
+| `available` | True only when `latest` is a higher `MAJOR.MINOR.PATCH` than `current`. It is false when one of the two is not such a version. It does not depend on `state`. |
+| `notesUrl` | The release page of `latest`, or null when `latest` is null. |
+| `state` | `idle` (no update is known), `running`, `done` or `failed`. `done` and `failed` stay until the next update. An update from the terminal of the server shows here too. |
+| `from`, `to` | The release before the update and the one that it installs. Both are null when `state` is `idle`. Each can be null when it is not known. |
+| `message` | With `failed`: one line that says why, else null. It holds no secret. |
+
+The server asks GitHub only for a `GET` or a `POST` of this route, and at most once an hour, also after a failure. There is no background request. The web host restarts during an update, so a `GET` can fail for a short time: a client tries again.
+
+### GET /api/update (v20)
+
+| Status | When | Body |
+|---|---|---|
+| 200 | Always, for an admin. Also when GitHub does not answer (`latest` null). | the update shape |
+
+### POST /api/update (v20)
+
+It asks the server to install the newest release. The client chooses no version and no source.
+
+| Status | When | Body |
+|---|---|---|
+| 202 | The request is made | the update shape with `state` `running` |
+| 409 | An update already runs or waits | `{ "error": "update-running", "message": "<text>" }` |
+| 409 | `available` is false: no newer release is known | `{ "error": "already-current", "message": "<text>" }` |
+| 503 | The server cannot update from the app (no such server) | `{ "error": "not-supported", "message": "<text>" }` |
+
+The rows are checked in this order: `not-supported`, `update-running`, `already-current`.
 
 ## What is new in v19
 
