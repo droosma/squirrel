@@ -37,6 +37,8 @@ if (hasUsers)
     // No HttpClient loggers: they would write the looked-up login, and users are logged by id only.
     builder.Services.AddHttpClient<IGitHubUsers, GitHubUsers>(GitHubUsers.Configure).RemoveAllLoggers();
     builder.Services.AddTransient<UserEndpoints>();
+    builder.Services.AddHttpClient(UpdateEndpoints.HttpClientName, GitHubUsers.Configure);
+    builder.Services.AddSingleton<UpdateEndpoints>();
 }
 else
 {
@@ -200,6 +202,18 @@ if (hasUsers)
         WithBody(context, body => endpoints.PatchAsync(SquirrelAuth.Caller(context.User)!, provider, userId, body, context.RequestAborted)));
     users.MapDelete("/{provider}/{userId}", async (HttpContext context, string provider, string userId, UserEndpoints endpoints) =>
         ToResult(await endpoints.DeleteAsync(SquirrelAuth.Caller(context.User)!, provider, userId, context.RequestAborted)));
+}
+
+if (hasUsers)
+{
+    var update = app.MapGroup("/api/update").WithApiGuards(adminOnly: true);
+    update.MapGet("", async (HttpContext context, UpdateEndpoints endpoints) =>
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return ToResult(await endpoints.GetAsync());
+    });
+    update.MapPost("", async (HttpContext context, UpdateEndpoints endpoints) =>
+        ToResult(await endpoints.PostAsync(SquirrelAuth.Caller(context.User)!)));
 }
 
 // Admins change the stored settings (D118). No answer is kept by a browser or a proxy.

@@ -26,6 +26,7 @@
 #                         A server with items or an admin is refused without --replace and the typed word "replace".
 #   squirrel.sh setup-expire   closes it when it has been open for 24 hours (squirrel-setup-close.timer runs it)
 #   squirrel.sh requests  runs the root actions that the web host asked for (squirrel-requests.service runs it, D121)
+#                         `update` starts in the unit squirrel-app-update; each update writes /var/lib/squirrel/update-state.json (D878)
 #   squirrel.sh wait-quiet <seconds>   waits until no job runs, so an update does not cut one off (0 = check once).
 #                         Exit 0 quiet, 1 still busy (prints the kind and age of each running job), 2 the check failed
 #
@@ -53,6 +54,8 @@ COMMANDS="update rollback status backup os-upgrade setup export import"
 SERVICES="squirrel-web squirrel-worker"
 UPDATE_LOG=/var/log/squirrel/update.log
 UPDATE_LOCK=/run/squirrel-update.lock
+UPDATE_STATE=/var/lib/squirrel/update-state.json
+APP_UPDATE_UNIT=squirrel-app-update
 # SQUIRREL_QUIET_WAIT (seconds) is a test hook.
 QUIET_WAIT="${SQUIRREL_QUIET_WAIT:-500}"
 SQUIRREL_REPO="${SQUIRREL_REPO:-droosma/squirrel}"
@@ -83,7 +86,7 @@ BROWSER_HOME=/var/lib/squirrel-browser
 # The system libraries of Chrome (Ubuntu 24.04 names).
 BROWSER_PACKAGES="unzip fonts-liberation libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 libxext6 libx11-6 libxcb1 libdbus-1-3 libglib2.0-0t64 libgtk-3-0t64"
 
-die() { echo "error: $*" >&2; exit 1; }
+die() { DIE_MESSAGE="$*"; echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
 
 # Another apt run (apt-daily.service) holds a lock for a while, and apt-get then fails at once: DPkg::Lock::Timeout does not
@@ -632,12 +635,61 @@ cmd_setup() {
 
 # D121: the web host has no root. An empty file of a fixed name asks for one fixed action. This runs as root in a folder that
 # the web host writes: it never reads a file, never follows a link and passes nothing from the folder to an action.
+# write_state <running|done|failed> <from> <to> <message>. The web host reads it: root writes, everybody reads, no secret.
+# pid and start name this process, so the web host sees a running update that is gone.
+write_state() {
+    local stat
+    stat="$(cat "/proc/$$/stat")"
+    # shellcheck disable=SC2086 # one field per word, after the command name
+    set -- "$1" "$2" "$3" "$4" ${stat##*) }
+    mkdir -p "$(dirname "$UPDATE_STATE")" \
+        && jq -n --arg state "$1" --arg from "$2" --arg to "$3" --arg message "$4" --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson pid "$$" --argjson start "${24}" \
+            'def text: if . == "" then null else .[:300] end;
+             {state: $state, from: ($from | text), to: ($to | text), time: $time, message: ($message | text), pid: $pid, start: $start}' \
+            > "$UPDATE_STATE.new" \
+        && chmod 0644 "$UPDATE_STATE.new" \
+        && mv -f "$UPDATE_STATE.new" "$UPDATE_STATE" \
+        || echo "warning: the update state is not written" >&2
+}
+
+# The update restarts services, so it runs in a unit of its own. The request file stays until that unit has written its state:
+# until then the web host shows the update as running.
+start_app_update() {
+    local before after
+    if systemctl is-active --quiet "$APP_UPDATE_UNIT"; then
+        log "An update already runs: nothing started"
+        return 0
+    fi
+    before="$(cat "$UPDATE_STATE" 2>/dev/null || true)"
+    if systemd-run --quiet --collect --unit="$APP_UPDATE_UNIT" "$LIB_DIR/squirrel.sh" update; then
+        for _ in $(seq 100); do
+            after="$(cat "$UPDATE_STATE" 2>/dev/null || true)"
+            if [ "$after" != "$before" ]; then return 0; fi
+            systemctl is-active --quiet "$APP_UPDATE_UNIT" || break
+            sleep 0.1
+        done
+    fi
+    # Another update holds the lock: the state is its own.
+    if [ "$(cat "$UPDATE_STATE" 2>/dev/null || true)" = "$before" ] && flock -n "$UPDATE_LOCK" true; then
+        write_state failed "$(current_version)" "" "the update could not start: see journalctl -u $APP_UPDATE_UNIT"
+        return 1
+    fi
+}
+
 cmd_requests() {
     local file name failed=0
     shopt -s nullglob dotglob
     for file in "$REQUESTS"/*; do
         name="${file##*/}"
         case "$name" in
+            update)
+                if [ -f "$file" ] && [ ! -L "$file" ]; then
+                    log "Request $name"
+                    start_app_update || failed=1
+                    rm -f -- "$file"
+                    continue
+                fi ;;
             whisper-model | close-setup)
                 if [ -f "$file" ] && [ ! -L "$file" ]; then
                     rm -f -- "$file"
@@ -828,6 +880,14 @@ start_update_log() {
 
 # The EXIT trap of cmd_update. It waits for tee, so the output is complete when the command returns.
 end_update() {
+    local rc=$?
+    if [ -n "$STATE_FROM" ]; then
+        if [ "$rc" = 0 ]; then
+            write_state "done" "$STATE_FROM" "$STATE_TO" ""
+        else
+            write_state failed "$STATE_FROM" "$STATE_TO" "${DIE_MESSAGE:-the update failed: see $UPDATE_LOG}"
+        fi
+    fi
     rm -rf "${WORK:-}"
     rm -f "${BACKUP_TMP:-}"
     [ -z "$TTY_STATE" ] || { stty "$TTY_STATE" < /dev/tty; } 2>/dev/null || true
@@ -857,14 +917,19 @@ cmd_update() {
     trap '' PIPE
     trap 'echo "error: the terminal closed: nothing changed" >&2; exit 1' HUP
     start_update_log
-    WORK="" BACKUP_TMP="" TTY_STATE=""
+    WORK="" BACKUP_TMP="" TTY_STATE="" STATE_FROM="" STATE_TO="" DIE_MESSAGE=""
     trap end_update EXIT
     load_env
     old="$(current_version)"
+    # A first install has no release and no web host to tell.
+    STATE_FROM="$old"
+    if [ -n "$old" ]; then write_state running "$old" "" ""; fi
     if [ -z "$OPT_FROM" ]; then
         need_tools
         json="$(release_json "${OPT_TAG:-latest}")"
         latest="$(jq -r .tag_name <<< "$json")"
+        STATE_TO="${latest#v}"
+        if [ -n "$old" ]; then write_state running "$old" "$STATE_TO" ""; fi
         echo "release: ${old:-none} -> ${latest#v}"
         if [ "${latest#v}" = "$old" ]; then
             log "Squirrel $old is already the current release ($latest)"
@@ -879,6 +944,8 @@ cmd_update() {
     new="$(cat "$WORK/release/VERSION")"
     [ "$new" = "$RELEASE_VERSION" ] || die "VERSION changed during the update"
     if [ -n "$OPT_FROM" ]; then
+        STATE_TO="$new"
+        if [ -n "$old" ]; then write_state running "$old" "$new" ""; fi
         echo "release: ${old:-none} -> $new"
         if [ "$new" = "$old" ]; then
             log "Squirrel $new is already the current release"

@@ -262,7 +262,7 @@ an admin (for example one that `SQUIRREL_ALLOWED_USERS` made).
   | `settings.key` | `root:squirrel-settings` 0640 | the key of the stored settings (D119), readable by `squirrel` and `squirrel-worker` only. Made once, never replaced |
   | `migrate.env` | `root:root` 0600 | the `squirrel` owner password for the migration bundle |
 
-  The web host never runs as root (D121). It asks for a root action with an empty file in `/var/lib/squirrel/requests` (owner `squirrel`, 0700). `squirrel-requests.path` starts `squirrel-requests.service`, which removes the file and runs the action of its name: `whisper-model` or `close-setup` (closes the setup port, see "Firewall"). It deletes any other name. Log: `journalctl -u squirrel-requests`.
+  The web host never runs as root (D121). It asks for a root action with an empty file in `/var/lib/squirrel/requests` (owner `squirrel`, 0700). `squirrel-requests.path` starts `squirrel-requests.service`, which removes the file and runs the action of its name: `whisper-model` `close-setup` (closes the setup port, see "Firewall") or `update` (starts `update` in the unit `squirrel-app-update`, see "Update and rollback"). It reads nothing from the file. It deletes any other name. Log: `journalctl -u squirrel-requests`.
 
   The web host asks for `whisper-model` when media is on without Azure Speech and the model is missing (D129). The action needs 1 GB of free disk space. Meanwhile the worker processes pages without media, and it restarts when the model is there. A failed download leaves its reason in `/var/lib/squirrel-models/ggml-small.bin.failed` (also in the detailed `/health`); the nightly OS update and the next start of the web host try again, unless Azure AI Speech is set up.
 
@@ -308,6 +308,8 @@ update --from /root/squirrel-0.18.0-linux-x64.tar.gz   # a file, with .sha256 an
 5. It prints the release that runs, the backup file and how to go back (`/usr/local/bin/squirrel-rollback`).
 
 A second update at the same time stops with a message. A closed terminal stops the update with nothing changed before step 4; from step 4 on it goes to its end. During step 4, Ctrl-C does nothing. The output is also in `/var/log/squirrel/update.log`.
+
+An admin can also start the update from the app (`POST /api/update`, D878). The web host leaves the request `update`, and root runs `update` with no argument in the unit `squirrel-app-update`, so it goes on when the web host restarts. Log: `journalctl -u squirrel-app-update` and `update.log`. Each update writes its state (running, done or failed) to `/var/lib/squirrel/update-state.json`, which the web host reads.
 
 The host script (`squirrel-lxc.sh`) only installs. It changes no container that exists. `--update <ctid>` changes nothing, prints how to update and exits 1.
 

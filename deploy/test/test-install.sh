@@ -730,6 +730,64 @@ check "update: the old release runs" current_is "$V4"
 check "update: /health is 200 after the way back" healthy
 serve "$(fake_release "v$V4" "$V4")"
 
+echo "== update from the app (#878): the web host leaves the file 'update'"
+requests=/var/lib/squirrel/requests
+state_file=/var/lib/squirrel/update-state.json
+as_web() { lxc "su -s /bin/sh squirrel -c '$1'"; }
+# state_has <jq filter>: waits until the state file matches.
+state_has() { lxc "for i in \$(seq 1200); do jq -e '$1' $state_file >/dev/null 2>&1 && exit 0; sleep 0.2; done; cat $state_file; journalctl -u squirrel-app-update --no-pager | tail -n 20; exit 1"; }
+request_gone() { lxc "for i in \$(seq 200); do [ ! -e $requests/$1 ] && [ ! -L $requests/$1 ] && exit 0; sleep 0.1; done; ls -l $requests; exit 1"; }
+app_unit_ends() { lxc "for i in \$(seq 600); do systemctl is-active --quiet squirrel-app-update || exit 0; sleep 0.2; done; exit 1"; }
+web_started() { lxc "systemctl show -p ActiveEnterTimestampMonotonic --value squirrel-web"; }
+unit_starts() { lxc "journalctl --no-pager | grep -c 'Started squirrel-app-update' || true"; }
+lxc "printf '#!/bin/sh\nexit 0\n' > /usr/local/sbin/cosign && chmod 0755 /usr/local/sbin/cosign"
+lxc "systemctl set-environment SQUIRREL_GITHUB_API=$API SQUIRREL_QUIET_WAIT=120"
+old_release || fail "back to $V1 before the update from the app"
+serve "$(with_bundle "$V4")"
+lxc "rm -f $state_file"
+web_before="$(web_started)"
+starts_before="$(unit_starts)"
+job_runs
+as_web "touch $requests/update"
+check "app update: the state is running while the update waits" state_has ".state == \"running\" and .from == \"$V1\" and .to == \"$V4\""
+check "app update: the request is removed" request_gone update
+check "app update: it runs in a unit of its own" lxc "systemctl is-active squirrel-app-update"
+check "app update: pid and start name the running process, as the web user sees it" as_web "pid=\$(jq .pid $state_file); set -- \$(sed \"s/.*) //\" /proc/\$pid/stat); [ \${20} = \$(jq .start $state_file) ]"
+as_web "touch $requests/update"
+check "app update: a second request is removed" request_gone update
+check "app update: a second request starts nothing" [ "$(unit_starts)" = "$((starts_before + 1))" ]
+job_done
+check "app update: the state ends as done" state_has ".state == \"done\" and .from == \"$V1\" and .to == \"$V4\" and .message == null"
+app_unit_ends || fail "the app update unit ends"
+check "app update: $V4 runs" current_is "$V4"
+check "app update: the web host was restarted while it ran" [ "$(web_started)" != "$web_before" ]
+check "app update: /health is 200" healthy
+check "app update: the web user can read the state file and not change it" as_web "cat $state_file >/dev/null && ! (echo x >> $state_file) 2>/dev/null && ! rm -f $state_file 2>/dev/null"
+check "app update: no secret in the state file" lxc "! grep -qE 'test-claude-token|test-client-secret|Password=' $state_file"
+echo "--- state after a good update"; lxc "cat $state_file"
+
+lxc "cp /root/other-artifact.sigstore.json /srv/fakegh/dl/$(basename "$(tarball "$V3")").sigstore.json"
+serve "$(with_bundle "$V3")"
+# The content names another version and source: root does not read it.
+as_web "echo \"$V1 http://127.0.0.1:1\" > $requests/update"
+check "app update: an unhealthy newest release ends as failed, whatever the file holds" state_has ".state == \"failed\" and .from == \"$V4\" and .to == \"$V3\" and (.message | contains(\"update to $V3 failed\"))"
+app_unit_ends || fail "the failed app update unit ends"
+check "app update: the old release runs" current_is "$V4"
+check "app update: /health is 200 after the failure" healthy
+echo "--- state after a failed update"; lxc "cat $state_file"
+
+state_before="$(lxc "cat $state_file")"
+starts_before="$(unit_starts)"
+as_web "ln -s /etc/hostname $requests/update; touch $requests/update-now"
+check "app update: a link and another name are removed" lxc "for i in \$(seq 100); do [ -z \"\$(ls -A $requests)\" ] && exit 0; sleep 0.1; done; exit 1"
+check "app update: a link and another name start nothing" [ "$(unit_starts) $(lxc "cat $state_file")" = "$starts_before $state_before" ]
+
+lxc "printf '#!/bin/sh\nexit 1\n' > /usr/local/sbin/systemd-run && chmod 0755 /usr/local/sbin/systemd-run"
+as_web "touch $requests/update"
+check "app update: a unit that cannot start ends as failed" state_has '.state == "failed" and (.message | contains("could not start"))'
+lxc "rm /usr/local/sbin/systemd-run /usr/local/sbin/cosign; systemctl unset-environment SQUIRREL_GITHUB_API SQUIRREL_QUIET_WAIT; systemctl reset-failed"
+serve "$(fake_release "v$V4" "$V4")"
+
 echo "== Nightly OS update with a changed package (D33, D70)"
 # libicu74 goes back to the noble release version (it stays in the archive). squirrel-os-upgrade must upgrade it, restart
 # PostgreSQL (the postmaster gets a new pid), refresh the collations and pass the health gate.

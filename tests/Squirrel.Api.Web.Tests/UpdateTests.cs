@@ -1,0 +1,360 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Squirrel.Api.Web;
+
+namespace Squirrel.Tests;
+
+/// <summary>GET and POST /api/update (capture contract v20).</summary>
+public sealed class UpdateTests : IDisposable
+{
+    private const string Admin = "github:42";
+    private const string Plain = "github:43";
+
+    private readonly string root = Directory.CreateTempSubdirectory("squirrel-update-").FullName;
+    private readonly FakeGitHub gitHub = new();
+    private readonly MovingClock clock = new();
+    private readonly List<IDisposable> hosts = [];
+
+    private string Requests => Path.Combine(root, "requests");
+    private string StateFile => Path.Combine(root, "update-state.json");
+    private string Proc => Path.Combine(root, "proc");
+
+    public UpdateTests()
+    {
+        Directory.CreateDirectory(Requests);
+        File.WriteAllText(Path.Combine(root, "VERSION"), "0.23.0\n");
+    }
+
+    public void Dispose()
+    {
+        hosts.ForEach(h => h.Dispose());
+        Directory.Delete(root, recursive: true);
+    }
+
+    private HttpClient Start(string? requests = null)
+    {
+        var factory = new WebHostFactory("Development", true,
+        [
+            ("Auth:AllowedUsers", $"{Admin},{Plain}"),
+            ("Requests:Folder", requests ?? Requests),
+            ("Update:VersionFile", Path.Combine(root, "VERSION")),
+            ("Update:StateFile", StateFile),
+            ("Update:ProcFolder", Proc),
+        ]);
+        var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddHttpClient(UpdateEndpoints.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => gitHub);
+            services.AddSingleton<TimeProvider>(clock);
+        }));
+        hosts.Add(host);
+        hosts.Add(factory);
+        return host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
+    }
+
+    private static async Task<(HttpStatusCode Status, string Body)> Send(HttpClient client, HttpMethod method, string? user = Admin, string? origin = null)
+    {
+        var request = new HttpRequestMessage(method, "/api/update");
+        if (user is not null)
+        {
+            request.Headers.Add(WebHostFactory.TestUserHeader, user);
+        }
+
+        if (origin is not null)
+        {
+            request.Headers.Add("Origin", origin);
+        }
+
+        var response = await client.SendAsync(request);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    private static async Task<JsonElement> Get(HttpClient client)
+    {
+        var (status, body) = await Send(client, HttpMethod.Get);
+        Assert.Equal(HttpStatusCode.OK, status);
+        return JsonDocument.Parse(body).RootElement;
+    }
+
+    private static string? Text(JsonElement view, string name) => view.GetProperty(name).GetString();
+
+    private static async Task AssertError(HttpClient client, HttpStatusCode expected, string code)
+    {
+        var (status, body) = await Send(client, HttpMethod.Post);
+        Assert.Equal(expected, status);
+        Assert.Equal(code, Text(JsonDocument.Parse(body).RootElement, "error"));
+    }
+
+    private void WriteState(string state, int pid = 100, long start = 5000, string? message = null) =>
+        File.WriteAllText(StateFile, JsonSerializer.Serialize(new { state, from = "0.23.0", to = "0.24.0", time = "2026-12-26T12:00:00Z", message, pid, start }));
+
+    private void WriteProcess(int pid, long start)
+    {
+        Directory.CreateDirectory(Path.Combine(Proc, pid.ToString()));
+        File.WriteAllText(Path.Combine(Proc, pid.ToString(), "stat"), $"{pid} (squirrel sh)) S {string.Join(' ', Enumerable.Repeat("1", 18))} {start} 9 9\n");
+    }
+
+    [Theory]
+    [InlineData("GET")]
+    [InlineData("POST")]
+    public async Task Only_an_admin_reaches_the_update_routes(string method)
+    {
+        var client = Start();
+
+        Assert.Equal((HttpStatusCode.Unauthorized, ""), await Send(client, new HttpMethod(method), null));
+        Assert.Equal((HttpStatusCode.Forbidden, ""), await Send(client, new HttpMethod(method), Plain));
+        Assert.Empty(gitHub.Asked);
+        Assert.Empty(Directory.GetFiles(Requests));
+    }
+
+    [Fact]
+    public async Task A_cross_site_start_is_refused()
+    {
+        var client = Start();
+
+        var (status, body) = await Send(client, HttpMethod.Post, origin: "https://evil.example");
+
+        Assert.Equal(HttpStatusCode.Forbidden, status);
+        Assert.Contains("forbidden-origin", body);
+        Assert.Empty(Directory.GetFiles(Requests));
+    }
+
+    [Fact]
+    public async Task Github_is_asked_only_when_an_admin_opens_the_page_and_at_most_once_an_hour()
+    {
+        var client = Start();
+        await client.GetAsync("/version.json");
+        Assert.Empty(gitHub.Asked);
+
+        await Get(client);
+        await Get(client);
+        clock.Advance(TimeSpan.FromMinutes(59));
+        await Get(client);
+        Assert.Equal(["https://api.github.com/repos/droosma/squirrel/releases/latest"], gitHub.Asked);
+
+        clock.Advance(TimeSpan.FromMinutes(2));
+        await Get(client);
+        Assert.Equal(2, gitHub.Asked.Count);
+    }
+
+    [Fact]
+    public async Task A_newer_release_is_offered()
+    {
+        var view = await Get(Start());
+
+        Assert.Equal("0.23.0", Text(view, "current"));
+        Assert.Equal("0.24.0", Text(view, "latest"));
+        Assert.True(view.GetProperty("available").GetBoolean());
+        Assert.Equal("https://github.com/droosma/squirrel/releases/tag/v0.24.0", Text(view, "notesUrl"));
+        Assert.Equal("idle", Text(view, "state"));
+        Assert.Equal(JsonValueKind.Null, view.GetProperty("message").ValueKind);
+    }
+
+    [Theory]
+    [InlineData("v0.23.0")]
+    [InlineData("v0.22.9")]
+    [InlineData("v0.9.0")]
+    [InlineData("v0.24.0-rc1")]
+    [InlineData("nightly")]
+    public async Task A_release_that_is_not_newer_is_not_offered(string tag)
+    {
+        gitHub.Answer = () => FakeGitHub.Release(tag);
+        var client = Start();
+
+        Assert.False((await Get(client)).GetProperty("available").GetBoolean());
+        await AssertError(client, HttpStatusCode.Conflict, "already-current");
+        Assert.Empty(Directory.GetFiles(Requests));
+    }
+
+    public static TheoryData<string> Failures => ["403", "500", "timeout", "broken", "no-tag", "offline"];
+
+    [Theory]
+    [MemberData(nameof(Failures))]
+    public async Task The_page_works_without_github(string failure)
+    {
+        gitHub.Answer = () => failure switch
+        {
+            "403" => new HttpResponseMessage(HttpStatusCode.Forbidden),
+            "500" => new HttpResponseMessage(HttpStatusCode.InternalServerError),
+            "timeout" => throw new TaskCanceledException(),
+            "offline" => throw new HttpRequestException(),
+            "no-tag" => FakeGitHub.Json("{}"),
+            _ => FakeGitHub.Json("{"),
+        };
+
+        var view = await Get(Start());
+
+        Assert.Equal(JsonValueKind.Null, view.GetProperty("latest").ValueKind);
+        Assert.Equal(JsonValueKind.Null, view.GetProperty("notesUrl").ValueKind);
+        Assert.False(view.GetProperty("available").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_start_leaves_one_empty_request_and_a_second_is_refused()
+    {
+        var client = Start();
+
+        var (status, body) = await Send(client, HttpMethod.Post);
+
+        Assert.Equal(HttpStatusCode.Accepted, status);
+        var view = JsonDocument.Parse(body).RootElement;
+        Assert.Equal(("running", "0.23.0", "0.24.0"), (Text(view, "state"), Text(view, "from"), Text(view, "to")));
+        var file = Assert.Single(Directory.GetFiles(Requests));
+        Assert.Equal("update", Path.GetFileName(file));
+        Assert.Equal(0, new FileInfo(file).Length);
+        Assert.Equal("running", Text(await Get(client), "state"));
+        await AssertError(client, HttpStatusCode.Conflict, "update-running");
+        Assert.Single(Directory.GetFiles(Requests));
+    }
+
+    [Theory]
+    [InlineData("done", null)]
+    [InlineData("failed", "release 0.24.0 is not healthy")]
+    public async Task The_end_of_an_update_is_shown(string state, string? message)
+    {
+        WriteState(state, message: message);
+
+        var view = await Get(Start());
+
+        Assert.Equal((state, "0.23.0", "0.24.0", message), (Text(view, "state"), Text(view, "from"), Text(view, "to"), Text(view, "message")));
+    }
+
+    [Fact]
+    public async Task A_running_update_counts_while_its_process_lives()
+    {
+        WriteState("running");
+        WriteProcess(100, 5000);
+        var client = Start();
+
+        Assert.Equal("running", Text(await Get(client), "state"));
+        await AssertError(client, HttpStatusCode.Conflict, "update-running");
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 6000)]
+    public async Task A_running_update_without_its_process_has_failed(bool processExists, long start)
+    {
+        WriteState("running");
+        if (processExists)
+        {
+            WriteProcess(100, start);
+        }
+
+        var client = Start();
+        var view = await Get(client);
+
+        Assert.Equal("failed", Text(view, "state"));
+        Assert.Equal("The update stopped before its end.", Text(view, "message"));
+        Assert.Equal(HttpStatusCode.Accepted, (await Send(client, HttpMethod.Post)).Status);
+    }
+
+    [Fact]
+    public async Task A_broken_state_file_is_ignored()
+    {
+        File.WriteAllText(StateFile, "{");
+
+        Assert.Equal("idle", Text(await Get(Start()), "state"));
+    }
+
+    [Fact]
+    public async Task Without_the_request_folder_no_update_is_offered_or_started()
+    {
+        var client = Start(Path.Combine(root, "missing"));
+
+        var view = await Get(client);
+
+        Assert.False(view.GetProperty("available").GetBoolean());
+        Assert.Empty(gitHub.Asked);
+        await AssertError(client, HttpStatusCode.ServiceUnavailable, "not-supported");
+    }
+
+    [Fact]
+    public async Task Without_a_version_file_no_update_is_started()
+    {
+        File.Delete(Path.Combine(root, "VERSION"));
+        var client = Start();
+
+        Assert.Equal(JsonValueKind.Null, (await Get(client)).GetProperty("current").ValueKind);
+        await AssertError(client, HttpStatusCode.ServiceUnavailable, "not-supported");
+    }
+
+    [Fact]
+    public async Task A_request_that_cannot_be_written_is_not_accepted()
+    {
+        Directory.CreateDirectory(Path.Combine(Requests, "update"));
+
+        await AssertError(Start(), HttpStatusCode.ServiceUnavailable, "not-supported");
+    }
+
+    [Fact]
+    public async Task The_current_version_is_the_VERSION_file_of_the_release_folder()
+    {
+        var file = Path.Combine(AppContext.BaseDirectory, "..", "VERSION");
+        File.WriteAllText(file, "9.8.7\n");
+        try
+        {
+            var factory = new WebHostFactory("Development", true, ("Requests:Folder", Requests), ("Update:StateFile", StateFile));
+            var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+                services.AddHttpClient(UpdateEndpoints.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => gitHub)));
+            hosts.Add(host);
+            hosts.Add(factory);
+            var client = host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+
+            Assert.Equal("9.8.7", Text(await Get(client), "current"));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public void The_web_host_and_the_root_script_use_the_same_request_and_state_file()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(folder.FullName, "Squirrel.slnx")))
+        {
+            folder = folder.Parent!;
+        }
+
+        var script = File.ReadAllText(Path.Combine(folder.FullName, "deploy", "proxmox", "install", "squirrel.sh"));
+
+        Assert.Contains($"\nUPDATE_STATE={UpdateEndpoints.DefaultStateFile}\n", script);
+        Assert.Contains($"\n            {UpdateEndpoints.Request})\n", script);
+    }
+
+    private sealed class MovingClock : TimeProvider
+    {
+        private TimeSpan offset;
+
+        public void Advance(TimeSpan by) => offset += by;
+
+        public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + offset;
+    }
+
+    private sealed class FakeGitHub : HttpMessageHandler
+    {
+        public List<string> Asked { get; } = [];
+
+        public Func<HttpResponseMessage> Answer { get; set; } = () => Release("v0.24.0");
+
+        public static HttpResponseMessage Json(string body) =>
+            new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+        public static HttpResponseMessage Release(string tag) => Json(JsonSerializer.Serialize(new { tag_name = tag }));
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Asked.Add(request.RequestUri!.AbsoluteUri);
+            return Task.FromResult(Answer());
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+        }
+    }
+}
