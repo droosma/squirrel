@@ -535,6 +535,158 @@ check "squirrel-update --version refuses a release that holds another version" \
 check "squirrel-update --version refuses a tag without a release" lxc_refused "cannot read the GitHub release 'v9.9.9'" "$gh_api squirrel-update --version v9.9.9"
 check "current release is still $V4" current_is "$V4"
 
+echo "== update inside the container (#876): the command of the owner, with the PATH of pct enter and pct exec"
+CT_PATH=/sbin:/bin:/usr/sbin:/usr/bin
+CT_ENV="env PATH=$CT_PATH SQUIRREL_GITHUB_API=$API"
+in_ct() { lxc "$CT_ENV $* 2>&1"; }
+ct_services() { lxc "readlink /opt/squirrel/current; systemctl show -p ActiveEnterTimestampMonotonic squirrel-web squirrel-worker"; }
+ct_backup() { lxc "ls -1t /var/backups/squirrel | head -n 1"; }
+ct_state() { ct_services; ct_backup; }
+# refused <message> <command>: the command fails with the message and changes no release, service or backup.
+refused() {
+    local message="$1" before out; shift
+    before="$(ct_state)"
+    if out="$(in_ct "$@")"; then echo "$out"; return 1; fi
+    [[ "$out" == *"$message"* ]] || { echo "$out"; return 1; }
+    [ "$(ct_state)" = "$before" ] || { echo "$out"; echo "the state changed"; return 1; }
+}
+# The leased job stays until job_done: no worker takes it, and wait-quiet counts it.
+job_runs() { pg_sql "INSERT INTO queue_jobs (item_id, reason, attempts, lease_token, visible_at) VALUES ('busy-876', 'captured', 1, gen_random_uuid(), now() + interval '1 hour')" squirrel; }
+job_done() { pg_sql "DELETE FROM queue_jobs WHERE item_id = 'busy-876'" squirrel; }
+# start_update <settings> <arguments>: update in a session of its own, as in a terminal. Output in /tmp/update.out, exit code in /tmp/update.rc.
+start_update() {
+    lxc "rm -f /tmp/update.out /tmp/update.rc /tmp/update.pid"
+    docker exec -d "$LXC" setsid sh -c "trap : HUP; echo \$\$ > /tmp/update.pid; $CT_ENV $1 update $2 >/tmp/update.out 2>&1; echo \$? > /tmp/update.rc"
+}
+update_says() { lxc "for i in \$(seq 1200); do grep -q '$1' /tmp/update.out 2>/dev/null && exit 0; sleep 0.1; done; cat /tmp/update.out; exit 1"; }
+update_ends() { lxc "for i in \$(seq 1200); do [ -s /tmp/update.rc ] && exit 0; sleep 0.2; done; cat /tmp/update.out; exit 1"; }
+update_rc() { lxc "cat /tmp/update.rc"; }
+close_terminal() { lxc "kill -s HUP -- -\$(cat /tmp/update.pid)"; }
+old_release() { lxc "squirrel-rollback" >/dev/null && current_is "$V1"; }
+serve() { docker exec -i "$LXC" sh -c 'cat > /srv/fakegh/repos/droosma/squirrel/releases/latest' <<< "$1"; }
+with_bundle() {
+    local json name
+    json="$(fake_release "v$1" "$1")"; name="$(basename "$(tarball "$1")")"
+    printf '%s,{"name":"%s.sigstore.json","browser_download_url":"%s/dl/%s.sigstore.json"}]}' "${json%]\}}" "$name" "$API" "$name"
+}
+V4_NAME="$(basename "$(tarball "$V4")")"
+
+check "/usr/bin/update is the update command" lxc "[ \"\$(readlink -f /usr/bin/update)\" = /usr/local/lib/squirrel/squirrel.sh ]"
+already_current() {
+    local before out; before="$(ct_state)"
+    out="$(in_ct update)" || { echo "$out"; return 1; }
+    [[ "$out" == *"release: $V4 -> $V4"* && "$out" == *"already the current release"* && "$out" != *Downloading* && "$(ct_state)" = "$before" ]] || { echo "$out"; return 1; }
+}
+check "update: already current: exit 0, says so, no download, no backup, no restart" already_current
+not_root() { local out; if out="$(timeout 60 docker exec -u nobody "$LXC" env PATH=$CT_PATH update 2>&1)"; then return 1; fi; [[ "$out" == *"only root"* ]] || { echo "$out"; return 1; }; }
+check "update: not root: exit 1 with a message" not_root
+
+old_release || fail "back to $V1 before the update cases"
+lxc "cp /srv/fakegh/dl/$V4_NAME.sha256 /root/sha.v4 && printf '%064d  $V4_NAME\n' 0 > /srv/fakegh/dl/$V4_NAME.sha256"
+check "update: wrong checksum: exit 1, no backup, no restart" refused "checksum mismatch" update
+lxc "cp /root/sha.v4 /srv/fakegh/dl/$V4_NAME.sha256"
+check "update: missing .sigstore.json: exit 1, no backup, no restart" refused "sigstore.json is missing" update
+lxc "cp /root/other-artifact.sigstore.json /srv/fakegh/dl/$V4_NAME.sigstore.json"
+serve "$(with_bundle "$V4")"
+check "update: wrong .sigstore.json: exit 1, no backup, no restart" refused "has no valid build provenance" update
+serve "$(fake_release "v$V4" "$V4")"
+check "update: GitHub not reachable: exit 1, says what to do" refused "Check that this server reaches http://127.0.0.1:1 and run update again" SQUIRREL_GITHUB_API=http://127.0.0.1:1 update
+
+job_runs
+check "update: a job runs for the whole wait: exit 1, nothing changed" refused "a job still runs (named above): nothing changed" SQUIRREL_QUIET_WAIT=3 update --skip-provenance
+names_job() { local out; out="$(in_ct SQUIRREL_QUIET_WAIT=1 update --skip-provenance)" && return 1; [[ "$out" == *"running: pipeline job, queued"* ]] || { echo "$out"; return 1; }; }
+check "update: the message names the running job" names_job
+job_done
+lxc "printf '#!/bin/sh\nexit 1\n' > /usr/local/bin/pg_dump && chmod 0755 /usr/local/bin/pg_dump"
+check "update: the backup fails: exit 1, nothing changed" refused "the backup failed: nothing changed" update --skip-provenance
+# A job that starts while the backup runs.
+docker exec -i "$LXC" sh -c 'cat > /usr/local/bin/pg_dump' <<'STUB'
+#!/bin/sh
+/usr/bin/pg_dump "$@" || exit 1
+psql -q -d squirrel -c "INSERT INTO queue_jobs (item_id, reason, attempts, lease_token, visible_at) VALUES ('busy-876', 'captured', 1, gen_random_uuid(), now() + interval '1 hour')"
+STUB
+busy_after_backup() {
+    local before out; before="$(ct_services)"
+    if out="$(in_ct update --skip-provenance)"; then echo "$out"; return 1; fi
+    [[ "$out" == *"a job still runs"* && "$(ct_services)" = "$before" ]] || { echo "$out"; return 1; }
+}
+check "update: a job starts during the backup: exit 1, the release is not changed" busy_after_backup
+lxc "rm /usr/local/bin/pg_dump"
+job_done
+lxc "systemctl stop postgresql"
+check "update: the job queue cannot be read: exit 1, nothing changed" refused "cannot check for running jobs" update --skip-provenance
+lxc "systemctl start postgresql"
+for _ in $(seq 30); do healthy >/dev/null 2>&1 && break; sleep 2; done
+
+job_runs
+services_before="$(ct_services)"
+start_update SQUIRREL_QUIET_WAIT=120 --skip-provenance
+update_says "Waiting until no job runs" || fail "update waits for the job"
+close_terminal
+update_ends || fail "update ends after SIGHUP before the install"
+check "update: SIGHUP before the install: exit 1" [ "$(update_rc)" != 0 ]
+check "update: SIGHUP before the install: nothing changed" [ "$(ct_services)" = "$services_before" ]
+check "update: SIGHUP before the install: the log says so" lxc "tail -n 3 /var/log/squirrel/update.log | grep -q 'the terminal closed: nothing changed'"
+job_done
+
+nobody_reads() {
+    local before; before="$(ct_services)"
+    lxc "$CT_ENV update --skip-provenance 2>&1 | head -n 1"
+    [ "$(ct_services)" = "$before" ] && lxc "tail -n 3 /var/log/squirrel/update.log | grep -q 'nobody reads the output: nothing changed'"
+}
+check "update: output that nobody reads stops it before the install" nobody_reads
+
+job_runs
+start_update SQUIRREL_QUIET_WAIT=120 --skip-provenance
+update_says "Waiting until no job runs" || fail "the first update waits for the job"
+check "update: a second one at the same time stops with a message" refused "another update is running: nothing changed" update
+job_done
+update_ends || fail "the first update ends"
+check "update: the first of the two ends well" [ "$(update_rc)" = 0 ]
+check "update: after the two, $V4 runs" current_is "$V4"
+check "/health is 200 after the two updates" healthy
+
+old_release || fail "back to $V1 before the SIGHUP during the install"
+start_update SQUIRREL_QUIET_WAIT=120 --skip-provenance
+update_says "Installing release" || fail "update starts the install"
+close_terminal
+update_ends || fail "update ends after SIGHUP during the install"
+check "update: SIGHUP during the install: it goes to its end" [ "$(update_rc)" = 0 ]
+check "update: SIGHUP during the install: $V4 runs" current_is "$V4"
+check "update: SIGHUP during the install: /health is 200" healthy
+
+# The owner's run, without an argument. The test releases have no attestation: a stub before cosign in PATH stands in for it.
+old_release || fail "back to $V1 before the owner's update"
+pg_sql "INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client) VALUES ('kept-876', 2, 'https://example.com/kept', 'web', 'summarised', now(), now(), 'test')" squirrel
+lxc "printf '#!/bin/sh\nexit 0\n' > /usr/local/sbin/cosign && chmod 0755 /usr/local/sbin/cosign"
+serve "$(with_bundle "$V4")"
+backup_before="$(ct_backup)"
+temporary_before="$(lxc "ls -d /tmp/tmp.* 2>/dev/null | wc -l")"
+sleep 1   # backup names have a resolution of one second
+owner_output="$(in_ct update)" && owner_rc=0 || owner_rc=$?
+echo "--- update (exit $owner_rc)"; printf '%s\n' "$owner_output"; echo "---"
+lxc "rm /usr/local/sbin/cosign"
+serve "$(fake_release "v$V4" "$V4")"
+check "update: a newer release, no argument: exit 0" [ "$owner_rc" = 0 ]
+check "update: prints the old and the new release" grep -qx "release: $V1 -> $V4" <<< "$owner_output"
+check "update: $V4 runs" current_is "$V4"
+check "update: /health is 200" healthy
+check "update: the item is kept" [ "$(pg_sql "SELECT count(*) FROM captures WHERE id = 'kept-876'" squirrel)" = 1 ]
+check "update: a new backup exists" [ "$(ct_backup)" != "$backup_before" ]
+check "update: prints the backup file" grep -qx "backup:  /var/backups/squirrel/$(ct_backup)" <<< "$owner_output"
+check "update: prints how to go back" grep -qx "go back: squirrel-rollback" <<< "$owner_output"
+check "update: no temporary folder is left" [ "$(lxc "ls -d /tmp/tmp.* 2>/dev/null | wc -l")" = "$temporary_before" ]
+check "update: the output is in update.log" lxc "grep -qx 'release: $V1 -> $V4' /var/log/squirrel/update.log && grep -qx 'go back: squirrel-rollback' /var/log/squirrel/update.log"
+check "update: update.log holds no secret" lxc "! grep -qE 'test-claude-token|test-client-secret|Password=' /var/log/squirrel/update.log"
+
+lxc "cp /root/$(basename "$(tarball "$V3")") /root/$(basename "$(tarball "$V3")").sha256 /srv/fakegh/dl/"
+serve "$(fake_release "v$V3" "$V3")"
+not_healthy() { local out; if out="$(in_ct update --skip-provenance)"; then echo "$out"; return 1; fi; [[ "$out" == *"release $V3 is not healthy, switching back to $V4"* ]] || { echo "$out"; return 1; }; }
+check "update: the newest release is not healthy: exit 1" not_healthy
+check "update: the old release runs" current_is "$V4"
+check "update: /health is 200 after the way back" healthy
+serve "$(fake_release "v$V4" "$V4")"
+
 echo "== Nightly OS update with a changed package (D33, D70)"
 # libicu74 goes back to the noble release version (it stays in the archive). squirrel-os-upgrade must upgrade it, restart
 # PostgreSQL (the postmaster gets a new pid), refresh the collations and pass the health gate.
