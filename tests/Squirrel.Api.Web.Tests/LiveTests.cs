@@ -432,6 +432,20 @@ public sealed class LiveTests : IDisposable
     }
 
     [Fact]
+    public async Task A_new_suggestion_sends_the_research_again()
+    {
+        var research = (await Research.StartAsync(new KnowledgeOwner("github", "42"), "topic", "Why?", true, default))!;
+        using var socket = await Connect();
+        Assert.Equal(ResearchChange(research.Id, "pending"), await Receive(socket));
+
+        await Research.AddSuggestionsAsync(research.Id, [new ResearchSuggestion("", "Widget", "https://example.com/w", "github", "r", "", "", null)], 5, default);
+        var before = store.Calls;
+        await Tick(before + 1);
+
+        Assert.Equal(ResearchChange(research.Id, "pending"), await Receive(socket));
+    }
+
+    [Fact]
     public async Task The_first_read_reports_only_research_that_is_not_final()
     {
         var owner = new KnowledgeOwner("github", "42");

@@ -142,6 +142,9 @@ public static class CaptureClients
 {
     /// <summary>A found item (D134): the worker made it.</summary>
     public const string Found = "squirrel/found";
+
+    /// <summary>A kept source (D824): the user kept a suggestion of a research.</summary>
+    public const string Research = "research/1";
 }
 
 /// <summary>The step a run works on now (D61). Index is 1-based.</summary>

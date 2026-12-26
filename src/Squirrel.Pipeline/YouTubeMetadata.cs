@@ -80,37 +80,11 @@ public sealed partial class YouTubeMetadata(IYtDlpRunner runner, PublicAddressPr
 
     public IReadOnlyList<string> Outputs => [Artifacts.VideoJson, Artifacts.Title];
 
-    public bool CanHandle(CaptureItem item) => item.SourceType == SourceTypes.YouTube && VideoId(item.Url) is not null;
-
-    /// <summary>The video id of a youtube.com or youtu.be URL (watch, shorts, embed, live, v, youtu.be), or null when there is none or it is not 11 allowed characters.</summary>
-    public static string? VideoId(string url)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
-        {
-            return null;
-        }
-
-        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        string? id;
-        if (uri.Host.Equals("youtu.be", StringComparison.OrdinalIgnoreCase))
-        {
-            id = segments.FirstOrDefault();
-        }
-        else if (segments is [("shorts" or "embed" or "live" or "v"), var next, ..])
-        {
-            id = next;
-        }
-        else
-        {
-            id = System.Web.HttpUtility.ParseQueryString(uri.Query)["v"];
-        }
-
-        return id is not null && IdPattern().IsMatch(id) ? id : null;
-    }
+    public bool CanHandle(CaptureItem item) => item.SourceType == SourceTypes.YouTube && PageAddress.VideoId(item.Url) is not null;
 
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
-        if (VideoId(context.Item.Url) is not { } id)
+        if (PageAddress.VideoId(context.Item.Url) is not { } id)
         {
             return StepOutcome.Stop(StepStatus.NeedsExtractor, "youtube-extractor-failed: the URL has no valid video id.");
         }
@@ -187,9 +161,6 @@ public sealed partial class YouTubeMetadata(IYtDlpRunner runner, PublicAddressPr
         context.Title = title;
         return StepOutcome.Done(stepResult);
     }
-
-    [GeneratedRegex("^[A-Za-z0-9_-]{11}$")]
-    private static partial Regex IdPattern();
 
     [GeneratedRegex(@"urlopen error|timed out|Temporary failure|Connection (reset|refused)|Network is unreachable|HTTP Error 5\d\d|Name or service not known", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     internal static partial Regex NetworkError();

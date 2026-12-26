@@ -282,6 +282,12 @@ if (hasResearch)
         WithBody(context, body => endpoints.AddMessageAsync(SquirrelAuth.Caller(context.User), id, body, context.RequestAborted)));
     api.MapPost("/research/{id}/messages/{mid}/keep", async (HttpContext context, string id, string mid, ResearchEndpoints endpoints) =>
         ToResult(await endpoints.KeepAsync(SquirrelAuth.Caller(context.User), id, mid, context.RequestAborted)));
+    api.MapPost("/research/{id}/questions/{qid}/look", async (HttpContext context, string id, string qid, ResearchEndpoints endpoints) =>
+        ToResult(await endpoints.LookAsync(SquirrelAuth.Caller(context.User), id, qid, context.RequestAborted)));
+    api.MapPost("/research/{id}/suggestions/{sid}/keep", async (HttpContext context, string id, string sid, ResearchEndpoints endpoints) =>
+        ToResult(await endpoints.KeepSuggestionAsync(SquirrelAuth.Caller(context.User), id, sid, context.RequestAborted)));
+    api.MapPost("/research/{id}/suggestions/{sid}/skip", async (HttpContext context, string id, string sid, ResearchEndpoints endpoints) =>
+        ToResult(await endpoints.SkipSuggestionAsync(SquirrelAuth.Caller(context.User), id, sid, context.RequestAborted)));
 }
 
 // Without an active service worker, a share cannot be saved. Same rule as staticwebapp.config.json.

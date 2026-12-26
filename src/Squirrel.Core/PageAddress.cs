@@ -1,12 +1,12 @@
 using System.Text.RegularExpressions;
 
-namespace Squirrel.Pipeline;
+namespace Squirrel.Core;
 
 /// <summary>
 /// The one parser of GitHub repository and YouTube video addresses (docs/pipeline-contract.md "Repository addresses"). Every step uses it,
 /// so two steps cannot disagree about which text is a repository.
 /// </summary>
-internal static partial class PageAddress
+public static partial class PageAddress
 {
     public const string GitHubKey = "github:";
 
@@ -61,9 +61,38 @@ internal static partial class PageAddress
             "youtube.com" or "www.youtube.com" or "m.youtube.com" or "music.youtube.com" => path is ["watch"] or ["shorts" or "embed" or "live" or "v", _],
             _ => false,
         };
-        return video && YouTubeMetadata.VideoId(uri.AbsoluteUri) is { } id
+        return video && VideoId(uri.AbsoluteUri) is { } id
             ? new Address($"https://www.youtube.com/watch?v={id}", $"youtube:{id}", id)
             : null;
+    }
+
+    /// <summary>The address of any URL: the canonical one of a repository or a video, else the URL itself.</summary>
+    public static Address Of(string url) => Canonical(url) ?? new Address(url, url, url);
+
+    /// <summary>The video id of a youtube.com or youtu.be URL (watch, shorts, embed, live, v, youtu.be), or null when there is none or it is not 11 allowed characters.</summary>
+    public static string? VideoId(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        string? id;
+        if (uri.Host.Equals("youtu.be", StringComparison.OrdinalIgnoreCase))
+        {
+            id = segments.FirstOrDefault();
+        }
+        else if (segments is [("shorts" or "embed" or "live" or "v"), var next, ..])
+        {
+            id = next;
+        }
+        else
+        {
+            id = System.Web.HttpUtility.ParseQueryString(uri.Query)["v"];
+        }
+
+        return id is not null && VideoIdPattern().IsMatch(id) ? id : null;
     }
 
     /// <summary>
@@ -109,4 +138,7 @@ internal static partial class PageAddress
 
     [GeneratedRegex("^[A-Za-z0-9._-]{1,100}$")]
     private static partial Regex RepoName();
+
+    [GeneratedRegex("^[A-Za-z0-9_-]{11}$")]
+    private static partial Regex VideoIdPattern();
 }

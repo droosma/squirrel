@@ -1,10 +1,8 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Squirrel.Core;
-using static Squirrel.Pipeline.PageAddress;
+using static Squirrel.Core.PageAddress;
 
 namespace Squirrel.Pipeline;
 
@@ -83,7 +81,7 @@ public sealed class FoundItems(
 
                 var created = false;
                 string? skipped = null;
-                var id = await ExistingAsync(scope, address, source.Id, cancellationToken);
+                var id = await AddressItems.FindAsync(items, scope, address, source.Id, cancellationToken);
                 if (id is null)
                 {
                     skipped = earlier.Known.Contains(address.Key) ? Deleted
@@ -92,7 +90,7 @@ public sealed class FoundItems(
                         : null;
                     if (skipped is null)
                     {
-                        var item = NewItem(owner, address);
+                        var item = AddressItems.New(owner, address, Client, time.GetUtcNow());
                         var result = await items.CreateIfAbsentAsync(item, cancellationToken);
                         if (!result.Created && result.ExistingOwner != owner)
                         {
@@ -261,39 +259,6 @@ public sealed class FoundItems(
 
         return earlier;
     }
-
-    /// <summary>The id of the owner's item with this address, archived items too, or null.</summary>
-    private async Task<string?> ExistingAsync(OwnerScope scope, Address address, string sourceId, CancellationToken cancellationToken)
-    {
-        var query = new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Terms = [address.Term], Archived = ArchivedFilter.All };
-        do
-        {
-            var page = await items.ListAsync(scope, query, cancellationToken);
-            if (page.Items.FirstOrDefault(i => i.Id != sourceId && Canonical(i.Url)?.Key == address.Key) is { } match)
-            {
-                return match.Id;
-            }
-
-            query = query with { ContinuationToken = page.ContinuationToken };
-        }
-        while (query.ContinuationToken is not null);
-
-        return null;
-    }
-
-    private CaptureItem NewItem(ItemOwner owner, Address address)
-    {
-        var now = CaptureValidator.FormatTimestamp(time.GetUtcNow());
-        return new CaptureItem(IdFor(owner, address), CaptureValidator.ItemSchemaVersion, address.Url, null, null, null, SourceTypes.FromUrl(address.Url),
-            CaptureStatus.Captured, now, now, Client, null, [], [], null, now)
-        {
-            Owner = owner,
-        };
-    }
-
-    /// <summary>A UUID from owner and address, so a second run or a parallel one makes no double.</summary>
-    private static string IdFor(ItemOwner owner, Address address) =>
-        new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"found\n{owner.Provider}\n{owner.UserId}\n{address.Key}")).AsSpan(0, 16)).ToString("D");
 
     private static string? Description(string? videoJson)
     {
