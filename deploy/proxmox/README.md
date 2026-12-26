@@ -17,7 +17,7 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 |---|---|---|
 | `ct/squirrel.sh` | Proxmox host | Asks for the config, creates the LXC (`pveam`, `pct`), runs the installer in it, offers a backup job (`pvesh`). Finds an installed Squirrel and offers to update it. `--update` waits until no job runs, makes a backup and a snapshot, and runs `squirrel-update` in the LXC |
 | `install/squirrel-install.sh` | the LXC | Gets and checks the release, then packages, PostgreSQL, config files, firewall, cron jobs, log rotation, first release. Idempotent |
-| `install/squirrel.sh` | the LXC | `squirrel-update` (gets and checks a release), `squirrel-rollback`, `squirrel-status`, `squirrel-backup`, `squirrel-os-upgrade` |
+| `install/squirrel.sh` | the LXC | `squirrel-update` (gets and checks a release), `squirrel-rollback`, `squirrel-status`, `squirrel-backup`, `squirrel-os-upgrade`, `squirrel-export` (see "Move to another server") |
 | `install/squirrel-ytdlp-update.sh`, `install/yt-dlp-public.key` | the LXC | `squirrel-ytdlp-update` (D74): gets the yt-dlp binary, checks the GPG signature of `SHA2-256SUMS` against the committed key and the SHA-256, smoke-tests, swaps atomically into `/usr/local/lib/squirrel/ytdlp/` (root only; the old binary stays as `yt-dlp.previous`) |
 | `install/squirrel-media-selftest.sh` | the LXC | `squirrel-media-selftest`: yt-dlp with `--js-runtimes quickjs` on a video with and one without captions, then whisper `small` on 10 minutes of audio. Prints versions, seconds per audio hour and peak RAM. Run it once after the install: it downloads the 466 MiB model |
 | `install/squirrel-browser-selftest.sh` | the LXC | `squirrel-browser-selftest` (D96): the worker renders one public page (`https://example.com/`) as `squirrel-browser` through `doas`. Prints the page title, the agent-browser and Chrome versions and the peak RSS (summed over all processes, so shared pages count once per process) of all `squirrel-browser` processes. Fails when a browser process is left after `close`. It does not run the loopback address-check proxy (D75): that is .NET code with its own tests |
@@ -459,6 +459,29 @@ The saved token wins over `claude.env`, so `SQUIRREL_CLAUDE_TOKEN` on a re-run h
 - Dumps and vzdump archives hold the cookie keys and the saved settings (encrypted), and vzdump archives also hold the OAuth secrets and the settings key file. Store them like secrets.
 - Do one restore test before real use.
 - Record the expiry dates: the Entra client secret (at most 24 months) and the Claude token (1 year, D20; see "Replace the Claude token").
+
+## Move to another server
+
+`squirrel-export` makes one file that holds the whole Squirrel, protected with a password (D880). The file also works on a server with another CPU type, for example from arm64 to x64. The server keeps running during the export.
+
+1. On the Proxmox host, enter the container: `pct enter <ctid>`.
+2. Run `squirrel-export`. Type a password of at least 12 characters two times. The file is `/root/squirrel-<yyyymmdd-hhmmss>.squirrel`, or the path that you give as `squirrel-export <file>`. The command never overwrites a file.
+3. Leave the container and copy the file to the host with the `pct pull` line that the command prints.
+
+Without a terminal, the command reads the password from standard input.
+
+The file holds:
+
+| Part | Content |
+|---|---|
+| `manifest.json` | the format, the Squirrel version, the last migration, the time, and the number of items, topics, users and research |
+| `database.dump` | the whole database (`pg_dump --format=custom`) |
+| `settings.key` | the key of the settings that are saved in the app |
+| `files.env` | from the files of the server: the public address, the logins with their secrets, the allowed users, the extension origins, the knowledge owner, the Claude token, media and speech |
+
+It does not hold the database passwords, the nginx address, the port, paths or other values of this one server. A value that you added by hand to an env file under another name is not in it either.
+
+Treat the file and the password as secrets, and delete each copy after the move. Nobody can open the file without the password.
 
 ## nginx and Cloudflare (D27, D38)
 
