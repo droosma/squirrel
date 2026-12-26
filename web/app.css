@@ -226,7 +226,7 @@ a.url:hover, a.url:focus-visible { text-decoration: underline; }
 .row-menu-panel button { text-align: left; }
 
 /* A card of the list, a dialog and an open menu: a sheet of thick paper (D140). By night the plain gradient. */
-.preview, .settings #config > section, .settings #move, .settings #user-list, .settings #request-list, .item, .row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog {
+.preview, .settings #config > section, .settings #move, .settings #version, .settings #user-list, .settings #request-list, .item, .row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog {
   border: 1px solid var(--border);
   border-radius: 18px;
   background: url("art/1/paper.webp"), linear-gradient(var(--card), var(--card2));
@@ -234,7 +234,7 @@ a.url:hover, a.url:focus-visible { text-decoration: underline; }
   box-shadow: inset 0 1.5px 0 var(--shine), 0 2px 0 var(--border), 0 16px 22px -15px var(--lift), 0 4px 8px -4px var(--lift);
 }
 @media (prefers-color-scheme: dark) {
-  .preview, .settings #config > section, .settings #move, .settings #user-list, .settings #request-list, .item, .row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog { background: linear-gradient(var(--card), var(--card2)); }
+  .preview, .settings #config > section, .settings #move, .settings #version, .settings #user-list, .settings #request-list, .item, .row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog { background: linear-gradient(var(--card), var(--card2)); }
 }
 
 .badge { border: 1px solid var(--border); border-radius: 999px; padding: 0 0.5rem; }
@@ -545,15 +545,18 @@ a.chip { display: inline-flex; align-items: center; min-height: 0; padding: 0.1r
 .settings #user-list:empty, .settings #request-list:empty { display: none; }
 .settings #users .item { border: 0; border-radius: 0; background: none; box-shadow: none; }
 .settings #users .item + .item { border-top: 1px solid var(--border); }
-.settings #config > section, .settings #move { margin-top: 1rem; padding: 0 16px 8px; }
-.settings #config h2, .settings #move h2 { padding-top: 12px; margin-top: 0; }
+.settings #config > section, .settings #move, .settings #version { margin-top: 1rem; padding: 0 16px 8px; }
+.settings #config h2, .settings #move h2, .settings #version h2 { padding-top: 12px; margin-top: 0; }
 .settings .field { margin: 0.75rem 0; }
 .settings .field input, .settings .field select { width: 100%; min-height: 44px; }
 .settings .field .meta { margin: 0.25rem 0 0; min-height: 0; }
 .settings code, .settings [data-result] { overflow-wrap: anywhere; }
 .settings .callback { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
 .settings .callback button { min-height: 44px; }
-.settings #move h2:focus { outline: none; }
+.settings #move h2:focus, .settings #version h2:focus { outline: none; }
+.settings #version .actions { gap: 1.25rem; margin-bottom: 0.75rem; }
+.settings #version-notes { display: inline-flex; align-items: center; min-height: 44px; }
+.settings #version-reason { overflow-wrap: anywhere; }
 .settings #move .error:empty { margin: 0; }
 .settings #export-download { display: inline-flex; align-items: center; min-height: 44px; }
 .settings #move p:has(> #export-download[hidden]) { display: none; }

@@ -347,7 +347,7 @@ update --from /root/squirrel-0.18.0-linux-x64.tar.gz   # a file, with .sha256 an
 
 A second update at the same time stops with a message. A closed terminal stops the update with nothing changed before step 4; from step 4 on it goes to its end. During step 4, Ctrl-C does nothing. The output is also in `/var/log/squirrel/update.log`.
 
-An admin can also start the update from the app (`POST /api/update`, D878). The web host leaves the request `update`, and root runs `update` with no argument in the unit `squirrel-app-update`, so it goes on when the web host restarts. Log: `journalctl -u squirrel-app-update` and `update.log`. Each update writes its state (running, done or failed) to `/var/lib/squirrel/update-state.json`, which the web host reads.
+An admin can also start the update from the app: **Settings**, **Version**, **Update now** (`POST /api/update`, D878). The web host leaves the request `update`, and root runs `update` with no argument in the unit `squirrel-app-update`, so it goes on when the web host restarts. Log: `journalctl -u squirrel-app-update` and `update.log`. Each update writes its state (running, done or failed) to `/var/lib/squirrel/update-state.json`, which the web host reads.
 
 The host script (`squirrel-lxc.sh`) only installs. It changes no container that exists. `--update <ctid>` changes nothing, prints how to update and exits 1.
 

@@ -29,6 +29,17 @@
     <p id="banner" class="banner" hidden></p>
     <h1>Settings</h1>
     <p id="settings-status" class="status" role="status"></p>
+    <section id="version" aria-labelledby="version-heading" hidden>
+      <h2 id="version-heading" tabindex="-1">Version</h2>
+      <div role="status">
+        <p id="version-state"></p>
+        <p id="version-reason" class="error" hidden></p>
+      </div>
+      <div id="version-offer" class="actions" hidden>
+        <a id="version-notes">What is new</a>
+        <button type="button" id="update-now">Update now</button>
+      </div>
+    </section>
     <section id="users" aria-labelledby="users-heading" hidden>
       <h2 id="users-heading">Users</h2>
       <p id="users-status" class="status" role="status"></p>
@@ -164,6 +175,13 @@
       <p id="export-result" class="status" role="status" data-result></p>
       <p><a id="export-download" class="oauth" href="/api/export/file" download hidden></a></p>
     </section>
+    <dialog id="update-dialog" class="token-dialog" aria-labelledby="update-question">
+      <p id="update-question">Squirrel stops for about half a minute. It waits for running work and makes a backup first.</p>
+      <form method="dialog" class="actions">
+        <button value="cancel" class="secondary" autofocus>Cancel</button>
+        <button value="update">Update now</button>
+      </form>
+    </dialog>
     <dialog id="delete-dialog" class="token-dialog" aria-labelledby="delete-question">
       <p id="delete-question"></p>
       <form method="dialog" class="actions">
