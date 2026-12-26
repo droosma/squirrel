@@ -1451,13 +1451,14 @@ check "app import: a wrong password ends as failed with the reason" state_is imp
 check "app import: the upload stays for another try" lxc "[ -f /var/lib/squirrel/transfer/import.squirrel ]"
 for _ in $(seq 30); do healthy >/dev/null 2>&1 && break; sleep 2; done
 check "app import: a second try without a new upload is 202" [ "$(start_import "$transfer_password")" = 202 ]
-check "app import: the state ends as done with the numbers" state_is import '.state == "done" and .items == 2 and .users == 2'
+read -r a_items _ a_users _ <<< "$a_numbers"
+check "app import: the state ends as done with the numbers" state_is import ".state == \"done\" and .items == $a_items and .users == $a_users"
 check "app import: B has the items, topics, users, research and tokens of A ($a_numbers)" [ "$(numbers)" = "$a_numbers" ]
 check "app import: the upload is gone" lxc "[ ! -e /var/lib/squirrel/transfer/import.squirrel ]"
 for _ in $(seq 30); do healthy >/dev/null 2>&1 && break; sleep 2; done
 check "app import: the setup port stays open until the browser has the result" lxc "[ -e /etc/nftables.d/squirrel-setup.nft ]"
 result="$(setup_curl "$b_url/import")"
-check "app import: the browser reads done after the restart, after setup ended" jq -e '.state == "done" and .items == 2' <<< "$result"
+check "app import: the browser reads done after the restart, after setup ended" jq -e ".state == \"done\" and .items == $a_items" <<< "$result"
 check "app import: then the setup port closes" lxc "for i in \$(seq 100); do [ ! -e /etc/nftables.d/squirrel-setup.nft ] && exit 0; sleep 0.1; done; exit 1"
 check "app import: the password is gone" no_password
 docker rm -f "$B" >/dev/null
