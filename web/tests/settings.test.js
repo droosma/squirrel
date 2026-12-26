@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callbackUrls, changedSettings, stateText, tokenWarning, waitForRestart } from '../lib/settings.js';
+import { passwordProblem, sentence, sizeText, callbackUrls, changedSettings, stateText, tokenWarning, waitForRestart } from '../lib/settings.js';
 
 const stored = (extra) => ({ source: 'stored', isSet: true, updatedAt: '2026-12-23T12:00:00.000Z', ...extra });
 const server = (extra) => ({ source: 'server', isSet: true, ...extra });
@@ -46,4 +46,20 @@ test('the restart is done only after /health failed and answers again', async ()
   clock = 0;
   assert.equal(await run(Array(100).fill(true)), false);
   assert.equal(clock, 60_000);
+});
+
+test('a password of an export needs 12 to 1024 characters and a repeat that is the same', () => {
+  assert.equal(passwordProblem('a'.repeat(11), 'a'.repeat(11)).field, 'password');
+  assert.equal(passwordProblem('a'.repeat(1025), 'a'.repeat(1025)).field, 'password');
+  assert.equal(passwordProblem('a'.repeat(12), 'a'.repeat(13)).field, 'repeat');
+  assert.equal(passwordProblem('a'.repeat(12), 'a'.repeat(12)), null);
+});
+
+test('the size of an export is short, and a message of the server ends as a sentence', () => {
+  assert.equal(sizeText(10), '1 KB');
+  assert.equal(sizeText(512_000), '512 KB');
+  assert.equal(sizeText(12_300_000), '12 MB');
+  assert.equal(sizeText(1_250_000_000), '1.3 GB');
+  assert.equal(sentence('no space '), 'no space.');
+  assert.equal(sentence('Done.'), 'Done.');
 });

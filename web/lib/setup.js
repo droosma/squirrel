@@ -4,7 +4,7 @@ import { healthy, waitForRestart } from './settings.js';
 import { call } from './users.js';
 
 /** The steps after the key, in their order. */
-export const STEPS = ['address', 'signin', 'claude', 'media', 'check', 'finish'];
+export const STEPS = ['start', 'address', 'signin', 'claude', 'media', 'check', 'finish'];
 
 /** The page where the app for each provider is made. */
 export const APP_PAGES = {
@@ -22,6 +22,45 @@ export const saveStep = (settings) => call('/setup/settings', 'PUT', { settings 
 export const checkStep = (settings) => call('/setup/check', 'POST', { settings });
 export const startPublicCheck = () => call('/setup/public-check', 'POST');
 export const claim = (provider) => call('/setup/claim', 'POST', { provider });
+export const readImport = () => call('/setup/import');
+export const startImport = (password) => call('/setup/import', 'POST', { password });
+
+/**
+ * Sends the export as it is on disk: the browser streams a File body, it does not read it first. XMLHttpRequest, because
+ * fetch tells nothing about the progress of an upload. `onProgress` gets 0 to 100. Status 0: the upload stopped.
+ */
+export function uploadExport(file, onProgress) {
+  return new Promise((resolve) => {
+    const request = new XMLHttpRequest();
+    request.open('PUT', '/setup/import/file');
+    request.setRequestHeader('content-type', 'application/octet-stream');
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(Math.floor((event.loaded / event.total) * 100));
+    };
+    request.onload = () => {
+      let body = null;
+      try { body = JSON.parse(request.responseText); } catch { /* no body */ }
+      resolve({ status: request.status, body });
+    };
+    request.onerror = request.onabort = () => resolve({ status: 0, body: null });
+    request.send(file);
+  });
+}
+
+/** What to do after an upload that the server did not take. */
+export function uploadFailure({ status, body }) {
+  if (status === 0) return 'The upload stopped. Check that this device reaches the server and that the server has enough free disk space, then press \u201cBring it over\u201d again.';
+  if (status === 413) return 'The file is too large for this server. Give the server more disk space, then press \u201cBring it over\u201d again.';
+  if (body?.error === 'empty-file') return 'The file is empty. Choose the file that the old server made.';
+  if (body?.error === 'not-supported') return 'This server cannot take a file from the browser. On the server, run: squirrel-import.';
+  return body?.message ?? `The server answered ${status}. Press \u201cBring it over\u201d again.`;
+}
+
+/** The heading after a good import. The numbers are null when the server could not count. */
+export function arrivedText(items, users) {
+  if (items === null || users === null) return 'Everything is here';
+  return `${items} ${items === 1 ? 'link' : 'links'} and ${users} ${users === 1 ? 'person' : 'people'} are here`;
+}
 
 /**
  * The key of a setup link, `/setup#key=...`: it is in the fragment, which a browser never sends. null: the fragment has
@@ -75,6 +114,7 @@ export function firstOpenStep(settings, passed) {
     claude: stored('claude.token'),
     media: stored('media.enabled'),
   };
+  saved.start = Object.values(saved).some(Boolean); // a server with saved values started fresh
   return STEPS.find((step) => !passed.has(step) && !saved[step]) ?? 'finish';
 }
 

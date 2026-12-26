@@ -103,7 +103,7 @@ test('the other pages do not scroll sideways, and their fields keep room for tex
     topics: ['topics.html', `document.querySelectorAll('#topics li').length > 0`],
     topic: ['topics.html?id=t1', `document.getElementById('topic-name').textContent === 'Distributed systems'`],
     ask: ['ask.html?ask=a1', `document.querySelector('#answer-body .squirrel-burying') !== null`],
-    settings: ['settings.html', `document.querySelectorAll('#user-list li').length > 0 && !document.getElementById('config').hidden`],
+    settings: ['settings.html', `document.querySelectorAll('#user-list li').length > 0 && !document.getElementById('config').hidden && !document.getElementById('move').hidden`],
     note: ['note.html?id=none', `document.getElementById('status').textContent !== ''`],
   };
   for (const [name, [path, ready]] of Object.entries(pages)) {
@@ -136,4 +136,7 @@ test('each step of the setup page does not scroll sideways', async () => {
     await p.evaluate(`document.querySelectorAll('[data-step]').forEach((e) => { e.hidden = e.dataset.step !== '${step}'; })`);
     await fits(`setup-${step}`);
   }
+  // The first step with the file, its password and the progress of the upload.
+  await p.evaluate(`document.querySelectorAll('[data-step]').forEach((e) => { e.hidden = e.dataset.step !== 'start'; }); document.getElementById('bring').hidden = document.getElementById('upload').hidden = false`);
+  await fits('setup-bring');
 });

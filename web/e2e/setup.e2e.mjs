@@ -64,10 +64,17 @@ async function enterKey(key = KEY) {
   await p.press('Enter');
 }
 
+/** Leaves the first step as it is, "Start fresh". */
+async function fresh() {
+  await on('start');
+  await next('start');
+  await on('address');
+}
+
 /** From the key to the check step, with a GitHub login, no Claude token and no media. */
 async function toCheck() {
   await enterKey();
-  await on('address');
+  await fresh();
   await next('address');
   await on('signin');
   await p.type('#f-github-clientId', 'Iv1.demo');
@@ -127,7 +134,7 @@ test('a strip of the welcome picture is above the steps, from this server (#701)
 test('the steps go from the key to the sign-in link, with Restarting on the way', async () => {
   await open();
   await enterKey();
-  await on('address');
+  await fresh();
   assert.equal(await value('f-publicAddress'), 'https://squirrel.example.com');
   await next('address');
   await on('signin');
@@ -179,7 +186,7 @@ test('the steps go from the key to the sign-in link, with Restarting on the way'
 test('a reload keeps the finished steps, shows the saved values and no secret', async () => {
   await open();
   await enterKey();
-  await on('address');
+  await fresh();
   await next('address');
   await on('signin');
   await p.type('#f-github-clientId', 'Iv1.demo');
@@ -211,7 +218,7 @@ test('a reload keeps the finished steps, shows the saved values and no secret', 
 test('an ended session goes back to the key', async () => {
   await open();
   await enterKey();
-  await on('address');
+  await fresh();
   await browser.send('Network.clearBrowserCookies', {}, p.sessionId);
   await p.type('#f-publicAddress', '/');
   await next('address');
@@ -233,7 +240,7 @@ test('a secret that the provider refuses is said at the field, and is saved only
   mock.state.setup.checks = { github: 'wrong' };
   await open();
   await enterKey();
-  await on('address');
+  await fresh();
   await next('address');
   await on('signin');
   await p.type('#f-github-clientId', 'Iv1.demo');
@@ -264,7 +271,7 @@ for (const [status, step] of [[504, 'claude'], [400, 'signin']]) {
     mock.state.setup.checkStatus = status;
     await open();
     await enterKey();
-    await on('address');
+    await fresh();
     await next('address');
     await on('signin');
     await p.type('#f-github-clientId', 'Iv1.demo');
@@ -385,7 +392,7 @@ test('a link opens the first step without a click; the key is in no address, his
   for (const domain of ['Network', 'Runtime', 'Log']) await browser.send(`${domain}.enable`, {}, p.sessionId);
   try {
     await openLink();
-    await on('address');
+    await on('start');
     assert.equal(await address(), `${base}/setup`);
     const { entries } = await browser.send('Page.getNavigationHistory', {}, p.sessionId);
     // `userTypedURL` of an entry is the browser's own record of what was typed, which no page can change (D896).
@@ -404,7 +411,7 @@ test('a link opens the first step without a click; the key is in no address, his
 
 test('a reload after the link and the same link again keep the session and send no key', async () => {
   await openLink();
-  await on('address');
+  await fresh();
   await next('address');
   await on('signin');
   await p.type('#f-github-clientId', 'Iv1.demo');
@@ -425,7 +432,7 @@ test('a reload after the link and the same link again keep the session and send 
 test('a page that is open already takes the key of a new link', async () => {
   await open();
   await p.evaluate(`location.hash = 'key=${KEY}'`);
-  await on('address');
+  await on('start');
   assert.equal(await address(), `${base}/setup`);
   assert.deepEqual(unlocks(), [['POST', '/setup/unlock', { key: KEY }]]);
 });
@@ -464,7 +471,7 @@ test('proof shots of the first step after a link, by day and by night', async ()
       mock.state.setup = { key: KEY, wrong: 0, unsaved: false, publicCheck: null };
       await width(w);
       await openLink();
-      await on('address');
+      await on('start');
       await shot(`link-${scheme === 'light' ? 'day' : 'night'}`, w);
     }
   }
@@ -479,7 +486,7 @@ test('proof shots at 390 px and 1280 px: the key, the sign-in step and a check w
     await open();
     await shot('key', w);
     await enterKey();
-    await on('address');
+    await fresh();
     await next('address');
     await on('signin');
     await shot('signin', w);
