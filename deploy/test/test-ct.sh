@@ -2,6 +2,7 @@
 # Shell test for ct/squirrel.sh: select_template (pveam, pvesm, curl and dpkg stubbed), the Ubuntu-only checks and the release file
 # of build-ct.sh, the menu for an installed Squirrel, and the checked questions with the summary and the confirm step
 # (pct, pvesh, pvesm and curl stubbed, the terminal from util-linux script), and --update, which only names how to update.
+# The menu (D895) runs in a pseudo-terminal with real key presses (pty-keys.py, python3).
 # No Docker, no Proxmox. On an arm64 machine it needs zstd and xz (the template repack).
 # Usage: deploy/test/test-ct.sh
 # shellcheck disable=SC2329,SC2317,SC2034
@@ -288,7 +289,7 @@ echo "pvesm $*" >> "$PCT_LOG"
 echo "Name Type Status Total Used Available %"
 case "$*" in *"--content vztmpl"* | *"--content backup"*) echo "local dir active 100 0 52428800 0.00%"; exit ;; esac
 echo "local-lvm lvmthin active 100 0 52428800 0.00%"
-echo "tank zfspool active 100 0 10485760 0.00%"
+echo "tank zfspool active 100 0 31457280 0.00%"
 echo "old dir inactive 0 0 0 0.00%"
 EOF
 cat > "$pve_stubs/pveam" <<'EOF'
@@ -316,7 +317,7 @@ guided n
 check "33 n at Continue: exit 0, nothing created" cancelled
 check "34 a taken container id is asked again" asked_again 'is the id of an existing VM'
 check "35 an inactive storage is asked again" asked_again 'is not an active storage'
-free_shown() { grep -q 'local-lvm  50\.0 GB free' <<<"$out" && grep -q 'tank  10\.0 GB free' <<<"$out"; }
+free_shown() { grep -q 'local-lvm  50\.0 GB free' <<<"$out" && grep -q 'tank  30\.0 GB free' <<<"$out"; }
 check "36 storages listed with their free space" free_shown
 check "37 a bad network is asked again" asked_again 'must be dhcp or a static address'
 check "39 address 10.0.0.999 is asked again" asked_again 'must be an IPv4 address'
@@ -334,7 +335,7 @@ check "43 the summary shows set for a secret, never its value" summary_right
 untouched() { ! grep -q '^pveam\|^pct create' "$PCT_LOG" && ! grep -q '+ pveam\|+ pct\|+ pvesh' <<<"$out"; }
 check "44 nothing before Continue: no template, no container" untouched
 guided y
-confirmed() { [ "$rc" = 0 ] && installs && grep -q -- '+ pct create 105 .*--rootfs tank:8' <<<"$out" && grep -q '+ pvesh create /cluster/backup' <<<"$out"; }
+confirmed() { [ "$rc" = 0 ] && installs && grep -q -- '+ pct create 105 .*--rootfs tank:16' <<<"$out" && grep -q '+ pvesh create /cluster/backup' <<<"$out"; }
 check "45 y at Continue creates the container" confirmed
 
 # Without SQUIRREL_* variables: only the container, nginx, port and backup questions, and the end names the setup key.
@@ -434,5 +435,396 @@ no_update "68 --update --yes changes nothing" --yes
 no_update "69 --update --version changes nothing" --version v0.18.0
 no_update "70 --update --tarball changes nothing" --tarball "$TMP/absent.tar.gz"
 rm "$stubs/id"
+
+# The menu of ct/squirrel.sh (D895). Keys go into a pseudo-terminal (pty-keys.py). The stubs:
+#   CT_LIST       "<ctid> <status> <name> <tags> <release or -> <address, slow or ->"  containers
+#   CT_ROOTDIR    "<name> <free KiB>"                storages for a container disk
+#   CT_BACKUPS    "<name> <type>"                    storages for backups
+#   CT_OLD        "<ctid>..."                        ids that have a backup
+#   CT_JOBS       the JSON of the backup jobs
+#   CT_FREE       available memory in KiB
+#   CT_INSTALL    fail or wait                       what the installer in the container does
+
+menu_stubs="$TMP/menu-stubs"
+mkdir -p "$menu_stubs"
+cat > "$menu_stubs/pct" <<'STUB'
+#!/usr/bin/env bash
+echo "pct $*" >> "$PCT_LOG"
+field() { awk -v id="$1" -v n="$2" '$1 == id {print $n}' "$CT_LIST"; }
+case "$1" in
+    list) echo "VMID       Status     Lock         Name"; awk '{printf "%-10s %-23s %s\n", $1, $2, $3}' "$CT_LIST" ;;
+    config)
+        echo "hostname: $(field "$2" 3)"; echo "tags: $(field "$2" 4)"
+        case "$(field "$2" 6)" in slow) sleep 20 ;; -) ;; *) echo "net0: name=eth0,bridge=vmbr0,ip=$(field "$2" 6)/24" ;; esac ;;
+    exec)
+        case "$*" in
+            *"test -e"*) [ "$(field "$2" 5)" != - ] ;;
+            *VERSION*) field "$2" 5 ;;
+            *--answers*)
+                echo "==> Installing packages"
+                [ "$CT_INSTALL" != wait ] || sleep 30
+                if [ "$CT_INSTALL" = fail ]; then echo "error: apt-get failed"; exit 1; fi
+                printf '\nSetup is open. Open this link:\n\nhttp://10.0.0.50:8080/setup#key=ABCD-EFGH-JKLM\n\nThe link works once, for 24 hours, from 10.0.0.0/24.\nTo type the key instead, open http://10.0.0.50:8080/setup\n  Key:     ABCD-EFGH-JKLM\n' ;;
+        esac ;;
+    create | start | push) ;;
+    *) exit 1 ;;
+esac
+STUB
+cat > "$menu_stubs/pvesm" <<'STUB'
+#!/usr/bin/env bash
+echo "pvesm $*" >> "$PCT_LOG"
+head_line="Name Type Status Total Used Available %"
+case "$1 $*" in
+    status*"--content rootdir"*) echo "$head_line"; while read -r name free; do [ -z "$name" ] || echo "$name lvmthin active 0 0 $free 0%"; done <<<"$CT_ROOTDIR" ;;
+    status*"--content backup"*) echo "$head_line"; while read -r name type; do [ -z "$name" ] || echo "$name $type active 0 0 104857600 0%"; done <<<"$CT_BACKUPS" ;;
+    status*) echo "$head_line"; echo "local dir active 0 0 104857600 0%" ;;
+    list*)
+        echo "Volid Format Type Size VMID"
+        case " $CT_OLD " in *" ${*: -1} "*) echo "$2:backup/vzdump-lxc-${*: -1}.tar.zst tar.zst backup 1 ${*: -1}" ;; esac ;;
+esac
+STUB
+cat > "$menu_stubs/pvesh" <<'STUB'
+#!/usr/bin/env bash
+echo "pvesh $*" >> "$PCT_LOG"
+case "$*" in
+    "get /cluster/nextid") echo 105 ;;
+    "get /cluster/nextid --vmid 100") exit 1 ;;
+    "get /cluster/backup "*) echo "$CT_JOBS" ;;
+esac
+STUB
+cat > "$menu_stubs/pveam" <<'STUB'
+#!/bin/sh
+echo "pveam $*" >> "$PCT_LOG"
+case "$1" in list) echo "local:vztmpl/ubuntu-24.04-standard_24.04-2_$(dpkg --print-architecture).tar.zst 120MB" ;; esac
+STUB
+printf '#!/bin/sh\necho 0\n' > "$menu_stubs/id"
+cat > "$menu_stubs/free" <<'STUB'
+#!/bin/sh
+echo "              total used free shared cache available"
+echo "Mem: 0 0 0 0 0 $CT_FREE"
+STUB
+cat > "$menu_stubs/whiptail" <<'STUB'
+#!/bin/sh
+echo "$0 called" >> "$PCT_LOG"
+exit 1
+STUB
+cp "$menu_stubs/whiptail" "$menu_stubs/dialog"
+chmod +x "$menu_stubs"/*
+# The system dpkg: the stub of the first cases is a shell function and does not reach the script.
+unset -f dpkg pveam pvesm curl
+
+# The terminal is asked for its state before and after the script, so every case checks that it comes back.
+cat > "$TMP/in-terminal.sh" <<'STUB'
+trap : HUP INT
+stty -a > "$STTY_BEFORE"
+if [ -n "${CT_PIPE:-}" ]; then
+    cat "$1" | bash -s -- "${@:2}"
+else
+    bash "$@"
+fi
+rc=$?
+stty -a > "$STTY_AFTER"
+exit "$rc"
+STUB
+export STTY_BEFORE="$TMP/stty.before" STTY_AFTER="$TMP/stty.after" SCREEN="$TMP/screen.bin"
+export CT_LIST="$TMP/ct.list" CT_ROOTDIR CT_BACKUPS CT_OLD CT_JOBS CT_FREE CT_INSTALL
+
+defaults() {
+    echo "101 running npm web;nginxproxymanager - 10.0.0.7" > "$CT_LIST"
+    CT_ROOTDIR="local-lvm 52428800" CT_BACKUPS="local dir" CT_OLD="" CT_JOBS="[]" CT_FREE=8388608 CT_INSTALL=""
+    ROWS=24 COLS=80 MENU_ENV=() MENU_ARGS=()
+}
+
+# press <step>...: runs the script with these key presses. Sets rc, out (the text of the screen) and created.
+press() {
+    : > "$PCT_LOG"; : > "$SCREEN"; rm -f "$STTY_BEFORE" "$STTY_AFTER"
+    mkdir -p "$TMP/logs"; rm -f "$TMP"/logs/*
+    out="$(python3 deploy/test/pty-keys.py "$ROWS" "$COLS" "$SCREEN" "$@" -- \
+        env -u SQUIRREL_NGINX_IP -u NO_COLOR -u LC_ALL -u LC_CTYPE "PATH=$menu_stubs:$stubs:$PATH" TERM=xterm-256color LANG=C.UTF-8 TMPDIR="$TMP/logs" "${MENU_ENV[@]}" \
+        bash "$TMP/in-terminal.sh" "$script" "${MENU_ARGS[@]}" 2>&1)"; rc=$?
+    out="$out$(sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$SCREEN" | tr -d '\r')"
+    created="$(grep '^pct create' "$PCT_LOG")"
+}
+
+# The terminal is as before: its settings, the cursor and the normal screen.
+given_back() {
+    local bytes on off
+    # The size is left out: a test resizes the window.
+    local size='s/rows [0-9]*; columns [0-9]*;//'
+    [ "$(sed "$size" "$STTY_BEFORE")" = "$(sed "$size" "$STTY_AFTER")" ] || return 1
+    bytes="$(tr '\033\r\n' 'E  ' < "$SCREEN")"
+    for on in '?25h:?25l' '?1049l:?1049h'; do
+        off="${on#*:}" on="${on%:*}"
+        [[ "$bytes" != *"E[$off"* ]] && continue
+        [[ "${bytes##*"E[$off"}" == *"E[$on"* ]] || return 1
+    done
+}
+in_menu() { grep -q $'\e\[?1049h' "$SCREEN"; }
+# as_created <regex>...: the pct create line has each of them.
+as_created() { local part; for part in "$@"; do grep -q -- "$part" <<<"$created" || return 1; done; }
+unchanged() { [ "$rc" = 0 ] && [ -z "$created" ] && ! grep -q '^pct start\|^pct push\|^pvesh create' "$PCT_LOG" && grep -q 'Cancelled: nothing changed' <<<"$out" && given_back; }
+installed() { [ "$rc" = 0 ] && [ -n "$created" ] && in_menu && given_back; }
+shows() { local part; for part in "$@"; do grep -q -- "$part" <<<"$out" || { echo "     not on the screen: $part"; return 1; }; done; }
+tail_of() { sed -n '/\x1b\[?1049l/,$p' "$SCREEN" | tr -d '\r'; }
+enter='send:\r' down='send:j' esc='send:\x1b' ctrlc='send:\x03' erase='send:\x15'
+first='expect:Cancel'
+done_screen=('expect:Enter closes' "$enter")
+
+# Enter on each screen only.
+defaults
+press "$first" "$enter" "${done_screen[@]}"
+only_enter() {
+    installed && as_created '^pct create 105 ' '--cores 2 ' '--memory 3072 ' '--swap 1024 ' '--rootfs local-lvm:16 ' \
+        '--net0 name=eth0,bridge=vmbr0,ip=dhcp ' '--hostname squirrel ' && ! grep -q '^pvesh create' "$PCT_LOG"
+}
+check "110 Enter on the first screen creates the defaults" only_enter
+echo "     $created"
+on_screen() {
+    shows 'Container *105, named squirrel' '2 cores, 3072 MB, swap 1024 MB' '16 GB on local-lvm' 'DHCP on vmbr0' \
+        '10.0.0.7, app port 8080' 'Daily backup *no' 'Release *v7.8.9' 'found in LXC 101 (npm)' 'reserve the address'
+}
+check "111 each default is on the first screen" on_screen
+link_last() {
+    local after; after="$(tail_of)"
+    grep -qx 'http://10.0.0.50:8080/setup#key=ABCD-EFGH-JKLM' <<<"$after" && grep -q 'pct enter 105   then type: update' <<<"$after"
+}
+check "112 the link and the update line stay in the normal screen" link_last
+for key in 'send:\x1b' 'send:\x03'; do
+    press "$first" "$enter" 'expect:Enter closes' "$key"
+    stays() { [ "$rc" = 0 ] && given_back && link_last && ! grep -q 'Cancelled' <<<"$out"; }
+    check "112b leaving the last screen with Escape or Ctrl+C keeps the link" stays
+done
+press "$first" "$enter" 'expect:Enter closes' "$enter"
+no_secret_in_log() {
+    local log; log="$(echo "$TMP"/logs/squirrel-install-*.log)"
+    grep -q 'Installing packages' "$log" && ! grep -q 'ABCD' "$log" && grep -q 'not written to the log' "$log"
+}
+check "113 the output is in the log, the key is not" no_secret_in_log
+no_dialog() { ! grep -q 'whiptail\|dialog' "$PCT_LOG"; }
+check "114 whiptail and dialog are never called" no_dialog
+
+# Change the disk and the memory, a bad value first. Disk is the third value, Memory the sixth.
+defaults
+press "$first" "$down" "$enter" 'expect:Back' "$down" "$down" "$enter" 'expect:Ctrl+U' "$erase" 'send:8G' "$enter" 'expect:without a unit' \
+    "$erase" 'send:32' "$enter" 'expect:Back' "$down" "$down" "$down" "$enter" 'expect:Ctrl+U' "$erase" 'send:0' "$enter" 'expect:without a unit' \
+    'send:\x7f4096x\x7f' "$enter" 'expect:Back' 'send:bbb' "$enter" "$first" "$enter" "${done_screen[@]}"
+changed() { installed && as_created '--rootfs local-lvm:32 ' '--memory 4096 '; }
+check "115 a bad value shows the reason, then the new disk and memory" changed
+echo "     $created"
+
+# Every other value in the list.
+defaults
+CT_ROOTDIR="local-lvm 52428800
+tank 104857600" CT_BACKUPS="local dir
+pbs pbs"
+# to <value number>: the keys from the marked value to that one. The list keeps its mark and has 16 lines.
+at=0
+to() { local i; keys=(); for ((i = 0; i < ($1 - at + 16) % 16; i++)); do keys+=("$down"); done; keys+=("$enter"); at=$1; }
+value() { to "$1"; every+=('expect:Back' "${keys[@]}" 'expect:Ctrl+U' "$erase" "send:$2" "$enter"); }
+pick() { to "$1"; every+=('expect:Back' "${keys[@]}" 'expect:Esc cancel' "${@:2}"); }
+every=("$first" "$down" "$enter")
+value 0 200
+value 1 box
+pick 3 "$down" "$enter"
+pick 4 "$enter"
+value 6 2048
+value 7 4
+to 8; every+=('expect:Back' "${keys[@]}" 'expect:Ctrl+U' "$erase" 'send:192.168.1.50/24' "$enter" 'expect:Ctrl+U' 'send:192.168.1.1' "$enter")
+value 9 vmbr1
+value 10 10.0.0.9
+value 11 8081
+pick 12 "$down" "$enter"
+pick 12 'send:k' "$enter"
+pick 13 'send:l' "$enter"
+value 14 04:30
+to 15
+press "${every[@]}" 'expect:Back' "${keys[@]}" "$first" "$enter" "${done_screen[@]}"
+all_changed() {
+    installed && as_created '^pct create 200 ' '--hostname box ' '--rootfs tank:16 ' '--swap 2048 ' '--cores 4 ' 'bridge=vmbr1,ip=192.168.1.50/24,gw=192.168.1.1' \
+        && grep -q '^pvesh create /cluster/backup --vmid 200 --schedule 04:30 --storage local ' "$PCT_LOG" \
+        && grep -q '8081' <<<"$(tail_of)"
+}
+check "116 every value can be changed in the list" all_changed
+
+# Escape, Ctrl+C and Cancel on each screen.
+defaults
+press "$first" "$down" "$down" "$enter"; check "117 Cancel on the first screen" unchanged
+press "$first" 'send:c' 'send:c' "$enter"; check "118 the first letter jumps, c twice is Cancel" unchanged
+for key in "$esc" "$ctrlc"; do
+    name=Escape; [ "$key" = "$esc" ] || name=Ctrl+C
+    defaults
+    press "$first" "$key"; check "119 $name on the first screen" unchanged
+    press "$first" "$down" "$enter" 'expect:Back' "$key"; check "120 $name in the list of values" unchanged
+    press "$first" "$down" "$enter" 'expect:Back' "$enter" 'expect:Ctrl+U' "$key"; check "121 $name in a box" unchanged
+    press "$first" "$down" "$enter" 'expect:Back' 'send:d' "$enter" 'expect:Ctrl+U' "$key"; check "122 $name in the box of the disk" unchanged
+    echo "101 running web web - 10.0.0.7" > "$CT_LIST"
+    press 'expect:No nginx container' "$key"; check "123 $name on the nginx question" unchanged
+    echo "100 running squirrel squirrel 0.18.0 -" > "$CT_LIST"
+    press 'expect:Install a second Squirrel' "$key"; check "124 $name on the installed Squirrel" unchanged
+done
+defaults
+echo "100 running squirrel squirrel 0.18.0 -" > "$CT_LIST"
+press 'expect:Install a second Squirrel' "$enter"
+old_help() { unchanged && grep -q 'pct enter 100   then type: update' <<<"$(tail_of)"; }
+check "125 an installed Squirrel: Enter cancels, the help stays" old_help
+press 'expect:Install a second Squirrel' "$down" "$enter" 'expect:No nginx container' 'send:10.0.0.1' "$enter" "$first" "$enter" "${done_screen[@]}"
+check "126 an installed Squirrel: a second one" installed
+
+# The id.
+defaults
+CT_OLD="105 106"
+press "$first" "$enter" "${done_screen[@]}"
+next_without() { installed && as_created '^pct create 107 ' && shows 'Id 105, 106 is free but has backups'; }
+check "127 the next free id has backups: the next one without" next_without
+echo "     $created"
+
+# nginx: found; none; two; a container that does not answer.
+defaults
+echo "101 running web web -  10.0.0.7" > "$CT_LIST"
+press 'expect:No nginx container' 'send:10.0.0.300' "$enter" 'expect:must be an IPv4' "$erase" 'send:10.0.0.1' "$enter" "$first" "$enter" "${done_screen[@]}"
+asked() { installed && shows '10.0.0.1, app port'; }
+check "128 no nginx: it is asked before the proposal" asked
+printf '%s\n' "101 running npm web;nginxproxymanager - 10.0.0.7" "102 running nginx-two web - 10.0.0.8" "103 stopped nginx web - 10.0.0.9" > "$CT_LIST"
+press 'expect:Another address' "$down" "$enter" "$first" "$enter" "${done_screen[@]}"
+from_list() { installed && shows '10.0.0.8, app port' 'found in LXC 102 (nginx-two)' && ! grep -q '10\.0\.0\.9' <<<"$out"; }
+check "129 two nginx containers: a list of the running ones" from_list
+press 'expect:Another address' 'send:a' "$enter" 'expect:Ctrl+U' 'send:10.0.0.3' "$enter" "$first" "$enter" "${done_screen[@]}"
+check "130 another address than the list" shows '10.0.0.3, app port'
+printf '%s\n' "101 running nginx web - slow" "102 running edge nginx - 10.0.0.8" > "$CT_LIST"
+started=$SECONDS
+press "$first" "$enter" "${done_screen[@]}"
+skipped() { installed && shows '10.0.0.8, app port' && [ $((SECONDS - started)) -lt 18 ]; }
+check "131 a container that does not answer is skipped after the time limit" skipped
+
+# Storage.
+defaults
+CT_ROOTDIR="local-lvm 1048576
+small 20971520
+big 104857600"
+press "$first" "$enter" "${done_screen[@]}"
+most_room() { installed && as_created '--rootfs big:16 '; }
+check "132 local-lvm too small: the storage with the most room" most_room
+CT_ROOTDIR="tank 20971520"
+press "$first" "$enter" "${done_screen[@]}"
+other() { installed && as_created '--rootfs tank:16 '; }
+check "133 no local-lvm: another storage" other
+CT_ROOTDIR="local-lvm 1048576"
+press
+no_room() { [ "$rc" = 1 ] && [ -z "$created" ] && shows 'no active storage for containers has 16 GB free' && given_back; }
+check "134 no storage with room: a message before anything changes" no_room
+
+# Backup and memory.
+defaults
+CT_BACKUPS="local dir
+tower pbs" CT_JOBS='[{"enabled":1,"prune-backups":{"keep-last":"1"},"vmid":"101,102","id":"a"}]' CT_FREE=2097152
+press "$first" "$enter" "${done_screen[@]}"
+pbs_default() {
+    installed && grep -q '^pvesh create /cluster/backup --vmid 105 --schedule 03:00 --storage tower ' "$PCT_LOG" \
+        && shows 'yes, 03:00 on tower' 'does not include Squirrel' 'host has 2048 MB memory available'
+}
+check "135 a pbs storage, a job with a list of guests, little memory" pbs_default
+defaults
+CT_JOBS='[{"all":1,"enabled":1,"id":"a"},{"enabled":0,"vmid":"101","id":"b"}]'
+press "$first" "$enter" "${done_screen[@]}"
+no_advice() { installed && ! grep -q 'does not include\|memory available\|has backups' <<<"$out" && ! grep -q '^pvesh create' "$PCT_LOG"; }
+check "136 no pbs, a job for all guests: no backup and no advice" no_advice
+
+# Variables: no question for them, and they are checked.
+defaults
+MENU_ENV=(var_ctid=150 var_storage=local-lvm var_ram=6144 var_swap=0 var_disk=20 var_cpu=3 var_net=10.1.0.5/24 var_gateway=10.1.0.1
+    var_backup=yes var_backup_storage=local var_backup_schedule=01:00 var_hostname=box SQUIRREL_NGINX_IP=10.9.9.9 SQUIRREL_PORT=9000
+    SQUIRREL_HOSTNAME=s.example SQUIRREL_GH_CLIENT_ID=gh-id SQUIRREL_GH_CLIENT_SECRET=gh-secret SQUIRREL_CLAUDE_TOKEN=token-value)
+press "$first" "$enter" "${done_screen[@]}"
+from_variables() {
+    installed && as_created '^pct create 150 ' '--memory 6144 ' '--swap 0 ' '--cores 3 ' '--rootfs local-lvm:20 ' 'gw=10.1.0.1' '--hostname box ' \
+        && shows '10.9.9.9, app port 9000' 's.example' 'client id gh-id, secret set' 'Claude token *set' \
+        && ! grep -q 'gh-secret\|token-value' "$SCREEN" "$TMP"/logs/*
+}
+check "137 a variable for each value: no question, no secret on the screen or in the log" from_variables
+MENU_ENV=(var_ctid=100)
+press
+taken() { [ "$rc" = 1 ] && [ -z "$created" ] && shows 'var_ctid is the id of an existing' && given_back; }
+check "138 a variable is checked in the menu" taken
+MENU_ENV=(var_net=10.1.0.5/24 SQUIRREL_GH_CLIENT_ID=gh-id)
+press 'expect:The gateway of' 'send:10.1.0.1' "$enter" 'expect:client secret' 'send:hidden-secret' "$enter" "$first" "$enter" "${done_screen[@]}"
+asked_missing() { installed && as_created 'gw=10.1.0.1' && ! grep -q 'hidden-secret' "$SCREEN" "$TMP"/logs/*; }
+check "139 a missing gateway and secret are asked, the secret is not shown" asked_missing
+
+# The plain forms.
+defaults
+MENU_ENV=(TERM=dumb)
+text_run=('expect:Container id' "$enter" 'expect:Storage [' "$enter" 'expect:Network' "$enter" 'expect:nginx IP address' "$enter" 'expect:App port' "$enter" 'expect:yes or no' "$enter" 'expect:Continue?' 'send:y\r')
+text_same() { [ "$rc" = 0 ] && ! in_menu && as_created '^pct create 105 ' '--memory 3072 ' '--rootfs local-lvm:16 ' && given_back; }
+press "${text_run[@]}"; check "140 TERM=dumb: the text questions, the same result" text_same
+defaults; ROWS=17
+press "${text_run[@]}"; check "141 a window of 17 rows: the text questions" text_same
+defaults; COLS=59
+press "${text_run[@]}"; check "142 a window of 59 columns: the text questions" text_same
+defaults; ROWS=18 COLS=60
+press "$first" "$enter" "${done_screen[@]}"
+smallest() { installed && shows '105, named squirrel' '16 GB on local-lvm' 'Daily backup *no' 'v7.8.9'; }
+check "143 60 by 18: the menu with every value" smallest
+defaults
+MENU_ENV=(LANG=C)
+press "$first" "$enter" "${done_screen[@]}"
+ascii() { installed && grep -q '+------' "$SCREEN" && ! grep -q '╭\|│' "$SCREEN"; }
+check "144 no UTF-8 locale: ASCII boxes" ascii
+defaults
+press "$first" "$enter" "${done_screen[@]}"
+boxes() { installed && grep -q '╭───' "$SCREEN" && grep -q '38;5;64m' "$SCREEN"; }
+check "145 UTF-8: box characters and the colours" boxes
+MENU_ENV=(NO_COLOR=1)
+press "$first" "$enter" "${done_screen[@]}"
+plain() { installed && ! grep -q '38;5\|\[1;' "$SCREEN" && shows '> Install'; }
+check "146 NO_COLOR: no colour, the marker stays" plain
+
+# SIGHUP, resize, a split arrow key, keys typed ahead.
+defaults
+press "$first" 'hup'
+hung_up() { [ "$rc" = 129 ] && [ -z "$created" ] && given_back; }
+check "147 SIGHUP gives the terminal back" hung_up
+press "$first" "$down" "$enter" 'expect:Back' "$enter" 'expect:Ctrl+U' 'hup'
+check "148 SIGHUP in a box" hung_up
+press "$first" 'resize:30x100' 'expect:Cancel' 'sleep:1' "$enter" "${done_screen[@]}"
+redrawn() { installed && grep -qF $'\e[30;1H' "$SCREEN"; }
+check "149 a resized window is drawn again" redrawn
+press "$first" 'send:\x1b' 'sleep:0.3' 'send:[B' 'expect:> Change' "$enter" 'expect:Back' "$ctrlc"
+one_step() { unchanged && ! grep -qx ' > Cancel' <<<"$out"; }
+check "150 an arrow key in two parts is one step" one_step
+press 'type:jj\r' "$first" 'sleep:0.5' "$enter" "${done_screen[@]}"
+check "151 keys typed ahead choose nothing" installed
+press "$first" 'send:\x1b[B' 'send:\x1bOB' 'send:\x1b[A' 'expect:> Change' 'sleep:0.3' "$ctrlc"
+check "152 the arrow keys of both modes" unchanged
+
+# --yes and --dry-run on a terminal.
+defaults
+MENU_ARGS=(--yes)
+press
+check "153 --yes on a terminal: no proposal, the install" installed
+MENU_ARGS=(--dry-run)
+press "$first" "$enter"
+dry() { [ "$rc" = 0 ] && [ -z "$created" ] && shows '+ pct create 105 ' 'memory 3072' && ! grep -q '^pveam\|^pct start' "$PCT_LOG" && given_back; }
+check "154 --dry-run shows the same proposal and changes nothing" dry
+defaults
+MENU_ENV=(CT_PIPE=1) MENU_ARGS=(--dry-run)
+press "$first" "$enter"
+check "155 curl ... | bash: the keys come from the terminal" dry
+
+# The install fails or is stopped.
+defaults
+CT_INSTALL=fail
+press "$first" "$enter"
+failed_install() {
+    [ "$rc" = 1 ] && given_back && shows 'The install failed' 'error: apt-get failed' 'pct stop 105; pct destroy 105'
+}
+check "156 the install fails: the last lines and how to remove the container" failed_install
+defaults
+CT_INSTALL="wait"
+press "$first" "$enter" 'expect:Ctrl+C stops' 'sleep:3' "$ctrlc"
+stopped_install() { [ "$rc" = 130 ] && given_back && shows 'Stopped. The last lines' 'Installing packages' 'pct destroy 105'; }
+check "157 Ctrl+C during the install" stopped_install
+press "$first" "$enter" 'expect:Ctrl+C stops' 'sleep:3' 'hup'
+closed() { [ "$rc" = 129 ] && given_back; }
+check "158 the window closes during the install" closed
 
 exit "$fail"

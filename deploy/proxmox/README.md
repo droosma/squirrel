@@ -15,7 +15,7 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 
 | File | Runs on | Does |
 |---|---|---|
-| `ct/squirrel.sh` | Proxmox host | Asks for the config, creates the LXC (`pveam`, `pct`), runs the installer in it, offers a backup job (`pvesh`). Finds an installed Squirrel and names how to update it. It only installs |
+| `ct/squirrel.sh` | Proxmox host | Finds the defaults, shows them in a menu, creates the LXC (`pveam`, `pct`), runs the installer in it, offers a backup job (`pvesh`). Finds an installed Squirrel and names how to update it. It only installs |
 | `install/squirrel-install.sh` | the LXC | Gets and checks the release, then packages, PostgreSQL, config files, firewall, cron jobs, log rotation, first release. Idempotent |
 | `install/squirrel.sh` | the LXC | `squirrel-update` (gets and checks a release), `squirrel-rollback`, `squirrel-status`, `squirrel-backup`, `squirrel-os-upgrade`, `squirrel-export` and `squirrel-import` (see "Move to another server") |
 | `install/squirrel-ytdlp-update.sh`, `install/yt-dlp-public.key` | the LXC | `squirrel-ytdlp-update` (D74): gets the yt-dlp binary, checks the GPG signature of `SHA2-256SUMS` against the committed key and the SHA-256, smoke-tests, swaps atomically into `/usr/local/lib/squirrel/ytdlp/` (root only; the old binary stays as `yt-dlp.previous`) |
@@ -30,7 +30,7 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 
 1. Create the OAuth apps, before the install or while you do the setup page (README.md, "Register the Microsoft (Entra) app" and "Register the GitHub OAuth app").
    Callback URLs: `https://<host>/signin-oidc` (Microsoft) and `https://<host>/signin-github` (GitHub).
-2. Know the nginx IP address. The firewall in the LXC lets only this address in, and the app trusts forwarded headers only from it.
+2. Know the nginx IP address when nginx is not a container on this host. The firewall in the LXC lets only this address in, and the app trusts forwarded headers only from it.
 3. The one line takes the newest release from https://github.com/droosma/squirrel/releases. A release has these files
    (the `release` workflow builds them for a tag `v*`, DESIGN.md D55, D56):
 
@@ -107,27 +107,61 @@ A workflow artifact of a manual `release` run is attested for `refs/heads/main`,
 Add `--dry-run` to see every command that changes something without running it. A dry run still reads: it lists the containers,
 checks the answers with `pvesh` and `pvesm`, and downloads the install scripts.
 
+### The install menu
+
+You paste the one line and you need no variable (D895). The script finds the defaults, shows all of them on one screen
+and offers **Install**, **Change** and **Cancel**. With **Change** you pick a value, change it and come back to the list.
+A bad value stays in its box with the reason. Nothing changes on the host before **Install**.
+
+| Key | Does |
+|---|---|
+| Up, Down, `j`, `k` | move the mark |
+| the first letter of a choice | move the mark to that choice |
+| Enter | choose |
+| Escape, Ctrl+C | cancel: nothing changes |
+
+Before the first screen, the script asks only for what it cannot find, for example the nginx address. While it installs, it
+writes the output to `/tmp/squirrel-install-<random>.log`. The setup key is not in that log. When the install fails, the
+screen shows the last lines of the log and how to remove the container. At the end, the setup link stays in the terminal.
+
+The menu needs only `bash`, `stty` and, when it is there, `tput`. You get text questions in its place when the terminal
+has no cursor control (`TERM=dumb`) or is smaller than 60 by 18. `NO_COLOR` turns the colors off. Without a UTF-8 locale,
+the boxes are ASCII. `curl ... | bash` also works: the script then reads the keys from `/dev/tty`.
+
+The script asks no host name, login, user, media choice or Claude token: you give those in the setup page. When a variable
+gives a client id and none gives its secret, the script asks for the secret.
+
 ### Defaults and overrides
 
-Set an environment variable before the command to change a default, for example `var_ram=6144 var_net=192.168.1.50/24 var_gateway=192.168.1.1 bash ...`.
+| Value | Default that the script finds |
+|---|---|
+| Container id | the next free id that also has no backup on an active backup storage |
+| Storage | `local-lvm` when it has room for the disk, else the active container storage with the most free space |
+| Memory, swap, disk, CPU | 3072 MB, 1024 MB, 16 GB, 2. The screen says when the host has less memory available than the limit |
+| Network | DHCP. Reserve the address in your router |
+| nginx | the address of a running container on this host whose name or tag has `nginx`. With more than one, you pick from a list |
+| Daily backup | yes when an active storage of type `pbs` exists, on that storage, else no. The screen says when a backup job names its guests one by one |
+
+An environment variable wins over a default, and the script checks it. Set it before the command, for example
+`var_ram=6144 var_net=192.168.1.50/24 var_gateway=192.168.1.1 bash ...`.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `var_cpu` | `2` | CPU cores |
-| `var_ram` | `4096` | Memory in MB. Claude Code needs at least 4 GB |
-| `var_swap` | `512` | Swap in MB |
-| `var_disk` | `8` | Root disk in GB |
+| `var_ram` | `3072` | Memory in MB. The services use less than 500 MB, the peak with file cache is 2.6 GB |
+| `var_swap` | `1024` | Swap in MB |
+| `var_disk` | `16` | Root disk in GB |
 | `var_version` | `24.04` | Ubuntu version. The script uses the newest `ubuntu-24.04-standard` template for the host architecture (amd64 or arm64). If the storage has none, it downloads one with `pveam`. On arm64, where `pveam` has none, it makes one (see "The template on arm64") |
 | `var_unprivileged` | `1` | Unprivileged container. Nesting is always off (D32) |
 | `var_hostname` | `squirrel` | Container host name |
-| `var_ctid` | next free id | Container id, 100 or higher, not used by another VM or container |
-| `var_storage` | `local-lvm` | Storage for the root disk: an active storage with the content "Container". When `local-lvm` is not one, the first such storage is the default |
+| `var_ctid` | see above | Container id, 100 or higher, not used by another VM or container |
+| `var_storage` | see above | Storage for the root disk: an active storage with the content "Container" |
 | `var_template_storage` | `local` | Storage for the template: an active storage with the content "Container template" |
 | `var_bridge` | `vmbr0` | Network bridge |
 | `var_net` | `dhcp` | `dhcp` or a static address such as `192.168.1.50/24`. Use a static address or a DHCP reservation: nginx needs a fixed target |
 | `var_gateway` | empty | Gateway for a static address. Required with a static address |
 | `var_backup` | `ask` | `yes`, `no` or `ask`: a daily vzdump job for the container. Without a terminal, `ask` is `no` |
-| `var_backup_storage` | `local` | Storage for the vzdump job: an active storage with the content "Backup" |
+| `var_backup_storage` | see above, else `local` | Storage for the vzdump job: an active storage with the content "Backup" |
 | `var_backup_schedule` | `03:00` | Schedule of the vzdump job |
 
 ### The template on arm64
@@ -142,17 +176,13 @@ Set an environment variable before the command to change a default, for example 
 The next install uses that file and downloads nothing. To get a newer image, remove the file first (`pveam remove local:vztmpl/<file>`).
 To use your own template, put it in the template cache with a name `ubuntu-<var_version>-standard_<any>_arm64.tar.zst` before you run the script.
 
-### Questions
+### Text questions
 
-The script asks on the host, in this order and with these defaults: container id (next free), storage (with the free space of
-each active storage), network (`dhcp`, or a static address and its gateway), nginx address, port and backup job. An environment
-variable with the same name (`var_ctid`, `var_storage`, `var_net`, `var_gateway`, `var_backup` or one of the table below)
-skips the question. It asks no host name, login, user, media choice or Claude token: you give those in the setup page, or
-in the variables below. Only when a variable gives a client id and none gives its secret, the script asks for the secret.
-
-The script checks every value, also one from a variable. On a terminal, a bad answer is asked again with the reason. A bad
-variable stops the script. Then the script prints a summary, which shows a secret only as "set", and asks
-`Continue? [y/N]`. It creates nothing before you answer `y`. `--yes` skips this question.
+In a terminal without the menu, the script asks in this order: container id, storage, network (and the gateway of a static
+address), nginx address, port and backup job. Each question shows the default. An environment variable with the same name
+skips its question. On a terminal, a bad answer is asked again with the reason. A bad variable stops the script. Then the
+script prints a summary, which shows a secret only as "set", and asks `Continue? [y/N]`. It creates nothing before you
+answer `y`. `--yes` skips this question, and in the menu it skips the first screen.
 
 Without a terminal, an install needs `--yes`. The script stops and lists the missing names, for example
 `SQUIRREL_NGINX_IP` and `--yes`.

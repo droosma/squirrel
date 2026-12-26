@@ -349,9 +349,9 @@ bash -c "$(curl -fsSL https://github.com/droosma/squirrel/releases/latest/downlo
 
 To update later, run `update` inside the container (`pct enter <ctid>`).
 
-It works from the first release after v0.18.0. The questions, updates, going back and v0.18.0 are in [deploy/proxmox/README.md](deploy/proxmox/README.md).
+It works from the first release after v0.18.0. The install menu, the defaults, updates, going back and v0.18.0 are in [deploy/proxmox/README.md](deploy/proxmox/README.md).
 
-To start, answer the questions about the container. The install then ends with a setup link. Open it from a computer
+A menu shows the container with its defaults: press Enter to install it. The install then ends with a setup link. Open it from a computer
 in the same subnet as the container. The page asks for the public address, a login (see "Register the Microsoft (Entra) app"
 and "Register the GitHub OAuth app"), the Claude token and media, checks the address through nginx, and ends with the sign-in that makes you
 the admin. You do not look up your user id. When no admin can sign in, run `squirrel-setup` on the server to open setup again
