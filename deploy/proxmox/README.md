@@ -279,6 +279,8 @@ an admin (for example one that `SQUIRREL_ALLOWED_USERS` made).
     Then every private, loopback, link-local, CGNAT and multicast address is rejected (`10/8`, `172.16/12`, `192.168/16`, `169.254/16`,
     `100.64/10`, `fc00::/7`, `fe80::/10` and more). Public addresses stay open: `apt`, Claude Code and the worker's fetches need HTTPS,
     and so does `squirrel-update` (`api.github.com`, `github.com`, `release-assets.githubusercontent.com`, `tuf-repo-cdn.sigstore.dev`).
+    Research with "look for new sources" on needs `hn.algolia.com`, `api.github.com` and `export.arxiv.org`. Only search words go to
+    these three (README.md, "New sources").
     The worker also refuses non-public fetch targets itself (SEC-1).
   - IPv6 (issue #264, D66): the worker fetches over IPv4 only. `squirrel-onlink6.sh` runs at every `squirrel-worker` start, removes the old
     table `inet squirrel_onlink` and loads table `inet squirrel_worker6`: it rejects all IPv6 output of the user `squirrel-worker` except loopback.
