@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applySettings, firstOpenStep, hasLogin, nginxBlock, unlockFailure, wrongLogins } from '../lib/setup.js';
+import { applySettings, firstOpenStep, hasLogin, linkKey, nginxBlock, unlockFailure, wrongLogins } from '../lib/setup.js';
 
 const server = (isSet) => ({ source: 'server', isSet });
 const stored = { source: 'stored', isSet: true };
@@ -12,6 +12,13 @@ test('the first open step: passed in this tab or saved counts as done', () => {
   const saved = { publicAddress: stored, 'github.clientId': stored, 'github.clientSecret': stored };
   assert.equal(firstOpenStep(saved, new Set()), 'claude');
   assert.equal(firstOpenStep(saved, new Set(['claude', 'media', 'check'])), 'finish');
+});
+
+test('the key of a link comes from the fragment only', () => {
+  assert.equal(linkKey('#key=abc123'), 'abc123');
+  assert.equal(linkKey('#key=%20ABC%20'), 'ABC');
+  assert.equal(linkKey('#key='), '');
+  for (const hash of ['', '#', '#abc123', '#keys=abc123']) assert.equal(linkKey(hash), null, hash);
 });
 
 test('a login needs a client id and a secret, typed or on the server', () => {

@@ -342,16 +342,16 @@ check "45 y at Continue creates the container" confirmed
 out="$(set -o pipefail; printf '%s\n' "" "" "" 10.0.0.1 "" "" y | timeout 30 "${guided_env[@]}" script -qec "bash $script --dry-run" /dev/null | tr -d '\r')"; rc=$?
 only_container() {
     [ "$rc" = 0 ] && installs && ! grep -q 'host name (\|client id\|client secret\|Allowed users,\|on or off\|setup-token' <<<"$out" \
-        && grep -q 'Setup page *yes' <<<"$out" && grep -q 'open the setup address above and enter the key' <<<"$out"
+        && grep -q 'Setup page *yes' <<<"$out" && grep -q 'open the setup link above' <<<"$out"
 }
 check "38 no login and no host name are asked, the end names the setup key" only_container
 out="$("${guided_env[@]}" SQUIRREL_NGINX_IP=10.0.0.1 SQUIRREL_GH_CLIENT_ID=id SQUIRREL_GH_CLIENT_SECRET=s SQUIRREL_ALLOWED_USERS=github:42 \
     var_backup=no bash "$script" --dry-run </dev/null 2>&1)"; rc=$?
-no_setup() { [ "$rc" = 0 ] && installs && grep -q 'Setup page *no' <<<"$out" && ! grep -q 'enter the key' <<<"$out"; }
+no_setup() { [ "$rc" = 0 ] && installs && grep -q 'Setup page *no' <<<"$out" && ! grep -q 'open the setup link' <<<"$out"; }
 check "42 a login with an allowed user: no setup" no_setup
 out="$("${guided_env[@]}" SQUIRREL_NGINX_IP=10.0.0.1 SQUIRREL_GH_CLIENT_ID=id SQUIRREL_GH_CLIENT_SECRET=s var_backup=no \
     bash "$script" --dry-run </dev/null 2>&1)"; rc=$?
-setup_opens() { [ "$rc" = 0 ] && grep -q 'Setup page *yes' <<<"$out" && grep -q 'enter the key' <<<"$out"; }
+setup_opens() { [ "$rc" = 0 ] && grep -q 'Setup page *yes' <<<"$out" && grep -q 'open the setup link' <<<"$out"; }
 check "88 a login without an allowed user: setup" setup_opens
 # The installer has the same rule: every combination of a login and allowed users.
 rule() { # rule <file> <users> <github id> <github secret>: prints setup or none

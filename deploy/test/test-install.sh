@@ -260,6 +260,7 @@ setup_output="$(timeout 120 docker exec "$LXC" sh -c "echo y | /usr/local/bin/sq
 setup_key="$(sed -n 's/^ *Key: *\([0-9a-f]\{32\}\)$/\1/p' <<< "$setup_output")"
 printf '%s\n' "${setup_output//${setup_key:-nokey}/<key>}" | sed 's/^/      /'
 check "squirrel-setup prints a key" test -n "$setup_key"
+check "squirrel-setup prints the link with the key on its own line" grep -qx "http://$LXC_IP:8080/setup#key=$setup_key" <<< "$setup_output"
 check "after squirrel-setup, another host of the subnet can connect" other_direct
 check "the key is in no log file" lxc "! grep -rqs '$setup_key' /var/log && ! journalctl --no-pager | grep -q '$setup_key'"
 check "the setup timer runs" lxc "systemctl is-active squirrel-setup-close.timer"
@@ -911,7 +912,7 @@ check "export: Ctrl-C during the run: nothing left" no_leftovers
 check "export: squirrel-web runs on" lxc "systemctl is-active squirrel-web"
 lxc "rm -rf /root/opened /root/typed.squirrel $file /tmp/tty.out /tmp/tty.rc /tmp/tty.stty"
 
-echo "== An install without any SQUIRREL_* login or host name ends with the setup address and key"
+echo "== An install without any SQUIRREL_* login or host name ends with the setup link and key"
 docker rm -f "$LXC" >/dev/null
 start_lxc
 prepare_lxc >/dev/null
@@ -921,7 +922,7 @@ setup_key="$(sed -n 's/^ *Key: *\([0-9a-f]\{32\}\)$/\1/p' <<< "$install_output")
 echo "--- the last lines of the install"
 printf '%s\n' "${install_output//${setup_key:-nokey}/<key>}" | tail -n 8
 echo "---"
-check "the output ends with the setup address" grep -qx " *Address: http://$LXC_IP:8080/setup" <<< "$(tail -n 2 <<< "$install_output")"
+check "the output has the link with the key on its own line" grep -qx "http://$LXC_IP:8080/setup#key=$setup_key" <<< "$(tail -n 6 <<< "$install_output")"
 check "the output ends with the key" test -n "$setup_key" -a "$(tail -n 1 <<< "$install_output" | tr -d ' ')" = "Key:$setup_key"
 check "squirrel-web and squirrel-worker are healthy" health_has '"checks":{"store":"healthy","queue":"healthy","migrations":"healthy","worker":"healthy","disk":"healthy"}'
 check "AllowedHosts is * without a host name" lxc "grep -qx \"AllowedHosts='\*'\" /etc/squirrel/squirrel.env"

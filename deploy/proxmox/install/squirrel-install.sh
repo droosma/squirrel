@@ -11,7 +11,7 @@
 # Config, first match wins: environment variables or the answers file (written by ct/squirrel.sh, deleted after reading),
 # then the values in the current env files, then the default. On a terminal it asks only for the nginx address and the port.
 # Without a complete login and an allowed user, and without an admin who can sign in, it ends with squirrel-setup: the
-# setup address and key, with which the login, the public address and the Claude token are set in the browser (D126, D127).
+# link with the setup key, with which the login, the public address and the Claude token are set in the browser (D126, D127).
 #   SQUIRREL_HOSTNAME        public host name, for example squirrel.example.com (optional). When set, the only allowed Host
 #                            header; else every Host passes until the setup page stores the public address
 #   SQUIRREL_NGINX_IP        nginx address: the only source the firewall lets in, and ReverseProxy:KnownProxies (required)

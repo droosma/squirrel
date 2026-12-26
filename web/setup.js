@@ -3,7 +3,7 @@
 import { failureText } from './lib/users.js';
 import { callbackUrls, changedSettings, fieldValue, SECRETS, STATUS_COMMAND, stateText } from './lib/settings.js';
 import {
-  APP_PAGES, applySettings, checkStep, claim, firstOpenStep, hasLogin, nginxBlock, publicCheckText, readState, readyLogins,
+  APP_PAGES, applySettings, checkStep, claim, firstOpenStep, hasLogin, linkKey, nginxBlock, publicCheckText, readState, readyLogins,
   saveStep, startPublicCheck, STEPS, unlock, unlockFailure, wrongLogins,
 } from './lib/setup.js';
 
@@ -15,6 +15,7 @@ let settings = {};
 let lastCheck = null;
 let watching = 0; // only the newest public check is polled
 let linking = 0; // only the newest run adds sign-in links
+let opened; // the page load and then each link, one after the other
 const passed = new Set(JSON.parse(sessionStorage.getItem(PASSED) ?? '[]'));
 
 const el = (tag, className, value) => {
@@ -27,6 +28,7 @@ const section = (step) => document.querySelector(`[data-step="${step}"]`);
 const inputs = (form) => [...form.querySelectorAll('[data-setting]')];
 const fields = (form) => Object.fromEntries(inputs(form).map((i) => [i.dataset.setting, i.value]));
 const result = (step) => section(step).querySelector('[data-result]');
+const shown = () => document.querySelector('[data-step]:not([hidden])')?.dataset.step;
 
 function keep(step) {
   passed.add(step);
@@ -279,6 +281,37 @@ async function renderLinks() {
   }
 }
 
+/** Opens the session with a key, typed or from a link. */
+async function enter(key) {
+  $('key-result').textContent = '';
+  const response = await unlock(key);
+  if (response.status !== 200) {
+    show('key');
+    $('key-result').textContent = unlockFailure(response);
+    return;
+  }
+  // A new key starts a new setup.
+  passed.clear();
+  sessionStorage.removeItem(PASSED);
+  sessionStorage.removeItem(APPLIED);
+  $('f-key').value = '';
+  if (await load()) resume();
+}
+
+/** Takes the key of a setup link out of the address bar and the history, before any request. */
+function takeKey() {
+  const key = linkKey(location.hash);
+  if (key !== null) history.replaceState(history.state, '', location.pathname + location.search);
+  return key;
+}
+
+/** A link does not end an open session: the page goes on where it was, and the key is not sent. */
+async function follow(key) {
+  const { status } = await readState();
+  if (status !== 200) return enter(key);
+  if ((shown() ?? 'key') === 'key' && await load()) resume();
+}
+
 function setUp() {
   $('key-form').addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -286,20 +319,8 @@ function setUp() {
     if (!key) return $('f-key').focus();
     const button = event.target.querySelector('button');
     button.disabled = true;
-    $('key-result').textContent = '';
-    const response = await unlock(key);
+    await enter(key);
     button.disabled = false;
-    if (response.status !== 200) {
-      $('key-result').textContent = unlockFailure(response);
-      $('f-key').focus();
-      return;
-    }
-    // A new key starts a new setup.
-    passed.clear();
-    sessionStorage.removeItem(PASSED);
-    sessionStorage.removeItem(APPLIED);
-    $('f-key').value = '';
-    if (await load()) resume();
   });
   for (const step of ['address', 'signin', 'claude', 'media']) {
     const form = section(step).querySelector('form');
@@ -327,9 +348,14 @@ function setUp() {
   $('copy-nginx').append(copyButton('Copy the nginx block', () => $('nginx').textContent));
 }
 
-async function start() {
+function start() {
   setUp();
-  if (await load({ first: true })) resume();
+  addEventListener('hashchange', () => {
+    const key = takeKey();
+    if (key) opened = opened.then(() => follow(key));
+  });
+  const key = takeKey();
+  opened = key ? follow(key) : load({ first: true }).then((ok) => ok && resume());
 }
 
 start();
