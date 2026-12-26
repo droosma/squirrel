@@ -1,1 +1,0 @@
-- In the Squirrel container, `squirrel-export` writes the whole server (database, settings key, logins, Claude token and other config values) into one file that a password protects, to move Squirrel to another server. (#880)
