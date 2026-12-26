@@ -1427,6 +1427,16 @@ check "app export: the transfer folder is the web user's alone" lxc "[ \"\$(stat
 ask_export() { lxc "su -s /bin/sh squirrel -c 'umask 077; printf \"%s\\n\" $1 > /var/lib/squirrel/transfer/export-password && touch /var/lib/squirrel/requests/export'"; }
 ask_export short
 check "app export: a short password ends as failed with the reason" state_is export '.state == "failed" and (.message | contains("at least 12 characters"))'
+lxc "mkdir -p /var/lib/squirrel/transfer-work/export && touch /var/lib/squirrel/transfer-work/export/leftover /var/lib/squirrel/requests/close-setup"
+check "app export: the next request removes a working folder that was left" lxc "for i in \$(seq 100); do [ ! -e /var/lib/squirrel/transfer-work/export ] && exit 0; sleep 0.1; done; exit 1"
+# gpg waits, so the unit is stopped in the middle of the export.
+lxc "printf '#!/bin/sh\nsleep 60\n' > /usr/local/sbin/gpg && chmod 0755 /usr/local/sbin/gpg"
+ask_export "$transfer_password"
+lxc "for i in \$(seq 600); do [ -e /var/lib/squirrel/transfer-work/export ] && exit 0; sleep 0.1; done; exit 1" || fail "the app export starts its work"
+lxc "systemctl stop squirrel-app-export; rm /usr/local/sbin/gpg"
+check "app export: a stopped unit leaves no working folder" lxc "[ ! -e /var/lib/squirrel/transfer-work/export ]"
+# A unit that wrote its last state and has not ended yet.
+lxc "jq '.state = \"failed\"' /var/lib/squirrel/export-state.json > /tmp/state.json && cp /tmp/state.json /var/lib/squirrel/export-state.json && systemd-run --quiet --collect --unit=squirrel-app-export sleep 3"
 ask_export "$transfer_password"
 check "app export: the state ends as ready" state_is export '.state == "ready" and .message == null'
 check "app export: the file is the web user's with mode 0600" lxc "[ \"\$(stat -c '%U:%G %a' /var/lib/squirrel/transfer/export.squirrel)\" = 'squirrel:squirrel 600' ]"

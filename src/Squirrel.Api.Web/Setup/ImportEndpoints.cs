@@ -73,8 +73,22 @@ public sealed class ImportEndpoints(Transfer transfer, TransferDisk disk, IConfi
                 return Json(Transfer.Error(400, "empty-file", "The body holds no file."));
             }
 
-            File.Move(part, transfer.FileOf(Transfer.Import), overwrite: true);
-            return Results.NoContent();
+            await gate.WaitAsync(context.RequestAborted);
+            try
+            {
+                // An import can have started while the body came in: root reads the earlier upload.
+                if (transfer.IsRunning(Transfer.Import))
+                {
+                    return Running();
+                }
+
+                File.Move(part, transfer.FileOf(Transfer.Import), overwrite: true);
+                return Results.NoContent();
+            }
+            finally
+            {
+                gate.Release();
+            }
         }
         finally
         {

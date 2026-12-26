@@ -271,9 +271,56 @@ public sealed class TransferTests : IDisposable
         Assert.Equal("attachment", first.Response.Content.Headers.ContentDisposition!.DispositionType);
         Assert.EndsWith(".squirrel", first.Response.Content.Headers.ContentDisposition.FileName);
         Assert.True(first.Response.Headers.CacheControl!.NoStore);
+        Assert.Equal(["no"], first.Response.Headers.GetValues("X-Accel-Buffering"));
         AssertError(HttpStatusCode.NotFound, "no-export", second);
         AssertError(HttpStatusCode.NotFound, "no-export", await Send(client, HttpMethod.Get, "/api/export", Admin));
         Assert.False(System.IO.File.Exists(ExportFile));
+    }
+
+    private async Task<(HttpClient Client, WebApplicationFactory<Program> Host)> ReadyExport()
+    {
+        var host = Host();
+        var client = Client(host);
+        await StartExport(client);
+        System.IO.File.WriteAllText(ExportFile, "the export");
+        RootTakes("export", "ready");
+        return (client, host);
+    }
+
+    private static Task Download(WebApplicationFactory<Program> host, Stream body, CancellationToken aborted = default)
+    {
+        var context = new DefaultHttpContext { RequestServices = host.Services, RequestAborted = aborted };
+        context.Response.Body = body;
+        return host.Services.GetRequiredService<ExportEndpoints>().DownloadAsync(context);
+    }
+
+    [Fact]
+    public async Task A_download_that_breaks_keeps_the_export()
+    {
+        var (client, host) = await ReadyExport();
+        using var aborted = new CancellationTokenSource();
+
+        await Assert.ThrowsAsync<IOException>(() => Download(host, new During(() => throw new IOException("the connection broke"))));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Download(host, new During(aborted.Cancel), aborted.Token));
+
+        Assert.True(System.IO.File.Exists(ExportFile));
+        Assert.Equal("ready", Parse((await Send(client, HttpMethod.Get, "/api/export", Admin)).Body).GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task A_download_does_not_delete_an_export_that_started_during_it()
+    {
+        var (client, host) = await ReadyExport();
+
+        await Download(host, new During(async () =>
+        {
+            Assert.Equal(HttpStatusCode.Accepted, (await StartExport(client)).Status);
+            System.IO.File.WriteAllText(ExportFile, "the new export");
+            RootTakes("export", "ready");
+        }));
+
+        Assert.Equal("the new export", System.IO.File.ReadAllText(ExportFile));
+        Assert.Equal("ready", Parse((await Send(client, HttpMethod.Get, "/api/export", Admin)).Body).GetProperty("state").GetString());
     }
 
     [Theory]
@@ -466,6 +513,39 @@ public sealed class TransferTests : IDisposable
     }
 
     [Fact]
+    public async Task An_empty_upload_is_refused()
+    {
+        var (client, cookie) = await SetupSession(Host(withUsers: false));
+
+        AssertError(HttpStatusCode.BadRequest, "empty-file", await Upload(client, cookie, File_(0)));
+        Assert.Empty(Directory.GetFiles(Folder));
+    }
+
+    [Fact]
+    public async Task An_upload_that_ends_after_the_import_started_does_not_replace_the_file()
+    {
+        var host = Host(withUsers: false);
+        await SetupSession(host);
+        System.IO.File.WriteAllText(ImportFile, "the first upload");
+        var context = new DefaultHttpContext { RequestServices = host.Services };
+        context.Request.Method = "PUT";
+        context.Request.ContentType = "application/octet-stream";
+        context.Request.Body = new EndsAfter(() =>
+        {
+            WriteState("import", "running");
+            WriteProcess(100, 5000);
+        });
+        context.Response.Body = new MemoryStream();
+
+        var result = await host.Services.GetRequiredService<ImportEndpoints>().UploadAsync(context);
+        await result.ExecuteAsync(context);
+
+        Assert.Equal(StatusCodes.Status409Conflict, context.Response.StatusCode);
+        Assert.Equal("the first upload", System.IO.File.ReadAllText(ImportFile));
+        Assert.Equal([ImportFile], Directory.GetFiles(Folder));
+    }
+
+    [Fact]
     public async Task An_import_runs_and_a_wrong_password_can_be_tried_again()
     {
         var (client, cookie) = await SetupSession(Host(withUsers: false));
@@ -562,6 +642,50 @@ public sealed class TransferTests : IDisposable
             if (sent)
             {
                 throw new IOException("the connection broke");
+            }
+
+            sent = true;
+            return ValueTask.FromResult(3);
+        }
+    }
+
+    /// <summary>A response body that does something when the first bytes arrive.</summary>
+    private sealed class During(Func<Task> first) : MemoryStream
+    {
+        private bool done;
+
+        public During(Action first)
+            : this(() =>
+            {
+                first();
+                return Task.CompletedTask;
+            })
+        {
+        }
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (!done)
+            {
+                done = true;
+                await first();
+            }
+
+            await base.WriteAsync(buffer, cancellationToken);
+        }
+    }
+
+    /// <summary>A request body of 3 bytes that does something before it ends.</summary>
+    private sealed class EndsAfter(Action beforeEnd) : MemoryStream
+    {
+        private bool sent;
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (sent)
+            {
+                beforeEnd();
+                return ValueTask.FromResult(0);
             }
 
             sent = true;
