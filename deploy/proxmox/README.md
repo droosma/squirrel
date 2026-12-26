@@ -313,14 +313,19 @@ The host script (`squirrel-lxc.sh`) only installs. It changes no container that 
 
 ### The first time on an earlier release
 
-A release from before the command `update` does not know it. Type this once in the container:
+A release from before the command `update` does not know it. Its `squirrel-update` can lack step 3, so make a backup first, when no job runs:
+
+```bash
+/usr/local/bin/squirrel-backup
+```
+
+Then type this once in the container:
 
 ```bash
 /usr/local/bin/squirrel-update
 ```
 
-It gets and checks the newest release itself. After that, `update` exists. The command of an earlier release can lack step 3, so make a backup first, when no job runs:
-`/usr/local/bin/squirrel-backup`.
+It gets and checks the newest release itself. After that, `update` exists.
 
 ### Snapshot
 

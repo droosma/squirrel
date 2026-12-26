@@ -84,7 +84,7 @@ usage() {
 # How to update the Squirrel in container <ctid>. A release from before the command update has only squirrel-update.
 update_help() {
     echo "Update Squirrel inside its container:  pct enter $1   then type: update"
-    echo "Command not found? Type once:  /usr/local/bin/squirrel-update"
+    echo "Command not found? When no job runs, type once:  /usr/local/bin/squirrel-backup   then: /usr/local/bin/squirrel-update"
 }
 
 parse_args() {
