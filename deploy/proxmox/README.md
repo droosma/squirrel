@@ -1,12 +1,12 @@
 # Squirrel on Proxmox (self-hosted target)
 
-Install or update with one line, as root on the Proxmox VE host:
+Install with one line, as root on the Proxmox VE host:
 
 ```bash
 bash -c "$(curl -fsSL https://github.com/droosma/squirrel/releases/latest/download/squirrel-lxc.sh)"
 ```
 
-It takes the newest release. On a host without Squirrel it installs; on a host with a running Squirrel it offers to update it (see "An installed Squirrel").
+It takes the newest release and installs it. It does not update: run `update` inside the container (see "Update and rollback"). On a host that has a Squirrel, see "An installed Squirrel".
 The file `squirrel-lxc.sh` is in each release after v0.18.0. For v0.18.0, use the address with a tag under "The command".
 
 The install creates an unprivileged Ubuntu 24.04 LTS LXC with Squirrel in it (DESIGN.md D32–D34, D37, D131).
@@ -15,7 +15,7 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 
 | File | Runs on | Does |
 |---|---|---|
-| `ct/squirrel.sh` | Proxmox host | Asks for the config, creates the LXC (`pveam`, `pct`), runs the installer in it, offers a backup job (`pvesh`). Finds an installed Squirrel and offers to update it. `--update` waits until no job runs, makes a backup and a snapshot, and runs `squirrel-update` in the LXC |
+| `ct/squirrel.sh` | Proxmox host | Asks for the config, creates the LXC (`pveam`, `pct`), runs the installer in it, offers a backup job (`pvesh`). Finds an installed Squirrel and names how to update it. It only installs |
 | `install/squirrel-install.sh` | the LXC | Gets and checks the release, then packages, PostgreSQL, config files, firewall, cron jobs, log rotation, first release. Idempotent |
 | `install/squirrel.sh` | the LXC | `squirrel-update` (gets and checks a release), `squirrel-rollback`, `squirrel-status`, `squirrel-backup`, `squirrel-os-upgrade` |
 | `install/squirrel-ytdlp-update.sh`, `install/yt-dlp-public.key` | the LXC | `squirrel-ytdlp-update` (D74): gets the yt-dlp binary, checks the GPG signature of `SHA2-256SUMS` against the committed key and the SHA-256, smoke-tests, swaps atomically into `/usr/local/lib/squirrel/ytdlp/` (root only; the old binary stays as `yt-dlp.previous`) |
@@ -61,17 +61,16 @@ The trust chain (INST-1, D55):
 
 ### An installed Squirrel
 
-On a terminal, the script without `--update` first looks for a Squirrel on this host: the running containers that have
-`/opt/squirrel/current`, whatever their tags. It lists them with their release and offers:
+On a terminal, the script first looks for a Squirrel on this host: the running containers that have
+`/opt/squirrel/current`, whatever their tags. It lists each one with its id, name and release, prints how to update it
+(`pct enter <ctid>`, then `update`) and offers:
 
-- **update** (the default, Enter): the same as `--update <ctid>`. With more than one container, the script asks which one.
-- **new** (`n`): install one more container.
-- **cancel** (`c`): change nothing.
+- **1, cancel** (the default, Enter): change nothing.
+- **2**: install a second Squirrel.
 
 A stopped container cannot be checked. So a new container always gets the tag `squirrel`, also with your own `var_tags`.
-A stopped container with the tag is named with its `pct start` command, and is not offered. When there is no running one,
-the script asks for **new** or **cancel**.
-Without a terminal there is no menu: the script installs only with `--yes`, and updates only with `--update <ctid>`.
+A stopped container with the tag is named with its `pct start` command.
+Without a terminal there is no menu: the script installs only with `--yes`.
 Without `--version`, an install takes the newest GitHub Release, or with `--tarball` the release in the file name. To get the install scripts from a tag that you chose, give `--version`.
 
 ### The command
@@ -292,13 +291,7 @@ an admin (for example one that `SQUIRREL_ALLOWED_USERS` made).
 
 ## Update and rollback
 
-On the Proxmox host, run the one line and choose **update**. To name the container, for example without a terminal:
-
-```bash
-bash -c "$(curl -fsSL https://github.com/droosma/squirrel/releases/latest/download/squirrel-lxc.sh)" _ --update <ctid>
-```
-
-Inside the container (`pct enter <ctid>`), one command gets the newest release from GitHub and installs it:
+Update inside the container. On the Proxmox host, run `pct enter <ctid>`, then:
 
 ```bash
 update                                # the latest GitHub Release (nothing to do when it is the current release)
@@ -314,33 +307,50 @@ update --from /root/squirrel-0.18.0-linux-x64.tar.gz   # a file, with .sha256 an
 4. It installs the release. When the new release is not healthy, it switches back to the old one.
 5. It prints the release that runs, the backup file and how to go back (`/usr/local/bin/squirrel-rollback`).
 
-A second update at the same time stops with a message. A closed terminal stops the update with nothing changed before step 4; from step 4 on it goes to its end. During step 4, Ctrl-C does nothing. The output is also in `/var/log/squirrel/update.log`. Unlike the host script, it takes no snapshot.
+A second update at the same time stops with a message. A closed terminal stops the update with nothing changed before step 4; from step 4 on it goes to its end. During step 4, Ctrl-C does nothing. The output is also in `/var/log/squirrel/update.log`.
 
-A release from before this command does not know the word `update`. Use `/usr/local/bin/squirrel-update` there.
+The host script (`squirrel-lxc.sh`) only installs. It changes no container that exists. `--update <ctid>` changes nothing, prints how to update and exits 1.
 
-With a downloaded `squirrel.sh` on the Proxmox host:
+### The first time on an earlier release
+
+A release from before the command `update` does not know it. Type this once in the container:
 
 ```bash
-bash squirrel.sh --update <ctid>                     # the latest release
-bash squirrel.sh --update <ctid> --version v0.18.0    # a given release
-bash squirrel.sh --update <ctid> --tarball /root/squirrel-0.18.0-linux-x64.tar.gz   # a local file, pushed in
+/usr/local/bin/squirrel-update
 ```
 
-The script updates a container in these steps:
+It gets and checks the newest release itself. After that, `update` exists. The command of an earlier release can lack step 3, so make a backup first, when no job runs:
+`/usr/local/bin/squirrel-backup`.
 
-1. It refuses a container without Squirrel. When the container already has the release, it stops with exit 0 and changes nothing.
-2. It shows the old and the new release and asks `Continue? [y/N]` (`--yes` skips the question; without a terminal there is none).
-3. It waits up to 500 seconds until no job runs (`wait-quiet`). A busy container is not updated (exit 1).
-   The wait uses the install scripts of the new release, from `../install` next to `squirrel.sh` or else downloaded from the
-   release tag. With `--tarball`, when they cannot be downloaded, it warns and updates without the wait. It does the same for a
-   release that has no `wait-quiet` command.
-4. It runs `squirrel-backup`, checks again that no job runs, and takes a snapshot `squirrel_<yyyymmddHHMMSS>` (`pct snapshot`).
-   On a storage without snapshots, it warns and goes on. When the snapshot fails for another reason, it stops before the update.
-5. It runs `squirrel-update`. After a good update it deletes the snapshot. After a failed one it keeps the snapshot and prints
-   what to do (see "Go back after a failed update").
+### Snapshot
 
-Get `squirrel.sh` for the host with
-`curl -fsSLO https://raw.githubusercontent.com/droosma/squirrel/<tag>/deploy/proxmox/ct/squirrel.sh`.
+An update takes no Proxmox snapshot, because a container cannot make one of itself. To have one, make it on the host before the update:
+
+```bash
+pct snapshot <ctid> <name>
+```
+
+To go back to it: `pct rollback <ctid> <name> && pct start <ctid>`. You lose what was saved after the snapshot. When Squirrel is healthy, delete it: `pct delsnapshot <ctid> <name>`.
+A storage without snapshots refuses the command.
+
+### Go back
+
+`squirrel-update` switches back by itself when the new release is not healthy. Check with `/usr/local/bin/squirrel-status`.
+To go back to the previous release later, run `/usr/local/bin/squirrel-rollback` in the container. The database backup from before the update is in `/var/backups/squirrel` (see "Backups").
+
+### Offline
+
+When the container cannot get the release from GitHub, download the tarball, its `.sha256` and its `.sigstore.json` from the release page. Push the three files from the Proxmox host, then install the file:
+
+```bash
+pct push <ctid> squirrel-0.18.0-linux-x64.tar.gz /root/squirrel-0.18.0-linux-x64.tar.gz
+pct push <ctid> squirrel-0.18.0-linux-x64.tar.gz.sha256 /root/squirrel-0.18.0-linux-x64.tar.gz.sha256
+pct push <ctid> squirrel-0.18.0-linux-x64.tar.gz.sigstore.json /root/squirrel-0.18.0-linux-x64.tar.gz.sigstore.json
+pct exec <ctid> -- /usr/local/bin/squirrel-update --from /root/squirrel-0.18.0-linux-x64.tar.gz
+```
+
+The check of the provenance still needs internet access for the Sigstore trust root.
+
 Every update makes the same three checks as the install (checksum, version, provenance with `cosign`). `--skip-provenance` skips only
 the provenance check. Before the migrations, the update installs the .NET runtime that the new release names (`squirrel.sh runtime`
 of that release). The GitHub API needs no token: the repository is public. An unauthenticated client may make 60 API calls per hour,
@@ -367,19 +377,6 @@ or a token that was saved only in the app is not used until you go forward again
 A release from before the stored users (v0.18.0 and older) ignores the user table too: `Auth__AllowedUsers` in `squirrel.env` decides who has access.
 A user that an admin added in the app cannot get in, and a user that is blocked or deleted in the app but still in that list gets in again (a deleted user finds no old items).
 The update keeps the current, the previous and the newest three release folders.
-
-### Go back after a failed update
-
-1. Check Squirrel first, because `squirrel-update` switches back to the old release by itself:
-   `pct exec <ctid> -- /usr/local/bin/squirrel-status`.
-2. The script prints the snapshot name. `pct listsnapshot <ctid>` also shows it.
-3. When Squirrel is healthy, delete the snapshot: `pct delsnapshot <ctid> <snapshot>`.
-4. When it is not, go back to the container as it was before the update: `pct rollback <ctid> <snapshot> && pct start <ctid>`.
-   You lose what was saved after the snapshot.
-
-Without a snapshot, the database backup from before the update is in `/var/backups/squirrel` in the container (see "Backups").
-When you interrupt the script (Ctrl+C), it says whether the update had started, and how to remove a snapshot that stays.
-A good update deletes its snapshot. To go back to the previous release after that, use `squirrel-rollback`.
 
 ### Release canary
 
@@ -506,8 +503,8 @@ an anonymous `POST https://<host>/api/captures` → 401.
 `deploy/test/test-install.sh` runs the installer in a Docker container (Ubuntu 24.04, systemd as PID 1) that stands in for the LXC. See the comments in that script.
 
 - `ct/squirrel.sh` runs only with `--dry-run` (no Proxmox). The test checks that the install passes `--version <tag>` into the container
-  and that `--update` without `--version` runs `squirrel-update` for the latest release. `deploy/test/test-ct.sh` checks the
-  update steps with a stubbed `pct`. `shellcheck` checks the rest.
+  and that `--update` changes nothing. `deploy/test/test-ct.sh` checks the list of installed containers with a stubbed `pct`.
+  `shellcheck` checks the rest.
 - The test tarballs are built locally, so they have no attestation. The test installs them with `--skip-provenance`.
   It checks with the real `cosign` and a real GitHub attestation bundle (`deploy/test/other-artifact.sigstore.json`, from a manual
   `release` run) that the install and `squirrel-update` refuse a tarball without a bundle or with the bundle of another file,

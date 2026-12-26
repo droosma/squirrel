@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Shell test for ct/squirrel.sh: select_template (pveam, pvesm, curl and dpkg stubbed), the Ubuntu-only checks and the release file
 # of build-ct.sh, the menu for an installed Squirrel, and the checked questions with the summary and the confirm step
-# (pct, pvesh, pvesm and curl stubbed, the terminal from util-linux script), and the update with its quiet wait, backup
-# and snapshot (pct stubbed).
+# (pct, pvesh, pvesm and curl stubbed, the terminal from util-linux script), and --update, which only names how to update.
 # No Docker, no Proxmox. On an arm64 machine it needs zstd and xz (the template repack).
 # Usage: deploy/test/test-ct.sh
 # shellcheck disable=SC2329,SC2317,SC2034
@@ -106,8 +105,6 @@ out="$(release_dry)"; rc=$?
 if [ "$rc" = 0 ] && grep -q 'install scripts of v9\.9\.9' <<<"$out" && grep -q -- '--version v9\.9\.9' <<<"$out"; then ok "10 stamped tag"; else bad "10 stamped tag ($rc: $out)"; fi
 out="$(release_dry --version v1.2.3)"; rc=$?
 if [ "$rc" = 0 ] && grep -q -- '--version v1\.2\.3' <<<"$out" && ! grep -q 'v9\.9\.9' <<<"$out"; then ok "11 --version wins"; else bad "11 --version wins ($rc: $out)"; fi
-out="$(release_dry --update 100)"; rc=$?
-if [ "$rc" = 0 ] && grep -q -- '--version v7\.8\.9' <<<"$out" && ! grep -q 'v9\.9\.9' <<<"$out"; then ok "12 update installs the latest"; else bad "12 update installs the latest ($rc: $out)"; fi
 
 sed -i '/^RELEASE_TAG=/d' "$rel/deploy/proxmox/ct/squirrel.sh"
 out="$(bash "$rel/deploy/build-ct.sh" 9.9.9 2>&1)"; rc=$?
@@ -128,30 +125,16 @@ case "$1" in
         cat > /dev/null # like pct exec, it takes what is on stdin
         release="$(field "$2" 5)"
         [ "$release" != - ] || exit 1
-        case "$*" in
-            *" cat "*) echo "$release" ;;
-            *"wait-quiet "*)
-                [ -z "${PCT_SIGNAL_WAIT:-}" ] || kill -"$PCT_SIGNAL_WAIT" "$PPID"
-                if [ "${*: -1}" = "${PCT_BUSY_AT:-}" ]; then echo "running: pipeline job, queued 60 s ago"; exit 1; fi
-                exit "${PCT_WAIT_RC:-0}" ;;
-            *squirrel-update\ *)
-                [ -z "${PCT_SIGNAL_UPDATE:-}" ] || kill -"$PCT_SIGNAL_UPDATE" "$PPID"
-                exit "${PCT_UPDATE_RC:-0}" ;;
-            *squirrel-backup) exit "${PCT_BACKUP_RC:-0}" ;;
-        esac ;;
-    push) ;;
-    snapshot) [ -z "${PCT_SNAPSHOT_ERROR:-}" ] || { echo "$PCT_SNAPSHOT_ERROR" >&2; exit 255; } ;;
-    delsnapshot)
-        [ -z "${PCT_SIGNAL_DELSNAPSHOT:-}" ] || kill -"$PCT_SIGNAL_DELSNAPSHOT" "$PPID"
-        exit "${PCT_DELSNAPSHOT_RC:-0}" ;;
+        case "$*" in *" cat "*) echo "$release" ;; esac ;;
     *) exit 1 ;;
 esac
 EOF
 cat > "$stubs/curl" <<'EOF'
 #!/usr/bin/env bash
+echo "${*: -1}" >> "$CURL_LOG"
 case "${*: -1}" in
     https://api.github.com/*) [ -n "$GITHUB_JSON" ] || exit 22; echo "$GITHUB_JSON" ;;
-    https://raw.githubusercontent.com/*) [ -z "${CURL_RAW_RC:-}" ] || exit "$CURL_RAW_RC"; echo "${*: -1}" >> "$CURL_LOG"; : > "$3" ;; # curl -fsSL -o <file> <url>
+    https://raw.githubusercontent.com/*) : > "$3" ;; # curl -fsSL -o <file> <url>
     *) exit 22 ;;
 esac
 EOF
@@ -168,8 +151,13 @@ on_terminal() {
     rc=$?
 }
 installs() { grep -q '+ pct create' <<<"$out"; }
-updates() { [ "$rc" = 0 ] && grep -q "+ pct exec $1 .*squirrel-update" <<<"$out" && ! installs; }
-menu() { sed -n '/already on this host/,/\[c\]ancel/p' <<<"$out" | sed 's/\(\[c\]ancel: \).*/\1/'; }
+cancelled() { [ "$rc" = 0 ] && grep -q 'Cancelled: nothing changed' <<<"$out" && ! installs && ! grep -q '^pct create' "$PCT_LOG"; }
+# names_update <ctid>: the two lines of help for that container.
+names_update() {
+    grep -qx "Update Squirrel inside its container:  pct enter $1   then type: update" <<<"$out" \
+        && grep -qx 'Command not found? Type once:  /usr/local/bin/squirrel-update' <<<"$out"
+}
+menu() { sed -n '/already on this host/,/\[2\] install/p' <<<"$out" | sed 's/\(Enter: 1): \).*/\1/'; }
 check() { # check <name> <command...>
     local name="$1"; shift
     if "$@"; then ok "$name"; else bad "$name ($rc: $out)"; fi
@@ -183,32 +171,44 @@ check "16 newest GitHub release" grep -q -- '--version v7\.8\.9' <<<"$out"
 
 echo "100 running squirrel squirrel 0.18.0" > "$PCT_FIXTURE"
 on_terminal ""
-check "17 one container: Enter updates it" updates 100
+kept() { cancelled && grep -q 'LXC 100  squirrel  v0\.18\.0' <<<"$out" && names_update 100; }
+check "17 a Squirrel exists: Enter changes nothing" kept
 menu
-on_terminal n
-new_install() { [ "$rc" = 0 ] && installs && ! grep -q squirrel-update <<<"$out"; }
-check "18 n installs a new one" new_install
-on_terminal c
-cancelled() { [ "$rc" = 0 ] && grep -q 'Cancelled' <<<"$out" && ! installs && ! grep -q '^pct create' "$PCT_LOG"; }
-check "19 c cancels" cancelled
+on_terminal 2
+second_install() { [ "$rc" = 0 ] && installs && ! grep -q Cancelled <<<"$out"; }
+check "18 2 installs a second one" second_install
+on_terminal 1
+check "19 1 cancels" cancelled
+on_terminal 'u\n'
+check "20 another answer is asked again" cancelled
+asked_twice() { [ "$(grep -o 'Enter: 1): ' <<<"$out" | wc -l)" = 2 ]; }
+check "20b the question is asked twice" asked_twice
 
 printf '%s\n' "100 running squirrel squirrel 0.18.0" "102 running squirrel2 prod;squirrel 0.17.0" \
     "103 stopped old squirrel 0.16.0" "104 running empty squirrel -" > "$PCT_FIXTURE"
-on_terminal '\n102'
-check "20 two containers: the chosen one is updated" updates 102
-two_listed() { grep -q 'LXC 100  squirrel  v0\.18\.0' <<<"$out" && grep -q 'LXC 102  squirrel2  v0\.17\.0' <<<"$out"; }
-check "21 both listed with their release" two_listed
+on_terminal ""
+all_listed() {
+    cancelled && grep -q 'LXC 100  squirrel  v0\.18\.0' <<<"$out" && grep -q 'LXC 102  squirrel2  v0\.17\.0' <<<"$out" \
+        && names_update 100 && names_update 102
+}
+check "21 each one is named with its release and its help" all_listed
 menu
-check "22 stopped container named with pct start" grep -q "LXC 103 (old) .*pct start 103" <<<"$out"
+stopped_named() {
+    local start help
+    start="$(grep -n 'LXC 103  old  stopped.*pct start 103' <<<"$out" | cut -d: -f1)"
+    help="$(grep -n 'pct enter 103 ' <<<"$out" | cut -d: -f1)"
+    [ -n "$start" ] && [ -n "$help" ] && [ "$start" -lt "$help" ]
+}
+check "22 a stopped container is named with pct start before the help" stopped_named
 not_offered() { ! grep -q 'LXC 104' <<<"$out"; }
-check "23 no /opt/squirrel/current: not offered" not_offered
+check "23 no /opt/squirrel/current: not listed" not_offered
 
 GITHUB_JSON=""
-on_terminal n
+on_terminal 2
 no_answer() { [ "$rc" = 1 ] && grep -q 'no answer from https://api.github.com' <<<"$out" && ! installs; }
 check "24 no answer from GitHub: stop before create" no_answer
 GITHUB_JSON='{"tag_name": "nightly"}'
-on_terminal n
+on_terminal 2
 bad_tag() { [ "$rc" = 1 ] && grep -q 'names no release tag' <<<"$out" && ! installs; }
 check "25 a tag that is no version is refused" bad_tag
 
@@ -229,13 +229,13 @@ rm "$stubs/id"
 passes_gate() { [ "$rc" = 1 ] && grep -q 'run as root' <<<"$out" && ! grep -q 'give --yes' <<<"$out"; }
 check "28 no terminal: --yes passes the gate" passes_gate
 
-# A stopped container only: no update to offer, but still the choice before a second install.
+# A stopped container only: still named, and still the choice before a second install.
 echo "103 stopped old squirrel 0.16.0" > "$PCT_FIXTURE"
-on_terminal c
-check "29 only a stopped container: c cancels" cancelled
-on_terminal '\nn'
-asked_twice() { new_install && [ "$(grep -o '\[c\]ancel: ' <<<"$out" | wc -l)" = 2 ]; }
-check "30 only a stopped container: n installs, Enter does not" asked_twice
+on_terminal ""
+stopped_only() { cancelled && stopped_named; }
+check "29 only a stopped container: Enter changes nothing" stopped_only
+on_terminal 2
+check "30 only a stopped container: 2 installs" second_install
 
 # An install with own var_tags: the next run must find that container, also from before the script added the tag.
 echo "101 running web web -" > "$PCT_FIXTURE"
@@ -246,13 +246,14 @@ tags="$(sed -n 's/^+ pct create .* --tags \([^ ]*\).*/\1/p' <<<"$out" | tr -d "\
 check "92 own var_tags: the new container also gets the tag squirrel" test "$tags" = "prod;squirrel"
 echo "105 running squirrel $tags 0.18.0" > "$PCT_FIXTURE"
 on_terminal ""
-check "93 installed with var_tags=prod: the next run offers the update" updates 105
+found() { cancelled && names_update 105; }
+check "93 installed with var_tags=prod: the next run names it" found
 echo "105 running squirrel prod 0.18.0" > "$PCT_FIXTURE"
 on_terminal ""
-check "94 a running Squirrel without the tag is offered too" updates 105
+check "94 a running Squirrel without the tag is named too" found
 echo "105 stopped squirrel $tags 0.18.0" > "$PCT_FIXTURE"
-on_terminal c
-check "95 installed with var_tags=prod and stopped: named, c cancels" cancelled
+on_terminal ""
+check "95 installed with var_tags=prod and stopped: named, nothing changes" found
 
 # A copy without ../install next to it downloads the install scripts, so the URL shows the tag.
 mkdir -p "$TMP/alone/ct"
@@ -409,155 +410,29 @@ out="$("${guided_env[@]}" bash "$script" </dev/null 2>&1)"; rc=$?
 all_missing() { [ "$rc" = 1 ] && grep -q 'Missing: SQUIRREL_NGINX_IP --yes' <<<"$out" && [ ! -s "$PCT_LOG" ]; }
 check "52 no terminal and no --yes: the missing names are listed" all_missing
 
-# The update (D132). The pct stub: PCT_BUSY_AT=<seconds> makes that wait-quiet call busy, PCT_WAIT_RC, PCT_BACKUP_RC
-# PCT_UPDATE_RC and PCT_DELSNAPSHOT_RC set the exit status, PCT_SNAPSHOT_ERROR makes the snapshot fail with that text, PCT_SIGNAL_WAIT, PCT_SIGNAL_UPDATE and PCT_SIGNAL_DELSNAPSHOT send a signal to
-# the script. id says root.
+# --update only names the new way, with or without a terminal. id says root, so only the option stops the script.
 printf '#!/bin/sh\necho 0\n' > "$stubs/id"
 chmod +x "$stubs/id"
 echo "100 running squirrel squirrel 0.18.0" > "$PCT_FIXTURE"
-GITHUB_JSON='{"tag_name": "v7.8.9"}'
-no_snapshots="snapshot feature is not available"
-# update [var=value...] [-- <option...>]: an update of LXC 100 without a terminal.
-update() {
-    local vars=()
-    while [ $# -gt 0 ] && [ "$1" != -- ]; do vars+=("$1"); shift; done
-    [ $# = 0 ] || shift
-    : > "$PCT_LOG"
-    out="$("${run_env[@]}" "${vars[@]}" bash "$script" --update 100 "$@" </dev/null 2>&1)"; rc=$?
+only_help() {
+    [ "$rc" = 1 ] && [ "$out" = "Update Squirrel inside its container:  pct enter 100   then type: update
+Command not found? Type once:  /usr/local/bin/squirrel-update" ] && [ ! -s "$PCT_LOG" ] && [ ! -s "$CURL_LOG" ]
 }
-# The pct commands that ran, one word or two per call.
-steps() {
-    sed -n -e 's/^pct exec .* test -e .*/check/p' -e 's/^pct exec .* cat .*/version/p' -e 's/^pct exec .* mkdir .*/mkdir/p' \
-        -e 's/^pct push .*/push/p' -e 's/^pct exec .* wait-quiet \([0-9]*\)$/wait-\1/p' -e 's/^pct exec .*squirrel-backup$/backup/p' \
-        -e 's/^pct snapshot .*/snapshot/p' -e 's/^pct exec .* sh -c .*/update/p' -e 's/^pct delsnapshot .*/delsnapshot/p' \
-        -e 's/^pct exec .* rm -rf .*/rm/p' "$PCT_LOG" | tr '\n' ' '
+# no_update <name> [option...]
+no_update() {
+    local name="$1"; shift
+    : > "$PCT_LOG"; : > "$CURL_LOG"
+    out="$("${run_env[@]}" bash "$script" --update 100 "$@" </dev/null 2>&1)"; rc=$?
+    check "$name, no terminal" only_help
+    echo "     output:"; printf '       %s\n' "${out//$'\n'/$'\n'       }"
+    : > "$PCT_LOG"; : > "$CURL_LOG"
+    out="$(set -o pipefail; timeout 30 "${run_env[@]}" script -qec "bash $script --update 100 $*" /dev/null </dev/null | tr -d '\r')"; rc=$?
+    check "$name, on a terminal" only_help
 }
-ran() { [ "$(steps)" = "$1 " ]; }
-before="check version mkdir push wait-500 backup wait-0 snapshot"
-
-update
-good_update() {
-    [ "$rc" = 0 ] && ran "$before update delsnapshot" && grep -q 'v0\.18\.0 -> v7\.8\.9' <<<"$out" \
-        && grep -Eq '^pct snapshot 100 squirrel_[0-9]{14}$' "$PCT_LOG" \
-        && [ "$(awk '/^pct snapshot/ {print $4}' "$PCT_LOG")" = "$(awk '/^pct delsnapshot/ {print $4}' "$PCT_LOG")" ] \
-        && grep -q -- 'squirrel-update .* --version v7\.8\.9$' "$PCT_LOG"
-}
-check "67 a good update: quiet, backup, quiet, snapshot, update, delsnapshot" good_update
-echo "     commands of a good update:"; sed 's/^/       /' "$PCT_LOG"
-
-update PCT_UPDATE_RC=1
-failed_update() {
-    [ "$rc" = 1 ] && ran "$before update" && grep -q 'squirrel-status' <<<"$out" \
-        && grep -Eq 'pct rollback 100 squirrel_[0-9]{14}' <<<"$out"
-}
-check "68 a failed update keeps the snapshot and prints pct rollback" failed_update
-echo "     commands of a failed update:"; sed 's/^/       /' "$PCT_LOG"
-echo "     output of a failed update:"; printf '       %s\n' "${out//$'\n'/$'\n'       }"
-
-update PCT_BUSY_AT=500
-busy() { [ "$rc" = 1 ] && ran "check version mkdir push wait-500 rm" && grep -q 'running: pipeline job' <<<"$out"; }
-check "69 busy after 500 s: no snapshot, no update" busy
-update PCT_BUSY_AT=0
-busy_again() { [ "$rc" = 1 ] && ran "check version mkdir push wait-500 backup wait-0 rm"; }
-check "70 busy after the backup: no snapshot, no update" busy_again
-update "PCT_SNAPSHOT_ERROR=$no_snapshots"
-no_snapshot() { [ "$rc" = 0 ] && ran "$before update" && grep -q 'warning: the storage of LXC 100 has no snapshots' <<<"$out"; }
-check "71 a storage without snapshots: warns and the update runs" no_snapshot
-update "PCT_SNAPSHOT_ERROR=$no_snapshots" PCT_UPDATE_RC=1
-no_rollback() { [ "$rc" = 1 ] && grep -q 'There is no snapshot' <<<"$out" && ! grep -q 'pct rollback' <<<"$out"; }
-check "72 a failed update without a snapshot names the backup" no_rollback
-update -- --version v0.18.0
-same() { [ "$rc" = 0 ] && ran "check version" && grep -q 'already the current release' <<<"$out"; }
-check "73 the same version: exit 0, nothing written in the container" same
-echo "100 running squirrel squirrel -" > "$PCT_FIXTURE"
-update
-refused_ct() { [ "$rc" = 1 ] && ran "check" && grep -q 'has no Squirrel' <<<"$out"; }
-check "74 a container without Squirrel is refused" refused_ct
-echo "100 running squirrel squirrel 0.18.0" > "$PCT_FIXTURE"
-update PCT_SIGNAL_WAIT=TERM
-stopped_early() { [ "$rc" = 143 ] && ran "check version mkdir push wait-500 rm"; }
-check "75 TERM before the update removes the pushed files" stopped_early
-update PCT_SIGNAL_UPDATE=INT
-stopped_late() {
-    [ "$rc" = 130 ] && ran "$before update" && grep -q 'failed or was interrupted. Check which release runs' <<<"$out" \
-        && grep -q 'pct rollback 100 squirrel_' <<<"$out"
-}
-check "76 INT during the update keeps the snapshot and prints the guidance" stopped_late
-
-mkdir -p "$TMP/tarball"
-echo 7.0.0 > "$TMP/tarball/VERSION"
-local_release="$TMP/tarball/local-build.tar.gz"
-tar -C "$TMP/tarball" -czf "$local_release" VERSION
-: > "$local_release.sha256"
-update -- --tarball "$local_release" --skip-provenance
-from_tarball() {
-    [ "$rc" = 0 ] && grep -q 'v0\.18\.0 -> v7\.0\.0' <<<"$out" && ran "check version mkdir push push push wait-500 backup wait-0 snapshot update delsnapshot" \
-        && grep -q -- '--from /root/squirrel-update/local-build.tar.gz --skip-provenance$' "$PCT_LOG"
-}
-check "77 --tarball: the version comes from its VERSION file" from_tarball
-
-# asked <answer> [option...]: an update on a terminal.
-asked() {
-    local answer="$1"; shift
-    : > "$PCT_LOG"
-    out="$(set -o pipefail; printf '%s\n' "$answer" | timeout 30 "${run_env[@]}" script -qec "bash $script --update 100 $*" /dev/null | tr -d '\r')"
-    rc=$?
-}
-asked n
-declined() { cancelled && grep -q 'Continue?' <<<"$out" && ran "check version"; }
-check "78 n at Continue: nothing written in the container" declined
-asked "" --yes
-skipped() { [ "$rc" = 0 ] && ! grep -q 'Continue?' <<<"$out" && ran "$before update delsnapshot"; }
-check "79 --yes skips Continue" skipped
-update PCT_BACKUP_RC=1
-no_backup() { [ "$rc" = 1 ] && ran "check version mkdir push wait-500 backup rm" && grep -q 'the backup in LXC 100 failed' <<<"$out"; }
-check "80 a failed backup: no snapshot, no update" no_backup
-update PCT_SIGNAL_DELSNAPSHOT=INT
-stopped_after() {
-    [ "$rc" = 130 ] && ran "$before update delsnapshot" && grep -q 'the update succeeded' <<<"$out" \
-        && grep -q 'pct delsnapshot 100 squirrel_' <<<"$out" && ! grep -q 'failed or was interrupted\|pct rollback' <<<"$out"
-}
-check "81 INT during delsnapshot: the update succeeded, no rollback hint" stopped_after
-
-# A copy without ../install next to it, on a host that cannot download the scripts.
-offline_update() {
-    : > "$PCT_LOG"
-    out="$(CURL_RAW_RC=6 "${run_env[@]}" bash "$TMP/alone/ct/squirrel.sh" --update 100 "$@" </dev/null 2>&1)"; rc=$?
-}
-offline_update --tarball "$local_release" --skip-provenance
-offline_tarball() {
-    [ "$rc" = 0 ] && grep -q 'does not wait for running jobs' <<<"$out" \
-        && ran "check version mkdir push push backup snapshot update delsnapshot"
-}
-check "82 --tarball without the install scripts: warns and updates without the wait" offline_tarball
-offline_update
-offline_release() { [ "$rc" = 1 ] && ran "check version" && grep -q 'cannot download' <<<"$out"; }
-check "83 without --tarball and without the install scripts: nothing written" offline_release
-update PCT_WAIT_RC=2
-no_check() { [ "$rc" = 1 ] && ran "check version mkdir push wait-500 rm" && grep -q 'cannot check the job queue' <<<"$out"; }
-check "84 a failed job queue check: no backup, no snapshot, no update" no_check
-update "PCT_SNAPSHOT_ERROR=CT is locked (backup)"
-locked() {
-    [ "$rc" = 1 ] && ran "check version mkdir push wait-500 backup wait-0 snapshot rm" \
-        && grep -q 'CT is locked (backup)' <<<"$out" && grep -q 'cannot take a snapshot' <<<"$out"
-}
-check "85 a snapshot that fails for another reason: no update" locked
-# The install script of a release from before wait-quiet.
-mkdir -p "$TMP/old/ct" "$TMP/old/install"
-cp "$script" "$TMP/old/ct/squirrel.sh"
-cp "$(dirname "$script")/../install/"* "$TMP/old/install/"
-sed -i 's/wait-quiet)/wait-removed)/' "$TMP/old/install/squirrel.sh"
-: > "$PCT_LOG"
-out="$("${run_env[@]}" bash "$TMP/old/ct/squirrel.sh" --update 100 </dev/null 2>&1)"; rc=$?
-no_wait_command() {
-    [ "$rc" = 0 ] && grep -q 'has no wait-quiet command' <<<"$out" && ran "check version mkdir push backup snapshot update delsnapshot"
-}
-check "86 a release without wait-quiet: warns, then backup, snapshot and update" no_wait_command
-update PCT_DELSNAPSHOT_RC=1
-snapshot_stays() {
-    [ "$rc" = 0 ] && ran "$before update delsnapshot" && grep -q 'the snapshot stays. Delete it: pct delsnapshot 100 squirrel_' <<<"$out"
-}
-check "87 a failed delsnapshot after a good update: warns and exits 0" snapshot_stays
+no_update "67 --update changes nothing"
+no_update "68 --update --yes changes nothing" --yes
+no_update "69 --update --version changes nothing" --version v0.18.0
+no_update "70 --update --tarball changes nothing" --tarball "$TMP/absent.tar.gz"
 rm "$stubs/id"
 
 exit "$fail"

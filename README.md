@@ -341,7 +341,7 @@ A GitHub OAuth app has one callback host. To test real GitHub login on your PC, 
 
 ## Deploy to Proxmox (self-hosted)
 
-One command on the Proxmox host creates an Ubuntu 24.04 LXC and installs Squirrel in it. When the host already runs Squirrel, the same command offers to update it:
+One command on the Proxmox host creates an Ubuntu 24.04 LXC and installs Squirrel in it. It only installs. To update, run `update` inside the container (`pct enter <ctid>`):
 
 ```bash
 bash -c "$(curl -fsSL https://github.com/droosma/squirrel/releases/latest/download/squirrel-lxc.sh)"
