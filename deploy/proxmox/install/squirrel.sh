@@ -978,14 +978,14 @@ cmd_status() {
 # data anyway), so the restore runs as postgres (deploy/proxmox/README.md) and the service users cannot read them.
 # Sets BACKUP_FILE. Each step returns on its own: a caller with || or && turns set -e off.
 cmd_backup() {
-    local file
+    local file database="${1:-squirrel}"
     # The parent folder must stay 0755, so postgres can reach its own folder.
     mkdir -p "$(dirname "$BACKUP_DIR")" "$BACKUP_DIR" || return 1
     chown postgres:postgres "$BACKUP_DIR" || return 1
     chmod 0700 "$BACKUP_DIR" || return 1
-    file="$BACKUP_DIR/squirrel-$(date +%Y%m%d-%H%M%S).dump"
+    file="${2:-$BACKUP_DIR/squirrel-$(date +%Y%m%d-%H%M%S).dump}"
     BACKUP_TMP="$file.tmp"
-    if ! (umask 077; su -s /bin/sh postgres -c "pg_dump --format=custom --file='$file.tmp' squirrel"); then
+    if ! (umask 077; su -s /bin/sh postgres -c "pg_dump --format=custom --file='$file.tmp' $database"); then
         rm -f "$file.tmp"
         return 1
     fi
@@ -1155,6 +1155,7 @@ EOF
 }
 
 IMPORT_SAVE_DIR=/var/backups/squirrel-import
+KEEP_IMPORT_SAVES=5
 IMPORT_PARTS="database.dump files.env manifest.json settings.key"
 # The names of files.env (D880), by the env file that holds them on this server.
 IMPORT_WEB_NAMES="SQUIRREL_HOSTNAME|Auth__Microsoft__ClientId|Auth__Microsoft__ClientSecret|Auth__GitHub__ClientId|Auth__GitHub__ClientSecret|Auth__AllowedUsers|Auth__ExtensionOrigins"
@@ -1323,6 +1324,20 @@ stage_files() {
     cat "$parts/settings.key" > "$SETTINGS_KEY.import"
 }
 
+end_sessions() {
+    postgres_sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('squirrel', '$1') AND pid <> pg_backend_pid()" >/dev/null
+}
+
+rename_back() {
+    local try
+    for try in 1 2 3; do
+        end_sessions "$IMPORT_OLD"
+        ! postgres_sql "BEGIN; ALTER DATABASE squirrel RENAME TO squirrel_import; ALTER DATABASE $IMPORT_OLD RENAME TO squirrel; COMMIT;" || return 0
+        [ "$try" = 3 ] || sleep 2
+    done
+    return 1
+}
+
 # The way back, after any failure from the moment the services stop.
 revert_import() {
     local file since
@@ -1332,8 +1347,8 @@ revert_import() {
     # shellcheck disable=SC2086 # one service name per word
     systemctl stop $SERVICES >/dev/null
     if [ "$(postgres_sql "SELECT count(*) FROM pg_database WHERE datname = '$IMPORT_OLD'")" != 0 ]; then
-        postgres_sql "BEGIN; ALTER DATABASE squirrel RENAME TO squirrel_import; ALTER DATABASE $IMPORT_OLD RENAME TO squirrel; COMMIT;" \
-            || { echo "error: cannot rename the database back. The old data is in the database $IMPORT_OLD, the old files are in $IMPORT_SAVED" >&2; return 1; }
+        rename_back \
+            || { echo "error: cannot rename the database back: the services are stopped. The old data is in the database $IMPORT_OLD, the old files are in $IMPORT_SAVED" >&2; return 1; }
     fi
     for file in "$ENV_FILE" "$WORKER_ENV" "$CLAUDE_ENV" "$SETTINGS_KEY"; do
         if ! cp -p "$IMPORT_SAVED/$(basename "$file")" "$file.import" || ! mv -f "$file.import" "$file"; then
@@ -1351,13 +1366,15 @@ revert_import() {
         echo "The old data and settings run again. Nothing was changed." >&2
     else
         echo "error: the old data and settings are back, but Squirrel is not healthy. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log" >&2
+        return 1
     fi
 }
 
 end_import() {
     set +e
     trap '' HUP INT TERM PIPE
-    if [ "$IMPORT_STATE" = swapping ]; then revert_import; fi
+    if [ "$IMPORT_STATE" = swapping ]; then revert_import && rm -rf "$IMPORT_SAVED"; fi
+    if [ "$IMPORT_STATE" = prepare ]; then rm -rf "$IMPORT_SAVED"; fi
     if [ -n "$IMPORT_STATE" ]; then
         drop_database squirrel_import
         drop_database squirrel_schema
@@ -1376,7 +1393,7 @@ swap_in() {
     IMPORT_STATE=swapping
     # shellcheck disable=SC2086 # one service name per word
     systemctl stop $SERVICES >/dev/null || die "a service did not stop"
-    postgres_sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('squirrel', 'squirrel_import') AND pid <> pg_backend_pid()" >/dev/null
+    end_sessions squirrel_import
     postgres_sql "BEGIN; ALTER DATABASE squirrel RENAME TO $IMPORT_OLD; ALTER DATABASE squirrel_import RENAME TO squirrel; COMMIT;" \
         || die "cannot swap the databases"
     for file in "$ENV_FILE" "$WORKER_ENV" "$CLAUDE_ENV" "$SETTINGS_KEY"; do mv -f "$file.import" "$file"; done
@@ -1412,7 +1429,7 @@ cmd_import() {
     here="$(server_numbers)" || die "cannot read the database: is PostgreSQL running? (systemctl status postgresql)"
     OWNER_PASSWORD="$(sed -n "s/^Postgres__ConnectionString_Owner='.*Password=\([^;']*\).*/\1/p" "$MIGRATE_ENV")"
     [ -n "$OWNER_PASSWORD" ] || die "$MIGRATE_ENV has no owner password"
-    EXPORT_WORK="" BACKUP_TMP="" IMPORT_STATE="" TTY_STATE=""
+    EXPORT_WORK="" BACKUP_TMP="" IMPORT_STATE="" IMPORT_SAVED="" TTY_STATE=""
     TTY_STATE="$( { stty -g < /dev/tty; } 2>/dev/null)" || TTY_STATE=""
     trap end_import EXIT
     trap 'echo "error: interrupted" >&2; exit 1' HUP INT TERM
@@ -1439,12 +1456,12 @@ cmd_import() {
     fi
 
     cmd_backup || die "the backup failed: nothing changed"
+    IMPORT_STATE=prepare
     mkdir -p "$IMPORT_SAVE_DIR"
     chmod 0700 "$IMPORT_SAVE_DIR"
     IMPORT_SAVED="$(mktemp -d "$IMPORT_SAVE_DIR/$(date +%Y%m%d-%H%M%S).XXXXXX")"
     cp -p "$SETTINGS_KEY" "$ENV_FILE" "$WORKER_ENV" "$CLAUDE_ENV" "$MIGRATE_ENV" "$IMPORT_SAVED/"
 
-    IMPORT_STATE=prepare
     IMPORT_OLD="squirrel_before_import_$(date +%Y%m%d_%H%M%S)"
     prepare_database "$EXPORT_WORK/parts" "$EXPORT_WORK"
     stage_files "$EXPORT_WORK/parts"
@@ -1452,7 +1469,12 @@ cmd_import() {
     trap '' HUP INT TERM
 
     # The import is done: nothing below may undo it.
-    drop_database "$IMPORT_OLD" || echo "warning: the old database $IMPORT_OLD is still there" >&2
+    if cmd_backup "$IMPORT_OLD" "$BACKUP_FILE"; then
+        drop_database "$IMPORT_OLD" || echo "warning: the old database $IMPORT_OLD is still there" >&2
+    else
+        echo "warning: cannot back up the old database: it is kept as $IMPORT_OLD" >&2
+    fi
+    find "$IMPORT_SAVE_DIR" -mindepth 1 -maxdepth 1 -type d | sort -r | tail -n +$((KEEP_IMPORT_SAVES + 1)) | xargs -r rm -rf
     numbers="$(server_numbers)" || numbers="$IMPORT_NUMBERS 0"
     read -r _ _ _ _ admins <<< "$numbers"
     if [ "$admins" != 0 ]; then (close_setup) || echo "warning: the setup port is still open" >&2; fi
