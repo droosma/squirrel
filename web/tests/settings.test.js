@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { passwordProblem, sentence, sizeText, callbackUrls, changedSettings, stateText, tokenWarning, waitForRestart } from '../lib/settings.js';
+import { passwordProblem, sentence, sizeText, callbackUrls, changedSettings, stateText, tokenWarning, waitForRestart, followUpdate, versionView, UPDATE_SILENCE_MS } from '../lib/settings.js';
 
 const stored = (extra) => ({ source: 'stored', isSet: true, updatedAt: '2026-12-23T12:00:00.000Z', ...extra });
 const server = (extra) => ({ source: 'server', isSet: true, ...extra });
@@ -62,4 +62,40 @@ test('the size of an export is short, and a message of the server ends as a sent
   assert.equal(sizeText(1_250_000_000), '1.3 GB');
   assert.equal(sentence('no space '), 'no space.');
   assert.equal(sentence('Done.'), 'Done.');
+});
+
+const shape = (extra) => ({ current: '0.23.0', latest: '0.24.0', available: true, state: 'idle', message: null, ...extra });
+
+test('the version section says what the server knows', () => {
+  assert.deepEqual(versionView(shape()), { text: 'Version 0.24.0 is ready', offer: true });
+  assert.deepEqual(versionView(shape({ latest: '0.23.0', available: false, state: 'done' })), { text: 'Squirrel 0.23.0 is up to date' });
+  assert.deepEqual(versionView(shape({ latest: null, available: false })), { text: 'Could not check for a new version' });
+  assert.deepEqual(versionView(shape({ state: 'running' })), { text: 'Updating\u2026' });
+  assert.deepEqual(versionView(shape({ state: 'failed', message: 'No backup.' })),
+    { text: 'The update did not work. Squirrel still runs 0.23.0.', reason: 'No backup.', offer: true });
+});
+
+/** followUpdate with a clock that only the waits move; `answer(seconds)` is the server. */
+function follow(answer) {
+  let time = 0;
+  return followUpdate({ read: async () => answer(time / 1000), wait: async (ms) => { time += ms; }, now: () => time })
+    .then((result) => ({ ...result, time }));
+}
+const running = { status: 200, body: { state: 'running' } };
+const away = { status: 0, body: null };
+
+test('an update is followed over a server that is away, until it ends', async () => {
+  const done = { status: 200, body: { state: 'done' } };
+  const result = await follow((s) => (s < 10 ? running : s < 40 ? (s < 20 ? away : { status: 502, body: null }) : done));
+  assert.deepEqual(result, { ...done, time: 42_000 });
+});
+
+test('the 5 minutes count only the time without an answer', async () => {
+  const done = { status: 200, body: { state: 'failed' } };
+  assert.equal((await follow((s) => (s < 600 ? running : s < 700 ? away : done))).status, 200);
+  assert.deepEqual(await follow((s) => (s < 60 ? running : away)), { ...away, time: 57_000 + UPDATE_SILENCE_MS });
+});
+
+test('a sign-out or a lost role ends the watch at once', async () => {
+  for (const status of [401, 403]) assert.equal((await follow(() => ({ status, body: null }))).status, status);
 });

@@ -1,4 +1,5 @@
 // Settings page. The stored settings (capture contract v15) are one form per section; Save waits for the restart.
+// Section "Version" (capture contract v20): the release that runs, and the update to a newer one, followed over the restart.
 // Section Users (capture contract v14): requests on top, the list, add by GitHub name, role, block and
 // delete. After every change the list is read again, so it shows what the server has. Text is set with textContent (D21).
 // Section "Move or keep a copy" (capture contract v21): one export of the whole server, followed until it is gone.
@@ -11,16 +12,19 @@ import {
 import {
   callbackUrls, changedSettings, checkSettings, fieldValue, readSettings, saveSettings, SECRETS, STATUS_COMMAND,
   stateText, tokenWarning, waitForRestart, EXPORT_FILE_URL, passwordProblem, readExport, sentence, sizeText, startExport,
+  followUpdate, readUpdate, startUpdate, versionView,
 } from './lib/settings.js';
 
 const $ = (id) => document.getElementById(id);
 const PROVIDERS = { github: 'GitHub', aad: 'Microsoft' };
 const ADMIN_ONLY = 'Only an admin can open this';
+const RELOAD_MS = 2000; // long enough to read "Updated to"
 let users = [];
 let loadSeq = 0; // only the newest read of the list is shown
 let settings = {}; // the last GET /api/settings
 let exportState = 'none';
 let exportRun = 0; // only the newest watch of the export goes on
+let updateRun = 0; // only the newest watch of the update goes on
 
 const el = (tag, className, value) => {
   const node = document.createElement(tag);
@@ -45,6 +49,8 @@ async function start() {
   $('export-form').addEventListener('submit', makeExport);
   $('export-download').href = EXPORT_FILE_URL;
   watchExport();
+  $('update-now').addEventListener('click', confirmUpdate);
+  loadVersion();
   await Promise.all([load(), loadSettings()]);
 }
 
@@ -52,7 +58,9 @@ function adminOnly() {
   $('users').hidden = true;
   $('config').hidden = true;
   $('move').hidden = true;
+  $('version').hidden = true;
   exportRun++;
+  updateRun++;
   $('settings-status').textContent = ADMIN_ONLY;
   $('settings-link')?.remove();
 }
@@ -285,6 +293,64 @@ async function save(form) {
   out.textContent = back
     ? 'Saved and restarted. The worker uses the change after its current job.'
     : `Saved, but the restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.${moved}`;
+}
+
+function showVersion({ text, reason = '', offer = false }, notesUrl) {
+  $('version').hidden = false;
+  // The same words again would be announced again.
+  if ($('version-state').textContent !== text) $('version-state').textContent = text;
+  $('version-reason').textContent = reason;
+  $('version-reason').hidden = !reason;
+  $('version-offer').hidden = !offer;
+  if (offer) $('version-notes').href = notesUrl;
+}
+
+async function loadVersion() {
+  const { status, body } = await readUpdate();
+  if (status === 401) return showAuthProblem($('banner'));
+  if (status === 403 || status === 404) return; // no admin, or a host without updates (D47)
+  if (status !== 200 || !body?.state) return showVersion(versionView({ state: 'idle' }));
+  if (!body.current) return; // not installed from a release: nothing to say
+  showVersion(versionView(body), body.notesUrl);
+  if (body.state === 'running') watchUpdate();
+}
+
+async function watchUpdate() {
+  const run = ++updateRun;
+  const { status, body } = await followUpdate();
+  if (run !== updateRun) return;
+  if (status === 401) {
+    $('version').hidden = true;
+    return showAuthProblem($('banner'));
+  }
+  if (status === 403) return adminOnly();
+  if (status === 0) return showVersion({ text: 'The server has not answered for 5 minutes. Load this page again later.' });
+  if (body.state !== 'done') return showVersion(versionView(body), body.notesUrl);
+  showVersion({ text: `Updated to ${body.to ?? body.current}` });
+  setTimeout(() => location.reload(), RELOAD_MS);
+}
+
+function confirmUpdate() {
+  const dialog = $('update-dialog');
+  dialog.querySelector('form').onsubmit = (event) => {
+    if (event.submitter.value === 'update') update();
+  };
+  dialog.showModal();
+}
+
+async function update() {
+  const response = await startUpdate();
+  if (response.status === 401) return showAuthProblem($('banner'));
+  if (response.status === 403) return adminOnly();
+  if (response.body?.error === 'already-current') return loadVersion();
+  if (response.status !== 202 && response.body?.error !== 'update-running') {
+    $('version-reason').textContent = failureText(response);
+    $('version-reason').hidden = false;
+    return;
+  }
+  showVersion(versionView({ state: 'running' }));
+  $('version-heading').focus(); // the button is gone
+  watchUpdate();
 }
 
 function showExport(state, { size, message } = {}) {

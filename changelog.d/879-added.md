@@ -1,0 +1,1 @@
+- The Settings page shows an admin which version runs, and updates to a newer one with the button "Update now". (#879)

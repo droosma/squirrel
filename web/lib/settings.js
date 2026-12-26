@@ -17,6 +17,21 @@ export const EXPORT_FILE_URL = `${EXPORT_URL}/file`;
 export const readExport = () => call(EXPORT_URL);
 export const startExport = (password) => call(EXPORT_URL, 'POST', { password });
 
+// Update from the app (capture contract v20).
+export const UPDATE_URL = '/api/update';
+export const UPDATE_POLL_MS = 3000;
+export const UPDATE_SILENCE_MS = 5 * 60_000;
+export const readUpdate = () => call(UPDATE_URL);
+export const startUpdate = () => call(UPDATE_URL, 'POST');
+
+/** What the section Version says for an update shape: { text, reason?, offer? }. `offer`: show the link and the button. */
+export function versionView({ current, latest, available, state, message }) {
+  if (state === 'running') return { text: 'Updating\u2026' };
+  if (state === 'failed') return { text: `The update did not work. Squirrel still runs ${current}.`, reason: message ?? '', offer: available };
+  if (available) return { text: `Version ${latest} is ready`, offer: true };
+  return { text: latest ? `Squirrel ${current} is up to date` : 'Could not check for a new version' };
+}
+
 /** Why a new export cannot start with this pair, as { field: 'password' | 'repeat', text }, or null. */
 export function passwordProblem(password, repeat) {
   if (password.length < 12) return { field: 'password', text: 'Use at least 12 characters.' };
@@ -99,6 +114,25 @@ export async function healthy() {
     return (await fetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(2000) })).ok;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Asks for the update every 3 seconds until it no longer runs. The server restarts meanwhile, so a failed request is
+ * normal. Returns the last { status, body }: 200 with the ended update, 401, 403, or 0 after 5 minutes without an answer.
+ */
+export async function followUpdate({ read = readUpdate, wait = sleep, now = () => Date.now() } = {}) {
+  let heard = now();
+  for (;;) {
+    await wait(UPDATE_POLL_MS);
+    const { status, body } = await read();
+    if (status === 401 || status === 403) return { status, body };
+    if (status === 200 && body?.state) {
+      if (body.state !== 'running') return { status, body };
+      heard = now();
+    } else if (now() - heard >= UPDATE_SILENCE_MS) {
+      return { status: 0, body: null };
+    }
   }
 }
 

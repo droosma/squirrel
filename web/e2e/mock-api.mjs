@@ -48,7 +48,35 @@ export function createMockApi() {
     exportServed: true, exported: null, exportMs: 1500, exportOutcome: { state: 'ready', size: 12_300_000, message: null },
     // /api/export and /setup/import drop the connection until this time, like a server that restarts.
     awayUntil: 0,
+    // Contract v20 update. `update: null`: a host without the routes. Else the update shape. A POST runs for `updateMs`, then
+    // ends as `updateOutcome`. From `updateDelayMs` after the POST, the server is away for `updateAwayMs`.
+    update: null, updateMs: 1500, updateDelayMs: 0, updateAwayMs: 0, updateOutcome: { state: 'done', message: null },
+    updateEndsAt: 0, updateAwayFrom: 0, updateAwayUntil: 0,
+    updateFailure: null, // [method, status, body] for the next request of that method
   });
+
+  function updateApi(req, res) {
+    const update = state.update;
+    if (!update) return send(res, 404);
+    if (!state.admin) return send(res, 403);
+    if (state.updateFailure?.[0] === req.method) {
+      const [, status, failure] = state.updateFailure;
+      state.updateFailure = null;
+      return send(res, status, failure);
+    }
+    if (update.state === 'running' && state.updateEndsAt && Date.now() >= state.updateEndsAt) {
+      Object.assign(update, state.updateOutcome);
+      if (update.state === 'done') Object.assign(update, { current: update.to, available: false });
+    }
+    if (req.method === 'GET') return send(res, 200, update);
+    if (update.state === 'running') return send(res, 409, { error: 'update-running', message: 'An update already runs.' });
+    if (!update.available) return send(res, 409, { error: 'already-current', message: 'No newer release is known.' });
+    Object.assign(update, { state: 'running', from: update.current, to: update.latest, message: null });
+    state.updateEndsAt = Date.now() + state.updateMs;
+    state.updateAwayFrom = Date.now() + state.updateDelayMs;
+    state.updateAwayUntil = state.updateAwayFrom + state.updateAwayMs;
+    return send(res, 202, update);
+  }
 
   function exportApi(req, res, url, body) {
     if (!state.exportServed) return send(res, 404);
@@ -342,6 +370,7 @@ export function createMockApi() {
     const id = decodeURIComponent(url.pathname.split('/')[3] ?? '');
     if (url.pathname === '/api/users' || url.pathname.startsWith('/api/users/')) return usersApi(req, res, url, body);
     if (url.pathname === '/api/settings' || url.pathname === '/api/settings/check') return settingsApi(req, res, url, body);
+    if (url.pathname === '/api/update') return updateApi(req, res);
     if (url.pathname === '/api/export' || url.pathname === '/api/export/file') return exportApi(req, res, url, body);
     if (!state.tokensServed && url.pathname.startsWith('/api/tokens')) return send(res, 404, { error: 'not-found', message: 'No route.' }); // Cosmos/Functions host (D47)
     if (url.pathname === '/api/tokens' && req.method === 'GET') return send(res, 200, { tokens: state.tokens.map(({ secret, ...t }) => t) });
@@ -611,6 +640,7 @@ export function createMockApi() {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (Date.now() < state.awayUntil && (url.pathname === '/api/export' || url.pathname === '/setup/import')) return req.socket.destroy();
+    if (url.pathname === '/api/update' && Date.now() >= state.updateAwayFrom && Date.now() < state.updateAwayUntil) return req.socket.destroy();
     // An upload that stops on the way.
     if (state.setup?.uploadStops && url.pathname === '/setup/import/file') return void req.once('data', () => req.socket.destroy());
     const chunks = [];
