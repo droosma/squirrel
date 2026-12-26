@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Squirrel operations inside the LXC (DESIGN.md D33, D34, D37). Installed as /usr/local/lib/squirrel/squirrel.sh.
-# Run it through the links squirrel-update, squirrel-rollback, squirrel-status, squirrel-backup, squirrel-os-upgrade,
+# Run it through the links update (/usr/bin/update, the same as squirrel-update), squirrel-update, squirrel-rollback, squirrel-status, squirrel-backup, squirrel-os-upgrade,
 # squirrel-setup, or as: squirrel.sh <update|fetch|rollback|status|backup|os-upgrade|setup> [args].
 #
-#   squirrel-update [--version <tag> | --from <tarball>] [--skip-provenance]
+#   update [--version <tag> | --from <tarball>] [--skip-provenance]   (root; the output is also in /var/log/squirrel/update.log)
+#                         It waits until no job runs, makes a backup, then installs. A closed terminal stops it with nothing
+#                         changed before the install; from the install on it goes to its end.
 #   squirrel.sh fetch (--version <tag> | --from <tarball>) --to <folder> [--skip-provenance]   (squirrel-install.sh uses it)
 #   squirrel.sh tools <release-dir>   installs the scripts and services of a release folder (squirrel-update uses it)
 #   squirrel.sh media     installs ffmpeg, quickjs (QuickJS-NG), gnupg, the nightly yt-dlp cron file and runs squirrel-ytdlp-update once (squirrel-update uses it)
@@ -22,7 +24,7 @@
 #   squirrel.sh wait-quiet <seconds>   waits until no job runs, so an update does not cut one off (0 = check once).
 #                         Exit 0 quiet, 1 still busy (prints the kind and age of each running job), 2 the check failed
 #
-# Without --version and --from, squirrel-update installs the latest GitHub Release of $SQUIRREL_REPO (DESIGN.md D55).
+# Without --version and --from, update installs the latest GitHub Release of $SQUIRREL_REPO (DESIGN.md D55).
 # It does nothing when that release is the current one. Every release is checked before anything in it runs (INST-1, D55):
 #   1. checksum:   <tarball>.sha256 must be there and match.
 #   2. version:    VERSION in the tarball must be the version of the release tag (no downgrade through a wrong asset).
@@ -44,6 +46,10 @@ KEEP_RELEASES=3
 KEEP_BACKUPS="${SQUIRREL_KEEP_BACKUPS:-14}"
 COMMANDS="update rollback status backup os-upgrade setup"
 SERVICES="squirrel-web squirrel-worker"
+UPDATE_LOG=/var/log/squirrel/update.log
+UPDATE_LOCK=/run/squirrel-update.lock
+# SQUIRREL_QUIET_WAIT (seconds) is a test hook.
+QUIET_WAIT="${SQUIRREL_QUIET_WAIT:-500}"
 SQUIRREL_REPO="${SQUIRREL_REPO:-droosma/squirrel}"
 # Only deploy/test/test-install.sh sets another API address. The provenance check does not trust the API.
 GITHUB_API="${SQUIRREL_GITHUB_API:-https://api.github.com}"
@@ -226,7 +232,8 @@ verify_provenance() {
 release_json() {
     local url="$GITHUB_API/repos/$SQUIRREL_REPO/releases/latest"
     if [ "$1" != latest ]; then url="$GITHUB_API/repos/$SQUIRREL_REPO/releases/tags/$1"; fi
-    curl -fsSL -H "Accept: application/vnd.github+json" "$url" || die "cannot read the GitHub release '$1' of $SQUIRREL_REPO"
+    curl -fsSL -H "Accept: application/vnd.github+json" "$url" \
+        || die "cannot read the GitHub release '$1' of $SQUIRREL_REPO. Check that this server reaches $GITHUB_API and run update again, or use update --from <tarball>"
 }
 
 # Downloads the tarball for this machine with its .sha256 and .sigstore.json into a folder. Sets TARBALL.
@@ -280,7 +287,7 @@ release_options() {
             --from) OPT_FROM="${2:?--from needs a path}"; shift 2 ;;
             --to) OPT_TO="${2:?--to needs a folder}"; shift 2 ;;
             --skip-provenance) OPT_SKIP=1; shift ;;
-            *) die "usage: squirrel-update [--version <tag> | --from <tarball>] [--skip-provenance]" ;;
+            *) die "usage: update [--version <tag> | --from <tarball>] [--skip-provenance]" ;;
         esac
     done
     if [ -n "$OPT_TAG" ] && [ -n "$OPT_FROM" ]; then die "use --version or --from, not both"; fi
@@ -305,6 +312,8 @@ install_tools() {
     systemctl daemon-reload
     systemctl enable --now squirrel-requests.path squirrel-setup-close.timer >/dev/null
     for cmd in $COMMANDS; do ln -sfn "$LIB_DIR/squirrel.sh" "/usr/local/bin/squirrel-$cmd"; done
+    # pct enter and pct exec have no /usr/local/bin in their PATH.
+    ln -sfn "$LIB_DIR/squirrel.sh" /usr/bin/update
     ln -sfn "$LIB_DIR/squirrel-ytdlp-update.sh" /usr/local/bin/squirrel-ytdlp-update
     ln -sfn "$LIB_DIR/squirrel-media-selftest.sh" /usr/local/bin/squirrel-media-selftest
     ln -sfn "$LIB_DIR/squirrel-browser-selftest.sh" /usr/local/bin/squirrel-browser-selftest
@@ -797,33 +806,82 @@ cmd_fetch() {
     log "Release $RELEASE_VERSION passed the checks"
 }
 
+# Sends the output to the terminal and to the log. tee ignores a closed terminal and goes on writing the log.
+start_update_log() {
+    mkdir -p "$(dirname "$UPDATE_LOG")"
+    exec 7>&1
+    exec > >(trap '' HUP INT; exec tee --output-error=warn -a "$UPDATE_LOG" 2>/dev/null) 2>&1
+    LOG_PID=$!
+}
+
+# The EXIT trap of cmd_update. It waits for tee, so the output is complete when the command returns.
+end_update() {
+    rm -rf "${WORK:-}"
+    exec >&7 2>&7
+    wait "$LOG_PID" || true
+}
+
+# require_quiet <seconds>: stops the update when a job still runs after that time, or when the check fails.
+require_quiet() {
+    local rc=0
+    cmd_wait_quiet "$1" || rc=$?
+    case "$rc" in
+        0) ;;
+        1) die "a job still runs (named above): nothing changed. Run update again later" ;;
+        *) die "cannot check for running jobs: nothing changed" ;;
+    esac
+}
+
 cmd_update() {
-    local json="" latest new old
+    local json="" latest new old backup=""
     release_options "$@"
-    [ -z "$OPT_TO" ] || die "squirrel-update has no --to option"
+    [ -z "$OPT_TO" ] || die "update has no --to option"
+    [ "$(id -u)" = 0 ] || die "only root can update Squirrel: run it as root"
+    exec 8> "$UPDATE_LOCK"
+    flock -n 8 || die "another update is running: nothing changed"
+    # PIPE: a write that nobody reads fails instead of killing the script.
+    trap '' PIPE
+    trap 'echo "error: the terminal closed: nothing changed" >&2; exit 1' HUP
+    start_update_log
+    trap end_update EXIT
     load_env
     old="$(current_version)"
     if [ -z "$OPT_FROM" ]; then
         need_tools
         json="$(release_json "${OPT_TAG:-latest}")"
         latest="$(jq -r .tag_name <<< "$json")"
+        echo "release: ${old:-none} -> ${latest#v}"
         if [ "${latest#v}" = "$old" ]; then
             log "Squirrel $old is already the current release ($latest)"
             return 0
         fi
     fi
     WORK="$(mktemp -d)"
-    trap 'rm -rf "$WORK"' EXIT
     get_release "$WORK" "$OPT_FROM" "$json" "$OPT_SKIP"
 
     mkdir "$WORK/release"
     tar -xzf "$TARBALL" -C "$WORK/release"
     new="$(cat "$WORK/release/VERSION")"
     [ "$new" = "$RELEASE_VERSION" ] || die "VERSION changed during the update"
-    if [ "$new" = "$old" ]; then
-        log "Squirrel $new is already the current release"
-        return 0
+    if [ -n "$OPT_FROM" ]; then
+        echo "release: ${old:-none} -> $new"
+        if [ "$new" = "$old" ]; then
+            log "Squirrel $new is already the current release"
+            return 0
+        fi
     fi
+
+    # The first install has no release, no tables and no data yet.
+    if [ -n "$old" ]; then
+        log "Waiting until no job runs (up to $QUIET_WAIT s)"
+        require_quiet "$QUIET_WAIT"
+        cmd_backup || die "the backup failed: nothing changed"
+        backup="$BACKUP_FILE"
+        require_quiet 0
+    fi
+    # From here on the update goes to its end. The empty line stops it now when nobody reads the output.
+    trap '' HUP
+    printf '\n' >&7 2>/dev/null || die "nobody reads the output: nothing changed"
 
     log "Installing release $new"
     mkdir -p "$ROOT/releases"
@@ -852,6 +910,10 @@ cmd_update() {
         if [ -n "$old" ]; then echo "$old" > "$ROOT/previous"; fi
         prune_releases
         log "Squirrel $new is running and healthy"
+        if [ -n "$old" ]; then
+            echo "backup:  $backup"
+            echo "go back: squirrel-rollback"
+        fi
         return 0
     fi
     if [ -n "$old" ]; then
@@ -897,19 +959,22 @@ cmd_status() {
 
 # Nightly pg_dump (D37). The dumps hold the cookie keys: mode 0600, folder 0700. Owner postgres (it can read all the
 # data anyway), so the restore runs as postgres (deploy/proxmox/README.md) and the service users cannot read them.
+# Sets BACKUP_FILE. Each step returns on its own: a caller with || or && turns set -e off.
 cmd_backup() {
     local file
     # The parent folder must stay 0755, so postgres can reach its own folder.
-    mkdir -p "$(dirname "$BACKUP_DIR")"
-    umask 077
-    mkdir -p "$BACKUP_DIR"
-    chown postgres:postgres "$BACKUP_DIR"
-    chmod 0700 "$BACKUP_DIR"
+    mkdir -p "$(dirname "$BACKUP_DIR")" "$BACKUP_DIR" || return 1
+    chown postgres:postgres "$BACKUP_DIR" || return 1
+    chmod 0700 "$BACKUP_DIR" || return 1
     file="$BACKUP_DIR/squirrel-$(date +%Y%m%d-%H%M%S).dump"
-    su -s /bin/sh postgres -c "pg_dump --format=custom --file='$file.tmp' squirrel"
-    chmod 0600 "$file.tmp"
-    mv "$file.tmp" "$file"
+    if ! (umask 077; su -s /bin/sh postgres -c "pg_dump --format=custom --file='$file.tmp' squirrel"); then
+        rm -f "$file.tmp"
+        return 1
+    fi
+    chmod 0600 "$file.tmp" || return 1
+    mv "$file.tmp" "$file" || return 1
     ls -1t "$BACKUP_DIR"/squirrel-*.dump | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f
+    BACKUP_FILE="$file"
     log "Backup $file"
 }
 
@@ -944,6 +1009,7 @@ main() {
     cmd="$(basename "$0")"
     case "$cmd" in
         squirrel-*) cmd="${cmd#squirrel-}" ;;
+        update) ;;
         *) cmd="${1:-}"; shift || true ;;
     esac
     case "$cmd" in

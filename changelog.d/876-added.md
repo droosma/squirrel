@@ -1,0 +1,1 @@
+- In the Squirrel container, `update` now updates Squirrel: it waits until no job runs, makes a backup, installs the newest release and switches back when that release is not healthy. `squirrel-update` does the same. (#876)

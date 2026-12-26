@@ -288,7 +288,7 @@ an admin (for example one that `SQUIRREL_ALLOWED_USERS` made).
 - Cron (`/etc/cron.daily`, run by the system `cron` service at 06:25): `squirrel-backup`, `squirrel-os-upgrade` and `squirrel-ytdlp-update` (`apt-get update`, the .NET runtime, `apt-get upgrade`;
   when a package changed: restart `postgresql`, then restart `squirrel-web` and `squirrel-worker`). Manage the services with `systemctl`, for example `systemctl status squirrel-web`.
 - Logs in `/var/log/squirrel/` (folder `root:root` 0755): `web.log` (owner `squirrel`), `worker.log` (owner `squirrel-worker`),
-  `backup.log` and `os-upgrade.log` (root). `/etc/logrotate.d/squirrel` rotates them weekly and keeps 8 compressed files.
+  `backup.log`, `os-upgrade.log` and `update.log` (root). `/etc/logrotate.d/squirrel` rotates them weekly and keeps 8 compressed files.
 
 ## Update and rollback
 
@@ -298,13 +298,25 @@ On the Proxmox host, run the one line and choose **update**. To name the contain
 bash -c "$(curl -fsSL https://github.com/droosma/squirrel/releases/latest/download/squirrel-lxc.sh)" _ --update <ctid>
 ```
 
-Inside the container (`pct enter <ctid>`), one command gets the newest release from GitHub and installs it, without the quiet wait and the snapshot of the host script:
+Inside the container (`pct enter <ctid>`), one command gets the newest release from GitHub and installs it:
 
 ```bash
-squirrel-update                       # the latest GitHub Release (nothing to do when it is the current release)
-squirrel-update --version v0.18.0      # a given release
-squirrel-update --from /root/squirrel-0.18.0-linux-x64.tar.gz   # a file, with .sha256 and .sigstore.json next to it
+update                                # the latest GitHub Release (nothing to do when it is the current release)
+update --version v0.18.0               # a given release
+update --from /root/squirrel-0.18.0-linux-x64.tar.gz   # a file, with .sha256 and .sigstore.json next to it
 ```
+
+`update` and `squirrel-update` are the same command. Only root runs it, and it asks no question.
+
+1. It prints `release: <old> -> <new>`. When the container already has the release, it stops with exit 0 and changes nothing.
+2. It gets and checks the release.
+3. It waits up to 500 seconds until no job runs, makes a backup and checks again that no job runs. A busy container or a failed backup stops it (exit 1) with nothing changed.
+4. It installs the release. When the new release is not healthy, it switches back to the old one.
+5. It prints the release that runs, the backup file and how to go back (`squirrel-rollback`).
+
+A second update at the same time stops with a message. A closed terminal stops the update with nothing changed before step 4; from step 4 on it goes to its end. The output is also in `/var/log/squirrel/update.log`. Unlike the host script, it takes no snapshot.
+
+A release from before this command does not know the word `update`. Use `squirrel-update` there.
 
 With a downloaded `squirrel.sh` on the Proxmox host:
 
@@ -337,7 +349,7 @@ When another apt run holds a lock (for example `apt-daily.service`), the update 
 
 | Command | Does |
 |---|---|
-| `squirrel-update [--version <tag> \| --from <tarball>] [--skip-provenance]` | Gets, checks and installs a release. Without options: the latest release |
+| `update [--version <tag> \| --from <tarball>] [--skip-provenance]` | Waits until no job runs, makes a backup, then gets, checks and installs a release. Without options: the latest release. `squirrel-update` is the same |
 | `squirrel-rollback` | Switches back to the previous release. Run it again to go forward |
 | `squirrel-status` | Release, services, `/health`, newest backup, the OAuth callback URLs |
 | `squirrel-backup` | A `pg_dump` now |
