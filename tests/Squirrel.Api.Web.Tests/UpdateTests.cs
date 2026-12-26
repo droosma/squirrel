@@ -74,9 +74,12 @@ public sealed class UpdateTests : IDisposable
 
     private static async Task<JsonElement> Get(HttpClient client)
     {
-        var (status, body) = await Send(client, HttpMethod.Get);
-        Assert.Equal(HttpStatusCode.OK, status);
-        return JsonDocument.Parse(body).RootElement;
+        var request = new HttpRequestMessage(HttpMethod.Get, "/api/update");
+        request.Headers.Add(WebHostFactory.TestUserHeader, Admin);
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
     }
 
     private static string? Text(JsonElement view, string name) => view.GetProperty(name).GetString();
