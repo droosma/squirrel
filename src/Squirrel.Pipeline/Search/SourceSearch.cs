@@ -36,7 +36,7 @@ public abstract partial class SourceSearch(HttpClient http, TimeProvider time, I
 
     public async Task<IReadOnlyList<FoundSource>> SearchAsync(string words, CancellationToken ct)
     {
-        words = Cut(words.Trim(), MaxWords);
+        words = CaptureValidator.Truncate(words.Trim(), MaxWords)!;
         if (words.Length == 0)
         {
             return [];
@@ -96,20 +96,16 @@ public abstract partial class SourceSearch(HttpClient http, TimeProvider time, I
     /// <summary>Null for a result with a blank title or an address that is not http or https.</summary>
     private static FoundSource? Clean(FoundSource found)
     {
-        var title = Cut(Line(found.Title), MaxTitle);
+        var title = CaptureValidator.Truncate(Line(found.Title), MaxTitle)!;
         return title.Length > 0
             && Uri.TryCreate(found.Url, UriKind.Absolute, out var url)
             && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps)
-                ? new FoundSource(title, url.AbsoluteUri, Cut(Line(found.Description), MaxDescription))
+                ? new FoundSource(title, url.AbsoluteUri, CaptureValidator.Truncate(Line(found.Description), MaxDescription)!)
                 : null;
     }
 
     /// <summary>One line. PostgreSQL text cannot hold U+0000.</summary>
     private static string Line(string text) => Spaces().Replace(text.Replace("\0", ""), " ").Trim();
-
-    /// <summary>At most <paramref name="length"/> characters, never half of a surrogate pair.</summary>
-    private static string Cut(string text, int length) =>
-        text.Length <= length ? text : text[..(char.IsHighSurrogate(text[length - 1]) ? length - 1 : length)];
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();
