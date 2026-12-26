@@ -430,9 +430,38 @@ You can change the question, or stop the research. A stopped research is not ren
 
 The worker needs to serve the lane `knowledge` for a run and the lane `ask` for the chat (`Worker:Lanes`).
 
+### New sources
+
+Research can also look for new sources on the web. What it finds is a suggestion, and it counts only after you choose **Keep**.
+
+**The switch.** The dialog that starts a research has **Also look for new sources on the web**, and it is on. A research from before this release has it off: its page asks **Look for new sources on the web?** until you choose **Switch it on** or **Not now**. A device remembers **Not now**. The research menu has **Look for new sources on the web** and **Stop looking for new sources**. A stopped research is not searched.
+
+**When it looks.** A research with the switch on is looked at once a week. The first look runs at a check of the worker, which is each hour and takes at most 2 research topics. **Look** at an open question searches for that question at once. The worker needs to serve the lane `knowledge`.
+
+**What you see.** Each suggestion shows its title, its place and why it could help. **Keep** saves it as a link, outside your reading queue, and the answer is renewed with it. **Skip** removes it, and the research does not suggest that address again. An address that you saved already is not suggested.
+
+**The three places.** The server connects to them only for new sources:
+
+| Place | The server connects to |
+|---|---|
+| Hacker News | `hn.algolia.com` |
+| GitHub repository search | `api.github.com` |
+| arXiv | `export.arxiv.org` |
+
+**What is sent to them.** Claude writes short search words, and only these words leave for the three places. The server does not send your question as a whole, or your links, notes, items or answers as they are. Claude writes the words from the question, and in the weekly look also from the answer and the open questions. The answer comes from your saved items, so the words can come from their content. A filter removes what makes a web address or a mail address, but a host name or an IP address can pass. Each place also sees the address of your server and that the client is Squirrel. No key, account or cookie is used. For example, the question about AI at home can give the search words `local language model hardware`.
+
+**Limits.**
+
+- One research gets at most 5 new suggestions in 7 days.
+- One user has at most 10 **Look** a day (UTC).
+- One look has at most 3 searches, each of at most 8 words and 100 characters, and each search goes to all three places.
+- One search reads at most 10 results from a place.
+
+A place that fails or refuses a search is left out of that look.
+
 ### What research reads
 
-Research reads only your own saved items. It does not search the web, and Claude gets no tools.
+The answer and the chat read only your own saved items, also with the switch on. A suggestion is not a source. Claude gets no tools. A suggested page is read after **Keep**, as any saved link.
 
 - A run reads at most 30 items of the topic, newest first, and at most 20 more items that a search for the question finds. An item from the search that the result cites joins the topic.
 - A chat turn reads only the items of the topic.
@@ -442,6 +471,7 @@ Research reads only your own saved items. It does not search the web, and Claude
 - For each item: the title (or the URL when there is no title), at most 1000 characters of the summary, at most 10 claims and the first 3000 characters of the page text. All items together are at most 80,000 characters.
 - A run also sends the question, the last answer and the open questions.
 - A chat turn also sends your new question, the answer and findings of the research, and at most 6 earlier answered turns.
+- A weekly look sends the question, the answer and the open questions. A **Look** sends only its open question. To choose the suggestions, Claude also gets the address, title and description of each new result.
 
 A statement that cites none of these items is dropped.
 
@@ -452,12 +482,13 @@ Research uses the Claude Code token of the server, the same as the summaries.
 - One call for each run. A run starts when you start a research, change its question or start a stopped one again, and when a new link joins its topic.
 - One call for each chat question.
 - A run or a chat question with no source makes no call.
+- A look for new sources makes one call to write the search words, and a second one to choose when a search found something new. A research with 5 suggestions of the last 7 days makes no call.
 - A run or a chat question that fails with an error is tried again (not after a failed login), up to `Worker:MaxAttempts` times. Each try can be one more call.
 
-There is no daily limit. One user can have at most 10 running research topics. Stop a research that you no longer need.
-After a Claude usage limit, the research waits and the worker tries again later.
+Runs and chat questions have no daily limit. One user can have at most 10 running research topics. Stop a research that you no longer need.
+After a Claude usage limit, the research and its looks wait and the worker tries again later.
 
-The full rules are in [docs/pipeline-contract.md](docs/pipeline-contract.md), "Research", and the routes in [docs/capture-contract.md](docs/capture-contract.md).
+The full rules are in [docs/pipeline-contract.md](docs/pipeline-contract.md), "Research" and "New sources", and the routes in [docs/capture-contract.md](docs/capture-contract.md).
 
 ## Connect Claude Code (MCP)
 
