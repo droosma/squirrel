@@ -240,10 +240,11 @@ export const IDLE_POLL_MS = 30000;
 
 /**
  * Follows the research on screen. The live `research` message triggers a read; while the socket is down, it reads every
- * POLL_MS during a run and every IDLE_POLL_MS else (a new link starts a new run). `onResearch` gets every new version,
+ * POLL_MS during a run and every IDLE_POLL_MS else (a new link starts a new run). While `pending` is true, it reads every
+ * POLL_MS also with a socket: no `research` message follows a link that cannot be read. `onResearch` gets every new version,
  * `onError` an error that ends the following (401, 403, 404), `onRetry` a failed read while there is no research yet.
  */
-export function followResearch({ id, onResearch, onError, onRetry = () => {}, read = readResearch, hidden = () => false }) {
+export function followResearch({ id, onResearch, onError, onRetry = () => {}, read = readResearch, hidden = () => false, pending = () => false }) {
   let research = null;
   let live = false;
   let done = false;
@@ -252,8 +253,9 @@ export function followResearch({ id, onResearch, onError, onRetry = () => {}, re
 
   const schedule = (retry = false) => {
     clearTimeout(timer);
-    if (done || research?.stopped || (live && !retry)) return;
-    const waits = !research || isBusyResearch(research) || research.questions?.some((open) => open.state === 'looking');
+    const awaited = pending();
+    if (done || (!awaited && (research?.stopped || (live && !retry)))) return;
+    const waits = awaited || !research || isBusyResearch(research) || research.questions?.some((open) => open.state === 'looking');
     timer = setTimeout(poll, waits ? POLL_MS : IDLE_POLL_MS);
   };
 
