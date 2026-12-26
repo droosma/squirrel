@@ -26,6 +26,9 @@ public sealed record CaptureResponse(string Id, string Status);
 /// <summary>Body of a 400 response.</summary>
 public sealed record ErrorResponse(string Error, string Message);
 
+/// <summary>Body of the 429 <c>week-full</c> of "Look" (capture contract v19).</summary>
+public sealed record WeekFullResponse(string Error, string Message, string LookAgainAt);
+
 /// <summary>Body of the 200 response of GET /api/captures (contract v3: list items, BUG-9).</summary>
 public sealed record CaptureListResponse(IReadOnlyList<CaptureListItem> Items, string? ContinuationToken);
 

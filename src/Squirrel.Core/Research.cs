@@ -120,6 +120,14 @@ public static class ResearchLimits
 
     /// <summary>The span in which <c>maxPerWeek</c> of <see cref="IResearchStore.AddSuggestionsAsync"/> counts.</summary>
     public static readonly TimeSpan SuggestionWindow = TimeSpan.FromDays(7);
+
+    /// <summary>When a research with these suggestions has room again, or null when it has room at <paramref name="now"/>.</summary>
+    public static DateTimeOffset? WeekFullUntil(IReadOnlyList<ResearchSuggestion> known, DateTimeOffset now)
+    {
+        var recent = known.Select(s => CaptureValidator.ParseTimestamp(s.FoundAt)!.Value)
+            .Where(at => at > now - SuggestionWindow).Order().ToList();
+        return recent.Count < MaxSuggestionsPerWeek ? null : recent[^MaxSuggestionsPerWeek] + SuggestionWindow;
+    }
 }
 
 /// <summary>

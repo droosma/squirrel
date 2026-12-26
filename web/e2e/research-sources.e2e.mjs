@@ -252,6 +252,14 @@ test('a 429 says when Look works again', async () => {
   assert.equal(await p.evaluate(`${LOOK}.textContent`), 'Look');
 });
 
+test('a full week says why nothing came and when Look works again', async () => {
+  mock.state.lookRefusal = [429, 'week-full', { lookAgainAt: '2027-01-01T09:30:00.000Z' }];
+  await open();
+  await p.evaluate(`${LOOK}.click()`);
+  await p.waitFor(`/^This research got 5 new sources in the last 7 days\\. “Look” works again on Friday/.test(document.querySelector('[data-question="q1"] .look p').textContent)`, { what: 'the full week' });
+  assert.equal(await p.evaluate(`${LOOK}.textContent`), 'Look');
+});
+
 test('the state line names the day, and the menu switches the search off and on', async () => {
   await open();
   const day = await p.evaluate(`new Date('2099-01-04T12:00:00.000Z').toLocaleDateString('en', { weekday: 'long' })`);

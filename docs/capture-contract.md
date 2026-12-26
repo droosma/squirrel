@@ -68,9 +68,10 @@ It looks for new sources for one open question, at once and not only in the week
 | 404 | No research of the caller with this id, or no open question `{qid}` in it | `{ "error": "not-found", "message": "<text>" }` |
 | 409 | The research is stopped | `{ "error": "research-stopped", "message": "<text>" }` |
 | 409 | `web` is `false` | `{ "error": "web-off", "message": "<text>" }` |
+| 429 | The research got 5 suggestions in the last 7 days | `{ "error": "week-full", "message": "<text>", "lookAgainAt": "…" }` |
 | 429 | The caller used "Look" 10 times on this day (UTC) | `{ "error": "too-many-looks", "message": "<text>" }` |
 
-The rows are checked in this order: 404, `research-stopped`, `web-off`, already `looking`, 429. A look for a research that has 5 new suggestions in the last 7 days is accepted and counts, but sends no search. When the job cannot be queued, the server sets the question back to `open` and answers 500. That call counts for the daily limit.
+The rows are checked in this order: 404, `research-stopped`, `web-off`, already `looking`, `week-full`, `too-many-looks`. A `week-full` refusal queues nothing and does not count for the daily limit. `lookAgainAt` is the time from which the research has room again, in the format of `capturedAt`: 7 days after the oldest of the 5 newest suggestions. A look that is queued while the research has room, and that runs when it has none, ends without a search. When the job cannot be queued, the server sets the question back to `open` and answers 500. That call counts for the daily limit.
 
 ### POST /api/research/{id}/suggestions/{sid}/keep (v19)
 

@@ -363,6 +363,14 @@ test('keep, skip and look post to their routes and give a text for each refusal'
   assert.match((await lookForSources('r', 'q', reply(429, { error: 'too-many-looks' }))).error, /^You used “Look” 10 times today\. It works again (today|tomorrow) at \d/);
 });
 
+test('a full week says why Look found nothing and when it works again', async () => {
+  const lookAgainAt = '2027-01-01T09:30:00.000Z';
+  const again = new Date(lookAgainAt);
+  const day = again.toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long' });
+  const words = `This research got 5 new sources in the last 7 days. “Look” works again on ${day} at ${again.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })}.`;
+  assert.equal((await lookForSources('r', 'q', reply(429, { error: 'week-full', lookAgainAt }))).error, words);
+});
+
 test('the limit of Look ends at the next UTC midnight', () => {
   const now = new Date('2026-12-23T23:00:00Z');
   const again = new Date('2026-12-24T00:00:00Z');
