@@ -37,7 +37,12 @@ def main():
     child = os.fork()
     if child == 0:
         os.close(master)
-        os.login_tty(slave)
+        os.setsid()
+        fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        for stream in (0, 1, 2):
+            os.dup2(slave, stream)
+        if slave > 2:
+            os.close(slave)
         os.execvp(command[0], command)
     os.close(slave)
     output = bytearray()

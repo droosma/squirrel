@@ -71,6 +71,7 @@ CTID=""
 LOG=""
 TICKER=""
 END_TEXT=""    # set when the install is done: leaving then prints it
+BACKUP_MISSING=0
 
 # tint <SGR> <text>: the text in that colour, plain with NO_COLOR.
 tint() { if [ -n "${NO_COLOR:-}" ]; then printf '%s' "$2"; else printf '\e[%sm%s\e[0m' "$1" "$2"; fi; }
@@ -488,7 +489,7 @@ find_nginx() {
         [[ "${name,,} $(sed -n 's/^tags: *//p' <<<"${config,,}")" == *nginx* ]] || continue
         address="$(sed -n 's/^net0:.*[ ,]ip=\([0-9.]*\)\/.*/\1/p' <<<"$config")"
         if [ -z "$address" ]; then
-            address="$(timeout 5 pct exec "$ctid" -- hostname -I </dev/null)" || continue
+            address="$(timeout 5 pct exec "$ctid" -- hostname -I </dev/null 2>/dev/null)" || continue
             address="$(tr ' ' '\n' <<<"$address" | grep -m 1 -E '^[0-9]+(\.[0-9]+){3}$')" || continue
         fi
         valid_ipv4 "$address" >/dev/null || continue
@@ -741,12 +742,23 @@ install_in_container() {
     fi
 }
 
+backup_missing_text() {
+    echo "The backup job was not made, the rest is installed. Add it in Datacenter > Backup (D37)."
+}
+
+installed_but_backup() {
+    [ "$DRY_RUN" = 0 ] || return 0
+    touch "$WORK/setup"
+    END_TEXT="$(BACKUP_MISSING=1 end_text)"
+    CHANGING=0
+}
+
 # A Proxmox backup job for the container (D37). The backups hold secrets: keep them on trusted storage.
 backup_job() {
     case "$var_backup" in
         y | Y | yes)
             pve pvesh create /cluster/backup --vmid "$CTID" --schedule "$var_backup_schedule" --storage "$var_backup_storage" \
-                --mode snapshot --compress zstd --prune-backups "keep-daily=7,keep-weekly=4" --enabled 1 --comment "$APP LXC $CTID" ;;
+                --mode snapshot --compress zstd --prune-backups "keep-daily=7,keep-weekly=4" --enabled 1 --comment "$APP LXC $CTID" || { BACKUP_MISSING=1; backup_missing_text; } ;;
         *) echo "No backup job. Create one later in Datacenter > Backup (D37)." ;;
     esac
 }
@@ -1262,6 +1274,7 @@ install_with_progress() {
     step 0 select_template
     step 1 build_container
     step 2 install_keeping_key
+    case "$var_backup" in y | Y | yes) installed_but_backup ;; esac
     step 3 backup_job
     ticker_stop
     exec 1>&3 2>&4
@@ -1284,6 +1297,11 @@ end_text() {
         echo "Open the address and enter the key to set it up:"
         echo
         sed -n 's/^ *\(Address:\|Key:\) */\1 /p' "$WORK/setup"
+        echo
+    fi
+    if [ "$BACKUP_MISSING" = 1 ]; then
+        backup_missing_text
+        if [ -n "$LOG" ]; then echo "Details: $LOG"; fi
         echo
     fi
     echo "Point nginx at the container address, port $SQUIRREL_PORT."
@@ -1319,6 +1337,7 @@ run_install() {
     build_container
     msg "Installing $APP in LXC $CTID"
     install_in_container
+    case "$var_backup" in y | Y | yes) installed_but_backup ;; esac
     backup_job
 }
 

@@ -459,6 +459,8 @@ check "160 the ticker of a step that ends at once stops" ticker_stops
 #   CT_JOBS       the JSON of the backup jobs
 #   CT_FREE       available memory in KiB
 #   CT_INSTALL    fail, wait, nolink or network      what the installer does, or a network that does not come up
+#   CT_UNREADABLE a backup storage that pvesm cannot list
+#   CT_JOB_CREATE fail or wait                       what pvesh does when it creates the backup job
 
 menu_stubs="$TMP/menu-stubs"
 mkdir -p "$menu_stubs"
@@ -475,7 +477,7 @@ case "$1" in
         case "$*" in
             *"test -e"*) [ "$(field "$2" 5)" != - ] ;;
             *VERSION*) field "$2" 5 ;;
-            *"hostname -I"*) echo "fd00::23 10.0.0.23 172.17.0.1 " ;;
+            *"hostname -I"*) echo "hostname-noise" >&2; echo "fd00::23 10.0.0.23 172.17.0.1 " ;;
             *getent*) [ "$CT_INSTALL" != network ] || sleep 30 ;;
             *--answers*)
                 echo "==> Installing packages"
@@ -500,6 +502,7 @@ case "$1 $*" in
     status*"--content backup"*) echo "$head_line"; while read -r name type; do [ -z "$name" ] || echo "$name $type active 0 0 104857600 0%"; done <<<"$CT_BACKUPS" ;;
     status*) echo "$head_line"; echo "local dir active 0 0 104857600 0%" ;;
     list*)
+        [ "$2" != "$CT_UNREADABLE" ] || exit 1
         echo "Volid Format Type Size VMID"
         case " $CT_OLD " in *" ${*: -1} "*) echo "$2:backup/vzdump-lxc-${*: -1}.tar.zst tar.zst backup 1 ${*: -1}" ;; esac ;;
 esac
@@ -511,6 +514,11 @@ case "$*" in
     "get /cluster/nextid") echo 105 ;;
     "get /cluster/nextid --vmid 100") exit 1 ;;
     "get /cluster/backup "*) echo "$CT_JOBS" ;;
+    "create /cluster/backup "*)
+        case "$CT_JOB_CREATE" in
+            fail) echo "500 storage does not exist" >&2; exit 2 ;;
+            wait) sleep 30 ;;
+        esac ;;
 esac
 STUB
 cat > "$menu_stubs/pveam" <<'STUB'
@@ -548,11 +556,11 @@ stty -a > "$STTY_AFTER"
 exit "$rc"
 STUB
 export STTY_BEFORE="$TMP/stty.before" STTY_AFTER="$TMP/stty.after" SCREEN="$TMP/screen.bin"
-export CT_LIST="$TMP/ct.list" CT_ROOTDIR CT_BACKUPS CT_OLD CT_JOBS CT_FREE CT_INSTALL
+export CT_LIST="$TMP/ct.list" CT_ROOTDIR CT_BACKUPS CT_OLD CT_JOBS CT_FREE CT_INSTALL CT_UNREADABLE CT_JOB_CREATE
 
 defaults() {
     echo "101 running npm web;nginxproxymanager - 10.0.0.7" > "$CT_LIST"
-    CT_ROOTDIR="local-lvm 52428800" CT_BACKUPS="local dir" CT_OLD="" CT_JOBS="[]" CT_FREE=8388608 CT_INSTALL=""
+    CT_ROOTDIR="local-lvm 52428800" CT_BACKUPS="local dir" CT_OLD="" CT_JOBS="[]" CT_FREE=8388608 CT_INSTALL="" CT_UNREADABLE="" CT_JOB_CREATE=""
     ROWS=24 COLS=80 MENU_ENV=() MENU_ARGS=()
 }
 
@@ -714,6 +722,13 @@ press "$first" "$enter" "${done_screen[@]}"
 chosen_with_backups() { installed && as_created '^pct create 105 ' && shows 'Id 105 has backups: they mix' && ! grep -q 'so it is skipped' <<<"$out"; }
 check "127b a chosen id with backups: a warning, not a skip" chosen_with_backups
 
+defaults
+CT_BACKUPS="local dir
+offsite dir" CT_UNREADABLE=offsite
+press "$first" "$enter" "${done_screen[@]}"
+unread() { installed && as_created '^pct create 105 ' && shows 'The backups on storage offsite could not be read.'; }
+check "127c a backup storage that cannot be read: a note, the install goes on" unread
+
 # nginx: found; none; two; a container that does not answer.
 defaults
 echo "101 running web web -  10.0.0.7" > "$CT_LIST"
@@ -722,7 +737,7 @@ asked() { installed && shows '10.0.0.1, app port'; }
 check "128 no nginx: it is asked before the proposal" asked
 echo "101 running npm web;nginxproxymanager - dhcp" > "$CT_LIST"
 press "$first" "$enter" "${done_screen[@]}"
-from_dhcp() { installed && shows '10.0.0.23, app port' 'found in LXC 101 (npm)' && grep -q '^pct exec 101 -- hostname -I' "$PCT_LOG"; }
+from_dhcp() { installed && shows '10.0.0.23, app port' 'found in LXC 101 (npm)' && grep -q '^pct exec 101 -- hostname -I' "$PCT_LOG" && ! grep -q 'hostname-noise' "$SCREEN"; }
 check "128b an nginx container on DHCP: its first IPv4 address" from_dhcp
 printf '%s\n' "101 running npm web;nginxproxymanager - 10.0.0.7" "102 running nginx-two web - 10.0.0.8" "103 stopped nginx web - 10.0.0.9" > "$CT_LIST"
 press 'expect:Another address' "$down" "$enter" "$first" "$enter" "${done_screen[@]}"
@@ -785,6 +800,12 @@ MENU_ENV=(var_ctid=100)
 press
 taken() { [ "$rc" = 1 ] && [ -z "$created" ] && shows 'var_ctid is the id of an existing' && given_back; }
 check "138 a variable is checked in the menu" taken
+for bad_value in SQUIRREL_NGINX_IP=10.0.0.999 var_net=foo var_gateway=nope SQUIRREL_PORT=0 var_backup=maybe; do
+    MENU_ENV=("$bad_value")
+    press
+    refused() { [ "$rc" = 1 ] && [ -z "$created" ] && ! grep -q '^pveam download\|^pvesh create' "$PCT_LOG" && shows "error: ${bad_value%%=*} " && given_back; }
+    check "138b a bad $bad_value stops before the first change" refused
+done
 MENU_ENV=(var_net=10.1.0.5/24 SQUIRREL_GH_CLIENT_ID=gh-id)
 press 'expect:The gateway of' 'send:10.1.0.1' "$enter" 'expect:client secret' 'send:hidden-secret' "$enter" "$first" "$enter" "${done_screen[@]}"
 asked_missing() { installed && as_created 'gw=10.1.0.1' && ! grep -q 'hidden-secret' "$SCREEN" "$TMP"/logs/*; }
@@ -882,5 +903,30 @@ CT_INSTALL=network
 press "$first" "$enter" 'expect:Ctrl+C stops' 'sleep:3' "$ctrlc"
 clean_line() { [ "$rc" = 130 ] && given_back && grep -qF '  ==> Waiting for the network' "$SCREEN"; }
 check "159 a msg line is on the progress screen without colour codes" clean_line
+
+# The backup job is the last step: the container works, so the link stays.
+job_missing() {
+    local after; after="$(tail_of)"
+    [ "$rc" = 0 ] && given_back && link_last && grep -q '^pvesh create /cluster/backup' "$PCT_LOG" \
+        && grep -q 'The backup job was not made, the rest is installed' <<<"$after" && ! grep -q 'install failed\|pct destroy' <<<"$out"
+}
+defaults
+CT_BACKUPS="tower pbs" CT_JOB_CREATE=fail
+press "$first" "$enter" "${done_screen[@]}"
+check "160 the backup job fails: a warning and the setup link" job_missing
+defaults
+CT_BACKUPS="tower pbs" CT_JOB_CREATE="wait"
+press "$first" "$enter" 'expect:[ >> ] Set the backup job' 'sleep:2' "$ctrlc"
+check "161 Ctrl+C in the backup job: the setup link stays" job_missing
+defaults
+CT_BACKUPS="tower pbs" CT_JOB_CREATE=fail MENU_ENV=(TERM=dumb)
+press "${text_run[@]}"
+job_missing_text() { [ "$rc" = 0 ] && shows 'The backup job was not made' 'open the setup link above' 'then type: update' && given_back; }
+check "162 text questions: the backup job fails, the install still ends well" job_missing_text
+defaults
+CT_BACKUPS="tower pbs" CT_JOB_CREATE="wait" MENU_ENV=(TERM=dumb)
+press "${text_run[@]}" 'expect:link works' 'sleep:3' "$ctrlc"
+job_stopped_text() { [ "$rc" = 0 ] && shows 'The backup job was not made' && ! grep -q 'nothing changed\|pct destroy' <<<"$out" && given_back; }
+check "163 text questions: Ctrl+C in the backup job" job_stopped_text
 
 exit "$fail"
