@@ -5,7 +5,7 @@
 import { itemHref } from './lib/ask.js';
 import { isHttpUrl } from './lib/capture.js';
 import { link, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
-import { getResearch, startResearch, stateWords } from './lib/research.js';
+import { declineWeb, getResearch, hasWeb, startResearch, stateWords } from './lib/research.js';
 import { mountAir } from './lib/scene.js';
 import { getTopic, hasResearch, isBusy, LIST_GROUPS, listTopics, orderTopics, requestDigest } from './lib/topics.js';
 import { showChat } from './research-chat.js';
@@ -14,6 +14,7 @@ import { openQuestionDialog, showResearch } from './research.js';
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 2000;
 const id = new URLSearchParams(location.search).get('id');
+let webSearch = true; // false for a server that is older than the search for new sources
 
 startServiceWorker();
 mountAir(document.querySelector('header'));
@@ -40,6 +41,7 @@ async function showList() {
     const supported = hasResearch(body.topics);
     const topics = supported ? orderTopics(body.topics) : body.topics;
     const researches = await Promise.all(topics.map((topic) => (topic.researchId ? getResearch(topic.researchId) : null)));
+    webSearch = hasWeb(researches);
     const busy = isBusy(body.digestRun);
     button.disabled = busy;
     $('topics-status').textContent = busy ? 'Building the digest...' : body.topics.length === 0 ? 'No topics yet.' : '';
@@ -96,8 +98,12 @@ function openNewResearch({ opener, topic }) {
     opener,
     note: topic && `About the topic “${topic.name}”`,
     submit: 'Start research',
-    send: (question) => startResearch({ question, topicId: topic?.id }),
-    done: (research) => location.assign(`/topics.html?id=${encodeURIComponent(research.topicId)}`),
+    web: webSearch,
+    send: (question, web) => startResearch({ question, topicId: topic?.id, web }),
+    done: (research) => {
+      if (research.web === false) declineWeb(research.id, true);
+      location.assign(`/topics.html?id=${encodeURIComponent(research.topicId)}`);
+    },
   });
 }
 

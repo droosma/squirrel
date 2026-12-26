@@ -1,0 +1,1 @@
+- The research page shows each new source that Squirrel found as a card with "Keep" and "Skip", has "Look" at each open question and says when it looks again. The start dialog and the research menu switch the search on the web on or off. (#829)

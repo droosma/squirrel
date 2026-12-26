@@ -48,7 +48,7 @@ beforeEach(async () => {
     topic('s2', '3D printing', 'proposed'),
     topic('r1', 'AI at home', 'active'),
   ];
-  mock.state.research = [{ id: 'res1', topicId: 'r1', name: 'AI at home', question: 'Can I run a useful AI model at home?', status: 'running', stopped: false, answer: null, citations: [], findings: [], questions: [], sources: [], updatedAt: null, error: null }];
+  mock.state.research = [{ id: 'res1', topicId: 'r1', name: 'AI at home', question: 'Can I run a useful AI model at home?', status: 'running', stopped: false, answer: null, citations: [], findings: [], questions: [], sources: [], updatedAt: null, error: null, web: true, nextLookAt: null, suggestions: [] }];
   await view(390);
   await emulate('light');
 });
@@ -75,7 +75,7 @@ test('New research sends the question and opens the page of the research', async
   await click('#new-research');
   await ask('What is a good home server?');
   await p.waitFor(`location.search === '?id=topic5' && document.getElementById('topic-name').textContent === 'What is a good home server'`, { what: 'the research page' });
-  assert.deepEqual(posts(), [{ question: 'What is a good home server?' }]);
+  assert.deepEqual(posts(), [{ question: 'What is a good home server?', web: true }]);
 });
 
 test('Research this sends the topic of the suggestion and opens its page', async () => {
@@ -83,7 +83,7 @@ test('Research this sends the topic of the suggestion and opens its page', async
   await click(SUGGESTION);
   await ask('How do good teams learn?');
   await p.waitFor(`location.search === '?id=s1' && document.getElementById('topic-name').textContent === 'Learning from mistakes'`, { what: 'the research page' });
-  assert.deepEqual(posts(), [{ question: 'How do good teams learn?', topicId: 's1' }]);
+  assert.deepEqual(posts(), [{ question: 'How do good teams learn?', topicId: 's1', web: true }]);
 });
 
 test('Research this on an active topic without research sends its topicId', async () => {
@@ -93,7 +93,39 @@ test('Research this on an active topic without research sends its topicId', asyn
   await click('[data-topic="a1"]');
   await ask('Which lock do I need?');
   await p.waitFor(`location.search === '?id=a1' && document.getElementById('topic-name').textContent === 'Distributed systems'`, { what: 'the research page' });
-  assert.deepEqual(posts(), [{ question: 'Which lock do I need?', topicId: 'a1' }]);
+  assert.deepEqual(posts(), [{ question: 'Which lock do I need?', topicId: 'a1', web: true }]);
+});
+
+const SWITCH = `document.querySelector('.research-dialog [role="switch"]')`;
+
+test('the dialog names the three places before research starts, and the switch is on', async () => {
+  await open();
+  await click('#new-research');
+  assert.equal(await p.evaluate(`${SWITCH}.checked`), true);
+  assert.equal(await p.evaluate(`${SWITCH}.closest('label').textContent`), 'Also look for new sources on the web');
+  assert.equal(await p.evaluate(`document.getElementById(${SWITCH}.getAttribute('aria-describedby')).textContent`), 'Search words go to Hacker News, GitHub and arXiv. You decide what counts.');
+  assert.equal(await p.evaluate(`document.getElementById('research-web-note').checkVisibility()`), true);
+  assert.deepEqual(posts(), []);
+});
+
+test('the switch off starts research without the search, and the page does not ask again', async () => {
+  await open();
+  await click('#new-research');
+  await p.evaluate(`${SWITCH}.click()`);
+  await ask('What is a good home server?');
+  await p.waitFor(`location.search === '?id=topic5' && document.querySelector('#research .research-state-line') !== null && document.querySelector('#research h1').textContent !== ''`, { what: 'the research page' });
+  assert.deepEqual(posts(), [{ question: 'What is a good home server?', web: false }]);
+  assert.equal(await p.evaluate(`document.querySelector('.web-ask').checkVisibility()`), false);
+});
+
+test('a server without web has no switch in the dialog', async () => {
+  delete mock.state.research[0].web;
+  await open();
+  await click('#new-research');
+  assert.equal(await p.evaluate(`${SWITCH}`), null);
+  await ask('What is a good home server?');
+  await p.waitFor(`location.search === '?id=topic5'`, { what: 'the research page' });
+  assert.deepEqual(posts(), [{ question: 'What is a good home server?' }]);
 });
 
 test('an empty question keeps the dialog, puts the focus in the field and says why', async () => {

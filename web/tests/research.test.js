@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addOpenQuestion, changeResearch, citedParts, followMessages, followResearch, getResearch, IDLE_POLL_MS, kindWords, missingAnswer, NO_SOURCES, numberSources,
-  keepAnswer, kindTone, POLL_MS, questionProblem, readMessages, readResearch, readSource, sendMessage, startingQuestions, startResearch, stateLine, stateWords, unlistedCitations, updatedWords,
+  addOpenQuestion, changeResearch, citedParts, followMessages, followResearch, getResearch, IDLE_POLL_MS, kindWords, missingAnswer, NO_SOURCES, numberSources, keepAnswer, kindTone, POLL_MS, questionProblem, readMessages, readResearch, readSource, sendMessage, startingQuestions, startResearch, stateLine, stateWords, unlistedCitations, updatedWords, lookDay, hasWeb, placeName, itemStatusWords, unreadable, declineWeb, webDeclined, keepSource, skipSource, lookForSources, lookAgainWords,
 } from '../lib/research.js';
 import { hasResearch, orderTopics } from '../lib/topics.js';
 
@@ -282,4 +281,72 @@ test('the update line says today, yesterday or the date, by the local day', () =
   assert.equal(line(new Date(2026, 11, 31, 0, 0)), 'Updated yesterday, from 5 sources');
   const older = new Date(2026, 11, 30, 23, 59);
   assert.equal(line(older), `Updated ${older.toLocaleDateString()}, from 5 sources`);
+});
+
+test('the state line names the day of the next look, only for a ready research with the search on', () => {
+  const now = new Date(2026, 11, 23, 12); // a Wednesday
+  const research = { status: 'ready', stopped: false, answer: 'A', web: true, nextLookAt: new Date(2026, 11, 27, 9).toISOString() };
+  assert.equal(stateLine(research, { now }), 'Answer ready · Looks for more on Sunday');
+  assert.equal(stateLine({ ...research, answer: null }, { now }), 'Up to date · Looks for more on Sunday');
+  assert.equal(stateLine({ ...research, web: false }, { now }), 'Answer ready');
+  assert.equal(stateLine({ ...research, nextLookAt: null }, { now }), 'Answer ready');
+  assert.equal(stateLine({ ...research, status: 'running' }, { now }), 'Working on it. This is the last answer.');
+  assert.equal(lookDay(new Date(2026, 11, 20).toISOString(), now), 'today');
+  assert.equal(lookDay(new Date(2026, 11, 23, 18).toISOString(), now), 'today');
+});
+
+test('after Keep the state line says that the answer is being renewed, unless the run waits or failed', () => {
+  const research = { status: 'ready', stopped: false, answer: 'A' };
+  assert.equal(stateLine(research, { renewing: true }), 'Renewing the answer with the new link. This is the last answer.');
+  assert.equal(stateLine({ ...research, answer: null, status: 'pending' }, { renewing: true }), 'Renewing the answer with the new link');
+  assert.equal(stateLine({ ...research, status: 'failed' }, { renewing: true }), 'Stopped with an error. This is the last answer.');
+  assert.equal(stateLine({ ...research, stopped: true }, { renewing: true }), 'Stopped. The answer is not renewed.');
+});
+
+test('a server is without web only when it sends research without the field', () => {
+  assert.equal(hasWeb([]), true);
+  assert.equal(hasWeb([null]), true);
+  assert.equal(hasWeb([{ web: false }]), true);
+  assert.equal(hasWeb([{ id: 'r' }, null]), false);
+});
+
+test('a place and the status of a kept item show as words, an unknown value as it is', () => {
+  assert.deepEqual(['hackernews', 'github', 'arxiv', 'lobsters'].map(placeName), ['Hacker News', 'GitHub', 'arXiv', 'lobsters']);
+  assert.equal(itemStatusWords('captured'), 'Waiting to be read');
+  assert.equal(itemStatusWords('odd'), 'odd');
+  assert.equal(unreadable('failed'), true);
+  assert.equal(unreadable('captured'), false);
+});
+
+test('a no to the search is remembered for one research', () => {
+  const kept = new Map();
+  const storage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) };
+  declineWeb('a', true, storage);
+  assert.equal(webDeclined('a', storage), true);
+  assert.equal(webDeclined('b', storage), false);
+  declineWeb('a', false, storage);
+  assert.equal(webDeclined('a', storage), false);
+});
+
+const reply = (status, body) => async () => new Response(body === undefined ? null : JSON.stringify(body), { status });
+
+test('keep, skip and look post to their routes and give a text for each refusal', async () => {
+  const calls = [];
+  const record = (status, body) => async (url, init) => { calls.push([init.method, url]); return reply(status, body)(); };
+  assert.deepEqual(await keepSource('r', 's', record(200, { itemId: 'i' })), { body: { itemId: 'i' } });
+  assert.deepEqual(await skipSource('r', 's', record(204)), { body: null });
+  assert.deepEqual(await lookForSources('r', 'q', record(202, { state: 'looking' })), { body: { state: 'looking' } });
+  assert.deepEqual(calls, [['POST', '/api/research/r/suggestions/s/keep'], ['POST', '/api/research/r/suggestions/s/skip'], ['POST', '/api/research/r/questions/q/look']]);
+  assert.deepEqual(await keepSource('r', 's', reply(500, {})), { error: 'Could not keep it. Try again.' });
+  assert.equal((await skipSource('r', 's', reply(409, { error: 'already-decided' }))).error, 'This source was already kept or skipped.');
+  assert.equal((await lookForSources('r', 'q', reply(404, {}))).error, 'That question is not there any more.');
+  assert.equal((await lookForSources('r', 'q', reply(409, { error: 'web-off' }))).error, 'The search on the web is off.');
+  assert.match((await lookForSources('r', 'q', reply(429, { error: 'too-many-looks' }))).error, /^You used “Look” 10 times today\. It works again (today|tomorrow) at \d/);
+});
+
+test('the limit of Look ends at the next UTC midnight', () => {
+  const now = new Date('2026-12-23T23:00:00Z');
+  const again = new Date('2026-12-24T00:00:00Z');
+  const day = again.toDateString() === now.toDateString() ? 'today' : 'tomorrow';
+  assert.equal(lookAgainWords(now), `You used “Look” 10 times today. It works again ${day} at ${again.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })}.`);
 });
