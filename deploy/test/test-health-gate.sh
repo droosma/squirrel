@@ -118,7 +118,7 @@ stopped_update_case() {
     # After the stop, the jq that writes the state gets the signal too.
     printf '#!/bin/sh\n[ ! -e "%s/stopped" ] || kill -TERM $$\nexec "%s" "$@"\n' "$t" "$(command -v jq)" > "$t/bin/jq"
     chmod 0755 "$t/bin/jq"
-    (
+    { (
         eval "$(sed '$d' squirrel.sh)"
         set +u
         PATH="$t/bin:$PATH"
@@ -127,7 +127,7 @@ stopped_update_case() {
         stub_update_guards "$t"
         cmd_wait_quiet() { touch "$t/stopped"; kill -TERM "$BASHPID"; }
         cmd_update --from "$t/rel.tgz" --skip-provenance
-    ) >"$t/out" 2>&1
+    ) >"$t/out" 2>&1; } 2>/dev/null
     if [ "$(jq -r '"\(.state) \(.from) \(.to)"' "$t/state.json")" != "failed 1.0.0 2.0.0" ]; then
         echo "FAIL update: a stopped update ends as failed"; sed 's/^/     /' "$t/out" "$t/state.json"; fail=1; return
     fi
