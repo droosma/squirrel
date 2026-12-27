@@ -128,6 +128,34 @@ export const headingOf = (item) => titleOf(item.displayTitle || item.title, item
 const SEEN = 'squirrel.seenLinks';
 const SEEN_MAX = 500;
 
+/** "2 of your links say it": the heading above the sentences of a learning. */
+export const sayingWords = (count) => (count === 1 ? 'One link says it' : `${count} of your links say it`);
+
+/** "The original", "About the original" or "Says it too" (capture contract: `original`, `about`). */
+export function roleWords(source, sources) {
+  if (source.original) return 'The original';
+  const original = list(sources).find((s) => s.original);
+  return original && source.about === original.itemId ? 'About the original' : 'Says it too';
+}
+
+/** The line about real sources, or null when each link is one. A link that mentions another one only repeats it. */
+export function realSourceWords(sources) {
+  const all = list(sources);
+  const repeats = all.filter((s) => s.about);
+  const real = Math.max(1, all.length - repeats.length);
+  if (real >= all.length) return null;
+  const targets = new Set(repeats.map((s) => s.about));
+  const target = targets.size === 1 ? all.find((s) => s.itemId === repeats[0].about) : null;
+  const what = target ? `the ${kindOf(target.sourceType, target.url)}` : 'the others';
+  const one = repeats.length === 1;
+  const who = one ? `the ${kindOf(repeats[0].sourceType, repeats[0].url)}` : `${repeats.length} links`;
+  if (real === 1) return `One real source: ${who} ${one ? 'talks' : 'talk'} about ${what}.`;
+  return `${real} real sources: ${one ? who.replace('the ', 'one ') : who} only ${one ? 'repeats' : 'repeat'} ${what}.`;
+}
+
+/** "reel · Ada" under the sentence of a link. */
+export const bylineOf = ({ sourceType, url, creator }) => [kindOf(sourceType, url), textOr(creator, hostOf(url))].filter(Boolean).join(' · ');
+
 /** True the first time this browser opens the link. It notes the opening, when the browser lets it. */
 export function firstOpening(id, storage) {
   let seen;
