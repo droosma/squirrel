@@ -1175,10 +1175,13 @@ INSERT INTO captures (id, schema_version, url, source_type, status, captured_at,
 INSERT INTO topics (id, provider, user_id, name, name_key, kind, state, created_at, updated_at) VALUES ('topic-881', 'github', '42', 'Move', 'move-881', 'topic', 'active', now(), now());
 INSERT INTO researches (id, owner_provider, owner_user_id, topic_id, question, status, stopped, citations, run_queued, run_again, created_at) VALUES ('research-881', 'github', '42', 'topic-881', 'Does it move?', 'done', false, '[]', false, false, now());
 INSERT INTO research_findings (id, research_id, text, citations, kind, origin, position, created_at, why) VALUES ('finding-881', 'research-881', 'It moves [1]', jsonb_build_array('moved-1'), 'one-source', 'model', 0, now(), 'The export holds it');
+INSERT INTO learnings (id, owner_provider, owner_user_id, text, why, text_item_id, created_at) VALUES ('learning-881', 'github', '42', 'It moves', 'The export holds it', 'moved-1', now()), ('learning-882', 'github', '42', 'It stays', 'The export holds it', 'moved-2', now());
+INSERT INTO learning_sources (learning_id, item_id, text, why, position, added_at) VALUES ('learning-881', 'moved-1', 'It moves', 'The export holds it', 0, now()), ('learning-882', 'moved-2', 'It stays', 'The export holds it', 0, now());
+INSERT INTO learning_pairs (owner_provider, owner_user_id, a_id, b_id, state) VALUES ('github', '42', 'learning-881', 'learning-882', 'different');
 INSERT INTO access_tokens (id, provider, user_id, name, hash, created_at, expires_at) VALUES ('token-881', 'github', '42', 'extension', 'hash-881', now(), now() + interval '30 days');
 INSERT INTO queue_jobs (item_id, reason, attempts, lease_token, visible_at) VALUES ('leased-881', 'captured', 1, gen_random_uuid(), now() + interval '1 hour');
 INSERT INTO worker_heartbeats (worker, beat_at) VALUES ('old-server-881', now());"
-numbers() { pg "SELECT concat_ws(' ', (SELECT count(*) FROM captures), (SELECT count(*) FROM topics), (SELECT count(*) FROM users), (SELECT count(*) FROM researches), (SELECT count(*) FROM access_tokens))"; }
+numbers() { pg "SELECT concat_ws(' ', (SELECT count(*) FROM captures), (SELECT count(*) FROM topics), (SELECT count(*) FROM users), (SELECT count(*) FROM researches), (SELECT count(*) FROM access_tokens), (SELECT count(*) FROM learnings), (SELECT count(*) FROM learning_sources), (SELECT count(*) FROM learning_pairs))"; }
 a_numbers="$(numbers)"
 transfer="$(mktemp -d)"
 # to_b <file in A or B> <name>: copies a file of server $LXC to /root/<name> on B.
@@ -1404,7 +1407,7 @@ lxc "rm /usr/local/sbin/systemctl"
 echo "--- squirrel-import (exit $import_rc)"; printf '%s\n' "$import_output"; echo "---"
 check "import: exit 0" [ "$import_rc" = 0 ]
 check "import: shows the export and this server" grep -qE '^Items +2 +0$' <<< "$import_output"
-check "import: B has the items, topics, users, research and tokens of A ($a_numbers)" [ "$(numbers)" = "$a_numbers" ]
+check "import: B has the items, topics, users, research, tokens and learnings of A ($a_numbers)" [ "$(numbers)" = "$a_numbers" ]
 check "import: a finding keeps its reason" [ "$(pg "SELECT why FROM research_findings WHERE id = 'finding-881'")" = 'The export holds it' ]
 check "import: the admin" [ "$(pg "SELECT user_id FROM users WHERE role = 'admin'")" = 42 ]
 check "import: the job that ran on A can start again" [ "$(pg "SELECT count(*) FROM queue_jobs WHERE item_id = 'leased-881' AND visible_at > now() + interval '30 minutes'")" = 0 ]
@@ -1469,7 +1472,7 @@ older() {
     local out
     out="$(import "$password
 replace" "--replace /root/older.squirrel")" || { echo "$out"; return 1; }
-    if [ "$(numbers)" != "1 0 1 0 0" ] || [ "$(pg 'SELECT count(*) FROM "__EFMigrationsHistory" WHERE migration_id COLLATE "C" > '"'$before_last'")" != 1 ] || ! healthy || ! same_schema; then
+    if [ "$(numbers)" != "1 0 1 0 0 0 0 0" ] || [ "$(pg 'SELECT count(*) FROM "__EFMigrationsHistory" WHERE migration_id COLLATE "C" > '"'$before_last'")" != 1 ] || ! healthy || ! same_schema; then
         echo "$out"; return 1
     fi
 }
@@ -1603,7 +1606,7 @@ unlock_table
 check "app import: a second try without a new upload is 202" [ "$(start_import "$transfer_password")" = 202 ]
 read -r a_items _ a_users _ <<< "$a_numbers"
 check "app import: the state ends as done with the numbers" state_is import ".state == \"done\" and .items == $a_items and .users == $a_users"
-check "app import: B has the items, topics, users, research and tokens of A ($a_numbers)" [ "$(numbers)" = "$a_numbers" ]
+check "app import: B has the items, topics, users, research, tokens and learnings of A ($a_numbers)" [ "$(numbers)" = "$a_numbers" ]
 check "app import: the upload is gone" lxc "[ ! -e /var/lib/squirrel/transfer/import.squirrel ]"
 for _ in $(seq 30); do healthy >/dev/null 2>&1 && break; sleep 2; done
 check "app import: the setup port stays open until the browser has the result" lxc "[ -e /etc/nftables.d/squirrel-setup.nft ]"

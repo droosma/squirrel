@@ -18,7 +18,7 @@ public static class AdapterServices
     /// InMemory and Postgres also register IReadingQueueStore (D104).
     /// InMemory and Postgres also register IAskStore (D108).
     /// InMemory and Postgres also register IResearchStore (D809).
-    /// InMemory also registers ILearningStore (D928).
+    /// InMemory and Postgres also register ILearningStore (D928).
     /// InMemory and Postgres also register IUserStore (D113) and IUserDataStore (D116).
     /// InMemory and Postgres also register ISettingsStore (D118).
     /// InMemory and Postgres also register ISetupStore (D124).
@@ -72,6 +72,8 @@ public static class AdapterServices
                 services.AddSingleton<IStepStore, PostgresStepStore>();
                 services.AddSingleton<IKnowledgeStore, PostgresKnowledgeStore>();
                 services.AddSingleton<IRecallStore, PostgresRecallStore>();
+                services.AddSingleton<ILearningStore>(sp => new PostgresLearningStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
+                    sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IReadingQueueStore>(sp => new PostgresReadingQueueStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
                     sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IAskStore>(sp => new PostgresAskStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),

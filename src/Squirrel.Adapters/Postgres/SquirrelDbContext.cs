@@ -15,8 +15,8 @@ namespace Squirrel.Adapters.Postgres;
 /// <summary>
 /// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, the old steps jsonb column is dropped, #23),
 /// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51),
-/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80), reading_queue (D104), asks (D108), researches with research_findings, research_questions and research_messages (D809), research_suggestions and research_looks (D824), users (D113), instance_settings with instance_settings_version (D118), setup_state (D124) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
-/// The recall search columns (D102): captures, capture_contents, claims, entities, entity_aliases and topics carry a
+/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80), reading_queue (D104), asks (D108), researches with research_findings, research_questions and research_messages (D809), research_suggestions and research_looks (D824), learnings with learning_sources and learning_pairs (D928), users (D113), instance_settings with instance_settings_version (D118), setup_state (D124) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
+/// The recall search columns (D102): captures, capture_contents, claims, entities, entity_aliases, topics and learnings carry a
 /// generated <c>search</c> tsvector column with a GIN index (migration RecallSearch). The columns are not mapped
 /// here; the recall adapter reads and writes them with raw SQL, so the previous release never sees them.
 /// </summary>
@@ -69,6 +69,12 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
     public DbSet<ResearchSuggestionRow> ResearchSuggestions => Set<ResearchSuggestionRow>();
 
     public DbSet<ResearchLookRow> ResearchLooks => Set<ResearchLookRow>();
+
+    public DbSet<LearningRow> Learnings => Set<LearningRow>();
+
+    public DbSet<LearningSourceRow> LearningSources => Set<LearningSourceRow>();
+
+    public DbSet<LearningPairRow> LearningPairs => Set<LearningPairRow>();
 
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -256,6 +262,29 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             row.ToTable("research_looks");
             row.HasKey(l => l.Id);
             row.HasIndex(l => new { l.OwnerProvider, l.OwnerUserId, l.LookedAt });
+        });
+
+        modelBuilder.Entity<LearningRow>(row =>
+        {
+            row.ToTable("learnings");
+            row.HasKey(l => l.Id);
+            row.HasIndex(l => new { l.OwnerProvider, l.OwnerUserId });
+        });
+        modelBuilder.Entity<LearningSourceRow>(row =>
+        {
+            row.ToTable("learning_sources");
+            row.HasKey(s => new { s.LearningId, s.ItemId });
+            row.HasOne<LearningRow>().WithMany().HasForeignKey(s => s.LearningId).OnDelete(DeleteBehavior.Cascade);
+            row.HasOne<CaptureItem>().WithMany().HasForeignKey(s => s.ItemId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<LearningPairRow>(row =>
+        {
+            row.ToTable("learning_pairs");
+            row.HasKey(p => new { p.AId, p.BId });
+            row.HasOne<LearningRow>().WithMany().HasForeignKey(p => p.AId).OnDelete(DeleteBehavior.Cascade);
+            row.HasOne<LearningRow>().WithMany().HasForeignKey(p => p.BId).OnDelete(DeleteBehavior.Cascade);
+            row.HasIndex(p => new { p.OwnerProvider, p.OwnerUserId });
+            row.HasIndex(p => p.ReasonItemId);
         });
 
         // The knowledge model (D80). New tables only. Names are matched on the lower-case key; prefix indexes use text_pattern_ops (no pg_trgm, D81).

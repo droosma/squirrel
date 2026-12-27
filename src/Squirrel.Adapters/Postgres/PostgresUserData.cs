@@ -22,6 +22,8 @@ public sealed class PostgresUserDataStore(IDbContextFactory<SquirrelDbContext> f
         // statements below see what was written under them. A later hold waits for the commit and finds no item.
         await db.Database.ExecuteSqlAsync($"SELECT id FROM captures WHERE owner_provider = {provider} AND owner_user_id = {userId} FOR UPDATE", ct);
 
+        await db.Database.ExecuteSqlAsync($"""SELECT id FROM learnings WHERE owner_provider = {provider} AND owner_user_id = {userId} ORDER BY id COLLATE "C" FOR UPDATE""", ct);
+
         // The jobs first: they name their item, ask, research, message or digest run, and the queue has no owner column.
         await db.QueueJobs.Where(j =>
                 (j.Kind == null && captures.Any(c => c.Id == j.ItemId))
@@ -32,6 +34,7 @@ public sealed class PostgresUserDataStore(IDbContextFactory<SquirrelDbContext> f
                 || (j.Kind == JobKinds.ResearchLook && (researches.Any(r => r.Id == j.ItemId) || questions.Any(q => q.Id == j.ItemId))))
             .ExecuteDeleteAsync(ct);
 
+        await db.Learnings.Where(l => l.OwnerProvider == provider && l.OwnerUserId == userId).ExecuteDeleteAsync(ct);
         // Claims before entities: a claim refers to its subject. Aliases go with their entity.
         await db.Links.Where(l => l.Provider == provider && l.UserId == userId).ExecuteDeleteAsync(ct);
         await db.Claims.Where(c => c.Provider == provider && c.UserId == userId).ExecuteDeleteAsync(ct);

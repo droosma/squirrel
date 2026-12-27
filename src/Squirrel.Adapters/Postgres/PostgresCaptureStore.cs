@@ -168,7 +168,7 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
     public async Task<bool> DeleteAsync(OwnerScope scope, string id, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        return await db.Captures.Where(ScopeFilter(scope)).Where(c => c.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
+        return await PostgresLearningStore.DeleteItemAsync(db, id, db.Captures.Where(ScopeFilter(scope)).Where(c => c.Id == id), cancellationToken);
     }
 
     /// <summary>

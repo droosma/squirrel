@@ -427,6 +427,147 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.ToTable("instance_settings", (string)null);
                 });
 
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.LearningPairRow", b =>
+                {
+                    b.Property<string>("AId")
+                        .HasColumnType("text")
+                        .HasColumnName("a_id");
+
+                    b.Property<string>("BId")
+                        .HasColumnType("text")
+                        .HasColumnName("b_id");
+
+                    b.Property<string>("OwnerProvider")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("owner_provider");
+
+                    b.Property<string>("OwnerUserId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<string>("ReasonItemId")
+                        .HasColumnType("text")
+                        .HasColumnName("reason_item_id");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("state");
+
+                    b.HasKey("AId", "BId")
+                        .HasName("pk_learning_pairs");
+
+                    b.HasIndex("BId")
+                        .HasDatabaseName("ix_learning_pairs_b_id");
+
+                    b.HasIndex("ReasonItemId")
+                        .HasDatabaseName("ix_learning_pairs_reason_item_id");
+
+                    b.HasIndex("OwnerProvider", "OwnerUserId")
+                        .HasDatabaseName("ix_learning_pairs_owner_provider_owner_user_id");
+
+                    b.ToTable("learning_pairs", (string)null);
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.LearningRow", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset?>("DoneAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("done_at");
+
+                    b.Property<string>("How")
+                        .HasColumnType("text")
+                        .HasColumnName("how");
+
+                    b.Property<string>("OwnerProvider")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("owner_provider");
+
+                    b.Property<string>("OwnerUserId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("text");
+
+                    b.Property<string>("TextItemId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("text_item_id");
+
+                    b.Property<string>("Why")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("why");
+
+                    b.HasKey("Id")
+                        .HasName("pk_learnings");
+
+                    b.HasIndex("OwnerProvider", "OwnerUserId")
+                        .HasDatabaseName("ix_learnings_owner_provider_owner_user_id");
+
+                    b.ToTable("learnings", (string)null);
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.LearningSourceRow", b =>
+                {
+                    b.Property<string>("LearningId")
+                        .HasColumnType("text")
+                        .HasColumnName("learning_id");
+
+                    b.Property<string>("ItemId")
+                        .HasColumnType("text")
+                        .HasColumnName("item_id");
+
+                    b.Property<DateTimeOffset>("AddedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("added_at");
+
+                    b.Property<string>("How")
+                        .HasColumnType("text")
+                        .HasColumnName("how");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer")
+                        .HasColumnName("position");
+
+                    b.Property<string>("Quote")
+                        .HasColumnType("text")
+                        .HasColumnName("quote");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("text");
+
+                    b.Property<string>("Why")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("why");
+
+                    b.HasKey("LearningId", "ItemId")
+                        .HasName("pk_learning_sources");
+
+                    b.HasIndex("ItemId")
+                        .HasDatabaseName("ix_learning_sources_item_id");
+
+                    b.ToTable("learning_sources", (string)null);
+                });
+
             modelBuilder.Entity("Squirrel.Adapters.Postgres.LinkRow", b =>
                 {
                     b.Property<long>("Id")
@@ -1383,6 +1524,40 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .WithMany()
                         .HasForeignKey("MergedInto")
                         .HasConstraintName("fk_entities_entities_merged_into");
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.LearningPairRow", b =>
+                {
+                    b.HasOne("Squirrel.Adapters.Postgres.LearningRow", null)
+                        .WithMany()
+                        .HasForeignKey("AId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_learning_pairs_learnings_a_id");
+
+                    b.HasOne("Squirrel.Adapters.Postgres.LearningRow", null)
+                        .WithMany()
+                        .HasForeignKey("BId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_learning_pairs_learnings_b_id");
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.LearningSourceRow", b =>
+                {
+                    b.HasOne("Squirrel.Core.CaptureItem", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_learning_sources_captures_item_id");
+
+                    b.HasOne("Squirrel.Adapters.Postgres.LearningRow", null)
+                        .WithMany()
+                        .HasForeignKey("LearningId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_learning_sources_learnings_learning_id");
                 });
 
             modelBuilder.Entity("Squirrel.Adapters.Postgres.LinkRow", b =>

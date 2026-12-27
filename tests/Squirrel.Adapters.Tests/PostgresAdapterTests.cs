@@ -42,7 +42,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await owner.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, researches, research_findings, research_questions, research_messages, research_suggestions, research_looks, users, instance_settings, instance_settings_version, setup_state");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, researches, research_findings, research_questions, research_messages, research_suggestions, research_looks, learnings, learning_sources, learning_pairs, users, instance_settings, instance_settings_version, setup_state");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -118,7 +118,8 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
         return new UserDataStores(new PostgresUserDataStore(contexts), new PostgresCaptureStore(contexts), new PostgresContentStore(contexts),
             new PostgresStepStore(contexts), new PostgresKnowledgeStore(contexts), new PostgresReadingQueueStore(contexts, TimeProvider.System),
             new PostgresAskStore(contexts, TimeProvider.System), new PostgresResearchStore(contexts, TimeProvider.System), new PostgresAccessTokenStore(contexts),
-            new PostgresProcessingQueue(contexts));
+            new PostgresProcessingQueue(contexts))
+        { Learnings = new PostgresLearningStore(contexts, TimeProvider.System) };
     }
 
     /// <summary>#590: every table of the model with an owner column, so a new one fails here until the delete knows it.</summary>
@@ -130,7 +131,11 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
         foreach (var owner in new[] { Gone, Stays })
         {
             await users.AddAsync(new AppUser(owner.Provider, owner.UserId, null, null, UserRole.User, UserStatus.Active, DateTimeOffset.UnixEpoch), default);
-            await FillAsync(stores, owner);
+            var filled = await FillAsync(stores, owner);
+            var graph = new KnowledgeOwner(owner.Provider, owner.UserId);
+            var ids = (await stores.Learnings!.ReplaceForItemAsync(graph, filled.ItemId,
+                [new LearningEntry("A learning.", "Why.", null, null, 0), new LearningEntry("Another.", "Why.", null, null, 1)], default)).Ids;
+            await stores.Learnings.AnswerAsync(graph, ids[0], ids[1], false, default);
         }
 
         var before = await CountAsync();
@@ -144,7 +149,7 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
             output.WriteLine($"{table}: {count.Gone} -> {after[table].Gone}, {count.Stays} -> {after[table].Stays}");
         }
 
-        Assert.Equal(["access_tokens", "asks", "captures", "claims", "digest_runs", "entities", "links", "reading_queue", "research_looks", "researches", "topics", "users"], before.Keys);
+        Assert.Equal(["access_tokens", "asks", "captures", "claims", "digest_runs", "entities", "learning_pairs", "learnings", "links", "reading_queue", "research_looks", "researches", "topics", "users"], before.Keys);
         Assert.All(before.Values, count => Assert.True(count.Gone > 0 && count.Stays > 0));
         Assert.All(after, table => Assert.Equal((0L, before[table.Key].Stays), table.Value));
     }
@@ -198,6 +203,175 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
         }
 
         return counts;
+    }
+}
+
+[Trait("Backend", "Postgres")]
+public class PostgresLearningStoreTests(PostgresDatabase database, ITestOutputHelper output) : LearningStoreContract, IClassFixture<PostgresDatabase>
+{
+    private static readonly KnowledgeOwner Me = new("github", "1");
+    private static readonly CancellationToken Ct = CancellationToken.None;
+
+    protected override async Task<LearningStores> EmptyStoresAsync(TimeProvider time)
+    {
+        await database.TruncateAsync();
+        return new LearningStores(new PostgresCaptureStore(database.Contexts), new PostgresKnowledgeStore(database.Contexts),
+            new PostgresLearningStore(database.Contexts, time));
+    }
+
+    private static async Task<string> ItemAsync(ICaptureStore items, string id)
+    {
+        await items.CreateIfAbsentAsync(new CaptureItem(id, 2, "https://example.com/" + id, "Title", null, null, "web", CaptureStatus.Summarised,
+            "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z", "pwa/1", "Summary", [], [], null, "2026-12-01T00:00:00.000Z")
+        { Owner = new ItemOwner(Me.Provider, Me.UserId) }, Ct);
+        return id;
+    }
+
+    private static LearningEntry Entry(string text, string? join = null, string? ask = null) => new(text, "why " + text, null, null, 0, join, ask);
+
+    private static async Task<string> LearnAsync(LearningStores stores, string itemId, string text, string? join = null, string? ask = null) =>
+        Assert.Single((await stores.Learnings.ReplaceForItemAsync(Me, await ItemAsync(stores.Items, itemId), [Entry(text, join, ask)], Ct)).Ids);
+
+    [Fact]
+    public async Task Two_items_that_join_one_learning_at_the_same_time_give_two_sources_without_a_deadlock()
+    {
+        var stores = await EmptyStoresAsync(TimeProvider.System);
+        var id = await LearnAsync(stores, "first", "one");
+        for (var i = 0; i < 10; i++)
+        {
+            var a = await ItemAsync(stores.Items, $"a{i}");
+            var b = await ItemAsync(stores.Items, $"b{i}");
+            await using var other = await database.Contexts.CreateDbContextAsync();
+            await using var transaction = await other.Database.BeginTransactionAsync();
+            await other.Database.ExecuteSqlAsync($"SELECT id FROM learnings WHERE id = {id} FOR UPDATE");
+
+            var joins = new[] { a, b }.Select(item => Task.Run(() => stores.Learnings.ReplaceForItemAsync(Me, item, [Entry("one", id)], Ct))).ToArray();
+            Assert.NotSame(joins[0], await Task.WhenAny(joins[0], Task.Delay(TimeSpan.FromMilliseconds(100))));
+            await transaction.CommitAsync();
+            var results = await Task.WhenAll(joins).WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.All(results, result => Assert.Equal(id, Assert.Single(result.Ids)));
+        }
+
+        var page = await stores.Learnings.ListAsync(Me, new LearningQuery(LearningSorts.Heard, false, null, null), Ct);
+        Assert.Equal(1, page.Total);
+        Assert.Equal(21, Assert.Single(page.Learnings).Links);
+    }
+
+    [Fact]
+    public async Task Answers_joins_and_deletes_at_the_same_time_end_without_a_deadlock_or_a_learning_without_a_source()
+    {
+        var stores = await EmptyStoresAsync(TimeProvider.System);
+        var scope = new OwnerScope(new ItemOwner(Me.Provider, Me.UserId), false);
+        for (var i = 0; i < 15; i++)
+        {
+            var x = await LearnAsync(stores, $"x{i}", $"x{i}");
+            var y = await LearnAsync(stores, $"y{i}", $"y{i}", ask: x);
+            await LearnAsync(stores, $"z{i}", $"z{i}", ask: y);
+            var joining = await ItemAsync(stores.Items, $"j{i}");
+
+            await Task.WhenAll(
+                Task.Run(() => stores.Learnings.AnswerAsync(Me, x, y, true, Ct)),
+                Task.Run(() => stores.Learnings.ReplaceForItemAsync(Me, joining, [Entry($"y{i}", y, x)], Ct)),
+                Task.Run(() => stores.Items.DeleteAsync(scope, $"y{i}", Ct)),
+                Task.Run(() => stores.Items.DeleteAsync(scope, $"x{i}", Ct))).WaitAsync(TimeSpan.FromSeconds(30));
+        }
+
+        await using var db = await database.Contexts.CreateDbContextAsync();
+        Assert.Equal(0, await db.Database.SqlQuery<int>(
+            $"SELECT count(*)::int AS \"Value\" FROM learnings l WHERE NOT EXISTS (SELECT 1 FROM learning_sources s WHERE s.learning_id = l.id AND s.item_id = l.text_item_id)").SingleAsync());
+    }
+
+    [Fact]
+    public async Task A_call_that_waited_and_finds_another_learning_to_lock_releases_its_locks_and_locks_again()
+    {
+        var stores = await EmptyStoresAsync(TimeProvider.System);
+        var before = await LearnAsync(stores, "moving", "one");
+        var after = await LearnAsync(stores, "other", "two");
+        await using var first = await database.Contexts.CreateDbContextAsync();
+        await using var mover = await first.Database.BeginTransactionAsync();
+        await first.Database.ExecuteSqlAsync($"SELECT id FROM learnings WHERE id = {before} FOR UPDATE");
+        await using var second = await database.Contexts.CreateDbContextAsync();
+        await using var holder = await second.Database.BeginTransactionAsync();
+        await second.Database.ExecuteSqlAsync($"SELECT id FROM learnings WHERE id = {after} FOR NO KEY UPDATE");
+
+        var delete = Task.Run(() => stores.Items.DeleteAsync(new OwnerScope(new ItemOwner(Me.Provider, Me.UserId), false), "moving", Ct));
+        Assert.NotSame(delete, await Task.WhenAny(delete, Task.Delay(TimeSpan.FromMilliseconds(500))));
+        await first.Database.ExecuteSqlAsync($"UPDATE learning_sources SET learning_id = {after} WHERE learning_id = {before}");
+        await mover.CommitAsync();
+        Assert.NotSame(delete, await Task.WhenAny(delete, Task.Delay(TimeSpan.FromMilliseconds(500))));
+
+        await second.Database.ExecuteSqlAsync($"SELECT id FROM learnings WHERE id = {before} FOR UPDATE NOWAIT");
+        await holder.CommitAsync();
+        Assert.True(await delete.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.Equal("two", (await stores.Learnings.GetAsync(Me, after, Ct))!.Learning.Text);
+    }
+
+    [Fact]
+    public async Task An_item_that_the_previous_release_deletes_leaves_no_learning_without_a_source_and_no_question_of_it()
+    {
+        var stores = await EmptyStoresAsync(TimeProvider.System);
+        var kept = await LearnAsync(stores, "kept", "one");
+        var only = await LearnAsync(stores, "only", "two", ask: kept);
+        var shared = await LearnAsync(stores, "leading", "leading words");
+        await LearnAsync(stores, "second", "second words", join: shared);
+        await LearnAsync(stores, "asking", "three", ask: kept);
+        await using var db = await database.Contexts.CreateDbContextAsync();
+
+        await db.Database.ExecuteSqlAsync($"DELETE FROM captures WHERE id IN ('only', 'leading', 'asking')");
+
+        var store = stores.Learnings;
+        var page = await store.ListAsync(Me, new LearningQuery(LearningSorts.Heard, false, null, null), Ct);
+        Assert.Equal((2, 2), (page.Total, page.Learnings.Count));
+        Assert.Null(await store.GetAsync(Me, only, Ct));
+        Assert.Empty((await store.GetAsync(Me, kept, Ct))!.Asks);
+        var detail = (await store.GetAsync(Me, shared, Ct))!;
+        Assert.Equal("second words", detail.Learning.Text);
+        Assert.True(Assert.Single(detail.Sources).Original);
+        Assert.Equal(2, await db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM learnings").SingleAsync());
+        Assert.Equal(0, await db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM learning_pairs").SingleAsync());
+    }
+
+    [Fact]
+    public async Task A_page_and_the_candidates_of_2000_learnings_each_take_under_100_ms()
+    {
+        var stores = await EmptyStoresAsync(TimeProvider.System);
+        await ItemAsync(stores.Items, "new");
+        await using var db = await database.Contexts.CreateDbContextAsync();
+        await db.Database.ExecuteSqlRawAsync("""
+            INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, owner_provider, owner_user_id)
+            SELECT 'i' || n, 2, 'https://example.com/' || n, 'web', 'summarised', now(), now(), 'pwa/1', 'github', '1' FROM generate_series(1, 400) n;
+            INSERT INTO topics (id, provider, user_id, name, name_key, kind, state, created_at, updated_at)
+            VALUES ('t', 'github', '1', 'rust', 'rust', 'topic', 'active', now(), now());
+            INSERT INTO links (provider, user_id, kind, from_type, from_id, to_type, to_id, origin, source_item_id, created_at)
+            SELECT 'github', '1', 'item-topic', 'item', id, 'topic', 't', 'model', id, now() FROM captures WHERE id = 'new' OR id LIKE 'i%';
+            INSERT INTO learnings (id, owner_provider, owner_user_id, text, why, how, text_item_id, created_at)
+            SELECT 'l' || n, 'github', '1', 'Guard the hooks of rule ' || n, 'Because a rule without a check is lost.', 'Run the check before each commit.',
+                   'i' || (1 + n % 400), now() - n * interval '1 second' FROM generate_series(1, 2000) n;
+            INSERT INTO learning_sources (learning_id, item_id, text, why, position, added_at)
+            SELECT 'l' || n, 'i' || (1 + (n + m) % 400), 'Guard the hooks', 'Why.', 0, now() FROM generate_series(1, 2000) n, generate_series(0, 1) m;
+            """);
+        await using (var owner = await database.Owner.CreateDbContextAsync())
+        {
+            await owner.Database.ExecuteSqlRawAsync("ANALYZE");
+        }
+
+        var store = stores.Learnings;
+        var query = new LearningQuery(LearningSorts.Heard, false, null, null);
+        var first = await store.ListAsync(Me, query, Ct);
+        await store.CandidatesAsync(Me, "new", ["hooks"], 80, Ct);
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var second = await store.ListAsync(Me, query with { ContinuationToken = first.ContinuationToken }, Ct);
+        var list = watch.ElapsedMilliseconds;
+        watch.Restart();
+        var candidates = await store.CandidatesAsync(Me, "new", ["How to guard the hooks of a rule before a commit"], 80, Ct);
+        var found = watch.ElapsedMilliseconds;
+
+        output.WriteLine($"2000 learnings: page of the list {list} ms, candidates {found} ms");
+        Assert.Equal((2000, 50, 80), (second.Total, second.Learnings.Count, candidates.Count));
+        Assert.True(list < 100, $"The page took {list} ms.");
+        Assert.True(found < 100, $"The candidates took {found} ms.");
     }
 }
 
@@ -555,7 +729,7 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         added.Remove("worker_heartbeats.media_enabled_set"); // added by HeartbeatServerSettings, a later migration (nullable)
         added.Remove("worker_heartbeats.speech_endpoint_set"); // added by HeartbeatServerSettings, a later migration (nullable)
         added.Remove("worker_heartbeats.speech_key_set"); // added by HeartbeatServerSettings, a later migration (nullable)
-        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version", "setup_state", "researches", "research_findings", "research_questions", "research_messages", "research_suggestions", "research_looks" }));
+        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version", "setup_state", "researches", "research_findings", "research_questions", "research_messages", "research_suggestions", "research_looks", "learnings", "learning_sources", "learning_pairs" }));
         var store = new PostgresKnowledgeStore(TestServers.Contexts(db.Database.GetConnectionString()!));
         await store.AddClaimAsync(new KnowledgeOwner("github", "1"), "a", "x", null, null, CancellationToken.None);
         // The previous release deletes an item with a plain DELETE.
@@ -596,6 +770,19 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         Assert.Equal("captures", index.Table);
         Assert.Equal(["owner_provider", "owner_user_id", "captured_at"], index.Columns);
         Assert.Equal(new[] { false, false, true }, index.IsDescending);
+    }
+
+    [Fact]
+    public void The_learnings_migration_adds_tables_and_indexes_only()
+    {
+        var operations = new Squirrel.Adapters.Postgres.Migrations.Learnings().UpOperations;
+
+        Assert.All(operations, op => Assert.True(
+            op is CreateTableOperation or CreateIndexOperation
+                || op is SqlOperation sql && (sql.Sql.StartsWith("ALTER TABLE learnings ADD COLUMN search ", StringComparison.Ordinal)
+                    || sql.Sql.StartsWith("CREATE INDEX ix_learnings_search ON learnings ", StringComparison.Ordinal)),
+            $"The Learnings migration holds {op.GetType().Name}; it may add tables and indexes only."));
+        Assert.Equal(["learning_pairs", "learning_sources", "learnings"], operations.OfType<CreateTableOperation>().Select(t => t.Name).Order(StringComparer.Ordinal));
     }
 
     /// <summary>#469 (expand release, CLAUDE.md): the RecallSearch migration adds one generated search column per
