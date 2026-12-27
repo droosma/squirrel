@@ -412,6 +412,31 @@ public abstract class LearningStoreContract
     }
 
     [Fact]
+    public async Task The_counts_per_item_follow_the_join_order_and_leave_out_mentions_and_other_owners()
+    {
+        await StartAsync();
+        var idea = await LearnAsync("older", "one idea");
+        await ItemAsync("article");
+        await ItemAsync("reel", "instagram");
+        await MentionAsync("reel", "article");
+        var own = Assert.Single(await ReplaceAsync("article", Entry("the article idea")));
+        await ReplaceAsync("reel", Entry("the article idea", join: own));
+        await ItemAsync("later");
+        await ReplaceAsync("later", Entry("one idea", join: idea), Entry("fresh", 1));
+        await ItemAsync("empty");
+
+        var counts = await Store.CountForItemsAsync(Me, ["older", "article", "reel", "later", "empty", "unknown"], Ct);
+
+        Assert.Equal(["article", "later", "older", "reel"], counts.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(new ItemLearningCounts(1, 0), counts["older"]);
+        Assert.Equal(new ItemLearningCounts(1, 0), counts["article"]);
+        Assert.Equal(new ItemLearningCounts(1, 0), counts["reel"]);
+        Assert.Equal(new ItemLearningCounts(2, 1), counts["later"]);
+        Assert.Empty(await Store.CountForItemsAsync(Other, ["older", "later"], Ct));
+        Assert.Empty(await Store.CountForItemsAsync(Me, [], Ct));
+    }
+
+    [Fact]
     public async Task The_list_is_sorted_filtered_and_counted()
     {
         await StartAsync();

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
 namespace Squirrel.Core;
@@ -19,10 +20,11 @@ public sealed record CaptureResult(CaptureOutcome Outcome, CaptureResponse? Resp
 /// The Capture port. Implements the "Order of writes" of the pipeline contract.
 /// <paramref name="steps"/> is the step history; the Azure host has none (D47), and then an item shows its stored steps.
 /// <paramref name="knowledge"/> holds the edges between items; the Azure host has none, and then <c>foundVia</c> and <c>related</c> are null.
+/// <paramref name="learnings"/> holds the learnings (D928); the Azure host has none, and then the learnings fields are null.
 /// <paramref name="readingQueue"/> is the reading queue (D104); the Azure host has none, and then <c>queue</c> is ignored.
 /// </summary>
 public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, TimeProvider time, ILogger<CaptureService> logger, IStepStore? steps = null,
-    IReadingQueueStore? readingQueue = null, IContentStore? content = null, IKnowledgeStore? knowledge = null)
+    IReadingQueueStore? readingQueue = null, IContentStore? content = null, IKnowledgeStore? knowledge = null, ILearningStore? learnings = null)
 {
     /// <summary>
     /// Captures an item. <paramref name="owner"/> is the caller's (provider, userId): the server sets it on the item
@@ -107,7 +109,43 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
 
     /// <summary>The fields of a list item that are read when it is returned.</summary>
     private async Task<IReadOnlyList<CaptureListItem>> WithReadFieldsAsync(OwnerScope scope, IReadOnlyList<CaptureListItem> items, CancellationToken cancellationToken) =>
-        await WithFoundViaAsync(scope, await WithToolsAsync(await WithProblemsAsync(await WithSuggestionsAsync(items, cancellationToken), cancellationToken), cancellationToken), cancellationToken);
+        await WithLearningCountsAsync(scope, await WithFoundViaAsync(scope, await WithToolsAsync(await WithProblemsAsync(await WithSuggestionsAsync(items, cancellationToken), cancellationToken), cancellationToken), cancellationToken), cancellationToken);
+
+    /// <summary>Adds <c>learningCount</c> and <c>knownLearnings</c> (contract v23), with one learning-store call and at most one step-store call for the page.</summary>
+    private async Task<IReadOnlyList<CaptureListItem>> WithLearningCountsAsync(OwnerScope scope, IReadOnlyList<CaptureListItem> items, CancellationToken cancellationToken)
+    {
+        if (learnings is null || items.Count == 0)
+        {
+            return items;
+        }
+
+        var counts = await learnings.CountForItemsAsync(KnowledgeOwnerOf(scope), items.Select(i => i.Id).ToList(), cancellationToken);
+        var unknown = items.Where(i => SourceTypes.HasLearnings(i.SourceType) && !counts.ContainsKey(i.Id)).Select(i => i.Id).ToList();
+        var latest = steps is null || unknown.Count == 0 ? null : await steps.LatestStepsAsync(unknown, PipelineSteps.Learnings, cancellationToken);
+        return items.Select(i => counts.TryGetValue(i.Id, out var c) ? i with { LearningCount = c.Total, KnownLearnings = c.Known }
+            : !SourceTypes.HasLearnings(i.SourceType) || WasRead(latest?.GetValueOrDefault(i.Id)) ? i with { LearningCount = 0, KnownLearnings = 0 }
+            : i).ToList();
+    }
+
+    private static bool WasRead(CaptureStep? step) =>
+        step is { Status: StepStatus.Done } && !(step.Result is { ValueKind: JsonValueKind.Object } result && result.TryGetProperty("error", out _));
+
+    /// <summary><c>learnings</c> (contract v23) of one item, the new ones first. Null when the item was not read for learnings.</summary>
+    private async Task<IReadOnlyList<ItemLearningView>?> LearningsOfAsync(OwnerScope scope, CaptureItem item, CaptureStep? step, CancellationToken cancellationToken)
+    {
+        if (learnings is null)
+        {
+            return null;
+        }
+
+        var found = await learnings.ListForItemAsync(KnowledgeOwnerOf(scope), item.Id, cancellationToken);
+        if (found.Count == 0 && SourceTypes.HasLearnings(item.SourceType) && !WasRead(step))
+        {
+            return null;
+        }
+
+        return found.Select(l => new ItemLearningView(l.Id, l.Text, l.Why, l.How, l.Links, l.Item!.IsNew, l.Done)).OrderByDescending(l => l.IsNew).ToList();
+    }
 
     /// <summary>Adds <c>tools</c> (contract v17), with one step-store call for all items. Only the repos step of an instagram or youtube item finds any.</summary>
     private async Task<IReadOnlyList<CaptureListItem>> WithToolsAsync(IReadOnlyList<CaptureListItem> items, CancellationToken cancellationToken)
@@ -269,7 +307,19 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         var (foundVia, related) = await ConnectionsAsync(scope, item, cancellationToken);
         var latest = CaptureStep.LatestPerStep(history);
         var tools = steps is null ? null : ToolsOf(latest.FirstOrDefault(x => x.Step == PipelineSteps.Repos));
-        return item with { Steps = latest, Problem = problem, Tools = tools, FoundVia = foundVia, Related = related };
+        var learned = await LearningsOfAsync(scope, item, latest.FirstOrDefault(x => x.Step == PipelineSteps.Learnings), cancellationToken);
+        var creator = knowledge is null ? null : await knowledge.GetCreatorAsync(scope, id, cancellationToken);
+        return item with
+        {
+            Steps = latest,
+            Problem = problem,
+            Tools = tools,
+            FoundVia = foundVia,
+            Related = related,
+            Learnings = learned,
+            KnownLearnings = learned?.Count(l => !l.IsNew),
+            Creator = creator,
+        };
     }
 
     /// <summary>Hard delete. Queued jobs stay: the worker completes a job whose item does not exist.</summary>

@@ -108,6 +108,14 @@ public sealed record KnowledgeLink(string Kind, string FromId, string ToId, stri
 /// <summary>A <c>mentions</c> edge between two items (D135).</summary>
 public sealed record ItemEdge(string FromId, string ToId, DateTimeOffset CreatedAt);
 
+/// <summary>Who made an item, and other items by the same creator (capture contract "Item fields (v23)").</summary>
+public sealed record ItemCreator(string Name, IReadOnlyList<CreatorItem> Items)
+{
+    public const int MaxItems = 10;
+}
+
+public sealed record CreatorItem(string Id, string? Title, string Url, string SourceType);
+
 /// <summary>A node reached by <see cref="IKnowledgeStore.NeighboursAsync"/>, with the number of links from the start.</summary>
 public sealed record KnowledgeNeighbour(string Type, string Id, int Depth);
 
@@ -200,6 +208,12 @@ public interface IKnowledgeStore
 
     /// <summary>The creator name of each of the items that has a <c>created-by</c> link, by item id (D928).</summary>
     Task<IReadOnlyDictionary<string, string>> ListCreatorNamesAsync(KnowledgeOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The entity of the item's <c>created-by</c> link, with at most <see cref="ItemCreator.MaxItems"/> other items in <paramref name="scope"/>
+    /// with the same creator, newest first by <c>capturedAt</c>, then by id. Null when the item has no creator.
+    /// </summary>
+    Task<ItemCreator?> GetCreatorAsync(OwnerScope scope, string itemId, CancellationToken cancellationToken);
 
     /// <summary>The nodes within <paramref name="depth"/> (1 or 2) links of the node, following links in both directions, nearest first. The node itself is not returned.</summary>
     Task<IReadOnlyList<KnowledgeNeighbour>> NeighboursAsync(KnowledgeOwner owner, string nodeType, string nodeId, int depth, CancellationToken cancellationToken);

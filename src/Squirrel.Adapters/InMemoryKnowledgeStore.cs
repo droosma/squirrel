@@ -505,6 +505,37 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         }
     }
 
+    public async Task<ItemCreator?> GetCreatorAsync(OwnerScope scope, string itemId, CancellationToken cancellationToken)
+    {
+        await PurgeAsync(cancellationToken);
+        var owner = new KnowledgeOwner(scope.Owner.Provider, scope.Owner.UserId);
+        string name;
+        string[] ids;
+        lock (gate)
+        {
+            var mine = links.Where(l => l.Owner == owner && l.Link.Kind == KnowledgeModel.CreatedBy).ToList();
+            if (mine.LastOrDefault(l => l.Link.FromId == itemId) is not { } link || !entities.TryGetValue(link.Link.ToId, out var entity))
+            {
+                return null;
+            }
+
+            name = Resolve(entity).Name;
+            ids = mine.Where(l => l.Link.ToId == link.Link.ToId && l.Link.FromId != itemId).Select(l => l.Link.FromId).Distinct(StringComparer.Ordinal).ToArray();
+        }
+
+        var others = new List<CaptureItem>();
+        foreach (var id in ids)
+        {
+            if (await items.GetAsync(scope, id, cancellationToken) is { } item)
+            {
+                others.Add(item);
+            }
+        }
+
+        return new ItemCreator(name, others.OrderByDescending(i => i.CapturedAt, StringComparer.Ordinal).ThenBy(i => i.Id, StringComparer.Ordinal)
+            .Take(ItemCreator.MaxItems).Select(i => new CreatorItem(i.Id, i.DisplayTitle ?? i.Title, i.Url, i.SourceType)).ToList());
+    }
+
     public async Task<IReadOnlyList<KnowledgeNeighbour>> NeighboursAsync(KnowledgeOwner owner, string nodeType, string nodeId, int depth, CancellationToken cancellationToken)
     {
         KnowledgeModel.Require([KnowledgeModel.Item, KnowledgeModel.Topic, KnowledgeModel.Entity], nodeType, nameof(nodeType));

@@ -95,6 +95,9 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             capture.Ignore(c => c.Tools); // read-time fields (contract v17), not stored
             capture.Ignore(c => c.FoundVia);
             capture.Ignore(c => c.Related);
+            capture.Ignore(c => c.Learnings); // read-time fields (contract v23), not stored
+            capture.Ignore(c => c.KnownLearnings);
+            capture.Ignore(c => c.Creator);
             capture.Property(c => c.CapturedAt).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
             capture.Property(c => c.ReceivedAt).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
             // v2 columns (expand only): rows of the previous release get tags '{}' by default and updated_at null.
