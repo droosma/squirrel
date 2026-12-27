@@ -82,6 +82,19 @@ public class LearningsBackfillTests
         Assert.All(queue.Messages, m => Assert.Equal((ProcessingReason.Reprocess, PipelineSteps.Learnings, QueueLanes.Knowledge), (m.Reason, m.FromStep, m.Lane)));
     }
 
+    [Theory]
+    [InlineData("https://example.com/a")]
+    [InlineData("https://arxiv.org/abs/2401.00001")]
+    public async Task An_item_with_a_good_result_of_the_release_that_cut_at_90_is_queued_again(string url)
+    {
+        await AddAsync("a", 1, url: url);
+        await RanAsync("a", version: "1");
+
+        await NewJob().RunAsync(Message, false, Ct);
+
+        Assert.Equal(["a"], Pending);
+    }
+
     [Fact]
     public async Task An_article_of_a_batch_is_queued_before_the_reel_that_mentions_it()
     {

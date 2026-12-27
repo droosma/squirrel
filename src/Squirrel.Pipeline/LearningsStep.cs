@@ -10,7 +10,7 @@ namespace Squirrel.Pipeline;
 public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKnowledgeStore knowledge, IContentStore content, IStepStore steps,
     KnowledgeOwner instanceOwner, ClaudeOptions options, ILogger<ItemLearnings> log) : IHandler
 {
-    public const string CurrentVersion = "1";
+    public const string CurrentVersion = "2";
 
     public const int MaxCreatorLength = 200;
 
