@@ -102,6 +102,26 @@ public class ResearchTests(Xunit.Abstractions.ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task The_read_of_a_research_holds_the_reason_of_each_finding()
+    {
+        using var factory = new WebHostFactory("Development", true);
+        var client = factory.Client();
+        var id = Json((await Send(client, HttpMethod.Post, "/api/research", """{"question":"Can I run AI at home?"}""")).Body).GetProperty("id").GetString()!;
+        var store = factory.Services.GetRequiredService<IResearchStore>();
+        var run = (await store.BeginRunAsync(id, default))!.Value;
+        await store.FinishRunAsync(id, run,
+            new ResearchResult("Yes [1].", ["itemA"], [new ResearchResultFinding("It runs [1].", ["itemA"], FindingKind.OneSource, "It is small.")], [], []), default);
+        var messageId = Json((await Send(client, HttpMethod.Post, $"/api/research/{id}/messages", """{"question":"Is it cheaper?"}""")).Body).GetProperty("id").GetString()!;
+        await store.CompleteMessageAsync(messageId, "Yes [1].", ["itemA"], true, FindingKind.OneSource, default);
+        Assert.Equal(HttpStatusCode.OK, (await Send(client, HttpMethod.Post, $"/api/research/{id}/messages/{messageId}/keep")).Status);
+
+        var findings = Json((await Send(client, HttpMethod.Get, $"/api/research/{id}")).Body).GetProperty("findings");
+
+        Assert.Equal([("model", "It is small."), ("chat", null)],
+            findings.EnumerateArray().Select(f => (f.GetProperty("origin").GetString()!, f.GetProperty("why").GetString())));
+    }
+
+    [Fact]
     public async Task A_suggested_source_is_kept_or_skipped_and_a_question_looked_at()
     {
         using var factory = new WebHostFactory("Development", true);

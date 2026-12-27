@@ -419,6 +419,24 @@ public class ResearchRunJobTests
         Assert.Equal(80_000, sources.Sum(s => s.Title.Length + (s.Summary?.Length ?? 0) + s.Text!.Length));
     }
 
+    [Fact]
+    public async Task ResearchEvidence_says_that_each_text_is_missing_when_summaries_and_claims_fill_the_room()
+    {
+        for (var i = 0; i < 30; i++)
+        {
+            await AddAsync($"i{i:00}", summary: new string('s', 1000), text: new string('t', 500));
+            for (var claim = 0; claim < 10; claim++)
+            {
+                Assert.NotNull(await knowledge.AddClaimAsync(Owner, $"i{i:00}", claim + new string('c', 300), null, null, Ct));
+            }
+        }
+
+        var sources = await Evidence().ReadAsync(await StartAsync(), withRecall: false, Ct);
+
+        Assert.Equal(80_000, sources.Sum(s => s.Title.Length + (s.Summary?.Length ?? 0) + s.Claims.Sum(c => c.Length)));
+        Assert.All(sources, s => Assert.Equal((null, "only the first 0 of 500 characters are here"), (s.Text, s.TextCut)));
+    }
+
     /// <summary>One long text first, then seven short ones.</summary>
     private async Task<IReadOnlyList<ResearchSource>> ReadLongAndShortAsync(int longLength)
     {
@@ -504,6 +522,29 @@ public class ResearchRunJobTests
         Assert.Equal((ResearchStatus.Ready, "First [1]."), (done.Status, done.Answer));
         Assert.Empty((await research.ListFindingsAsync(Owner, started.Id, Ct))!);
         Assert.Equal(2, cli.Calls.Count);
+    }
+
+    [Theory]
+    [InlineData("No source.")]
+    [InlineData("")]
+    public async Task ResearchRun_keeps_the_first_answer_when_the_second_call_has_findings_and_no_answer(string answer)
+    {
+        await AddAsync("a");
+        response = () => cli.Calls.Count == 1 ? Unlisted("First [1].") : Output(new
+        {
+            answer,
+            citations = Array.Empty<string>(),
+            findings = new[] { new { text = "Found [1].", citations = new[] { "a" }, kind = "one-source", why = "Because." } },
+            openQuestions = Array.Empty<string>(),
+            answeredQuestions = Array.Empty<string>(),
+        });
+        var started = await StartAsync();
+
+        var done = await RunAsync(started.Id);
+
+        Assert.Equal((ResearchStatus.Ready, "First [1]."), (done.Status, done.Answer));
+        Assert.Equal(["a"], done.Citations);
+        Assert.Equal("Found [1].", Assert.Single((await research.ListFindingsAsync(Owner, started.Id, Ct))!).Text);
     }
 
     [Fact]
