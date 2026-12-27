@@ -32,10 +32,27 @@ export const ASK_FIXTURE = {
   evidence: RECALL_FIXTURE, createdAt: '2026-11-28T10:00:00.000Z', answeredAt: '2026-11-28T10:00:20.000Z', error: null,
 };
 
+/** Learnings (contract v23) for `state.learnings`: one idea that two links teach, and one open question "is this the same?". */
+export const LEARNINGS_FIXTURE = [
+  {
+    id: 'l1', text: 'Turn hard rules into hooks', why: 'An instruction can be forgotten.', how: 'Add a deny rule or a CI check.', done: false, createdAt: '2026-12-27T10:00:00.000Z',
+    sources: [
+      { itemId: 'i1', title: 'Hooks for agents', url: 'https://example.com/hooks', sourceType: 'web', creator: 'Ada', text: 'Turn hard rules into hooks', why: 'An instruction can be forgotten.', quote: 'A hook runs every time.', original: true, about: null },
+      { itemId: 'i2', title: null, url: 'https://instagram.com/reel/1', sourceType: 'instagram', creator: null, text: 'Put a rule in a hook', why: 'A prompt is a wish.', quote: null, original: false, about: 'i1' },
+    ],
+    asks: [{ id: 'l2', text: 'Never do what you cannot undo', why: 'A delete has no way back.' }],
+  },
+  {
+    id: 'l2', text: 'Never do what you cannot undo', why: 'A delete has no way back.', how: null, done: false, createdAt: '2026-12-27T11:00:00.000Z',
+    sources: [{ itemId: 'i3', title: 'Safe changes', url: 'https://example.com/safe', sourceType: 'web', creator: null, text: 'Never do what you cannot undo', why: 'A delete has no way back.', quote: null, original: true, about: null }],
+    asks: [{ id: 'l1', text: 'Turn hard rules into hooks', why: 'An instruction can be forgotten.' }],
+  },
+];
+
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, webServed: true, researchFailures: 0, sourceFailures: 0, lookRefusal: null, itemFailures: 0, messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0 };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, webServed: true, researchFailures: 0, sourceFailures: 0, lookRefusal: null, itemFailures: 0, messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0, learnings: [] };
   const now = () => new Date(state.clock += 1000).toISOString();
   Object.assign(state, {
     // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
@@ -304,6 +321,80 @@ export function createMockApi() {
       .sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : 1));
   }
 
+  // Contract v23 learnings. A topic has a learning when one of its `itemIds` is a source.
+  const realSources = (l) => Math.max(1, l.sources.filter((s) => s.about === null).length);
+  const learningShape = ({ id, text, why, how, done, createdAt, sources }) => ({ id, text, why, how, links: sources.length, sources: realSources({ sources }), done, createdAt });
+  const dropAsks = (a, b) => {
+    for (const l of state.learnings) l.asks = l.asks.filter((q) => !(l.id === a && q.id === b) && !(l.id === b && q.id === a));
+  };
+
+  function learningList(res, p) {
+    const sort = p.get('sort') || 'heard';
+    const todo = p.get('todo') || 'false';
+    const topicId = p.get('topicId') || null;
+    if (!['heard', 'newest'].includes(sort) || !['true', 'false'].includes(todo)) return send(res, 400, { error: 'invalid-filter', message: 'sort or todo is not valid.' });
+    const bound = JSON.stringify([sort, todo, topicId]);
+    let start = 0;
+    if (p.get('continuationToken')) {
+      const [offset, of] = p.get('continuationToken').split('|');
+      if (of !== bound) return send(res, 400, { error: 'invalid-continuation-token', message: 'The continuation token is not valid.' });
+      start = Number(offset);
+    }
+    const linked = topicId === null ? null : new Set(state.topics.find((t) => t.id === topicId)?.itemIds ?? []);
+    const all = state.learnings.filter((l) => !linked || l.sources.some((s) => linked.has(s.itemId)));
+    const rows = all.filter((l) => todo === 'false' || !l.done).map(learningShape).sort((a, b) =>
+      (sort === 'heard' ? b.sources - a.sources || b.links - a.links : 0) || b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? -1 : 1));
+    return send(res, 200, {
+      learnings: rows.slice(start, start + 50), total: all.length, done: all.filter((l) => l.done).length,
+      continuationToken: rows.length > start + 50 ? `${start + 50}|${bound}` : null,
+    });
+  }
+
+  function learningsApi(req, res, url, body) {
+    const [, , , id, action] = url.pathname.split('/');
+    if (req.method === 'GET' && !id) return learningList(res, url.searchParams);
+    const invalid = () => send(res, 400, { error: 'invalid-body', message: 'The body is not valid.' });
+    const notFound = () => send(res, 404, { error: 'not-found', message: 'No learning with this id.' });
+    if (req.method === 'PATCH' && typeof body?.done !== 'boolean') return invalid();
+    if (action === 'split' && typeof body?.itemId !== 'string') return invalid();
+    if (action === 'answer' && (typeof body?.otherId !== 'string' || typeof body?.same !== 'boolean' || body.otherId === id)) return invalid();
+    const learning = state.learnings.find((l) => l.id === id);
+    if (!learning) return notFound();
+    if (req.method === 'GET' && !action) {
+      const { sources, links, ...shape } = learningShape(learning);
+      return send(res, 200, { ...shape, links, sources: learning.sources.map(({ why, ...s }) => s), asks: learning.asks.slice(0, 5) });
+    }
+    if (req.method === 'PATCH' && !action) {
+      learning.done = body.done;
+      return send(res, 200, learningShape(learning));
+    }
+    if (req.method === 'POST' && action === 'split') {
+      const source = learning.sources.find((s) => s.itemId === body.itemId);
+      if (!source) return notFound();
+      if (learning.sources.length === 1) return send(res, 409, { error: 'last-source', message: 'The item is the only source.' });
+      learning.sources.splice(learning.sources.indexOf(source), 1);
+      if (source.original) Object.assign(learning.sources[0], { original: true });
+      Object.assign(learning, { text: learning.sources[0].text, why: learning.sources[0].why });
+      const split = { id: `l${Date.parse(now())}`, text: source.text, why: source.why, how: null, done: false, createdAt: now(), sources: [{ ...source, original: true, about: null }], asks: [] };
+      state.learnings.push(split);
+      return send(res, 200, { id: split.id });
+    }
+    if (req.method === 'POST' && action === 'answer') {
+      const other = state.learnings.find((l) => l.id === body.otherId);
+      if (!other) return notFound();
+      dropAsks(learning.id, other.id);
+      if (body.same) {
+        const had = new Set(learning.sources.map((s) => s.itemId));
+        learning.sources.push(...other.sources.filter((s) => !had.has(s.itemId)).map((s) => ({ ...s, original: false })));
+        learning.done &&= other.done;
+        state.learnings.splice(state.learnings.indexOf(other), 1);
+        for (const l of state.learnings) l.asks = l.asks.filter((q) => q.id !== other.id);
+      }
+      return send(res, 200, { id: learning.id });
+    }
+    return send(res, 404, { error: 'not-found', message: 'No route.' });
+  }
+
   // Contract v11 asks, newest first. A new ask stays pending until a test changes it with `answerAsk`.
   function newAsk(res, question) {
     const ask = { id: `a${state.asks.length + 1}`, question, status: 'pending', answer: null, citations: [], evidence: null, createdAt: now(), answeredAt: null, error: null };
@@ -421,6 +512,7 @@ export function createMockApi() {
       return send(res, 200, { query: q, ...(hit ? state.recall : { items: [], claims: [], entities: [], topics: [] }) });
     }
     if (url.pathname === '/api/asks' || url.pathname.startsWith('/api/asks/')) return asksApi(req, res, url, body);
+    if (url.pathname === '/api/learnings' || url.pathname.startsWith('/api/learnings/')) return learningsApi(req, res, url, body);
     if (req.method === 'GET' && url.pathname === '/api/queue') return queuePage(res, url.searchParams);
     if (req.method === 'POST' && id && url.pathname.endsWith('/queue')) {
       if (!state.items.has(id)) return send(res, 404, { error: 'not-found', message: 'No such item.' });

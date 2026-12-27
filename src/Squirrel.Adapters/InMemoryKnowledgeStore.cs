@@ -487,6 +487,24 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         _ => id,
     };
 
+    public async Task<IReadOnlyDictionary<string, string>> ListCreatorNamesAsync(KnowledgeOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken)
+    {
+        await PurgeAsync(cancellationToken);
+        lock (gate)
+        {
+            var names = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var l in links.Where(l => l.Owner == owner && l.Link.Kind == KnowledgeModel.CreatedBy && itemIds.Contains(l.Link.FromId)))
+            {
+                if (entities.TryGetValue(l.Link.ToId, out var entity))
+                {
+                    names[l.Link.FromId] = Resolve(entity).Name;
+                }
+            }
+
+            return names;
+        }
+    }
+
     public async Task<IReadOnlyList<KnowledgeNeighbour>> NeighboursAsync(KnowledgeOwner owner, string nodeType, string nodeId, int depth, CancellationToken cancellationToken)
     {
         KnowledgeModel.Require([KnowledgeModel.Item, KnowledgeModel.Topic, KnowledgeModel.Entity], nodeType, nameof(nodeType));

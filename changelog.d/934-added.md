@@ -1,0 +1,1 @@
+- The API can now list your learnings, show each one with the links behind it, tick one off, and split or join two of them. The pages of the app do not show them yet. (#934)

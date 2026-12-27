@@ -370,6 +370,18 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyDictionary<string, string>> ListCreatorNamesAsync(KnowledgeOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken)
+    {
+        var ids = itemIds.ToArray();
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var found = await db.Links
+            .Where(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.Kind == KnowledgeModel.CreatedBy && ids.Contains(l.FromId))
+            .Join(Entities(db, owner), l => l.ToId, e => e.Id, (l, e) => new { l.FromId, e.Name, l.CreatedAt, l.Id })
+            .OrderBy(x => x.CreatedAt).ThenBy(x => x.Id)
+            .ToListAsync(cancellationToken);
+        return found.GroupBy(x => x.FromId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last().Name, StringComparer.Ordinal);
+    }
+
     public async Task<IReadOnlyList<KnowledgeNeighbour>> NeighboursAsync(KnowledgeOwner owner, string nodeType, string nodeId, int depth, CancellationToken cancellationToken)
     {
         KnowledgeModel.Require([KnowledgeModel.Item, KnowledgeModel.Topic, KnowledgeModel.Entity], nodeType, nameof(nodeType));
