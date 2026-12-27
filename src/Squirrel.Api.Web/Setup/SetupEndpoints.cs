@@ -48,12 +48,12 @@ public static class SetupEndpoints
     public static async Task<IResult> StartPublicCheckAsync(SettingsEndpoints settings, SetupTickets tickets, bool admin, CancellationToken ct)
     {
         var address = await settings.PublicAddressAsync(ct);
-        if (!Uri.TryCreate(address, UriKind.Absolute, out var parsed) || parsed.Scheme != Uri.UriSchemeHttps)
+        if (!SettingsEndpoints.IsCheckable(address))
         {
             return Json(409, new ErrorResponse("no-public-address", "Save the public address first."));
         }
 
-        var nonce = tickets.StartPublicCheck(parsed.IdnHost, admin);
+        var nonce = tickets.StartPublicCheck(new Uri(address!).IdnHost, admin);
         return Json(200, new { url = $"{address!.TrimEnd('/')}/setup/public-check/{nonce}" });
     }
 

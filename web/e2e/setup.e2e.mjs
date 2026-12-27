@@ -2,7 +2,9 @@
 // Run: cd web && npm run e2e. SHOT=<path prefix> also writes the 390 px and 1280 px screenshots.
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { launch } from './browser.mjs';
 import { createMockApi } from './mock-api.mjs';
 
@@ -10,6 +12,7 @@ let mock;
 let base;
 let browser;
 let p;
+const exports = [];
 
 const KEY = 'test-setup-key';
 const SECRET = 'test-only-client-secret';
@@ -64,6 +67,16 @@ async function enterKey(key = KEY) {
   await p.press('Enter');
 }
 
+/** Puts an export file into the file field of the first step. */
+async function chooseExport() {
+  const folder = await mkdtemp(join(tmpdir(), 'squirrel-setup-'));
+  const file = join(folder, 'squirrel-old.squirrel');
+  await writeFile(file, 'the export');
+  exports.push(folder);
+  const { result: input } = await browser.send('Runtime.evaluate', { expression: `document.getElementById('f-export')` }, p.sessionId);
+  await browser.send('DOM.setFileInputFiles', { files: [file], objectId: input.objectId }, p.sessionId);
+}
+
 /** Leaves the first step as it is, "Start fresh". */
 async function fresh() {
   await on('start');
@@ -106,6 +119,7 @@ beforeEach(async () => {
 after(async () => {
   await browser?.close();
   await mock?.close();
+  await Promise.all(exports.map((folder) => rm(folder, { recursive: true, force: true })));
 });
 
 test('a wrong key shows a message and the field keeps the focus; a locked address shows the waiting time', async () => {
@@ -536,7 +550,31 @@ test('bringing over a server without a found nginx asks for its address first', 
   await p.evaluate(`document.querySelector('input[value="bring"]').click()`);
   assert.equal(await p.evaluate(`document.getElementById('bring-proxy').hidden`), false);
   await p.type('#f-export-password', 'x');
+  await chooseExport();
   assert.equal(await disabled('start'), true);
+  await p.type('#f-bring-proxy', '10.0.0.7');
+  assert.equal(await disabled('start'), false);
+});
+
+test('bringing over a server saves the nginx address and waits for it before the upload', async () => {
+  mock.state.settings.proxyAddress = { source: 'server', isSet: false };
+  mock.state.setup.password = 'x';
+  await open();
+  await enterKey();
+  await on('start');
+  await p.evaluate(`document.querySelector('input[value="bring"]').click()`);
+  await p.type('#f-export-password', 'x');
+  await chooseExport();
+  await p.type('#f-bring-proxy', '10.0.0.7');
+  mock.state.requests.length = 0;
+  await p.evaluate(`document.querySelector('[data-step="start"] [type="submit"]').click()`);
+  await on('moved');
+  const calls = mock.state.requests.map((r) => `${r.method} ${r.path}`);
+  const saved = calls.indexOf('PUT /setup/settings');
+  const waited = calls.indexOf('GET /setup/state', saved + 1);
+  const uploaded = calls.indexOf('PUT /setup/import/file');
+  assert.ok(saved >= 0 && saved < waited && waited < uploaded, calls.join(', '));
+  assert.deepEqual(mock.state.requests[saved].body, { settings: { proxyAddress: '10.0.0.7' } });
 });
 
 test('a check from another address offers that address', async () => {

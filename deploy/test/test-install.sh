@@ -1146,12 +1146,14 @@ refused_at() { ! timeout 30 docker exec "$1" curl -s -o /dev/null --max-time 5 -
 save_address() { lxc "curl -sf -b /tmp/jar945 -c /tmp/jar945 -H 'content-type: application/json' -X PUT -d '{\"settings\":{\"proxyAddress\":\"$1\"}}' $base/setup/settings"; }
 walk "setup: the address of the browser is refused" 400 "${json[@]}" -X PUT -d "{\"settings\":{\"proxyAddress\":\"$OTHER_IP\"}}" "$base/setup/settings"
 walk "setup: a public address is refused" 400 "${json[@]}" -X PUT -d '{"settings":{"proxyAddress":"203.0.113.7"}}' "$base/setup/settings"
-walk "setup: the address of the server itself is saved" 200 "${json[@]}" -X PUT -d "{\"settings\":{\"proxyAddress\":\"$LXC_IP\"}}" "$base/setup/settings"
-check "root refuses the address of the server, with the reason" until_lxc "journalctl -u squirrel-requests | grep -q 'the nginx address is the address of this server'"
+walk "setup: the address of the server itself is refused" 400 "${json[@]}" -X PUT -d "{\"settings\":{\"proxyAddress\":\"$LXC_IP\"}}" "$base/setup/settings"
 check "after the refusal there is still no nginx rule" lxc "! nft list chain inet filter input | grep -q 'nginx to squirrel-web'"
-lxc "systemctl reset-failed squirrel-requests.service squirrel-requests.path 2>/dev/null; systemctl start squirrel-requests.path"
 walk "setup: save the nginx address" 200 "${json[@]}" -X PUT -d "{\"settings\":{\"proxyAddress\":\"$NGINX_IP\"}}" "$base/setup/settings"
 check "root writes the rule and the known proxy, and restarts the web host" address_is "$NGINX_IP"
+# The address of the server can change after the save (DHCP), so root checks it again.
+lxc "printf '#!/bin/sh\necho \"2: eth0 inet $NGINX_IP/24 scope global eth0\"\n' > /usr/local/sbin/ip && chmod 755 /usr/local/sbin/ip"
+check "root refuses the address of the server, with the reason" lxc "! out=\$(bash /usr/local/lib/squirrel/squirrel.sh set-proxy 2>&1) && echo \"\$out\" | grep -q 'the nginx address is the address of this server'"
+lxc "rm /usr/local/sbin/ip"
 check "setup: nginx gets 404" sh -c "[ \"\$(timeout 30 docker exec $NGINX curl -s -o /dev/null -w '%{http_code}' $base/setup)\" = 404 ]"
 new_key="$(lxc "echo y | /usr/local/bin/squirrel-setup --reopen" | sed -n 's/^ *Key: *\([0-9a-f]\{32\}\)$/\1/p')"
 check "squirrel-setup --reopen gives a key without a question" test -n "$new_key"

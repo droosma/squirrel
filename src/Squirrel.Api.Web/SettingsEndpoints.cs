@@ -11,7 +11,7 @@ namespace Squirrel.Api.Web;
 /// of a secret. The setup routes (<see cref="SetupEndpoints"/>) use the same methods.
 /// </summary>
 public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IConfiguration config, ILoginAppCheck loginApps,
-    RestartHold restart, IHeartbeatStore heartbeats, TimeProvider time, ILogger<SettingsEndpoints> logger)
+    RestartHold restart, OwnAddresses own, IHeartbeatStore heartbeats, TimeProvider time, ILogger<SettingsEndpoints> logger)
 {
     private const string PublicAddress = "publicAddress";
     private const string MediaEnabled = "media.enabled";
@@ -82,6 +82,11 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
             return InvalidSetting(SettingsCatalogue.ProxyAddress, "This is the address of your browser. Give the address of nginx.");
         }
 
+        if (proxy is not null && own().Any(a => (a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).ToString() == proxy))
+        {
+            return InvalidSetting(SettingsCatalogue.ProxyAddress, "This is the address of this server. Give the address of nginx.");
+        }
+
         await gate.WaitAsync(ct);
         try
         {
@@ -107,6 +112,13 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
             if (caller is not null && !await KeepsALoginAsync(caller, Read((0, all), cipher), changes, ct))
             {
                 return Error(409, "no-login-left", "The change would leave no working login.");
+            }
+
+            // Without a public address no check can pass through the new address, so root would always put the old one back.
+            if (caller is not null && proxy is not null && proxy != ServerValue(SettingsCatalogue.ProxyAddress)
+                && !IsCheckable(Value(PublicAddress, Read((0, all), cipher), changes)))
+            {
+                return InvalidSetting(SettingsCatalogue.ProxyAddress, "Save the public address first.");
             }
 
             // Before the write, so the watcher cannot see the new version and stop the host first.
@@ -141,6 +153,10 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
         logger.LogInformation("{Provider}:{UserId} saved the settings {Names}.", caller.Provider, caller.UserId, saved);
         return new EndpointResult(202, asked ? new { restarting = true, proxyTrial = true } : new { restarting = true });
     }
+
+    /// <summary>True when the public check can use this public address.</summary>
+    public static bool IsCheckable(string? publicAddress) =>
+        Uri.TryCreate(publicAddress, UriKind.Absolute, out var parsed) && parsed.Scheme == Uri.UriSchemeHttps;
 
     public async Task<EndpointResult> CheckAsync(string body, CancellationToken ct)
     {

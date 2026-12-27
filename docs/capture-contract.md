@@ -1276,7 +1276,7 @@ A setting has a **stored** value, which an admin saved in the app, or only the *
 
 | Name | Configuration key | Type | Check of a new value | Secret |
 |---|---|---|---|---|
-| `proxyAddress` **(v24)** | `ProxyAddress` (no part of the host reads it, see "The nginx address") | string | One private IPv4 address (`10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`) in dotted form, and not the address of the browser that sends it. `null` is refused | no |
+| `proxyAddress` **(v24)** | `ProxyAddress` (no part of the host reads it, see "The nginx address") | string | One private IPv4 address (`10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`) in dotted form, not the address of the browser that sends it, and not an address of the server. `null` is refused | no |
 | `publicAddress` | `PublicAddress` | string | An absolute `https` URL with a host and an optional port: no user part, path (a single `/` at the end is allowed), query or fragment | no |
 | `microsoft.clientId` | `Auth:Microsoft:ClientId` | string | A GUID | no |
 | `microsoft.clientSecret` | `Auth:Microsoft:ClientSecret` | string | 1 to 500 characters, no white space or control character | yes |
@@ -1302,6 +1302,8 @@ A save that gives another address than the one that counts leaves a request for 
 |---|---|---|
 | `PUT /setup/settings` | `set-proxy` | Changes the firewall rule and the address for good, and restarts the web host |
 | `PUT /api/settings` | `try-proxy` | Opens the setup port for 10 minutes (D126), changes the rule and the address, and restarts the web host. It puts the old address back when no `keep-proxy` arrives in those 10 minutes, also after a reboot |
+
+`PUT /api/settings` refuses a new address with 400 `invalid-setting` while no public address is known (no `https` value after the change), because no public check could then pass through it.
 
 Root reads the stored value through the web host's own command, checks it again (one private IPv4 address, not an address of the server) and changes nothing when it is refused.
 
