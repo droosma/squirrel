@@ -181,6 +181,72 @@ public class LearningsBackfillTests
         Assert.Equal(["i3", "i2", "i1"], Pending);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_usage_limit_still_stops_it_after_midnight_and_an_item_that_waits_is_not_queued_again(bool failedBefore)
+    {
+        foreach (var n in Enumerable.Range(1, 3))
+        {
+            await AddAsync($"i{n}", n);
+        }
+
+        if (failedBefore)
+        {
+            await RanAsync("i2", error: "no");
+        }
+
+        var job = NewJob();
+        await job.RunAsync(Message, false, Ct);
+        await RanAsync("i3", StepStatus.BlockedQuota);
+        time.Now += TimeSpan.FromDays(1);
+
+        var blocked = await job.RunAsync(Message, false, Ct);
+
+        Assert.Equal((KindJobStatus.Later, options.BackfillPause), (blocked.Status, blocked.Delay));
+        Assert.Equal(["i3", "i2"], Pending);
+
+        await RanAsync("i3");
+        await job.RunAsync(Message, false, Ct);
+        await job.RunAsync(Message, false, Ct);
+
+        Assert.Equal(["i3", "i2", "i1"], Pending);
+    }
+
+    [Fact]
+    public async Task An_item_that_failed_is_queued_again_the_next_day()
+    {
+        await AddAsync("a", 1);
+        var job = NewJob();
+        await job.RunAsync(Message, false, Ct);
+        await RanAsync("a", error: "no");
+        time.Now += TimeSpan.FromDays(1);
+
+        await job.RunAsync(Message, false, Ct);
+
+        Assert.Equal(["a", "a"], Pending);
+    }
+
+    [Fact]
+    public async Task The_starter_queues_its_job_only_after_the_distil_backfill_job_has_left_the_lane()
+    {
+        await AddAsync("a", 1);
+        await queue.EnqueueAsync(new ProcessingMessage(JobKinds.DistilBackfill, ProcessingReason.Reprocess, Kind: JobKinds.DistilBackfill, Lane: QueueLanes.Knowledge), Ct);
+        var distil = (await queue.ClaimAsync(TimeSpan.FromMinutes(1), QueueLanes.Knowledge, Ct))!;
+        await queue.ReleaseAsync(distil, TimeSpan.FromHours(12), Ct);
+        var starter = Starter();
+
+        await starter.CheckAsync(Ct);
+
+        Assert.Equal(JobKinds.DistilBackfill, Assert.Single(queue.Messages).Kind);
+
+        time.Now += TimeSpan.FromHours(12);
+        await DrainAsync();
+        await starter.CheckAsync(Ct);
+
+        Assert.Equal(Message, Assert.Single(queue.Messages));
+    }
+
     [Fact]
     public async Task A_restart_does_not_queue_a_second_job_while_the_first_waits()
     {

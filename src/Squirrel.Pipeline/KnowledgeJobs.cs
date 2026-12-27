@@ -131,38 +131,47 @@ public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude,
 }
 
 /// <summary>
-/// The items that the backfill jobs queued on this UTC day. <see cref="KnowledgeOptions.BackfillPerDay"/> is one limit for all of them.
+/// The items that the backfill jobs queued. <see cref="KnowledgeOptions.BackfillPerDay"/> is one limit per UTC day for all of them.
 /// Shortcut: the list is in memory, so a worker restart resets it and can queue a day's quota twice; move it to the knowledge store if that matters.
 /// </summary>
 public sealed class BackfillBudget(KnowledgeOptions options, TimeProvider time)
 {
     private readonly Lock gate = new();
-    private DateOnly day;
-    private readonly HashSet<(string Kind, string ItemId)> queued = [];
+    private readonly Dictionary<(string Kind, string ItemId), (DateOnly Day, int Runs)> queued = [];
 
-    /// <summary>The items that <paramref name="kind"/> queued today, and the number of items that its next batch can queue.</summary>
-    public (HashSet<string> Queued, int Room) Today(string kind)
+    /// <summary>
+    /// The items that <paramref name="kind"/> queued today, those of earlier days that it did not <see cref="Forget"/>, each with the number of
+    /// results that it had when it was queued, and the number of items that its next batch can queue.
+    /// </summary>
+    public (HashSet<string> Queued, Dictionary<string, int> Earlier, int Room) Today(string kind)
     {
         lock (gate)
         {
-            var today = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
-            if (today != day)
-            {
-                day = today;
-                queued.Clear();
-            }
-
-            return ([.. queued.Where(q => q.Kind == kind).Select(q => q.ItemId)], Math.Max(0, Math.Min(options.BackfillBatch, options.BackfillPerDay - queued.Count)));
+            var today = Day();
+            var mine = queued.Where(q => q.Key.Kind == kind).ToList();
+            return (mine.Where(q => q.Value.Day == today).Select(q => q.Key.ItemId).ToHashSet(),
+                mine.Where(q => q.Value.Day != today).ToDictionary(q => q.Key.ItemId, q => q.Value.Runs),
+                Math.Max(0, Math.Min(options.BackfillBatch, options.BackfillPerDay - queued.Values.Count(v => v.Day == today))));
         }
     }
 
-    public void Add(string kind, string itemId)
+    public void Add(string kind, string itemId, int runs = 0)
     {
         lock (gate)
         {
-            queued.Add((kind, itemId));
+            queued[(kind, itemId)] = (Day(), runs);
         }
     }
+
+    public void Forget(string kind, string itemId)
+    {
+        lock (gate)
+        {
+            queued.Remove((kind, itemId));
+        }
+    }
+
+    private DateOnly Day() => DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
 }
 
 /// <summary>
@@ -181,7 +190,7 @@ public sealed class DistilBackfillJob(ICaptureStore captures, IStepStore steps, 
             return KindJobResult.Later(options.BackfillPause);
         }
 
-        var (skip, room) = budget.Today(Kind);
+        var (skip, _, room) = budget.Today(Kind);
         if (room <= 0)
         {
             var now = time.GetUtcNow().UtcDateTime;
@@ -235,9 +244,21 @@ public sealed class LearningsBackfillJob(ICaptureStore captures, IStepStore step
             return KindJobResult.Later(options.BackfillPause);
         }
 
-        var (skip, room) = budget.Today(Kind);
-        var latest = await steps.LatestStepsAsync(skip, PipelineSteps.Learnings, cancellationToken);
-        if (latest.Values.Any(s => s.Status == StepStatus.BlockedQuota))
+        var (skip, earlier, room) = budget.Today(Kind);
+        var latest = await steps.LatestStepsAsync([.. skip, .. earlier.Keys], PipelineSteps.Learnings, cancellationToken);
+        foreach (var (id, runsWhenQueued) in earlier)
+        {
+            if (latest.GetValueOrDefault(id)?.Status == StepStatus.BlockedQuota || await RunsAsync(id, cancellationToken) == runsWhenQueued)
+            {
+                skip.Add(id);
+            }
+            else
+            {
+                budget.Forget(Kind, id);
+            }
+        }
+
+        if (skip.Any(id => latest.GetValueOrDefault(id)?.Status == StepStatus.BlockedQuota))
         {
             return KindJobResult.Later(options.BackfillPause);
         }
@@ -250,8 +271,9 @@ public sealed class LearningsBackfillJob(ICaptureStore captures, IStepStore step
         var chosen = await ArticlesFirstAsync(await NextAsync(skip, room, cancellationToken), cancellationToken);
         foreach (var id in chosen)
         {
+            var runs = await RunsAsync(id, cancellationToken);
             await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Reprocess, PipelineSteps.Learnings, Lane: QueueLanes.Knowledge), cancellationToken);
-            budget.Add(Kind, id);
+            budget.Add(Kind, id, runs);
         }
 
         return chosen.Count == 0 ? KindJobResult.Done : KindJobResult.Later(options.BackfillPause);
@@ -284,6 +306,9 @@ public sealed class LearningsBackfillJob(ICaptureStore captures, IStepStore step
         while (chosen.Count < count && query.ContinuationToken is not null);
         return chosen;
     }
+
+    private async Task<int> RunsAsync(string itemId, CancellationToken cancellationToken) =>
+        (await steps.ListAsync(itemId, cancellationToken)).Count(s => s.Step == PipelineSteps.Learnings);
 
     /// <summary>True when the current version gave the item learnings, or failed <see cref="MaxFailedRuns"/> times.</summary>
     private async Task<bool> IsSettledAsync(string itemId, CaptureStep? latest, CancellationToken cancellationToken)
