@@ -59,6 +59,14 @@ const press = async (name, code, extra = {}) => {
   await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: code }, p.sessionId);
 };
 
+/** The next "same" keeps the other learning: the request goes to the mock the other way round. */
+const keepTheOther = () => p.evaluate(`(() => { const send = window.fetch; window.fetch = (url, init) => {
+  const asked = url.endsWith('/answer') && JSON.parse(init.body);
+  if (!asked?.same) return send(url, init);
+  window.fetch = send;
+  return send('/api/learnings/' + asked.otherId + '/answer', { ...init, body: JSON.stringify({ otherId: url.split('/')[3], same: true }) });
+}; })()`);
+
 async function open(id) {
   await p.goto(`${base}/learning.html${id === null ? '' : `?id=${id}`}`);
   await p.waitFor(`document.querySelector('#learning h1') !== null || !['', 'Loading...'].includes(document.querySelector('#learning-status').textContent)`, { what: `the page of ${id}` });
@@ -148,6 +156,8 @@ test('Not the same takes a link out, and Undo brings it back with the tick', asy
   assert.deepEqual(await texts('.says .sentence'), [BLOG_SAYS, REEL_SAYS]);
   assert.equal(await p.evaluate(`document.querySelector('#undo').hidden`), true);
   await settled(`document.activeElement.dataset.item === 'reel'`, 'the focus on the link that came back');
+  assert.equal(await text('#learning h1'), BLOG_SAYS, 'a join keeps the words of the link that stayed');
+  assert.deepEqual(await texts('.maybe b'), [UNDO[1]]);
   assert.equal(await p.evaluate(`document.querySelector('.tick').getAttribute('aria-pressed')`), 'true');
   assert.equal(mock.state.learnings.length, 5);
 });
@@ -178,6 +188,33 @@ test('Different asks the next question; Same goes to the learning that is left',
   assert.equal(stored('box'), undefined);
   assert.ok(stored('undo'));
   assert.deepEqual(changes(), ['POST /api/learnings/rules/answer', 'POST /api/learnings/rules/answer']);
+});
+
+test('after Same the page is that of the learning that is left, also when it is the other one', async () => {
+  await open('rules');
+  await keepTheOther();
+  await click('.maybe .same');
+  await noted('The two are one learning now.');
+  assert.equal(await p.evaluate(`location.search`), '?id=undo');
+  assert.equal(await text('#learning h1'), UNDO[1]);
+  await click('.tick');
+  await noted('Ticked off.');
+  assert.deepEqual(changes(), ['POST /api/learnings/undo/answer', 'PATCH /api/learnings/undo']);
+});
+
+test('after Undo the page is that of the learning that is left, and it gets the tick', async () => {
+  stored('rules').done = true;
+  await open('rules');
+  await click('.not-same');
+  await noted('Taken out. Squirrel remembers that these two are different.');
+  const made = mock.state.learnings.at(-1).id;
+  await keepTheOther();
+  await click('#undo');
+  await noted('Put back.');
+  assert.equal(await p.evaluate(`location.search`), `?id=${made}`);
+  assert.equal(await text('#learning h1'), REEL_SAYS);
+  assert.equal(stored(made).done, true);
+  assert.equal(changes().at(-1), `PATCH /api/learnings/${made}`);
 });
 
 test('a second tap while the first one runs does nothing', async () => {

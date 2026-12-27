@@ -141,7 +141,7 @@ export function roleWords(source, sources) {
 /** The line about real sources, or null when each link is one. A link that mentions another one only repeats it. */
 export function realSourceWords(sources) {
   const all = list(sources);
-  const repeats = all.filter((s) => s.about);
+  const repeats = all.filter((s) => all.some((other) => other !== s && other.itemId === s.about));
   const real = Math.max(1, all.length - repeats.length);
   if (real >= all.length) return null;
   const targets = new Set(repeats.map((s) => s.about));
