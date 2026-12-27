@@ -107,6 +107,35 @@ switch_back_case() {
 }
 switch_back_case
 
+# #926: systemctl stop sends SIGTERM to every process of the unit, also to those that the EXIT trap starts.
+stopped_update_case() {
+    local t; t="$(mktemp -d)"
+    mkdir -p "$t/new" "$t/root/releases/1.0.0" "$t/bin"
+    echo 1.0.0 > "$t/root/releases/1.0.0/VERSION"
+    echo 2.0.0 > "$t/new/VERSION"
+    tar -czf "$t/rel.tgz" -C "$t/new" .
+    ln -s releases/1.0.0 "$t/root/current"
+    # After the stop, the jq that writes the state gets the signal too.
+    printf '#!/bin/sh\n[ ! -e "%s/stopped" ] || kill -TERM $$\nexec "%s" "$@"\n' "$t" "$(command -v jq)" > "$t/bin/jq"
+    chmod 0755 "$t/bin/jq"
+    (
+        eval "$(sed '$d' squirrel.sh)"
+        set +u
+        PATH="$t/bin:$PATH"
+        ROOT="$t/root" UPDATE_STATE="$t/state.json" OPT_FROM="$t/rel.tgz" OPT_TAG="" OPT_TO="" OPT_SKIP=1
+        load_env() { :; }; get_release() { TARBALL="$t/rel.tgz" RELEASE_VERSION=2.0.0; }
+        stub_update_guards "$t"
+        cmd_wait_quiet() { touch "$t/stopped"; kill -TERM "$BASHPID"; }
+        cmd_update --from "$t/rel.tgz" --skip-provenance
+    ) >"$t/out" 2>&1
+    if [ "$(jq -r '"\(.state) \(.from) \(.to)"' "$t/state.json")" != "failed 1.0.0 2.0.0" ]; then
+        echo "FAIL update: a stopped update ends as failed"; sed 's/^/     /' "$t/out" "$t/state.json"; fail=1; return
+    fi
+    echo "ok   update: a stopped update ends as failed"
+    rm -rf "$t"
+}
+stopped_update_case
+
 # os-upgrade: a failing postgresql restart starts web and worker again, then fails.
 os_upgrade_case() {
     local t out; t="$(mktemp -d)"
