@@ -22,6 +22,9 @@ const titleOf = (title, url) => textOr(title, url ? displayUrl(url) : '(no title
 
 const things = (n) => `${n} ${n === 1 ? 'thing' : 'things'} to learn`;
 
+/** Who the link is from: its creator, else its site. Instagram says nothing about who, so its name is left out. */
+export const byOf = (item) => textOr(item?.creator?.name, item?.sourceType === 'instagram' ? null : hostOf(item?.url));
+
 /** The line of a row of the list. It reads a list item (`learningCount`) and a full item (`learnings`). */
 export function rowWords(item) {
   const count = Array.isArray(item?.learnings) ? item.learnings.length : item?.learningCount;
@@ -119,7 +122,7 @@ export function sharedOf(item, details) {
 /** The other links of the creator of this one, or null. */
 export function creatorOf(item) {
   const name = textOr(item?.creator?.name, null);
-  const cards = list(item?.creator?.items).filter((i) => i.id).map((i) => card(i));
+  const cards = list(item?.creator?.items).filter((i) => i.id).map((i) => card({ ...i, creator: name }));
   return name && cards.length ? { heading: `More from ${name}`, cards } : null;
 }
 

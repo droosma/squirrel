@@ -1,7 +1,7 @@
 // link.html?id=<item>: the page of one link with what it teaches (capture contract v23).
 // Every value from the API is set with textContent (D21).
 import { isHttpUrl, summaryOf } from './lib/capture.js';
-import { creatorOf, firstOpening, foundThroughOf, headingOf, headingWords, hintWords, kindOf, learningsOf, scoreOf, sharedOf, showsNew, subjectsOf } from './lib/learnings.js';
+import { byOf, creatorOf, firstOpening, foundThroughOf, headingOf, headingWords, hintWords, kindOf, learningsOf, scoreOf, sharedOf, showsNew, subjectsOf } from './lib/learnings.js';
 import { learningRow } from './lib/learning-row.js';
 import { anchor, el, renderAuthLink, setUpBack, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { isProblem, toneFor } from './lib/row-rules.js';
@@ -91,7 +91,8 @@ function metaLine(item) {
   const stone = el('i', '');
   stone.setAttribute('aria-hidden', 'true');
   const gem = el('span', tone ? `gem tone-${tone}` : 'gem', stone, el('span', 'gem-word', String(item.status)));
-  const meta = el('p', 'meta', gem, el('span', '', kindOf(item.sourceType, item.url)), item.creator?.name ? el('span', '', String(item.creator.name)) : null);
+  const by = byOf(item);
+  const meta = el('p', 'meta', gem, el('span', '', kindOf(item.sourceType, item.url)), by && el('span', '', by));
   const when = Date.parse(item.capturedAt);
   if (!Number.isNaN(when)) {
     const time = el('time', '', new Date(when).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }));
