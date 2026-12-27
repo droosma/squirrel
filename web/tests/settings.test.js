@@ -115,6 +115,15 @@ test('a sign-out or a lost role ends the watch at once', async () => {
   for (const status of [401, 403]) assert.equal((await follow(() => ({ status, body: null }))).status, status);
 });
 
+test('the trial of an nginx address is followed past the latest time that the old address comes back', async () => {
+  let time = 0;
+  const outcome = await followProxy('10.0.0.6', {
+    now: () => time, delay: async () => { time += 3000; }, check: async () => {},
+    read: async () => answer('10.0.0.5', time >= 12 * 60_000 ? 'reverted' : 'pending'),
+  });
+  assert.equal(outcome, 'reverted');
+});
+
 async function followTrial(reads, options = {}) {
   let time = 0;
   let checks = 0;
