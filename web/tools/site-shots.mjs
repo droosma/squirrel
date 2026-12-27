@@ -119,17 +119,30 @@ const article = {
   title: 'How we work with coding agents', displayTitle: 'How we work with coding agents', capturedAt: '2026-12-11T10:00:01.000Z',
   summary: 'A team describes how it plans, checks and reviews the work of a coding agent.', foundVia: { id: 'reel', title: reel.title },
 };
-const research = {
-  id: 'res1', topicId: 'agents', name: 'Coding agents', question: 'What can I learn from this article?', status: 'ready', stopped: false,
-  answer: 'Give the agent a small task, a way to check its own work and a second pair of eyes on the result [1].',
-  citations: ['article'],
-  findings: [
-    { id: 'f1', text: 'Write the plan first and keep each task small [1]', citations: ['article'], kind: 'agree', origin: 'model', why: 'A small task is easy to check.' },
-    { id: 'f2', text: 'Let tests tell the agent when it is done [1][2]', citations: ['article', 'reel'], kind: 'agree', origin: 'model', why: 'It can then correct itself.' },
-    { id: 'f3', text: 'Review its changes as you review those of a colleague [1]', citations: ['article'], kind: 'one-source', origin: 'model', why: 'You stay responsible for the code.' },
-  ],
-  questions: [], sources: [article, reel], updatedAt: '2026-12-11T12:00:00.000Z', error: null,
+const blog = {
+  id: 'blog', url: 'https://example.org/notes-on-agents', status: 'summarised', tags: ['agents'],
+  title: 'A year of working with agents', displayTitle: 'A year of working with agents', capturedAt: '2026-11-20T10:00:00.000Z',
+  summary: 'Notes on what kept an agent useful for a year.',
 };
+const source = (item, creator, text, more = {}) => ({
+  itemId: item.id, title: item.title, url: item.url, sourceType: item.sourceType ?? 'web', creator,
+  text, why: 'A small task is easy to check.', quote: null, original: false, about: null, ...more,
+});
+const learning = (id, text, why, how, sources) => ({ id, text, why, how, done: false, createdAt: '2026-12-11T12:00:00.000Z', sources, asks: [] });
+const learnings = [
+  learning('l1', 'Write the plan first and keep each task small', 'A small task is easy to check.', 'Ask for a plan, then do one step at a time.', [
+    source(blog, 'Sam Rivers', 'Plan first, then take small steps'),
+    source(article, 'The Example team', 'Write the plan first and keep each task small', { original: true }),
+    source(reel, '@agenthabits', 'Never start without a plan', { about: 'article' }),
+  ]),
+  learning('l2', 'Let tests tell the agent when it is done', 'It can then correct itself.', null, [
+    source(article, 'The Example team', 'Let tests tell the agent when it is done', { original: true }),
+    source(reel, '@agenthabits', 'Give the agent a test to pass', { about: 'article' }),
+  ]),
+  learning('l3', 'Review its changes as those of a colleague', 'You stay responsible for the code.', null, [
+    source(article, 'The Example team', 'Review its changes as those of a colleague', { original: true }),
+  ]),
+];
 
 try {
   await mkdir(out, { recursive: true });
@@ -160,12 +173,18 @@ try {
   await scrollTo('#server-list');
   await shot('found', 620);
 
-  mock.state.topics = [{ id: 'agents', name: 'Coding agents', state: 'active', digest: null, itemIds: ['article', 'reel'], entities: {} }];
-  mock.state.research = [research];
-  await p.goto(`${base}/topics.html?id=agents`);
-  await p.waitFor(`document.querySelector('[data-section="sources"] li') !== null`, { what: 'research' });
-  await scrollTo('[data-section="found"]');
-  await shot('research', 620);
+  mock.seed([blog]);
+  mock.state.learnings = learnings;
+  await p.goto(`${base}/link.html?id=article`);
+  await p.waitFor(`document.querySelectorAll('.learn-row').length === 3`, { what: 'link page' });
+  await p.evaluate(`document.activeElement?.blur()`);
+  await scrollTo('.score');
+  await shot('link', 620);
+
+  await p.goto(`${base}/learning.html?id=l1`);
+  await p.waitFor(`document.querySelectorAll('.says li').length === 3`, { what: 'learning page' });
+  await p.evaluate(`document.activeElement?.blur()`);
+  await shot('learning');
 
   mock.state.setup = { key: 'mock-setup-key', wrong: 0, unsaved: false, publicCheck: null, checkResult: { result: 'ok', detail: null } };
   await p.goto(`${base}/__mock/blank`);
