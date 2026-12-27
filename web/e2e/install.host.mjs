@@ -79,13 +79,26 @@ test('the manifest parses with icons and the share target', async () => {
     enctype: 'multipart/form-data',
     params: { title: 'title', text: 'text', url: 'url' },
   });
-  for (const size of ['192x192', '512x512']) {
-    const icon = manifest.icons.find((i) => i.sizes === size && i.type === 'image/png');
-    assert.ok(icon, `PNG icon ${size}`);
-    const res = await fetch(`${base}${icon.src}`, { redirect: 'manual' });
-    assert.equal(res.status, 200, icon.src);
-    assert.equal(res.headers.get('content-type'), 'image/png', icon.src);
+  for (const [purpose, size] of [['any', '192x192'], ['any', '512x512'], ['maskable', '192x192'], ['maskable', '512x512'], ['monochrome', '192x192']]) {
+    assert.ok(manifest.icons.some((i) => i.purpose === purpose && i.sizes === size && i.type === 'image/png'), `PNG icon ${purpose} ${size}`);
   }
+  assert.equal(manifest.icons.at(-1).type, 'image/svg+xml', 'the SVG comes last');
+  assert.deepEqual([manifest.id, manifest.start_url, manifest.scope], ['/', '/', '/'], 'an installed app stays the same app');
+  assert.deepEqual(manifest.screenshots.map((s) => s.form_factor), ['narrow', 'narrow', 'wide']);
+});
+
+test('every icon and screenshot of the manifest exists and has the size that it names', async () => {
+  const manifest = await (await fetch(`${base}/manifest.webmanifest`)).json();
+  for (const image of [...manifest.icons, ...manifest.screenshots]) {
+    const res = await fetch(`${base}${image.src}`, { redirect: 'manual' });
+    assert.equal(res.status, 200, image.src);
+    assert.equal(res.headers.get('content-type'), image.type, image.src);
+    if (image.type !== 'image/png') continue;
+    const bytes = Buffer.from(await res.arrayBuffer());
+    assert.equal(`${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`, image.sizes, image.src);
+  }
+  const { errors } = await browser.send('Page.getAppManifest', {}, p.sessionId);
+  assert.deepEqual(errors, []);
 });
 
 test('the shell is anonymous and /api answers 401 without a redirect (D10, D36)', async () => {

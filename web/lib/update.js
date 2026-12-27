@@ -4,7 +4,8 @@
 //   switch-away updates.
 // Then the page reloads once on controllerchange. Drafts (lib/draft.js) keep typed input over the reload.
 
-export const CHECK_INTERVAL_MS = 60 * 60 * 1000;
+export const CHECK_INTERVAL_MS = 15 * 60 * 1000;
+export const MIN_CHECK_GAP_MS = 60 * 1000;
 const INTERACTIONS = ['pointerdown', 'keydown', 'input'];
 /** The waits before each nudge of activate(). Few and spaced, so the nudges cannot keep the old worker running. */
 export const NUDGE_DELAYS_MS = [1000, 2000, 4000, 8000];
@@ -38,6 +39,26 @@ export function activate(registration, delays = NUDGE_DELAYS_MS) {
   nudge(delays);
 }
 
+/**
+ * Asks for a new version, at most once in MIN_CHECK_GAP_MS. A call inside that time is not dropped: it runs when the
+ * time ends, so an app that comes back just after a check still asks within one minute. A failed check is silent.
+ */
+export function updateChecker(update, now = () => performance.now()) {
+  let last = -Infinity;
+  let later = null;
+  const run = () => {
+    clearTimeout(later);
+    later = null;
+    last = now();
+    update().catch(() => {}); // offline or busy: the next check tries again
+  };
+  return () => {
+    const wait = last + MIN_CHECK_GAP_MS - now();
+    if (wait <= 0) run();
+    else later ??= setTimeout(run, wait);
+  };
+}
+
 /** Appends the Update ready bar (one at most). Text is static; styles are in app.css (CSP). */
 function showUpdateBar(onReload) {
   if (document.querySelector('.update-bar')) return;
@@ -55,7 +76,7 @@ function showUpdateBar(onReload) {
 }
 
 /**
- * Checks for updates on open, when the page becomes visible again and hourly while visible.
+ * Checks for updates on open, when the app comes back (visible, focus, online) and each CHECK_INTERVAL_MS while visible.
  * Activates a waiting worker as updateAction() says. beforeReload runs before the reload (for example to flush drafts).
  * Call it at page start with the register() promise, so no early interaction is missed.
  * Resolves to true when it activates a new version at startup: the page then sends nothing to the old worker
@@ -85,7 +106,7 @@ export async function watchForUpdates(registered, { beforeReload = async () => {
 
   const registration = await registered;
 
-  const check = () => registration.update().catch(() => {}); // offline or busy: the next check tries again
+  const check = updateChecker(() => registration.update());
 
   function consider() {
     const action = updateAction({
@@ -114,11 +135,13 @@ export async function watchForUpdates(registered, { beforeReload = async () => {
     if (document.visibilityState === 'visible') check();
     else consider();
   });
+  window.addEventListener('focus', check);
+  window.addEventListener('online', check);
   setInterval(() => {
     if (document.visibilityState === 'visible') check();
   }, CHECK_INTERVAL_MS);
 
   const activating = consider();
-  check();
+  registration.update().catch(() => {}); // the check on open does not count for the limit: a deploy right after it is found
   return activating;
 }

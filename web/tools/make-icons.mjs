@@ -1,64 +1,52 @@
-// Generates the PNG icons (an acorn) with no dependencies. Run: node tools/make-icons.mjs
-// icons/icon.svg draws the same shapes by hand. Keep both in step.
-import { writeFileSync } from 'node:fs';
+// Makes the PNG icons from icons/icon.svg, so they stay equal. Run after a change of the SVG: node web/tools/make-icons.mjs
+// Needs a Chromium browser (BROWSER_PATH). The SVG has the ground (#ground) and the acorn (#acorn).
+import { readFile, writeFile } from 'node:fs/promises';
 import { deflateSync, crc32 } from 'node:zlib';
+import { launch } from '../e2e/browser.mjs';
 
-const BG = [0x6b, 0x44, 0x23];
-const NUT = [0xf2, 0xc8, 0x79];
-const CAP = [0x3e, 0x24, 0x12];
+// ground: 'rounded' as drawn, 'full' to the edges (the phone cuts its own shape), 'none' transparent.
+// scale: the acorn around the centre (maskable safe zone). color: the whole acorn in one colour (themed icons: only the
+// alpha counts).
+const ICONS = [
+  { file: 'icon-192.png', size: 192, ground: 'rounded' },
+  { file: 'icon-512.png', size: 512, ground: 'rounded' },
+  { file: 'icon-maskable-192.png', size: 192, ground: 'full', scale: 0.8 },
+  { file: 'icon-maskable-512.png', size: 512, ground: 'full', scale: 0.8 },
+  { file: 'icon-mono-192.png', size: 192, ground: 'none', color: '#fff' },
+  { file: 'apple-touch-icon.png', size: 180, ground: 'full' },
+];
 
-// Shapes in unit coordinates (0..1). `scale` shrinks them around the centre (maskable safe zone).
-function colorAt(x, y, { scale, rounded }) {
-  if (rounded && !inRoundedSquare(x, y, 0.22)) return null;
-  const sx = 0.5 + (x - 0.5) / scale;
-  const sy = 0.5 + (y - 0.5) / scale;
-  if (sx > 0.47 && sx < 0.53 && sy > 0.22 && sy < 0.34) return CAP; // stem
-  if (sy < 0.44 && inEllipse(sx, sy, 0.5, 0.44, 0.27, 0.14)) return CAP; // cap (top half)
-  if (sy >= 0.44 && sy < 0.48 && sx > 0.23 && sx < 0.77) return CAP; // cap rim
-  if (inEllipse(sx, sy, 0.5, 0.58, 0.21, 0.26)) return NUT; // nut
-  return BG;
+/** Runs in the browser: draws one variant of the SVG and returns its RGBA pixels in base64. */
+async function draw(source, { size, ground, scale = 1, color }) {
+  const doc = new DOMParser().parseFromString(source, 'image/svg+xml');
+  const svg = doc.documentElement;
+  svg.setAttribute('width', size);
+  svg.setAttribute('height', size);
+  const back = doc.getElementById('ground');
+  const acorn = doc.getElementById('acorn');
+  if (ground === 'full') back.removeAttribute('rx');
+  if (ground === 'none') back.remove();
+  if (color) for (const shape of acorn.children) shape.setAttribute('fill', color);
+  acorn.setAttribute('transform', `translate(50 50) scale(${scale}) translate(-50 -50)`);
+  const image = new Image();
+  image.src = `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(doc))}`;
+  await image.decode();
+  const canvas = new OffscreenCanvas(size, size);
+  const context = canvas.getContext('2d');
+  context.drawImage(image, 0, 0, size, size);
+  return btoa(Array.from(context.getImageData(0, 0, size, size).data, (byte) => String.fromCharCode(byte)).join(''));
 }
 
-function inEllipse(x, y, cx, cy, rx, ry) {
-  return ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1;
-}
-
-function inRoundedSquare(x, y, r) {
-  const dx = Math.max(r - x, x - (1 - r), 0);
-  const dy = Math.max(r - y, y - (1 - r), 0);
-  return dx * dx + dy * dy <= r * r;
-}
-
-// 4x4 supersampling for smooth edges. Transparent where no shape covers the pixel.
-function render(size, options) {
-  const n = 4;
-  const raw = Buffer.alloc(size * (size * 4 + 1));
-  for (let py = 0; py < size; py++) {
-    raw[py * (size * 4 + 1)] = 0; // filter: none
-    for (let px = 0; px < size; px++) {
-      let r = 0, g = 0, b = 0, a = 0;
-      for (let i = 0; i < n; i++) {
-        for (let j = 0; j < n; j++) {
-          const c = colorAt((px + (i + 0.5) / n) / size, (py + (j + 0.5) / n) / size, options);
-          if (c) { r += c[0]; g += c[1]; b += c[2]; a++; }
-        }
-      }
-      const o = py * (size * 4 + 1) + 1 + px * 4;
-      raw[o] = a ? Math.round(r / a) : 0;
-      raw[o + 1] = a ? Math.round(g / a) : 0;
-      raw[o + 2] = a ? Math.round(b / a) : 0;
-      raw[o + 3] = Math.round((255 * a) / (n * n));
-    }
-  }
-  return png(size, raw);
-}
-
-function png(size, raw) {
+/** RGBA pixels to a PNG. opaque: colour type RGB, no alpha channel (apple-touch-icon and maskable). */
+function png(size, rgba, opaque) {
+  const channels = opaque ? 3 : 4;
+  const raw = Buffer.alloc(size * (size * channels + 1)); // each row starts with filter 0 (none)
+  for (let i = 0; i < size * size; i++) rgba.copy(raw, i * channels + Math.floor(i / size) + 1, i * 4, i * 4 + channels);
   const header = Buffer.alloc(13);
   header.writeUInt32BE(size, 0);
   header.writeUInt32BE(size, 4);
   header[8] = 8; // bit depth
-  header[9] = 6; // colour type RGBA
+  header[9] = opaque ? 2 : 6; // colour type RGB or RGBA
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', header),
@@ -76,8 +64,16 @@ function chunk(type, data) {
   return Buffer.concat([len, body, crc]);
 }
 
-const out = new URL('../icons/', import.meta.url);
-writeFileSync(new URL('icon-192.png', out), render(192, { scale: 1, rounded: true }));
-writeFileSync(new URL('icon-512.png', out), render(512, { scale: 1, rounded: true }));
-writeFileSync(new URL('icon-maskable-512.png', out), render(512, { scale: 0.8, rounded: false }));
+const icons = new URL('../icons/', import.meta.url);
+const source = await readFile(new URL('icon.svg', icons), 'utf8');
+const browser = await launch({ extraArgs: process.env.CI ? ['--no-sandbox'] : [] });
+try {
+  const page = await browser.newPage();
+  for (const icon of ICONS) {
+    const pixels = await page.evaluate(`(${draw})(${JSON.stringify(source)}, ${JSON.stringify(icon)})`);
+    await writeFile(new URL(icon.file, icons), png(icon.size, Buffer.from(pixels, 'base64'), icon.ground === 'full'));
+  }
+} finally {
+  await browser.close();
+}
 console.log('icons written');

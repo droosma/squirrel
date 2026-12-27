@@ -9,10 +9,17 @@
   "background_color": "#eceed0",
   "theme_color": "#eceed0",
   "icons": [
-    { "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/icon-mono-192.png", "sizes": "192x192", "type": "image/png", "purpose": "monochrome" },
+    { "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "screenshots": [
+    { "src": "/screenshots/list.png", "sizes": "585x1266", "type": "image/png", "form_factor": "narrow", "label": "The links you saved, with summaries and tags" },
+    { "src": "/screenshots/note.png", "sizes": "585x1266", "type": "image/png", "form_factor": "narrow", "label": "Add tags and a note to a shared link" },
+    { "src": "/screenshots/list-wide.png", "sizes": "1280x800", "type": "image/png", "form_factor": "wide", "label": "The links you saved on a wide screen" }
   ],
   "share_target": {
     "action": "/share-target",

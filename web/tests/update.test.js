@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { cacheNameFor, isVersioned, routeFor } from '../lib/sw-rules.js';
-import { activate, NUDGE_DELAYS_MS, updateAction } from '../lib/update.js';
+import { activate, CHECK_INTERVAL_MS, MIN_CHECK_GAP_MS, NUDGE_DELAYS_MS, updateAction, updateChecker, watchForUpdates } from '../lib/update.js';
 
 test('version placeholder: an unreplaced placeholder means unknown ("dev")', () => {
   assert.equal(isVersioned('__SQUIRREL_VERSION__'), false);
@@ -87,4 +87,85 @@ test('activate: no more messages once the new worker no longer waits', (t) => {
   assert.deepEqual(sent, ['new SKIP_WAITING']);
   activate(registration); // nothing waits: nothing to do
   assert.deepEqual(sent, ['new SKIP_WAITING']);
+});
+
+test('update check: focus, online and show within one minute ask once; after 61 seconds again', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let time = 0;
+  let calls = 0;
+  const check = updateChecker(async () => { calls++; }, () => time);
+  for (time of [0, 10_000, 20_000]) check();
+  assert.equal(calls, 1);
+  time = MIN_CHECK_GAP_MS + 1000;
+  check();
+  assert.equal(calls, 2);
+  t.mock.timers.tick(MIN_CHECK_GAP_MS * 3);
+  assert.equal(calls, 2, 'the check that ran cancels the waiting one');
+});
+
+test('update check: a call inside the minute runs when the minute ends, once', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let calls = 0;
+  let time = 0;
+  const check = updateChecker(async () => { calls++; }, () => time);
+  check();
+  time = 45_000;
+  check();
+  check();
+  t.mock.timers.tick(MIN_CHECK_GAP_MS - 45_000 - 1);
+  assert.equal(calls, 1);
+  t.mock.timers.tick(1);
+  assert.equal(calls, 2);
+  t.mock.timers.tick(MIN_CHECK_GAP_MS * 3);
+  assert.equal(calls, 2);
+});
+
+test('update check: a failed check (offline) is silent and the next one asks again', async () => {
+  let calls = 0;
+  let time = 0;
+  const check = updateChecker(async () => { calls++; throw new TypeError('offline'); }, () => time);
+  check();
+  time = MIN_CHECK_GAP_MS;
+  check();
+  await new Promise((resolve) => setImmediate(resolve)); // an unhandled rejection would fail the test
+  assert.equal(calls, 2);
+});
+
+/** watchForUpdates with a fake page: which events ask for a new version. */
+async function watchedPage(t) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const page = { time: 0, calls: 0, window: new EventTarget(), document: new EventTarget() };
+  page.document.visibilityState = 'visible';
+  const registration = Object.assign(new EventTarget(), { update: async () => { page.calls++; }, waiting: null, installing: null });
+  const globals = { window: page.window, document: page.document, navigator: { serviceWorker: new EventTarget() }, performance: { now: () => page.time } };
+  for (const [name, value] of Object.entries(globals)) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => (old ? Object.defineProperty(globalThis, name, old) : delete globalThis[name]));
+  }
+  await watchForUpdates(registration);
+  return page;
+}
+
+test('update check: on open, and again at once on focus, online or show', async (t) => {
+  const page = await watchedPage(t);
+  assert.equal(page.calls, 1, 'on open');
+  let expected = 1;
+  for (const [target, type] of [[page.window, 'focus'], [page.window, 'online'], [page.document, 'visibilitychange']]) {
+    page.time += MIN_CHECK_GAP_MS;
+    target.dispatchEvent(new Event(type));
+    assert.equal(page.calls, ++expected, type);
+  }
+});
+
+test('update check: each 15 minutes while visible, not while hidden', async (t) => {
+  const page = await watchedPage(t);
+  assert.equal(CHECK_INTERVAL_MS, 15 * 60 * 1000);
+  page.time = CHECK_INTERVAL_MS;
+  t.mock.timers.tick(CHECK_INTERVAL_MS);
+  assert.equal(page.calls, 2);
+  page.document.visibilityState = 'hidden';
+  page.time += CHECK_INTERVAL_MS;
+  t.mock.timers.tick(CHECK_INTERVAL_MS);
+  assert.equal(page.calls, 2);
 });
