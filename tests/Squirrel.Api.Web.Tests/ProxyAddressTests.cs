@@ -17,6 +17,7 @@ public sealed class ProxyAddressTests : IDisposable
     private const string Browser = "192.168.1.20";
     private const string Nginx = "10.0.0.5";
     private const string PublicName = "squirrel.example.com";
+    private const string Server = "10.0.0.2";
 
     private readonly string keyFile = Path.GetTempFileName();
     private readonly string folder = Directory.CreateTempSubdirectory("squirrel-proxy").FullName;
@@ -36,6 +37,8 @@ public sealed class ProxyAddressTests : IDisposable
         {
             services.AddSingleton<IStartupFilter, SetupTests.PeerFilter>();
             services.AddSingleton<ILoginAppCheck>(new SettingsTests.FakeLoginApps());
+            var real = (OwnAddresses)services.Last(s => s.ServiceType == typeof(OwnAddresses)).ImplementationInstance!;
+            services.AddSingleton<OwnAddresses>(() => [.. real(), IPAddress.Parse($"::ffff:{Server}")]);
         }));
         disposables.Add(factory);
         disposables.Add(host);
@@ -110,6 +113,7 @@ public sealed class ProxyAddressTests : IDisposable
     [InlineData("\"10.5\"")]
     [InlineData("\"nginx\"")]
     [InlineData("\"" + Browser + "\"")]
+    [InlineData("\"" + Server + "\"")]
     [InlineData("null")]
     public async Task A_refused_address_is_refused_in_setup_and_in_settings_with_the_reason(string value)
     {
@@ -127,6 +131,34 @@ public sealed class ProxyAddressTests : IDisposable
 
         Assert.Empty(Left());
         Assert.Empty((await host.Services.GetRequiredService<ISettingsStore>().ReadAsync(default)).Settings);
+    }
+
+    [Fact]
+    public void The_host_knows_its_own_addresses() =>
+        Assert.Contains(IPAddress.Loopback, host.Services.GetRequiredService<OwnAddresses>()());
+
+    [Fact]
+    public async Task Settings_refuse_a_new_address_while_no_public_address_is_known()
+    {
+        using var bare = new WebHostFactory("Development", true,
+            ("Auth:AllowedUsers", "github:42"), ("Settings:KeyFile", keyFile), ("Auth:GitHub:ClientId", "server-id"),
+            ("Auth:GitHub:ClientSecret", "server-secret"), ("ReverseProxy:KnownProxies:0", Nginx), ("Requests:Folder", Requests),
+            ("Proxy:StateFile", StateFile), ("AllowedHosts", "*"));
+        using var admin = bare.CreateClient();
+        admin.DefaultRequestHeaders.Add(WebHostFactory.TestUserHeader, "github:42");
+
+        var refused = await admin.PutAsync("/api/settings", new StringContent(Change("\"10.0.0.6\""), Encoding.UTF8, "application/json"));
+
+        var body = Json(await refused.Content.ReadAsStringAsync());
+        Assert.Equal((HttpStatusCode.BadRequest, "proxyAddress", "Save the public address first."),
+            (refused.StatusCode, body.GetProperty("name").GetString(), body.GetProperty("message").GetString()));
+        Assert.Empty(Left());
+
+        var together = await admin.PutAsync("/api/settings", new StringContent(
+            """{"settings":{"proxyAddress":"10.0.0.6","publicAddress":"https://squirrel.example.com"}}""", Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.Accepted, together.StatusCode);
+        Assert.Equal(["try-proxy"], Left());
     }
 
     [Theory]

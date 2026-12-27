@@ -6,6 +6,9 @@ using Squirrel.Core;
 
 namespace Squirrel.Api.Web;
 
+/// <summary>The IP addresses of this server, read on each call.</summary>
+public delegate IReadOnlyCollection<IPAddress> OwnAddresses();
+
 /// <summary>
 /// Who sees setup (capture contract v16, DESIGN.md D125). The gate runs before the forwarded headers are applied,
 /// so it sees the peer of the connection as it is.
@@ -200,7 +203,7 @@ public static class SetupGate
     }
 
     /// <summary>Read on each request: the address of the server can change (DHCP).</summary>
-    private static IPAddress[] OwnAddresses() =>
+    internal static IPAddress[] OwnAddresses() =>
         [.. NetworkInterface.GetAllNetworkInterfaces().SelectMany(i => i.GetIPProperties().UnicastAddresses).Select(a => Unmapped(a.Address))];
 
     private static bool IsForwardingHeader(string name) =>
