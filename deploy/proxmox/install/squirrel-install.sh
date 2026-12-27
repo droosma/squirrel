@@ -457,7 +457,13 @@ main() {
     # pct exec runs with a minimal PATH that lacks /usr/local/bin: call the helpers by full path.
     /usr/local/bin/squirrel-backup >/dev/null
     # A failed yt-dlp download must not fail the install: the nightly job tries again (D74).
-    /usr/local/bin/squirrel-ytdlp-update || echo "warning: yt-dlp is not installed yet, the nightly job retries" >&2
+    if ! /usr/local/bin/squirrel-ytdlp-update; then
+        if [ -x /usr/local/lib/squirrel/ytdlp/yt-dlp ]; then
+            echo "warning: yt-dlp is not refreshed, the installed version stays, the nightly job retries" >&2
+        else
+            echo "warning: yt-dlp is not installed yet, the nightly job retries" >&2
+        fi
+    fi
 
     log "Done. Squirrel $(basename "$(readlink /opt/squirrel/current)") listens on port $SQUIRREL_PORT for $SQUIRREL_NGINX_IP only."
     if [ -n "$SQUIRREL_HOSTNAME" ]; then

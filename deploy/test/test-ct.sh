@@ -450,6 +450,20 @@ ticker_stops() {
     return 1
 }
 check "160 the ticker of a step that ends at once stops" ticker_stops
+cat > "$TMP/late.sh" <<'STUB'
+set -euo pipefail
+eval "$(sed -n '/^ticker_start() {/,/^}/p;/^ticker_stop() {/,/^}/p' "$1")"
+LOG="$2" COLS=80 TICKER="" FRAME=()
+: > "$LOG"
+exec 3>&1
+ticker_start
+sleep 1.5
+echo '==> a late step' >> "$LOG"
+sleep 1.5
+ticker_stop
+STUB
+ticker_survives() { bash "$TMP/late.sh" "$script" "$TMP/late.log" 3>&1 | grep -q '==> a late step'; }
+check "185 the ticker goes on while the log has no ==> line" ticker_survives
 
 # The menu of ct/squirrel.sh (D895). Keys go into a pseudo-terminal (pty-keys.py). The stubs:
 #   CT_LIST       "<ctid> <status> <name> <tags> <release or -> <address, slow or ->"  containers
@@ -959,13 +973,16 @@ perl_lines=('perl: warning: Setting locale failed.' 'perl: warning: Please check
 end_of 'fail: Microsoft.EntityFrameworkCore.Database.Command[20102]' '      Failed executing DbCommand (5ms) [Parameters=[]]' \
     '      FROM "__EFMigrationsHistory"' 'WARN: Systemd 255 detected. You may need to enable nesting.' 'Task finished with 1 warning(s)!' \
     "${perl_lines[@]}" 'warning: yt-dlp is not installed yet, the nightly job retries' 'yt-dlp none -> 2026.12.01' \
-    'update-alternatives: warning: skip creation of /usr/share/man/man1/x.1.gz'
+    'update-alternatives: warning: skip creation of /usr/share/man/man1/x.1.gz' \
+    'E: Could not get lock /var/lib/apt/lists/lock. It is held by process 12679 (perl)' 'E: Unable to lock directory /var/lib/apt/lists/' \
+    'E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), is another process using it?'
 check "173 the messages of a good install: everything went well" well
 ytdlp_thing='yt-dlp is missing, so videos wait. Nothing to do: the nightly job retries.'
 end_of 'error: download of yt-dlp_linux failed' 'warning: yt-dlp is not installed yet, the nightly job retries'
 check "174 a failed yt-dlp download: one thing to know" things '1 thing' "$ytdlp_thing"
 end_of '  WARNING: You have not turned on protection against thin pools running out of space.' \
     '  WARNING: Sum of all thin volume sizes (48.00 GiB) exceeds the size of thin pool pve/data.' \
+    '  WARNING: Set activation/thin_pool_autoextend_threshold below 100 to trigger automatic extension of thin pools before they get full.' \
     'warning: no Chrome for Testing build for aarch64: the browser fallback stays off' \
     'warning: no Claude Code token, every summary gets blocked-auth until you set it' \
     'warning: --skip-provenance: the build provenance of squirrel.tar.gz is not checked'
@@ -975,6 +992,12 @@ check "175 each known message has our words" things '4 things' \
     'No Claude Code token, so summaries wait: set it in Squirrel under Settings.' \
     'Provenance not checked (--skip-provenance). Nothing to do if that was meant.'
 printf '%s\n' "$after"
+end_of 'error: download of yt-dlp_linux failed' 'warning: yt-dlp is not refreshed, the installed version stays, the nightly job retries'
+check "182 a yt-dlp that was not refreshed: the installed version stays" things '1 thing' \
+    'yt-dlp was not refreshed, the installed version stays. Nothing to do: the nightly job retries.'
+end_of 'Warning: the unit file changed on disk' 'Error: something failed' 'W: Some index files failed to download' 'E: Sub-process returned an error code'
+check "183 the warnings of systemctl, curl and apt are shown as they are" things '4 things' 'Warning: the unit file changed on disk' \
+    'Error: something failed' 'W: Some index files failed to download' 'E: Sub-process returned an error code'
 end_of $'\e[1;31mwarning:\e[0m something odd' 'WARN: another odd thing'
 check "176 an unknown message is shown as it is, without colours" things '2 things' 'warning: something odd' 'WARN: another odd thing'
 end_of 'warning: a service did not restart' 'warning: a service did not restart' 'warning: a service did not restart'
@@ -985,6 +1008,11 @@ key_hidden() {
         && ! grep -q 'ABCD' "$log"
 }
 check "178 a message with the setup key: the list and the log do not hold it" key_hidden
+end_of '  Key:     ABCD-EFGH-JKLM' 'Failed to use ABCD-EFGH-JKLM' 'the key is ABCD-EFGH-JKLM'
+key_hidden_everywhere() {
+    things '1 thing' 'Failed to use (the setup key)' && grep -q 'the key is (the setup key)' "$log" && ! grep -q 'ABCD' "$log"
+}
+check "184 every line hides the setup key, also without warning or error" key_hidden_everywhere
 defaults
 says 'compiling something' '==> Step of our own' 'Unpacking libfoo'
 MENU_ENV=(CT_OUTPUT="$TMP/output" CT_OUTPUT_SLEEP=3)
