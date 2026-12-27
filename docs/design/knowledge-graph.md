@@ -38,6 +38,17 @@ What the code gives us:
 
 Why a **project** is an entity type and not a separate model: "FreeRange" is a project of the owner. It behaves like a topic that the owner cares about (items attach to it), and it can also be a thing that items mention. The cleanest rule is: an owner project is a **topic with `kind = project`**, and an entity of type `project` is a *third-party* project (e.g. an open-source library). The two can be linked.
 
+**Learnings (added after this proposal, D928).** A learning is one idea that the items of one owner teach, such as "Write the plan first and keep each task small". It stands next to topics, entities and claims and replaces none of them:
+
+| | Claim | Learning |
+|---|---|---|
+| Says | What one item states | What you can do or understand |
+| Belongs to | One item | All items of the owner that say the same |
+| Owner actions | None | Tick off, split, answer "same" or "different" |
+| Stored as | `claims` | `learnings`, `learning_sources`, `learning_pairs` |
+
+A claim is evidence about a thing. A learning is the advice itself, so its number of real sources says how often you heard it. The creator of a video, episode or post is an entity of type `person` with a `created-by` link. Research uses the learnings of an item, and its claims only when it has no learnings. The rules are in `docs/pipeline-contract.md`, "Learnings".
+
 ### 2.2 How a topic is born
 
 | Option | For | Against |

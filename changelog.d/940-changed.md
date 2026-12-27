@@ -1,0 +1,1 @@
+- The README and the website describe learnings: what they are, what goes to Claude, what they cost of the Claude limit, and how older links get them. (#940)

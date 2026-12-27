@@ -386,6 +386,34 @@ These worker settings limit the found items (on the guest `Found__Enabled` and s
 An address that a limit skipped is tried again when the post is processed again.
 The rules are in [docs/pipeline-contract.md](docs/pipeline-contract.md), "Found items".
 
+## Learnings
+
+A learning is one idea that your links teach (self-hosted target only, with a knowledge owner set, as for "Shared reels"). It has one sentence, the reason, and, when a page gives it, how to do it. All links that say the same make one learning, with the number of links. A reel about an article is not counted as a second source.
+
+The page of a link lists what it teaches, the new ideas first. The page of a learning shows the sentence of each link. There you can tick **I do this now**, take a link out with **Not the same**, and answer **Same** or **Different** when Squirrel is not sure. **Topics** > **Learnings** lists all of them.
+
+Web pages, arXiv papers, YouTube videos and podcast episodes give at most 12 learnings, Instagram posts and reels at most 5. GitHub repositories and Reddit posts give none. The worker needs to serve the lane `knowledge` (`Worker:Lanes`). Each user has their own learnings.
+
+### What goes to Claude
+
+- To write the learnings of a link: its title, its source type and at most 80,000 characters of its page text.
+- To find the ones that you have already: the new learnings and at most 80 of yours (sentence, reason and how).
+- When Claude is in doubt about a pair, the two go to it once more.
+
+Claude gets no tools, and the page text is marked as data.
+
+### What counts against your Claude limit
+
+- At most 3 calls for each link, after the summary: one to write the learnings, one to compare them, and one for the doubtful pairs. A link without learnings, or a first link with nothing to compare, takes one call.
+- A reprocess of a link, or a new release that changes how learnings are written, makes the calls again.
+- After a Claude usage limit, the link waits and the worker tries again later.
+
+### Backfill
+
+Links that you saved before get their learnings by themselves, newest first, and only while no new link waits. The backfill takes at most `Knowledge:BackfillPerDay` links per UTC day (default 50, shared with the backfill of the knowledge graph, which goes first). The count is in worker memory, so a restart starts again at 0. A link that fails 3 times needs a reprocess.
+
+The full rules are in [docs/pipeline-contract.md](docs/pipeline-contract.md), "Learnings", and the routes in [docs/capture-contract.md](docs/capture-contract.md).
+
 ## Reading queue
 
 The reading queue holds your new items until you mark them done (self-hosted target only). Each user has their own queue.
@@ -470,7 +498,7 @@ The answer and the chat read only your own saved items, also with the switch on.
 
 ### What goes to Claude
 
-- For each item: the title (or the URL when there is no title), at most 1000 characters of the summary, at most 10 claims and the first 3000 characters of the page text. All items together are at most 80,000 characters.
+- For each item: the title, at most 1000 characters of the summary, its learnings (at most 12, together at most 1,500 characters; an item without learnings gives at most 10 claims) and its page text. All items together are at most 80,000 characters, so a long text can be cut.
 - A run also sends the question, the last answer and the open questions.
 - A chat turn also sends your new question, the answer and findings of the research, and at most 6 earlier answered turns.
 - A weekly look sends the question, the answer and the open questions. A **Look** sends only its open question. To choose the suggestions, Claude also gets the address, title and description of each new result.
