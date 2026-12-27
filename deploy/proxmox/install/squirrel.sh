@@ -1049,6 +1049,8 @@ start_update_log() {
 # The EXIT trap of cmd_update. It waits for tee, so the output is complete when the command returns.
 # A signal such as SIGTERM also runs it, with the status 0 of the last command: only UPDATE_DONE says that the update is done.
 end_update() {
+    # systemctl stop signals each new process of the unit too: the commands that write the state inherit the ignore.
+    trap '' HUP INT TERM
     if [ -n "$STATE_FROM" ]; then
         if [ -n "$UPDATE_DONE" ]; then
             write_state "done" "$STATE_FROM" "$STATE_TO" ""
