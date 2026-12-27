@@ -756,6 +756,7 @@ cmd_app_export() {
     write_transfer_state export running ""
     rm -rf "$work"
     trap 'rm -rf "$TRANSFER_WORK/export"' EXIT
+    trap 'exit 1' HUP INT TERM
     (umask 077; mkdir -p "$work")
     output="$(printf '%s\n' "$TRANSFER_PASSWORD" | bash "${BASH_SOURCE[0]}" export "$work/export.squirrel" 2>&1)" || rc=$?
     printf '%s\n' "$output"
@@ -1171,6 +1172,8 @@ cmd_status() {
 
 # Nightly pg_dump (D37). The dumps hold the cookie keys: mode 0600, folder 0700. Owner postgres (it can read all the
 # data anyway), so the restore runs as postgres (deploy/proxmox/README.md) and the service users cannot read them.
+dump_in_unit() { PATH="/usr/local/bin:$PATH" runuser -s /bin/sh postgres -c "$1"; }
+
 # Sets BACKUP_FILE. Each step returns on its own: a caller with || or && turns set -e off.
 cmd_backup() {
     local file database="${1:-squirrel}"
@@ -1180,7 +1183,7 @@ cmd_backup() {
     chmod 0700 "$BACKUP_DIR" || return 1
     file="${2:-$BACKUP_DIR/squirrel-$(date +%Y%m%d-%H%M%S).dump}"
     BACKUP_TMP="$file.tmp"
-    if ! (umask 077; su -s /bin/sh postgres -c "pg_dump --format=custom --file='$file.tmp' $database"); then
+    if ! (umask 077; dump_in_unit "pg_dump --format=custom --file='$file.tmp' $database"); then
         rm -f "$file.tmp"
         return 1
     fi
@@ -1278,7 +1281,7 @@ check_space() {
 end_export() {
     trap '' HUP INT TERM
     if [ -n "$EXPORT_WORK" ]; then
-        gpgconf --homedir "$EXPORT_WORK/gnupg" --kill all 2>/dev/null || true
+        timeout 5 gpgconf --homedir "$EXPORT_WORK/gnupg" --kill all 2>/dev/null || true
         rm -rf "$EXPORT_WORK"
     fi
     rm -f "${EXPORT_PART:-}"
@@ -1311,7 +1314,7 @@ cmd_export() {
     mkdir "$parts" "$EXPORT_WORK/gnupg"
 
     log "Dumping the database"
-    su -s /bin/sh postgres -c "pg_dump --format=custom squirrel" > "$parts/database.dump" || die "the database dump failed"
+    dump_in_unit "pg_dump --format=custom squirrel" > "$parts/database.dump" || die "the database dump failed"
     cp "$SETTINGS_KEY" "$parts/settings.key"
     export_values > "$parts/files.env"
     items="$(dump_data "$parts/database.dump" captures | wc -l)"
@@ -1576,7 +1579,7 @@ end_import() {
     fi
     rm -f "${BACKUP_TMP:-}" "$ENV_FILE.import" "$WORKER_ENV.import" "$CLAUDE_ENV.import" "$SETTINGS_KEY.import"
     if [ -n "$EXPORT_WORK" ]; then
-        gpgconf --homedir "$EXPORT_WORK/gnupg" --kill all 2>/dev/null
+        timeout 5 gpgconf --homedir "$EXPORT_WORK/gnupg" --kill all 2>/dev/null
         rm -rf "$EXPORT_WORK"
     fi
     [ -z "$TTY_STATE" ] || { stty "$TTY_STATE" < /dev/tty; } 2>/dev/null

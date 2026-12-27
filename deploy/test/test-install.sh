@@ -1430,12 +1430,41 @@ ask_export short
 check "app export: a short password ends as failed with the reason" state_is export '.state == "failed" and (.message | contains("at least 12 characters"))'
 lxc "mkdir -p /var/lib/squirrel/transfer-work/export && touch /var/lib/squirrel/transfer-work/export/leftover /var/lib/squirrel/requests/close-setup"
 check "app export: the next request removes a working folder that was left" lxc "for i in \$(seq 100); do [ ! -e /var/lib/squirrel/transfer-work/export ] && exit 0; sleep 0.1; done; exit 1"
-# gpg waits, so the unit is stopped in the middle of the export.
-lxc "printf '#!/bin/sh\nsleep 60\n' > /usr/local/sbin/gpg && chmod 0755 /usr/local/sbin/gpg"
+# A stop signals every process of the unit at once. After it, no working folder and no scratch folder is left.
+stop_leaves_nothing() {
+    lxc "systemctl stop squirrel-app-$1 && left=\$(ls -A /var/lib/squirrel/transfer-work; ls -d /var/tmp/squirrel-export.* /var/tmp/squirrel-import.* 2>/dev/null); echo \"\$left\"; [ -z \"\$left\" ]"
+}
+# fake <command> <script>: stands in for the command in the units until the case ends.
+fake() { lxc "printf '#!/bin/sh\n$2\n' > /usr/local/sbin/$1 && chmod 0755 /usr/local/sbin/$1"; }
+comes() { lxc "for i in \$(seq 600); do [ -n \"\$(ls -d $1 2>/dev/null)\" ] && exit 0; sleep 0.1; done; exit 1"; }
 ask_export "$transfer_password"
-lxc "for i in \$(seq 600); do [ -e /var/lib/squirrel/transfer-work/export ] && exit 0; sleep 0.1; done; exit 1" || fail "the app export starts its work"
-lxc "systemctl stop squirrel-app-export; rm /usr/local/sbin/gpg"
-check "app export: a stopped unit leaves no working folder" lxc "[ ! -e /var/lib/squirrel/transfer-work/export ]"
+comes /var/lib/squirrel/transfer-work/export || fail "the app export starts its work"
+check "app export: stopped when its folder is there: nothing is left" stop_leaves_nothing export
+# A lock on a table makes the dump wait.
+lock_table() { docker exec -d "$LXC" su -s /bin/sh postgres -c "psql -q -d squirrel -c 'BEGIN; LOCK TABLE $1; SELECT pg_sleep(600)'"; }
+unlock_table() { pg_sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(600)%' AND pid <> pg_backend_pid()" >/dev/null; }
+lock_table captures
+ask_export "$transfer_password"
+dump_waits() { for _ in $(seq 300); do [ "$(pg_sql "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'pg_dump' AND wait_event_type = 'Lock'")" != 0 ] && return 0; sleep 0.2; done; return 1; }
+dump_waits || fail "the app export waits in the dump"
+check "app export: stopped during the dump: nothing is left" stop_leaves_nothing export
+unlock_table
+# gpg ends after the other processes and writes into the working folder: the export still writes when its parent has the signal.
+fake gpg "trap \"\" TERM\ntouch /tmp/gpg.runs\nsleep 3\nmkdir -p /var/lib/squirrel/transfer-work/export"
+ask_export "$transfer_password"
+comes /tmp/gpg.runs || fail "the app export starts gpg"
+check "app export: stopped during gpg: nothing is left" stop_leaves_nothing export
+# gpgconf does not answer when gpg-agent is stopping too.
+lxc "rm /tmp/gpg.runs"
+fake gpg "touch /tmp/gpg.runs\nexec sleep 60"
+fake gpgconf "exec sleep 600"
+ask_export "$transfer_password"
+comes /tmp/gpg.runs || fail "the app export starts gpg again"
+check "app export: stopped while gpgconf hangs: nothing is left" stop_leaves_nothing export
+lxc "rm /tmp/gpg.runs && su -s /bin/sh squirrel -c 'umask 077; echo dummy > /var/lib/squirrel/transfer/import.squirrel; echo $transfer_password > /var/lib/squirrel/transfer/import-password; touch /var/lib/squirrel/requests/import'"
+comes /tmp/gpg.runs || fail "the app import starts gpg"
+check "app import: stopped while gpgconf hangs: nothing is left" stop_leaves_nothing import
+lxc "rm /usr/local/sbin/gpg /usr/local/sbin/gpgconf /tmp/gpg.runs /var/lib/squirrel/transfer/import.squirrel /var/lib/squirrel/import-state.json"
 # A unit that wrote its last state and has not ended yet.
 lxc "jq '.state = \"failed\"' /var/lib/squirrel/export-state.json > /tmp/state.json && cp /tmp/state.json /var/lib/squirrel/export-state.json && systemd-run --quiet --collect --unit=squirrel-app-export sleep 3"
 ask_export "$transfer_password"
@@ -1460,6 +1489,11 @@ check "app import: the start is 202" [ "$(start_import wrong-horse-882)" = 202 ]
 check "app import: a wrong password ends as failed with the reason" state_is import '.state == "failed" and (.message | contains("the password is wrong"))'
 check "app import: the upload stays for another try" lxc "[ -f /var/lib/squirrel/transfer/import.squirrel ]"
 for _ in $(seq 30); do healthy >/dev/null 2>&1 && break; sleep 2; done
+lock_table topics
+[ "$(start_import "$transfer_password")" = 202 ] || fail "app import: the start before the stop is 202"
+dump_waits || fail "the app import waits in its backup"
+check "app import: stopped during the backup: nothing is left" stop_leaves_nothing import
+unlock_table
 check "app import: a second try without a new upload is 202" [ "$(start_import "$transfer_password")" = 202 ]
 read -r a_items _ a_users _ <<< "$a_numbers"
 check "app import: the state ends as done with the numbers" state_is import ".state == \"done\" and .items == $a_items and .users == $a_users"
