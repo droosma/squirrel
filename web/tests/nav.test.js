@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 test('every page has the same header navigation', async () => {
-  for (const page of ['index', 'queue', 'topics', 'ask', 'note', 'settings', 'link']) {
+  for (const page of ['index', 'queue', 'topics', 'ask', 'note', 'settings', 'link', 'learning']) {
     const html = await readFile(new URL(`../${page}.html`, import.meta.url), 'utf8');
     const nav = /<nav class="site-nav[^"]*"[^>]*>(.*?)<\/nav>/s.exec(html)?.[1] ?? '';
     const links = [...nav.matchAll(/<a href="([^"]+)"/g)].map((m) => m[1]);

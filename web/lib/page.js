@@ -199,3 +199,27 @@ export function link(label, href) {
   a.textContent = label;
   return a;
 }
+
+export const el = (tag, className, ...children) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children.filter((child) => child !== null));
+  return node;
+};
+
+export function anchor(href, className, ...children) {
+  const a = el('a', className, ...children);
+  a.href = href;
+  return a;
+}
+
+/** Back goes where the user came from: the same place in the history, so a list keeps its filters and its scroll. */
+export function setUpBack(back) {
+  if (!document.referrer.startsWith(`${location.origin}/`)) return;
+  back.href = document.referrer;
+  back.addEventListener('click', (event) => {
+    if (history.length < 2 || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    history.back();
+  });
+}

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { creatorOf, firstOpening, foundThroughOf, kindOf, rowWords, scoreOf, sharedOf, subjectsOf } from '../lib/learnings.js';
+import { creatorOf, firstOpening, foundThroughOf, kindOf, realSourceWords, roleWords, rowWords, sayingWords, scoreOf, sharedOf, subjectsOf } from '../lib/learnings.js';
 
 const NOW = Date.parse('2026-12-27T12:00:00.000Z');
 
@@ -74,7 +74,27 @@ test('"More from" needs a name and another link', () => {
   assert.equal(creatorOf({ creator: null }), null);
 });
 
-test('the service worker keeps the page of a link for offline use (D44)', () => {
+test('the service worker keeps the pages of a link and a learning for offline use (D44)', () => {
   const shell = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  for (const file of ['/link.html', '/link.js', '/learnings.css', '/lib/learnings.js']) assert.ok(shell.includes(`'${file}'`), file);
+  for (const file of ['/link.html', '/link.js', '/learning.html', '/learning.js', '/learnings.css', '/lib/learnings.js']) assert.ok(shell.includes(`'${file}'`), file);
+});
+
+test('the role of each link behind a learning', () => {
+  const sources = [{ itemId: 'blog', original: true, about: null }, { itemId: 'reel', about: 'blog' }, { itemId: 'guard', about: null }, { itemId: 'other', about: 'guard' }];
+  assert.deepEqual(sources.map((s) => roleWords(s, sources)), ['The original', 'About the original', 'Says it too', 'Says it too']);
+});
+
+test('the line about real sources says which links only repeat', () => {
+  const blog = { itemId: 'blog', sourceType: 'web', about: null };
+  const reel = (itemId, about = 'blog') => ({ itemId, sourceType: 'instagram', url: `https://instagram.com/reel/${itemId}`, about });
+  const paper = { itemId: 'paper', sourceType: 'arxiv', about: null };
+  assert.equal(realSourceWords([blog]), null);
+  assert.equal(realSourceWords([blog, paper]), null);
+  assert.equal(realSourceWords([blog, reel('a')]), 'One real source: the reel talks about the article.');
+  assert.equal(realSourceWords([blog, reel('a'), reel('b')]), 'One real source: 2 links talk about the article.');
+  assert.equal(realSourceWords([blog, paper, reel('a')]), '2 real sources: one reel only repeats the article.');
+  assert.equal(realSourceWords([blog, paper, reel('a'), reel('b', 'paper'), reel('c')]), '2 real sources: 3 links only repeat the others.');
+  assert.equal(realSourceWords([reel('a', 'gone')]), null);
+  assert.equal(sayingWords(1), 'One link says it');
+  assert.equal(sayingWords(5), '5 of your links say it');
 });

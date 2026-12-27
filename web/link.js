@@ -2,7 +2,7 @@
 // Every value from the API is set with textContent (D21).
 import { isHttpUrl, summaryOf } from './lib/capture.js';
 import { creatorOf, firstOpening, foundThroughOf, headingOf, headingWords, hintWords, kindOf, learningsOf, scoreOf, sharedOf, showsNew, subjectsOf } from './lib/learnings.js';
-import { renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
+import { anchor, el, renderAuthLink, setUpBack, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { isProblem, toneFor } from './lib/row-rules.js';
 import { mountAir } from './lib/scene.js';
 
@@ -13,33 +13,8 @@ const ACORNS_SHOWN = 4;
 startServiceWorker();
 mountAir(document.querySelector('header'));
 renderAuthLink($('auth-link'));
-setUpBack();
+setUpBack($('back'));
 load();
-
-const el = (tag, className, ...children) => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  node.append(...children.filter((child) => child !== null));
-  return node;
-};
-
-function anchor(href, className, ...children) {
-  const a = el('a', className, ...children);
-  a.href = href;
-  return a;
-}
-
-/** Back goes where the user came from: the same place in the history, so a list keeps its filters and its scroll. */
-function setUpBack() {
-  const back = $('back');
-  if (!document.referrer.startsWith(`${location.origin}/`)) return;
-  back.href = document.referrer;
-  back.addEventListener('click', (event) => {
-    if (history.length < 2 || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    history.back();
-  });
-}
 
 function get(path) {
   return fetch(path, { credentials: 'same-origin', redirect: 'manual' });
