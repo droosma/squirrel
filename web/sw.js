@@ -78,7 +78,10 @@ const SHELL_FILES = [
   '/icons/icon.svg',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
+  '/icons/icon-maskable-192.png',
   '/icons/icon-maskable-512.png',
+  '/icons/icon-mono-192.png',
+  '/icons/apple-touch-icon.png',
 ];
 // A slow network must not hold up the app shell (for example the note page after a share). After this delay, the cached page.
 const NAVIGATION_TIMEOUT_MS = 3000;
@@ -87,7 +90,7 @@ const NAVIGATION_TIMEOUT_MS = 3000;
 // So they never start an old worker while a new version takes over. Chromium stops the old worker before it activates
 // the new one; a request in that moment starts the old worker again, and the activation then waits until it stops
 // again (about 30 s). Page requests during the switch made path A late by that much (D44, update.host.mjs).
-// /icons/ holds only the favicon and the manifest icons.
+// /icons/ holds only the favicon, the home screen icon and the manifest icons.
 const NETWORK_ROUTES = ['/api/*', '/.auth/*', '/health', '/icons/*'];
 
 // The requests this worker answers from a cache must not reach it either (D53), also while it runs: a request that

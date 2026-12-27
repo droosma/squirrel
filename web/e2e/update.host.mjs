@@ -5,6 +5,7 @@
 //   the old JS. No page load mixes the HTML and the JS of two versions;
 // - a share stored while the host is down survives the update and syncs after login;
 // - path B: after an interaction, a bar offers Reload; the new version also activates when the page is hidden;
+// - an app that comes back (focus) after a deploy is offered the new version within a minute (#944);
 // - drafts: typed note and tags survive a forced reload, on the note page and in the list's edit form.
 // Run: dotnet build src/Squirrel.Api.Web, then cd web && npm run check:install.
 import { after, before, test } from 'node:test';
@@ -288,6 +289,20 @@ test('Update ready bar: Reload on the note page runs the new version and keeps t
   assert.equal(await p.evaluate(`document.querySelector('.update-bar')`), null);
   await p.goto(`${base}/index.html`);
   assert.equal(await build(), 'v4');
+});
+
+test('a focus after a deploy offers the new version within a minute, also right after a check', async () => {
+  await p.goto(`${base}/version.json`); // the list page is open: a goto to the same URL does not wait for the new load
+  await p.goto(`${base}/index.html`);
+  await p.type('input[name=q]', 'typing'); // an interaction: the bar, not a reload
+  await sleep(5000); // past the registration and Chrome's own check after a page load: only the page can find the deploy
+  await p.evaluate(`window.dispatchEvent(new Event('focus'))`); // a check now: the next one must wait for the minute
+  await sleep(1000);
+  await deploy('v5');
+  const focused = Date.now();
+  await p.evaluate(`window.dispatchEvent(new Event('focus'))`);
+  await p.waitFor(`document.querySelector('.update-bar button') !== null`, { timeout: 70000, what: 'update bar' });
+  assert.ok(Date.now() - focused <= 65000, `offered after ${Date.now() - focused} ms`);
 });
 
 // D53: Chromium stops the old worker to activate the new one. A request that starts it again holds the new version back.
