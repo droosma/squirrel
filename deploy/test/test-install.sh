@@ -104,6 +104,34 @@ docker exec -d $OTHER sh -c 'mkdir -p /www && echo lan > /www/index.html && exec
 prepare_lxc
 check "sshd runs before the install (template stand-in)" lxc "pgrep sshd"
 
+# A pty stands in for each terminal of the LXC, as Proxmox binds one to it. /tmp/<name>.in types on it, /tmp/<name>.out
+# is what it shows. The sleep in a subshell holds it open. Proxmox puts container-getty on /dev/tty<n>, not /dev/pts/<n>.
+TERMINALS="tty1 tty2 console"
+GETTYS="container-getty@1 container-getty@2 console-getty"
+for terminal in $TERMINALS; do
+    docker exec -d "$LXC" sh -c "mkfifo /tmp/$terminal.in; exec 3<>/tmp/$terminal.in; socat PTY,link=/dev/$terminal STDIO <&3 >/tmp/$terminal.out & sleep 1; (exec 4<>/dev/$terminal; exec sleep 100000); true"
+done
+lxc "sleep 2; sed 's|pts/%I|tty%I|g' /usr/lib/systemd/system/container-getty@.service > /etc/systemd/system/container-getty@.service && systemctl daemon-reload && systemctl start $GETTYS"
+# type_on <terminal> <line>
+type_on() { lxc "printf '%s\n' '$2' > /tmp/$1.in"; }
+shown() { lxc "for i in \$(seq 40); do grep -aq '$2' /tmp/$1.out && exit 0; sleep 0.5; done; tail -n 5 /tmp/$1.out; exit 1"; }
+# root_shell <terminal>: a typed command runs as root, without a name or a password before it.
+# The marker is new each time: check runs this in a subshell, and the output of a terminal keeps the older answers.
+root_shell() {
+    local marker; marker="$(date +%s%N)"
+    lxc "sleep 3"
+    type_on "$1" "echo uid=\$(id -u)-$marker"
+    shown "$1" "uid=0-$marker\b"
+}
+main_pid() { lxc "systemctl show -p MainPID --value $1"; }
+asks_a_login() { lxc "sleep 3; for u in $GETTYS; do p=\$(systemctl show -p MainPID --value \$u); [ \"\$(cat /proc/\$p/comm)\" = agetty ] || { echo \$u; exit 1; }; done"; }
+root_locked() { lxc "grep -q '^root:[*!]' /etc/shadow"; }
+# The state before D912: no drop-in, no line after the login, and every terminal asks for a name.
+forget_console() {
+    lxc "rm -rf /etc/systemd/system/container-getty@.service.d /etc/systemd/system/console-getty.service.d /etc/update-motd.d/60-squirrel && systemctl daemon-reload && systemctl restart $GETTYS"
+}
+check "before the install every terminal asks for a login (control)" asks_a_login
+
 echo "== Provenance check before the install (D55)"
 install_env="SQUIRREL_HOSTNAME=$HOST SQUIRREL_NGINX_IP=$NGINX_IP SQUIRREL_PORT=8080 SQUIRREL_ALLOWED_USERS=github:42 SQUIRREL_GH_CLIENT_ID=test-client-id SQUIRREL_GH_CLIENT_SECRET=test-client-secret SQUIRREL_CLAUDE_TOKEN=test-claude-token"
 V1_FILE="/root/$(basename "$(tarball "$V1")")"
@@ -286,6 +314,48 @@ check "service logs belong to their services" lxc "[ \"\$(stat -c %U /var/log/sq
 check "logrotate config is valid and covers the logs" lxc "logrotate -d /etc/logrotate.d/squirrel 2>&1 | grep -q '/var/log/squirrel/web.log'"
 lxc "squirrel-status" || true
 
+echo "== The console opens as root without a login (D912)"
+for terminal in $TERMINALS; do check "after the install $terminal is a root shell" root_shell "$terminal"; done
+check "the first login shows the version, update and squirrel-status" shown tty1 "Squirrel $V1. Update: update. Status: squirrel-status"
+check "root keeps its locked password" root_locked
+check "no other account can log in at a terminal" lxc "[ \"\$(grep -c -- '--autologin root' /etc/systemd/system/container-getty@.service.d/squirrel-autologin.conf /etc/systemd/system/console-getty.service.d/squirrel-autologin.conf | grep -c ':1\$')\" = 2 ] && ! awk -F: '\$2 !~ /^[!*]/' /etc/shadow | grep ."
+run_tools() { lxc "bash /usr/local/lib/squirrel/squirrel.sh tools /opt/squirrel/current" 2>&1; }
+console_state() {
+    lxc "for u in $GETTYS; do systemctl show -p MainPID --value \$u; done; stat -c '%n %i %Y' /etc/systemd/system/*getty*.d/* /etc/update-motd.d/60-squirrel; sha256sum /etc/systemd/system/*getty*.d/*"
+}
+second_run() {
+    local before out
+    before="$(console_state)"
+    out="$(run_tools)" || { echo "$out"; return 1; }
+    [ "$before" = "$(console_state)" ] || { echo "$out"; echo "$before"; console_state; return 1; }
+}
+check "a second run changes nothing and ends no shell" second_run
+# Somebody typed a name on tty2 and is at the password question when the step runs.
+used_terminal() {
+    local out session
+    forget_console && asks_a_login || return 1
+    type_on tty2 root
+    lxc "sleep 3"
+    session="$(main_pid container-getty@2)"
+    [ "$(lxc "cat /proc/$session/comm")" = login ] || { echo "no session on tty2"; return 1; }
+    out="$(run_tools)" || { echo "$out"; return 1; }
+    [ "$(main_pid container-getty@2)" = "$session" ] || { echo "the session on tty2 was ended"; return 1; }
+}
+check "a session that somebody uses is not ended" used_terminal
+check "the unused tty1 is a root shell at once" root_shell tty1
+check "the unused console is a root shell at once" root_shell console
+lxc "kill \$(systemctl show -p MainPID --value container-getty@2)" || fail "the session on tty2 ends"
+check "after that session ends tty2 is a root shell" root_shell tty2
+# tools_warns: the step fails, tools still exits 0 and says so once.
+tools_warns() {
+    local out
+    out="$(run_tools)" || { echo "$out"; return 1; }
+    [ "$(grep -c 'warning: the console of the container still asks for a login' <<< "$out")" = 1 ] || { echo "$out"; return 1; }
+}
+lxc "d=/etc/systemd/system/console-getty.service.d; mv \$d /root/console-getty.keep && touch \$d"
+check "a failed console step gives one warning and goes on" tools_warns
+lxc "d=/etc/systemd/system/console-getty.service.d; rm \$d && mv /root/console-getty.keep \$d && systemctl daemon-reload"
+
 echo "== A guest from v0.12.1: no child users, no doas rule, no claude.env, the token in worker.env (SEC-12-05 follow-up)"
 # The update of v0.12.1 calls only "tools" and "runtime" of the new script: the old layout must be rebuilt by that path (no children call).
 lxc "systemctl stop squirrel-worker; sed -i '/^SQUIRREL_MEDIA_USER=/d;/^SQUIRREL_CLAUDE_USER=/d' /etc/squirrel/worker.env; printf \"SQUIRREL_CLAUDE_TOKEN='test-claude-token'\\nCLAUDE_CODE_OAUTH_TOKEN='test-claude-token'\\n\" >> /etc/squirrel/worker.env; rm -f /etc/squirrel/claude.env /etc/doas.conf; userdel squirrel-media; userdel squirrel-claude; chown squirrel-worker:squirrel-worker /var/lib/squirrel-exchange; groupadd -f --system squirrel-claude; systemctl start squirrel-worker"
@@ -298,12 +368,20 @@ lxc "su -s /bin/sh postgres -c \"psql -q -v ON_ERROR_STOP=1 squirrel -c \\\"INSE
 lxc "su -s /bin/sh postgres -c \"psql -q squirrel -c \\\"INSERT INTO queue_jobs (item_id, reason, attempts, poisoned_at) VALUES ('survivor', 'captured', 9, now())\\\"\""
 # #753: apt-daily holds the lists lock while the update starts. apt locks with fcntl, so flock(1) would not block it.
 docker exec -d "$LXC" perl -MFcntl -e 'open my $f, ">>", "/var/lib/apt/lists/lock" or die; my $l = pack("s s x4 q q l x4", F_WRLCK, 0, 0, 0, 0); fcntl($f, F_SETLK, $l) or die "lock: $!"; open my $m, ">", "/run/apt-lock-held"; sleep 40'
+# The release before this one has no console step: its update calls only the `tools` command of the new script.
+lxc "sed -i 's/; ensure_console ;;/ ;;/' /usr/local/lib/squirrel/squirrel.sh"
+forget_console
+check "before the update the installed script has no console step and every terminal asks for a login" sh -c "timeout 30 docker exec $LXC sh -c '! grep -q \"ensure_console ;;\" /usr/local/lib/squirrel/squirrel.sh'"
+check "before the update every terminal asks for a login (control)" asks_a_login
 check "another process holds the apt lists lock" lxc "for i in \$(seq 1 50); do [ -e /run/apt-lock-held ] && exit 0; sleep 0.2; done; exit 1"
 update_output="$(lxc "squirrel-update --from /root/$(basename "$(tarball "$V2")") --skip-provenance" 2>&1)" || fail "squirrel-update exits 0"
 printf '%s\n' "$update_output"
 check "the update waited for the apt lock and said so" grep -q "Another apt run holds a lock" <<< "$update_output"
 check "current release is $V2" current_is "$V2"
 check "/health is 200 after the update" healthy
+for terminal in $TERMINALS; do check "after an update from a release without it $terminal is a root shell" root_shell "$terminal"; done
+check "root keeps its locked password after the update" root_locked
+check "no SSH server after the update" lxc "! pgrep sshd && ! dpkg-query -W -f '\${db:Status-Abbrev}\n' openssh-server dropbear 2>/dev/null | grep -q ^ii"
 check "after the update: IPv6 reject rule and no squirrel_onlink table" lxc "nft list ruleset | grep -qE 'meta nfproto ipv6 reject|reject with icmpv6' && ! nft list ruleset | grep -q squirrel_onlink"
 # The job is done when the item has an owner and no job of the kind is left; a failing job stays in queue_jobs.
 backfill_done() {
@@ -374,6 +452,8 @@ lxc "mv /root/claude-run.keep /opt/squirrel/releases/$V1/deploy/proxmox/install/
 check "current release is $V1 after the rollback" current_is "$V1"
 check "/health is 200 after the rollback" healthy
 check "a capture is written and processed after the rollback" rollback_writes
+lxc "systemctl restart container-getty@1"
+check "after the rollback a new console session is a root shell" root_shell tty1
 
 echo "== Broken update $V3 (must switch back)"
 if lxc "squirrel-update --from /root/$(basename "$(tarball "$V3")") --skip-provenance"; then fail "broken update exits non-zero"; else pass "broken update exits non-zero"; fi

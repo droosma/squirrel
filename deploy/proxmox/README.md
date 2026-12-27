@@ -327,6 +327,12 @@ an admin (for example one that `SQUIRREL_ALLOWED_USERS` made).
 - Logs in `/var/log/squirrel/` (folder `root:root` 0755): `web.log` (owner `squirrel`), `worker.log` (owner `squirrel-worker`),
   `backup.log`, `os-upgrade.log` and `update.log` (root). `/etc/logrotate.d/squirrel` rotates them weekly and keeps 8 compressed files.
 
+## The console of the container
+
+The console of the container in Proxmox opens as root without a name or a password (D912), so whoever may open it in Proxmox (`VM.Console`) is root in the container. Root keeps its locked password, and the container has no SSH server. After the login, one line shows the version, `update` and `squirrel-status`.
+
+An install and an update set this up with the drop-in `squirrel-autologin.conf` for `container-getty@.service` and `console-getty.service`. A terminal that somebody uses at that moment keeps its session, and it opens without a login after the session ends. `squirrel-rollback` keeps the setting. When the step fails, the install or update prints a warning and goes on.
+
 ## Update and rollback
 
 Update inside the container. On the Proxmox host, run `pct enter <ctid>`, then:
