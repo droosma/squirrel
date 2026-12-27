@@ -83,7 +83,7 @@ public sealed class ResearchChatJob(IResearchStore research, ResearchEvidence ev
                 throw new InvalidOperationException(envelope.Error);
         }
 
-        var result = ResearchChatPrompt.Parse(output.Stdout, sources.Select(s => s.Id).ToHashSet(StringComparer.Ordinal));
+        var result = ResearchChatPrompt.Parse(output.Stdout, sources);
         await research.CompleteMessageAsync(turn.Id, result.Answer, result.Citations, result.Answered, result.Kind, ct);
         return KindJobResult.Done;
     }

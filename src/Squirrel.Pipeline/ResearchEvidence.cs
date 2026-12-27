@@ -4,12 +4,15 @@ using Squirrel.Core;
 namespace Squirrel.Pipeline;
 
 /// <summary>The sources of a research call, by the one evidence rule of runs and chat turns (docs/pipeline-contract.md "Research", "Evidence").</summary>
-public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallStore recall, ICaptureStore items, IContentStore content, OwnerPolicy owners)
+public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallStore recall, ICaptureStore items, IContentStore content, OwnerPolicy owners,
+    ILearningStore learnings)
 {
     public const int MaxTopicItems = 30;
     public const int MaxRecallItems = 20;
     public const int MaxSummaryLength = 1000;
     public const int MaxClaims = 10;
+    public const int MaxLearnings = 12;
+    public const int MaxLearningsLength = 1500;
     public const int MaxTotalLength = 80_000;
     public const int MaxNamedLength = 65_000;
 
@@ -28,6 +31,9 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
         {
             chosen.AddRange(await RecallItemsAsync(research.Question, scope, chosen.Select(i => i.Id).ToHashSet(StringComparer.Ordinal), ct));
         }
+
+        var edges = await knowledge.ListItemEdgesAsync(research.Owner, chosen.Select(i => i.Id).ToList(), ct);
+        var mentions = edges.ToLookup(edge => edge.FromId, edge => edge.ToId, StringComparer.Ordinal);
 
         var left = 0;
         string? Cut(string? value)
@@ -63,16 +69,41 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
             {
                 var item = chosen[i];
                 var summary = Cut(CaptureValidator.Truncate(item.Summary, MaxSummaryLength));
+                var taught = (await learnings.ListForItemAsync(research.Owner, item.Id, ct)).Take(MaxLearnings).ToList();
                 var claims = new List<string>();
-                foreach (var claim in (await knowledge.ListClaimsAsync(research.Owner, item.Id, ct)).Take(MaxClaims))
+                if (taught.Count == 0)
                 {
-                    if (Cut(claim.Text) is { } text)
+                    foreach (var claim in (await knowledge.ListClaimsAsync(research.Owner, item.Id, ct)).Take(MaxClaims))
                     {
-                        claims.Add(text);
+                        if (Cut(claim.Text) is { } text)
+                        {
+                            claims.Add(text);
+                        }
                     }
                 }
 
-                sources[i] = new ResearchSource(item.Id, title, summary, claims, null);
+                var own = new List<SourceLearning>();
+                var room = MaxLearningsLength;
+                foreach (var learning in taught)
+                {
+                    var said = learning.Item!;
+                    room -= said.Text.Length + said.Why.Length + (said.How?.Length ?? 0);
+                    if (room < 0)
+                    {
+                        break;
+                    }
+
+                    if (Cut(said.Text) is { } text)
+                    {
+                        own.Add(new SourceLearning(learning.Id, text, Cut(said.Why), Cut(said.How)));
+                    }
+                }
+
+                sources[i] = new ResearchSource(item.Id, title, summary, claims, null)
+                {
+                    Learnings = own.Count == 0 ? null : own,
+                    Mentions = mentions[item.Id].ToList(),
+                };
             }
         }
 

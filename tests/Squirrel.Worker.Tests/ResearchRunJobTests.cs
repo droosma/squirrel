@@ -21,6 +21,7 @@ public class ResearchRunJobTests
     private readonly InMemoryCaptureStore store = new();
     private readonly InMemoryKnowledgeStore knowledge;
     private readonly InMemoryProcessingQueue queue;
+    private readonly InMemoryLearningStore learnings;
     private readonly InMemoryResearchStore research;
     private readonly FakeClaudeCli cli;
     private readonly WorkerOptions options = new();
@@ -32,6 +33,7 @@ public class ResearchRunJobTests
     {
         knowledge = new InMemoryKnowledgeStore(store);
         queue = new InMemoryProcessingQueue(time);
+        learnings = new InMemoryLearningStore(store, knowledge, time);
         research = new InMemoryResearchStore(time);
         cli = new FakeClaudeCli(() => response());
         var runner = new PipelineRunner(new HandlerRegistry([]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
@@ -39,7 +41,7 @@ public class ResearchRunJobTests
     }
 
     private ResearchEvidence Evidence(IRecallStore? recall = null) =>
-        new(knowledge, recall ?? new InMemoryRecallStore(store, knowledge), store, store, new OwnerPolicy(null));
+        new(knowledge, recall ?? new InMemoryRecallStore(store, knowledge), store, store, new OwnerPolicy(null), learnings);
 
     private ResearchRunJob Job(IProcessingQueue jobs, IRecallStore? recall = null) =>
         new(research, knowledge, Evidence(recall), cli, new ClaudeOptions(), jobs, NullLogger<ResearchRunJob>.Instance);
@@ -848,6 +850,146 @@ public class ResearchRunJobTests
 
         Assert.Equal(21, (await Evidence().ReadAsync(started, withRecall: true, Ct)).Count);
         Assert.Equal(["a"], (await Evidence().ReadAsync(started, withRecall: false, Ct)).Select(s => s.Id));
+    }
+
+    private Task TeachAsync(string id, params LearningEntry[] entries) => learnings.ReplaceForItemAsync(Owner, id, entries, Ct);
+
+    private static LearningEntry Lesson(string text, int position, string why = "Why.", string? how = null, string? join = null) =>
+        new(text, why, how, null, position, join);
+
+    private async Task MentionAsync(string from, string to) =>
+        Assert.True(await knowledge.AddLinkAsync(Owner, new KnowledgeLink(KnowledgeModel.Mentions, from, to, "model", from), Ct));
+
+    private static int Length(ResearchSource source) =>
+        source.Title.Length + (source.Summary?.Length ?? 0) + (source.Text?.Length ?? 0) + source.Claims.Sum(c => c.Length)
+        + (source.Learnings?.Sum(l => l.Text.Length + (l.Why?.Length ?? 0) + (l.How?.Length ?? 0)) ?? 0);
+
+    [Fact]
+    public async Task The_learnings_of_ten_long_articles_are_all_in_the_input_of_a_run()
+    {
+        for (var i = 0; i < 10; i++)
+        {
+            await AddAsync($"i{i}", summary: new string('s', 1000), text: new string('t', 60_000));
+            await TeachAsync($"i{i}", Enumerable.Range(0, 12).Select(n => Lesson($"Lesson {i}-{n}", n, how: "Do it.")).ToArray());
+        }
+
+        var started = await StartAsync();
+
+        await RunAsync(started.Id);
+
+        var sources = Sources();
+        Assert.Equal(10, sources.Count);
+        foreach (var source in sources)
+        {
+            var i = source.GetProperty("id").GetString()![1..];
+            var given = source.GetProperty("learnings").EnumerateArray().ToList();
+            Assert.Equal(Enumerable.Range(0, 12).Select(n => $"Lesson {i}-{n}"), given.Select(l => l.GetProperty("text").GetString()));
+            Assert.All(given, l => Assert.Equal(("Why.", "Do it."), (l.GetProperty("why").GetString(), l.GetProperty("how").GetString())));
+            Assert.False(source.TryGetProperty("mentions", out _));
+        }
+
+        var total = (await Evidence().ReadAsync(started, withRecall: true, Ct)).Sum(Length);
+        Assert.InRange(total, 1, ResearchEvidence.MaxTotalLength);
+    }
+
+    [Fact]
+    public async Task ResearchEvidence_gives_claims_only_for_an_item_without_learnings()
+    {
+        await AddAsync("taught");
+        await AddAsync("claimed");
+        foreach (var id in new[] { "taught", "claimed" })
+        {
+            Assert.NotNull(await knowledge.AddClaimAsync(Owner, id, "A claim.", null, null, Ct));
+        }
+
+        await TeachAsync("taught", Lesson("A lesson", 0));
+
+        var sources = await Evidence().ReadAsync(await StartAsync(), withRecall: false, Ct);
+
+        var taught = sources.Single(s => s.Id == "taught");
+        Assert.Empty(taught.Claims);
+        Assert.Equal("A lesson", Assert.Single(taught.Learnings!).Text);
+        var claimed = sources.Single(s => s.Id == "claimed");
+        Assert.Equal(["A claim."], claimed.Claims);
+        Assert.Null(claimed.Learnings);
+    }
+
+    [Fact]
+    public async Task ResearchEvidence_gives_sources_that_share_a_learning_the_same_learningId()
+    {
+        await AddAsync("a");
+        await AddAsync("b");
+        await TeachAsync("a", Lesson("Shared", 0));
+        var id = Assert.Single(await learnings.ListForItemAsync(Owner, "a", Ct)).Id;
+        await TeachAsync("b", Lesson("Said in other words", 0, join: id), Lesson("Own", 1));
+
+        var sources = await Evidence().ReadAsync(await StartAsync(), withRecall: false, Ct);
+
+        var a = sources.Single(s => s.Id == "a").Learnings!;
+        var b = sources.Single(s => s.Id == "b").Learnings!;
+        Assert.Equal((id, "Shared"), (a[0].LearningId, a[0].Text));
+        Assert.Equal((id, "Said in other words"), (b[0].LearningId, b[0].Text));
+        Assert.NotEqual(id, b[1].LearningId);
+    }
+
+    [Theory]
+    [InlineData(13, 10, 12)]
+    [InlineData(12, 240, 6)]
+    public async Task ResearchEvidence_gives_at_most_12_learnings_and_1500_characters_of_one_item(int stored, int why, int given)
+    {
+        await AddAsync("a");
+        await TeachAsync("a", Enumerable.Range(0, stored).Select(n => Lesson($"Lesson {n:00}", n, new string('w', why))).ToArray());
+
+        var source = Assert.Single(await Evidence().ReadAsync(await StartAsync(), withRecall: false, Ct));
+
+        Assert.Equal(Enumerable.Range(0, given).Select(n => $"Lesson {n:00}"), source.Learnings!.Select(l => l.Text));
+        Assert.All(source.Learnings!, l => Assert.Equal((why, null), (l.Why!.Length, l.How)));
+    }
+
+    [Theory]
+    [InlineData(false, "one-source")]
+    [InlineData(true, "agree")]
+    public async Task A_reel_and_its_article_are_one_source_of_a_finding(bool third, string expected)
+    {
+        await AddAsync("article");
+        await AddAsync("reel");
+        await AddAsync("other");
+        await MentionAsync("reel", "article");
+        string[] cited = third ? ["reel", "article", "other"] : ["reel", "article"];
+        response = () => Output(new
+        {
+            answer = "Yes [1].",
+            citations = new[] { "article" },
+            findings = new[] { new { text = "Found [1][2][3].", citations = cited, kind = "agree", why = "" } },
+            openQuestions = Array.Empty<string>(),
+            answeredQuestions = Array.Empty<string>(),
+        });
+        var started = await StartAsync();
+
+        await RunAsync(started.Id);
+
+        Assert.Equal(expected, Assert.Single((await research.ListFindingsAsync(Owner, started.Id, Ct))!).Kind);
+    }
+
+    [Fact]
+    public async Task A_finding_from_the_answer_does_not_count_a_reel_and_its_article_twice()
+    {
+        await AddAsync("article");
+        await AddAsync("reel");
+        await MentionAsync("reel", "article");
+        response = () => Output(new
+        {
+            answer = "Yes [1][2].",
+            citations = new[] { "reel", "article" },
+            findings = Array.Empty<object>(),
+            openQuestions = Array.Empty<string>(),
+            answeredQuestions = Array.Empty<string>(),
+        });
+        var started = await StartAsync();
+
+        await RunAsync(started.Id);
+
+        Assert.Equal("one-source", Assert.Single((await research.ListFindingsAsync(Owner, started.Id, Ct))!).Kind);
     }
 
     [Fact]

@@ -36,7 +36,7 @@ public class ResearchChatJobTests
         queue = new InMemoryProcessingQueue(time);
         research = new InMemoryResearchStore(time);
         cli = new FakeClaudeCli(() => response());
-        var evidence = new ResearchEvidence(knowledge, new InMemoryRecallStore(store, knowledge), store, store, new OwnerPolicy(null));
+        var evidence = new ResearchEvidence(knowledge, new InMemoryRecallStore(store, knowledge), store, store, new OwnerPolicy(null), new InMemoryLearningStore(store, knowledge, time));
         job = new ResearchChatJob(research, evidence, cli, new ClaudeOptions(), NullLogger<ResearchChatJob>.Instance);
         var runner = new PipelineRunner(new HandlerRegistry([]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
         processor = new JobProcessor(queue, store, store, runner, options, time, NullLogger<JobProcessor>.Instance, [job]);
@@ -208,6 +208,20 @@ public class ResearchChatJobTests
         await RunAsync(id);
 
         Assert.Equal(expected, (await research.KeepAsync(Owner, current.Id, id, Ct))!.Kind);
+    }
+
+    [Fact]
+    public async Task ResearchChat_an_answer_from_a_reel_and_its_article_is_one_source()
+    {
+        await AddAsync("article");
+        await AddAsync("reel");
+        Assert.True(await knowledge.AddLinkAsync(Owner, new KnowledgeLink(KnowledgeModel.Mentions, "reel", "article", "model", "reel"), Ct));
+        response = () => Output(new { answer = "Yes [1][2].", citations = new[] { "reel", "article" }, answered = true, kind = "agree" });
+        var id = await AskAsync("Cheaper?");
+
+        await RunAsync(id);
+
+        Assert.Equal("one-source", (await research.KeepAsync(Owner, current.Id, id, Ct))!.Kind);
     }
 
     [Fact]

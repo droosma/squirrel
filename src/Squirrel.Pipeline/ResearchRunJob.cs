@@ -55,7 +55,6 @@ public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore know
 
         var questions = await research.ListQuestionsAsync(current.Owner, current.Id, ct) ?? [];
         var openQuestions = questions.Select(q => q.Text).ToList();
-        var sourceIds = sources.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
         var userQuestions = questions.Where(q => q.Origin == ResearchOrigin.User).Select(q => q.Text).ToList();
         var (result, ended) = await CallAsync(ResearchPrompt.Request, ResearchPrompt.Schema, null);
         // An answer with citations and no finding does not fit: one more call, then the findings come from the answer.
@@ -64,7 +63,7 @@ public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore know
             var (second, secondEnded) = await CallAsync(ResearchPrompt.FindingsRequest, ResearchPrompt.FindingsSchema, result);
             result = second switch
             {
-                { Findings.Count: 0 } => result with { Findings = ResearchPrompt.FindingsFromAnswer(result.Answer, result.Citations) },
+                { Findings.Count: 0 } => result with { Findings = ResearchPrompt.FindingsFromAnswer(result.Answer, result.Citations, sources) },
                 { Answer: null } => second with { Answer = result.Answer, Citations = result.Citations },
                 _ => second,
             };
@@ -108,7 +107,7 @@ public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore know
 
             try
             {
-                return (ResearchPrompt.Parse(output.Stdout, sourceIds, userQuestions), KindJobResult.Done);
+                return (ResearchPrompt.Parse(output.Stdout, sources, userQuestions), KindJobResult.Done);
             }
             catch (InvalidOperationException ex) when (earlier is not null)
             {

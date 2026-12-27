@@ -6,7 +6,7 @@ namespace Squirrel.Worker.Tests;
 
 public class ResearchPromptTests
 {
-    private static readonly HashSet<string> Sources = ["a", "b"];
+    private static readonly ResearchSource[] Sources = [new("a", "A", null, [], null), new("b", "B", null, [], null)];
 
     private static string Stdout(object structured) =>
         JsonSerializer.Serialize(new Dictionary<string, object> { ["is_error"] = false, ["structured_output"] = structured });
@@ -182,7 +182,7 @@ public class ResearchPromptTests
     public void Each_sentence_of_an_answer_with_a_citation_is_a_finding_with_its_own_numbers()
     {
         var findings = ResearchPrompt.FindingsFromAnswer(
-            "No source here. Use e.g. plans [1]. Test it. [2] Both agree [1][2]!\n- A last line [2]", ["a", "b"]);
+            "No source here. Use e.g. plans [1]. Test it. [2] Both agree [1][2]!\n- A last line [2]", ["a", "b"], Sources);
 
         Assert.Equal(["Use e.g. plans [1].", "Test it. [1]", "Both agree [1][2]!", "- A last line [1]"], findings.Select(f => f.Text));
         Assert.Equal(["a", "b", "a,b", "b"], findings.Select(f => string.Join(',', f.Citations)));
@@ -193,7 +193,7 @@ public class ResearchPromptTests
     [Fact]
     public void An_answer_gives_at_most_12_findings()
     {
-        var findings = ResearchPrompt.FindingsFromAnswer(string.Join(' ', Enumerable.Range(1, 15).Select(i => $"Point {i} [1].")), ["a"]);
+        var findings = ResearchPrompt.FindingsFromAnswer(string.Join(' ', Enumerable.Range(1, 15).Select(i => $"Point {i} [1].")), ["a"], Sources);
 
         Assert.Equal(Enumerable.Range(1, 12).Select(i => $"Point {i} [1]."), findings.Select(f => f.Text));
     }
@@ -201,7 +201,7 @@ public class ResearchPromptTests
     [Fact]
     public void A_long_sentence_keeps_a_citation_after_the_cut()
     {
-        var finding = Assert.Single(ResearchPrompt.FindingsFromAnswer(new string('x', 600) + " [1].", ["a"]));
+        var finding = Assert.Single(ResearchPrompt.FindingsFromAnswer(new string('x', 600) + " [1].", ["a"], Sources));
 
         Assert.Equal(new string('x', 497) + "[1]", finding.Text);
         Assert.Equal(["a"], finding.Citations);
@@ -256,5 +256,35 @@ public class ResearchPromptTests
         Assert.Equal("a", source.GetProperty("id").GetString());
         Assert.All(["title", "summary", "text"], name => Assert.Equal(Attack, source.GetProperty(name).GetString()));
         Assert.Equal(Attack, source.GetProperty("claims")[0].GetString());
+    }
+
+    [Theory]
+    [InlineData("agree", "reel,article", "one-source")]
+    [InlineData("one-source", "article,reel", "one-source")]
+    [InlineData("disagree", "reel,article", "disagree")]
+    [InlineData("agree", "reel,article,third", "agree")]
+    [InlineData("one-source", "reel,article,third", "agree")]
+    [InlineData("agree", "reel,third", "agree")]
+    [InlineData("agree", "loop,back", "one-source")]
+    public void An_item_that_mentions_another_cited_item_is_not_a_second_source(string kind, string cited, string expected)
+    {
+        ResearchSource[] sources =
+        [
+            new("reel", "Reel", null, [], null) { Mentions = ["article"] },
+            new("article", "Article", null, [], null),
+            new("third", "Third", null, [], null),
+            new("loop", "Loop", null, [], null) { Mentions = ["back"] },
+            new("back", "Back", null, [], null) { Mentions = ["loop"] },
+        ];
+        var stdout = Stdout(new
+        {
+            answer = "",
+            citations = Array.Empty<string>(),
+            findings = new[] { Finding("x [1][2][3]", kind, cited.Split(',')) },
+            openQuestions = Array.Empty<string>(),
+            answeredQuestions = Array.Empty<string>(),
+        });
+
+        Assert.Equal(expected, Assert.Single(ResearchPrompt.Parse(stdout, sources, []).Findings).Kind);
     }
 }
