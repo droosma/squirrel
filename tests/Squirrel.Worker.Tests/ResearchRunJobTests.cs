@@ -543,6 +543,8 @@ public class ResearchRunJobTests
     [InlineData("Alpha beta gamma delta epsilon", "What is beta gamma delta epsilon?", false)]
     [InlineData("Alpha beta", "What is alpha beta?", true)]
     [InlineData("Alpha", "What is alpha?", false)]
+    [InlineData("Hooks | Claude Code", "What is new in Claude Code?", false)]
+    [InlineData("Claude Code - Tips", "What is new in Claude Code?", false)]
     public async Task ResearchEvidence_knows_a_title_that_the_question_holds(string title, string question, bool named)
     {
         await AddAsync("a", title: title);
@@ -574,6 +576,33 @@ public class ResearchRunJobTests
         await AddAsync("b", title: PageTitle);
 
         var sources = await Evidence().ReadAsync(await StartAsync("Compare a.io with Rethinking Claude Code best practices"), withRecall: false, Ct);
+
+        Assert.DoesNotContain(sources, s => s.NamedByQuestion);
+    }
+
+    [Theory]
+    [InlineData("https://github.com/foo/bar", "https://github.com/foo/bar-cli")]
+    [InlineData("https://a.io/blog", "https://a.io/blog/post")]
+    public async Task ResearchEvidence_names_both_items_when_one_address_is_the_start_of_the_other(string shorter, string longer)
+    {
+        await AddAsync("a", url: shorter, text: new string('a', 30_000));
+        await AddAsync("b", url: longer, text: new string('b', 30_000));
+        await AddAsync("c", text: new string('c', 70_000));
+
+        var sources = await Evidence().ReadAsync(await StartAsync($"Compare {shorter} with {longer}"), withRecall: false, Ct);
+
+        Assert.All(sources.Where(s => s.Id != "c"), s => Assert.Null(s.TextCut));
+        Assert.DoesNotContain(sources, s => s.NamedByQuestion);
+    }
+
+    [Fact]
+    public async Task ResearchEvidence_names_an_item_by_the_address_in_a_chat_turn_although_its_title_is_a_piece_of_another()
+    {
+        await AddAsync("a", title: "Alpha beta gamma", url: "https://a.io");
+        await AddAsync("b", title: "Alpha beta gamma delta");
+        var started = await StartAsync("What is alpha beta gamma delta?");
+
+        var sources = await Evidence().ReadAsync(started, withRecall: false, Ct, "And a.io?");
 
         Assert.DoesNotContain(sources, s => s.NamedByQuestion);
     }
