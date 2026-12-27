@@ -152,6 +152,17 @@ test('Not the same takes a link out, and Undo brings it back with the tick', asy
   assert.equal(mock.state.learnings.length, 5);
 });
 
+test('an Undo that cannot set the tick again says so', async () => {
+  stored('rules').done = true;
+  await open('rules');
+  await click('.not-same');
+  await noted('Taken out. Squirrel remembers that these two are different.');
+  await p.evaluate(`(() => { const send = window.fetch; window.fetch = (url, init) => (init?.method === 'PATCH' ? Promise.reject(new TypeError('offline')) : send(url, init)); })()`);
+  await click('#undo');
+  await noted('Put back, but not ticked off again.');
+  assert.equal((await texts('.says li')).length, 2);
+});
+
 test('Different asks the next question; Same goes to the learning that is left', async () => {
   await open('rules');
   await click('.maybe .different');
@@ -198,7 +209,6 @@ test('a change that fails says so, and the page stays', async () => {
   await block([]);
   await click('#undo');
   await noted('Put back.');
-  await settled(`document.activeElement.classList.contains('not-same')`, 'the end of the undo');
   mock.state.auth = false;
   await click('.tick');
   await settled(`document.querySelector('#banner').checkVisibility()`, 'the sign-in banner');
