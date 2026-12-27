@@ -14,12 +14,6 @@
 <body>
   <a class="skip" href="#hero">Skip to content</a>
   <div class="scene">
-    <picture class="forest">
-      <source srcset="assets/wide-night.webp" width="1440" height="900" media="(min-width: 700px) and (prefers-color-scheme: dark)">
-      <source srcset="assets/wide-day.webp" width="1440" height="900" media="(min-width: 700px)">
-      <source srcset="assets/hero-night.webp" width="900" height="1125" media="(prefers-color-scheme: dark)">
-      <img src="assets/hero-day.webp" width="900" height="1125" alt="">
-    </picture>
     <header class="top">
       <div class="wrap top-row">
         <a class="brand" href="./"><img src="assets/icon.svg" alt="" width="32" height="32"> Squirrel</a>
@@ -45,6 +39,12 @@
             <a class="button secondary" href="https://github.com/droosma/squirrel">View the source</a>
           </p>
         </div>
+        <picture class="forest">
+          <source srcset="assets/wide-night.webp" width="1440" height="900" media="(min-width: 700px) and (prefers-color-scheme: dark)">
+          <source srcset="assets/wide-day.webp" width="1440" height="900" media="(min-width: 700px)">
+          <source srcset="assets/hero-night.webp" width="900" height="1125" media="(prefers-color-scheme: dark)">
+          <img src="assets/hero-day.webp" width="900" height="1125" alt="">
+        </picture>
         <div class="hero-art">
           <figure class="phone">
               <picture>
@@ -53,10 +53,6 @@
                      alt="The Squirrel app on a phone: a forest scene with the squirrel, a search field and cards of saved links, each with a title, summary and tags.">
               </picture>
             </figure>
-          <picture class="mate">
-            <source srcset="assets/burying-still.webp" width="240" height="185" media="(prefers-reduced-motion: reduce)">
-            <img src="assets/burying.webp" width="240" height="185" alt="The squirrel buries an acorn.">
-          </picture>
         </div>
       </div>
     </section>

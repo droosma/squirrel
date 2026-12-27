@@ -1,0 +1,1 @@
+- The first screen of the website shows the face of the large squirrel: the title, the phone and the dark layer no longer cover it, and the small squirrel is gone. (#983)
