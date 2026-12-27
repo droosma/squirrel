@@ -961,7 +961,7 @@ end_of 'fail: Microsoft.EntityFrameworkCore.Database.Command[20102]' '      Fail
     "${perl_lines[@]}" 'warning: yt-dlp is not installed yet, the nightly job retries' 'yt-dlp none -> 2026.12.01' \
     'update-alternatives: warning: skip creation of /usr/share/man/man1/x.1.gz'
 check "173 the messages of a good install: everything went well" well
-ytdlp_thing='yt-dlp is not installed yet, so videos wait. Nothing to do: the nightly job tries again (squirrel-status shows it).'
+ytdlp_thing='yt-dlp is missing, so videos wait. Nothing to do: the nightly job retries.'
 end_of 'error: download of yt-dlp_linux failed' 'warning: yt-dlp is not installed yet, the nightly job retries'
 check "174 a failed yt-dlp download: one thing to know" things '1 thing' "$ytdlp_thing"
 end_of '  WARNING: You have not turned on protection against thin pools running out of space.' \
@@ -970,10 +970,10 @@ end_of '  WARNING: You have not turned on protection against thin pools running 
     'warning: no Claude Code token, every summary gets blocked-auth until you set it' \
     'warning: --skip-provenance: the build provenance of squirrel.tar.gz is not checked'
 check "175 each known message has our words" things '4 things' \
-    'The thin pool of the Proxmox host can run full. This is about the host, not Squirrel: check its free storage.' \
-    'The browser fallback stays off: there is no Chrome for this processor. Nothing to do.' \
-    'There is no Claude Code token, so summaries wait. Set the token in Squirrel under Settings.' \
-    'The build provenance was not checked (--skip-provenance). Nothing to do if you checked the file yourself.'
+    'Proxmox thin pool can run full: check the host storage (not Squirrel).' \
+    'No browser fallback: there is no Chrome for this processor. Nothing to do.' \
+    'No Claude Code token, so summaries wait: set it in Squirrel under Settings.' \
+    'Provenance not checked (--skip-provenance). Nothing to do if that was meant.'
 printf '%s\n' "$after"
 end_of $'\e[1;31mwarning:\e[0m something odd' 'WARN: another odd thing'
 check "176 an unknown message is shown as it is, without colours" things '2 things' 'warning: something odd' 'WARN: another odd thing'
