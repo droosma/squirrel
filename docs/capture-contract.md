@@ -126,8 +126,8 @@ Says whether two learnings are one. Body: `{ "otherId": "<learning id>", "same":
 
 | Field | Meaning |
 |---|---|
-| `learnings` | The learnings of the item, the new ones first, then in the order of the item. At most 12 for `web`, `youtube` and `podcast`, 5 for `instagram`. `[]` when there is nothing to learn, and for every other source type. `null` when the worker has not read the item for learnings. |
-| `learnings[].isNew` | No link that the user added before, other than one that mentions this item or that it mentions, says it. |
+| `learnings` | The learnings of the item, the new ones first, then in the order of the item. At most 12 for `web`, `youtube` and `podcast`, 5 for `instagram`. `[]` when there is nothing to learn, and for every other source type. `null` when the worker has not read the item for learnings. A read that ended with an error does not count: the item keeps the learnings of an earlier read, and with none the value is `null`. |
+| `learnings[].isNew` | No link that joined the learning before the link of this item, other than one that mentions this item or that it mentions, says it. The order is that in which the links joined, not that in which the user saved them: the worker reads older items newest first, so an older item can get `false` because of a link that the user saved later. |
 | `knownLearnings` | The number of `learnings` with `isNew` `false`, or null when `learnings` is null. |
 | `creator` | Who made the item, with at most 10 other items of the caller by the same creator, newest first by `capturedAt`. `null` when there is none. |
 
