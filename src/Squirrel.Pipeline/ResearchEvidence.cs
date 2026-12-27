@@ -47,16 +47,21 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
 
         async Task AddHeadsAsync(IEnumerable<int> indexes)
         {
+            // The titles of all items get room first, so a long summary never takes a later item out of the sources.
+            var titled = new List<(int Index, string Title)>();
             foreach (var i in indexes)
             {
-                var item = chosen[i];
-                var title = item.DisplayTitle ?? item.Title ?? item.Url;
-                if (title.Length > left)
+                var title = chosen[i].DisplayTitle ?? chosen[i].Title ?? chosen[i].Url;
+                if (title.Length <= left)
                 {
-                    continue;
+                    left -= title.Length;
+                    titled.Add((i, title));
                 }
+            }
 
-                left -= title.Length;
+            foreach (var (i, title) in titled)
+            {
+                var item = chosen[i];
                 var summary = Cut(CaptureValidator.Truncate(item.Summary, MaxSummaryLength));
                 var claims = new List<string>();
                 foreach (var claim in (await knowledge.ListClaimsAsync(research.Owner, item.Id, ct)).Take(MaxClaims))
