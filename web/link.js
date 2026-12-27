@@ -3,7 +3,7 @@
 import { isHttpUrl, summaryOf } from './lib/capture.js';
 import { creatorOf, firstOpening, foundThroughOf, headingOf, headingWords, hintWords, kindOf, learningsOf, scoreOf, sharedOf, showsNew, subjectsOf } from './lib/learnings.js';
 import { renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
-import { toneFor } from './lib/row-rules.js';
+import { isProblem, toneFor } from './lib/row-rules.js';
 import { mountAir } from './lib/scene.js';
 
 const $ = (id) => document.getElementById(id);
@@ -151,7 +151,7 @@ function summarySheet(item) {
 
 function learningParts(item, scored) {
   const learnings = learningsOf(item);
-  if (learnings === null) return [el('p', 'status', 'Squirrel is still reading.')];
+  if (learnings === null) return [el('p', 'status', isProblem(item.status) ? 'Squirrel could not read this link.' : 'Squirrel is still reading.')];
   if (learnings.length === 0) return [el('p', 'status', 'Nothing to learn from this one.')];
   return [
     el('h2', '', headingWords(learnings.length)),

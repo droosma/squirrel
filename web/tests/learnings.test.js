@@ -33,6 +33,19 @@ test('a first opening is told once, also after a storage value that is not a lis
   assert.equal(firstOpening('b', storage), true);
 });
 
+test('a storage that refuses the write does not stop the page', () => {
+  const storage = { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); } };
+  assert.equal(firstOpening('a', storage), true);
+});
+
+test('the heading of the subjects follows their number and kinds', () => {
+  const heading = (sourceType, ...types) => subjectsOf({ sourceType, related: types.map((t, i) => ({ id: `s${i}`, relation: 'mentions', sourceType: t })) }).heading;
+  assert.equal(heading('web', 'web'), 'This article is about another article');
+  assert.equal(heading('youtube', 'web', 'web'), 'This video is about 2 articles');
+  assert.equal(heading('youtube', 'arxiv', 'web'), 'This video is about an article and a paper');
+  assert.equal(heading('web', 'web', 'web', 'arxiv'), 'This article is about 2 other articles and a paper');
+});
+
 test('the kind of a link in words', () => {
   assert.equal(kindOf('instagram', 'https://instagram.com/reel/x'), 'reel');
   assert.equal(kindOf('instagram', 'https://instagram.com/p/x'), 'post');

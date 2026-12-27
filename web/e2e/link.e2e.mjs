@@ -21,7 +21,6 @@ const LINKS = {
 
 // The learnings of the sketch, in its order, each with its links in the order in which they joined.
 const LEARNINGS = [
-  ['tree', 'Give each agent a folder of its own', 'Two agents in one folder overwrite each other’s work.', ['fresh']],
   ['short', 'Keep CLAUDE.md to what Claude cannot see in the code', 'Shouted rules make newer models apply them too widely.', ['blog', 'reel', 'fresh']],
   ['rules', 'Turn hard rules into deny rules, hooks or CI checks', '“Never” in a text is still up to the model. A gate is not.', ['blog', 'reel', 'fresh']],
   ['auto', 'Let auto mode approve commands', 'In a test it caught 89% of the dangerous commands.', ['blog', 'reel']],
@@ -31,6 +30,7 @@ const LEARNINGS = [
   ['review', 'Let a fresh Claude review every change', 'The one that wrote the code should not approve its own work.', ['blog']],
   ['lead', 'Let one main session start the others', 'Starting sessions is the last step that you still do by hand.', ['blog']],
   ['own', 'Run the tests on computers you already have', 'His GitHub bill of $20 a month went to zero.', ['dorm']],
+  ['tree', 'Give each agent a folder of its own', 'Two agents in one folder overwrite each other’s work.', ['fresh']],
 ];
 
 const source = (itemId, text, index) => ({
@@ -100,7 +100,7 @@ test('the article: title, status, summary, learnings with their links, and the l
   assert.deepEqual(await texts('#link .meta .gem-word'), ['summarised']);
   assert.equal(await text('#link .summary'), LINKS.blog.summary);
   assert.deepEqual(await headings(), ['8 things to learn from it', 'Found through', 'Says the same']);
-  assert.deepEqual(await texts('.learn-row b'), LEARNINGS.slice(1, 9).map(([, title]) => title));
+  assert.deepEqual(await texts('.learn-row b'), LEARNINGS.slice(0, 8).map(([, title]) => title));
   assert.deepEqual(await texts('.learn-row .count'), ['3', '3', '2', '2', '2', '3', '1', '1']);
   assert.deepEqual(await texts('.learn-row .new'), [], 'on a first link nothing is marked as new');
   assert.equal(await p.evaluate(`document.querySelector('#link .score')`), null);
@@ -169,6 +169,12 @@ test('while the step has not run, and with nothing to learn', async () => {
   assert.equal(await p.evaluate(`document.querySelector('.learn')`), null);
   await open('none');
   assert.deepEqual(await texts('#link > .status'), ['Nothing to learn from this one.']);
+});
+
+test('a link that Squirrel could not read does not say that it is still reading', async () => {
+  mock.seed([{ id: 'broken', url: 'https://example.com/broken', status: 'failed' }]);
+  await open('broken');
+  assert.deepEqual(await texts('#link > .status'), ['Squirrel could not read this link.']);
 });
 
 test('an unknown link, offline, a server error, signed out and no id each say what happened', async () => {
