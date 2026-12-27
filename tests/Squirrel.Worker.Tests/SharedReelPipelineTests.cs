@@ -71,7 +71,7 @@ public sealed class SharedReelPipelineTests : IDisposable
             new ToolRepos(claude, github, new RepoCandidates(github), knowledge, Me, claudeOptions),
             new EntityConfirm(knowledge, [], github, confirm),
             new ArticleFind(claude, fetch, new PodcastHttp(web, new FetchOptions()), new HackerNewsSearch(web, TimeProvider.System, NullLogger<HackerNewsSearch>.Instance, newestFirst: true),
-                items, claudeOptions, NullLogger<ArticleFind>.Instance),
+                items, claudeOptions, TimeProvider.System, NullLogger<ArticleFind>.Instance),
             new FoundItems(items, items, items, queue, knowledge, Me, new FoundOptions(), TimeProvider.System, NullLogger<FoundItems>.Instance),
         ]);
         var runner = new PipelineRunner(registry, items, items, items, TimeProvider.System, NullLogger<PipelineRunner>.Instance);
