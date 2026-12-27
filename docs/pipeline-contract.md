@@ -801,9 +801,10 @@ One rule for a run and for a chat turn. The job reads only items that the owner 
 5. In each of the parts 2, 3 and 5 each text gets the same share of the characters that are left, and what a short text does not use goes to the longer ones, until the 80,000 are used or each text of the part is complete.
 6. The titles of an item are its `displayTitle`, its `title` and its `title` artifact. The question names an item when it holds one of these, case ignored:
    - The address of the item (the scheme, a `www.` and a `/` at the end do not count).
-   - The words of a whole part of a title, in their order. A ` | `, ` - `, ` – `, ` — `, ` · `, ` / ` or `: ` divides a title into parts. The part has at least two words.
-   - The first 4 words of a title in their order.
+   - The words of a whole part of a title, in their order. A ` | `, ` - `, ` – `, ` — `, ` · `, ` / ` or `: ` divides a title into parts. The part has at least two words. A part does not count when the question does not hold another part of that title with as many words or more.
+   - The first 4 words of a title in their order. At least two of them are not a stop word of the recall query ("Asks"), `best` or `way`.
 
+   A match of words does not count when these words are a piece of the longer match of another item. An address always counts.
    For a chat turn the question of the turn and the question of the research both count. When the question names exactly one source, that source has `namedByQuestion`: `true`.
 7. The order and the ids of the sources do not change. A text that is cut keeps its start, and the source has `textCut`: a sentence that says how many characters of how many are there. A complete text has no `textCut`.
 

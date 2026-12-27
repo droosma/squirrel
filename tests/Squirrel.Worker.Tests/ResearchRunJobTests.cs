@@ -527,9 +527,17 @@ public class ResearchRunJobTests
     }
 
     [Theory]
-    [InlineData("Alpha beta: gamma delta epsilon zeta", "What is alpha beta?", true)]
-    [InlineData("Gamma delta epsilon zeta: alpha beta", "What is alpha beta?", true)]
-    [InlineData("Alpha beta / Some Blog", "What is alpha beta?", true)]
+    [InlineData("Alpha beta: gamma delta epsilon zeta", "What is alpha beta?", false)]
+    [InlineData("Alpha beta: gamma delta", "What is alpha beta?", false)]
+    [InlineData("Alpha beta: gamma delta", "What is alpha beta and gamma delta?", true)]
+    [InlineData("Gamma delta epsilon | Alpha beta", "What is alpha beta?", false)]
+    [InlineData("What are the best MCP servers for teams", "What are the best practices for testing?", false)]
+    [InlineData("How do I use hooks in a team", "How do I use worktrees?", false)]
+    [InlineData("How to build a parser", "How to build a compiler?", false)]
+    [InlineData("The best way to write tests", "What is the best way to learn Rust?", false)]
+    [InlineData("How to build fast parsers", "How to build fast parsers?", true)]
+    [InlineData("Gamma delta: alpha beta epsilon", "What is alpha beta epsilon?", true)]
+    [InlineData("Alpha beta gamma / Some Blog", "What is alpha beta gamma?", true)]
     [InlineData("Alpha beta gamma delta epsilon", "What is alpha beta gamma?", false)]
     [InlineData("Alpha beta gamma delta epsilon", "What is alpha beta gamma delta?", true)]
     [InlineData("Alpha beta gamma delta epsilon", "What is beta gamma delta epsilon?", false)]
@@ -542,6 +550,32 @@ public class ResearchRunJobTests
         var source = Assert.Single(await Evidence().ReadAsync(await StartAsync(question), withRecall: false, Ct));
 
         Assert.Equal(named, source.NamedByQuestion);
+    }
+
+    [Theory]
+    [InlineData("Configure hooks for teams | Claude Code")]
+    [InlineData("Claude Code: release notes")]
+    [InlineData("Claude Code")]
+    public async Task ResearchEvidence_does_not_name_an_item_by_the_generic_part_of_its_title(string generic)
+    {
+        await AddAsync("article", title: PageTitle, text: new string('a', 62_000));
+        await AddAsync("r", inTopic: false, title: generic, text: new string('r', 60_000));
+
+        var sources = await Evidence(new FixedRecallStore("r")).ReadAsync(await StartAsync(Measured), withRecall: true, Ct);
+
+        Assert.Equal(["article"], sources.Where(s => s.NamedByQuestion).Select(s => s.Id));
+        Assert.Null(sources[0].TextCut);
+    }
+
+    [Fact]
+    public async Task ResearchEvidence_names_an_item_by_its_address_also_when_the_address_is_short()
+    {
+        await AddAsync("a", url: "https://a.io");
+        await AddAsync("b", title: PageTitle);
+
+        var sources = await Evidence().ReadAsync(await StartAsync("Compare a.io with Rethinking Claude Code best practices"), withRecall: false, Ct);
+
+        Assert.DoesNotContain(sources, s => s.NamedByQuestion);
     }
 
     [Fact]
