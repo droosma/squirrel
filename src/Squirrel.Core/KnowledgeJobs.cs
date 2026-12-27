@@ -11,6 +11,9 @@ public static class JobKinds
     /// <summary><c>ItemId</c> is this same literal: the job is not about one item.</summary>
     public const string DistilBackfill = "distil-backfill";
 
+    /// <summary><c>ItemId</c> is this same literal: the job is not about one item. It runs in lane <c>knowledge</c> (docs/pipeline-contract.md "Learnings").</summary>
+    public const string LearningsBackfill = "learnings-backfill";
+
     /// <summary><c>ItemId</c> is this same literal: the job is not about one item. It runs in the default lane (docs/pipeline-contract.md "Owner backfill").</summary>
     public const string OwnerBackfill = "owner-backfill";
 
@@ -30,7 +33,7 @@ public static class JobKinds
 /// <summary>Settings of the knowledge jobs (configuration section Knowledge).</summary>
 public sealed class KnowledgeOptions
 {
-    /// <summary>The most items one day's backfill queues (Knowledge:BackfillPerDay).</summary>
+    /// <summary>The most items that all backfill jobs together queue in one UTC day (Knowledge:BackfillPerDay).</summary>
     public int BackfillPerDay { get; set; } = 50;
 
     /// <summary>The items queued by one backfill batch.</summary>

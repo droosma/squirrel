@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Squirrel.Core;
 
 namespace Squirrel.Pipeline;
@@ -130,16 +131,47 @@ public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude,
 }
 
 /// <summary>
-/// The backfill pass (D94; docs/design/knowledge-graph.md 6). Queues items that have a summary and no current <c>distil</c> result, newest first, in batches,
-/// into lane knowledge. It waits while the lanes default and media have jobs, and stops queuing at <see cref="KnowledgeOptions.BackfillPerDay"/> items a day (UTC).
-/// The day's count is kept in memory: shortcut, a worker restart resets it, so a crash can queue a day's quota twice; move it to the knowledge store if that matters.
+/// The items that the backfill jobs queued on this UTC day. <see cref="KnowledgeOptions.BackfillPerDay"/> is one limit for all of them.
+/// Shortcut: the list is in memory, so a worker restart resets it and can queue a day's quota twice; move it to the knowledge store if that matters.
 /// </summary>
-public sealed class DistilBackfillJob(ICaptureStore captures, IStepStore steps, IProcessingQueue queue, KnowledgeOptions options, TimeProvider time) : IKindJob
+public sealed class BackfillBudget(KnowledgeOptions options, TimeProvider time)
 {
     private readonly Lock gate = new();
     private DateOnly day;
-    private readonly HashSet<string> queuedToday = [];
+    private readonly HashSet<(string Kind, string ItemId)> queued = [];
 
+    /// <summary>The items that <paramref name="kind"/> queued today, and the number of items that its next batch can queue.</summary>
+    public (HashSet<string> Queued, int Room) Today(string kind)
+    {
+        lock (gate)
+        {
+            var today = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
+            if (today != day)
+            {
+                day = today;
+                queued.Clear();
+            }
+
+            return ([.. queued.Where(q => q.Kind == kind).Select(q => q.ItemId)], Math.Max(0, Math.Min(options.BackfillBatch, options.BackfillPerDay - queued.Count)));
+        }
+    }
+
+    public void Add(string kind, string itemId)
+    {
+        lock (gate)
+        {
+            queued.Add((kind, itemId));
+        }
+    }
+}
+
+/// <summary>
+/// The backfill pass (D94; docs/design/knowledge-graph.md 6). Queues items that have a summary and no current <c>distil</c> result, newest first, in batches,
+/// into lane knowledge. It waits while the lanes default and media have jobs, and stops queuing at the daily limit of <see cref="BackfillBudget"/>.
+/// </summary>
+public sealed class DistilBackfillJob(ICaptureStore captures, IStepStore steps, IProcessingQueue queue, KnowledgeOptions options, BackfillBudget budget,
+    TimeProvider time) : IKindJob
+{
     public string Kind => JobKinds.DistilBackfill;
 
     public async Task<KindJobResult> RunAsync(ProcessingMessage message, bool finalAttempt, CancellationToken cancellationToken)
@@ -149,34 +181,18 @@ public sealed class DistilBackfillJob(ICaptureStore captures, IStepStore steps, 
             return KindJobResult.Later(options.BackfillPause);
         }
 
-        var now = time.GetUtcNow();
-        HashSet<string> skip;
-        int room;
-        lock (gate)
-        {
-            if (DateOnly.FromDateTime(now.UtcDateTime) != day)
-            {
-                day = DateOnly.FromDateTime(now.UtcDateTime);
-                queuedToday.Clear();
-            }
-
-            skip = [.. queuedToday];
-            room = Math.Min(options.BackfillBatch, options.BackfillPerDay - queuedToday.Count);
-        }
-
+        var (skip, room) = budget.Today(Kind);
         if (room <= 0)
         {
-            return KindJobResult.Later(now.UtcDateTime.Date.AddDays(1) - now.UtcDateTime);
+            var now = time.GetUtcNow().UtcDateTime;
+            return KindJobResult.Later(now.Date.AddDays(1) - now);
         }
 
         var chosen = await NextAsync(skip, room, cancellationToken);
         foreach (var id in chosen)
         {
             await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Reprocess, PipelineSteps.Distil, Lane: QueueLanes.Knowledge), cancellationToken);
-            lock (gate)
-            {
-                queuedToday.Add(id);
-            }
+            budget.Add(Kind, id);
         }
 
         return chosen.Count == 0 ? KindJobResult.Done : KindJobResult.Later(options.BackfillPause);
@@ -198,5 +214,148 @@ public sealed class DistilBackfillJob(ICaptureStore captures, IStepStore steps, 
         }
         while (chosen.Count < count && query.ContinuationToken is not null);
         return chosen;
+    }
+}
+
+/// <summary>
+/// The learnings backfill (D928; docs/pipeline-contract.md "Learnings", "Backfill"). Queues <c>learnings</c> for older items, newest first, in batches.
+/// It completes at the daily limit or when no item is left: the worker queues the next one.
+/// </summary>
+public sealed class LearningsBackfillJob(ICaptureStore captures, IStepStore steps, IContentStore content, IKnowledgeStore knowledge, IProcessingQueue queue,
+    KnowledgeOwner instanceOwner, KnowledgeOptions options, BackfillBudget budget) : IKindJob
+{
+    public const int MaxFailedRuns = 3;
+
+    public string Kind => JobKinds.LearningsBackfill;
+
+    public async Task<KindJobResult> RunAsync(ProcessingMessage message, bool finalAttempt, CancellationToken cancellationToken)
+    {
+        if (!await queue.IsEmptyAsync([null, QueueLanes.Media], cancellationToken))
+        {
+            return KindJobResult.Later(options.BackfillPause);
+        }
+
+        var (skip, room) = budget.Today(Kind);
+        var latest = await steps.LatestStepsAsync(skip, PipelineSteps.Learnings, cancellationToken);
+        if (latest.Values.Any(s => s.Status == StepStatus.BlockedQuota))
+        {
+            return KindJobResult.Later(options.BackfillPause);
+        }
+
+        if (room <= 0)
+        {
+            return KindJobResult.Done;
+        }
+
+        var chosen = await ArticlesFirstAsync(await NextAsync(skip, room, cancellationToken), cancellationToken);
+        foreach (var id in chosen)
+        {
+            await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Reprocess, PipelineSteps.Learnings, Lane: QueueLanes.Knowledge), cancellationToken);
+            budget.Add(Kind, id);
+        }
+
+        return chosen.Count == 0 ? KindJobResult.Done : KindJobResult.Later(options.BackfillPause);
+    }
+
+    /// <summary>True when an item is left for the backfill.</summary>
+    public async Task<bool> HasWorkAsync(CancellationToken cancellationToken) => (await NextAsync([], 1, cancellationToken)).Count > 0;
+
+    private async Task<List<string>> NextAsync(HashSet<string> skip, int count, CancellationToken cancellationToken)
+    {
+        var chosen = new List<string>();
+        var query = new CaptureQuery([CaptureStatus.Summarised, CaptureStatus.Processed], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
+        do
+        {
+            var page = await captures.ListAsync(query, cancellationToken);
+            var items = page.Items.Where(i => i.Summary is not null && LearningPrompt.Limit(i.SourceType) > 0 && !skip.Contains(i.Id)).ToList();
+            var latest = await steps.LatestStepsAsync(items.Select(i => i.Id).ToList(), PipelineSteps.Learnings, cancellationToken);
+            foreach (var item in items)
+            {
+                if (chosen.Count < count
+                    && !await IsSettledAsync(item.Id, latest.GetValueOrDefault(item.Id), cancellationToken)
+                    && await content.ReadAsync(item.Id, Artifacts.Text, cancellationToken) is not null)
+                {
+                    chosen.Add(item.Id);
+                }
+            }
+
+            query = query with { ContinuationToken = page.ContinuationToken };
+        }
+        while (chosen.Count < count && query.ContinuationToken is not null);
+        return chosen;
+    }
+
+    /// <summary>True when the current version gave the item learnings, or failed <see cref="MaxFailedRuns"/> times.</summary>
+    private async Task<bool> IsSettledAsync(string itemId, CaptureStep? latest, CancellationToken cancellationToken)
+    {
+        if (latest is null)
+        {
+            return false;
+        }
+
+        if (Succeeded(latest))
+        {
+            return true;
+        }
+
+        var runs = (await steps.ListAsync(itemId, cancellationToken)).Where(s => s.Step == PipelineSteps.Learnings && IsCurrentDone(s)).ToList();
+        return runs.Any(Succeeded) || runs.Count >= MaxFailedRuns;
+    }
+
+    private static bool IsCurrentDone(CaptureStep step) => step.Status == StepStatus.Done && step.Version == ItemLearnings.CurrentVersion;
+
+    private static bool Succeeded(CaptureStep step) =>
+        IsCurrentDone(step) && !(step.Result is { ValueKind: JsonValueKind.Object } result && result.TryGetProperty("error", out _));
+
+    /// <summary>The batch with each mentioned item before the item of the same batch that mentions it.</summary>
+    private async Task<List<string>> ArticlesFirstAsync(List<string> batch, CancellationToken cancellationToken)
+    {
+        var items = new List<CaptureItem>(batch.Count);
+        foreach (var id in batch)
+        {
+            if (await captures.GetAsync(id, cancellationToken) is { } item)
+            {
+                items.Add(item);
+            }
+        }
+
+        var mentioned = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var owned in items.GroupBy(instanceOwner.For))
+        {
+            foreach (var edge in await knowledge.ListItemEdgesAsync(owned.Key, owned.Select(i => i.Id).ToList(), cancellationToken))
+            {
+                if (!mentioned.TryGetValue(edge.FromId, out var targets))
+                {
+                    mentioned[edge.FromId] = targets = [];
+                }
+
+                targets.Add(edge.ToId);
+            }
+        }
+
+        var inBatch = batch.ToHashSet(StringComparer.Ordinal);
+        var ordered = new List<string>(batch.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        void Place(string id)
+        {
+            if (!seen.Add(id))
+            {
+                return;
+            }
+
+            foreach (var target in mentioned.GetValueOrDefault(id) ?? [])
+            {
+                if (inBatch.Contains(target))
+                {
+                    Place(target);
+                }
+            }
+
+            ordered.Add(id);
+        }
+
+        batch.ForEach(Place);
+        return ordered;
     }
 }
