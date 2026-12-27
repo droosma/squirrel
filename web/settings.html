@@ -73,6 +73,20 @@
           <p class="status" role="status" data-result></p>
         </form>
       </section>
+      <section aria-labelledby="nginx-heading">
+        <h2 id="nginx-heading">nginx</h2>
+        <form data-section="nginx" novalidate>
+          <p>Only this address can reach Squirrel. A new one must pass a check within 10 minutes, else the old one comes back.</p>
+          <div class="field">
+            <label for="f-proxyAddress">Address of nginx</label>
+            <input type="text" id="f-proxyAddress" data-setting="proxyAddress" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="decimal">
+          </div>
+          <div class="actions">
+            <button type="submit">Save</button>
+          </div>
+          <p class="status" role="status" data-result></p>
+        </form>
+      </section>
       <section aria-labelledby="signin-heading">
         <h2 id="signin-heading">Sign-in</h2>
         <form data-section="signin" novalidate>

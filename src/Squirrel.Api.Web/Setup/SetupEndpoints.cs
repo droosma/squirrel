@@ -19,27 +19,13 @@ public static class SetupEndpoints
             Json(200, new { settings = await settings.ViewAllAsync(context.RequestAborted), publicCheck = tickets.LastPublicCheck() }));
 
         app.MapPut("/setup/settings", (HttpContext context, SettingsEndpoints settings) =>
-            WithBody(context, body => settings.SaveStepAsync(body, context.RequestAborted)));
+            WithBody(context, body => settings.SaveStepAsync(body, context.Connection.RemoteIpAddress, context.RequestAborted)));
 
         app.MapPost("/setup/check", (HttpContext context, SettingsEndpoints settings) =>
             WithBody(context, body => settings.CheckAsync(body, context.RequestAborted)));
 
         app.MapPost("/setup/public-check", async (HttpContext context, SettingsEndpoints settings, SetupTickets tickets) =>
-        {
-            if (RequestGuards.CheckWrite(context) is { } refused)
-            {
-                return refused;
-            }
-
-            var address = await settings.PublicAddressAsync(context.RequestAborted);
-            if (!Uri.TryCreate(address, UriKind.Absolute, out var parsed) || parsed.Scheme != Uri.UriSchemeHttps)
-            {
-                return Json(409, new ErrorResponse("no-public-address", "Save the public address first."));
-            }
-
-            var nonce = tickets.StartPublicCheck(parsed.IdnHost);
-            return Json(200, new { url = $"{address!.TrimEnd('/')}/setup/public-check/{nonce}" });
-        });
+            RequestGuards.CheckWrite(context) ?? await StartPublicCheckAsync(settings, tickets, admin: false, context.RequestAborted));
 
         app.MapPost("/setup/apply", async (HttpContext context, SettingsEndpoints settings, RestartHold restart) =>
         {
@@ -57,6 +43,18 @@ public static class SetupEndpoints
             restart.Release();
             return Json(202, new { restarting = true });
         });
+    }
+
+    public static async Task<IResult> StartPublicCheckAsync(SettingsEndpoints settings, SetupTickets tickets, bool admin, CancellationToken ct)
+    {
+        var address = await settings.PublicAddressAsync(ct);
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var parsed) || parsed.Scheme != Uri.UriSchemeHttps)
+        {
+            return Json(409, new ErrorResponse("no-public-address", "Save the public address first."));
+        }
+
+        var nonce = tickets.StartPublicCheck(parsed.IdnHost, admin);
+        return Json(200, new { url = $"{address!.TrimEnd('/')}/setup/public-check/{nonce}" });
     }
 
     private static async Task<IResult> WithBody(HttpContext context, Func<string, Task<EndpointResult>> handle)

@@ -9,12 +9,13 @@
 # Without --version and --from, a second run only applies the config (the installer is kept in /usr/local/lib/squirrel/).
 #
 # Config, first match wins: environment variables or the answers file (written by ct/squirrel.sh, deleted after reading),
-# then the values in the current env files, then the default. On a terminal it asks only for the nginx address and the port.
-# Without a complete login and an allowed user, and without an admin who can sign in, it ends with squirrel-setup: the
+# then the values in the current env files, then the default. On a terminal it asks only for the port.
+# Without a complete login, an allowed user and the nginx address, and without an admin who can sign in, it ends with squirrel-setup: the
 # link with the setup key, with which the login, the public address and the Claude token are set in the browser (D126, D127).
 #   SQUIRREL_HOSTNAME        public host name, for example squirrel.example.com (optional). When set, the only allowed Host
 #                            header; else every Host passes until the setup page stores the public address
-#   SQUIRREL_NGINX_IP        nginx address: the only source the firewall lets in, and ReverseProxy:KnownProxies (required)
+#   SQUIRREL_NGINX_IP        nginx address: the only source the firewall lets in, and ReverseProxy:KnownProxies (optional:
+#                            without it nothing gets in until the address is set in the setup page)
 #   SQUIRREL_PORT            app port (default 8080)
 #   SQUIRREL_ALLOWED_USERS   comma-separated immutable ids, for example github:12345678 (D35); empty denies everyone
 #   SQUIRREL_MS_CLIENT_ID, SQUIRREL_MS_CLIENT_SECRET   Microsoft login (optional)
@@ -86,16 +87,17 @@ ask() {
     setting "$var" "${3:-}"
 }
 
-# True when no complete login with an allowed user is configured: the setup page then asks for both.
+# True when the nginx address or a complete login with an allowed user is missing: the setup page then asks for them.
 needs_setup() {
     [ -z "$SQUIRREL_ALLOWED_USERS" ] && return 0
+    [ -z "$SQUIRREL_NGINX_IP" ] && return 0
     { [ -z "$SQUIRREL_MS_CLIENT_ID" ] || [ -z "$SQUIRREL_MS_CLIENT_SECRET" ]; } \
         && { [ -z "$SQUIRREL_GH_CLIENT_ID" ] || [ -z "$SQUIRREL_GH_CLIENT_SECRET" ]; }
 }
 
 configure() {
     setting SQUIRREL_HOSTNAME
-    ask SQUIRREL_NGINX_IP "nginx IP address (the only allowed source)"
+    setting SQUIRREL_NGINX_IP
     ask SQUIRREL_PORT "App port" 8080
     setting SQUIRREL_ALLOWED_USERS
     setting SQUIRREL_MS_CLIENT_ID
@@ -111,7 +113,7 @@ configure() {
     setting SQUIRREL_EXTENSION_ORIGINS "$RELEASE_EXTENSION_ORIGIN"
 
     [[ -z "$SQUIRREL_HOSTNAME" || "$SQUIRREL_HOSTNAME" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "SQUIRREL_HOSTNAME must be a host name, for example squirrel.example.com"
-    [[ "$SQUIRREL_NGINX_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "SQUIRREL_NGINX_IP must be an IPv4 address"
+    [[ -z "$SQUIRREL_NGINX_IP" || "$SQUIRREL_NGINX_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "SQUIRREL_NGINX_IP must be an IPv4 address"
     [[ "$SQUIRREL_MEDIA" =~ ^(on|off)$ ]] || die "SQUIRREL_MEDIA must be on or off"
     [[ "$SQUIRREL_PORT" =~ ^[0-9]+$ ]] || die "SQUIRREL_PORT must be a number"
 }
@@ -336,11 +338,13 @@ table inet filter {
 }
 include "/etc/nftables.d/*.nft"
 EOF
+    local nginx_rule=""
+    if [ -n "$SQUIRREL_NGINX_IP" ]; then nginx_rule="ip saddr $SQUIRREL_NGINX_IP tcp dport $SQUIRREL_PORT accept comment \"nginx to squirrel-web (D33)\""; fi
     cat > /etc/nftables.d/squirrel.nft <<EOF
 # Written by squirrel-install.sh
 table inet filter {
 	chain input {
-		ip saddr $SQUIRREL_NGINX_IP tcp dport $SQUIRREL_PORT accept comment "nginx to squirrel-web (D33)"
+		$nginx_rule
 	}
 	chain output {
 		oifname "lo" accept comment "loopback, PostgreSQL"
@@ -465,7 +469,9 @@ main() {
         fi
     fi
 
-    log "Done. Squirrel $(basename "$(readlink /opt/squirrel/current)") listens on port $SQUIRREL_PORT for $SQUIRREL_NGINX_IP only."
+    local audience="nobody until the nginx address is set in setup"
+    if [ -n "$SQUIRREL_NGINX_IP" ]; then audience="$SQUIRREL_NGINX_IP only"; fi
+    log "Done. Squirrel $(basename "$(readlink /opt/squirrel/current)") listens on port $SQUIRREL_PORT for $audience."
     if [ -n "$SQUIRREL_HOSTNAME" ]; then
         echo "    OAuth callback URLs: https://$SQUIRREL_HOSTNAME/signin-oidc (Microsoft), https://$SQUIRREL_HOSTNAME/signin-github (GitHub)"
     fi

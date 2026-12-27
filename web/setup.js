@@ -6,6 +6,7 @@ import { callbackUrls, changedSettings, fieldValue, SECRETS, sentence, STATUS_CO
 import {
   APP_PAGES, applySettings, checkStep, claim, firstOpenStep, hasLogin, linkKey, nginxBlock, publicCheckText, readState, readyLogins,
   saveStep, startPublicCheck, STEPS, unlock, unlockFailure, wrongLogins, arrivedText, readImport, startImport, uploadExport, uploadFailure,
+  waitForProxy,
 } from './lib/setup.js';
 
 const $ = (id) => document.getElementById(id);
@@ -59,10 +60,12 @@ function gate() {
   const start = section('start').querySelector('[type="submit"]');
   $('bring').hidden = !bring;
   start.textContent = bring ? 'Bring it over' : 'Next';
-  start.disabled = bring && (!$('f-export-password').value || !($('f-export').files.length || kept));
+  $('bring-proxy').hidden = settings.proxyAddress?.isSet !== false;
+  start.disabled = bring && (!$('f-export-password').value || !($('f-export').files.length || kept)
+    || (!$('bring-proxy').hidden && !$('f-bring-proxy').value.trim()));
   const signin = section('signin').querySelector('form');
   signin.querySelector('[type="submit"]').disabled = !hasLogin(settings, fields(signin));
-  section('address').querySelector('[type="submit"]').disabled = !$('f-publicAddress').value.trim();
+  section('address').querySelector('[type="submit"]').disabled = !$('f-publicAddress').value.trim() || !$('f-proxyAddress').value.trim();
   section('claude').querySelector('[type="submit"]').disabled = !$('f-claude-token').value.trim() && settings['claude.token']?.source !== 'stored';
 }
 
@@ -124,6 +127,11 @@ async function bring() {
   const button = section('start').querySelector('[type="submit"]');
   const password = $('f-export-password').value;
   busy(true, 'start');
+  if (!$('bring-proxy').hidden) {
+    const saved = await saveProxy($('f-bring-proxy').value.trim(), 'start');
+    if (!saved) return busy(false, 'start');
+    busy(true, 'start');
+  }
   if (file && file !== sent) {
     out.textContent = 'Sending the file\u2026';
     $('upload').hidden = false;
@@ -231,6 +239,7 @@ function renderCheck() {
 
 function showCheck(check) {
   lastCheck = check;
+  $('use-proxy').hidden = !(check?.result === 'wrong-proxy' && check.detail);
   const { text, error } = publicCheckText(check);
   $('check-outcome').textContent = text;
   $('check-outcome').className = error ? 'error' : 'status';
@@ -288,6 +297,35 @@ function showWrong(logins) {
   document.querySelector(`[data-setting="${logins[0].secret}"]`).focus();
 }
 
+async function proxyApplied(address, step) {
+  busy(true, step);
+  result(step).textContent = 'Restarting\u2026 this takes up to a minute.';
+  const back = await waitForProxy(address);
+  busy(false, step);
+  result(step).textContent = back
+    ? ''
+    : `The server does not use ${address} after 60 seconds. On the server, run: ${STATUS_COMMAND}.`;
+  return back;
+}
+
+async function saveProxy(address, step) {
+  const response = await saveStep({ proxyAddress: address });
+  if (response.status !== 200) {
+    refused(step, response);
+    return false;
+  }
+  if (response.body?.restarting && !await proxyApplied(address, step)) return false;
+  return load();
+}
+
+async function useProxy() {
+  const address = lastCheck.detail;
+  watching++;
+  if (!await saveProxy(address, 'check')) return;
+  renderCheck();
+  result('check').textContent = `nginx is now ${address}. Check the public address again.`;
+}
+
 /** Says why a check or a save of a step was refused. */
 function refused(step, response) {
   if (ended(response.status)) return;
@@ -321,6 +359,7 @@ async function submit(form, step, { anyway = false } = {}) {
     busy(false, step);
     if (response.status !== 200) return refused(step, response);
     sessionStorage.removeItem(APPLIED);
+    if (response.body?.restarting && !await proxyApplied(changes.proxyAddress, step)) return;
     for (const input of inputs(form)) if (SECRETS.has(input.dataset.setting)) input.value = '';
     if (!await load()) return;
   }
@@ -449,6 +488,7 @@ function setUp() {
     button.addEventListener('click', () => show(STEPS[STEPS.indexOf(button.closest('[data-step]').dataset.step) - 1]));
   }
   $('run-check').addEventListener('click', runCheck);
+  $('use-proxy').addEventListener('click', useProxy);
   section('check').querySelector('[data-next]').addEventListener('click', async () => {
     watching++;
     if (await restart('check')) next('check');

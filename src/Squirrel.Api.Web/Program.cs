@@ -11,6 +11,11 @@ if (args is [SetupKeyCommand.Name, ..])
     return await SetupKeyCommand.RunAsync(args, config, Console.Out, Console.Error);
 }
 
+if (args is [ProxyAddressCommand.Name])
+{
+    return await ProxyAddressCommand.RunAsync(config, Console.Out);
+}
+
 // Before any registration reads the configuration: a stored setting wins over every other source (D118).
 await config.AddStoredSettingsAsync(CancellationToken.None);
 
@@ -250,9 +255,14 @@ if (hasSettings)
         return ToResult(await endpoints.GetAsync(context.RequestAborted));
     });
     settings.MapPut("", (HttpContext context, SettingsEndpoints endpoints) =>
-        WithBody(context, body => endpoints.PutAsync(SquirrelAuth.Caller(context.User)!, body, context.RequestAborted)));
+        WithBody(context, body => endpoints.PutAsync(SquirrelAuth.Caller(context.User)!, body, context.Connection.RemoteIpAddress, context.RequestAborted)));
     settings.MapPost("/check", (HttpContext context, SettingsEndpoints endpoints) =>
         WithBody(context, body => endpoints.CheckAsync(body, context.RequestAborted)));
+    if (hasSetup)
+    {
+        settings.MapPost("/public-check", (HttpContext context, SettingsEndpoints endpoints, SetupTickets tickets) =>
+            SetupEndpoints.StartPublicCheckAsync(endpoints, tickets, admin: true, context.RequestAborted));
+    }
 }
 
 if (hasReadingQueue)

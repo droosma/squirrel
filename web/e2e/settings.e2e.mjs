@@ -16,6 +16,7 @@ const ADMIN = () => user('1', 'tester', { role: 'admin', isMe: true });
 const TOKEN = 'sk-ant-oat01-test-only-not-a-real-token';
 // One stored and one server value.
 const SETTINGS = () => ({
+  proxyAddress: { source: 'server', isSet: true, value: '10.0.0.5' },
   publicAddress: { source: 'server', isSet: true, value: 'https://squirrel.example.com' },
   'microsoft.clientId': { source: 'server', isSet: false },
   'microsoft.clientSecret': { source: 'server', isSet: false },
@@ -58,6 +59,8 @@ beforeEach(async () => {
   mock.state.requests.length = 0;
   mock.state.settings = SETTINGS();
   mock.state.settingsFailure = null;
+  mock.state.proxyChange = null;
+  mock.state.proxyWrong = false;
   mock.state.downFrom = 0;
   mock.state.downUntil = 0;
   await width(390);
@@ -219,7 +222,7 @@ async function shot(name, w) {
 
 test('the sections show where each value comes from and no secret', async () => {
   await openConfig();
-  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#config h2')].map((h) => h.textContent)`), ['Public address', 'Sign-in', 'Claude', 'Media']);
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#config h2')].map((h) => h.textContent)`), ['Public address', 'nginx', 'Sign-in', 'Claude', 'Media']);
   assert.equal(await text('f-claude-token-state'), 'set, ends in 9f3a, changed on 23 December 2026');
   assert.equal(await text('f-github-clientSecret-state'), 'set on the server');
   assert.equal(await value('f-claude-token'), '');
@@ -296,4 +299,38 @@ test('proof shots of the Restarting state at 390 px and 1280 px; nothing scrolls
     await shot('restarting', w);
     await says('claude', 'Saved and restarted', { timeout: 20000 });
   }
+});
+
+async function changeNginx(address) {
+  await openConfig();
+  await p.evaluate(`document.getElementById('f-proxyAddress').value = ''`);
+  await p.type('#f-proxyAddress', address);
+  await save('nginx');
+}
+
+test('a new nginx address is kept after the check passed through it', async () => {
+  await changeNginx('10.0.0.6');
+  await says('nginx', 'comes back within 10 minutes');
+  await says('nginx', '10.0.0.6 works.', { timeout: 20000 });
+  assert.deepEqual(writes(), [['PUT', '/api/settings', { settings: { proxyAddress: '10.0.0.6' } }], ['POST', '/api/settings/public-check', null]]);
+  assert.equal(await value('f-proxyAddress'), '10.0.0.6');
+});
+
+test('a wrong nginx address says that the old one is back', async () => {
+  mock.state.proxyWrong = true;
+  await changeNginx('10.0.0.99');
+  await says('nginx', '10.0.0.99 did not work. The old address is back.', { timeout: 20000 });
+  assert.equal(await value('f-proxyAddress'), '10.0.0.5');
+});
+
+test('proof shots of the nginx card, by day and by night', async () => {
+  for (const w of [390, 1280]) {
+    await width(w);
+    await openConfig();
+    for (const scheme of ['light', 'dark']) {
+      await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+      await shot(`nginx-settings-${scheme}`, w);
+    }
+  }
+  await browser.send('Emulation.setEmulatedMedia', { features: [] }, p.sessionId);
 });

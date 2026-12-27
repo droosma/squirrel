@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Net;
 using System.Security.Cryptography;
+using Squirrel.Core;
 
 namespace Squirrel.Api.Web;
 
@@ -21,12 +22,12 @@ public sealed class SetupTickets(TimeProvider time)
     private Check? current;
 
     /// <summary>A new check for <paramref name="publicHost"/>, which replaces an older one. Returns its nonce.</summary>
-    public string StartPublicCheck(string publicHost)
+    public string StartPublicCheck(string publicHost, bool admin = false)
     {
         var nonce = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16));
         lock (gate)
         {
-            current = new Check(nonce, publicHost, time.GetUtcNow() + NonceTime, null);
+            current = new Check(nonce, publicHost, time.GetUtcNow() + NonceTime, admin, null);
         }
 
         return nonce;
@@ -38,6 +39,14 @@ public sealed class SetupTickets(TimeProvider time)
         lock (gate)
         {
             return Waiting(nonce) is not null;
+        }
+    }
+
+    public bool IsOfAdmin(string nonce)
+    {
+        lock (gate)
+        {
+            return Waiting(nonce) is { Admin: true };
         }
     }
 
@@ -78,7 +87,8 @@ public sealed class SetupTickets(TimeProvider time)
         var address = peer is { IsIPv4MappedToIPv6: true } ? peer.MapToIPv4() : peer;
         if (address is null || !proxies.Contains(address))
         {
-            return new PublicCheck("wrong-proxy", address?.ToString());
+            var seen = address?.ToString();
+            return new PublicCheck("wrong-proxy", seen is not null && SettingsCatalogue.IsPrivateIPv4(seen) ? seen : null);
         }
 
         if (!string.Equals(Last(request, "X-Forwarded-Proto"), "https", StringComparison.OrdinalIgnoreCase))
@@ -97,5 +107,5 @@ public sealed class SetupTickets(TimeProvider time)
     private static string? Last(HttpRequest request, string header) =>
         request.Headers[header].ToString().Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
 
-    private sealed record Check(string Nonce, string PublicHost, DateTimeOffset ExpiresAt, PublicCheck? Result);
+    private sealed record Check(string Nonce, string PublicHost, DateTimeOffset ExpiresAt, bool Admin, PublicCheck? Result);
 }

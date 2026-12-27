@@ -53,6 +53,11 @@
             <label for="f-export-password">Password of the file</label>
             <input type="password" id="f-export-password" autocomplete="off" autocapitalize="none" spellcheck="false">
           </div>
+          <div class="field" id="bring-proxy" hidden>
+            <label for="f-bring-proxy">Address of nginx</label>
+            <input type="text" id="f-bring-proxy" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="decimal" aria-describedby="f-bring-proxy-hint">
+            <p class="meta" id="f-bring-proxy-hint">The IP address of the nginx that points here, such as 192.168.1.20. The file of the old server does not change it.</p>
+          </div>
           <p id="upload" hidden><progress id="upload-progress" max="100" aria-label="Upload of the file"></progress> <span id="upload-percent"></span></p>
         </div>
         <div class="actions">
@@ -84,6 +89,11 @@
           <label for="f-publicAddress">Address of this server</label>
           <input type="text" id="f-publicAddress" data-setting="publicAddress" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-publicAddress-state">
           <p class="meta" id="f-publicAddress-state" data-state="publicAddress"></p>
+        </div>
+        <div class="field">
+          <label for="f-proxyAddress">Address of nginx</label>
+          <input type="text" id="f-proxyAddress" data-setting="proxyAddress" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="decimal" aria-describedby="f-proxyAddress-hint">
+          <p class="meta" id="f-proxyAddress-hint">The IP address of nginx on your network, such as 192.168.1.20. Only this address can reach Squirrel after setup.</p>
         </div>
           <div class="actions">
             <button type="submit">Next</button>
@@ -185,6 +195,9 @@
         <a id="open-check" target="_blank" rel="noreferrer" hidden>Open the check again</a>
       </div>
       <p id="check-outcome" role="status"></p>
+      <div class="actions">
+        <button type="button" class="secondary" id="use-proxy" hidden>Use this one</button>
+      </div>
       <div class="actions">
         <button type="button" data-next>Next</button>
         <button type="button" class="secondary" data-back>Back</button>

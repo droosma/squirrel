@@ -527,7 +527,8 @@ public sealed class SetupTests : IDisposable
     [InlineData(Nginx, "https", "PUBLIC.example.net:8443", "ok", null)]
     [InlineData(Nginx, null, PublicName, "no-https", "proxy_set_header X-Forwarded-Proto $scheme;")]
     [InlineData(Nginx, "https, http", PublicName, "no-https", "proxy_set_header X-Forwarded-Proto $scheme;")]
-    [InlineData("203.0.113.7", null, "other.example.org", "wrong-proxy", "203.0.113.7")]
+    [InlineData("203.0.113.7", null, "other.example.org", "wrong-proxy", null)]
+    [InlineData("fd00::7", "https", PublicName, "wrong-proxy", null)]
     [InlineData(Local, "https", PublicName, "wrong-proxy", Local)]
     [InlineData(Nginx, "https", "other.example.org", "wrong-host", "other.example.org")]
     public async Task The_public_check_names_what_is_wrong(string peer, string? proto, string name, string result, string? detail)

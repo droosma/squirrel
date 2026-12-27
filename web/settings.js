@@ -12,7 +12,7 @@ import {
 import {
   callbackUrls, changedSettings, checkSettings, fieldValue, readSettings, saveSettings, SECRETS, STATUS_COMMAND,
   stateText, tokenWarning, waitForRestart, EXPORT_FILE_URL, passwordProblem, readExport, sentence, sizeText, startExport,
-  followUpdate, readUpdate, startUpdate, versionView,
+  followUpdate, readUpdate, startUpdate, versionView, followProxy,
 } from './lib/settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -22,6 +22,7 @@ const RELOAD_MS = 2000; // long enough to read "Updated to"
 let users = [];
 let loadSeq = 0; // only the newest read of the list is shown
 let settings = {}; // the last GET /api/settings
+let proxyChange = null; // its last trial of the nginx address
 let exportState = 'none';
 let exportRun = 0; // only the newest watch of the export goes on
 let updateRun = 0; // only the newest watch of the update goes on
@@ -190,7 +191,7 @@ function setUpSettings() {
       event.preventDefault();
       save(form);
     });
-    form.querySelector('[data-check]').addEventListener('click', () => check(form));
+    form.querySelector('[data-check]')?.addEventListener('click', () => check(form));
   }
 }
 
@@ -204,6 +205,7 @@ async function loadSettings(filled = forms()) {
     return;
   }
   settings = body.settings;
+  proxyChange = body.proxyChange ?? null;
   for (const input of filled.flatMap(inputs)) input.value = fieldValue(input.dataset.setting, settings[input.dataset.setting]);
   for (const line of document.querySelectorAll('[data-state]')) line.textContent = stateText(line.dataset.state, settings[line.dataset.state]);
   const warning = tokenWarning(settings['claude.token']);
@@ -211,6 +213,26 @@ async function loadSettings(filled = forms()) {
   $('token-warning').hidden = !warning;
   renderCallbacks();
   $('config').hidden = false;
+  if (proxyChange?.state === 'pending' && !followsProxy) watchProxy(proxyChange.address);
+}
+
+let followsProxy = false;
+
+async function watchProxy(address, earlier) {
+  const form = document.querySelector('[data-section="nginx"]');
+  const out = form.querySelector('[data-result]');
+  followsProxy = true;
+  busy(true, form);
+  out.textContent = `Checking ${address}\u2026 When it does not work, the old address comes back within 10 minutes.`;
+  const outcome = await followProxy(address, { earlier });
+  if (outcome !== 'unknown') await loadSettings([form]);
+  busy(false, form);
+  followsProxy = false;
+  out.textContent = {
+    kept: `${address} works.`,
+    reverted: `${address} did not work. The old address is back.`,
+    unknown: `The server did not answer. It puts the old address back when ${address} does not work.`,
+  }[outcome];
 }
 
 function renderCallbacks() {
@@ -283,6 +305,7 @@ async function save(form) {
     out.textContent = settingFailure(result);
     return;
   }
+  if (result.body?.proxyTrial) return watchProxy(changes.proxyAddress, proxyChange?.until);
   for (const input of inputs(form)) if (SECRETS.has(input.dataset.setting)) input.value = '';
   // After a new public address this page's own address can stop working.
   const moved = changes.publicAddress ? ` If this page does not come back, open ${changes.publicAddress}.` : '';

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applySettings, arrivedText, uploadFailure, firstOpenStep, hasLogin, linkKey, nginxBlock, unlockFailure, wrongLogins } from '../lib/setup.js';
+import { applySettings, arrivedText, uploadFailure, firstOpenStep, hasLogin, linkKey, nginxBlock, unlockFailure, wrongLogins, publicCheckText, waitForProxy } from '../lib/setup.js';
 
 const server = (isSet) => ({ source: 'server', isSet });
 const stored = { source: 'stored', isSet: true };
@@ -88,4 +88,24 @@ test('an upload that the server did not take says what to do', () => {
   assert.match(uploadFailure({ status: 503, body: { error: 'not-supported' } }), /squirrel-import/);
   assert.equal(uploadFailure({ status: 415, body: { message: 'Wrong type.' } }), 'Wrong type.');
   assert.match(uploadFailure({ status: 500, body: null }), /500/);
+});
+
+test('the address step is done only with an nginx address', () => {
+  const saved = { publicAddress: stored, 'github.clientId': stored, 'github.clientSecret': stored };
+  assert.equal(firstOpenStep({ ...saved, proxyAddress: server(false) }, new Set(['start'])), 'address');
+  assert.equal(firstOpenStep({ ...saved, proxyAddress: server(true) }, new Set(['start'])), 'claude');
+});
+
+test('a check from another address asks whether it is nginx, and a public one is not named', () => {
+  assert.equal(publicCheckText({ result: 'wrong-proxy', detail: '10.0.0.12' }).text, 'It came from 10.0.0.12. Is that your nginx?');
+  assert.doesNotMatch(publicCheckText({ result: 'wrong-proxy', detail: null }).text, /null|nginx\?/);
+});
+
+test('the wait for a new nginx address ends with the server that uses it, else after the limit', async () => {
+  const answers = [{ status: 0 }, { status: 200, body: { settings: { proxyAddress: { value: '10.0.0.5' } } } },
+    { status: 200, body: { settings: { proxyAddress: { value: '10.0.0.6' } } } }];
+  let time = 0;
+  const clock = { now: () => time, delay: async () => { time += 1000; } };
+  assert.equal(await waitForProxy('10.0.0.6', { ...clock, read: async () => answers.shift() }), true);
+  assert.equal(await waitForProxy('10.0.0.6', { ...clock, limit: 3000, read: async () => ({ status: 0 }) }), false);
 });
