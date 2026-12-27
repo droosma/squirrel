@@ -44,7 +44,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
 
     public string Name => "ArticleFind";
 
-    public string Version => "1";
+    public string Version => "2";
 
     public string Configuration => string.Create(CultureInfo.InvariantCulture,
         $"model={options.Model}\nconfirm={ConfirmThreshold}\nguess={GuessThreshold}\ncandidates={MaxCandidates}\nage={MaxAgeDays}\nsiteRequests={MaxSiteRequests}\nsearchRequests={MaxSearchRequests}\n")
@@ -166,7 +166,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         var sites = new Dictionary<string, List<Entry>>(StringComparer.Ordinal);
         foreach (var site in clues.SelectMany(c => c.Sites).Distinct(StringComparer.Ordinal))
         {
-            sites[site] = await SiteAsync(site, oldest, cancellationToken);
+            sites[site] = await SiteAsync(site, oldest, latest, cancellationToken);
         }
 
         // The sites of all articles come first, so that one article cannot use all the requests.
@@ -224,8 +224,8 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         return DateTimeOffset.TryParse(item.CapturedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var captured) ? captured : null;
     }
 
-    /// <summary>The entries of the feeds that the site names, else of its sitemap. At most <see cref="MaxSiteRequests"/> requests.</summary>
-    private async Task<List<Entry>> SiteAsync(string site, DateTimeOffset? oldest, CancellationToken cancellationToken)
+    /// <summary>The entries of the feeds that the site names, and of its sitemap when no feed entry is near or before the item. At most <see cref="MaxSiteRequests"/> requests.</summary>
+    private async Task<List<Entry>> SiteAsync(string site, DateTimeOffset? oldest, DateTimeOffset latest, CancellationToken cancellationToken)
     {
         var requests = 0;
         var entries = new List<Entry>();
@@ -250,7 +250,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
             entries.AddRange(ReadFeed(await XmlAsync(feed, cancellationToken), feed));
         }
 
-        if (entries.Count > 0)
+        if (entries.Any(e => e.Date <= latest))
         {
             return entries;
         }
@@ -414,7 +414,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
             var numbers = tokens.Where(IsNumber).Distinct().ToList();
             var names = tokens.Where(t => !IsNumber(t) && t.Length >= 3 && !Common.Contains(t)).Distinct().ToList();
             if (numbers.Count == 0 && (names.Count == 0 || names.All(publisher.Contains))
-                || names.Count == 0 && numbers.All(n => n.Length == 1))
+                || names.Count == 0 && numbers.All(IsWeak))
             {
                 continue;
             }
@@ -450,6 +450,9 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
     };
 
     private static bool IsNumber(string word) => char.IsAsciiDigit(word[0]);
+
+    private static bool IsWeak(string number) =>
+        double.TryParse(number.TrimEnd('%'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value) && value < 10;
 
     /// <summary>A number is itself; a word also matches its other endings, by its first five letters. <c>min</c> is <c>minute</c>.</summary>
     private static bool Same(string word, string wanted) =>
@@ -523,13 +526,13 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         return verdicts;
     }
 
-    [GeneratedRegex(@"<meta\b[^>]*description[^>]*\son (?<date>(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}):", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"<meta\b[^>]*?description[^>]*?\son (?<date>(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}):", RegexOptions.CultureInvariant)]
     private static partial Regex PostDate();
 
     [GeneratedRegex(@"(?<=\d),(?=\d{3}(?!\d))")]
     private static partial Regex Thousands();
 
-    [GeneratedRegex(@"\s?(?:per\s?cent)\b")]
+    [GeneratedRegex(@"(?<=\d)\s*(?:%|per\s?cent\b)")]
     private static partial Regex Percent();
 
     [GeneratedRegex(@"\d+(?:\.\d+)?%?|\p{L}+")]

@@ -504,7 +504,9 @@ public class ResearchRunJobTests
         Assert.Equal("Two things [1].", done.Answer);
         Assert.Equal("Because.", Assert.Single((await research.ListFindingsAsync(Owner, started.Id, Ct))!).Why);
         Assert.Equal(2, cli.Calls.Count);
-        Assert.Equal(cli.Calls[0].Stdin, cli.Calls[1].Stdin);
+        var nonces = cli.Calls.Select(c => System.Text.RegularExpressions.Regex.Match(c.Stdin, "^<<<QUESTION-([^ ]+) START>>>").Groups[1].Value).ToList();
+        Assert.NotEqual(nonces[0], nonces[1]);
+        Assert.Equal(cli.Calls[0].Stdin.Replace(nonces[0], nonces[1]), cli.Calls[1].Stdin);
         Assert.Equal(SummaryPrompt.Arguments("", ResearchPrompt.FindingsRequest, ResearchPrompt.Schema, ResearchPrompt.SystemPrompt), cli.Calls[1].Arguments);
     }
 
