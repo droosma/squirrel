@@ -29,6 +29,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
     public const int MaxStringLength = 200;
     public const int MaxArticles = 2;
     public const int MaxSites = 3;
+    public const int MaxNames = 4;
     public const int MaxSearches = 3;
     public const int MaxFacts = 5;
     public const int MaxSearchLength = 100;
@@ -42,7 +43,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
     public string Name => "KnowledgeDistil";
 
     /// <summary>The handler version. The backfill queues an item whose latest distil result has another version (D94).</summary>
-    public const string CurrentVersion = "4";
+    public const string CurrentVersion = "5";
 
     public string Version => CurrentVersion;
 
@@ -223,7 +224,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
 
         var presented = tools.Select((t, i) => new FoundTool(t.Name, storedIds[toolEntities[i]], t.Hint)).ToList();
         context.Set(Artifacts.Tools, JsonSerializer.Serialize(presented, SquirrelJson.Options));
-        var articles = item.SourceType is SourceTypes.Instagram or SourceTypes.YouTube ? ReadArticles(extracted.Value) : [];
+        var articles = item.SourceType is SourceTypes.Instagram or SourceTypes.YouTube ? ReadArticles(extracted.Value, text) : [];
         context.Set(Artifacts.Articles, JsonSerializer.Serialize(articles, SquirrelJson.Options));
 
         // After every write, so the run sees the new link.
@@ -375,7 +376,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
             .ToList();
 
     /// <summary>The clues of the articles that the item presents (D910). A site is a host name; an IP address is none.</summary>
-    private static List<ArticleClue> ReadArticles(JsonElement root) =>
+    private static List<ArticleClue> ReadArticles(JsonElement root, string text) =>
         Objects(root, "articles")
             .Select(o => new ArticleClue(
                 Clean(Text(o, "about")),
@@ -383,10 +384,16 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
                 ReadStrings(o, "sites").Select(Site).OfType<string>().Distinct().Take(MaxSites).ToList(),
                 ReadStrings(o, "searches").Select(s => CaptureValidator.Truncate(s, MaxSearchLength)!.Trim())
                     .Where(s => !s.Contains("://", StringComparison.Ordinal) && !s.Contains('@')).Distinct().Take(MaxSearches).ToList(),
-                ReadStrings(o, "facts").Distinct().Take(MaxFacts).ToList()))
+                ReadStrings(o, "facts").Distinct().Take(MaxFacts).ToList(),
+                ReadStrings(o, "heard").Select(Site).OfType<string>().Distinct().Where(host => Writes(text, host)).Take(MaxSites).ToList(),
+                ReadStrings(o, "names").Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxNames).ToList()))
             .Where(a => a.About.Length > 0)
             .Take(MaxArticles)
             .ToList();
+
+    /// <summary>The text writes the host, not only a longer name that holds it.</summary>
+    private static bool Writes(string text, string host) =>
+        Regex.IsMatch(text, $@"(?<![\p{{L}}\p{{N}}-]){Regex.Escape(host)}(?![\p{{L}}\p{{N}}-]|\.[\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static string? Site(string value)
     {
@@ -457,12 +464,13 @@ public static class DistilPrompt
         Return tools: at most 8 tools, repositories, plugins or skills that the item itself presents or recommends, in the order of the text. A name that is only mentioned in passing is not a tool. Use the name as the page writes it. Give as hint the owner, maker or star count as the text gives it, at most 100 characters, else an empty string. List each tool in entities too when there is room.
         Return claims: short statements the page makes, in your own words, at most 200 characters each. Give a quote of at most 200 characters from the page when one fits, else an empty string. Give the name of the entity the claim is about, else an empty string.
         Return at most 5 questions that the page leaves open. A question holds no URL.
-        Return articles: for each article, blog post or paper that the page presents as its subject or its source, at most 2. An article that is only mentioned in passing is not one. Return an empty list when the page presents none. For each give: about (what the article is about, one line), publisher (who published it, else an empty string), sites (at most 3 host names where it can be: the one that the text names and, when the text is a transcript that may have misheard it, the likely right spelling), searches (at most 3 short searches that would find it) and facts (at most 5 checkable facts of the article that the page states: numbers with what they count, names, length). Take these from the page only, never from the note.
+        Return articles: for each article, blog post or paper that the page presents as its subject or its source, at most 2. An article that is only mentioned in passing is not one. Return an empty list when the page presents none. For each give: about (what the article is about, one line), publisher (who published it, else an empty string), heard (at most 3 host names that the text itself writes, copied as written, also when they look wrong), sites (at most 3 host names where it can be: the right ones that you think of), names (at most 4: the publisher and those of its products that the text can mean), searches (at most 3 searches of 2 to 4 words that are likely in the TITLE of the article: the product and the subject, as a headline would say it. No numbers, no names of people, no whole sentences) and facts (at most 5 checkable facts of the article that the page states: numbers with what they count, names, length). Take these from the page only, never from the note.
+        A transcript is written by a machine that only hears sounds: a name of a site, product or company in it is often a common word that sounds like the real one. For each site that the text names, say it aloud and ask which site of the publisher, or of one of its products, sounds the same.
         Return the result only as the structured output.
         """;
 
     public const string ExtractSchema = """
-        {"type":"object","properties":{"topics":{"type":"array","maxItems":3,"items":{"type":"object","properties":{"name":{"type":"string"},"fromNote":{"type":"boolean"},"kind":{"type":"string","enum":["topic","project"]}},"required":["name","fromNote","kind"],"additionalProperties":false}},"entities":{"type":"array","maxItems":10,"items":{"type":"object","properties":{"name":{"type":"string"},"type":{"type":"string","enum":["person","organisation","project","concept","book","skill"]}},"required":["name","type"],"additionalProperties":false}},"tools":{"type":"array","maxItems":8,"items":{"type":"object","properties":{"name":{"type":"string"},"hint":{"type":"string"}},"required":["name","hint"],"additionalProperties":false}},"claims":{"type":"array","maxItems":10,"items":{"type":"object","properties":{"text":{"type":"string"},"quote":{"type":"string"},"entity":{"type":"string"}},"required":["text","quote","entity"],"additionalProperties":false}},"questions":{"type":"array","maxItems":5,"items":{"type":"string"}},"articles":{"type":"array","maxItems":2,"items":{"type":"object","properties":{"about":{"type":"string"},"publisher":{"type":"string"},"sites":{"type":"array","maxItems":3,"items":{"type":"string"}},"searches":{"type":"array","maxItems":3,"items":{"type":"string"}},"facts":{"type":"array","maxItems":5,"items":{"type":"string"}}},"required":["about","publisher","sites","searches","facts"],"additionalProperties":false}}},"required":["topics","entities","tools","claims","questions","articles"],"additionalProperties":false}
+        {"type":"object","properties":{"topics":{"type":"array","maxItems":3,"items":{"type":"object","properties":{"name":{"type":"string"},"fromNote":{"type":"boolean"},"kind":{"type":"string","enum":["topic","project"]}},"required":["name","fromNote","kind"],"additionalProperties":false}},"entities":{"type":"array","maxItems":10,"items":{"type":"object","properties":{"name":{"type":"string"},"type":{"type":"string","enum":["person","organisation","project","concept","book","skill"]}},"required":["name","type"],"additionalProperties":false}},"tools":{"type":"array","maxItems":8,"items":{"type":"object","properties":{"name":{"type":"string"},"hint":{"type":"string"}},"required":["name","hint"],"additionalProperties":false}},"claims":{"type":"array","maxItems":10,"items":{"type":"object","properties":{"text":{"type":"string"},"quote":{"type":"string"},"entity":{"type":"string"}},"required":["text","quote","entity"],"additionalProperties":false}},"questions":{"type":"array","maxItems":5,"items":{"type":"string"}},"articles":{"type":"array","maxItems":2,"items":{"type":"object","properties":{"about":{"type":"string"},"publisher":{"type":"string"},"sites":{"type":"array","maxItems":3,"items":{"type":"string"}},"searches":{"type":"array","maxItems":3,"items":{"type":"string"}},"facts":{"type":"array","maxItems":5,"items":{"type":"string"}},"heard":{"type":"array","maxItems":3,"items":{"type":"string"}},"names":{"type":"array","maxItems":4,"items":{"type":"string"}}},"required":["about","publisher","sites","searches","facts","heard","names"],"additionalProperties":false}}},"required":["topics","entities","tools","claims","questions","articles"],"additionalProperties":false}
         """;
 
     public const string ResolveSystem = """

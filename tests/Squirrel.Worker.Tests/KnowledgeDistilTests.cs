@@ -518,7 +518,9 @@ public class KnowledgeDistilTests
     {
         var item = Items.New("a", url: url) with { Summary = "A summary." };
         await items.CreateIfAbsentAsync(item, Ct);
-        object Article(string about, string[] sites, string[] searches, string[] facts) => new { about, publisher = "Acme", sites, searches, facts };
+        string[] heard = ["claw.dev", "https://CLAW.dev/", "claude.dev", "page.dev", "one.dev", "two.dev", "three.dev"];
+        object Article(string about, string[] sites, string[] searches, string[] facts) =>
+            new { about, publisher = "Acme", sites, searches, facts, heard, names = new[] { "Acme", "ACME", "Claude", "Claude Code", "Claw", "Other" } };
         answers.Enqueue(Structured(new
         {
             topics = Array.Empty<object>(), entities = Array.Empty<object>(), tools = Array.Empty<object>(), claims = Array.Empty<object>(), questions = Array.Empty<string>(),
@@ -531,7 +533,7 @@ public class KnowledgeDistilTests
                 Article("Third", [], [], []),
             },
         }));
-        var context = new PipelineContext(item) { Text = "Page." };
+        var context = new PipelineContext(item) { Text = "Page. See Claw.dev, not otherpage.dev or claude.developer. Also www.one.dev, two.dev and three.dev." };
 
         await Distil(knowledge, new ClaudeOptions { Model = "sonnet" }).RunAsync(context, Ct);
 
@@ -543,6 +545,8 @@ public class KnowledgeDistilTests
             Assert.Equal(["claw.dev", "claude.dev", "c.dev"], clues[0].Sites);
             Assert.Equal(["one", "two", new string('s', 100)], clues[0].Searches);
             Assert.Equal(["1", "2", "3", "4", "5"], clues[0].Facts);
+            Assert.Equal(["claw.dev", "one.dev", "two.dev"], clues[0].Heard);
+            Assert.Equal(["Acme", "Claude", "Claude Code", "Claw"], clues[0].Names);
         }
     }
 
@@ -554,7 +558,7 @@ public class KnowledgeDistilTests
         Assert.Equal((PipelineSteps.Distil, "KnowledgeDistil"), (handler.Step, handler.Name));
         Assert.Equal([Artifacts.Text, Artifacts.Title], handler.Inputs);
         Assert.Equal([Artifacts.Tools, Artifacts.Articles], handler.Outputs);
-        Assert.Equal("4", handler.Version);
+        Assert.Equal("5", handler.Version);
         Assert.Contains("maxTextChars=8000", handler.Configuration);
         Assert.Contains("mergeThreshold=0.8", handler.Configuration);
         Assert.NotEqual(StepConfig.Hash(handler), StepConfig.Hash(Distil(knowledge, new ClaudeOptions { Model = "other" })));
