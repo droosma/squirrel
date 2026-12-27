@@ -43,6 +43,11 @@ public class ArticleFindTests
 
         public List<string> Requests { get; } = [];
 
+        /// <summary>The Hacker News answer only for this query; every other query finds nothing.</summary>
+        public string? OnlyQuery { get; set; }
+
+        public HashSet<string> Unresolved { get; } = [];
+
         public void Html(string url, string html) => Answers[url] = () => StubHttp.Html(html);
 
         public void Xml(string url, string xml) => Answers[url] = () => StubHttp.Html(xml, "application/xml");
@@ -72,6 +77,16 @@ public class ArticleFindTests
             var url = request.RequestUri!.AbsoluteUri;
             Requests.Add(url);
             var key = request.RequestUri.Host == "hn.algolia.com" ? "hn" : url;
+            if (Unresolved.Contains(request.RequestUri.Host))
+            {
+                throw new HttpRequestException("No such host is known.");
+            }
+
+            if (key == "hn" && OnlyQuery is not null && !url.Contains($"query={OnlyQuery}&", StringComparison.Ordinal))
+            {
+                return StubHttp.Html("""{"hits":[]}""", "application/json");
+            }
+
             return Answers.TryGetValue(key, out var answer) ? answer() : new HttpResponseMessage(HttpStatusCode.NotFound);
         }));
     }
@@ -127,8 +142,21 @@ public class ArticleFindTests
 
     private sealed record Found(string About, string Status, string? Url, string? Title, int Facts);
 
+    /// <summary>What distil gave for the reel on 2026-12-27: the transcript says "claw.dev" and the model never names claude.dev.</summary>
+    private static ArticleClue Measured(string[]? heard = null, string[]? sites = null) => new(
+        "Why a Claude Code setup is outdated", "Anthropic", sites ?? ["anthropic.com", "claude.com"],
+        ["Anthropic article auto mode dangerous commands 14% 89%", "Anthropic hard gates long-running agents prompts memory"],
+        ["38 minute article", "1000 developers", "14% of dangerous commands", "auto mode caught 89%"], heard ?? ["claw.dev"], ["Anthropic", "Claude Code"]);
+
+    private List<string> Hosts() => web.Requests.Select(r => new Uri(r).Host).Where(h => h != "hn.algolia.com").Distinct().ToList();
+
+    private List<string> Queries() => web.Requests.Where(r => r.StartsWith("https://hn.algolia.com/", StringComparison.Ordinal))
+        .Select(r => Uri.UnescapeDataString(Regex.Match(r, "query=([^&]*)").Groups[1].Value)).ToList();
+
     private string captured = "2026-12-27T10:00:00.000Z";
     private string source = Reel;
+
+    private TimeSpan siteTime = TimeSpan.FromMinutes(1);
 
     private async Task<StepOutcome> RunAsync(Claude claude, params ArticleClue[] clues)
     {
@@ -137,7 +165,7 @@ public class ArticleFindTests
         var item = Items.New("reel", url: source) with { Summary = "A reel about setups.", CapturedAt = captured };
         await items.CreateIfAbsentAsync(item, Ct);
         var step = new ArticleFind(claude, new GenericHttpFetch(client, fetch, TimeProvider.System), new PodcastHttp(client, fetch),
-            new HackerNewsSearch(client, new Jumping(), NullLogger<HackerNewsSearch>.Instance, newestFirst: true), items, new ClaudeOptions(), NullLogger<ArticleFind>.Instance);
+            new HackerNewsSearch(client, new Jumping(), NullLogger<HackerNewsSearch>.Instance, newestFirst: true), items, new ClaudeOptions(), NullLogger<ArticleFind>.Instance) { SiteTime = siteTime };
         var context = new PipelineContext(item) { Text = Fixture("reel-transcript.txt") };
         context.Set(Artifacts.Articles, JsonSerializer.Serialize(clues, SquirrelJson.Options));
         return await step.RunAsync(context, Ct);
@@ -169,6 +197,125 @@ public class ArticleFindTests
         // The old release is more than 60 days before the reel; the start page and the blog index are no article.
         Assert.Equal([Article], offered);
         Assert.Contains("auto mode caught 89%", claude.Calls[1].Stdin);
+    }
+
+    [Theory]
+    [InlineData(Feed)]
+    [InlineData(HackerNews)]
+    public async Task A_site_that_only_sounds_right_leads_to_the_article_the_model_cannot_name(string place)
+    {
+        web.Place(place);
+        web.OnlyQuery = place == HackerNews ? "claude.dev" : null;
+        web.Html(Article, Fixture("page.html"));
+
+        var outcome = await RunAsync(new Claude(), Measured());
+
+        var found = Assert.Single(Results(outcome));
+        Assert.Equal(("confirmed", Article, 4, 2), (found.Status, found.Url, found.Facts, Calls(outcome)));
+        Assert.Equal(["claw.dev", "claude.dev"], Hosts().Take(2));
+        Assert.Equal(["claw.dev", "claude.dev", "claudecode.dev", "anthropic.dev", "anthropic.com", "claude.com"], Queries());
+    }
+
+    [Fact]
+    public async Task A_heard_site_with_the_article_is_asked_as_it_is_and_no_other_host()
+    {
+        web.Place(Feed);
+        web.Html(Article, Fixture("page.html"));
+
+        var outcome = await RunAsync(new Claude(), Measured(heard: ["claude.dev"]));
+
+        Assert.Equal(("confirmed", 2), (Assert.Single(Results(outcome)).Status, Calls(outcome)));
+        Assert.Equal(["claude.dev"], Hosts());
+        Assert.Equal(["claude.dev"], Queries());
+    }
+
+    [Fact]
+    public async Task A_guess_of_the_heard_site_is_not_read_again_and_loses_from_the_made_host()
+    {
+        const string Wrong = "https://claw.dev/blog/rethinking-claws/";
+        web.Xml("https://claw.dev/sitemap.xml", $"<urlset><url><loc>{Wrong}</loc></url></urlset>");
+        web.Html(Wrong, "<html><body><p>Auto mode caught 89%.</p></body></html>");
+        web.Place(Sitemap);
+        web.Html(Article, Fixture("page.html"));
+
+        var outcome = await RunAsync(new Claude { Verdict = "guess" }, Measured());
+
+        Assert.Equal((Article, 4), (Assert.Single(Results(outcome)).Url, Calls(outcome)));
+        Assert.Single(web.Requests, r => r == Wrong);
+    }
+
+    [Fact]
+    public async Task A_made_host_that_does_not_resolve_or_redirects_away_costs_one_request_and_a_parked_one_gives_nothing()
+    {
+        web.Unresolved.Add("claude.dev");
+        web.Answers["https://claudecode.dev/"] = () => new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri("https://parking.example/") } };
+        web.Html("https://parking.example/", "<html><head><link rel=\"alternate\" type=\"application/rss+xml\" href=\"/rss.xml\"></head></html>");
+        foreach (var path in new[] { "", "blog", "sitemap.xml" })
+        {
+            web.Html("https://anthropic.dev/" + path, "<html><body>This domain is for sale.</body></html>");
+        }
+
+        var outcome = await RunAsync(new Claude(), Measured());
+
+        Assert.Equal(("none", 0), (Assert.Single(Results(outcome)).Status, Calls(outcome)));
+        Assert.Single(web.Requests, r => r.StartsWith("https://claude.dev/", StringComparison.Ordinal));
+        Assert.Single(web.Requests, r => r.StartsWith("https://claudecode.dev/", StringComparison.Ordinal));
+        Assert.DoesNotContain("https://parking.example/rss.xml", web.Requests);
+    }
+
+    [Fact]
+    public async Task A_made_host_is_never_a_reason_to_confirm()
+    {
+        web.Place(Feed);
+        web.Html(Article, "<html><body><p>Auto mode caught 89%.</p></body></html>");
+
+        var found = Assert.Single(Results(await RunAsync(new Claude { Confidence = 1 }, Measured())));
+
+        Assert.Equal(("guess", Article, 1), (found.Status, found.Url, found.Facts));
+    }
+
+    [Fact]
+    public async Task No_heard_site_gives_no_made_host()
+    {
+        await RunAsync(new Claude(), Measured(heard: []));
+
+        Assert.Equal(["anthropic.com", "claude.com"], Hosts());
+    }
+
+    [Fact]
+    public async Task At_most_four_hosts_are_made()
+    {
+        await RunAsync(new Claude(), Measured(sites: ["a.com", "b.com", "c.com"]) with { Heard = ["claw.dev", "claw.io"] });
+
+        var made = Hosts().Except(["claw.dev", "claw.io", "a.com", "b.com", "c.com"]).ToList();
+        Assert.Equal(ArticleFind.MaxMadeHosts, made.Count);
+        Assert.All(made, h => Assert.True(h.EndsWith(".dev", StringComparison.Ordinal) || h.EndsWith(".io", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task All_sites_together_get_at_most_sixteen_requests()
+    {
+        await RunAsync(new Claude(), Clue(["a.dev", "b.dev", "c.dev"], []), Clue(["d.dev", "e.dev", "f.dev"], []));
+
+        Assert.Equal(ArticleFind.MaxAllSiteRequests, web.Requests.Count(r => !r.StartsWith("https://hn.algolia.com/", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task No_site_is_read_after_the_time_for_sites_is_over()
+    {
+        siteTime = TimeSpan.FromMilliseconds(50);
+        web.Answers["https://claw.dev/"] = () =>
+        {
+            Thread.Sleep(200);
+            return StubHttp.Html("<html></html>");
+        };
+        web.Place(HackerNews);
+        web.Html(Article, Fixture("page.html"));
+
+        var found = Assert.Single(Results(await RunAsync(new Claude(), Clue(["claw.dev", "claude.dev"]))));
+
+        Assert.Equal("confirmed", found.Status);
+        Assert.Equal(["https://claw.dev/"], web.Requests.Where(r => r != Article && !r.StartsWith("https://hn.algolia.com/", StringComparison.Ordinal)));
     }
 
     [Fact]
