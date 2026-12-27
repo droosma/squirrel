@@ -170,6 +170,8 @@ jobs:
         run: bash deploy/test/test-ct.sh
       - name: health gate test
         run: bash deploy/test/test-health-gate.sh
+      - name: release file reuse test
+        run: bash deploy/test/test-release-cache.sh
       - name: worker IPv6 reject rule test
         run: |
           sudo apt-get install -y --no-install-recommends nftables

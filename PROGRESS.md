@@ -164,5 +164,5 @@ A shared Instagram reel with a note arrived in Cosmos (`client` pwa/1, `sourceTy
   LXC: users `squirrel` (web) and `squirrel-worker`; env files `squirrel.env`, `worker.env` (Claude token), `migrate.env` (owner role, root only); DB roles `squirrel` (owner, migrations) and `squirrel_app` (DML, granted after each migration);
   nftables egress rejects private ranges (DNS, DHCP, loopback allowed); logs root-owned folder, one file per service, logrotate; `AllowedHosts` = host name + loopback; backups owned by `postgres` (0700).
   `ProcessClaudeCli` passes a minimal environment (system basics, `CLAUDE_CODE_*`, `ANTHROPIC_*`, `DISABLE_*`).
-  Emulation: `bash deploy/test/test-install.sh` (Docker; delete `dist/squirrel-0.0.0-testbase-*` after a code change). Docker only: the test points `/etc/resolv.conf` at Docker's upstream resolver, because `flush ruleset` removes Docker's DNS NAT rules.
+  Emulation: `bash deploy/test/test-install.sh` (Docker; it builds the base release again when the code changed, `SQUIRREL_TEST_REBUILD=1` always builds). Docker only: the test points `/etc/resolv.conf` at Docker's upstream resolver, because `flush ruleset` removes Docker's DNS NAT rules.
   The parked run had 40/43; the 3 failures were the backup folder (now owned by `postgres`) and the Docker DNS stand-in.
