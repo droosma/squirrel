@@ -191,11 +191,11 @@ public class LearningPromptTests
     {
         var learnings = Extract(SourceTypes.Web,
             Learning("  "),
-            Learning(new string('t', 91), new string('w', 201), new string('h', 301)),
+            Learning(new string('t', 121), new string('w', 201), new string('h', 301)),
             Learning("two\nlines", "a\r\nb", " "));
 
         Assert.Equal(2, learnings.Count);
-        Assert.Equal((90, 200, 300), (learnings[0].Text.Length, learnings[0].Why.Length, learnings[0].How!.Length));
+        Assert.Equal((120, 200, 300), (learnings[0].Text.Length, learnings[0].Why.Length, learnings[0].How!.Length));
         Assert.Equal(new ExtractedLearning("two lines", "a b", null, null), learnings[1]);
     }
 
@@ -219,8 +219,88 @@ public class LearningPromptTests
         Assert.Equal(200, learning.Quote!.Length);
     }
 
+    private static string Words(int length) => string.Concat(Enumerable.Repeat("word ", (length / 5) + 1))[..length].TrimEnd();
+
+    [Theory]
+    [InlineData(80)]
+    [InlineData(90)]
+    [InlineData(120)]
+    public void A_text_that_fits_stays_whole(int length)
+    {
+        var text = Words(length);
+
+        Assert.Equal(text, Extract(SourceTypes.Web, Learning(text)).Single().Text);
+    }
+
+    [Theory]
+    [InlineData(121)]
+    [InlineData(300)]
+    public void A_longer_text_ends_after_a_whole_word_with_an_ellipsis(int length)
+    {
+        var text = Words(length);
+
+        var learning = Extract(SourceTypes.Web, Learning(text, text + " " + text, text + "\n" + text + " " + text)).Single();
+
+        Assert.Equal(string.Join(' ', Enumerable.Repeat("word", 24)) + "…", learning.Text);
+        Assert.All(new[] { (learning.Text, 120), (learning.Why, 200), (learning.How!, 300) }, field =>
+        {
+            Assert.True(field.Item1.Length <= field.Item2);
+            Assert.True(field.Item1.EndsWith("word…", StringComparison.Ordinal) || field.Item1 == text, field.Item1);
+        });
+    }
+
+    [Fact]
+    public void A_word_that_ends_at_the_limit_stays()
+    {
+        var head = new string('a', 100) + " " + new string('b', 18);
+
+        Assert.Equal(head + "…", Extract(SourceTypes.Web, Learning(head + " more")).Single().Text);
+        Assert.Equal(new string('a', 100) + "…", Extract(SourceTypes.Web, Learning(head + "b more")).Single().Text);
+    }
+
+    [Fact]
+    public void One_word_of_130_characters_is_cut_inside()
+    {
+        Assert.Equal(new string('x', 119) + "…", Extract(SourceTypes.Web, Learning(new string('x', 130))).Single().Text);
+    }
+
+    [Theory]
+    [InlineData("A full stop ends it.", "A full stop ends it…")]
+    [InlineData("An emoji ends it 🐿️", "An emoji ends it 🐿️…")]
+    public void A_cut_next_to_a_full_stop_or_an_emoji_keeps_whole_characters(string end, string expected)
+    {
+        var lead = new string('a', 118 - end.Length) + " ";
+
+        Assert.Equal(lead + expected, Extract(SourceTypes.Web, Learning(lead + end + " and more words")).Single().Text);
+    }
+
+    [Fact]
+    public void A_cut_never_splits_a_surrogate_pair()
+    {
+        var text = new string('a', 118) + "🐿" + new string('b', 20);
+
+        Assert.Equal(new string('a', 118) + "…", Extract(SourceTypes.Web, Learning(text)).Single().Text);
+    }
+
+    [Fact]
+    public void A_long_quote_of_words_is_cut_at_a_word_and_stays()
+    {
+        var text = Words(300);
+
+        var learning = LearningPrompt.Learnings(Stdout(new { learnings = new[] { Learning("t", quote: text) } }), SourceTypes.Web, text).Single();
+
+        Assert.EndsWith("word…", learning.Quote);
+    }
+
+    [Fact]
+    public void The_prompt_asks_for_less_than_the_check_allows()
+    {
+        Assert.Contains("of at most 80 characters", LearningPrompt.ExtractSystemPrompt(SourceTypes.Web));
+    }
+
     [Theory]
     [InlineData(SourceTypes.Web, 12)]
+    [InlineData(SourceTypes.Arxiv, 12)]
     [InlineData(SourceTypes.YouTube, 12)]
     [InlineData(SourceTypes.Podcast, 12)]
     [InlineData(SourceTypes.Instagram, 5)]
@@ -284,8 +364,13 @@ public class LearningPromptTests
     [Fact]
     public void The_source_types_with_a_limit_are_the_ones_that_have_learnings()
     {
-        string[] all = [SourceTypes.Web, SourceTypes.YouTube, SourceTypes.Podcast, SourceTypes.Instagram, SourceTypes.GitHub, SourceTypes.Arxiv, SourceTypes.Reddit];
+        var all = typeof(SourceTypes).GetFields().Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!).ToList();
 
-        Assert.All(all, type => Assert.Equal(LearningPrompt.Limit(type) > 0, SourceTypes.HasLearnings(type)));
+        Assert.Contains(SourceTypes.Arxiv, all);
+        Assert.All(all, type =>
+        {
+            Assert.Equal(LearningPrompt.Limit(type) > 0, SourceTypes.HasLearnings(type));
+            Assert.NotEqual(SourceTypes.HasLearnings(type), SourceTypes.LeftOutOfLearnings.ContainsKey(type));
+        });
     }
 }

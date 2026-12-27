@@ -181,6 +181,18 @@ public class LearningsStepTests(ITestOutputHelper log)
         Assert.Equal([(split, false, 1), (id, true, 1)], after.Select(l => (l.Id, l.Done, l.Links)));
     }
 
+    [Fact]
+    public async Task A_paper_gets_learnings()
+    {
+        using var rig = new Rig();
+        await rig.SaveAsync("paper", "https://arxiv.org/abs/2401.00001", "ARTICLE");
+
+        await rig.LearnAsync("paper");
+
+        Assert.Equal("Put rules in code", Assert.Single(await rig.AllAsync()).Text);
+        Assert.Equal(1, Number(await rig.ResultAsync("paper"), "learnings"));
+    }
+
     [Theory]
     [InlineData("same", 1, 0)]
     [InlineData("related", 2, 1)]

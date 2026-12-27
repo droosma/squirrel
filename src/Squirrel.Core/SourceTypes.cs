@@ -25,7 +25,13 @@ public static class SourceTypes
         ("podcasts.apple.com", Podcast),
     ];
 
-    public static bool HasLearnings(string sourceType) => sourceType is Web or YouTube or Podcast or Instagram;
+    public static readonly IReadOnlyDictionary<string, string> LeftOutOfLearnings = new Dictionary<string, string>
+    {
+        [GitHub] = "A repository is a tool, not an idea to learn.",
+        [Reddit] = "The fetch of a Reddit page gives an empty shell, not the post.",
+    };
+
+    public static bool HasLearnings(string sourceType) => sourceType is Web or Arxiv or YouTube or Podcast or Instagram;
 
     /// <summary>Matches the domain itself and its subdomains (www.youtube.com, m.youtube.com).</summary>
     public static string FromUrl(string url)

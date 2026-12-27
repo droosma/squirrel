@@ -568,8 +568,8 @@ New tables only (expand/contract; the previous release ignores them):
 
 | Table | Columns | Notes |
 |---|---|---|
-| `learnings` | `id`, `owner_provider`, `owner_user_id`, `text` (at most 90 characters), `why` (200), `how` (300, null), `text_item_id`, `done_at` (null), `created_at` | `text`, `why` and `how` are those of the leading source, `text_item_id` is its item ("Whose words") |
-| `learning_sources` | `learning_id`, `item_id`, `text` (90), `why` (200), `how` (300, null), `quote` (200, null), `position`, `added_at` | Unique on (`learning_id`, `item_id`). `item_id` is a foreign key to `captures`, delete cascades. `position` is the place of the entry in its item, from 0. `added_at` is when the item first joined the learning: a later run and a move keep it |
+| `learnings` | `id`, `owner_provider`, `owner_user_id`, `text` (at most 120 characters), `why` (200), `how` (300, null), `text_item_id`, `done_at` (null), `created_at` | `text`, `why` and `how` are those of the leading source, `text_item_id` is its item ("Whose words") |
+| `learning_sources` | `learning_id`, `item_id`, `text` (120), `why` (200), `how` (300, null), `quote` (200, null), `position`, `added_at` | Unique on (`learning_id`, `item_id`). `item_id` is a foreign key to `captures`, delete cascades. `position` is the place of the entry in its item, from 0. `added_at` is when the item first joined the learning: a later run and a move keep it |
 | `learning_pairs` | `owner_provider`, `owner_user_id`, `a_id`, `b_id`, `state` (`asked`, `different`), `reason_item_id` (null) | `a_id` < `b_id` (ordinal). Unique on (`a_id`, `b_id`). `reason_item_id` is the item whose run asked; null for `different` |
 
 | Operation | Effect |
@@ -588,7 +588,7 @@ Each operation answers null (a list: empty) for an id of another owner.
 
 `ReplaceForItemAsync` returns the learning id of each entry, in the order of the entries. For an item that is gone or of another owner it writes nothing and returns none.
 
-**Replace.** An entry with a `JoinId` goes to that learning. An entry without one keeps the learning where the item had a source with the same `text`, else it makes a new learning. So a second run keeps the id, the tick and the other sources of a learning.
+**Replace.** An entry with a `JoinId` goes to that learning. An entry without one keeps the learning where the item had a source with the same `text` (also a `text` of 88 to 90 characters that is the start of the new one: an earlier release cut it there), else it makes a new learning. So a second run keeps the id, the tick and the other sources of a learning.
 - A `JoinId` that is gone or of another owner counts as none.
 - A `JoinId` that is one of the learnings that the item had is always accepted, also when it is in a `different` pair with another of them.
 - A `JoinId` of a learning that the item did not have, and that is in a `different` pair with a learning that the item had, is refused: the entry goes to that learning of the item when no other entry takes it, else it counts as none. So a run never undoes a split.
@@ -599,7 +599,7 @@ Each operation answers null (a list: empty) for an id of another owner.
 
 ### Whose words, links and known
 
-- **Whose words.** A learning has the text of its leading source: an item with source type `web`, `podcast` or `youtube` comes before `instagram`; of these the one that another source of the learning mentions, else the oldest by `added_at`, ties by item id. The API marks it `original`.
+- **Whose words.** A learning has the text of its leading source: an item with source type `web`, `arxiv`, `podcast` or `youtube` comes before `instagram`; of these the one that another source of the learning mentions, else the oldest by `added_at`, ties by item id. The API marks it `original`.
 - **Links and real sources.** `links` counts the items. `sources` counts them without an item that has a `mentions` edge to another item of the same learning, at least 1: a reel about an article is not a second source.
 - **Known.** A learning of an item was known when it has a source that was added before this item (an earlier `added_at` than that of this item), is not this item, and has no `mentions` edge with it in either direction. `isNew` is the opposite. `knownLearnings` is the number of known ones.
 
@@ -614,13 +614,15 @@ Each operation answers null (a list: empty) for an id of another owner.
 
 ### Step `learnings`
 
-**`learnings`** (handler `ItemLearnings`) is an optional step, the last one, after `found`, in lane `knowledge`. It works for source types `web`, `youtube`, `podcast` and `instagram` with a `text` artifact. Any other item gets no learnings and no call. It runs for one item of an owner at a time, so two links that arrive together see each other. It makes at most 3 Claude Code calls, without tools (D21): extract, compare and one second compare. Then `ReplaceForItemAsync` writes the result at once, so a run that stops before it stores nothing.
+**`learnings`** (handler `ItemLearnings`) is an optional step, the last one, after `found`, in lane `knowledge`. It works for source types `web`, `arxiv`, `youtube`, `podcast` and `instagram` with a `text` artifact. Any other item gets no learnings and no call. It runs for one item of an owner at a time, so two links that arrive together see each other. It makes at most 3 Claude Code calls, without tools (D21): extract, compare and one second compare. Then `ReplaceForItemAsync` writes the result at once, so a run that stops before it stores nothing.
 
 | Source type | Learnings at most |
 |---|---|
-| `web`, `youtube`, `podcast` | 12 |
+| `web`, `arxiv`, `youtube`, `podcast` | 12 |
 | `instagram` | 5 |
-| any other | 0 |
+| `github`, `reddit` | 0 |
+
+Each source type is in the table. `github` is left out on purpose: a repository is a tool, not an idea to learn. `reddit` is left out: the fetch of a Reddit page gives an empty shell, not the post. A test fails when a new source type has no place in the table.
 
 A learning is an idea in general words; commands, files and settings go into `how`.
 
@@ -634,8 +636,8 @@ Checks in code (untrusted model output):
 
 | Rule | Effect |
 |---|---|
-| `text`, `why`, `how`, `quote` | Cut to 90, 200, 300 and 200 characters. A blank `text` drops the entry. A blank `how` is null |
-| `quote` that is not in the text (spaces and case ignored) | null |
+| `text`, `why`, `how`, `quote` | At most 120, 200, 300 and 200 characters. A longer value is cut after the last whole word that fits with a final `…`; punctuation before the `…` is removed. A value with no space in that range is cut inside the word. The prompt asks for a `text` of at most 80 characters. A blank `text` drops the entry. A blank `how` is null |
+| `quote` that is not in the text (spaces and case ignored; the final `…` of a cut does not count) | null |
 | More learnings than the limit of the source type | The rest is cut |
 | An id that was not offered | The verdict counts as `none` |
 | A `new` id with more than one pair | One pair counts: the first `same` without doubt, else the first `same` with doubt, else none of them is `same` |
@@ -644,7 +646,7 @@ Checks in code (untrusted model output):
 
 Decision: `same` without doubt joins (`JoinId`). `same` with doubt goes into the second compare call, with only those pairs: `same` again joins (of this call only a pair with an offered `new` and `known` counts, the first of them), anything else asks (`AskId`, a new learning). Every other verdict is a new learning without a question.
 
-**Creator.** The step also stores who made the item: `author` of the `extract` result (`instagram`), the channel in `video.json` (`youtube`, field `uploader`) or the show of the episode (`podcast`, field `show` of `episode.json`; an episode that no feed gave has none). `web` has no creator. It is `UpsertEntity` with type `person`, then `AddLink` of kind `created-by`, origin `model`, source item the item. An item has one creator: the step replaces an earlier `created-by` link of the item, so it removes every `created-by` link of the item to another entity before `AddLink`. With no creator name in this run the earlier link stays.
+**Creator.** The step also stores who made the item: `author` of the `extract` result (`instagram`), the channel in `video.json` (`youtube`, field `uploader`) or the show of the episode (`podcast`, field `show` of `episode.json`; an episode that no feed gave has none). `web` and `arxiv` have no creator. It is `UpsertEntity` with type `person`, then `AddLink` of kind `created-by`, origin `model`, source item the item. An item has one creator: the step replaces an earlier `created-by` link of the item, so it removes every `created-by` link of the item to another entity before `AddLink`. With no creator name in this run the earlier link stays.
 
 **Writes.** `ItemLearnings` calls `IKnowledgeStore.HoldItem(itemId)` after its last model call, also when it made none. It keeps the hold until its last write (`ReplaceForItemAsync`, `UpsertEntity`, the removal of an earlier `created-by` link, `AddLink`). When `HoldItem` gives null, the step writes nothing.
 
