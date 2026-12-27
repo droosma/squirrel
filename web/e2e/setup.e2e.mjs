@@ -14,8 +14,8 @@ let p;
 const KEY = 'test-setup-key';
 const SECRET = 'test-only-client-secret';
 const TOKEN = 'sk-ant-oat01-test-only-not-a-real-token';
-// A new server: the installer gave the public address and nothing else.
 const SETTINGS = () => ({
+  proxyAddress: { source: 'server', isSet: true, value: '10.0.0.5' },
   publicAddress: { source: 'server', isSet: true, value: 'https://squirrel.example.com' },
   'microsoft.clientId': { source: 'server', isSet: false },
   'microsoft.clientSecret': { source: 'server', isSet: false },
@@ -504,4 +504,76 @@ test('proof shots at 390 px and 1280 px: the key, the sign-in step and a check w
     await says(`document.getElementById('check-outcome')`, 'Add this line to nginx');
     await shot('check-error', w);
   }
+});
+
+test('the address step shows the nginx address that the menu found', async () => {
+  await open();
+  await enterKey();
+  await fresh();
+  assert.equal(await value('f-proxyAddress'), '10.0.0.5');
+  assert.equal(await disabled('address'), false);
+});
+
+test('without a found nginx, the address step asks for it and waits for the server', async () => {
+  mock.state.settings.proxyAddress = { source: 'server', isSet: false };
+  await open();
+  await enterKey();
+  await fresh();
+  assert.equal(await value('f-proxyAddress'), '');
+  assert.equal(await disabled('address'), true);
+  await p.type('#f-proxyAddress', '10.0.0.7');
+  await next('address');
+  await says(inStep('address', '[data-result]'), 'Restarting');
+  await on('signin');
+  assert.deepEqual(writes().filter(([method]) => method === 'PUT'), [['PUT', '/setup/settings', { settings: { proxyAddress: '10.0.0.7' } }]]);
+});
+
+test('bringing over a server without a found nginx asks for its address first', async () => {
+  mock.state.settings.proxyAddress = { source: 'server', isSet: false };
+  await open();
+  await enterKey();
+  await on('start');
+  await p.evaluate(`document.querySelector('input[value="bring"]').click()`);
+  assert.equal(await p.evaluate(`document.getElementById('bring-proxy').hidden`), false);
+  await p.type('#f-export-password', 'x');
+  assert.equal(await disabled('start'), true);
+});
+
+test('a check from another address offers that address', async () => {
+  mock.state.setup.checkResult = { result: 'wrong-proxy', detail: '10.0.0.12' };
+  for (const w of [390, 1280]) {
+    mock.state.settings = SETTINGS();
+    mock.state.setup = { key: KEY, wrong: 0, unsaved: false, publicCheck: null, checkResult: { result: 'wrong-proxy', detail: '10.0.0.12' } };
+    mock.state.requests.length = 0;
+    await width(w);
+    await open();
+    await toCheck();
+    assert.equal(await p.evaluate(`document.getElementById('use-proxy').hidden`), true);
+    await p.evaluate(`document.getElementById('run-check').click()`);
+    await p.waitFor(`!document.getElementById('open-check').hidden`, { what: 'check link' });
+    await p.evaluate(`fetch(document.getElementById('open-check').href).then(() => true)`);
+    await says(`document.getElementById('check-outcome')`, 'It came from 10.0.0.12. Is that your nginx?');
+    for (const scheme of ['light', 'dark']) {
+      await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+      await shot(`nginx-check-${scheme}`, w);
+    }
+    await p.evaluate(`document.getElementById('use-proxy').click()`);
+    await says(inStep('check', '[data-result]'), 'nginx is now 10.0.0.12');
+    assert.deepEqual(writes().at(-1), ['PUT', '/setup/settings', { settings: { proxyAddress: '10.0.0.12' } }]);
+  }
+});
+
+test('proof shots of the address step, by day and by night', async () => {
+  for (const w of [390, 1280]) {
+    mock.state.setup = { key: KEY, wrong: 0, unsaved: false, publicCheck: null, checkResult: { result: 'ok', detail: null } };
+    await width(w);
+    await open();
+    await enterKey();
+    await fresh();
+    for (const scheme of ['light', 'dark']) {
+      await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+      await shot(`nginx-step-${scheme}`, w);
+    }
+  }
+  await browser.send('Emulation.setEmulatedMedia', { features: [] }, p.sessionId);
 });

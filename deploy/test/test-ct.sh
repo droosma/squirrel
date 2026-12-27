@@ -305,7 +305,7 @@ GITHUB_JSON='{"tag_name": "v7.8.9"}'
 # The GitHub client id comes from a variable, so its secret is asked.
 guided() {
     : > "$PCT_LOG"
-    local answers=(100 "" old tank 192.168.1.50/33 192.168.1.50/24 192.168.1.1 10.0.0.999 10.0.0.1 80a 8081
+    local answers=(100 "" old tank 192.168.1.50/33 192.168.1.50/24 192.168.1.1 80a 8081
         "" typed-secret ask yes "$1")
     out="$(set -o pipefail; printf '%s\n' "${answers[@]}" \
         | timeout 30 "${guided_env[@]}" SQUIRREL_GH_CLIENT_ID=client-id SQUIRREL_CLAUDE_TOKEN=token-value script -qec "bash $script --dry-run" /dev/null | tr -d '\r')"
@@ -320,7 +320,6 @@ check "35 an inactive storage is asked again" asked_again 'is not an active stor
 free_shown() { grep -q 'local-lvm  50\.0 GB free' <<<"$out" && grep -q 'tank  30\.0 GB free' <<<"$out"; }
 check "36 storages listed with their free space" free_shown
 check "37 a bad network is asked again" asked_again 'must be dhcp or a static address'
-check "39 address 10.0.0.999 is asked again" asked_again 'must be an IPv4 address'
 check "40 port 80a is asked again" asked_again 'must be a number from 1 to 65535'
 check "41 an empty client secret is asked again" asked_again 'is required with a client id'
 check "53 a typed ask to the backup question is asked again" asked_again 'must be yes or no'
@@ -338,14 +337,16 @@ guided y
 confirmed() { [ "$rc" = 0 ] && installs && grep -q -- '+ pct create 105 .*--rootfs tank:16' <<<"$out" && grep -q '+ pvesh create /cluster/backup' <<<"$out"; }
 check "45 y at Continue creates the container" confirmed
 
-# Without SQUIRREL_* variables: only the container, nginx, port and backup questions, and the end names the setup key.
+# Without SQUIRREL_* variables: only the container, port and backup questions, and the end names the setup key.
 : > "$PCT_LOG"
-out="$(set -o pipefail; printf '%s\n' "" "" "" 10.0.0.1 "" "" y | timeout 30 "${guided_env[@]}" script -qec "bash $script --dry-run" /dev/null | tr -d '\r')"; rc=$?
+out="$(set -o pipefail; printf '%s\n' "" "" "" "" "" y | timeout 30 "${guided_env[@]}" script -qec "bash $script --dry-run" /dev/null | tr -d '\r')"; rc=$?
 only_container() {
     [ "$rc" = 0 ] && installs && ! grep -q 'host name (\|client id\|client secret\|Allowed users,\|on or off\|setup-token' <<<"$out" \
         && grep -q 'Setup page *yes' <<<"$out" && grep -q 'open the setup link above' <<<"$out"
 }
 check "38 no login and no host name are asked, the end names the setup key" only_container
+no_nginx_question() { ! grep -q 'nginx IP address' <<<"$out" && grep -q 'nginx address *asked in the setup page' <<<"$out"; }
+check "38b no nginx address is asked in the terminal" no_nginx_question
 out="$("${guided_env[@]}" SQUIRREL_NGINX_IP=10.0.0.1 SQUIRREL_GH_CLIENT_ID=id SQUIRREL_GH_CLIENT_SECRET=s SQUIRREL_ALLOWED_USERS=github:42 \
     var_backup=no bash "$script" --dry-run </dev/null 2>&1)"; rc=$?
 no_setup() { [ "$rc" = 0 ] && installs && grep -q 'Setup page *no' <<<"$out" && ! grep -q 'open the setup link' <<<"$out"; }
@@ -355,16 +356,27 @@ out="$("${guided_env[@]}" SQUIRREL_NGINX_IP=10.0.0.1 SQUIRREL_GH_CLIENT_ID=id SQ
 setup_opens() { [ "$rc" = 0 ] && grep -q 'Setup page *yes' <<<"$out" && grep -q 'open the setup link' <<<"$out"; }
 check "88 a login without an allowed user: setup" setup_opens
 # The installer has the same rule: every combination of a login and allowed users.
-rule() { # rule <file> <users> <github id> <github secret>: prints setup or none
+rule() { # rule <file> <users> <github id> <github secret> [nginx address]: prints setup or none
     ( eval "$(sed -n '/^needs_setup() {/,/^}/p' "$1")"
-      SQUIRREL_ALLOWED_USERS="$2" SQUIRREL_GH_CLIENT_ID="$3" SQUIRREL_GH_CLIENT_SECRET="$4" SQUIRREL_MS_CLIENT_ID="" SQUIRREL_MS_CLIENT_SECRET=""
+      SQUIRREL_NGINX_IP="${5-10.0.0.1}" SQUIRREL_ALLOWED_USERS="$2" SQUIRREL_GH_CLIENT_ID="$3" SQUIRREL_GH_CLIENT_SECRET="$4" SQUIRREL_MS_CLIENT_ID="" SQUIRREL_MS_CLIENT_SECRET=""
       if needs_setup; then echo setup; else echo none; fi )
 }
 rules() { local f; for f in "$script" deploy/proxmox/install/squirrel-install.sh; do
     [ "$(rule "$f" "" "" "") $(rule "$f" github:42 "" "") $(rule "$f" "" id s) $(rule "$f" github:42 id "") $(rule "$f" github:42 id s)" \
         = "setup setup setup setup none" ] || return 1
+    [ "$(rule "$f" github:42 id s "")" = setup ] || return 1
 done; }
-check "89 setup opens unless a complete login and an allowed user are given" rules
+check "89 setup opens unless the nginx address, a complete login and an allowed user are given" rules
+private() { ( eval "$(sed -n '/^private_ipv4() {/,/^}/p' deploy/proxmox/install/squirrel.sh)"; private_ipv4 "$1" ); }
+root_rule() {
+    local value
+    for value in 10.0.0.1 172.16.0.1 172.31.255.254 192.168.255.255; do private "$value" || { echo "refused: $value"; return 1; }; done
+    for value in "" 203.0.113.7 172.15.0.1 172.32.0.1 100.64.0.1 127.0.0.1 169.254.1.1 fd00::5 "10.0.0.1 10.0.0.2" $'10.0.0.1\n10.0.0.2' \
+        10.0.0.1,10.0.0.2 10.0.0.256 10.0.0.01 10.5 nginx "10.0.0.1;id"; do
+        ! private "$value" || { echo "accepted: $value"; return 1; }
+    done
+}
+check "89b root accepts one private IPv4 address only" root_rule
 
 # refused <text> <var=value...>: without a terminal, with --yes, the script stops with the text and creates nothing.
 refused() {
@@ -408,7 +420,7 @@ check "66 Proxmox schedules are accepted" schedules 03:00 'sat 02:00' 'mon..fri 
 
 : > "$PCT_LOG"
 out="$("${guided_env[@]}" bash "$script" </dev/null 2>&1)"; rc=$?
-all_missing() { [ "$rc" = 1 ] && grep -q 'Missing: SQUIRREL_NGINX_IP --yes' <<<"$out" && [ ! -s "$PCT_LOG" ]; }
+all_missing() { [ "$rc" = 1 ] && grep -q 'Missing: --yes' <<<"$out" && [ ! -s "$PCT_LOG" ]; }
 check "52 no terminal and no --yes: the missing names are listed" all_missing
 
 # --update only names the new way, with or without a terminal. id says root, so only the option stops the script.
@@ -614,6 +626,8 @@ tail_of() { sed -n '/\x1b\[?1049l/,$p' "$SCREEN" | tr -d '\r'; }
 enter='send:\r' down='send:j' esc='send:\x1b' ctrlc='send:\x03' erase='send:\x15'
 first='expect:Cancel'
 done_screen=('expect:Enter closes' "$enter")
+to_nginx=("$down" "$enter" 'expect:Back' "$down" "$down" "$down" "$down" "$down" "$down" "$down" "$down" "$down" "$down" "$enter")
+from_nginx_value=('expect:Back' "$down" "$down" "$down" "$down" "$down" "$enter")
 
 # Enter on each screen only.
 defaults
@@ -714,7 +728,7 @@ for key in "$esc" "$ctrlc"; do
     press "$first" "$down" "$enter" 'expect:Back' "$enter" 'expect:Ctrl+U' "$key"; check "121 $name in a box" unchanged
     press "$first" "$down" "$enter" 'expect:Back' 'send:d' "$enter" 'expect:Ctrl+U' "$key"; check "122 $name in the box of the disk" unchanged
     echo "101 running web web - 10.0.0.7" > "$CT_LIST"
-    press 'expect:No nginx container' "$key"; check "123 $name on the nginx question" unchanged
+    press "$first" "${to_nginx[@]}" 'expect:No nginx container' "$key"; check "123 $name on the nginx question" unchanged
     echo "100 running squirrel squirrel 0.18.0 -" > "$CT_LIST"
     press 'expect:Install a second Squirrel' "$key"; check "124 $name on the installed Squirrel" unchanged
 done
@@ -723,7 +737,7 @@ echo "100 running squirrel squirrel 0.18.0 -" > "$CT_LIST"
 press 'expect:Install a second Squirrel' "$enter"
 old_help() { unchanged && grep -q 'pct enter 100   then type: update' <<<"$(tail_of)"; }
 check "125 an installed Squirrel: Enter cancels, the help stays" old_help
-press 'expect:Install a second Squirrel' "$down" "$enter" 'expect:No nginx container' 'send:10.0.0.1' "$enter" "$first" "$enter" "${done_screen[@]}"
+press 'expect:Install a second Squirrel' "$down" "$enter" "$first" "$enter" "${done_screen[@]}"
 check "126 an installed Squirrel: a second one" installed
 
 # The id.
@@ -748,18 +762,25 @@ check "127c a backup storage that cannot be read: a note, the install goes on" u
 # nginx: found; none; two; a container that does not answer.
 defaults
 echo "101 running web web -  10.0.0.7" > "$CT_LIST"
-press 'expect:No nginx container' 'send:10.0.0.300' "$enter" 'expect:must be an IPv4' "$erase" 'send:10.0.0.1' "$enter" "$first" "$enter" "${done_screen[@]}"
-asked() { installed && shows '10.0.0.1, app port'; }
-check "128 no nginx: it is asked before the proposal" asked
+press "$first" "$enter" "${done_screen[@]}"
+not_asked() { installed && shows 'asked in setup, app port' 'the setup page asks for its address' && ! grep -q 'No nginx container' <<<"$out"; }
+check "128 no nginx: nothing is asked, the setup page asks" not_asked
+press "$first" "${to_nginx[@]}" 'expect:No nginx container' 'send:10.0.0.300' "$enter" 'expect:must be an IPv4' "$erase" 'send:10.0.0.1' "$enter" \
+    "${from_nginx_value[@]}" "$first" "$enter" "${done_screen[@]}"
+typed() { installed && shows '10.0.0.1, app port'; }
+check "128a no nginx: its address can still be changed in the list" typed
 echo "101 running npm web;nginxproxymanager - dhcp" > "$CT_LIST"
 press "$first" "$enter" "${done_screen[@]}"
 from_dhcp() { installed && shows '10.0.0.23, app port' 'found in LXC 101 (npm)' && grep -q '^pct exec 101 -- hostname -I' "$PCT_LOG" && ! grep -q 'hostname-noise' "$SCREEN"; }
 check "128b an nginx container on DHCP: its first IPv4 address" from_dhcp
 printf '%s\n' "101 running npm web;nginxproxymanager - 10.0.0.7" "102 running nginx-two web - 10.0.0.8" "103 stopped nginx web - 10.0.0.9" > "$CT_LIST"
-press 'expect:Another address' "$down" "$enter" "$first" "$enter" "${done_screen[@]}"
+press "$first" "$enter" "${done_screen[@]}"
+none_of_two() { installed && shows 'asked in setup, app port'; }
+check "129 two nginx containers: none is taken, the setup page asks" none_of_two
+press "$first" "${to_nginx[@]}" 'expect:Another address' "$down" "$enter" "${from_nginx_value[@]}" "$first" "$enter" "${done_screen[@]}"
 from_list() { installed && shows '10.0.0.8, app port' 'found in LXC 102 (nginx-two)' && ! grep -q '10\.0\.0\.9' <<<"$out"; }
-check "129 two nginx containers: a list of the running ones" from_list
-press 'expect:Another address' 'send:a' "$enter" 'expect:Ctrl+U' 'send:10.0.0.3' "$enter" "$first" "$enter" "${done_screen[@]}"
+check "129b two nginx containers: the list in Change has the running ones" from_list
+press "$first" "${to_nginx[@]}" 'expect:Another address' 'send:a' "$enter" 'expect:Ctrl+U' 'send:10.0.0.3' "$enter" "${from_nginx_value[@]}" "$first" "$enter" "${done_screen[@]}"
 check "130 another address than the list" shows '10.0.0.3, app port'
 printf '%s\n' "101 running nginx web - slow" "102 running edge nginx - 10.0.0.8" > "$CT_LIST"
 started=$SECONDS
@@ -830,7 +851,7 @@ check "139 a missing gateway and secret are asked, the secret is not shown" aske
 # The plain forms.
 defaults
 MENU_ENV=(TERM=dumb)
-text_run=('expect:Container id' "$enter" 'expect:Storage [' "$enter" 'expect:Network' "$enter" 'expect:nginx IP address' "$enter" 'expect:App port' "$enter" 'expect:yes or no' "$enter" 'expect:Continue?' 'send:y\r')
+text_run=('expect:Container id' "$enter" 'expect:Storage [' "$enter" 'expect:Network' "$enter" 'expect:App port' "$enter" 'expect:yes or no' "$enter" 'expect:Continue?' 'send:y\r')
 text_same() { [ "$rc" = 0 ] && ! in_menu && as_created '^pct create 105 ' '--memory 3072 ' '--rootfs local-lvm:16 ' && given_back; }
 press "${text_run[@]}"; check "140 TERM=dumb: the text questions, the same result" text_same
 defaults; ROWS=17
@@ -847,7 +868,7 @@ drawn() { sed 's/\x1b\[[0-9;]*H/\n/g; s/\x1b\[[0-9;?]*[A-Za-z]//g' "$SCREEN" | t
 defaults; COLS=60
 long=nginx-proxy-manager-for-the-house-and-the-shed
 printf '%s\n' "101 running $long web - 10.0.0.7" "102 running nginx-two web - 10.0.0.8" > "$CT_LIST"
-press 'expect:Another address' "$enter" "$first" "$enter" "${done_screen[@]}"
+press "$first" "${to_nginx[@]}" 'expect:Another address' "$enter" "${from_nginx_value[@]}" "$first" "$enter" "${done_screen[@]}"
 narrow() {
     installed && drawn | grep -q '(o.o) *Install Squirrel' && drawn | grep -q "> 10.0.0.7  LXC 101" \
         && ! drawn | LC_ALL=C.UTF-8 grep '.\{60\}'

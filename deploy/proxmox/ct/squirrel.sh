@@ -383,7 +383,6 @@ check_env() {
 # Without a terminal nothing can be asked: names everything that an install still needs.
 check_required() {
     local missing=()
-    [ -n "${SQUIRREL_NGINX_IP:-}" ] || missing+=(SQUIRREL_NGINX_IP)
     if [ -n "${SQUIRREL_MS_CLIENT_ID:-}" ] && [ -z "${SQUIRREL_MS_CLIENT_SECRET:-}" ]; then missing+=(SQUIRREL_MS_CLIENT_SECRET); fi
     if [ -n "${SQUIRREL_GH_CLIENT_ID:-}" ] && [ -z "${SQUIRREL_GH_CLIENT_SECRET:-}" ]; then missing+=(SQUIRREL_GH_CLIENT_SECRET); fi
     if [ "${var_net:-dhcp}" != dhcp ] && [ -z "$var_gateway" ]; then missing+=(var_gateway); fi
@@ -512,6 +511,7 @@ find_defaults() {
     find_backup_storages
     find_ctid
     if [ -t 0 ] && [ -z "${SQUIRREL_NGINX_IP:-}" ]; then find_nginx; else NGINX=(); fi
+    if [ "${#NGINX[@]}" = 1 ]; then SQUIRREL_NGINX_IP="${NGINX[0]%% *}"; fi
     PBS="$(awk '$2 == "pbs" {print $1; exit}' <<<"$BACKUP_STORAGES")"
     var_backup_storage="${var_backup_storage:-${PBS:-local}}"
     # Without a terminal, only a variable makes a backup job.
@@ -530,6 +530,7 @@ advice() {
     local address="${SQUIRREL_NGINX_IP:-}" found ip ctid name
     NOTES=()
     if [ "$var_net" = dhcp ] || [ -z "$var_net" ]; then NOTES+=("DHCP: reserve the address, nginx needs it to stay."); fi
+    if [ -z "$address" ]; then NOTES+=("nginx: the setup page asks for its address."); fi
     for found in "${NGINX[@]}"; do
         read -r ip ctid name <<<"$found"
         if [ "$ip" = "$address" ]; then NOTES+=("nginx: found in LXC $ctid ($name)."); break; fi
@@ -557,7 +558,6 @@ check_content() {
 
 # Asks for the config on the host, with text questions.
 ask_config() {
-    local found ip ctid name default_ip=""
     msg "Configuration (environment variables with the same names skip the questions)"
     prompt_valid var_ctid "Container id" "$NEXT_ID" valid_ctid
     choose_storage
@@ -565,15 +565,6 @@ ask_config() {
     prompt_valid var_net "Network: dhcp or a static address such as 192.168.1.50/24" dhcp valid_net
     # Without a terminal, check_required has asked for the gateway of a static address.
     if [ "$var_net" != dhcp ]; then prompt_valid var_gateway "Gateway" "" valid_ipv4; fi
-    if [ "${#NGINX[@]}" -gt 0 ]; then
-        echo "nginx found on this host:"
-        for found in "${NGINX[@]}"; do
-            read -r ip ctid name <<<"$found"
-            echo "    $ip  LXC $ctid  $name"
-        done
-        if [ "${#NGINX[@]}" = 1 ]; then default_ip="${NGINX[0]%% *}"; fi
-    fi
-    prompt_valid SQUIRREL_NGINX_IP "nginx IP address (the only source the firewall lets in)" "$default_ip" valid_ipv4
     prompt_valid SQUIRREL_PORT "App port" 8080 valid_port
     # Only a client id from a variable asks for its secret: everything else is set in the setup page.
     if [ -n "${SQUIRREL_MS_CLIENT_ID:-}" ]; then prompt_valid SQUIRREL_MS_CLIENT_SECRET "Microsoft client secret" "" valid_secret secret; fi
@@ -599,6 +590,7 @@ write_answers() {
 # The rule of needs_setup in squirrel-install.sh: no complete login with an allowed user.
 needs_setup() {
     [ -z "${SQUIRREL_ALLOWED_USERS:-}" ] && return 0
+    [ -z "${SQUIRREL_NGINX_IP:-}" ] && return 0
     { [ -z "${SQUIRREL_MS_CLIENT_ID:-}" ] || [ -z "${SQUIRREL_MS_CLIENT_SECRET:-}" ]; } \
         && { [ -z "${SQUIRREL_GH_CLIENT_ID:-}" ] || [ -z "${SQUIRREL_GH_CLIENT_SECRET:-}" ]; }
 }
@@ -614,7 +606,7 @@ summary() {
     row "Resources" "$var_cpu CPU, $var_ram MB RAM, $var_disk GB disk on $var_storage"
     row "Network" "$net"
     row "Public host name" "${SQUIRREL_HOSTNAME:-not set}"
-    row "nginx address" "$SQUIRREL_NGINX_IP"
+    row "nginx address" "${SQUIRREL_NGINX_IP:-asked in the setup page}"
     row "App port" "$SQUIRREL_PORT"
     for name in MS:Microsoft GH:GitHub; do
         local id="SQUIRREL_${name%:*}_CLIENT_ID" secret="SQUIRREL_${name%:*}_CLIENT_SECRET"
@@ -1037,9 +1029,6 @@ ask_missing() {
         check_valid var_storage "$var_storage" valid_storage
     fi
     if [ -n "$var_ctid" ]; then check_valid var_ctid "$var_ctid" valid_ctid; fi
-    if [ -z "${SQUIRREL_NGINX_IP:-}" ]; then
-        if [ "${#NGINX[@]}" = 1 ]; then SQUIRREL_NGINX_IP="${NGINX[0]%% *}"; else ui_nginx; fi
-    fi
     if [ "$var_net" != dhcp ] && [ -z "$var_gateway" ]; then ui_ask var_gateway "Gateway" valid_ipv4 "The gateway of $var_net."; fi
     if [ -n "${SQUIRREL_MS_CLIENT_ID:-}" ] && [ -z "${SQUIRREL_MS_CLIENT_SECRET:-}" ]; then
         ui_ask SQUIRREL_MS_CLIENT_SECRET "Microsoft client secret" valid_secret "The secret of the client id that you gave." secret
@@ -1073,7 +1062,7 @@ proposal() {
         "$(field "CPU, memory" "$var_cpu cores, $var_ram MB, swap $var_swap MB")"
         "$(field Disk "$var_disk GB on $var_storage, template $var_template_storage")"
         "$(field Network "$(network_text)")"
-        "$(field nginx "$SQUIRREL_NGINX_IP, app port $SQUIRREL_PORT")"
+        "$(field nginx "${SQUIRREL_NGINX_IP:-asked in setup}, app port $SQUIRREL_PORT")"
         "$(field "Daily backup" "$(backup_text)")"
         "$(field Release "$TAG")"
     )
@@ -1157,7 +1146,7 @@ change_values() {
             "$(field "CPU" "$var_cpu cores")"
             "$(field "Network" "$var_net")"
             "$(field "Bridge" "$var_bridge")"
-            "$(field "nginx" "$SQUIRREL_NGINX_IP")"
+            "$(field "nginx" "${SQUIRREL_NGINX_IP:-asked in setup}")"
             "$(field "Port" "$SQUIRREL_PORT")"
             "$(field "Daily backup" "$var_backup")"
             "$(field "Backup on" "$var_backup_storage")"

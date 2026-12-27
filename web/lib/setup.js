@@ -1,6 +1,6 @@
 // The setup of a new server (capture contract v16, "Setup"): the calls and the rules of the setup page.
 // No DOM here. The fields and their rules are those of the Settings page (lib/settings.js).
-import { healthy, waitForRestart } from './settings.js';
+import { healthy, RESTART_LIMIT_MS, waitForRestart } from './settings.js';
 import { call } from './users.js';
 
 /** The steps after the key, in their order. */
@@ -109,7 +109,7 @@ export const wrongLogins = (checks) => LOGINS.filter(({ id }) => checks?.[id.spl
 export function firstOpenStep(settings, passed) {
   const stored = (name) => settings[name]?.source === 'stored';
   const saved = {
-    address: stored('publicAddress'),
+    address: stored('publicAddress') && settings.proxyAddress?.isSet !== false,
     signin: LOGINS.some(({ id, secret }) => (stored(id) || stored(secret)) && settings[id]?.isSet && settings[secret]?.isSet),
     claude: stored('claude.token'),
     media: stored('media.enabled'),
@@ -150,6 +150,19 @@ server {
 `;
 }
 
+export async function waitForProxy(address, {
+  read = readState, limit = RESTART_LIMIT_MS, now = Date.now,
+  delay = () => new Promise((resolve) => { setTimeout(resolve, 1000); }),
+} = {}) {
+  const end = now() + limit;
+  while (now() < end) {
+    await delay();
+    const { status, body } = await read();
+    if (status === 200 && body?.settings?.proxyAddress?.value === address) return true;
+  }
+  return false;
+}
+
 /** What the last public check says, and whether it is an error. */
 export function publicCheckText(check) {
   switch (check?.result) {
@@ -157,7 +170,12 @@ export function publicCheckText(check) {
     case 'pending': return { text: 'Waiting for the request from the new tab\u2026', error: false };
     case 'ok': return { text: 'The public address works: address, HTTPS and host name are right.', error: false };
     case 'expired': return { text: 'No request arrived in 2 minutes. Check the DNS name and nginx, then check again.', error: true };
-    case 'wrong-proxy': return { text: `The request came from ${check.detail}, which is not the nginx address of this server.`, error: true };
+    case 'wrong-proxy': return {
+      text: check.detail
+        ? `It came from ${check.detail}. Is that your nginx?`
+        : 'The request came from a public address, not from nginx. Point the public address at your nginx, then check again.',
+      error: true,
+    };
     case 'no-https': return { text: `HTTPS is not reported. Add this line to nginx: ${check.detail}`, error: true };
     case 'wrong-host': return { text: `The request had the host name ${check.detail}, not the one of the public address.`, error: true };
     default: return { text: `The check answered ${check.result}.`, error: true };

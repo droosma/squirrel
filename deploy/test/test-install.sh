@@ -205,6 +205,7 @@ echo "== Checks after the install"
 own_warnings() { grep '^warning:' <<< "$install_output" | grep -v '^warning: --skip-provenance:\|^warning: no Chrome for Testing build for aarch64' && return 1; return 0; }
 check "the fresh install writes no warning of our own" own_warnings
 check "the log of a fresh install explains the DbCommand message" grep -q 'A first install: a "Failed executing DbCommand"' <<< "$install_output"
+check "the install ends with who can reach the port" grep -q "listens on port 8080 for $NGINX_IP only\.$" <<< "$install_output"
 check "the update inside the install gives no end text of its own" fails grep -q 'Everything went well\|to know:' <<< "$install_output"
 check "squirrel-web is started" lxc "systemctl is-active squirrel-web"
 check "squirrel-worker is started" lxc "systemctl is-active squirrel-worker"
@@ -1087,17 +1088,21 @@ echo "== An install without any SQUIRREL_* login or host name ends with the setu
 docker rm -f "$LXC" >/dev/null
 start_lxc
 prepare_lxc >/dev/null
-install_env="SQUIRREL_NGINX_IP=$NGINX_IP"
+install_env=""
 install_output="$(installer "--from $V1_FILE --skip-provenance")" || fail "the install without a login exits 0"
 setup_key="$(sed -n 's/^ *Key: *\([0-9a-f]\{32\}\)$/\1/p' <<< "$install_output")"
 echo "--- the last lines of the install"
 printf '%s\n' "${install_output//${setup_key:-nokey}/<key>}" | tail -n 8
 echo "---"
 check "the output has the link with the key on its own line" grep -qx "http://$LXC_IP:8080/setup#key=$setup_key" <<< "$(tail -n 6 <<< "$install_output")"
+check "without an nginx address the install says that nobody gets in yet" grep -q 'listens on port 8080 for nobody until the nginx address is set in setup\.$' <<< "$install_output"
 check "the output ends with the key" test -n "$setup_key" -a "$(tail -n 1 <<< "$install_output" | tr -d ' ')" = "Key:$setup_key"
 check "squirrel-web and squirrel-worker are healthy" health_has '"checks":{"store":"healthy","queue":"healthy","migrations":"healthy","worker":"healthy","disk":"healthy"}'
 check "AllowedHosts is * without a host name" lxc "grep -qx \"AllowedHosts='\*'\" /etc/squirrel/squirrel.env"
 check "no login and no allow-list in the files" lxc "! grep -qE '^(Auth__AllowedUsers|Auth__GitHub__|Auth__Microsoft__|SQUIRREL_HOSTNAME)' /etc/squirrel/squirrel.env"
+nginx_rule() { lxc "nft list chain inet filter input | grep -c 'nginx to squirrel-web'" | grep -qx "$1"; }
+check "without an nginx address: no nginx rule and no known proxy" lxc "! nft list chain inet filter input | grep -q 'nginx to squirrel-web' && ! grep -qE '^(SQUIRREL_NGINX_IP|ReverseProxy__)' /etc/squirrel/squirrel.env"
+check "without an nginx address: the port is open for the home network only" lxc "[ \"\$(nft list chain inet filter input | grep -c 'dport 8080')\" = 1 ] && nft list chain inet filter input | grep -q 'ip saddr ${LXC_IP%.*}.0/24 tcp dport 8080 accept comment \"squirrel-setup\"'"
 
 # The walk of the setup page, from a host of the subnet, by the IP address of the server.
 # setup_curl <curl args>: prints the body and, on the last line, the status.
@@ -1117,7 +1122,6 @@ walk() { # walk <name> <status> <curl args>
     printf '%s\n' "$out" | tail -n 3 | cut -c 1-200 | sed 's/^/      /'
 }
 walk "setup: /setup answers in the subnet" 200 -o /dev/null "$base/setup"
-check "setup: nginx gets 404" sh -c "[ \"\$(timeout 30 docker exec $NGINX curl -s -o /dev/null -w '%{http_code}' $base/setup)\" = 404 ]"
 walk "setup: unlock with the key" 200 "${json[@]}" -d "{\"key\":\"$setup_key\"}" "$base/setup/unlock"
 walk "setup: save the settings" 200 "${json[@]}" -X PUT -d "{\"settings\":{\"publicAddress\":\"https://$HOST\",\"github.clientId\":\"walk-client\",\"github.clientSecret\":\"walk-secret\"}}" "$base/setup/settings"
 started="$(lxc "systemctl show -p ActiveEnterTimestampMonotonic squirrel-web")"
@@ -1133,10 +1137,62 @@ check "setup: the web host restarts and is healthy with the public host name" re
 walk "setup: the session is still valid after the restart" 200 "$base/setup/state"
 check "setup: after apply another Host header is 400" sh -c "[ \"\$(timeout 30 docker exec $NGINX curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' $base/health)\" = 400 ]"
 
+echo "== The nginx address is set and changed in the browser (D945)"
+until_lxc() { lxc "for i in \$(seq 240); do if $1; then exit 0; fi; sleep 0.5; done; exit 1"; }
+address_is() { until_lxc "grep -qx \"ReverseProxy__KnownProxies__0='$1'\" /etc/squirrel/squirrel.env && nft list chain inet filter input | grep -q 'ip saddr $1 tcp dport 8080 accept comment \"nginx to squirrel-web' && curl -sf -o /dev/null http://127.0.0.1:8080/health"; }
+show_rules() { echo "--- firewall input, $1"; lxc "nft list chain inet filter input" | sed 's/^/      /'; }
+reaches() { for _ in $(seq 30); do timeout 30 docker exec "$1" curl -s -o /dev/null --max-time 5 -H "Host: $HOST" "$base/health" && return 0; sleep 1; done; return 1; }
+refused_at() { ! timeout 30 docker exec "$1" curl -s -o /dev/null --max-time 5 -H "Host: $HOST" "$base/health"; }
+save_address() { lxc "curl -sf -b /tmp/jar945 -c /tmp/jar945 -H 'content-type: application/json' -X PUT -d '{\"settings\":{\"proxyAddress\":\"$1\"}}' $base/setup/settings"; }
+walk "setup: the address of the browser is refused" 400 "${json[@]}" -X PUT -d "{\"settings\":{\"proxyAddress\":\"$OTHER_IP\"}}" "$base/setup/settings"
+walk "setup: a public address is refused" 400 "${json[@]}" -X PUT -d '{"settings":{"proxyAddress":"203.0.113.7"}}' "$base/setup/settings"
+walk "setup: the address of the server itself is saved" 200 "${json[@]}" -X PUT -d "{\"settings\":{\"proxyAddress\":\"$LXC_IP\"}}" "$base/setup/settings"
+check "root refuses the address of the server, with the reason" until_lxc "journalctl -u squirrel-requests | grep -q 'the nginx address is the address of this server'"
+check "after the refusal there is still no nginx rule" lxc "! nft list chain inet filter input | grep -q 'nginx to squirrel-web'"
+lxc "systemctl reset-failed squirrel-requests.service squirrel-requests.path 2>/dev/null; systemctl start squirrel-requests.path"
+walk "setup: save the nginx address" 200 "${json[@]}" -X PUT -d "{\"settings\":{\"proxyAddress\":\"$NGINX_IP\"}}" "$base/setup/settings"
+check "root writes the rule and the known proxy, and restarts the web host" address_is "$NGINX_IP"
+check "setup: nginx gets 404" sh -c "[ \"\$(timeout 30 docker exec $NGINX curl -s -o /dev/null -w '%{http_code}' $base/setup)\" = 404 ]"
+new_key="$(lxc "echo y | /usr/local/bin/squirrel-setup --reopen" | sed -n 's/^ *Key: *\([0-9a-f]\{32\}\)$/\1/p')"
+check "squirrel-setup --reopen gives a key without a question" test -n "$new_key"
+lxc "curl -sf -c /tmp/jar945 -H 'content-type: application/json' -d '{\"key\":\"$new_key\"}' $base/setup/unlock >/dev/null" || fail "unlock inside the container"
+lxc "bash /usr/local/lib/squirrel/squirrel.sh close-setup >/dev/null"
+check "outside setup the nginx address reaches the port" reaches "$NGINX"
+check "outside setup no other address reaches the port" refused_at "$OTHER"
+trial() {
+    lxc "systemctl stop squirrel-requests.path" && save_address "$1" >/dev/null && lxc "rm -f /var/lib/squirrel/requests/*; systemctl start squirrel-requests.path" \
+        && lxc "su -s /bin/sh squirrel -c 'touch /var/lib/squirrel/requests/try-proxy'"
+}
+WRONG_IP="${LXC_IP%.*}.99"
+show_rules "before a change"
+trial "$WRONG_IP" || fail "the trial of a wrong address starts"
+check "on trial: the new rule" address_is "$WRONG_IP"
+check "on trial: the setup port is open and the trial is pending" lxc "[ -e /etc/nftables.d/squirrel-setup.nft ] && [ -e /var/lib/squirrel/proxy-pending ] && jq -e '.state == \"pending\" and .previous == \"$NGINX_IP\"' /var/lib/squirrel/proxy-state.json"
+show_rules "during a change"
+lxc "systemctl restart nftables && systemctl start squirrel-web squirrel-worker"
+check "after a restart in the middle the trial and its rule are still there" address_is "$WRONG_IP"
+lxc "jq '.until = \"2000-01-01T00:00:00Z\"' /var/lib/squirrel/proxy-state.json > /tmp/proxy.json && cp /tmp/proxy.json /var/lib/squirrel/proxy-state.json"
+check "without a check the old address comes back after the time" address_is "$NGINX_IP"
+check "after the way back: reverted, no trial, setup closed" until_lxc "[ ! -e /var/lib/squirrel/proxy-pending ] && [ ! -e /etc/nftables.d/squirrel-setup.nft ] && jq -e '.state == \"reverted\"' /var/lib/squirrel/proxy-state.json >/dev/null"
+check "after the way back another address is refused" refused_at "$OTHER"
+show_rules "after the old address came back"
+trial "$OTHER_IP" || fail "the trial of a right address starts"
+check "a good change: the new rule" address_is "$OTHER_IP"
+lxc "su -s /bin/sh squirrel -c 'touch /var/lib/squirrel/requests/keep-proxy'"
+check "after the check: kept, no trial, setup closed" until_lxc "[ ! -e /var/lib/squirrel/proxy-pending ] && [ ! -e /etc/nftables.d/squirrel-setup.nft ] && jq -e '.state == \"kept\"' /var/lib/squirrel/proxy-state.json >/dev/null"
+check "after a good change the new address reaches the port" reaches "$OTHER"
+check "after a good change the old address is refused" refused_at "$NGINX"
+show_rules "after a good change"
+trial "$NGINX_IP" || fail "the trial back to nginx starts"
+check "back to nginx: the new rule" address_is "$NGINX_IP"
+lxc "su -s /bin/sh squirrel -c 'touch /var/lib/squirrel/requests/keep-proxy'"
+check "back to nginx is kept" until_lxc "[ ! -e /var/lib/squirrel/proxy-pending ]"
+
 echo "== A second run without an admin keeps the values and prints a new key"
-kept="$(lxc "cat /etc/squirrel/squirrel.env /etc/squirrel/claude.env")"
+values() { lxc "sort /etc/squirrel/squirrel.env /etc/squirrel/claude.env"; }
+kept="$(values)"
 second="$(timeout 600 docker exec "$LXC" bash /usr/local/lib/squirrel/squirrel-install.sh </dev/null 2>&1)" || fail "the second run exits 0"
-check "the second run changes no value" [ "$(lxc "cat /etc/squirrel/squirrel.env /etc/squirrel/claude.env")" = "$kept" ]
+check "the second run changes no value" [ "$(values)" = "$kept" ]
 check "the second run ends with a key" grep -q 'Key: *[0-9a-f]\{32\}' <<< "$(tail -n 1 <<< "$second")"
 # With an admin (as the sign-in of the wizard makes one) a run leaves setup alone.
 lxc "bash /usr/local/lib/squirrel/squirrel.sh close-setup >/dev/null"

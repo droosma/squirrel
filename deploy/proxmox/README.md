@@ -30,7 +30,7 @@ The host needs only what a Proxmox VE host has: `bash`, `curl`, coreutils, `pct`
 
 1. Create the OAuth apps, before the install or while you do the setup page (README.md, "Register the Microsoft (Entra) app" and "Register the GitHub OAuth app").
    Callback URLs: `https://<host>/signin-oidc` (Microsoft) and `https://<host>/signin-github` (GitHub).
-2. Know the nginx IP address when nginx is not a container on this host. The firewall in the LXC lets only this address in, and the app trusts forwarded headers only from it.
+2. Know the nginx IP address when nginx is not a container on this host. The setup page asks for it. The firewall in the LXC lets only this address in, and the app trusts forwarded headers only from it.
 3. The one line takes the newest release from https://github.com/droosma/squirrel/releases. A release has these files
    (the `release` workflow builds them for a tag `v*`, DESIGN.md D55, D56):
 
@@ -120,7 +120,7 @@ A bad value stays in its box with the reason. Nothing changes on the host before
 | Enter | choose |
 | Escape, Ctrl+C | cancel: nothing changes |
 
-Before the first screen, the script asks only for what it cannot find, for example the nginx address. While it installs, it
+Before the first screen, the script asks only for what it cannot find, for example the secret of a client id that a variable gave. While it installs, it
 writes the output to `/tmp/squirrel-install-<random>.log`. The setup key is not in that log. When the install fails, the
 screen shows the last lines of the log and how to remove the container. At the end, the setup link stays in the terminal.
 The line under the steps shows only the steps of Squirrel.
@@ -151,7 +151,7 @@ another release, give `--version <tag>` (see "The command").
 | Storage | `local-lvm` when it has room for the disk, else the active container storage with the most free space |
 | Memory, swap, disk, CPU | 3072 MB, 1024 MB, 16 GB, 2. The screen says when the host has less memory available than the limit |
 | Network | DHCP. Reserve the address in your router |
-| nginx | the address of a running container on this host whose name or tag has `nginx`. With more than one, you pick from a list |
+| nginx | the address of the one running container on this host whose name or tag has `nginx`. With none or more than one, the script asks nothing and the setup page asks for the address. **Change** can also set it |
 | Daily backup | yes when an active storage of type `pbs` exists, on that storage, else no. The screen says when a backup job names its guests one by one |
 
 An environment variable wins over a default, and the script checks it. Set it before the command, for example
@@ -191,18 +191,18 @@ To use your own template, put it in the template cache with a name `ubuntu-<var_
 ### Text questions
 
 In a terminal without the menu, the script asks in this order: container id, storage, network (and the gateway of a static
-address), nginx address, port and backup job. Each question shows the default. An environment variable with the same name
+address), port and backup job. Each question shows the default. An environment variable with the same name
 skips its question. On a terminal, a bad answer is asked again with the reason. A bad variable stops the script. Then the
 script prints a summary, which shows a secret only as "set", and asks `Continue? [y/N]`. It creates nothing before you
 answer `y`. `--yes` skips this question, and in the menu it skips the first screen.
 
 Without a terminal, an install needs `--yes`. The script stops and lists the missing names, for example
-`SQUIRREL_NGINX_IP` and `--yes`.
+`var_gateway` and `--yes`.
 
 | Variable | Meaning |
 |---|---|
 | `SQUIRREL_HOSTNAME` | Public host name, for example `squirrel.example.com`. Optional. When set, it is the only public `Host` header that the server accepts. Without it, every `Host` passes until the setup page stores the public address |
-| `SQUIRREL_NGINX_IP` | nginx IPv4 address. Asked. Required |
+| `SQUIRREL_NGINX_IP` | nginx IPv4 address. Never asked in the text questions. Empty: the setup page asks for it, and until then only setup reaches the app |
 | `SQUIRREL_PORT` | App port. Asked. Default `8080` |
 | `SQUIRREL_ALLOWED_USERS` | Allow-list, comma-separated immutable ids such as `github:12345678` (D35). Empty: the setup page makes the first admin. It only fills an empty user table, and the first entry becomes admin: once the table holds a user, a change does nothing (see "Add a user") |
 | `SQUIRREL_MS_CLIENT_ID`, `SQUIRREL_MS_CLIENT_SECRET` | Microsoft login. Empty: no Microsoft login |
@@ -219,7 +219,7 @@ The installer does not ask for the instance owner (`Auth:Owner`, D99). The worke
 
 ### Setup in the browser
 
-Without a complete login (client id and secret) and an allowed user in the variables, the install ends with a link that holds
+Without the nginx address, or without a complete login (client id and secret) and an allowed user in the variables, the install ends with a link that holds
 the setup key:
 
 ```
@@ -241,17 +241,29 @@ unencrypted (D128). The key works once, and the session that it opens lasts 1 ho
 
 The page then leads through these steps (D127):
 
-1. **Public address:** the `https` address at which you open Squirrel. Point its DNS name at nginx.
+1. **Public address:** the `https` address at which you open Squirrel. Point its DNS name at nginx. The step also holds the **address of nginx**, filled in with what the install found. It is one private IPv4 address, and after setup only this address can reach Squirrel.
 2. **Sign-in:** the client id and secret of a Microsoft app, a GitHub app or both. The page shows the callback address of each.
 3. **Claude:** the token from `claude setup-token`. You can skip this step. Without a token, items are saved but not summarised.
 4. **Media:** transcripts of reels, podcasts and videos, on or off, and optionally Azure AI Speech. You can skip this step.
 5. **Check:** the page shows the nginx block of this server. Add it to nginx, reload nginx, and press **Check the public address**.
-   The check names what is wrong: the proxy address, HTTPS or the host name. **Next** restarts the web host with the saved values.
+   The check names what is wrong: the proxy address, HTTPS or the host name. When the request came from another private address, the page says which one and **Use this one** takes it as the address of nginx. **Next** restarts the web host with the saved values.
 6. **Sign in:** the person who signs in with the link becomes the admin. A link works once, for 10 minutes; reload the page for a new one.
    The sign-in goes through the public address, so nginx must work at this point.
 
 The sign-in ends setup: `/setup` then answers 404 and the firewall closes the app port to the subnet again. You can reload the page
 before that: it returns to the first step that is not done. An update never opens setup.
+
+### Change the nginx address
+
+An admin changes it on the Settings page under **nginx**. The server opens the setup port for 10 minutes (the subnet, as `squirrel-setup` does), changes the firewall rule and the trusted proxy, and restarts. The page then checks the public address through nginx. When the check passes, the new address stays. When it does not pass in 10 minutes, the old address comes back, also after a restart of the container.
+
+When you cannot reach the Settings page, for example because nginx moved already, run on the Proxmox host:
+
+```bash
+pct exec <ctid> -- /usr/local/bin/squirrel-setup --reopen
+```
+
+Open the link and change the address in the step **Public address**. A change in the setup page is kept at once.
 
 ### Open setup again
 
@@ -309,14 +321,14 @@ an admin (for example one that `SQUIRREL_ALLOWED_USERS` made).
   | `settings.key` | `root:squirrel-settings` 0640 | the key of the stored settings (D119), readable by `squirrel` and `squirrel-worker` only. Made once, never replaced |
   | `migrate.env` | `root:root` 0600 | the `squirrel` owner password for the migration bundle |
 
-  The web host never runs as root (D121). It asks for a root action with an empty file in `/var/lib/squirrel/requests` (owner `squirrel`, 0700). `squirrel-requests.path` starts `squirrel-requests.service`, which removes the file and runs the action of its name: `whisper-model`, `close-setup` (closes the setup port, see "Firewall") or `update` (starts `update` in the unit `squirrel-app-update`, see "Update and rollback"). It reads nothing from the file. It deletes any other name. Log: `journalctl -u squirrel-requests`.
+  The web host never runs as root (D121). It asks for a root action with an empty file in `/var/lib/squirrel/requests` (owner `squirrel`, 0700). `squirrel-requests.path` starts `squirrel-requests.service`, which removes the file and runs the action of its name: `whisper-model`, `close-setup` (closes the setup port, see "Firewall"), `set-proxy`, `try-proxy` and `keep-proxy` (the nginx address, see "Change the nginx address"; root reads the address from the database and checks it) or `update` (starts `update` in the unit `squirrel-app-update`, see "Update and rollback"). It reads nothing from the file. It deletes any other name. Log: `journalctl -u squirrel-requests`.
 
   The web host asks for `whisper-model` when media is on without Azure Speech and the model is missing (D129). The action needs 1 GB of free disk space. Meanwhile the worker processes pages without media, and it restarts when the model is there. A failed download leaves its reason in `/var/lib/squirrel-models/ggml-small.bin.failed` (also in the detailed `/health`); the nightly OS update and the next start of the web host try again, unless Azure AI Speech is set up.
 
 - Releases in `/opt/squirrel/releases/<version>/` (`app/` and `worker/`), owned by root and read-only for the services.
   `/opt/squirrel/current` is a symlink to the active release.
 - Firewall (nftables, `/etc/nftables.d/squirrel.nft`) with a base ruleset that the installer writes in `/etc/nftables.conf` (inbound policy drop, established traffic, loopback, ICMP):
-  - Inbound: TCP from the nginx IP to the app port.
+  - Inbound: TCP from the nginx IP to the app port. Without an nginx address there is no such rule.
   - Setup (D126, only while open): `squirrel-setup` also lets the IPv4 subnet of `eth0` reach the app port, with one rule in
     `/etc/nftables.d/squirrel-setup.nft`. The request `close-setup` removes it, and so does `squirrel-setup-close.timer` 24 hours
     after the opening (it looks every minute and after each boot). Opening and closing add or delete only that rule: nftables is
@@ -454,7 +466,7 @@ Without `--from`, the release does not change. The installer restarts `squirrel-
 pct exec <ctid> -- env SQUIRREL_HOSTNAME=squirrel.example.com bash /usr/local/lib/squirrel/squirrel-install.sh
 ```
 
-In `pct enter <ctid>`, the same command without `env` asks for the nginx address and the port, with the current value as the default.
+In `pct enter <ctid>`, the same command without `env` asks for the port, with the current value as the default. The nginx address changes on the Settings page.
 
 An admin can also save the public host address, the logins, the Claude Code token and the media settings on the Settings page. A saved value wins over the files that the installer writes, so a re-run has no effect on that value while it is saved (README.md, "Stored settings and precedence"). A saved public address does not change nginx or the OAuth apps: change those yourself.
 

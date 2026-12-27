@@ -1,8 +1,9 @@
-# Closes the setup port after 24 hours (DESIGN.md D126), started by squirrel-setup-close.timer.
+# Closes the setup port after 24 hours (DESIGN.md D126) and ends a trial of an nginx address (D945), started by squirrel-setup-close.timer.
 [Unit]
 Description=Squirrel: close the setup port after 24 hours
 After=nftables.service
-ConditionPathExists=/etc/nftables.d/squirrel-setup.nft
+ConditionPathExists=|/etc/nftables.d/squirrel-setup.nft
+ConditionPathExists=|/var/lib/squirrel/proxy-pending
 
 [Service]
 Type=oneshot

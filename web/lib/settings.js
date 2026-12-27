@@ -26,6 +26,37 @@ export const UPDATE_GAP_MS = 30_000;
 export const readUpdate = () => call(UPDATE_URL);
 export const startUpdate = () => call(UPDATE_URL, 'POST');
 
+export const PROXY_POLL_MS = 3000;
+export const PROXY_LIMIT_MS = 11 * 60_000;
+
+export async function checkThroughNginx({ request = fetch } = {}) {
+  const { status, body } = await call(`${SETTINGS_URL}/public-check`, 'POST');
+  if (status !== 200) return;
+  try {
+    await request(new URL(body.url).pathname, { cache: 'no-store' });
+  } catch { /* nginx or the server is away: the next round tries again */ }
+}
+
+export async function followProxy(address, {
+  earlier, read = readSettings, check = checkThroughNginx, now = Date.now, limit = PROXY_LIMIT_MS,
+  delay = () => new Promise((resolve) => { setTimeout(resolve, PROXY_POLL_MS); }),
+} = {}) {
+  const end = now() + limit;
+  while (now() < end) {
+    const { status, body } = await read();
+    if (status === 200 && body?.settings) {
+      const change = body.proxyChange?.address === address && body.proxyChange.until !== earlier ? body.proxyChange : null;
+      if (change?.state === 'reverted') return 'reverted';
+      if (body.settings.proxyAddress?.value === address) {
+        if (change?.state !== 'pending') return 'kept';
+        await check();
+      }
+    }
+    await delay();
+  }
+  return 'unknown';
+}
+
 /** What the section Version says for an update shape: { text, reason?, offer? }. `offer`: show the link and the button. */
 export function versionView({ current, latest, available, state, message }) {
   if (state === 'running') return { text: 'Updating\u2026' };

@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Sockets;
+
 namespace Squirrel.Core;
 
 /// <summary>
@@ -20,8 +23,16 @@ public static class SettingsCatalogue
     /// </summary>
     public const string InstanceOwner = "instanceOwner";
 
+    public const string ProxyAddress = "proxyAddress";
+
+    public static bool IsPrivateIPv4(string value) =>
+        IPAddress.TryParse(value, out var address) && address.AddressFamily == AddressFamily.InterNetwork && address.ToString() == value
+        && address.GetAddressBytes() is var bytes
+        && (bytes[0] == 10 || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31) || (bytes[0] == 192 && bytes[1] == 168));
+
     public static IReadOnlyList<SettingDefinition> All { get; } =
     [
+        new(ProxyAddress, "ProxyAddress", false, CheckProxyAddress),
         new("publicAddress", "PublicAddress", false, CheckPublicAddress),
         new("microsoft.clientId", "Auth:Microsoft:ClientId", false, CheckGuid),
         new("microsoft.clientSecret", "Auth:Microsoft:ClientSecret", true, CheckSecret),
@@ -58,6 +69,9 @@ public static class SettingsCatalogue
             ? null
             : "Use a valid host and port.";
     }
+
+    private static string? CheckProxyAddress(string value) =>
+        IsPrivateIPv4(value) ? null : "Use one private IPv4 address, such as 192.168.1.20.";
 
     private static string? CheckEndpoint(string value) =>
         value.Length <= 500 && !HasSpaceOrControl(value) && value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)

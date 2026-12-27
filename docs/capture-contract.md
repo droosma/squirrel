@@ -1,10 +1,20 @@
-# Capture contract v23
+# Capture contract v24
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v24
+
+Self-hosted host only. The nginx address is a setting that setup and Settings change in the browser ([D945](decisions/D945.md)):
+
+- A new setting `proxyAddress` ("Setting names", "The nginx address").
+- `GET /api/settings` has a new field `proxyChange`.
+- A new route `POST /api/settings/public-check`.
+- `PUT /api/settings` and `PUT /setup/settings` can ask the server to change its firewall.
+- The public check offers the address that the request came from.
 
 ## What is new in v23
 
@@ -1266,6 +1276,7 @@ A setting has a **stored** value, which an admin saved in the app, or only the *
 
 | Name | Configuration key | Type | Check of a new value | Secret |
 |---|---|---|---|---|
+| `proxyAddress` **(v24)** | `ProxyAddress` (no part of the host reads it, see "The nginx address") | string | One private IPv4 address (`10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`) in dotted form, and not the address of the browser that sends it. `null` is refused | no |
 | `publicAddress` | `PublicAddress` | string | An absolute `https` URL with a host and an optional port: no user part, path (a single `/` at the end is allowed), query or fragment | no |
 | `microsoft.clientId` | `Auth:Microsoft:ClientId` | string | A GUID | no |
 | `microsoft.clientSecret` | `Auth:Microsoft:ClientSecret` | string | 1 to 500 characters, no white space or control character | yes |
@@ -1280,6 +1291,23 @@ A setting has a **stored** value, which an admin saved in the app, or only the *
 - `instanceOwner` is internal: the server writes it. `GET` does not return it, and `PUT` and the check refuse it as an unknown name.
 - A stored `publicAddress` also sets `AllowedHosts` to its host name, `localhost` and `127.0.0.1`. **(v16)** While setup is open, the host also accepts its own IP addresses as host names. Without a `PublicAddress` key, the server value of `publicAddress` is `https://` and the first name in `AllowedHosts` that is not `localhost`, `127.0.0.1` or `*`.
 - `speech.endpoint` and `speech.key` are stored both or neither. When both are stored, `Media:Transcriber` is `azure-speech`.
+
+### The nginx address (v24)
+
+The nginx address is the only address that the firewall lets in outside setup (D33), and the only one that the host trusts for forwarded headers. The server files hold it (`ReverseProxy:KnownProxies`), and only root writes them. So the value that counts is always the server value: `GET` shows `proxyAddress` with `source` `server` and the address that the running host trusts. The stored row only tells root what was asked for.
+
+A save that gives another address than the one that counts leaves a request for a root action (D121):
+
+| Save | Request | What root does |
+|---|---|---|
+| `PUT /setup/settings` | `set-proxy` | Changes the firewall rule and the address for good, and restarts the web host |
+| `PUT /api/settings` | `try-proxy` | Opens the setup port for 10 minutes (D126), changes the rule and the address, and restarts the web host. It puts the old address back when no `keep-proxy` arrives in those 10 minutes, also after a reboot |
+
+Root reads the stored value through the web host's own command, checks it again (one private IPv4 address, not an address of the server) and changes nothing when it is refused.
+
+The web host leaves `keep-proxy` when a public check that an admin started with `POST /api/settings/public-check` answers `ok` through the address on trial. Root then keeps the new address and closes the setup port that it opened.
+
+An export holds the stored row, but an import never changes the nginx address of the new server.
 
 ### GET /api/settings (v15)
 
@@ -1307,6 +1335,14 @@ The answer holds every name of the table except `instanceOwner`, and `Cache-Cont
 | 401 | Not logged in | none (no redirect) |
 | 403 | No access, or not an admin | none |
 
+**(v24)** The answer also has `proxyChange`: `null` when the address was never on trial, else the last trial that root wrote.
+
+```json
+"proxyChange": { "state": "pending", "address": "10.0.0.12", "previous": "10.0.0.5", "until": "2026-12-27T12:10:00Z" }
+```
+
+`state` is `pending`, `kept` or `reverted`.
+
 ### PUT /api/settings (v15)
 
 Body: `{ "settings": { "<name>": <value or null>, ... } }` with only the names to change. A value replaces the stored value. `null` removes it, so the server value counts again. The server applies all changes or none. It does not call Anthropic here, it calls Microsoft or GitHub only for the rule below, and it writes the names, never the values, to the log.
@@ -1317,7 +1353,7 @@ The server checks the caller first: 401, then 403 (no access, or not an admin), 
 
 | Status | When | Body |
 |---|---|---|
-| 202 | The changes are stored | `{ "restarting": true }` |
+| 202 | The changes are stored | `{ "restarting": true }`, and **(v24)** `"proxyTrial": true` when it left `try-proxy` |
 | 400 | The body is not a JSON object, or `settings` is missing, not an object or empty | `{ "error": "invalid-body", "message": "<text>" }` |
 | 400 | A name is unknown, a value fails its check, or only one of the speech pair would be stored | `{ "error": "invalid-setting", "name": "<name>", "message": "<text>" }` |
 | 401 | Not logged in | none |
@@ -1329,6 +1365,10 @@ The server checks the caller first: 401, then 403 (no access, or not an admin), 
 PUT /api/settings { "settings": { "claude.token": "sk-ant-…", "github.clientSecret": null } }
 202 { "restarting": true }
 ```
+
+### POST /api/settings/public-check (v24)
+
+No body. For an admin, with the checks of "Request checks". It starts the public check of "POST /setup/public-check" while setup is closed too: 200 `{ "url": "…/setup/public-check/<nonce>" }`, or 409 `no-public-address`. The Settings page requests the path of that address on its own origin, so the request passes through nginx.
 
 ### POST /api/settings/check (v15)
 
@@ -1371,7 +1411,7 @@ A request is **from the local network** when all of these hold (D125):
 
 The host checks the peer as it is, before it applies forwarded headers.
 
-The firewall is narrower than this definition: it lets only the IPv4 subnet of the container reach the app port (D126). A client on another private subnet, or with IPv6 only, cannot connect.
+The firewall is narrower than this definition: it lets only the IPv4 subnet of the container reach the app port (D126). **(v24)** Outside setup, only the nginx address reaches it; without an nginx address, nothing does. A client on another private subnet, or with IPv6 only, cannot connect.
 
 | Route | Who can reach it |
 |---|---|
@@ -1445,7 +1485,7 @@ The session cookie is `HttpOnly`, `SameSite=Strict` and has the path `/setup`. I
 |---|---|---|
 | `pending` | No request arrived yet | `null` |
 | `expired` | No request arrived in 2 minutes | `null` |
-| `wrong-proxy` | The request did not come from the nginx address | the address that was seen |
+| `wrong-proxy` | The request did not come from the nginx address | **(v24)** the address that was seen when it is a private IPv4 address, else `null`. The page offers to use it as `proxyAddress` |
 | `no-https` | No `X-Forwarded-Proto: https` | the nginx line that is missing |
 | `wrong-host` | The host name is not the one of `publicAddress` | the host name that was seen |
 | `ok` | Address, HTTPS and host name are right | `null` |
@@ -1458,7 +1498,7 @@ The body, the names and the checks of `PUT /api/settings`, with the same code. D
 
 | Status | When | Body |
 |---|---|---|
-| 200 | The changes are stored | `{ "restarting": false }` |
+| 200 | The changes are stored | `{ "restarting": false }`, or **(v24)** `{ "restarting": true }` when it left `set-proxy`: the page then waits until `GET /setup/state` shows the new address |
 | 400 | As for `PUT /api/settings` | `invalid-body` or `invalid-setting` |
 | 503 | The key file is missing or not usable. Nothing is stored. | `{ "error": "no-settings-key", "message": "<text>" }` |
 
@@ -1477,7 +1517,7 @@ The server cannot call its own public address, so the browser does. `POST` has n
 | 200 | A new check started. It replaces an older one. | `{ "url": "https://<publicAddress>/setup/public-check/<nonce>" }` |
 | 409 | `publicAddress` has no value | `{ "error": "no-public-address", "message": "<text>" }` |
 
-`GET /setup/public-check/{nonce}` works once, for 2 minutes. It accepts any peer and any host name, and it records the result.
+`GET /setup/public-check/{nonce}` works once, for 2 minutes. A nonce of `POST /setup/public-check` works only while setup is open; **(v24)** a nonce of `POST /api/settings/public-check` also while it is closed. It accepts any peer and any host name, and it records the result.
 
 | Status of `GET` | When | Body |
 |---|---|---|
@@ -1513,7 +1553,7 @@ A sign-in with a valid ticket ends setup (below). A sign-in with a used, expired
 
 **Without a sign-in.** The firewall closes 24 hours after `squirrel-setup` opened it. The setup page can then no longer be reached directly from the local network. Run `squirrel-setup` again.
 
-**Open again.** `squirrel-setup` on the server makes a new key, opens the firewall and prints the link with the key (see "GET /setup") and the key. On a server with an admin it asks for a confirmation first. This is the way back in when no admin can sign in. A new key ends all older sessions and tickets. The sign-in with a ticket adds or activates an admin; other users and `instanceOwner` stay as they are.
+**Open again.** `squirrel-setup` on the server makes a new key, opens the firewall and prints the link with the key (see "GET /setup") and the key. On a server with an admin it asks for a confirmation first; **(v24)** `squirrel-setup --reopen` does not ask, for `pct exec`. This is the way back in when no admin can sign in. A new key ends all older sessions and tickets. The sign-in with a ticket adds or activates an admin; other users and `instanceOwner` stay as they are.
 
 ## Endpoints
 

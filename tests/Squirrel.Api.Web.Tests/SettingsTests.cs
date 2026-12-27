@@ -148,7 +148,7 @@ public sealed class SettingsTests : IDisposable
         var settings = Json(body).GetProperty("settings");
         Assert.Equal(
             ["claude.token", "github.clientId", "github.clientSecret", "media.enabled", "microsoft.clientId", "microsoft.clientSecret",
-                "publicAddress", "speech.endpoint", "speech.key"],
+                "proxyAddress", "publicAddress", "speech.endpoint", "speech.key"],
             settings.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         var secretView = settings.GetProperty("github.clientSecret");
         Assert.Equal(("stored", true, "9f3a"), (secretView.GetProperty("source").GetString()!,

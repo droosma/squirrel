@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { passwordProblem, sentence, sizeText, callbackUrls, changedSettings, stateText, tokenWarning, waitForRestart, followUpdate, versionView, UPDATE_SILENCE_MS } from '../lib/settings.js';
+import { passwordProblem, sentence, sizeText, callbackUrls, changedSettings, stateText, tokenWarning, waitForRestart, followUpdate, versionView, UPDATE_SILENCE_MS, followProxy } from '../lib/settings.js';
 
 const stored = (extra) => ({ source: 'stored', isSet: true, updatedAt: '2026-12-23T12:00:00.000Z', ...extra });
 const server = (extra) => ({ source: 'server', isSet: true, ...extra });
@@ -113,4 +113,28 @@ test('a device that slept sees the result: the time in which the page did not as
 
 test('a sign-out or a lost role ends the watch at once', async () => {
   for (const status of [401, 403]) assert.equal((await follow(() => ({ status, body: null }))).status, status);
+});
+
+async function followTrial(reads, options = {}) {
+  let time = 0;
+  let checks = 0;
+  const outcome = await followProxy('10.0.0.6', {
+    now: () => time, delay: async () => { time += 3000; }, limit: 30_000,
+    read: async () => (reads.length > 1 ? reads.shift() : reads[0]),
+    check: async () => { checks++; },
+    ...options,
+  });
+  return [outcome, checks];
+}
+
+const answer = (value, state, until = 'now', address = '10.0.0.6') => ({
+  status: 200,
+  body: { settings: { proxyAddress: { value } }, proxyChange: state ? { state, address, previous: '10.0.0.5', until } : null },
+});
+
+test('the trial of an nginx address: checked while pending, then kept or put back', async () => {
+  assert.deepEqual(await followTrial([answer('10.0.0.5'), { status: 0 }, answer('10.0.0.6', 'pending'), answer('10.0.0.6', 'kept')]), ['kept', 1]);
+  assert.deepEqual(await followTrial([{ status: 0 }, answer('10.0.0.5', 'reverted')]), ['reverted', 0]);
+  assert.deepEqual(await followTrial([{ status: 0 }]), ['unknown', 0]);
+  assert.deepEqual(await followTrial([answer('10.0.0.5', 'reverted', 'then'), answer('10.0.0.6', 'kept', 'now')], { earlier: 'then' }), ['kept', 0]);
 });

@@ -58,6 +58,7 @@ export function createMockApi() {
     // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
     // `restartDelayMs` for `restartMs`, like the host that stops and starts again.
     settings: {}, settingsFailure: null, restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0,
+    proxyChange: null, proxyWrong: false,
     // Contract v16. null: setup is closed, so every /setup path answers 404. Else { key, used, expired, wrong, unsaved, publicCheck, checkResult, claimDelay, checks, checkStatus }.
     setup: null,
     // Contract v21 export. `exportServed: false`: a host without the routes. `exported`: null or { state, size, message, readyAt, then }.
@@ -145,7 +146,8 @@ export function createMockApi() {
 
   function settingsApi(req, res, url, body) {
     if (!state.admin) return send(res, 403);
-    if (req.method === 'GET') return send(res, 200, { settings: state.settings });
+    if (req.method === 'GET') return send(res, 200, { settings: state.settings, proxyChange: state.proxyChange });
+    if (req.method === 'POST' && url.pathname.endsWith('/public-check')) return send(res, 200, { url: `http://${req.headers.host}/setup/public-check/admin` });
     if (req.method === 'POST' && url.pathname.endsWith('/check')) {
       const checks = {};
       for (const name of Object.keys(body.settings)) checks[name.startsWith('claude') ? 'claude' : name.split('.')[0]] = 'valid';
@@ -157,9 +159,17 @@ export function createMockApi() {
       state.settingsFailure = null;
       return send(res, status, failure);
     }
+    const address = body.settings.proxyAddress;
+    const previous = state.settings.proxyAddress?.value;
     store(body.settings);
     restart();
-    return send(res, 202, { restarting: true });
+    if (!address) return send(res, 202, { restarting: true });
+    state.proxyChange = { state: 'pending', address, previous, until: now() };
+    if (state.proxyWrong) {
+      state.settings.proxyAddress = { source: 'server', isSet: true, value: previous };
+      state.proxyChange.state = 'reverted';
+    }
+    return send(res, 202, { restarting: true, proxyTrial: true });
   }
 
   function store(settings) {
@@ -200,7 +210,7 @@ export function createMockApi() {
       case 'PUT /setup/settings':
         store(body.settings);
         setup.unsaved = true;
-        return send(res, 200, { restarting: false });
+        return send(res, 200, { restarting: 'proxyAddress' in body.settings });
       case 'POST /setup/public-check':
         setup.publicCheck = { result: 'pending', detail: null };
         return send(res, 200, { url: `http://${req.headers.host}/setup/public-check/n1` });
@@ -487,7 +497,7 @@ export function createMockApi() {
     if (!state.auth || (state.requireCookie && !hasLoginCookie(req))) return send(res, 401);
     const id = decodeURIComponent(url.pathname.split('/')[3] ?? '');
     if (url.pathname === '/api/users' || url.pathname.startsWith('/api/users/')) return usersApi(req, res, url, body);
-    if (url.pathname === '/api/settings' || url.pathname === '/api/settings/check') return settingsApi(req, res, url, body);
+    if (['/api/settings', '/api/settings/check', '/api/settings/public-check'].includes(url.pathname)) return settingsApi(req, res, url, body);
     if (url.pathname === '/api/update') return updateApi(req, res);
     if (url.pathname === '/api/export' || url.pathname === '/api/export/file') return exportApi(req, res, url, body);
     if (!state.tokensServed && url.pathname.startsWith('/api/tokens')) return send(res, 404, { error: 'not-found', message: 'No route.' }); // Cosmos/Functions host (D47)
@@ -774,6 +784,10 @@ export function createMockApi() {
       state.requests.push({ method: req.method, path: url.pathname, query: url.search, body, cookie: hasLoginCookie(req), origin: req.headers.origin ?? null });
       if (state.postDelay && req.method === 'POST' && url.pathname === '/api/captures') await new Promise((r) => setTimeout(r, state.postDelay)); // slow network
       return api(req, res, url, body);
+    }
+    if (url.pathname === '/setup/public-check/admin') {
+      if (state.proxyChange?.state === 'pending') state.proxyChange.state = 'kept';
+      return send(res, 200, '<!doctype html><title>Squirrel: public check</title>', 'text/html');
     }
     if (url.pathname === '/setup' || url.pathname.startsWith('/setup/')) {
       if (!state.setup) return send(res, 404);

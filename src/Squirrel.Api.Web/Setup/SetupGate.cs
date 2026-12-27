@@ -94,9 +94,14 @@ public static class SetupGate
             {
                 // The one setup route that also passes through nginx: anyone with an unused nonce, with any host name.
                 if (PublicCheckNonce(context.Request) is { } nonce && tickets.IsUnused(nonce)
-                    && await mode.OpenAsync(context.RequestAborted) is not null
+                    && (tickets.IsOfAdmin(nonce) || await mode.OpenAsync(context.RequestAborted) is not null)
                     && tickets.TryRecordPublicCheck(nonce, context.Connection.RemoteIpAddress, context.Request, proxies))
                 {
+                    if (tickets.LastPublicCheck() is { Result: "ok" })
+                    {
+                        ProxyTrial.Confirm(app.Configuration, proxies, app.Logger);
+                    }
+
                     context.Response.Headers.CacheControl = "no-store";
                     context.Response.ContentType = "text/html; charset=utf-8";
                     await context.Response.WriteAsync(SetupEndpoints.PublicCheckPage, context.RequestAborted);

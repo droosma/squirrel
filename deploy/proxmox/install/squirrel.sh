@@ -18,14 +18,18 @@
 #   squirrel.sh browser   installs agent-browser and the pinned Chrome it drives (x86_64 only), the browser child user and worker.env lines (runtime runs it too)
 #   squirrel.sh utf8      converts a SQL_ASCII database to UTF8 (a no-op on a UTF8 database; runtime and squirrel-update run it too)
 #   squirrel-setup        makes a new setup key, opens the app port to the subnet of eth0 and prints the link with the key (D126, D127, D896)
-#                         (--if-no-admin, for squirrel-install.sh: does nothing on a server with an admin and a login)
+#                         (--if-no-admin, for squirrel-install.sh: does nothing on a server with an admin, a login and an nginx address.
+#                         --reopen: does not ask on a server with an admin, for pct exec)
 #   squirrel.sh close-setup    closes that port again (the request of the web host)
 #   squirrel-export [<file>]   (root) writes the database, the settings key and the values of the env files into one file that a
 #                         password protects (default: /root/squirrel-<yyyymmdd-hhmmss>.squirrel). It never overwrites a file.
 #   squirrel-import [--replace] <file>   (root) puts that file in place on this server (D881). The new database is made next to the
 #                         old one; then the services stop and both are swapped. An error puts the old data and settings back.
 #                         A server with items or an admin is refused without --replace and the typed word "replace".
-#   squirrel.sh setup-expire   closes it when it has been open for 24 hours (squirrel-setup-close.timer runs it)
+#   squirrel.sh setup-expire   closes it when it has been open for 24 hours, and puts the old nginx address back when a new
+#                         one had no check in 10 minutes (squirrel-setup-close.timer runs it)
+#   squirrel.sh set-proxy, try-proxy, keep-proxy   the nginx address that was saved in the browser (requests of the web host, D945):
+#                         for good, on trial for 10 minutes with the setup port open, and the end of a trial that worked
 #   squirrel.sh app-export, app-import  (root) the export and the import of the app, in units of their own (D882)
 #   squirrel.sh requests  runs the root actions that the web host asked for (squirrel-requests.service runs it, D121)
 #                         `update` starts in the unit squirrel-app-update; each update writes /var/lib/squirrel/update-state.json (D878)
@@ -614,13 +618,18 @@ remove_stale_export() {
 SETUP_NFT=/etc/nftables.d/squirrel-setup.nft
 SETUP_SECONDS=86400
 
-delete_setup_rule() {
+delete_rules() {
     local rules handle
     rules="$(nft -a list ruleset)" || die "cannot read the firewall rules"
     while read -r handle; do
         nft delete rule inet filter input handle "$handle"
-    done < <(sed -n 's/.* comment "squirrel-setup" # handle \([0-9]*\)$/\1/p' <<< "$rules")
+    done < <(sed -n "s/.* comment \"$1\" # handle \([0-9]*\)\$/\1/p" <<< "$rules")
 }
+
+delete_setup_rule() { delete_rules squirrel-setup; }
+
+setup_subnet() { ip -4 -o route show dev eth0 proto kernel scope link | awk 'NR == 1 { print $1 }'; }
+own_address() { ip -4 -o addr show dev eth0 scope global | awk 'NR == 1 { sub(/\/.*/, "", $4); print $4 }'; }
 
 # open_setup <subnet> <port>. The mtime of the file is the time of the opening.
 open_setup() {
@@ -652,6 +661,116 @@ expire_setup() {
     if [ $(($(date +%s) - $(stat -c %Y "$SETUP_NFT"))) -ge "$SETUP_SECONDS" ]; then close_setup; fi
 }
 
+NGINX_NFT=/etc/nftables.d/squirrel.nft
+NGINX_RULE="nginx to squirrel-web (D33)"
+PROXY_STATE=/var/lib/squirrel/proxy-state.json
+PROXY_PENDING=/var/lib/squirrel/proxy-pending
+PROXY_SECONDS=600
+PROXY_LOCK=/run/squirrel-proxy.lock
+
+private_ipv4() {
+    local octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])' first second
+    [[ "$1" =~ ^$octet\.$octet\.$octet\.$octet$ ]] || return 1
+    first="${BASH_REMATCH[1]}" second="${BASH_REMATCH[2]}"
+    [ "$first" = 10 ] || { [ "$first" = 172 ] && [ "$second" -ge 16 ] && [ "$second" -le 31 ]; } || { [ "$first" = 192 ] && [ "$second" = 168 ]; }
+}
+
+stored_proxy_address() {
+    su -s /bin/sh squirrel -c "cd '$ROOT/current/app' && exec dotnet Squirrel.Api.Web.dll proxy-address"
+}
+
+apply_proxy() {
+    local address="$1" port="$2" line=""
+    cp -p "$ENV_FILE" "$ENV_FILE.proxy"
+    {
+        grep -vE '^(SQUIRREL_NGINX_IP|ReverseProxy__KnownProxies__0)=' "$ENV_FILE" || true
+        if [ -n "$address" ]; then printf "SQUIRREL_NGINX_IP='%s'\nReverseProxy__KnownProxies__0='%s'\n" "$address" "$address"; fi
+    } > "$ENV_FILE.proxy"
+    mv -f "$ENV_FILE.proxy" "$ENV_FILE"
+    if [ -n "$address" ]; then line="ip saddr $address tcp dport $port accept comment \"$NGINX_RULE\""; fi
+    awk -v rule="$line" -v comment="$NGINX_RULE" 'index($0, comment) { next } { print } /chain input \{/ && rule != "" { print "\t\t" rule }' \
+        "$NGINX_NFT" > "$NGINX_NFT.new"
+    chmod 0644 "$NGINX_NFT.new"
+    mv -f "$NGINX_NFT.new" "$NGINX_NFT"
+    delete_rules "$NGINX_RULE"
+    if [ -n "$address" ]; then
+        nft add rule inet filter input ip saddr "$address" tcp dport "$port" accept comment "\"$NGINX_RULE\"" || die "cannot change the firewall"
+    fi
+    systemctl restart squirrel-web
+}
+
+write_proxy_state() {
+    jq -n --arg state "$1" --arg address "$2" --arg previous "$3" --arg until "$4" --arg opened "$5" \
+        '{state: $state, address: $address, previous: $previous, until: $until, opened: $opened}' > "$PROXY_STATE.new"
+    chmod 0644 "$PROXY_STATE.new"
+    mv -f "$PROXY_STATE.new" "$PROXY_STATE"
+}
+
+proxy_state() { jq -r ".$1" "$PROXY_STATE"; }
+
+end_trial() {
+    local opened
+    opened="$(proxy_state opened)"
+    if [ -n "$opened" ] && [ "$opened" = "$(stat -c %Y "$SETUP_NFT" 2>/dev/null)" ]; then close_setup; fi
+    write_proxy_state "$1" "$(proxy_state address)" "$(proxy_state previous)" "$(proxy_state until)" ""
+    rm -f "$PROXY_PENDING"
+}
+
+cmd_proxy() {
+    local address port previous opened="" until subnet
+    load_env
+    port="${SQUIRREL_PORT:-8080}"
+    address="$(stored_proxy_address)" || die "no nginx address is saved: nothing changed"
+    private_ipv4 "$address" || die "the nginx address must be one private IPv4 address (10.x, 172.16-31.x or 192.168.x): nothing changed"
+    [ "$address" != "$(own_address)" ] || die "the nginx address is the address of this server: nothing changed"
+    previous="${SQUIRREL_NGINX_IP:-}"
+    if [ "$1" = set ]; then
+        rm -f "$PROXY_PENDING" "$PROXY_STATE"
+        if [ "$address" != "$previous" ]; then apply_proxy "$address" "$port"; fi
+        log "The nginx address is $address"
+        return 0
+    fi
+    [ "$address" != "$previous" ] || return 0
+    if [ -e "$PROXY_PENDING" ]; then previous="$(proxy_state previous)" opened="$(proxy_state opened)"; fi
+    if [ ! -e "$SETUP_NFT" ]; then
+        subnet="$(setup_subnet)"
+        [ -n "$subnet" ] || die "eth0 has no IPv4 address"
+        open_setup "$subnet" "$port"
+        opened="$(stat -c %Y "$SETUP_NFT")"
+    fi
+    until="$(date -u -d "+$PROXY_SECONDS seconds" +%Y-%m-%dT%H:%M:%SZ)"
+    write_proxy_state pending "$address" "$previous" "$until" "$opened"
+    touch "$PROXY_PENDING"
+    apply_proxy "$address" "$port"
+    log "The nginx address $address is on trial until $until"
+    if [ "$address" = "$previous" ]; then end_trial kept; fi
+}
+
+keep_proxy() {
+    [ -e "$PROXY_PENDING" ] || return 0
+    load_env
+    [ "$(proxy_state address)" = "${SQUIRREL_NGINX_IP:-}" ] || return 0
+    end_trial kept
+    log "The nginx address is ${SQUIRREL_NGINX_IP:-}"
+}
+
+expire_proxy() {
+    local previous
+    [ -e "$PROXY_PENDING" ] || return 0
+    [ "$(date +%s)" -ge "$(date -d "$(proxy_state until)" +%s)" ] || return 0
+    load_env
+    previous="$(proxy_state previous)"
+    apply_proxy "$previous" "${SQUIRREL_PORT:-8080}"
+    end_trial reverted
+    log "No check passed through the new nginx address: it is ${previous:-not set} again"
+}
+
+with_proxy_lock() {
+    exec 7> "$PROXY_LOCK"
+    flock 7
+    "$@"
+}
+
 # The web host's own command makes the key and stores its hash (D124). It runs as squirrel, with the env of load_env.
 new_setup_key() {
     su -s /bin/sh squirrel -c "cd '$ROOT/current/app' && exec dotnet Squirrel.Api.Web.dll new-setup-key $*"
@@ -671,20 +790,21 @@ has_login() {
 # The key is printed with builtins only: never on a command line, never in a log (D124).
 cmd_setup() {
     local subnet address port key answer rc=0
-    case "$*" in "" | --if-no-admin) ;; *) die "usage: squirrel-setup" ;; esac
+    case "$*" in "" | --if-no-admin | --reopen) ;; *) die "usage: squirrel-setup [--reopen]" ;; esac
     [ "$(id -u)" = 0 ] || die "run as root"
     load_env
     port="${SQUIRREL_PORT:-8080}"
-    subnet="$(ip -4 -o route show dev eth0 proto kernel scope link | awk 'NR == 1 { print $1 }')"
-    address="$(ip -4 -o addr show dev eth0 scope global | awk 'NR == 1 { sub(/\/.*/, "", $4); print $4 }')"
+    subnet="$(setup_subnet)"
+    address="$(own_address)"
     if [ -z "$subnet" ] || [ -z "$address" ]; then die "eth0 has no IPv4 address"; fi
     key="$(new_setup_key)" || rc=$?
     # 3: an active admin exists. This is the way back in when no admin can sign in (D127).
     if [ "$rc" = 3 ]; then
         if [ "${1:-}" = --if-no-admin ]; then
-            # Without a login no admin can sign in, for example one that SQUIRREL_ALLOWED_USERS made: open setup.
-            if has_login; then return 0; fi
-        else
+            # Without a login no admin can sign in, for example one that SQUIRREL_ALLOWED_USERS made, and without an nginx
+            # address nobody gets in: open setup.
+            if [ -n "${SQUIRREL_NGINX_IP:-}" ] && has_login; then return 0; fi
+        elif [ "${1:-}" != --reopen ]; then
             read -r -p "This server has an admin. Open setup again? [y/N] " answer || answer=""
             [[ "$answer" =~ ^[Yy]$ ]] || die "setup stays closed"
         fi
@@ -867,7 +987,7 @@ cmd_requests() {
                     rm -f -- "$file"
                     continue
                 fi ;;
-            whisper-model | close-setup)
+            whisper-model | close-setup | set-proxy | try-proxy | keep-proxy)
                 if [ -f "$file" ] && [ ! -L "$file" ]; then
                     rm -f -- "$file"
                     log "Request $name"
@@ -1838,7 +1958,10 @@ main() {
         app-import) cmd_app_import ;;
         setup) cmd_setup "$@" ;;
         close-setup) close_setup ;;
-        setup-expire) expire_setup ;;
+        setup-expire) with_proxy_lock expire_proxy; expire_setup ;;
+        set-proxy) with_proxy_lock cmd_proxy set ;;
+        try-proxy) with_proxy_lock cmd_proxy try ;;
+        keep-proxy) with_proxy_lock keep_proxy ;;
         rollback) cmd_rollback ;;
         status) cmd_status ;;
         verdict) cmd_verdict "$@" ;;

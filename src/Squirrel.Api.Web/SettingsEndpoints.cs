@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using Squirrel.Adapters;
 using Squirrel.Core;
@@ -33,7 +34,8 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
     // One save at a time: two saves must not each remove one of the last two logins.
     private readonly SemaphoreSlim gate = new(1, 1);
 
-    public async Task<EndpointResult> GetAsync(CancellationToken ct) => new(200, new { settings = await ViewAllAsync(ct) });
+    public async Task<EndpointResult> GetAsync(CancellationToken ct) =>
+        new(200, new { settings = await ViewAllAsync(ct), proxyChange = ProxyTrial.Read(config, logger) });
 
     /// <summary>Every setting as <c>GET /api/settings</c> shows it, so no secret.</summary>
     public async Task<IReadOnlyDictionary<string, object>> ViewAllAsync(CancellationToken ct)
@@ -58,18 +60,26 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
     }
 
     /// <summary><c>PUT /api/settings</c>: keeps a working login, and the hosts restart.</summary>
-    public Task<EndpointResult> PutAsync(CallerIdentity caller, string body, CancellationToken ct) => SaveAsync(caller, body, ct);
+    public Task<EndpointResult> PutAsync(CallerIdentity caller, string body, IPAddress? browser, CancellationToken ct) =>
+        SaveAsync(caller, body, browser, ct);
 
     /// <summary>One setup step (<c>PUT /setup/settings</c>): no login is needed yet, and the web host waits for apply.</summary>
-    public Task<EndpointResult> SaveStepAsync(string body, CancellationToken ct) => SaveAsync(null, body, ct);
+    public Task<EndpointResult> SaveStepAsync(string body, IPAddress? browser, CancellationToken ct) => SaveAsync(null, body, browser, ct);
 
     /// <summary>A save by <paramref name="caller"/>; null for a setup step.</summary>
-    private async Task<EndpointResult> SaveAsync(CallerIdentity? caller, string body, CancellationToken ct)
+    private async Task<EndpointResult> SaveAsync(CallerIdentity? caller, string body, IPAddress? browser, CancellationToken ct)
     {
         var (changes, refused) = Parse(body);
         if (changes is null)
         {
             return refused!;
+        }
+
+        var proxy = changes.GetValueOrDefault(SettingsCatalogue.ProxyAddress);
+        if (proxy is not null && browser is not null
+            && (browser.IsIPv4MappedToIPv6 ? browser.MapToIPv4() : browser).ToString() == proxy)
+        {
+            return InvalidSetting(SettingsCatalogue.ProxyAddress, "This is the address of your browser. Give the address of nginx.");
         }
 
         await gate.WaitAsync(ct);
@@ -119,15 +129,17 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
 
         // Users by id and settings by name only: a value can be a secret.
         var saved = string.Join(", ", changes.Keys);
+        var asked = proxy is not null && proxy != ServerValue(SettingsCatalogue.ProxyAddress)
+            && RootRequest.Leave(config, caller is null ? "set-proxy" : "try-proxy", logger);
         if (caller is null)
         {
             logger.LogInformation("Setup saved the settings {Names}.", saved);
-            return new EndpointResult(200, new { restarting = false });
+            return new EndpointResult(200, new { restarting = asked });
         }
 
         restart.Release();
         logger.LogInformation("{Provider}:{UserId} saved the settings {Names}.", caller.Provider, caller.UserId, saved);
-        return new EndpointResult(202, new { restarting = true });
+        return new EndpointResult(202, asked ? new { restarting = true, proxyTrial = true } : new { restarting = true });
     }
 
     public async Task<EndpointResult> CheckAsync(string body, CancellationToken ct)
@@ -266,7 +278,7 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
     /// <summary>The value from the server files, never a stored one, also while the process still runs with a removed one.</summary>
     private string? ServerValue(string name)
     {
-        var value = config.ServerValue(Definitions[name].ConfigurationKey);
+        var value = config.ServerValue(name == SettingsCatalogue.ProxyAddress ? "ReverseProxy:KnownProxies:0" : Definitions[name].ConfigurationKey);
         if (name != PublicAddress || !string.IsNullOrEmpty(value))
         {
             return value;
@@ -281,7 +293,7 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
         ServerSettings? worker)
     {
         var secret = Definitions[name].Secret;
-        var isStored = stored.TryGetValue(name, out var kept);
+        var isStored = stored.TryGetValue(name, out var kept) && name != SettingsCatalogue.ProxyAddress;
         var fromWorker = !isStored && WorkerSettings.Contains(name);
         var value = isStored ? kept.Value : fromWorker ? null : ServerValue(name);
         var view = new Dictionary<string, object?>
@@ -335,7 +347,7 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
                 }
 
                 var element = property.Value;
-                if (element.ValueKind == JsonValueKind.Null)
+                if (element.ValueKind == JsonValueKind.Null && property.Name != SettingsCatalogue.ProxyAddress)
                 {
                     changes[property.Name] = null;
                     continue;
