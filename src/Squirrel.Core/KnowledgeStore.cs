@@ -198,6 +198,9 @@ public interface IKnowledgeStore
     /// <summary>The <c>mentions</c> edges from or to any of the items, oldest first. An edge with an end that does not exist is not returned.</summary>
     Task<IReadOnlyList<ItemEdge>> ListItemEdgesAsync(KnowledgeOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken);
 
+    /// <summary>The creator name of each of the items that has a <c>created-by</c> link, by item id (D928).</summary>
+    Task<IReadOnlyDictionary<string, string>> ListCreatorNamesAsync(KnowledgeOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken);
+
     /// <summary>The nodes within <paramref name="depth"/> (1 or 2) links of the node, following links in both directions, nearest first. The node itself is not returned.</summary>
     Task<IReadOnlyList<KnowledgeNeighbour>> NeighboursAsync(KnowledgeOwner owner, string nodeType, string nodeId, int depth, CancellationToken cancellationToken);
 

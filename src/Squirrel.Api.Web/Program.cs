@@ -111,6 +111,13 @@ if (hasAsks)
     builder.Services.AddSingleton<AskEndpoints>();
 }
 
+// Learnings need a learning store. Cosmos has none (D47), so the routes do not exist there.
+var hasLearnings = builder.Services.Any(d => d.ServiceType == typeof(ILearningStore));
+if (hasLearnings)
+{
+    builder.Services.AddSingleton<LearningEndpoints>();
+}
+
 // Research needs a research store (D809). Without one the routes do not exist.
 var hasResearch = builder.Services.Any(d => d.ServiceType == typeof(IResearchStore));
 if (hasResearch)
@@ -295,6 +302,20 @@ if (hasAsks)
         ToResult(await endpoints.GetAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
     api.MapPost("/asks/{id}/rerun", async (HttpContext context, string id, AskEndpoints endpoints) =>
         ToResult(await endpoints.RerunAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
+}
+
+if (hasLearnings)
+{
+    api.MapGet("/learnings", async (HttpContext context, LearningEndpoints endpoints) =>
+        ToResult(await endpoints.ListAsync(SquirrelAuth.Caller(context.User), name => context.Request.Query[name].ToArray()!, context.RequestAborted)));
+    api.MapGet("/learnings/{id}", async (HttpContext context, string id, LearningEndpoints endpoints) =>
+        ToResult(await endpoints.GetAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
+    api.MapPatch("/learnings/{id}", (HttpContext context, string id, LearningEndpoints endpoints) =>
+        WithBody(context, body => endpoints.PatchAsync(SquirrelAuth.Caller(context.User), id, body, context.RequestAborted)));
+    api.MapPost("/learnings/{id}/split", (HttpContext context, string id, LearningEndpoints endpoints) =>
+        WithBody(context, body => endpoints.SplitAsync(SquirrelAuth.Caller(context.User), id, body, context.RequestAborted)));
+    api.MapPost("/learnings/{id}/answer", (HttpContext context, string id, LearningEndpoints endpoints) =>
+        WithBody(context, body => endpoints.AnswerAsync(SquirrelAuth.Caller(context.User), id, body, context.RequestAborted)));
 }
 
 if (hasResearch)

@@ -557,6 +557,30 @@ public abstract class KnowledgeStoreContract
     }
 
     [Fact]
+    public async Task Creator_names_are_by_item_of_the_owner_and_follow_a_merge()
+    {
+        var (items, k) = await EmptyStoresAsync();
+        foreach (var id in new[] { "a", "b", "c" })
+        {
+            await items.CreateIfAbsentAsync(Item(id), Ct);
+        }
+
+        var maker = await k.UpsertEntityAsync(Me, "person", "Maker", [], Ct);
+        var target = await k.UpsertEntityAsync(Me, "person", "Target", [], Ct);
+        var named = await k.UpsertEntityAsync(Me, "person", "Only named", [], Ct);
+        var theirs = await k.UpsertEntityAsync(Other, "person", "Theirs", [], Ct);
+        Assert.True(await k.AddLinkAsync(Me, new KnowledgeLink("created-by", "a", maker.Id, "model", "a"), Ct));
+        Assert.True(await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "b", named.Id, "model", "b"), Ct));
+        Assert.True(await k.AddLinkAsync(Other, new KnowledgeLink("created-by", "c", theirs.Id, "model", "c"), Ct));
+
+        Assert.Equal([("a", "Maker")], (await k.ListCreatorNamesAsync(Me, ["a", "b", "c"], Ct)).Select(p => (p.Key, p.Value)));
+        Assert.Empty(await k.ListCreatorNamesAsync(Me, ["b"], Ct));
+
+        Assert.True(await k.MergeEntityAsync(Me, maker.Id, target.Id, Ct));
+        Assert.Equal("Target", (await k.ListCreatorNamesAsync(Me, ["a"], Ct))["a"]);
+    }
+
+    [Fact]
     public async Task Removing_links_keeps_the_kept_target_and_the_other_kinds_and_owners()
     {
         var (items, k) = await EmptyStoresAsync();

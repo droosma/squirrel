@@ -2,7 +2,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { connect } from 'node:net';
-import { createMockApi } from '../e2e/mock-api.mjs';
+import { createMockApi, LEARNINGS_FIXTURE } from '../e2e/mock-api.mjs';
 
 const mock = createMockApi();
 let base;
@@ -86,4 +86,44 @@ test('a client that resets a rejected live upgrade does not raise an uncaught er
   await new Promise((resolve) => client.once('data', resolve));
   client.resetAndDestroy();
   await new Promise((resolve) => setTimeout(resolve, 100)); // the server reads the reset
+});
+
+test('learnings: the five routes answer as contract v23 says', async () => {
+  mock.state.learnings = structuredClone(LEARNINGS_FIXTURE);
+  mock.state.topics = [{ id: 't', name: 'T', itemIds: ['i3'] }];
+  const send = async (method, path, body) => {
+    const res = await fetch(`${base}/api/learnings${path}`, { method, body: body && JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  };
+
+  const list = (await send('GET', '')).body;
+  assert.deepEqual(list.learnings.map((l) => [l.id, l.links, l.sources]), [['l1', 2, 1], ['l2', 1, 1]]);
+  assert.deepEqual([list.total, list.done, list.continuationToken], [2, 0, null]);
+  assert.deepEqual((await send('GET', '?sort=newest')).body.learnings.map((l) => l.id), ['l2', 'l1']);
+  assert.deepEqual((await send('GET', '?topicId=t')).body.learnings.map((l) => l.id), ['l2']);
+  assert.equal((await send('GET', '?topicId=none')).body.total, 0);
+  assert.equal((await send('GET', '?sort=x')).body.error, 'invalid-filter');
+  assert.equal((await send('GET', '?continuationToken=x')).body.error, 'invalid-continuation-token');
+
+  const one = (await send('GET', '/l1')).body;
+  assert.deepEqual(Object.keys(one.sources[0]), ['itemId', 'title', 'url', 'sourceType', 'creator', 'text', 'quote', 'original', 'about']);
+  assert.deepEqual(one.asks.map((a) => a.id), ['l2']);
+  assert.equal((await send('GET', '/nope')).status, 404);
+
+  assert.equal((await send('PATCH', '/l2', { done: 'yes' })).body.error, 'invalid-body');
+  assert.equal((await send('PATCH', '/l2', { done: true })).body.done, true);
+  assert.deepEqual((await send('GET', '?todo=true')).body.learnings.map((l) => l.id), ['l1']);
+
+  assert.equal((await send('POST', '/l2/split', { itemId: 'i3' })).body.error, 'last-source');
+  assert.equal((await send('POST', '/l1/split', { itemId: 'i3' })).status, 404);
+  assert.equal((await send('POST', '/l1/split', {})).status, 400);
+  const split = (await send('POST', '/l1/split', { itemId: 'i2' })).body.id;
+  assert.equal((await send('GET', `/${split}`)).body.text, 'Put a rule in a hook');
+
+  assert.equal((await send('POST', '/l1/answer', { otherId: 'l1', same: true })).status, 400);
+  assert.deepEqual((await send('POST', '/l1/answer', { otherId: split, same: true })).body, { id: 'l1' });
+  assert.equal((await send('GET', `/${split}`)).status, 404);
+  assert.equal((await send('POST', '/l1/answer', { otherId: split, same: true })).status, 404);
+  assert.equal((await send('POST', '/l1/answer', { otherId: 'l2', same: false })).status, 200);
+  assert.deepEqual((await send('GET', '/l1')).body.asks, []);
 });
