@@ -19,7 +19,7 @@ public sealed partial class AskAnswerJob(IAskStore asks, IRecallStore recall, IC
     private const int EvidenceLimit = 20;
 
     /// <summary>English and Dutch words that carry no search meaning. "or" is one, so no word of a question reads as the operator.</summary>
-    internal static readonly HashSet<string> StopWords = new(
+    private static readonly HashSet<string> StopWords = new(
         ("a about am an and any are as at be been but by can could did do does for from had has have how i if in into is it its know me my "
         + "no not of on or our s saved should so some t tell than that the their them then there these they this those to was we were what when where "
         + "which who why will with would you your "

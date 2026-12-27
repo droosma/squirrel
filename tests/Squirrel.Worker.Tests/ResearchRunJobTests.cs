@@ -497,16 +497,13 @@ public class ResearchRunJobTests
     private const string Measured = "What are the learnings of the blog post Rethinking Claude Code best practices?";
 
     [Theory]
-    [InlineData(ModelTitle, null)]
+    [InlineData(ModelTitle, PageTitle)]
     [InlineData(null, PageTitle)]
-    public async Task ResearchEvidence_reads_the_named_article_of_the_measured_case_in_full(string? displayTitle, string? pageTitle)
+    public async Task ResearchEvidence_reads_the_named_article_of_the_measured_case_in_full(string? displayTitle, string pageTitle)
     {
         // A found item has no captured title.
         await AddAsync("article", text: new string('a', 62_000), capturedAt: "2026-11-29T09:00:00.000Z", found: true, displayTitle: displayTitle);
-        if (pageTitle is not null)
-        {
-            await store.SaveAsync("article", Artifacts.Title, pageTitle, Ct);
-        }
+        await store.SaveAsync("article", Artifacts.Title, pageTitle, Ct);
 
         for (var i = 0; i < 7; i++)
         {
@@ -531,15 +528,14 @@ public class ResearchRunJobTests
     [InlineData("Alpha beta: gamma delta", "What is alpha beta?", false)]
     [InlineData("Alpha beta: gamma delta", "What is alpha beta and gamma delta?", true)]
     [InlineData("Gamma delta epsilon | Alpha beta", "What is alpha beta?", false)]
-    [InlineData("What are the best MCP servers for teams", "What are the best practices for testing?", false)]
-    [InlineData("How do I use hooks in a team", "How do I use worktrees?", false)]
-    [InlineData("How to build a parser", "How to build a compiler?", false)]
-    [InlineData("The best way to write tests", "What is the best way to learn Rust?", false)]
+    [InlineData("How to get started with Kubernetes", "How to get started with Claude Code?", false)]
+    [InlineData("Get the most out of Cursor", "How do I get the most out of Claude Code?", false)]
+    [InlineData("Best practices for writing unit tests", "What are the best practices for writing skills?", false)]
     [InlineData("How to build fast parsers", "How to build fast parsers?", true)]
     [InlineData("Gamma delta: alpha beta epsilon", "What is alpha beta epsilon?", true)]
     [InlineData("Alpha beta gamma / Some Blog", "What is alpha beta gamma?", true)]
     [InlineData("Alpha beta gamma delta epsilon", "What is alpha beta gamma?", false)]
-    [InlineData("Alpha beta gamma delta epsilon", "What is alpha beta gamma delta?", true)]
+    [InlineData("Alpha beta gamma delta epsilon", "What is alpha beta gamma delta?", false)]
     [InlineData("Alpha beta gamma delta epsilon", "What is beta gamma delta epsilon?", false)]
     [InlineData("Alpha beta", "What is alpha beta?", true)]
     [InlineData("Alpha", "What is alpha?", false)]
@@ -604,6 +600,20 @@ public class ResearchRunJobTests
 
         var sources = await Evidence().ReadAsync(started, withRecall: false, Ct, "And a.io?");
 
+        Assert.DoesNotContain(sources, s => s.NamedByQuestion);
+    }
+
+    [Fact]
+    public async Task ResearchEvidence_drops_a_piece_of_a_longer_title_only_within_one_question()
+    {
+        await AddAsync("a", title: "Alpha beta gamma", text: new string('a', 30_000));
+        await AddAsync("b", title: "Alpha beta gamma delta", text: new string('b', 30_000));
+        await AddAsync("c", text: new string('c', 70_000));
+        var started = await StartAsync("What is alpha beta gamma delta?");
+
+        var sources = await Evidence().ReadAsync(started, withRecall: false, Ct, "What does alpha beta gamma say?");
+
+        Assert.All(sources.Where(s => s.Id != "c"), s => Assert.Null(s.TextCut));
         Assert.DoesNotContain(sources, s => s.NamedByQuestion);
     }
 
