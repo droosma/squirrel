@@ -24,6 +24,21 @@ test('the page names the newest released version (update site/index.html with ea
   assert.equal(pageVersion(read('site/index.html')), newest, `site/index.html must say "v${newest}" in the element with id="version"`);
 });
 
+test('the install line of the page is the one of README.md', () => {
+  const line = (text) => /bash -c "\$\(curl -fsSL [^"\n]*squirrel-lxc\.sh\)"/.exec(text.replaceAll('&quot;', '"'))?.[0];
+  assert.ok(line(read('README.md')), 'README.md has the install line');
+  assert.equal(line(read('site/index.html')), line(read('README.md')));
+});
+
+test('the memory and disk on the page are the defaults of the install script', () => {
+  const script = read('deploy/proxmox/ct/squirrel.sh');
+  const value = (name) => Number(new RegExp(`^${name}="\\$\\{${name}:-(\\d+)\\}"`, 'm').exec(script)?.[1]);
+  const html = read('site/index.html');
+  const stated = (pattern) => [...new Set([...html.matchAll(pattern)].map((m) => Number(m[1])))];
+  assert.deepEqual(stated(/(\d+) GB of memory/g), [value('var_ram') / 1024]);
+  assert.deepEqual(stated(/(\d+) GB disk/g), [value('var_disk')]);
+});
+
 const PAGES = ['index.html', 'privacystatement.html', 'termsofservice.html'];
 const footerOf = (html) => /<footer>[\s\S]*<\/footer>/.exec(html)?.[0];
 

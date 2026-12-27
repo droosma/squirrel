@@ -27,6 +27,8 @@ for (const name of ['privacystatement', 'termsofservice', 'index']) {
       for (const scheme of ['light', 'dark']) {
         await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: width < 800 }, p.sessionId);
         await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+        await p.evaluate(`document.images.length && [...document.images].forEach((i) => { i.loading = 'eager'; })`);
+        await p.waitFor(`[...document.images].every((i) => i.complete && i.naturalWidth > 0)`, { what: 'the pictures' });
         const shot = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true }, p.sessionId);
         await writeFile(`${process.env.SHOT}${name}-${width}-${scheme}.png`, Buffer.from(shot.data, 'base64'));
       }
