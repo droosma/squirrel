@@ -7,7 +7,8 @@
 #                         It waits until no job runs, makes a backup, then installs. A closed terminal stops it with nothing
 #                         changed before the install; from the install on it goes to its end.
 #   squirrel.sh fetch (--version <tag> | --from <tarball>) --to <folder> [--skip-provenance]   (squirrel-install.sh uses it)
-#   squirrel.sh tools <release-dir>   installs the scripts and services of a release folder (squirrel-update uses it)
+#   squirrel.sh tools <release-dir>   installs the scripts and services of a release folder and opens the console without a
+#                         login (D912) (squirrel-update uses it)
 #   squirrel.sh media     installs ffmpeg, quickjs (QuickJS-NG), gnupg, the nightly yt-dlp cron file and runs squirrel-ytdlp-update once (squirrel-update uses it)
 #   squirrel.sh apt <args>  apt-get that waits for another apt run (squirrel-install.sh uses it)
 #   squirrel.sh children  creates the media and Claude Code child users, the doas rule and claude.env (ensure_media runs it too; squirrel-install.sh uses it)
@@ -331,6 +332,46 @@ install_tools() {
     ln -sfn "$LIB_DIR/squirrel-ytdlp-update.sh" /usr/local/bin/squirrel-ytdlp-update
     ln -sfn "$LIB_DIR/squirrel-media-selftest.sh" /usr/local/bin/squirrel-media-selftest
     ln -sfn "$LIB_DIR/squirrel-browser-selftest.sh" /usr/local/bin/squirrel-browser-selftest
+}
+
+# put_file <mode> <file>: writes stdin to <file>, only when the content differs.
+put_file() {
+    local mode="$1" file="$2" new
+    new="$(dirname "$file")/.$(basename "$file").new"
+    mkdir -p "$(dirname "$file")" && cat > "$new" || return 1
+    if cmp -s "$new" "$file"; then rm -f "$new"; else chmod "$mode" "$new" && mv -f "$new" "$file"; fi
+}
+
+# autologin_drop_in <unit> <agetty arguments of the distribution>: agetty logs root in. The distribution passes -o to login,
+# and agetty then adds no -f of its own, so -f is in those options: without it login asks for a password.
+autologin_drop_in() {
+    printf "[Service]\nExecStart=\nExecStart=-/sbin/agetty -o '-p -f -- \\\\\\\\u' --autologin root %s\n" "$2" \
+        | put_file 0644 "/etc/systemd/system/$1.d/squirrel-autologin.conf"
+}
+
+# D912: the console in Proxmox opens as root without a login. Only a terminal that still waits for a name (agetty) is
+# restarted. A session keeps its process (login), and its terminal opens without a login after it ends.
+setup_console() {
+    local units unit pid
+    autologin_drop_in container-getty@.service "--noclear - \$TERM" || return 1
+    autologin_drop_in console-getty.service "--noclear --keep-baud - 115200,38400,9600 \$TERM" || return 1
+    put_file 0755 /etc/update-motd.d/60-squirrel <<'EOF' || return 1
+#!/bin/sh
+# The first install restarts the terminals before the link "current" exists: then the only release folder gives the version.
+release="$(readlink /opt/squirrel/current || ls /opt/squirrel/releases)"
+echo "Squirrel $(basename "$release"). Update: update. Status: squirrel-status"
+EOF
+    systemctl daemon-reload || return 1
+    units="$(systemctl list-units --plain --no-legend --state=active 'container-getty@*.service' console-getty.service)" || return 1
+    while read -r unit _; do
+        [ -n "$unit" ] || continue
+        pid="$(systemctl show -p MainPID --value "$unit")" || return 1
+        if [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = agetty ]; then systemctl restart "$unit" || return 1; fi
+    done <<< "$units"
+}
+
+ensure_console() {
+    setup_console || echo "warning: the console of the container still asks for a login. Everything else goes on" >&2
 }
 
 # Brings a guest that was installed before D74 up to date: the media packages, the nightly yt-dlp cron file and one
@@ -1718,7 +1759,7 @@ main() {
         browser) ensure_browser ;;
         children) ensure_children ;;
         whisper-model) ensure_whisper_model ;;
-        tools) install_tools "${1:?usage: squirrel.sh tools <release-dir>}"; ensure_settings ;;
+        tools) install_tools "${1:?usage: squirrel.sh tools <release-dir>}"; ensure_settings; ensure_console ;;
         requests) cmd_requests ;;
         app-export) cmd_app_export ;;
         app-import) cmd_app_import ;;

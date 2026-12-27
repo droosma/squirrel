@@ -3,7 +3,8 @@
 # smallest set that boots systemd on a cgroup v2 host (without the cgroup flag, PID 1 exits at once; Docker 25 or later):
 # --cgroupns=private (own cgroup root), --security-opt writable-cgroups=true (systemd needs a writable cgroup mount),
 # --tmpfs /run and --tmpfs /run/lock (systemd writes there). The LXC template has no /usr/sbin/policy-rc.d, the Docker image has.
+# socat is only for the terminals that stand in for the console.
 FROM ubuntu:24.04
-RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv openssh-server cron procps iproute2 \
+RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv openssh-server cron procps iproute2 socat \
  && rm -f /usr/sbin/policy-rc.d && systemctl enable ssh
 CMD ["/sbin/init"]
