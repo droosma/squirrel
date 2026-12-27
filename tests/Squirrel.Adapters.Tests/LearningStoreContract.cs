@@ -353,6 +353,21 @@ public abstract class LearningStoreContract
     }
 
     [Fact]
+    public async Task The_words_of_a_paper_come_before_those_of_an_older_reel()
+    {
+        await StartAsync();
+        await ItemAsync("reel", "instagram");
+        var id = Assert.Single(await ReplaceAsync("reel", Entry("from the reel")));
+        await ItemAsync("paper", "arxiv");
+        await ReplaceAsync("paper", Entry("from the paper", join: id));
+
+        var detail = await DetailAsync(id);
+
+        Assert.Equal("from the paper", detail.Learning.Text);
+        Assert.Equal(["paper", "reel"], detail.Sources.Select(s => s.ItemId));
+    }
+
+    [Fact]
     public async Task A_delete_of_the_last_item_deletes_the_learning_and_its_questions()
     {
         await StartAsync();
