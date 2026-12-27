@@ -137,7 +137,13 @@ public static class WorkerSetup
                 owner, sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<ILogger<ItemLearnings>>()));
             services.AddSingleton(knowledgeOptions);
             services.AddSingleton<IKindJob, TopicDigestJob>();
+            services.AddSingleton<BackfillBudget>();
             services.AddSingleton<IKindJob, DistilBackfillJob>();
+            services.AddSingleton(sp => new LearningsBackfillJob(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
+                sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IProcessingQueue>(), owner,
+                knowledgeOptions, sp.GetRequiredService<BackfillBudget>()));
+            services.AddSingleton<IKindJob>(sp => sp.GetRequiredService<LearningsBackfillJob>());
+            services.AddHostedService<LearningsBackfillStarter>();
             services.AddSingleton<IHandler>(sp =>
             {
                 var confirm = new ConfirmOptions(owner) { GoogleBooksApiKey = config["GoogleBooks:ApiKey"] };

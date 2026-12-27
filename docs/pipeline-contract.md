@@ -662,9 +662,10 @@ Job kind `learnings-backfill` gives older items their learnings, so a new item i
 - It selects the items of every owner that have a summary, a `text` artifact, a source type with learnings and, of the current handler version, no `learnings` result without `error` and fewer than 3 with `error`, newest first. Inside a batch an article comes before the item that mentions it.
 - It queues for each one `{ "itemId": "<id>", "reason": "reprocess", "fromStep": "learnings", "lane": "knowledge" }`, at most 20 items per batch.
 - `Knowledge:BackfillPerDay` (default 50) per UTC day is one limit for this job and `distil-backfill` together. The count is in worker memory.
-- It queues only while lanes `default` and `media` have no jobs: else the job is released for 5 minutes. So a new capture never waits for it. A usage limit stops it as for any item (D52).
+- It queues only while lanes `default` and `media` have no jobs: else the job is released for 5 minutes. So a new capture never waits for it.
+- A usage limit stops the item job as for any item (D52). While the latest `learnings` result of an item that the backfill queued on this day is `blocked-quota`, the backfill job is released for 5 minutes and queues nothing.
 - One worker process queues an item at most once per UTC day; the list of the day is in worker memory. So a short fault does not use the 3 tries at once. After the third result with `error` only a reprocess runs the item again.
-- The worker queues one at start and once a day, and none when no item is left. A restart loses the list of the day and the daily count, so it can queue an item again while its job still waits, and a failing item can use more than one try on that day. A second run of an item is safe ("Replace"). No user or admin does anything.
+- The job completes at the daily limit and when no item is left. A worker that serves lane `knowledge` queues one at start and once per UTC day, only while lane `knowledge` has no jobs (it checks each 5 minutes), and none when no item is left. So a restart does not queue a second backfill job while the first one still waits. A restart loses the list of the day and the daily count, so it can queue an item again while its job still waits, and a failing item can use more than one try on that day. A second run of an item is safe ("Replace"). No user or admin does anything.
 
 ## Delete a user (D116)
 

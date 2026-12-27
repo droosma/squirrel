@@ -18,7 +18,7 @@ public class DistilBackfillTests
 
     public DistilBackfillTests() => queue = new InMemoryProcessingQueue(time);
 
-    private DistilBackfillJob NewJob() => new(store, store, queue, options, time);
+    private DistilBackfillJob NewJob() => new(store, store, queue, options, new BackfillBudget(options, time), time);
 
     private async Task AddAsync(string id, int day, string? distilVersion = null, string status = "summarised", string? summary = "s")
     {
