@@ -790,16 +790,16 @@ One rule for a run and for a chat turn. The job reads only items that the owner 
 1. The items of the topic (`item-topic`), newest first by `capturedAt`, ties by id ascending (ordinal), at most 30.
 2. A run only: up to 20 more items that `IRecallStore.SearchAsync` finds for the question, with the recall query of an ask ("Asks", **Recall query**) and `limit` 20, without those of step 1, in recall order. With no search word left there is no search.
 3. Per item: the title, at most 1000 characters of the summary, at most 10 claims (oldest first) and the `text` artifact.
-4. All items together are at most 80,000 characters. The room is given in this order, so an item of the topic never loses room to an item from outside it that the question does not name:
-   1. The title, summary and claims of each item that the question names, then of each other item of step 1.
+4. All items together are at most 80,000 characters. The room is given in this order, so an item of the topic never loses room to an item from outside it:
+   1. The title, summary and claims of each item of step 1 that the question names, then of each other item of step 1.
    2. The texts of the named items.
    3. The texts of the other items of step 1.
-   4. The title, summary and claims of the items of step 2 that the question does not name, in recall order.
+   4. The title, summary and claims of the items of step 2, in recall order.
    5. Their texts.
 
    What does not fit is cut to what is left, and an item whose title does not fit is not a source. So inside these parts a long text never pushes out the summary of a later item.
 5. In each of the parts 2, 3 and 5 each text gets the same share of the characters that are left, and what a short text does not use goes to the longer ones, until the 80,000 are used or each text of the part is complete.
-6. The titles of an item are its `displayTitle`, its `title` and its `title` artifact. The question names an item when it holds one of these, case ignored:
+6. Only an item of step 1 can be named. An item of step 2 is never named: no title and no address of it is compared with the question. The titles of an item are its `displayTitle`, its `title` and its `title` artifact. The question names an item when it holds one of these, case ignored:
    - The address of the item (the scheme, a `www.` and a `/` at the end do not count).
    - The words of a whole part of a title, in their order. A ` | `, ` - `, ` – `, ` — `, ` · `, ` / ` or `: ` divides a title into parts. The part has at least two words, and at least three when the question does not hold each part of that title. A part does not count when the question does not hold another part of that title with as many words or more.
 

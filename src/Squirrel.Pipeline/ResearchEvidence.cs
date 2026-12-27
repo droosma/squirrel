@@ -15,33 +15,17 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
     /// <param name="research">The research; only items that its owner can see are read.</param>
     /// <param name="withRecall">A run also searches for items outside the topic. A chat turn does not.</param>
     /// <param name="ct">Cancels the reads.</param>
-    /// <param name="turnQuestion">The question of a chat turn. An item that it names gets its text first, like one that the research question names.</param>
+    /// <param name="turnQuestion">The question of a chat turn. An item of the topic that it names gets its text first, like one that the research question names.</param>
     public async Task<IReadOnlyList<ResearchSource>> ReadAsync(Research research, bool withRecall, CancellationToken ct, string? turnQuestion = null)
     {
         var scope = owners.ScopeFor(new CallerIdentity(research.Owner.Provider, research.Owner.UserId, null));
         var chosen = await TopicItemsAsync(research, scope, ct);
         var topicCount = chosen.Count;
+        // Only the items of the topic can be named, so this comes before recall adds its items.
+        var named = await NamedAsync(chosen, [research.Question, turnQuestion ?? ""], ct);
         if (withRecall)
         {
             chosen.AddRange(await RecallItemsAsync(research.Question, scope, chosen.Select(i => i.Id).ToHashSet(StringComparer.Ordinal), ct));
-        }
-
-        string[] questions = [research.Question, turnQuestion ?? ""];
-        var titles = new List<string?[]>(chosen.Count);
-        foreach (var item in chosen)
-        {
-            titles.Add([item.DisplayTitle, item.Title, await content.ReadAsync(item.Id, Artifacts.Title, ct)]);
-        }
-
-        var named = chosen.Select(item => questions.Any(q => HoldsAddress(q, item.Url))).ToArray();
-        foreach (var question in questions)
-        {
-            var held = titles.Select(t => TitleWordsIn(question, t)).ToList();
-            // Title words that are only a piece of the longer words of another item in the same question do not count. An address always counts.
-            for (var i = 0; i < held.Count; i++)
-            {
-                named[i] |= held[i] is { } n && !held.Any(other => other is not null && other.Length > n.Length && other.Contains(n, StringComparison.Ordinal));
-            }
         }
 
         var left = MaxTotalLength;
@@ -114,10 +98,9 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
             }
         }
 
-        var all = Enumerable.Range(0, chosen.Count).ToList();
-        var first = all.Where(i => named[i]).ToList();
-        var topic = all.Where(i => !named[i] && i < topicCount).ToList();
-        var outside = all.Where(i => !named[i] && i >= topicCount).ToList();
+        var first = Enumerable.Range(0, topicCount).Where(i => named[i]).ToList();
+        var topic = Enumerable.Range(0, topicCount).Where(i => !named[i]).ToList();
+        var outside = Enumerable.Range(topicCount, chosen.Count - topicCount).ToList();
 
         await AddHeadsAsync(first.Concat(topic));
         await AddTextsAsync(first);
@@ -127,6 +110,28 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
 
         var single = first.Count == 1 ? sources[first[0]]?.Id : null;
         return sources.OfType<ResearchSource>().Select(s => s.Id == single ? s with { NamedByQuestion = true } : s).ToList();
+    }
+
+    private async Task<bool[]> NamedAsync(List<CaptureItem> topic, string[] questions, CancellationToken ct)
+    {
+        var titles = new List<string?[]>(topic.Count);
+        foreach (var item in topic)
+        {
+            titles.Add([item.DisplayTitle, item.Title, await content.ReadAsync(item.Id, Artifacts.Title, ct)]);
+        }
+
+        var named = topic.Select(item => questions.Any(q => HoldsAddress(q, item.Url))).ToArray();
+        foreach (var question in questions)
+        {
+            var held = titles.Select(t => TitleWordsIn(question, t)).ToList();
+            // Title words that are only a piece of the longer words of another item in the same question do not count. An address always counts.
+            for (var i = 0; i < held.Count; i++)
+            {
+                named[i] |= held[i] is { } n && !held.Any(other => other is not null && other.Length > n.Length && other.Contains(n, StringComparison.Ordinal));
+            }
+        }
+
+        return named;
     }
 
     private static bool HoldsAddress(string question, string? url)

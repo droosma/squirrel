@@ -557,12 +557,11 @@ public class ResearchRunJobTests
     public async Task ResearchEvidence_does_not_name_an_item_by_the_generic_part_of_its_title(string generic)
     {
         await AddAsync("article", title: PageTitle, text: new string('a', 62_000));
-        await AddAsync("r", inTopic: false, title: generic, text: new string('r', 60_000));
+        await AddAsync("b", title: generic);
 
-        var sources = await Evidence(new FixedRecallStore("r")).ReadAsync(await StartAsync(Measured), withRecall: true, Ct);
+        var sources = await Evidence().ReadAsync(await StartAsync(Measured), withRecall: false, Ct);
 
         Assert.Equal(["article"], sources.Where(s => s.NamedByQuestion).Select(s => s.Id));
-        Assert.Null(sources[0].TextCut);
     }
 
     [Fact]
@@ -631,16 +630,33 @@ public class ResearchRunJobTests
     }
 
     [Fact]
-    public async Task ResearchEvidence_gives_a_named_item_of_recall_its_text_first_and_keeps_the_order()
+    public async Task ResearchEvidence_gives_a_named_item_of_the_topic_its_text_first_and_keeps_the_order()
     {
-        await AddAsync("a", text: new string('a', 70_000));
-        await AddAsync("r", inTopic: false, title: "Alpha beta", text: new string('r', 30_000));
+        await AddAsync("a", text: new string('a', 70_000), capturedAt: "2026-11-29T11:00:00.000Z");
+        await AddAsync("b", title: "Alpha beta", text: new string('b', 30_000));
 
-        var sources = await Evidence(new FixedRecallStore("r")).ReadAsync(await StartAsync("What is alpha beta?"), withRecall: true, Ct);
+        var sources = await Evidence().ReadAsync(await StartAsync("What is alpha beta?"), withRecall: false, Ct);
 
-        Assert.Equal(["a", "r"], sources.Select(s => s.Id));
+        Assert.Equal(["a", "b"], sources.Select(s => s.Id));
         Assert.Equal((30_000, true), (sources[1].Text!.Length, sources[1].NamedByQuestion));
         Assert.NotNull(sources[0].TextCut);
+    }
+
+    [Theory]
+    [InlineData("Claude Code", null)]
+    [InlineData(Measured, null)]
+    [InlineData("Release notes", "https://a.io/blog")]
+    public async Task ResearchEvidence_never_names_an_item_of_recall(string title, string? url)
+    {
+        await AddAsync("a", text: new string('a', 62_000));
+        await AddAsync("b", text: new string('b', 10_000));
+        await AddAsync("r", inTopic: false, title: title, url: url, text: new string('r', 60_000));
+
+        var sources = await Evidence(new FixedRecallStore("r")).ReadAsync(await StartAsync($"{Measured} See a.io/blog"), withRecall: true, Ct);
+
+        Assert.Equal(["a", "b", "r"], sources.Select(s => s.Id));
+        Assert.All(sources.Take(2), s => Assert.Null(s.TextCut));
+        Assert.DoesNotContain(sources, s => s.NamedByQuestion);
     }
 
     [Fact]
