@@ -12,6 +12,7 @@ public class SettingsCatalogueTests
     {
         Assert.Equal(
             [
+                "proxyAddress ProxyAddress False",
                 "publicAddress PublicAddress False",
                 "microsoft.clientId Auth:Microsoft:ClientId False",
                 "microsoft.clientSecret Auth:Microsoft:ClientSecret True",
