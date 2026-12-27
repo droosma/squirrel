@@ -130,7 +130,7 @@ public class ResearchChatJobTests
         await AddAsync("a");
         await AddAsync("b");
         await store.SaveAsync("a", Artifacts.Text, new string('a', 70_000), Ct);
-        await store.SaveAsync("b", Artifacts.Text, new string('b', 70_000), Ct);
+        await store.SaveAsync("b", Artifacts.Text, new string('b', 62_000), Ct);
         Assert.True(await research.RequestRunAsync(current.Id, Ct));
         var run = (await research.BeginRunAsync(current.Id, Ct))!.Value;
         await research.FinishRunAsync(current.Id, run,
@@ -140,7 +140,7 @@ public class ResearchChatJobTests
 
         var stdin = Assert.Single(cli.Calls).Stdin;
         var named = Block(stdin, "SOURCES").EnumerateArray().Single(s => s.GetProperty("id").GetString() == "b");
-        Assert.Equal(70_000, named.GetProperty("text").GetString()!.Length);
+        Assert.Equal(62_000, named.GetProperty("text").GetString()!.Length);
         Assert.Equal("It is light.", Block(stdin, "PAGE").GetProperty("findings")[0].GetProperty("why").GetString());
     }
 

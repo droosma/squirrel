@@ -476,7 +476,7 @@ public class ResearchRunJobTests
     [InlineData("What are the Claude Code practices?", false)]
     public async Task ResearchEvidence_gives_an_item_that_the_question_names_its_text_first(string question, bool named)
     {
-        await AddAsync("a", text: new string('a', 70_000), title: "Rethinking Claude Code best practices | Claude",
+        await AddAsync("a", text: new string('a', 62_000), title: "Rethinking Claude Code best practices | Claude",
             url: "https://www.claude.dev/blog/rethinking/", capturedAt: "2026-11-29T09:00:00.000Z");
         await AddAsync("b", text: new string('b', 70_000));
         var started = await StartAsync(question);
@@ -487,7 +487,7 @@ public class ResearchRunJobTests
         foreach (var read in new[] { sources, turn })
         {
             Assert.Equal(["b", "a"], read.Select(s => s.Id));
-            Assert.Equal(named, read[1].Text!.Length == 70_000);
+            Assert.Equal(named, read[1].Text!.Length == 62_000);
             Assert.Equal(named, read[1].TextCut is null);
         }
     }
@@ -688,14 +688,17 @@ public class ResearchRunJobTests
         Assert.Equal(2, cli.Calls.Count);
         var nonces = cli.Calls.Select(c => System.Text.RegularExpressions.Regex.Match(c.Stdin, "^<<<QUESTION-([^ ]+) START>>>").Groups[1].Value).ToList();
         Assert.NotEqual(nonces[0], nonces[1]);
-        Assert.Equal(cli.Calls[0].Stdin.Replace(nonces[0], nonces[1]), cli.Calls[1].Stdin);
-        Assert.Equal(SummaryPrompt.Arguments("", ResearchPrompt.FindingsRequest, ResearchPrompt.Schema, ResearchPrompt.SystemPrompt), cli.Calls[1].Arguments);
+        Assert.Equal(
+            cli.Calls[0].Stdin.Replace(nonces[0], nonces[1])
+                + ResearchPrompt.Block("EARLIERANSWER", """{"answer":"The list is (1) x [1].","citations":["a"]}""", nonces[1]),
+            cli.Calls[1].Stdin);
+        Assert.Equal(SummaryPrompt.Arguments("", ResearchPrompt.FindingsRequest, ResearchPrompt.FindingsSchema, ResearchPrompt.SystemPrompt), cli.Calls[1].Arguments);
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task ResearchRun_stores_the_first_answer_when_the_second_call_has_no_finding_either(bool cited)
+    public async Task ResearchRun_takes_the_findings_from_the_first_answer_when_the_second_call_has_none(bool cited)
     {
         await AddAsync("a");
         response = () => cli.Calls.Count == 1 ? Unlisted("First [1].") : cited ? Unlisted("Second [1].") : Answer("No source.");
@@ -704,7 +707,9 @@ public class ResearchRunJobTests
         var done = await RunAsync(started.Id);
 
         Assert.Equal((ResearchStatus.Ready, "First [1]."), (done.Status, done.Answer));
-        Assert.Empty((await research.ListFindingsAsync(Owner, started.Id, Ct))!);
+        var finding = Assert.Single((await research.ListFindingsAsync(Owner, started.Id, Ct))!);
+        Assert.Equal(("First [1].", "one-source", null), (finding.Text, finding.Kind, finding.Why));
+        Assert.Equal(["a"], finding.Citations);
         Assert.Equal(2, cli.Calls.Count);
     }
 
@@ -753,6 +758,60 @@ public class ResearchRunJobTests
         var waiting = await RunAsync(started.Id);
 
         Assert.Equal((ResearchStatus.WaitingQuota, null), (waiting.Status, waiting.Answer));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ResearchEvidence_keeps_a_named_article_whole_beside_29_items_with_full_summaries(int named)
+    {
+        var length = named == 1 ? 62_000 : 40_000;
+        for (var n = 0; n < named; n++)
+        {
+            await AddAsync($"article{n}", title: n == 0 ? "Alpha beta" : "Gamma delta", text: new string('a', length), capturedAt: "2026-11-29T09:00:00.000Z");
+        }
+
+        for (var i = 0; i < 30 - named; i++)
+        {
+            await AddAsync($"s{i:00}", summary: new string('s', 1000), text: new string('s', 5000));
+        }
+
+        var sources = await Evidence().ReadAsync(await StartAsync("Compare alpha beta with gamma delta"), withRecall: false, Ct);
+
+        var articles = sources.Where(s => s.Id.StartsWith('a')).ToList();
+        if (named == 1)
+        {
+            Assert.Equal((62_000, null), (articles[0].Text!.Length, articles[0].TextCut));
+        }
+        else
+        {
+            Assert.All(articles, s => Assert.InRange(s.Text!.Length, 32_480, 32_500));
+        }
+
+        Assert.Equal(80_000, sources.Sum(s => s.Title.Length + (s.Summary?.Length ?? 0) + (s.Text?.Length ?? 0)));
+    }
+
+    [Fact]
+    public async Task ResearchEvidence_holds_a_named_text_to_65000_characters_when_others_need_the_rest()
+    {
+        await AddAsync("a", title: "Alpha beta", text: new string('a', 75_000));
+        await AddAsync("b", text: new string('b', 70_000));
+
+        var sources = await Evidence().ReadAsync(await StartAsync("What is alpha beta?"), withRecall: false, Ct);
+
+        var article = Assert.Single(sources, s => s.Id == "a");
+        Assert.Equal(65_000, article.Title.Length + article.Text!.Length);
+        Assert.Equal(80_000, sources.Sum(s => s.Title.Length + s.Text!.Length));
+    }
+
+    [Fact]
+    public async Task ResearchEvidence_gives_a_named_text_the_room_that_nothing_else_uses()
+    {
+        await AddAsync("a", title: "Alpha beta", text: new string('a', 75_000));
+
+        var source = Assert.Single(await Evidence().ReadAsync(await StartAsync("What is alpha beta?"), withRecall: false, Ct));
+
+        Assert.Equal((75_000, null), (source.Text!.Length, source.TextCut));
     }
 
     [Fact]

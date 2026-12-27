@@ -1,0 +1,1 @@
+- A research with an answer now always has its list of findings. An article that the question names is kept whole, up to 65,000 characters, also in a topic with many items; the other items share the rest. (#960)

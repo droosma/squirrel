@@ -57,14 +57,14 @@ public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore know
         var openQuestions = questions.Select(q => q.Text).ToList();
         var sourceIds = sources.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
         var userQuestions = questions.Where(q => q.Origin == ResearchOrigin.User).Select(q => q.Text).ToList();
-        var (result, ended) = await CallAsync(ResearchPrompt.Request);
-        // An answer with citations and no finding does not fit: one more call, then the result as it is.
+        var (result, ended) = await CallAsync(ResearchPrompt.Request, ResearchPrompt.Schema, null);
+        // An answer with citations and no finding does not fit: one more call, then the findings come from the answer.
         if (result is { Answer: not null, Findings.Count: 0 })
         {
-            var (second, secondEnded) = await CallAsync(ResearchPrompt.FindingsRequest);
+            var (second, secondEnded) = await CallAsync(ResearchPrompt.FindingsRequest, ResearchPrompt.FindingsSchema, result);
             result = second switch
             {
-                { Findings.Count: 0 } => result,
+                { Findings.Count: 0 } => result with { Findings = ResearchPrompt.FindingsFromAnswer(result.Answer, result.Citations) },
                 { Answer: null } => second with { Answer = result.Answer, Citations = result.Citations },
                 _ => second,
             };
@@ -86,11 +86,11 @@ public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore know
         return KindJobResult.Done;
 
         // No result: the run ended here, and the job ends with the given outcome.
-        async Task<(ResearchResult? Result, KindJobResult Ended)> CallAsync(string request)
+        async Task<(ResearchResult? Result, KindJobResult Ended)> CallAsync(string request, string schema, ResearchResult? earlier)
         {
-            var input = ResearchPrompt.Input(current.Question, current.Answer, openQuestions, sources, SummaryPrompt.NewNonce());
+            var input = ResearchPrompt.Input(current.Question, current.Answer, openQuestions, sources, SummaryPrompt.NewNonce(), earlier);
             var output = await cli.RunAsync(
-                SummaryPrompt.Arguments(claude.Model, request, ResearchPrompt.Schema, ResearchPrompt.SystemPrompt), input, claude.Timeout, ct);
+                SummaryPrompt.Arguments(claude.Model, request, schema, ResearchPrompt.SystemPrompt), input, claude.Timeout, ct);
             var envelope = ClaudeOutput.ParseEnvelope(output);
             switch (envelope.Kind)
             {
