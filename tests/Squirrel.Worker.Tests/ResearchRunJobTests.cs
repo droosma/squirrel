@@ -64,10 +64,10 @@ public class ResearchRunJobTests
         new(1, JsonSerializer.Serialize(new { type = "result", is_error = true, result, api_error_status = status }), "");
 
     private async Task AddAsync(string id, bool inTopic = true, ItemOwner? owner = null, string? summary = null, string? text = null,
-        string capturedAt = "2026-11-29T10:00:00.000Z", string? title = null, string? url = null)
+        string capturedAt = "2026-11-29T10:00:00.000Z", string? title = null, string? url = null, bool found = false, string? displayTitle = null)
     {
         var by = owner ?? Me;
-        await store.CreateIfAbsentAsync(Items.New(id) with { Owner = by, Summary = summary, CapturedAt = capturedAt, Title = title ?? "Title " + id, Url = url ?? Items.New(id).Url }, Ct);
+        await store.CreateIfAbsentAsync(Items.New(id) with { Owner = by, Summary = summary, CapturedAt = capturedAt, Title = found ? null : title ?? "Title " + id, DisplayTitle = displayTitle, Url = url ?? Items.New(id).Url }, Ct);
         if (text is not null)
         {
             await store.SaveAsync(id, Artifacts.Text, text, Ct);
@@ -490,6 +490,99 @@ public class ResearchRunJobTests
             Assert.Equal(named, read[1].Text!.Length == 70_000);
             Assert.Equal(named, read[1].TextCut is null);
         }
+    }
+
+    private const string ModelTitle = "Rethinking Claude Code best practices: configure your setup for long-running ses";
+    private const string PageTitle = "Rethinking Claude Code best practices / claude.dev Blog";
+    private const string Measured = "What are the learnings of the blog post Rethinking Claude Code best practices?";
+
+    [Theory]
+    [InlineData(ModelTitle, null)]
+    [InlineData(null, PageTitle)]
+    public async Task ResearchEvidence_reads_the_named_article_of_the_measured_case_in_full(string? displayTitle, string? pageTitle)
+    {
+        // A found item has no captured title.
+        await AddAsync("article", text: new string('a', 62_000), capturedAt: "2026-11-29T09:00:00.000Z", found: true, displayTitle: displayTitle);
+        if (pageTitle is not null)
+        {
+            await store.SaveAsync("article", Artifacts.Title, pageTitle, Ct);
+        }
+
+        for (var i = 0; i < 7; i++)
+        {
+            await AddAsync($"s{i}", summary: "Summary.", text: new string('s', 1000));
+        }
+
+        foreach (var id in new[] { "r1", "r2" })
+        {
+            await AddAsync(id, inTopic: false, summary: new string('r', 1000), text: new string('r', 60_000));
+        }
+
+        var sources = await Evidence(new FixedRecallStore("r1", "r2")).ReadAsync(await StartAsync(Measured), withRecall: true, Ct);
+
+        var named = Assert.Single(sources, s => s.NamedByQuestion);
+        Assert.Equal(("article", 62_000, null), (named.Id, named.Text!.Length, named.TextCut));
+        Assert.All(sources.Where(s => s.Id.StartsWith('s')), s => Assert.Null(s.TextCut));
+        Assert.Equal(10, sources.Count);
+    }
+
+    [Theory]
+    [InlineData("Alpha beta: gamma delta epsilon zeta", "What is alpha beta?", true)]
+    [InlineData("Gamma delta epsilon zeta: alpha beta", "What is alpha beta?", true)]
+    [InlineData("Alpha beta / Some Blog", "What is alpha beta?", true)]
+    [InlineData("Alpha beta gamma delta epsilon", "What is alpha beta gamma?", false)]
+    [InlineData("Alpha beta gamma delta epsilon", "What is alpha beta gamma delta?", true)]
+    [InlineData("Alpha beta gamma delta epsilon", "What is beta gamma delta epsilon?", false)]
+    [InlineData("Alpha beta", "What is alpha beta?", true)]
+    [InlineData("Alpha", "What is alpha?", false)]
+    public async Task ResearchEvidence_knows_a_title_that_the_question_holds(string title, string question, bool named)
+    {
+        await AddAsync("a", title: title);
+
+        var source = Assert.Single(await Evidence().ReadAsync(await StartAsync(question), withRecall: false, Ct));
+
+        Assert.Equal(named, source.NamedByQuestion);
+    }
+
+    [Fact]
+    public async Task ResearchEvidence_gives_the_texts_of_the_topic_room_before_anything_of_recall()
+    {
+        await AddAsync("a", text: new string('a', 50_000));
+        await AddAsync("b", text: new string('b', 50_000));
+        await AddAsync("r", inTopic: false, summary: new string('r', 1000), text: new string('r', 10));
+
+        var sources = await Evidence(new FixedRecallStore("r")).ReadAsync(await StartAsync(), withRecall: true, Ct);
+
+        Assert.Equal(["a", "b"], sources.Select(s => s.Id));
+        Assert.Equal(80_000, sources.Sum(s => s.Title.Length + s.Text!.Length));
+    }
+
+    [Fact]
+    public async Task ResearchEvidence_gives_a_named_item_of_recall_its_text_first_and_keeps_the_order()
+    {
+        await AddAsync("a", text: new string('a', 70_000));
+        await AddAsync("r", inTopic: false, title: "Alpha beta", text: new string('r', 30_000));
+
+        var sources = await Evidence(new FixedRecallStore("r")).ReadAsync(await StartAsync("What is alpha beta?"), withRecall: true, Ct);
+
+        Assert.Equal(["a", "r"], sources.Select(s => s.Id));
+        Assert.Equal((30_000, true), (sources[1].Text!.Length, sources[1].NamedByQuestion));
+        Assert.NotNull(sources[0].TextCut);
+    }
+
+    [Fact]
+    public async Task ResearchRun_tells_the_model_which_source_the_question_names_only_when_it_is_one()
+    {
+        await AddAsync("a", title: "Alpha beta");
+        await AddAsync("b", title: "Gamma delta");
+
+        var started = await StartAsync("What is alpha beta?");
+        await RunAsync(started.Id);
+
+        Assert.Equal(["a"], Sources().Where(s => s.TryGetProperty("namedByQuestion", out var v) && v.GetBoolean()).Select(s => s.GetProperty("id").GetString()));
+
+        var both = await Evidence().ReadAsync(started with { Question = "Alpha beta or gamma delta?" }, withRecall: false, Ct);
+        Assert.DoesNotContain(both, s => s.NamedByQuestion);
     }
 
     [Fact]
