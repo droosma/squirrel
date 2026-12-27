@@ -18,6 +18,7 @@ public static class AdapterServices
     /// InMemory and Postgres also register IReadingQueueStore (D104).
     /// InMemory and Postgres also register IAskStore (D108).
     /// InMemory and Postgres also register IResearchStore (D809).
+    /// InMemory also registers ILearningStore (D928).
     /// InMemory and Postgres also register IUserStore (D113) and IUserDataStore (D116).
     /// InMemory and Postgres also register ISettingsStore (D118).
     /// InMemory and Postgres also register ISetupStore (D124).
@@ -40,6 +41,9 @@ public static class AdapterServices
                 services.AddSingleton<IStepStore>(sp => sp.GetRequiredService<InMemoryCaptureStore>());
                 services.AddSingleton<InMemoryKnowledgeStore>(sp => new InMemoryKnowledgeStore(sp.GetRequiredService<InMemoryCaptureStore>()));
                 services.AddSingleton<IKnowledgeStore>(sp => sp.GetRequiredService<InMemoryKnowledgeStore>());
+                services.AddSingleton<InMemoryLearningStore>(sp => new InMemoryLearningStore(sp.GetRequiredService<InMemoryCaptureStore>(),
+                    sp.GetRequiredService<InMemoryKnowledgeStore>(), sp.GetService<TimeProvider>() ?? TimeProvider.System));
+                services.AddSingleton<ILearningStore>(sp => sp.GetRequiredService<InMemoryLearningStore>());
                 services.AddSingleton<IRecallStore>(sp => new InMemoryRecallStore(sp.GetRequiredService<InMemoryCaptureStore>(), sp.GetRequiredService<InMemoryKnowledgeStore>()));
                 services.AddSingleton<IReadingQueueStore>(sp => new InMemoryReadingQueueStore(sp.GetRequiredService<InMemoryCaptureStore>(),
                     sp.GetRequiredService<InMemoryKnowledgeStore>(), sp.GetService<TimeProvider>() ?? TimeProvider.System));
@@ -55,6 +59,7 @@ public static class AdapterServices
                     sp.GetRequiredService<InMemoryKnowledgeStore>(), (InMemoryReadingQueueStore)sp.GetRequiredService<IReadingQueueStore>(),
                     (InMemoryAskStore)sp.GetRequiredService<IAskStore>(),
                     (InMemoryResearchStore)sp.GetRequiredService<IResearchStore>(), (InMemoryAccessTokenStore)sp.GetRequiredService<IAccessTokenStore>(),
+                    (InMemoryLearningStore)sp.GetRequiredService<ILearningStore>(),
                     sp.GetService<IProcessingQueue>() as InMemoryProcessingQueue));
                 break;
             case "Cosmos":

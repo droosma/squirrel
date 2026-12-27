@@ -572,9 +572,9 @@ New tables only (expand/contract; the previous release ignores them):
 
 | Operation | Effect |
 |---|---|
-| `CandidatesAsync(owner, itemId, texts, limit)` | The learnings to compare with, each once: first those that the item has, then those of items in the same topics (most sources first), then those with a word in common with one of `texts` (the stop words of an ask are left out) |
+| `CandidatesAsync(owner, itemId, texts, limit)` | The learnings to compare with, each once: first those that the item has (by `position`), then those of items in the same topics (most sources first), then those with a word of their `text`, `why` or `how` in common with one of `texts` (the stop words of an ask are left out; most sources first). Equal ones: newest first, then by id |
 | `ReplaceForItemAsync(owner, itemId, entries)` | One step: it takes the item out of its learnings, writes the entries, sets the words of each learning, stores the questions, and only then deletes each learning with no source. An entry is `text`, `why`, `how`, `quote`, `position`, `JoinId` (null: no known learning) and `AskId` (null: no question). See "Replace" |
-| `ListForItemAsync(owner, itemId)` | The learnings of the item |
+| `ListForItemAsync(owner, itemId)` | The learnings of the item, by `position`. Each also has what the item itself says (`text`, `why`, `how`, `quote`, `position`) and `isNew` |
 | `ListAsync(owner, query)` | One page of at most 50, with `total` and `done` (capture contract "GET /api/learnings") |
 | `GetAsync(owner, id)` | The learning with its sources and open questions, or null |
 | `SetDoneAsync(owner, id, done)` | `true` sets `done_at` when it is null; `false` clears it |
@@ -583,9 +583,12 @@ New tables only (expand/contract; the previous release ignores them):
 
 Each operation answers null (a list: empty) for an id of another owner.
 
-**Replace.** An entry with a `JoinId` goes to that learning. An entry without one keeps the learning that the item had with the same `text`, else it makes a new learning. So a second run keeps the id, the tick and the other sources of a learning.
+`ReplaceForItemAsync` returns the learning id of each entry, in the order of the entries. For an item that is gone or of another owner it writes nothing and returns none.
+
+**Replace.** An entry with a `JoinId` goes to that learning. An entry without one keeps the learning where the item had a source with the same `text`, else it makes a new learning. So a second run keeps the id, the tick and the other sources of a learning.
 - A `JoinId` that is gone or of another owner counts as none.
-- A `JoinId` that is in a `different` pair with a learning that the item had is refused: the entry goes to that learning of the item when no other entry takes it, else it counts as none. So a run never undoes a split.
+- A `JoinId` that is one of the learnings that the item had is always accepted, also when it is in a `different` pair with another of them.
+- A `JoinId` of a learning that the item did not have, and that is in a `different` pair with a learning that the item had, is refused: the entry goes to that learning of the item when no other entry takes it, else it counts as none. So a run never undoes a split.
 - Two entries of one call never go to one learning: the first keeps it, the second makes a new one.
 - The `asked` pairs with this `reason_item_id` are removed first. An entry with an `AskId` then stores an `asked` pair of its learning and `AskId`. No pair is stored when the two are one learning, when `AskId` is gone or of another owner, when the pair exists, or when one of the two has 5 open questions.
 
@@ -604,7 +607,7 @@ Each operation answers null (a list: empty) for an id of another owner.
 - **Different** stores the pair as `different`, also when nothing was asked.
 - A pair that is `different` is never asked or joined again by a run.
 
-`ReplaceForItemAsync`, `SplitAsync` and `AnswerAsync` lock the learnings that they touch in the order of their ids.
+`ReplaceForItemAsync`, `SplitAsync`, `AnswerAsync` and the delete of an item lock the learnings that they touch in the order of their ids.
 
 ### Step `learnings`
 
@@ -638,9 +641,9 @@ Checks in code (untrusted model output):
 
 Decision: `same` without doubt joins (`JoinId`). `same` with doubt goes into the second compare call, with only those pairs: `same` again joins (of this call only a pair with an offered `new` and `known` counts, the first of them), anything else asks (`AskId`, a new learning). Every other verdict is a new learning without a question.
 
-**Creator.** The step also stores who made the item: `author` of the `extract` result (`instagram`), the channel in `video.json` (`youtube`) or the show of the episode (`podcast`). `web` has no creator. It is `UpsertEntity` with type `person`, then `AddLink` of kind `created-by`, origin `model`, source item the item.
+**Creator.** The step also stores who made the item: `author` of the `extract` result (`instagram`), the channel in `video.json` (`youtube`) or the show of the episode (`podcast`). `web` has no creator. It is `UpsertEntity` with type `person`, then `AddLink` of kind `created-by`, origin `model`, source item the item. An item has one creator: the step replaces an earlier `created-by` link of the item, so it removes every `created-by` link of the item to another entity before `AddLink`. With no creator name in this run the earlier link stays.
 
-**Writes.** `ItemLearnings` calls `IKnowledgeStore.HoldItem(itemId)` after its last model call, also when it made none. It keeps the hold until its last write (`ReplaceForItemAsync`, `UpsertEntity`, `AddLink`). When `HoldItem` gives null, the step writes nothing.
+**Writes.** `ItemLearnings` calls `IKnowledgeStore.HoldItem(itemId)` after its last model call, also when it made none. It keeps the hold until its last write (`ReplaceForItemAsync`, `UpsertEntity`, the removal of an earlier `created-by` link, `AddLink`). When `HoldItem` gives null, the step writes nothing.
 
 **Failure.** A usage limit and a login failure give `blocked-quota` and `blocked-auth`, as for `distil`; a wait does not count as an attempt (D52). Another error of a call ends the step `done` with `error` and stores no learning, so the learnings of an earlier run stay; a reprocess or the backfill runs it again. A failure of this step never changes the summary of the item, and no failure other than those two changes its status.
 
@@ -658,8 +661,8 @@ Job kind `learnings-backfill` gives older items their learnings, so a new item i
 - It queues for each one `{ "itemId": "<id>", "reason": "reprocess", "fromStep": "learnings", "lane": "knowledge" }`, at most 20 items per batch.
 - `Knowledge:BackfillPerDay` (default 50) per UTC day is one limit for this job and `distil-backfill` together. The count is in worker memory.
 - It queues only while lanes `default` and `media` have no jobs: else the job is released for 5 minutes. So a new capture never waits for it. A usage limit stops it as for any item (D52).
-- It queues an item at most once per UTC day; the list of the day is in worker memory. So a short fault does not use the 3 tries at once. After the third result with `error` only a reprocess runs the item again.
-- The worker queues one at start and once a day, and none when no item is left. A restart does not queue the work of an item twice. No user or admin does anything.
+- One worker process queues an item at most once per UTC day; the list of the day is in worker memory. So a short fault does not use the 3 tries at once. After the third result with `error` only a reprocess runs the item again.
+- The worker queues one at start and once a day, and none when no item is left. A restart loses the list of the day and the daily count, so it can queue an item again while its job still waits, and a failing item can use more than one try on that day. A second run of an item is safe ("Replace"). No user or admin does anything.
 
 ## Delete a user (D116)
 
@@ -900,7 +903,7 @@ One rule for a run and for a chat turn. The job reads only items that the owner 
 
 1. The items of the topic (`item-topic`), newest first by `capturedAt`, ties by id ascending (ordinal), at most 30.
 2. A run only: up to 20 more items that `IRecallStore.SearchAsync` finds for the question, with the recall query of an ask ("Asks", **Recall query**) and `limit` 20, without those of step 1, in recall order. With no search word left there is no search.
-3. Per item: the title, at most 1000 characters of the summary, its learnings (D928) and the `text` artifact. The learnings are its own `text`, `why` and `how` ("Learnings"), at most 12, in the order of `position`. An item without learnings gives at most 10 claims (oldest first) in their place. Sources that share a learning give it with the same `learningId`.
+3. Per item: the title, at most 1000 characters of the summary, its learnings (D928) and the `text` artifact. The learnings are its own `text`, `why` and `how` ("Learnings"), at most 12, in the order of `position`. An item without learnings gives at most 10 claims (oldest first) in their place. The learnings of one item are at most 1,500 characters together: whole learnings in the order of `position`, and the rest is left out. So the title, summary and learnings of all items of step 1 fit, with room left for texts. Sources that share a learning give it with the same `learningId`.
 4. All items together are at most 80,000 characters. The room is given in this order, so an item of the topic never loses room to an item from outside it:
    1. The title, summary and learnings (or claims) of each item of step 1 that the question names, then of each other item of step 1.
    2. The texts of the named items.
@@ -928,7 +931,7 @@ One Claude Code call per job, and a research run can make one more (`research-ru
 - **System prompt.** Use only the sources: no web knowledge and no guess. Write in the language of the question. Cite with `[n]`, where `n` is the position (from 1) of the item id in the `citations` of the same object. Sources with a learning of the same `learningId` agree on it. A source with `textCut` holds only the start of its text: say that a text is incomplete only for such a source, and only when that matters for the question. A source with `namedByQuestion` is the one that the question names: when the question asks about one article, post or video, it is that one. A run: the findings are the main result. When the question asks for learnings, steps, practices, tools or another list, give one finding for each, as many as the sources support, at most 20, each an instruction or a statement that stands alone; the answer is then two or three sentences that say what the list shows, and it does not repeat the list. An answer with citations always has a finding. `why` is the reason for the finding, with no `[n]` marker. Name a disagreement between sources as a finding of kind `disagree` with the sources of both sides; ask only questions that the sources leave open; list in `answeredQuestions` the text of each open question that the sources answer. A chat turn: use the earlier turns only to understand the question; set `answered` to `false` when the sources do not hold the answer; set `kind` to `disagree` when the sources of the answer say different things.
 - **Schema of a run.** `{ "answer": string, "citations": [string], "findings": [{ "text": string, "citations": [string], "kind": "agree" | "one-source" | "disagree", "why": string }], "openQuestions": [string], "answeredQuestions": [string] }`. **Schema of a chat turn.** `{ "answer": string, "citations": [string], "answered": boolean, "kind": "agree" | "one-source" | "disagree" }`. All properties are required, no others.
 - **Citation check.** The check of asks ("Asks", **Citation check**), with the ids of the sources as the valid ids. It applies to each `answer` (at most 1500 characters) and each finding `text` (at most 500), each with its own `citations`.
-- **Checks of a run.** An answer with no citation left becomes null. A finding with no citation left, or with a blank text, is dropped. `agree` and `disagree` need two different real sources, else the kind is `one-source`; `one-source` with two or more becomes `agree`. A cited item with a `mentions` edge to another cited item is not a second real source (D928): a reel and the article that it is about do not agree with each other, and with a third source they can. The first 20 findings that remain are kept. Each `[n]` marker and control character is removed from `why`, and it is cut to 300 characters; a blank or missing one is null. A finding from the chat has no `why`. An open question is cut to 500 characters; a blank one and one that an open question of the user already asks (same text, case ignored) are dropped; the first 6 are kept.
+- **Checks of a run.** An answer with no citation left becomes null. A finding with no citation left, or with a blank text, is dropped. `agree` needs two different real sources and `disagree` two different cited items, else the kind is `one-source`; `one-source` with two or more real sources becomes `agree`. A cited item with a `mentions` edge to another cited item is not a second real source (D928): a reel and the article that it is about do not agree with each other, and with a third source they can. They can disagree. The first 20 findings that remain are kept. Each `[n]` marker and control character is removed from `why`, and it is cut to 300 characters; a blank or missing one is null. A finding from the chat has no `why`. An open question is cut to 500 characters; a blank one and one that an open question of the user already asks (same text, case ignored) are dropped; the first 6 are kept.
 
 ### Quota and failure
 

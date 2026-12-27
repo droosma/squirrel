@@ -743,6 +743,14 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
 
     private static KnowledgeEntity ToEntity(EntityData e) => new(e.Id, e.Type, e.Name, e.Aliases.OrderBy(a => a, StringComparer.Ordinal).ToList(), e.Url, e.Status, e.CheckedAt);
 
+    internal List<KnowledgeLink> LinksOf(KnowledgeOwner owner, string kind)
+    {
+        lock (gate)
+        {
+            return links.Where(l => l.Owner == owner && l.Link.Kind == kind).Select(l => l.Link).ToList();
+        }
+    }
+
     /// <summary>
     /// A scoped, read-only view of the owner's knowledge rows for the recall adapter (InMemoryRecallStore): the topics
     /// of every state, the entities that are not merged (a merged entity is its target, its old names now aliases),

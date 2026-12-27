@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -42,6 +43,22 @@ internal static class KeysetToken
 
     /// <summary>Like <see cref="Decode(CaptureQuery, string)"/>, for the ask list.</summary>
     public static Position DecodeAsks(string token) => Decode(AskFingerprint, token);
+
+    public static string Encode(LearningQuery query, int sources, int links, string createdAt, string id) =>
+        Encode(Fingerprint(query), createdAt, string.Create(CultureInfo.InvariantCulture, $"{sources},{links},{id}"));
+
+    public static (int Sources, int Links, string CreatedAt, string Id) Decode(LearningQuery query, string token)
+    {
+        var position = Decode(Fingerprint(query), token);
+        return position.Id.Split(',', 3) is [var first, var second, { Length: > 0 } id]
+            && int.TryParse(first, NumberStyles.None, CultureInfo.InvariantCulture, out var sources)
+            && int.TryParse(second, NumberStyles.None, CultureInfo.InvariantCulture, out var links)
+            ? (sources, links, CaptureValidator.FormatTimestamp(position.CapturedAt), id)
+            : throw new InvalidContinuationTokenException();
+    }
+
+    private static string Fingerprint(LearningQuery query) =>
+        Hash(JsonSerializer.Serialize(new { learningSort = query.Sort, todo = query.Todo, topicId = query.TopicId }));
 
     private static string Encode(string fingerprint, string at, string id) =>
         Base64Url.EncodeToString(Encoding.UTF8.GetBytes(fingerprint + "|" + at + "|" + id));

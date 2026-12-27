@@ -9,7 +9,10 @@ public abstract class UserDataStoreContract
     protected abstract Task<UserDataStores> EmptyStoresAsync();
 
     protected sealed record UserDataStores(IUserDataStore UserData, ICaptureStore Items, IContentStore Content, IStepStore Steps, IKnowledgeStore Knowledge,
-        IReadingQueueStore ReadingQueue, IAskStore Asks, IResearchStore Research, IAccessTokenStore Tokens, IProcessingQueue Queue);
+        IReadingQueueStore ReadingQueue, IAskStore Asks, IResearchStore Research, IAccessTokenStore Tokens, IProcessingQueue Queue)
+    {
+        public ILearningStore? Learnings { get; init; }
+    }
 
     protected static readonly ItemOwner Gone = new("github", "1");
 
@@ -43,6 +46,10 @@ public abstract class UserDataStoreContract
         Assert.True(await stores.Knowledge.AddLinkAsync(graph, new KnowledgeLink("item-topic", id, topic.Id, "model", id), Ct));
         Assert.NotNull(await stores.Knowledge.AddClaimAsync(graph, id, "A claim.", null, entity.Id, Ct));
         var (run, _) = await stores.Knowledge.RequestDigestRunAsync(graph, Ct);
+        if (stores.Learnings is { } learnings)
+        {
+            await learnings.ReplaceForItemAsync(graph, id, [new LearningEntry("A learning.", "Why.", null, null, 0)], Ct);
+        }
 
         var ask = await stores.Asks.CreateAsync(owner, "What do I know?", Ct);
         await stores.Tokens.CreateAsync(new AccessToken("token-" + owner.Provider, owner.Provider, owner.UserId, "cli", "hash-" + owner.Provider,
@@ -84,6 +91,11 @@ public abstract class UserDataStoreContract
         Assert.NotNull(await stores.Knowledge.GetTopicAsync(graph, filled.TopicId, Ct));
         Assert.NotNull(await stores.Knowledge.GetEntityAsync(graph, filled.EntityId, Ct));
         Assert.Single(await stores.Knowledge.ListClaimsAsync(graph, filled.ItemId, Ct));
+        if (stores.Learnings is { } learnings)
+        {
+            Assert.Single(await learnings.ListForItemAsync(graph, filled.ItemId, Ct));
+        }
+
         Assert.NotEmpty(await stores.Knowledge.NeighboursAsync(graph, KnowledgeModel.Item, filled.ItemId, 1, Ct));
         Assert.NotNull(await stores.Knowledge.GetDigestRunAsync(graph, filled.RunId, Ct));
         Assert.NotNull(await stores.Asks.GetAsync(owner, filled.AskId, Ct));
@@ -155,6 +167,26 @@ public abstract class UserDataStoreContract
         Assert.Empty(await stores.Knowledge.ListClaimsAsync(graph, gone.ItemId, Ct));
         Assert.Empty(await stores.Knowledge.NeighboursAsync(graph, KnowledgeModel.Item, gone.ItemId, 1, Ct));
         Assert.Null(await stores.Knowledge.HoldItemAsync(gone.ItemId, Ct));
+    }
+
+    [Fact]
+    public async Task A_delete_removes_the_learnings_of_the_user_from_items_without_an_owner()
+    {
+        var stores = await EmptyStoresAsync();
+        if (stores.Learnings is not { } learnings)
+        {
+            return;
+        }
+
+        var graph = new KnowledgeOwner(Gone.Provider, Gone.UserId);
+        await stores.Items.CreateIfAbsentAsync(new CaptureItem("free", 2, "https://example.com/free", "Title", null, null, "web", CaptureStatus.Summarised,
+            "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z", "pwa/1", "Summary", [], [], null, "2026-12-01T00:00:00.000Z"), Ct);
+        await learnings.ReplaceForItemAsync(graph, "free", [new LearningEntry("A learning.", "Why.", null, null, 0)], Ct);
+
+        await stores.UserData.DeleteAllAsync(Gone, Ct);
+
+        Assert.NotNull(await stores.Items.GetAsync("free", Ct));
+        Assert.Empty(await learnings.ListForItemAsync(graph, "free", Ct));
     }
 
     [Fact]
