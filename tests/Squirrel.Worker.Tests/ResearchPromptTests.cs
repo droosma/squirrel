@@ -166,6 +166,47 @@ public class ResearchPromptTests
         Assert.Equal("Claude Code returned no research result that fits the schema.", error.Message);
     }
 
+    [Theory]
+    [InlineData(ResearchPrompt.Schema, false)]
+    [InlineData(ResearchPrompt.FindingsSchema, true)]
+    public void The_schema_asks_for_the_findings_before_the_answer(string schema, bool atLeastOne)
+    {
+        using var document = JsonDocument.Parse(schema);
+        var properties = document.RootElement.GetProperty("properties");
+
+        Assert.Equal(["findings", "answer", "citations", "openQuestions", "answeredQuestions"], properties.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(atLeastOne, properties.GetProperty("findings").TryGetProperty("minItems", out var min) && min.GetInt32() == 1);
+    }
+
+    [Fact]
+    public void Each_sentence_of_an_answer_with_a_citation_is_a_finding_with_its_own_numbers()
+    {
+        var findings = ResearchPrompt.FindingsFromAnswer(
+            "No source here. Use e.g. plans [1]. Test it. [2] Both agree [1][2]!\n- A last line [2]", ["a", "b"]);
+
+        Assert.Equal(["Use e.g. plans [1].", "Test it. [1]", "Both agree [1][2]!", "- A last line [1]"], findings.Select(f => f.Text));
+        Assert.Equal(["a", "b", "a,b", "b"], findings.Select(f => string.Join(',', f.Citations)));
+        Assert.Equal(["one-source", "one-source", "agree", "one-source"], findings.Select(f => f.Kind));
+        Assert.All(findings, f => Assert.Null(f.Why));
+    }
+
+    [Fact]
+    public void An_answer_gives_at_most_12_findings()
+    {
+        var findings = ResearchPrompt.FindingsFromAnswer(string.Join(' ', Enumerable.Range(1, 15).Select(i => $"Point {i} [1].")), ["a"]);
+
+        Assert.Equal(Enumerable.Range(1, 12).Select(i => $"Point {i} [1]."), findings.Select(f => f.Text));
+    }
+
+    [Fact]
+    public void A_long_sentence_keeps_a_citation_after_the_cut()
+    {
+        var finding = Assert.Single(ResearchPrompt.FindingsFromAnswer(new string('x', 600) + " [1].", ["a"]));
+
+        Assert.Equal(new string('x', 497) + "[1]", finding.Text);
+        Assert.Equal(["a"], finding.Citations);
+    }
+
     [Fact]
     public void A_failed_call_is_refused() =>
         Assert.Throws<InvalidOperationException>(() => ResearchPrompt.Parse("""{"is_error":true,"result":"boom"}""", Sources, []));

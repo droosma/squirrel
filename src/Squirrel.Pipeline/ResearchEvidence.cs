@@ -11,6 +11,7 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
     public const int MaxSummaryLength = 1000;
     public const int MaxClaims = 10;
     public const int MaxTotalLength = 80_000;
+    public const int MaxNamedLength = 65_000;
 
     /// <param name="research">The research; only items that its owner can see are read.</param>
     /// <param name="withRecall">A run also searches for items outside the topic. A chat turn does not.</param>
@@ -28,7 +29,7 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
             chosen.AddRange(await RecallItemsAsync(research.Question, scope, chosen.Select(i => i.Id).ToHashSet(StringComparer.Ordinal), ct));
         }
 
-        var left = MaxTotalLength;
+        var left = 0;
         string? Cut(string? value)
         {
             if (string.IsNullOrEmpty(value) || left == 0)
@@ -102,11 +103,17 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
         var topic = Enumerable.Range(0, topicCount).Where(i => !named[i]).ToList();
         var outside = Enumerable.Range(topicCount, chosen.Count - topicCount).ToList();
 
-        await AddHeadsAsync(first.Concat(topic));
+        left = MaxNamedLength;
+        await AddHeadsAsync(first);
         await AddTextsAsync(first);
+        left += MaxTotalLength - MaxNamedLength;
+        await AddHeadsAsync(topic);
         await AddTextsAsync(topic);
         await AddHeadsAsync(outside);
         await AddTextsAsync(outside);
+        // A named text that was cut gets what nothing else used.
+        left += first.Sum(i => sources[i]?.Text?.Length ?? 0);
+        await AddTextsAsync(first);
 
         var single = first.Count == 1 ? sources[first[0]]?.Id : null;
         return sources.OfType<ResearchSource>().Select(s => s.Id == single ? s with { NamedByQuestion = true } : s).ToList();
