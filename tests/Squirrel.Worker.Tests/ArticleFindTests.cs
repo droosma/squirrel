@@ -278,6 +278,72 @@ public class ArticleFindTests
         Assert.Equal(("confirmed", 2), (found.Status, found.Facts));
     }
 
+    [Theory]
+    [InlineData("<strong>89</strong>%")]
+    [InlineData("89<!-- -->%")]
+    [InlineData("89&nbsp;%")]
+    public async Task A_percentage_that_the_page_divides_is_found(string percentage)
+    {
+        web.Place(HackerNews);
+        web.Html(Article, $"<html><body><p>Auto mode caught {percentage} of them.</p></body></html>");
+
+        var found = Assert.Single(Results(await RunAsync(new Claude(), Clue(facts: ["auto mode caught 89%"]))));
+
+        Assert.Equal(("confirmed", 1), (found.Status, found.Facts));
+    }
+
+    [Fact]
+    public async Task A_bare_weak_number_does_not_confirm_a_page_of_a_named_site()
+    {
+        web.Place(HackerNews);
+        web.Html(Article, "<html><body><p>Prices rose 5% this year.</p></body></html>");
+
+        var found = Assert.Single(Results(await RunAsync(new Claude(), Clue(["claude.dev"], facts: ["5%"]))));
+
+        Assert.Equal(("guess", 0), (found.Status, found.Facts));
+    }
+
+    [Fact]
+    public async Task A_date_in_the_caption_does_not_replace_the_date_of_the_reel()
+    {
+        captured = "2027-06-01T10:00:00.000Z";
+        await items.CreateIfAbsentAsync(Items.New("reel", url: Reel), Ct);
+        await items.SaveAsync("reel", Artifacts.Html,
+            "<meta property=\"og:description\" content=\"3 likes, 1 comments - sample on December 27, 2026: &quot;The description we wrote on June 1, 2027: ship it&quot;.\">", Ct);
+        web.Place(Feed);
+        web.Html(Article, Fixture("page.html"));
+
+        var found = Assert.Single(Results(await RunAsync(new Claude(), Clue())));
+
+        Assert.Equal("confirmed", found.Status);
+    }
+
+    [Fact]
+    public async Task The_sitemap_is_read_when_the_feed_holds_only_newer_posts()
+    {
+        web.Place(Feed);
+        var posts = string.Concat(Enumerable.Range(1, 10).Select(i => $"<item><title>New {i}</title><link>https://claude.dev/blog/new-{i}/</link><pubDate>2027-03-01</pubDate></item>"));
+        web.Xml("https://claude.dev/rss.xml", $"<rss><channel>{posts}</channel></rss>");
+        web.Place(Sitemap);
+        web.Html(Article, Fixture("page.html"));
+
+        var found = Assert.Single(Results(await RunAsync(new Claude(), Clue(["claude.dev"], []))));
+
+        Assert.Equal(("confirmed", Article), (found.Status, found.Url));
+        Assert.True(web.Requests.Count(r => r.StartsWith("https://claude.dev/", StringComparison.Ordinal) && r != Article) <= ArticleFind.MaxSiteRequests);
+    }
+
+    [Fact]
+    public async Task The_sitemap_is_not_read_when_the_feed_reaches_the_date_of_the_item()
+    {
+        web.Place(Feed);
+        web.Html(Article, Fixture("page.html"));
+
+        await RunAsync(new Claude(), Clue(["claude.dev"], []));
+
+        Assert.DoesNotContain("https://claude.dev/sitemap.xml", web.Requests);
+    }
+
     [Fact]
     public async Task A_sitemap_index_that_names_the_www_host_is_read()
     {
@@ -386,6 +452,13 @@ public class ArticleFindTests
     [InlineData("Anthropic", "Anthropic wrote this.", 0)]
     [InlineData("3", "There are 3 things.", 0)]
     [InlineData("89% caught", "Caught: 8900 things, 189% of them.", 0)]
+    [InlineData("89% caught", "Caught: 89 % of them.", 1)]
+    [InlineData("89% caught", "Caught: 89\u00a0% of them.", 1)]
+    [InlineData("89 % caught", "Caught: 89% of them.", 1)]
+    [InlineData("5%", "It is 5% there.", 0)]
+    [InlineData("3.5", "It is 3.5 there.", 0)]
+    [InlineData("10%", "It is 10% there.", 1)]
+    [InlineData("5% of commands", "It is 5% of commands.", 1)]
     public void A_fact_counts_only_when_the_page_has_it(string fact, string page, int count) =>
         Assert.Equal(count, ArticleFind.FindFacts(page, Clue(facts: [fact])).Count);
 

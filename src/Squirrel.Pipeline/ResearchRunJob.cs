@@ -54,7 +54,7 @@ public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore know
         }
 
         var questions = await research.ListQuestionsAsync(current.Owner, current.Id, ct) ?? [];
-        var input = ResearchPrompt.Input(current.Question, current.Answer, questions.Select(q => q.Text).ToList(), sources, SummaryPrompt.NewNonce());
+        var openQuestions = questions.Select(q => q.Text).ToList();
         var sourceIds = sources.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
         var userQuestions = questions.Where(q => q.Origin == ResearchOrigin.User).Select(q => q.Text).ToList();
         var (result, ended) = await CallAsync(ResearchPrompt.Request);
@@ -88,6 +88,7 @@ public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore know
         // No result: the run ended here, and the job ends with the given outcome.
         async Task<(ResearchResult? Result, KindJobResult Ended)> CallAsync(string request)
         {
+            var input = ResearchPrompt.Input(current.Question, current.Answer, openQuestions, sources, SummaryPrompt.NewNonce());
             var output = await cli.RunAsync(
                 SummaryPrompt.Arguments(claude.Model, request, ResearchPrompt.Schema, ResearchPrompt.SystemPrompt), input, claude.Timeout, ct);
             var envelope = ClaudeOutput.ParseEnvelope(output);
