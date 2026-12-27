@@ -10,8 +10,11 @@ public sealed record Research(string Id, KnowledgeOwner Owner, string TopicId, s
     string? Answer, IReadOnlyList<string> Citations, string CreatedAt, string? UpdatedAt, string? Error,
     bool Web, string? NextLookAt, int Changes);
 
-/// <summary>A statement with its sources. <see cref="Kind"/> is one of <see cref="FindingKind"/>, <see cref="Origin"/> one of <see cref="ResearchOrigin"/>.</summary>
-public sealed record ResearchFinding(string Id, string Text, IReadOnlyList<string> Citations, string Kind, string Origin);
+/// <summary>
+/// A statement with its sources. <see cref="Kind"/> is one of <see cref="FindingKind"/>, <see cref="Origin"/> one of <see cref="ResearchOrigin"/>.
+/// <see cref="Why"/> is the reason for it, or null.
+/// </summary>
+public sealed record ResearchFinding(string Id, string Text, IReadOnlyList<string> Citations, string Kind, string Origin, string? Why = null);
 
 /// <summary>
 /// An open question. <see cref="Origin"/> is <see cref="ResearchOrigin.Model"/> or <see cref="ResearchOrigin.User"/>,
@@ -54,7 +57,7 @@ public sealed record ResearchMessage(string Id, string ResearchId, string Questi
     IReadOnlyList<string> Citations, bool? Answered, string? KeptFindingId, string CreatedAt, string? Error);
 
 /// <summary>A finding as a run made it.</summary>
-public sealed record ResearchResultFinding(string Text, IReadOnlyList<string> Citations, string Kind);
+public sealed record ResearchResultFinding(string Text, IReadOnlyList<string> Citations, string Kind, string? Why = null);
 
 /// <summary>What a run writes, after the checks of the job (docs/pipeline-contract.md "Prompt rules").</summary>
 public sealed record ResearchResult(string? Answer, IReadOnlyList<string> Citations, IReadOnlyList<ResearchResultFinding> Findings,

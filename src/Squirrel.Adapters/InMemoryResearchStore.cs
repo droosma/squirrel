@@ -225,7 +225,7 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
             };
             entry.Findings =
             [
-                .. result.Findings.Select(f => new ResearchFinding(NewId(), f.Text, [.. f.Citations], f.Kind, ResearchOrigin.Model)),
+                .. result.Findings.Select(f => new ResearchFinding(NewId(), f.Text, [.. f.Citations], f.Kind, ResearchOrigin.Model, f.Why)),
                 .. entry.Findings.Where(f => f.Origin != ResearchOrigin.Model),
             ];
             var answered = result.AnsweredQuestions.ToHashSet(StringComparer.Ordinal);

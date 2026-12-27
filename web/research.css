@@ -59,6 +59,7 @@
 .finds, .open-questions { list-style: none; margin: 0; padding: 0; }
 .finds li, .open-questions li { padding: 0.75rem 0; border-top: 1px solid var(--border); }
 .finds li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; }
+#research .finds .why { margin-top: 0.25rem; color: var(--muted); }
 /* In the middle of the first line of the finding. */
 .finds .gem { align-self: start; justify-content: center; height: 2em; }
 :is(.finds, .open-questions) li:first-child { border: 0; padding-top: 0; }

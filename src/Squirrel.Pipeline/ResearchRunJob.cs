@@ -54,25 +54,23 @@ public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore know
         }
 
         var questions = await research.ListQuestionsAsync(current.Owner, current.Id, ct) ?? [];
-        var output = await cli.RunAsync(
-            SummaryPrompt.Arguments(claude.Model, ResearchPrompt.Request, ResearchPrompt.Schema, ResearchPrompt.SystemPrompt),
-            ResearchPrompt.Input(current.Question, current.Answer, questions.Select(q => q.Text).ToList(), sources, SummaryPrompt.NewNonce()),
-            claude.Timeout, ct);
-        var envelope = ClaudeOutput.ParseEnvelope(output);
-        switch (envelope.Kind)
+        var input = ResearchPrompt.Input(current.Question, current.Answer, questions.Select(q => q.Text).ToList(), sources, SummaryPrompt.NewNonce());
+        var sourceIds = sources.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
+        var userQuestions = questions.Where(q => q.Origin == ResearchOrigin.User).Select(q => q.Text).ToList();
+        var (result, ended) = await CallAsync(ResearchPrompt.Request);
+        // An answer with citations and no finding does not fit: one more call, then the result as it is.
+        if (result is { Answer: not null, Findings.Count: 0 })
         {
-            case ClaudeOutputKind.QuotaLimit:
-                await research.WaitRunAsync(current.Id, run, ct);
-                return KindJobResult.BlockedQuota;
-            case ClaudeOutputKind.AuthFailure:
-                await FailAsync(current.Id, envelope.Error!, run, ct);
-                return KindJobResult.Done;
-            case ClaudeOutputKind.Error:
-                throw new InvalidOperationException(envelope.Error);
+            var (second, secondEnded) = await CallAsync(ResearchPrompt.FindingsRequest);
+            result = second is { Findings.Count: 0 } ? result : second;
+            ended = secondEnded;
         }
 
-        var result = ResearchPrompt.Parse(output.Stdout, sources.Select(s => s.Id).ToHashSet(StringComparer.Ordinal),
-            questions.Where(q => q.Origin == ResearchOrigin.User).Select(q => q.Text).ToList());
+        if (result is null)
+        {
+            return ended;
+        }
+
         // The store refuses a link that exists, so only the items that are new to the topic join it.
         foreach (var id in result.Citations.Concat(result.Findings.SelectMany(f => f.Citations)).Distinct(StringComparer.Ordinal))
         {
@@ -81,6 +79,27 @@ public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore know
 
         await FinishAsync(current, run, result, ct);
         return KindJobResult.Done;
+
+        // No result: the run ended here, and the job ends with the given outcome.
+        async Task<(ResearchResult? Result, KindJobResult Ended)> CallAsync(string request)
+        {
+            var output = await cli.RunAsync(
+                SummaryPrompt.Arguments(claude.Model, request, ResearchPrompt.Schema, ResearchPrompt.SystemPrompt), input, claude.Timeout, ct);
+            var envelope = ClaudeOutput.ParseEnvelope(output);
+            switch (envelope.Kind)
+            {
+                case ClaudeOutputKind.QuotaLimit:
+                    await research.WaitRunAsync(current.Id, run, ct);
+                    return (null, KindJobResult.BlockedQuota);
+                case ClaudeOutputKind.AuthFailure:
+                    await FailAsync(current.Id, envelope.Error!, run, ct);
+                    return (null, KindJobResult.Done);
+                case ClaudeOutputKind.Error:
+                    throw new InvalidOperationException(envelope.Error);
+            }
+
+            return (ResearchPrompt.Parse(output.Stdout, sourceIds, userQuestions), KindJobResult.Done);
+        }
     }
 
     private async Task FinishAsync(Research current, int run, ResearchResult result, CancellationToken ct)

@@ -1,0 +1,1 @@
+- Research reads long sources in full when there is room, and gives a question for learnings, steps or tools a list of up to 20 findings, each with its reason and its source. (#911)
