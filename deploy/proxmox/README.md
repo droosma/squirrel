@@ -123,6 +123,15 @@ A bad value stays in its box with the reason. Nothing changes on the host before
 Before the first screen, the script asks only for what it cannot find, for example the nginx address. While it installs, it
 writes the output to `/tmp/squirrel-install-<random>.log`. The setup key is not in that log. When the install fails, the
 screen shows the last lines of the log and how to remove the container. At the end, the setup link stays in the terminal.
+The line under the steps shows only the steps of Squirrel.
+
+### The end of an install or an update
+
+Above the setup link, you see **Everything went well.** or **Installed. <n> things to know:**, with one line for each thing:
+what it is, and what to do or that there is nothing to do. A message without its own text is shown as it is. The next line
+names the log. The text install shows the same, and `update` ends in the same way (**Updated.**, log
+`/var/log/squirrel/update.log`). `squirrel-status` shows in its `open:` lines what is still open, for example a missing
+yt-dlp.
 
 The menu needs only `bash`, `stty` and, when it is there, `tput`. You get text questions in its place when the terminal
 has no cursor control (`TERM=dumb`) or is smaller than 60 by 18. `NO_COLOR` turns the colors off. Without a UTF-8 locale,

@@ -1,0 +1,1 @@
+- An install on Proxmox and an `update` now end with "Everything went well." or a short list of what to do, and name the log. The false yt-dlp and language warnings are gone, and `squirrel-status` shows what is still open. (#913)
