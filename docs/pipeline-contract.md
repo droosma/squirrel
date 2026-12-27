@@ -600,7 +600,7 @@ Each operation answers null (a list: empty) for an id of another owner.
 ### Split, same and different
 
 - **Split** makes a new learning from the source of `itemId`: it has the words of that source, is not ticked, and the two are stored as `different`. The other learning gets new words. It is refused with `last-source` when the item is the only source.
-- **Same** joins two learnings: `id` stays and `otherId` goes. The sources move; when an item is a source of both, one source stays, that of `id`, with the earlier `added_at`. `done_at` stays when both have it, else it is null. The pairs of `otherId` move to `id`; a pair of the two is removed, and of two equal pairs a `different` one wins. The words are set again. It also works for a `different` pair: the last answer of the owner counts.
+- **Same** joins two learnings: `id` stays and `otherId` goes. The sources move; when an item is a source of both, one source stays, that of `id`, with the earlier `added_at`. `done_at` stays when both have it, else it is null. The pairs of `otherId` move to `id`; a pair of the two is removed, and of two equal pairs a `different` one wins. The words are set again. When `id` then has more than 5 `asked` pairs, pairs that came from `otherId` are removed until 5 are left, the one with the highest id of the other learning first (ordinal). It also works for a `different` pair: the last answer of the owner counts.
 - **Different** stores the pair as `different`, also when nothing was asked.
 - A pair that is `different` is never asked or joined again by a run.
 
@@ -632,13 +632,17 @@ Checks in code (untrusted model output):
 | `quote` that is not in the text (spaces and case ignored) | null |
 | More learnings than the limit of the source type | The rest is cut |
 | An id that was not offered | The verdict counts as `none` |
+| A `new` id with more than one pair | One pair counts: the first `same` without doubt, else the first `same` with doubt, else none of them is `same` |
+| A `new` id with no pair | It counts as `none` |
 | Two entries with the same known learning | The first keeps it, the second is a new one |
 
-Decision: `same` without doubt joins (`JoinId`). `same` with doubt goes into the second compare call, with only those pairs: `same` again joins, anything else asks (`AskId`, a new learning). Every other verdict is a new learning without a question.
+Decision: `same` without doubt joins (`JoinId`). `same` with doubt goes into the second compare call, with only those pairs: `same` again joins (of this call only a pair with an offered `new` and `known` counts, the first of them), anything else asks (`AskId`, a new learning). Every other verdict is a new learning without a question.
 
 **Creator.** The step also stores who made the item: `author` of the `extract` result (`instagram`), the channel in `video.json` (`youtube`) or the show of the episode (`podcast`). `web` has no creator. It is `UpsertEntity` with type `person`, then `AddLink` of kind `created-by`, origin `model`, source item the item.
 
-**Failure.** A usage limit and a login failure give `blocked-quota` and `blocked-auth`, as for `distil`; a wait does not count as an attempt (D52). Another error of a call ends the step `done` with `error` and stores no learning; a reprocess runs it again. A failure of this step never changes the summary of the item, and no failure other than those two changes its status.
+**Writes.** `ItemLearnings` calls `IKnowledgeStore.HoldItem(itemId)` after its last model call, also when it made none. It keeps the hold until its last write (`ReplaceForItemAsync`, `UpsertEntity`, `AddLink`). When `HoldItem` gives null, the step writes nothing.
+
+**Failure.** A usage limit and a login failure give `blocked-quota` and `blocked-auth`, as for `distil`; a wait does not count as an attempt (D52). Another error of a call ends the step `done` with `error` and stores no learning, so the learnings of an earlier run stay; a reprocess or the backfill runs it again. A failure of this step never changes the summary of the item, and no failure other than those two changes its status.
 
 `POST /api/captures/{id}/reprocess` with `fromStep` `learnings` queues the job in lane `knowledge`.
 
@@ -650,10 +654,11 @@ Job kind `learnings-backfill` gives older items their learnings, so a new item i
 { "itemId": "learnings-backfill", "reason": "sweep", "kind": "learnings-backfill", "lane": "knowledge" }
 ```
 
-- It selects the items of every owner that have a summary, a `text` artifact, a source type with learnings and no `learnings` result of the current handler version, newest first. Inside a batch an article comes before the item that mentions it.
+- It selects the items of every owner that have a summary, a `text` artifact, a source type with learnings and, of the current handler version, no `learnings` result without `error` and fewer than 3 with `error`, newest first. Inside a batch an article comes before the item that mentions it.
 - It queues for each one `{ "itemId": "<id>", "reason": "reprocess", "fromStep": "learnings", "lane": "knowledge" }`, at most 20 items per batch.
 - `Knowledge:BackfillPerDay` (default 50) per UTC day is one limit for this job and `distil-backfill` together. The count is in worker memory.
 - It queues only while lanes `default` and `media` have no jobs: else the job is released for 5 minutes. So a new capture never waits for it. A usage limit stops it as for any item (D52).
+- It queues an item at most once per UTC day; the list of the day is in worker memory. So a short fault does not use the 3 tries at once. After the third result with `error` only a reprocess runs the item again.
 - The worker queues one at start and once a day, and none when no item is left. A restart does not queue the work of an item twice. No user or admin does anything.
 
 ## Delete a user (D116)
@@ -662,7 +667,7 @@ Port `IUserDataStore` in Core: one operation, `DeleteAll(owner)`. Self-hosted ta
 
 It deletes everything that `owner` owns: the captures with their contents and steps, the reading queue entries, asks, research with its findings, open questions, messages, suggestions and looks, learnings with their sources and pairs, topics, entities with their aliases, claims, links, digest runs and access tokens. It also deletes the queue jobs, poisoned ones too, of these captures (pipeline runs), asks (`ask`), research (`research-run`), research messages (`research-chat`), looks (`research-look`) and digest runs (`topic-digest`). The PostgreSQL adapter does this in one transaction: after a failure nothing is deleted. Items with no owner and the data of other users stay. It does not delete the user row; the caller does that after it (capture contract "DELETE /api/users/{provider}/{userId}").
 
-A job of the user that runs during the delete finds no item, ask, research, message or run and ends without writing. Topics and entities hang on no item, so `distil` holds its item while it writes: after its model calls it calls `IKnowledgeStore.HoldItem(itemId)` and keeps the hold until its last write. `HoldItem` gives null when the item is gone, and `distil` then writes nothing. `DeleteAll` waits until the holds on the owner's items are released, and then also deletes what was written under them; a `HoldItem` that runs during the delete waits for it and gives null. The PostgreSQL adapter holds a `FOR KEY SHARE` row lock on the capture in a transaction of its own, and `DeleteAll` first locks the owner's captures `FOR UPDATE`. The in-memory adapter has one lock, so its holds and deletes run one at a time.
+A job of the user that runs during the delete finds no item, ask, research, message or run and ends without writing. Topics and entities hang on no item, so `distil` and `learnings` hold their item while they write. After its model calls `distil` calls `IKnowledgeStore.HoldItem(itemId)` and keeps the hold until its last write. `HoldItem` gives null when the item is gone, and `distil` then writes nothing. `learnings` does the same ("Writes" in "Step `learnings`"). `DeleteAll` waits until the holds on the owner's items are released, and then also deletes what was written under them; a `HoldItem` that runs during the delete waits for it and gives null. The PostgreSQL adapter holds a `FOR KEY SHARE` row lock on the capture in a transaction of its own, and `DeleteAll` first locks the owner's captures `FOR UPDATE`. The in-memory adapter has one lock, so its holds and deletes run one at a time.
 
 ## Recall store (D102, D103)
 
