@@ -213,7 +213,7 @@ public class ArticleFindTests
         var found = Assert.Single(Results(outcome));
         Assert.Equal(("confirmed", Article, 4, 2), (found.Status, found.Url, found.Facts, Calls(outcome)));
         Assert.Equal(["claw.dev", "claude.dev"], Hosts().Take(2));
-        Assert.Equal(["claw.dev", "claude.dev", "claudecode.dev", "anthropic.dev", "anthropic.com", "claude.com"], Queries());
+        Assert.Equal(["claw.dev", "claude.dev", "claudecode.dev", "anthropic.dev", "anthropic.com", "Anthropic article auto mode dangerous commands 14% 89%"], Queries());
     }
 
     [Fact]
@@ -293,6 +293,90 @@ public class ArticleFindTests
     }
 
     [Fact]
+    public async Task A_named_site_with_a_heard_ending_is_no_made_host_and_is_read_in_full()
+    {
+        const string Post = "https://claude.com/blog/rethinking-claude-code-best-practices/";
+        web.Answers["https://claude.com/"] = () => new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri("https://claude.example/") } };
+        web.Html("https://claude.example/", "<html></html>");
+        web.Xml("https://claude.com/sitemap.xml", $"<urlset><url><loc>{Post}</loc></url></urlset>");
+        web.Html(Post, Fixture("page.html"));
+
+        var found = Assert.Single(Results(await RunAsync(new Claude(), Measured(heard: ["cloud.com"], sites: ["claude.com"]))));
+
+        Assert.Equal(("confirmed", Post), (found.Status, found.Url));
+    }
+
+    [Fact]
+    public async Task Parked_made_hosts_leave_requests_for_a_named_site()
+    {
+        foreach (var host in new[] { "claw.dev", "claw.io", "claude.dev", "claude.io", "claudecode.dev", "claudecode.io" })
+        {
+            foreach (var path in new[] { "", "blog", "sitemap.xml" })
+            {
+                web.Html($"https://{host}/{path}", "<html><body>This domain is for sale.</body></html>");
+            }
+        }
+
+        await RunAsync(new Claude(), Measured(heard: ["claw.dev", "claw.io"]));
+
+        Assert.Equal(3, web.Requests.Count(r => r.StartsWith("https://anthropic.com/", StringComparison.Ordinal)));
+        Assert.Contains("https://claudecode.io/", web.Requests);
+    }
+
+    [Fact]
+    public async Task An_ending_of_two_labels_is_kept_whole()
+    {
+        await RunAsync(new Claude(), Measured(heard: ["gardian.co.uk"], sites: ["bbc.co.uk"]) with { Names = ["Guardian"], Publisher = "Guardian" });
+
+        Assert.Equal(["gardian.co.uk", "guardian.co.uk", "bbc.co.uk"], Hosts());
+    }
+
+    [Fact]
+    public async Task Each_article_gets_made_hosts_and_only_an_open_one_has_a_second_round()
+    {
+        const string Second = "https://globex.io/blog/rethinking-widgets/";
+        web.Place(Feed);
+        web.Html(Article, Fixture("page.html"));
+        web.Xml("https://globex.io/sitemap.xml", $"<urlset><url><loc>{Second}</loc></url></urlset>");
+        web.Html(Second, "<html><body><p>Widgets grew 40% with 900 users.</p></body></html>");
+        var claude = new Claude();
+
+        var outcome = await RunAsync(claude,
+            Measured(heard: ["claude.dev"], sites: ["a.com", "b.com", "c.com"]),
+            new ArticleClue("Widgets", "Globex", ["globex.com"], [], ["widgets grew 40%", "900 users"], ["globx.io"], []));
+
+        Assert.Equal([("confirmed", Article), ("confirmed", Second)], Results(outcome).Select(f => (f.Status, f.Url!)));
+        Assert.Equal(4, Calls(outcome));
+        Assert.Equal(["claude.dev", "globx.io", "globex.io", "globex.com"], Hosts());
+        Assert.Empty(claude.Calls[2].Input.GetProperty("articles")[0].GetProperty("candidates").EnumerateArray());
+    }
+
+    [Fact]
+    public void The_time_for_sites_is_part_of_the_configuration()
+    {
+        var step = new ArticleFind(null!, null!, null!, null!, items, new ClaudeOptions(), NullLogger<ArticleFind>.Instance) { SiteTime = TimeSpan.FromSeconds(5) };
+
+        Assert.Contains("siteSeconds=5\n", step.Configuration);
+    }
+
+    [Fact]
+    public async Task A_failure_that_arrives_after_the_time_for_sites_does_not_fail_the_step()
+    {
+        siteTime = TimeSpan.FromMilliseconds(50);
+        web.Answers["https://claw.dev/"] = () =>
+        {
+            Thread.Sleep(200);
+            throw new IOException("Connection reset.");
+        };
+        web.Place(HackerNews);
+        web.Html(Article, Fixture("page.html"));
+
+        var found = Assert.Single(Results(await RunAsync(new Claude(), Clue(["claw.dev"]))));
+
+        Assert.Equal("confirmed", found.Status);
+    }
+
+    [Fact]
     public async Task All_sites_together_get_at_most_sixteen_requests()
     {
         await RunAsync(new Claude(), Clue(["a.dev", "b.dev", "c.dev"], []), Clue(["d.dev", "e.dev", "f.dev"], []));
@@ -327,7 +411,7 @@ public class ArticleFindTests
 
         var queries = web.Requests.Where(r => r.StartsWith("https://hn.algolia.com/api/v1/search_by_date?", StringComparison.Ordinal))
             .Select(r => Regex.Match(r, "query=([^&]*)").Groups[1].Value);
-        Assert.Equal(["a.dev", "d.dev", "b.dev", "e.dev", "c.dev", "f.dev"], queries);
+        Assert.Equal(["a.dev", "d.dev", "b.dev", "e.dev", "c.dev", "one"], queries);
     }
 
     [Fact]

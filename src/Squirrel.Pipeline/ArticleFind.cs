@@ -36,6 +36,8 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
     public const int MaxMadeHosts = 4;
     public const int MaxAllSiteRequests = 16;
 
+    /// <summary>The start page, the blog index and the sitemap.</summary>
+    private const int NamedSiteRequests = 3;
     private const int MaxTitle = 200;
     private const int MaxDescription = 300;
     private const int StartChars = 1500;
@@ -54,7 +56,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
     public string Version => "3";
 
     public string Configuration => string.Create(CultureInfo.InvariantCulture,
-        $"model={options.Model}\nconfirm={ConfirmThreshold}\nguess={GuessThreshold}\ncandidates={MaxCandidates}\nage={MaxAgeDays}\nsiteRequests={MaxSiteRequests}\nallSiteRequests={MaxAllSiteRequests}\nmadeHosts={MaxMadeHosts}\nsearchRequests={MaxSearchRequests}\n")
+        $"model={options.Model}\nconfirm={ConfirmThreshold}\nguess={GuessThreshold}\ncandidates={MaxCandidates}\nage={MaxAgeDays}\nsiteRequests={MaxSiteRequests}\nallSiteRequests={MaxAllSiteRequests}\nmadeHosts={MaxMadeHosts}\nsiteSeconds={SiteTime.TotalSeconds}\nsearchRequests={MaxSearchRequests}\n")
         + $"choosePrompt={ArticlePrompt.ChooseSystem}\nchooseSchema={ArticlePrompt.ChooseSchema}\ncheckPrompt={ArticlePrompt.CheckSystem}\ncheckSchema={ArticlePrompt.CheckSchema}";
 
     public IReadOnlyList<string> Inputs => [Artifacts.Articles];
@@ -81,7 +83,14 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         var date = await ItemDateAsync(item, cancellationToken);
         var search = new Search(item, date?.AddDays(LaterDays) ?? DateTimeOffset.MaxValue,
             item.SourceType == SourceTypes.YouTube ? null : date?.AddDays(-MaxAgeDays)) { TimeLeft = SiteTime };
-        var made = InTurns(clues.Select(MadeHosts)).Distinct(StringComparer.Ordinal).Take(MaxMadeHosts).ToHashSet(StringComparer.Ordinal);
+        var heardHosts = clues.SelectMany(c => c.Heard ?? []).ToHashSet(StringComparer.Ordinal);
+        var known = clues.SelectMany(c => c.Sites).Concat(heardHosts).ToHashSet(StringComparer.Ordinal);
+        var possible = clues.Select(c => MadeHosts(c).Where(h => !known.Contains(h)).ToList()).ToList();
+        var made = InTurns(possible).Distinct(StringComparer.Ordinal).Take(MaxMadeHosts).ToHashSet(StringComparer.Ordinal);
+        // Made hosts come before the named sites and the searches, so they leave requests for both.
+        var unheard = clues.Any(c => c.Sites.Any(s => !heardHosts.Contains(s)));
+        search.KeptForNamed = unheard ? NamedSiteRequests : 0;
+        search.KeptQueries = (clues.Any(c => c.Searches.Count > 0) ? 1 : 0, unheard ? 1 : 0);
         var verdicts = new List<Verdict>();
         var calls = 0;
         foreach (var heardOnly in made.Count > 0 ? new[] { true, false } : [false])
@@ -89,7 +98,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
             var open = Enumerable.Range(0, clues.Count)
                 .Select(i => !verdicts.Any(v => v.Page.Article == i && v.Status == ToolStatus.Confirmed)).ToList();
             var heard = clues.Select((c, i) => open[i] ? c.Heard ?? [] : []).ToList();
-            var guessed = clues.Select((c, i) => open[i] && !heardOnly ? MadeHosts(c).Where(made.Contains).ToList() : []).ToList();
+            var guessed = clues.Select((c, i) => open[i] && !heardOnly ? possible[i].Where(made.Contains).ToList() : []).ToList();
             var named = clues.Select((c, i) => open[i] && !heardOnly ? c.Sites : []).ToList();
             var words = clues.Select((c, i) => open[i] && !heardOnly ? c.Searches : []).ToList();
             var candidates = await CandidatesAsync(search, heard, guessed, named, words, cancellationToken);
@@ -174,26 +183,39 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         public TimeSpan TimeLeft { get; set; }
 
         public int Candidates { get; set; }
+
+        /// <summary>The site requests that made hosts may not use.</summary>
+        public int KeptForNamed { get; set; }
+
+        /// <summary>The Hacker News requests that are kept for a search and for a named site.</summary>
+        public (int Words, int Named) KeptQueries { get; set; }
     }
 
     /// <summary>The hosts that sound like a heard one: each name of the article with each heard ending, the closest name first.</summary>
     private static List<string> MadeHosts(ArticleClue clue)
     {
-        var heard = (clue.Heard ?? []).Select(h => h.Split('.')).Where(l => l.Length > 1).ToList();
+        var heard = (clue.Heard ?? []).Select(Parts).Where(p => p.Name.Length > 0).ToList();
         if (heard.Count == 0)
         {
             return [];
         }
 
-        var endings = heard.Select(l => l[^1]).Distinct().ToList();
-        return clue.Sites.Except(clue.Heard!).Select(s => s.Split('.')).Where(l => l.Length > 1).Select(l => l[^2])
+        var endings = heard.Select(p => p.Ending).Distinct().ToList();
+        return clue.Sites.Except(clue.Heard!).Select(s => Parts(s).Name)
             .Concat((clue.Names ?? []).Append(clue.Publisher).Select(Label))
             .Where(n => n.Length is > 0 and <= 63)
             .Distinct()
-            .OrderBy(n => heard.Min(l => Distance(n, l[^2])))
+            .OrderBy(n => heard.Min(p => Distance(n, p.Name)))
             .SelectMany(n => endings.Select(e => $"{n}.{e}"))
-            .Except(clue.Heard!)
             .ToList();
+    }
+
+    /// <summary>The label before the ending of a host, and the ending: one label, or two as in <c>co.uk</c>.</summary>
+    private static (string Name, string Ending) Parts(string host)
+    {
+        var labels = host.Split('.');
+        var length = labels is [.., "co" or "com" or "org" or "net" or "ac" or "gov" or "edu", { Length: 2 }] ? 2 : 1;
+        return labels.Length > length ? (labels[^(length + 1)], string.Join('.', labels[^length..])) : ("", "");
     }
 
     /// <summary>A name as one label of a host name.</summary>
@@ -256,24 +278,29 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
     {
         foreach (var (lists, guessed) in new[] { (heard, false), (made, true), (named, false) })
         {
-            foreach (var site in lists.SelectMany(s => s).Distinct(StringComparer.Ordinal).Where(s => !search.Sites.ContainsKey(s)))
+            var sites = lists.SelectMany(s => s).Distinct(StringComparer.Ordinal).Where(s => !search.Sites.ContainsKey(s)).ToList();
+            for (var i = 0; i < sites.Count; i++)
             {
-                search.Sites[site] = await SiteAsync(search, site, guessed, cancellationToken);
+                // A made host leaves the start page of each made host after it.
+                var kept = guessed ? search.KeptForNamed + sites.Count - 1 - i : 0;
+                search.Sites[sites[i]] = await SiteAsync(search, sites[i], guessed, kept, cancellationToken);
             }
         }
 
         // The sites of all articles come first, so that one article cannot use all the requests.
-        var queries = InTurns(heard).Concat(InTurns(made)).Concat(InTurns(named)).Concat(InTurns(words))
-            .Distinct(StringComparer.OrdinalIgnoreCase);
-        foreach (var query in queries.Where(q => !search.Searched.ContainsKey(q)))
+        var (forWords, forNamed) = search.KeptQueries;
+        foreach (var (lists, kept) in new[] { (heard, forWords), (made, forWords + forNamed), (named, forWords), (words, 0) })
         {
-            if (search.Searched.Count == MaxSearchRequests)
+            foreach (var query in InTurns(lists).Distinct(StringComparer.OrdinalIgnoreCase).Where(q => !search.Searched.ContainsKey(q)))
             {
-                break;
-            }
+                if (search.Searched.Count >= MaxSearchRequests - kept)
+                {
+                    break;
+                }
 
-            search.Searched[query] = (await hackerNews.SearchAsync(query, cancellationToken))
-                .Select(f => new Entry(f.Url, f.Title, f.Description, f.Published)).ToList();
+                search.Searched[query] = (await hackerNews.SearchAsync(query, cancellationToken))
+                    .Select(f => new Entry(f.Url, f.Title, f.Description, f.Published)).ToList();
+            }
         }
 
         var (oldest, latest) = (search.Oldest, search.Latest);
@@ -329,7 +356,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
     /// The entries of the feeds that the site names, and of its sitemap when no feed entry is near or before the item. At most
     /// <see cref="MaxSiteRequests"/> requests, within the requests and the time that are left for all sites.
     /// </summary>
-    private async Task<List<Entry>> SiteAsync(Search search, string site, bool made, CancellationToken cancellationToken)
+    private async Task<List<Entry>> SiteAsync(Search search, string site, bool made, int kept, CancellationToken cancellationToken)
     {
         var entries = new List<Entry>();
         if (search.TimeLeft <= TimeSpan.Zero)
@@ -344,7 +371,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         var requests = 0;
         bool Next()
         {
-            if (requests >= MaxSiteRequests || search.Requests <= 0 || deadline.IsCancellationRequested)
+            if (requests >= MaxSiteRequests || search.Requests <= kept || deadline.IsCancellationRequested)
             {
                 return false;
             }
@@ -429,7 +456,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
 
             return entries;
         }
-        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        catch (Exception) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             logger.LogInformation("Article search: the time for sites is over at {Host}.", site);
             return entries;
