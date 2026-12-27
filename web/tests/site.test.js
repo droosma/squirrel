@@ -2,7 +2,7 @@
 // It must also link only to files that exist. External links other than the repository's own are not fetched here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -40,6 +40,95 @@ test('the memory and disk on the page are the defaults of the install script', (
 });
 
 const PAGES = ['index.html', 'privacystatement.html', 'termsofservice.html'];
+const cssUrls = (css) => [...css.matchAll(/url\("([^"]+)"\)/g)].map((m) => m[1]);
+const size = (path) => statSync(`${root}site/${path}`).size;
+
+// The width and height in pixels from the header of a WebP file.
+function webpSize(path) {
+  const b = readFileSync(`${root}site/${path}`);
+  const chunk = b.toString('latin1', 12, 16);
+  if (chunk === 'VP8X') return [b.readUIntLE(24, 3) + 1, b.readUIntLE(27, 3) + 1];
+  if (chunk === 'VP8 ') return [b.readUInt16LE(26) & 0x3fff, b.readUInt16LE(28) & 0x3fff];
+  assert.equal(chunk, 'VP8L', path);
+  const bits = b.readUInt32LE(21);
+  return [(bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1];
+}
+
+/** Each <img> and <picture> <source> of a page: its file, its attributes and if it loads late. */
+const pictures = (html) => [...html.matchAll(/<(img|source)\b[^>]*>/g)].map(([tag, name]) => ({
+  name,
+  tag,
+  file: /\bsrc(?:set)?="([^"]+)"/.exec(tag)[1],
+  width: Number(/\bwidth="(\d+)"/.exec(tag)?.[1]),
+  height: Number(/\bheight="(\d+)"/.exec(tag)?.[1]),
+  lazy: tag.includes('loading="lazy"'),
+}));
+
+test('every picture exists and has the size of its file', () => {
+  for (const page of PAGES) {
+    for (const { file, width, height, tag } of pictures(read(`site/${page}`))) {
+      assert.ok(existsSync(`${root}site/${file}`), `${page}: ${file}`);
+      assert.ok(width > 0 && height > 0, `${page}: ${tag} has no size`);
+      if (!file.endsWith('.webp')) continue;
+      const [w, h] = webpSize(file);
+      assert.ok(Math.abs(width / height - w / h) < 0.01, `${page}: ${file} is ${w}x${h}, the page says ${width}x${height}`);
+    }
+  }
+});
+
+test('the pictures are WebP, no file is over 400 kB and no picture below the first screen loads at once', () => {
+  for (const file of readdirSync(`${root}site/assets`)) {
+    assert.doesNotMatch(file, /\.(png|jpe?g|gif)$/);
+    assert.ok(size(`assets/${file}`) <= 400_000, `${file}: ${size(`assets/${file}`)}`);
+  }
+  const main = read('site/index.html').split('<main')[1];
+  for (const { name, lazy, tag } of pictures(main)) if (name === 'img') assert.ok(lazy, tag);
+});
+
+test('both themes have their files', () => {
+  const html = read('site/index.html');
+  const files = new Set(pictures(html).map((p) => p.file));
+  const pairs = [[/-light\.webp$/, '-dark.webp'], [/-day\.webp$/, '-night.webp']];
+  for (const file of files) {
+    for (const [day, night] of pairs) if (day.test(file)) assert.ok(files.has(file.replace(day, night)), `${file} has no ${night}`);
+  }
+  for (const [tag] of html.matchAll(/<picture[\s\S]*?<\/picture>/g)) {
+    if (/-(light|day)\.webp/.test(tag)) assert.match(tag, /<source[^>]*-(dark|night)\.webp"[^>]*prefers-color-scheme: dark/);
+  }
+});
+
+test('no picture names a version', () => {
+  for (const page of PAGES) {
+    for (const { file, tag } of pictures(read(`site/${page}`))) {
+      assert.doesNotMatch(file + (/alt="([^"]*)"/.exec(tag)?.[1] ?? ''), /v?\d+\.\d+\.\d+(?!\.\d)/, `${page}: ${tag}`);
+    }
+  }
+});
+
+// Each visitor gets one file of each picture: by width, theme and motion. The largest of each counts.
+test('the first screen is under 700 kB and the whole page under 2.5 MB', (t) => {
+  const html = read('site/index.html');
+  const groups = [...html.matchAll(/<picture[\s\S]*?<\/picture>/g)].map(([tag]) => ({
+    largest: Math.max(...pictures(tag).map((p) => size(p.file))),
+    lazy: tag.includes('loading="lazy"'),
+  }));
+  const shared = ['index.html', 'style.css', 'assets/icon.svg', ...cssUrls(read('site/style.css'))].reduce((sum, f) => sum + size(f), 0);
+  const total = (list) => list.reduce((sum, g) => sum + g.largest, shared);
+  t.diagnostic(`first screen ${total(groups.filter((g) => !g.lazy))} bytes, whole page ${total(groups)} bytes`);
+  assert.ok(total(groups.filter((g) => !g.lazy)) < 700_000, `first screen: ${total(groups.filter((g) => !g.lazy))}`);
+  assert.ok(total(groups) < 2_500_000, `whole page: ${total(groups)}`);
+});
+
+test('the privacy statement and the terms are in "Read more" and in the footer of every page', () => {
+  const links = ['<a href="privacystatement.html">Privacy statement</a>', '<a href="termsofservice.html">Terms of service</a>'];
+  const more = /id="more-title">[\s\S]*?<\/section>/.exec(read('site/index.html'))[0];
+  for (const link of links) {
+    assert.ok(more.includes(link), link);
+    for (const page of PAGES) assert.ok(footerOf(read(`site/${page}`)).includes(link), `${page}: ${link}`);
+  }
+  assert.doesNotMatch(read('site/style.css'), /footer[^{]*\{[^}]*font-size/);
+});
+
 const footerOf = (html) => /<footer>[\s\S]*<\/footer>/.exec(html)?.[0];
 
 test('every link and image on each page resolves', () => {
@@ -86,7 +175,18 @@ test('no page loads a script, font or image from elsewhere', () => {
     assert.doesNotMatch(html, /<(script|iframe)\b/i, page);
     assert.doesNotMatch(html, /(?:\bsrc|\bsrcset|<link\b[^>]*\bhref)="(?:https?:)?\/\//i, page);
   }
-  assert.doesNotMatch(read('site/style.css'), /url\(|@import|@font-face/);
+  const css = read('site/style.css');
+  assert.doesNotMatch(css, /@import/);
+  for (const url of cssUrls(css)) assert.ok(existsSync(`${root}site/${url}`) && url.startsWith('assets/'), url);
+});
+
+test('the fonts load from the site itself, with their license', () => {
+  const css = read('site/style.css');
+  const faces = css.match(/@font-face\s*\{[^}]*\}/g) ?? [];
+  assert.ok(faces.length > 0);
+  for (const face of faces) assert.match(face, /src: url\("assets\/[\w-]+\.woff2"\)/);
+  assert.match(css, /h1, h2, h3,[^{]*\{ font-family: Fraunces/);
+  assert.match(read('site/assets/OFL.txt'), /SIL Open Font License/);
 });
 
 const luminance = (hex) => {

@@ -1,0 +1,1 @@
+- The website looks like the app: the forest, the squirrel, wooden buttons and paper cards, by day and by night. It loads much less, and the privacy statement and the terms of service are also under "Read more". (#978)
