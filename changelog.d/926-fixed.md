@@ -1,1 +1,0 @@
-- An update from the app that is stopped, for example with `systemctl stop squirrel-app-update`, now always shows as failed. Before, it could stay shown as running. (#926)

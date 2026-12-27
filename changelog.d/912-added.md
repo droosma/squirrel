@@ -1,1 +1,0 @@
-- Proxmox: the console of the container now opens as root without a name or a password, after an install and after `update`. Whoever may open the console in Proxmox (`VM.Console`) is root in the container. (#912)

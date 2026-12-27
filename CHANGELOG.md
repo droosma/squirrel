@@ -11,6 +11,33 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.25.0] - 2026-12-27
+
+A shared reel now leads to the article that it is about, research lists what you can learn from it, and an update is one tap in Settings.
+
+### Added
+
+- The Settings page shows an admin which version runs, and updates to a newer one with the button "Update now". (#879)
+- A shared reel or video that talks about an article now gets that article as its own item, "found via" the post, with a summary and tags. This also works when the post names the site only as it sounds. Reprocess an earlier post to get its article. (#910, #919)
+- Proxmox: the console of the container now opens as root without a name or a password, after an install and after `update`. Whoever may open the console in Proxmox (`VM.Console`) is root in the container. (#912)
+- The website has a privacy statement and terms of service, linked in the footer of every page. (#942)
+
+### Changed
+
+- Research reads long sources in full when there is room, and gives a question for learnings, steps or tools a list of up to 20 findings, each with its reason and its source. (#911)
+- A research that names an article by its title or address reads that article in full when there is room, and links from outside the topic no longer take room from the links in it. (#920)
+- An install on Proxmox and an `update` now end with "Everything went well." or a short list of what to do, and name the log. The false yt-dlp and language warnings are gone, and `squirrel-status` shows what is still open. (#913)
+- The website shows how Squirrel works with new pictures, how to install and update it on a server, how to add it to an Android phone and how to move it to another server. (#943)
+- The installed app looks for a new version when you come back to it (within one minute) and each 15 minutes. It has an icon for themed icons on Android, a home screen icon on iPhone, and Chrome shows screenshots in its install window. (#944)
+
+### Fixed
+
+- Settings: after a phone or laptop slept during an update, the page shows the real result, not a lost server. The keyboard focus stays on the page when the update button goes away. (#906)
+- Proxmox: when the app export or import is stopped on the server, it no longer leaves a working folder behind, and the stop no longer hangs while the database is dumped. (#908)
+- The article of a reel or video is found on more sites (a percentage written with a space or split by the page, and an article that only the sitemap names), and one small number such as 5% no longer confirms an article. (#916)
+- A repository that is found only by the name in one page keyword of a reel is shown as a possible link, not as a found repository, and gives no found item or tag. A possible link is hidden when a tool of the item is confirmed. Reprocess an earlier item to get this result; a found item that exists already stays until you delete it. (#924)
+- An update from the app that is stopped, for example with `systemctl stop squirrel-app-update`, now always shows as failed. Before, it could stay shown as running. (#926)
+
 ## [0.24.0] - 2026-12-26
 
 Installing is now one line, one menu and one link, and a whole Squirrel moves to another server from the browser.

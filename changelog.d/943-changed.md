@@ -1,1 +1,0 @@
-- The website shows how Squirrel works with new pictures, how to install and update it on a server, how to add it to an Android phone and how to move it to another server. (#943)

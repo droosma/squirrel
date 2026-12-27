@@ -1,2 +1,0 @@
-- Research reads long sources in full when there is room, and gives a question for learnings, steps or tools a list of up to 20 findings, each with its reason and its source. (#911)
-- A research that names an article by its title or address reads that article in full when there is room, and links from outside the topic no longer take room from the links in it. (#920)
