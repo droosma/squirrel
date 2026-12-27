@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eceed0">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101b20">
+  <title>Squirrel: learnings</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/squirrel.css">
+  <link rel="stylesheet" href="/scene.css">
+  <link rel="stylesheet" href="/learnings.css">
+  <script type="module" src="/learned.js"></script>
+</head>
+<body class="link-page">
+  <header class="scene low">
+    <div class="bar">
+      <a class="brand" href="/index.html"><img src="/icons/icon.svg" alt="" width="28" height="28">Squirrel</a>
+      <span id="auth-link"></span>
+    </div>
+    <nav class="site-nav tabs" aria-label="Pages">
+      <a href="/queue.html">Queue</a>
+      <a href="/topics.html" aria-current="true">Topics</a>
+      <a href="/ask.html">Ask</a>
+    </nav>
+  </header>
+  <main>
+    <p id="banner" class="banner" hidden></p>
+    <div id="learned">
+      <nav class="seg3" aria-label="Show">
+        <a class="key quiet" href="/topics.html">Topics</a>
+        <a class="key quiet" href="/learned.html" aria-current="page">Learnings</a>
+      </nav>
+      <p id="learned-of" hidden>
+        <a id="to-topic" class="back"><span aria-hidden="true">‹</span> Back to the topic</a>
+        <a class="back" href="/learned.html">All learnings</a>
+      </p>
+      <h1>What you have learned</h1>
+      <p id="count" class="quiet-text"></p>
+      <div id="learned-filters" class="seg3" role="group" aria-label="Filter"></div>
+      <p id="learned-status" class="status" role="status"></p>
+      <section id="sheet" class="item" hidden><ul id="list" class="learn"></ul></section>
+      <button id="more" type="button" class="secondary" hidden>Show more</button>
+    </div>
+  </main>
+</body>
+</html>

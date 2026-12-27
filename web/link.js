@@ -2,13 +2,13 @@
 // Every value from the API is set with textContent (D21).
 import { isHttpUrl, summaryOf } from './lib/capture.js';
 import { creatorOf, firstOpening, foundThroughOf, headingOf, headingWords, hintWords, kindOf, learningsOf, scoreOf, sharedOf, showsNew, subjectsOf } from './lib/learnings.js';
+import { learningRow } from './lib/learning-row.js';
 import { anchor, el, renderAuthLink, setUpBack, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { isProblem, toneFor } from './lib/row-rules.js';
 import { mountAir } from './lib/scene.js';
 
 const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get('id');
-const ACORNS_SHOWN = 4;
 
 startServiceWorker();
 mountAir(document.querySelector('header'));
@@ -131,29 +131,8 @@ function learningParts(item, scored) {
   return [
     el('h2', '', headingWords(learnings.length)),
     scored ? null : el('p', 'quiet-text', hintWords(item)),
-    el('section', 'item', el('ol', 'learn', ...learnings.map((learning, i) => learningRow(learning, i + 1, showsNew(learning, item))))),
+    el('section', 'item', el('ol', 'learn', ...learnings.map((learning, i) => learningRow(learning, { number: i + 1, fresh: showsNew(learning, item) })))),
   ];
-}
-
-function learningRow(learning, number, fresh) {
-  const count = Number(learning.links) || 1;
-  const mark = el('span', 'n', learning.done ? '✓' : String(number));
-  if (learning.done) mark.append(el('span', 'visually-hidden', 'You do this.'));
-  const badges = el('span', 'badges');
-  if (fresh) badges.append(el('span', 'new', 'New'));
-  if (!fresh || count > 1) badges.append(acorns(count));
-  const row = anchor(`/learning.html?id=${encodeURIComponent(learning.id)}`, 'learn-row',
-    mark, el('b', '', String(learning.text)), badges, el('span', 'why', String(learning.why ?? '')));
-  return el('li', learning.done ? 'done' : '', row);
-}
-
-function acorns(count) {
-  const icons = Array.from({ length: Math.min(count, ACORNS_SHOWN) }, () => {
-    const acorn = el('i', '');
-    acorn.setAttribute('aria-hidden', 'true');
-    return acorn;
-  });
-  return el('span', 'acorns', ...icons, el('span', 'count', String(count)), el('span', 'visually-hidden', count === 1 ? ' link' : ' links'));
 }
 
 function cardList(cards, sheets = true) {

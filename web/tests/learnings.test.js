@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { creatorOf, firstOpening, foundThroughOf, kindOf, realSourceWords, roleWords, rowWords, sayingWords, scoreOf, sharedOf, subjectsOf } from '../lib/learnings.js';
+import { creatorOf, firstOpening, foundThroughOf, kindOf, realSourceWords, roleWords, rowWords, sayingWords, scoreOf, sharedOf, subjectsOf , countWords, emptyWords, filterOf, FILTERS, learnedAddress, learnedPath } from '../lib/learnings.js';
 
 const NOW = Date.parse('2026-12-27T12:00:00.000Z');
 
@@ -74,9 +74,9 @@ test('"More from" needs a name and another link', () => {
   assert.equal(creatorOf({ creator: null }), null);
 });
 
-test('the service worker keeps the pages of a link and a learning for offline use (D44)', () => {
+test('the service worker keeps the pages of a link, a learning and all learnings for offline use (D44)', () => {
   const shell = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  for (const file of ['/link.html', '/link.js', '/learning.html', '/learning.js', '/learnings.css', '/lib/learnings.js']) assert.ok(shell.includes(`'${file}'`), file);
+  for (const file of ['/link.html', '/link.js', '/learning.html', '/learning.js', '/learned.html', '/learned.js', '/learnings.css', '/lib/learnings.js', '/lib/learning-row.js']) assert.ok(shell.includes(`'${file}'`), file);
 });
 
 test('the role of each link behind a learning', () => {
@@ -99,4 +99,23 @@ test('the line about real sources says which links only repeat', () => {
   assert.equal(realSourceWords([blog, reel('a'), reel('b', 'gone')]), '2 real sources: one reel only repeats the article.');
   assert.equal(sayingWords(1), 'One link says it');
   assert.equal(sayingWords(5), '5 of your links say it');
+});
+
+test('the list of all learnings: the filter and the topic are in the address and in the request', () => {
+  const [heard, newest, todo] = FILTERS;
+  assert.equal(filterOf('?filter=todo'), todo);
+  assert.equal(filterOf('?filter=other'), heard);
+  assert.equal(learnedAddress(heard, null), '/learned.html');
+  assert.equal(learnedAddress(todo, 't 1'), '/learned.html?filter=todo&topicId=t+1');
+  assert.equal(learnedPath(heard, null, null), '/api/learnings');
+  assert.equal(learnedPath(newest, null, '50|x'), '/api/learnings?sort=newest&continuationToken=50%7Cx');
+  assert.equal(learnedPath(todo, 't1', null), '/api/learnings?todo=true&topicId=t1');
+});
+
+test('the words of the list: counts, ticks, the topic and the two empty lists', () => {
+  assert.equal(countWords(1, 0, null), '1 learning.');
+  assert.equal(countWords(9, 2, 'Agents'), '9 learnings in “Agents”. You do 2 of them.');
+  assert.equal(countWords(0, 0, ''), '0 learnings in this topic.');
+  assert.match(emptyWords(0), /next link that you save\. Older links follow by themselves/);
+  assert.equal(emptyWords(3), 'You do all of them.');
 });

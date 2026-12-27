@@ -125,6 +125,40 @@ export function creatorOf(item) {
 
 export const headingOf = (item) => titleOf(item.displayTitle || item.title, item.url);
 
+export const FILTERS = [
+  { key: 'heard', label: 'Most heard', query: {} },
+  { key: 'newest', label: 'Newest', query: { sort: 'newest' } },
+  { key: 'todo', label: 'Not doing yet', query: { todo: 'true' } },
+];
+
+export const filterOf = (search) => FILTERS.find((f) => f.key === new URLSearchParams(search).get('filter')) ?? FILTERS[0];
+
+export function learnedAddress(filter, topicId) {
+  const query = new URLSearchParams();
+  if (filter.key !== FILTERS[0].key) query.set('filter', filter.key);
+  if (topicId) query.set('topicId', topicId);
+  return query.size ? `/learned.html?${query}` : '/learned.html';
+}
+
+export function learnedPath(filter, topicId, token) {
+  const query = new URLSearchParams(filter.query);
+  if (topicId) query.set('topicId', topicId);
+  if (token) query.set('continuationToken', token);
+  return query.size ? `/api/learnings?${query}` : '/api/learnings';
+}
+
+export function countWords(total, done, topic) {
+  const where = topic === null ? '' : ` in ${topic ? `“${topic}”` : 'this topic'}`;
+  const ticked = done > 0 ? ` You do ${done} of them.` : '';
+  return `${total} ${total === 1 ? 'learning' : 'learnings'}${where}.${ticked}`;
+}
+
+export function emptyWords(total) {
+  return total === 0
+    ? 'No learnings yet. They come with the next link that you save. Older links follow by themselves.'
+    : 'You do all of them.';
+}
+
 const SEEN = 'squirrel.seenLinks';
 const SEEN_MAX = 500;
 
