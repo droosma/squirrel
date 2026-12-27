@@ -696,12 +696,31 @@ public class ResearchRunJobTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ResearchRun_takes_the_findings_from_the_first_answer_when_the_second_call_has_none(bool cited)
+    [InlineData("no structured output")]
+    [InlineData("refused")]
+    [InlineData("login")]
+    [InlineData("wrong shape")]
+    [InlineData("dropped finding")]
+    [InlineData("no source")]
+    public async Task ResearchRun_takes_the_findings_from_the_first_answer_when_the_second_call_has_none(string second)
     {
         await AddAsync("a");
-        response = () => cli.Calls.Count == 1 ? Unlisted("First [1].") : cited ? Unlisted("Second [1].") : Answer("No source.");
+        response = () => cli.Calls.Count == 1 ? Unlisted("First [1].") : second switch
+        {
+            "no structured output" => new(0, JsonSerializer.Serialize(new { type = "result", is_error = false, result = "No findings." }), ""),
+            "refused" => Failure("The output does not fit the schema.", 0),
+            "login" => Failure("Invalid API key", 401),
+            "wrong shape" => Output(new { answer = "Second [1]." }),
+            "dropped finding" => Output(new
+            {
+                answer = "Second [1].",
+                citations = new[] { "a" },
+                findings = new[] { new { text = "Lost [1].", citations = new[] { "nope" }, kind = "one-source", why = "" } },
+                openQuestions = Array.Empty<string>(),
+                answeredQuestions = Array.Empty<string>(),
+            }),
+            _ => Answer("No source."),
+        };
         var started = await StartAsync();
 
         var done = await RunAsync(started.Id);
@@ -778,6 +797,7 @@ public class ResearchRunJobTests
 
         var sources = await Evidence().ReadAsync(await StartAsync("Compare alpha beta with gamma delta"), withRecall: false, Ct);
 
+        Assert.Equal(30, sources.Count);
         var articles = sources.Where(s => s.Id.StartsWith('a')).ToList();
         if (named == 1)
         {

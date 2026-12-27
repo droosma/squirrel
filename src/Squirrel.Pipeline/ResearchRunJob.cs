@@ -97,6 +97,8 @@ public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore know
                 case ClaudeOutputKind.QuotaLimit:
                     await research.WaitRunAsync(current.Id, run, ct);
                     return (null, KindJobResult.BlockedQuota);
+                case ClaudeOutputKind.AuthFailure or ClaudeOutputKind.Error when earlier is not null:
+                    return (WithoutSecond(envelope.Error!), KindJobResult.Done);
                 case ClaudeOutputKind.AuthFailure:
                     await FailAsync(current.Id, envelope.Error!, run, ct);
                     return (null, KindJobResult.Done);
@@ -104,7 +106,21 @@ public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore know
                     throw new InvalidOperationException(envelope.Error);
             }
 
-            return (ResearchPrompt.Parse(output.Stdout, sourceIds, userQuestions), KindJobResult.Done);
+            try
+            {
+                return (ResearchPrompt.Parse(output.Stdout, sourceIds, userQuestions), KindJobResult.Done);
+            }
+            catch (InvalidOperationException ex) when (earlier is not null)
+            {
+                return (WithoutSecond(ex.Message), KindJobResult.Done);
+            }
+
+            // The first answer is valid, so a one more call without a usable output does not fail the run.
+            ResearchResult WithoutSecond(string error)
+            {
+                log.LogWarning("Research {ResearchId}: the call for the findings gave none: {Error}", current.Id, error);
+                return earlier!;
+            }
         }
     }
 
