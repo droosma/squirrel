@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -23,7 +22,7 @@ public sealed record ArticleClue(string About, string Publisher, IReadOnlyList<s
 /// facts in the chosen pages, and a second call judges them. Claude gets no tools and every request goes through the public-address fence.
 /// </summary>
 public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, PodcastHttp http, ISourceSearch hackerNews, IContentStore content,
-    ClaudeOptions options, ILogger<ArticleFind> logger) : IHandler
+    ClaudeOptions options, TimeProvider time, ILogger<ArticleFind> logger) : IHandler
 {
     public const double ConfirmThreshold = 0.8;
     public const double GuessThreshold = 0.5;
@@ -365,13 +364,14 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         }
 
         var (oldest, latest) = (search.Oldest, search.Latest);
-        var clock = Stopwatch.StartNew();
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(search.TimeLeft);
+        var started = time.GetTimestamp();
+        using var timer = new CancellationTokenSource(search.TimeLeft, time);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
         var requests = 0;
         bool Next()
         {
-            if (requests >= MaxSiteRequests || search.Requests <= kept || deadline.IsCancellationRequested)
+            if (requests >= MaxSiteRequests || search.Requests <= kept || deadline.IsCancellationRequested
+                || time.GetElapsedTime(started) >= search.TimeLeft)
             {
                 return false;
             }
@@ -463,7 +463,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         }
         finally
         {
-            search.TimeLeft -= clock.Elapsed;
+            search.TimeLeft -= time.GetElapsedTime(started);
         }
     }
 

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Squirrel.Adapters;
 using Squirrel.Core;
 using Squirrel.Pipeline;
@@ -36,6 +37,21 @@ public class ArticleFindTests
         public override DateTimeOffset GetUtcNow() => now = now.AddHours(1);
     }
 
+    /// <summary>A clock that moves only on request and never fires a timer, as a timer that is late.</summary>
+    private sealed class LateTimer : TimeProvider
+    {
+        private long ticks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => ticks;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            System.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+
+        public void Advance(TimeSpan by) => ticks += by.Ticks;
+    }
+
     /// <summary>Answers by address; every other address is 404.</summary>
     private sealed class Web
     {
@@ -47,6 +63,9 @@ public class ArticleFindTests
         public string? OnlyQuery { get; set; }
 
         public HashSet<string> Unresolved { get; } = [];
+
+        /// <summary>The cancellation of the request that is in flight.</summary>
+        public CancellationToken InFlight { get; private set; }
 
         public void Html(string url, string html) => Answers[url] = () => StubHttp.Html(html);
 
@@ -72,7 +91,7 @@ public class ArticleFindTests
             }
         }
 
-        public HttpClient Client() => new(new StubHttp(request =>
+        public HttpClient Client() => new(new Watch(token => InFlight = token, new StubHttp(request =>
         {
             var url = request.RequestUri!.AbsoluteUri;
             Requests.Add(url);
@@ -88,7 +107,16 @@ public class ArticleFindTests
             }
 
             return Answers.TryGetValue(key, out var answer) ? answer() : new HttpResponseMessage(HttpStatusCode.NotFound);
-        }));
+        })));
+    }
+
+    private sealed class Watch(Action<CancellationToken> sent, HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            sent(cancellationToken);
+            return base.SendAsync(request, cancellationToken);
+        }
     }
 
     /// <summary>Chooses the offered candidates that <see cref="Choose"/> takes, and says <see cref="Verdict"/> of every page.</summary>
@@ -156,7 +184,7 @@ public class ArticleFindTests
     private string captured = "2026-12-27T10:00:00.000Z";
     private string source = Reel;
 
-    private TimeSpan siteTime = TimeSpan.FromMinutes(1);
+    private TimeProvider time = new FakeTimeProvider();
 
     private async Task<StepOutcome> RunAsync(Claude claude, params ArticleClue[] clues)
     {
@@ -165,7 +193,7 @@ public class ArticleFindTests
         var item = Items.New("reel", url: source) with { Summary = "A reel about setups.", CapturedAt = captured };
         await items.CreateIfAbsentAsync(item, Ct);
         var step = new ArticleFind(claude, new GenericHttpFetch(client, fetch, TimeProvider.System), new PodcastHttp(client, fetch),
-            new HackerNewsSearch(client, new Jumping(), NullLogger<HackerNewsSearch>.Instance, newestFirst: true), items, new ClaudeOptions(), NullLogger<ArticleFind>.Instance) { SiteTime = siteTime };
+            new HackerNewsSearch(client, new Jumping(), NullLogger<HackerNewsSearch>.Instance, newestFirst: true), items, new ClaudeOptions(), time, NullLogger<ArticleFind>.Instance);
         var context = new PipelineContext(item) { Text = Fixture("reel-transcript.txt") };
         context.Set(Artifacts.Articles, JsonSerializer.Serialize(clues, SquirrelJson.Options));
         return await step.RunAsync(context, Ct);
@@ -354,7 +382,7 @@ public class ArticleFindTests
     [Fact]
     public void The_time_for_sites_is_part_of_the_configuration()
     {
-        var step = new ArticleFind(null!, null!, null!, null!, items, new ClaudeOptions(), NullLogger<ArticleFind>.Instance) { SiteTime = TimeSpan.FromSeconds(5) };
+        var step = new ArticleFind(null!, null!, null!, null!, items, new ClaudeOptions(), TimeProvider.System, NullLogger<ArticleFind>.Instance) { SiteTime = TimeSpan.FromSeconds(5) };
 
         Assert.Contains("siteSeconds=5\n", step.Configuration);
     }
@@ -362,10 +390,13 @@ public class ArticleFindTests
     [Fact]
     public async Task A_failure_that_arrives_after_the_time_for_sites_does_not_fail_the_step()
     {
-        siteTime = TimeSpan.FromMilliseconds(50);
+        var clock = new FakeTimeProvider();
+        time = clock;
+        var cancelled = false;
         web.Answers["https://claw.dev/"] = () =>
         {
-            Thread.Sleep(200);
+            clock.Advance(TimeSpan.FromSeconds(61));
+            cancelled = web.InFlight.IsCancellationRequested;
             throw new IOException("Connection reset.");
         };
         web.Place(HackerNews);
@@ -373,6 +404,7 @@ public class ArticleFindTests
 
         var found = Assert.Single(Results(await RunAsync(new Claude(), Clue(["claw.dev"]))));
 
+        Assert.True(cancelled);
         Assert.Equal("confirmed", found.Status);
     }
 
@@ -384,13 +416,22 @@ public class ArticleFindTests
         Assert.Equal(ArticleFind.MaxAllSiteRequests, web.Requests.Count(r => !r.StartsWith("https://hn.algolia.com/", StringComparison.Ordinal)));
     }
 
-    [Fact]
-    public async Task No_site_is_read_after_the_time_for_sites_is_over()
+    [Theory]
+    [InlineData(61, 0, new[] { "https://claw.dev/" })]
+    [InlineData(60, 0, new[] { "https://claw.dev/" })]
+    [InlineData(40, 20, new[] { "https://claw.dev/", "https://claw.dev/blog" })]
+    public async Task No_site_is_read_after_the_time_for_sites_is_over(int first, int second, string[] read)
     {
-        siteTime = TimeSpan.FromMilliseconds(50);
+        var clock = new LateTimer();
+        time = clock;
         web.Answers["https://claw.dev/"] = () =>
         {
-            Thread.Sleep(200);
+            clock.Advance(TimeSpan.FromSeconds(first));
+            return StubHttp.Html("<html></html>");
+        };
+        web.Answers["https://claw.dev/blog"] = () =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(second));
             return StubHttp.Html("<html></html>");
         };
         web.Place(HackerNews);
@@ -399,7 +440,27 @@ public class ArticleFindTests
         var found = Assert.Single(Results(await RunAsync(new Claude(), Clue(["claw.dev", "claude.dev"]))));
 
         Assert.Equal("confirmed", found.Status);
-        Assert.Equal(["https://claw.dev/"], web.Requests.Where(r => r != Article && !r.StartsWith("https://hn.algolia.com/", StringComparison.Ordinal)));
+        Assert.Equal(read, web.Requests.Where(r => r != Article && !r.StartsWith("https://hn.algolia.com/", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task The_time_of_one_site_is_taken_from_the_time_for_the_next_one()
+    {
+        var clock = new LateTimer();
+        time = clock;
+        foreach (var url in new[] { "https://a.dev/", "https://b.dev/" })
+        {
+            web.Answers[url] = () =>
+            {
+                clock.Advance(TimeSpan.FromSeconds(40));
+                return StubHttp.Html("<html></html>");
+            };
+        }
+
+        await RunAsync(new Claude(), Clue(["a.dev", "b.dev"], []));
+
+        Assert.Equal(["https://a.dev/", "https://a.dev/blog", "https://a.dev/sitemap.xml", "https://b.dev/"],
+            web.Requests.Where(r => !r.StartsWith("https://hn.algolia.com/", StringComparison.Ordinal)));
     }
 
     [Fact]

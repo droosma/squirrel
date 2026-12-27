@@ -126,7 +126,7 @@ public static class WorkerSetup
                 return new ArticleFind(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<GenericHttpFetch>(),
                     new PodcastHttp(new HttpClient(GenericHttpFetch.CreateHttpHandler(fetch)) { Timeout = Timeout.InfiniteTimeSpan }, fetch),
                     new HackerNewsSearch(search, time, sp.GetRequiredService<ILogger<HackerNewsSearch>>(), newestFirst: true),
-                    sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<ILogger<ArticleFind>>());
+                    sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<ClaudeOptions>(), time, sp.GetRequiredService<ILogger<ArticleFind>>());
             });
             var found = config.GetSection("Found").Get<FoundOptions>() ?? new FoundOptions();
             services.AddSingleton<IHandler>(sp => new FoundItems(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
