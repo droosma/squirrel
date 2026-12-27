@@ -52,7 +52,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
 
     public string Name => "ArticleFind";
 
-    public string Version => "3";
+    public string Version => "4";
 
     public string Configuration => string.Create(CultureInfo.InvariantCulture,
         $"model={options.Model}\nconfirm={ConfirmThreshold}\nguess={GuessThreshold}\ncandidates={MaxCandidates}\nage={MaxAgeDays}\nsiteRequests={MaxSiteRequests}\nallSiteRequests={MaxAllSiteRequests}\nmadeHosts={MaxMadeHosts}\nsiteSeconds={SiteTime.TotalSeconds}\nsearchRequests={MaxSearchRequests}\n")
@@ -75,7 +75,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         var clues = ReadClues(context.Get(Artifacts.Articles));
         if (clues.Count == 0)
         {
-            return Done([], clues, 0);
+            return Done([], clues, null, 0);
         }
 
         var item = context.Item;
@@ -86,10 +86,9 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         var known = clues.SelectMany(c => c.Sites).Concat(heardHosts).ToHashSet(StringComparer.Ordinal);
         var possible = clues.Select(c => MadeHosts(c).Where(h => !known.Contains(h)).ToList()).ToList();
         var made = InTurns(possible).Distinct(StringComparer.Ordinal).Take(MaxMadeHosts).ToHashSet(StringComparer.Ordinal);
-        // Made hosts come before the named sites and the searches, so they leave requests for both.
-        var unheard = clues.Any(c => c.Sites.Any(s => !heardHosts.Contains(s)));
-        search.KeptForNamed = unheard ? NamedSiteRequests : 0;
-        search.KeptQueries = (clues.Any(c => c.Searches.Count > 0) ? 1 : 0, unheard ? 1 : 0);
+        search.KeptForWords = clues.Any(c => c.Searches.Count > 0) ? 1 : 0;
+        search.Unheard.UnionWith(clues.SelectMany(c => c.Sites).Where(s => !heardHosts.Contains(s)));
+        var why = clues.Select(_ => new Why()).ToList();
         var verdicts = new List<Verdict>();
         var calls = 0;
         foreach (var heardOnly in made.Count > 0 ? new[] { true, false } : [false])
@@ -101,6 +100,13 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
             var named = clues.Select((c, i) => open[i] && !heardOnly ? c.Sites : []).ToList();
             var words = clues.Select((c, i) => open[i] && !heardOnly ? c.Searches : []).ToList();
             var candidates = await CandidatesAsync(search, heard, guessed, named, words, cancellationToken);
+            for (var i = 0; i < clues.Count; i++)
+            {
+                why[i].Hosts.UnionWith(heard[i].Concat(guessed[i]).Concat(named[i]));
+                why[i].Offered.UnionWith(candidates[i].Select(c => c.Address.Key));
+                why[i].Reach(candidates[i].Count > 0 ? Ending.NoneChosen : Ending.NoCandidates);
+            }
+
             if (candidates.All(c => c.Count == 0))
             {
                 continue;
@@ -128,8 +134,10 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
             foreach (var (article, candidate) in ReadChoices(choices, candidates))
             {
                 search.Read.Add((article, candidate.Address.Key));
+                why[article].Reach(Ending.PageNotRead);
                 if (await ReadPageAsync(article, candidate, clues[article], cancellationToken) is { } page)
                 {
+                    why[article].Reach(Ending.NotConfirmed);
                     chosen.Add(page);
                 }
             }
@@ -159,7 +167,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
             verdicts.AddRange(ReadVerdicts(checkedPages, chosen));
         }
 
-        return Done(verdicts, clues, calls);
+        return Done(verdicts, clues, (search, why), calls);
     }
 
     /// <summary>What the rounds of one run share: what was asked already, and what is left of the limits.</summary>
@@ -183,11 +191,60 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
 
         public int Candidates { get; set; }
 
-        /// <summary>The site requests that made hosts may not use.</summary>
-        public int KeptForNamed { get; set; }
+        /// <summary>The hosts that got a request, in the order of their first one.</summary>
+        public List<string> Requested { get; } = [];
 
-        /// <summary>The Hacker News requests that are kept for a search and for a named site.</summary>
-        public (int Words, int Named) KeptQueries { get; set; }
+        /// <summary>The named sites that are not heard.</summary>
+        public HashSet<string> Unheard { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The Hacker News requests that are kept for a search.</summary>
+        public int KeptForWords { get; set; }
+    }
+
+    /// <summary>How far an article came, in this order.</summary>
+    private enum Ending
+    {
+        NoCandidates,
+        NoneChosen,
+        PageNotRead,
+        NotConfirmed,
+    }
+
+    /// <summary>What explains the result of one article.</summary>
+    private sealed class Why
+    {
+        public HashSet<string> Hosts { get; } = new(StringComparer.Ordinal);
+
+        public HashSet<string> Offered { get; } = new(StringComparer.Ordinal);
+
+        public Ending Ending { get; private set; }
+
+        public void Reach(Ending ending) => Ending = ending > Ending ? ending : Ending;
+
+        public string Reason => Ending switch
+        {
+            Ending.NoCandidates => "no-candidates",
+            Ending.NoneChosen => "none-chosen",
+            Ending.PageNotRead => "page-not-read",
+            _ => "not-confirmed",
+        };
+    }
+
+    /// <summary>One site while it is read: its start page first, the rest later.</summary>
+    private sealed class SiteRead(string host, bool made)
+    {
+        public string Host { get; } = host;
+
+        public bool Made { get; } = made;
+
+        public int Requests { get; set; }
+
+        /// <summary>Nothing more is read from this site.</summary>
+        public bool Closed { get; set; }
+
+        public List<Uri> Feeds { get; } = [];
+
+        public List<Entry> Entries { get; } = [];
     }
 
     /// <summary>The hosts that sound like a heard one: each name of the article with each heard ending, the closest name first.</summary>
@@ -238,7 +295,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         return row[^1];
     }
 
-    private static StepOutcome Done(IReadOnlyList<Verdict> verdicts, IReadOnlyList<ArticleClue> clues, int calls)
+    private static StepOutcome Done(IReadOnlyList<Verdict> verdicts, IReadOnlyList<ArticleClue> clues, (Search Search, List<Why> Why)? run, int calls)
     {
         var articles = new JsonArray();
         for (var i = 0; i < clues.Count; i++)
@@ -246,6 +303,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
             var best = verdicts.Where(v => v.Page.Article == i && v.Status != ToolStatus.None)
                 .OrderByDescending(v => v.Status == ToolStatus.Confirmed).ThenByDescending(v => v.Page.Facts).ThenByDescending(v => v.Confidence)
                 .FirstOrDefault();
+            var (search, why) = run!.Value;
             articles.Add(new JsonObject
             {
                 ["about"] = clues[i].About,
@@ -253,6 +311,9 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
                 ["url"] = best?.Page.Url,
                 ["title"] = best?.Page.Title,
                 ["facts"] = best?.Page.Facts ?? 0,
+                ["hosts"] = new JsonArray(search.Requested.Where(why[i].Hosts.Contains).Select(h => (JsonNode?)h).ToArray()),
+                ["candidates"] = why[i].Offered.Count,
+                ["reason"] = best?.Status == ToolStatus.Confirmed ? null : why[i].Reason,
             });
         }
 
@@ -275,28 +336,35 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
     private async Task<List<List<Candidate>>> CandidatesAsync(Search search, IReadOnlyList<IReadOnlyList<string>> heard, IReadOnlyList<IReadOnlyList<string>> made,
         IReadOnlyList<IReadOnlyList<string>> named, IReadOnlyList<IReadOnlyList<string>> words, CancellationToken cancellationToken)
     {
-        foreach (var (lists, guessed) in new[] { (heard, false), (made, true), (named, false) })
+        var order = ByFit(heard, made, named);
+        var guessed = made.SelectMany(h => h).ToHashSet(StringComparer.Ordinal);
+        // A made host that comes before the first named site leaves requests for that site.
+        bool Owes(string host)
         {
-            var sites = lists.SelectMany(s => s).Distinct(StringComparer.Ordinal).Where(s => !search.Sites.ContainsKey(s)).ToList();
-            for (var i = 0; i < sites.Count; i++)
-            {
-                // A made host leaves the start page of each made host after it.
-                var kept = guessed ? search.KeptForNamed + sites.Count - 1 - i : 0;
-                search.Sites[sites[i]] = await SiteAsync(search, sites[i], guessed, kept, cancellationToken);
-            }
+            var at = order.IndexOf(host);
+            return guessed.Contains(host) && !order.Take(at).Any(search.Unheard.Contains) && order.Skip(at + 1).Any(search.Unheard.Contains);
         }
 
-        // The sites of all articles come first, so that one article cannot use all the requests.
-        var (forWords, forNamed) = search.KeptQueries;
-        foreach (var (lists, kept) in new[] { (heard, forWords), (made, forWords + forNamed), (named, forWords), (words, 0) })
+        var reads = order.Where(h => !search.Sites.ContainsKey(h)).Select(h => new SiteRead(h, guessed.Contains(h))).ToList();
+        foreach (var read in reads)
         {
-            foreach (var query in InTurns(lists).Distinct(StringComparer.OrdinalIgnoreCase).Where(q => !search.Searched.ContainsKey(q)))
-            {
-                if (search.Searched.Count >= MaxSearchRequests - kept)
-                {
-                    break;
-                }
+            await ReadSiteAsync(search, read, Owes(read.Host) ? NamedSiteRequests : 0, StartPageAsync, cancellationToken);
+        }
 
+        foreach (var read in reads)
+        {
+            // The start page of the named site is read already.
+            await ReadSiteAsync(search, read, Owes(read.Host) ? NamedSiteRequests - 1 : 0, RestOfSiteAsync, cancellationToken);
+            search.Sites[read.Host] = read.Entries;
+        }
+
+        // The hosts of all articles come first, so that one article cannot use all the requests.
+        var queries = order.Select(h => (Query: h, Kept: search.KeptForWords + (Owes(h) ? 1 : 0)))
+            .Concat(InTurns(words).Select(w => (Query: w, Kept: 0)));
+        foreach (var (query, kept) in queries)
+        {
+            if (!search.Searched.ContainsKey(query) && search.Searched.Count < MaxSearchRequests - kept)
+            {
                 search.Searched[query] = (await hackerNews.SearchAsync(query, cancellationToken))
                     .Select(f => new Entry(f.Url, f.Title, f.Description, f.Published)).ToList();
             }
@@ -321,6 +389,34 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
                     .ToList();
             })
             .ToList();
+    }
+
+    /// <summary>
+    /// The hosts of all articles, by how well they fit what was heard: the heard hosts, then each host with a heard ending (the closest name
+    /// first, made or named), then the other named sites. Equal hosts come from the articles in turns.
+    /// </summary>
+    private static List<string> ByFit(IReadOnlyList<IReadOnlyList<string>> heard, IReadOnlyList<IReadOnlyList<string>> made,
+        IReadOnlyList<IReadOnlyList<string>> named)
+    {
+        var fits = new Dictionary<string, (int Group, int Distance)>(StringComparer.Ordinal);
+        var lists = heard.Select((hosts, article) => (IReadOnlyList<string>)hosts.Concat(made[article]).Concat(named[article]).ToList()).ToList();
+        for (var article = 0; article < lists.Count; article++)
+        {
+            var parts = heard[article].Select(Parts).Where(p => p.Name.Length > 0).ToList();
+            foreach (var host in lists[article])
+            {
+                var (name, ending) = Parts(host);
+                var fit = heard[article].Contains(host) ? (Group: 0, Distance: 0)
+                    : name.Length > 0 && parts.Any(p => p.Ending == ending) ? (Group: 1, Distance: parts.Min(p => Distance(name, p.Name)))
+                    : (Group: 2, Distance: 0);
+                if (!fits.TryGetValue(host, out var best) || fit.CompareTo(best) < 0)
+                {
+                    fits[host] = fit;
+                }
+            }
+        }
+
+        return InTurns(lists).Distinct(StringComparer.Ordinal).OrderBy(h => fits[h]).ToList();
     }
 
     private static IEnumerable<string> InTurns(IEnumerable<IReadOnlyList<string>> lists)
@@ -352,118 +448,130 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
     }
 
     /// <summary>
-    /// The entries of the feeds that the site names, and of its sitemap when no feed entry is near or before the item. At most
-    /// <see cref="MaxSiteRequests"/> requests, within the requests and the time that are left for all sites.
+    /// Reads one part of a site: at most <see cref="MaxSiteRequests"/> requests to the site in all, within the requests and the time that are
+    /// left for all sites, less the <paramref name="kept"/> requests.
     /// </summary>
-    private async Task<List<Entry>> SiteAsync(Search search, string site, bool made, int kept, CancellationToken cancellationToken)
+    private async Task ReadSiteAsync(Search search, SiteRead site, int kept,
+        Func<Search, SiteRead, Func<bool>, CancellationToken, Task> part, CancellationToken cancellationToken)
     {
-        var entries = new List<Entry>();
-        if (search.TimeLeft <= TimeSpan.Zero)
+        if (site.Closed || search.TimeLeft <= TimeSpan.Zero)
         {
-            return entries;
+            return;
         }
 
-        var (oldest, latest) = (search.Oldest, search.Latest);
         var started = time.GetTimestamp();
         using var timer = new CancellationTokenSource(search.TimeLeft, time);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
-        var requests = 0;
         bool Next()
         {
-            if (requests >= MaxSiteRequests || search.Requests <= kept || deadline.IsCancellationRequested
+            if (site.Requests >= MaxSiteRequests || search.Requests <= kept || deadline.IsCancellationRequested
                 || time.GetElapsedTime(started) >= search.TimeLeft)
             {
                 return false;
             }
 
-            requests++;
+            if (site.Requests++ == 0)
+            {
+                search.Requested.Add(site.Host);
+            }
+
             search.Requests--;
             return true;
         }
 
         try
         {
-            var feeds = new List<Uri>();
-            foreach (var path in new[] { "/", "/blog" })
-            {
-                if (feeds.Count > 0 || !Uri.TryCreate($"https://{site}{path}", UriKind.Absolute, out var url) || !Next())
-                {
-                    break;
-                }
-
-                var (answered, page) = await TryFetchAsync(url, deadline.Token);
-                // A made host that nothing answers, or that sends the reader elsewhere, is not the site.
-                if (made && path == "/" && (!answered || page is not null && Bare(page.FinalUrl.Host) != Bare(url.Host)))
-                {
-                    return entries;
-                }
-
-                if (page is not null)
-                {
-                    feeds.AddRange(FeedsOf(page).Take(2));
-                }
-            }
-
-            foreach (var feed in feeds.Distinct())
-            {
-                if (!Next())
-                {
-                    break;
-                }
-
-                entries.AddRange(ReadFeed(await XmlAsync(feed, deadline.Token), feed));
-            }
-
-            if (entries.Any(e => e.Date <= latest))
-            {
-                return entries;
-            }
-
-            var maps = new Queue<Uri>();
-            if (Uri.TryCreate($"https://{site}/sitemap.xml", UriKind.Absolute, out var sitemap))
-            {
-                maps.Enqueue(sitemap);
-            }
-
-            while (maps.Count > 0 && Next())
-            {
-                var map = maps.Dequeue();
-                if (await XmlAsync(map, deadline.Token) is not { Root: { } root })
-                {
-                    continue;
-                }
-
-                if (root.Name.LocalName == "sitemapindex")
-                {
-                    // The maps of posts first: there can be more maps than requests.
-                    foreach (var next in Elements(root, "sitemap")
-                        .Select(e => (Url: Value(e, "loc"), Date: Date(Value(e, "lastmod"))))
-                        .Where(e => oldest is null || e.Date is null || e.Date >= oldest)
-                        .OrderByDescending(e => e.Url.Contains("post", StringComparison.OrdinalIgnoreCase) || e.Url.Contains("blog", StringComparison.OrdinalIgnoreCase))
-                        .ThenByDescending(e => e.Date))
-                    {
-                        if (Uri.TryCreate(next.Url, UriKind.Absolute, out var child) && child.Scheme is "http" or "https" && Bare(child.Host) == Bare(map.Host))
-                        {
-                            maps.Enqueue(child);
-                        }
-                    }
-                }
-                else
-                {
-                    entries.AddRange(Elements(root, "url").Select(e => new Entry(Value(e, "loc"), SlugTitle(Value(e, "loc")), "", Date(Value(e, "lastmod")))));
-                }
-            }
-
-            return entries;
+            await part(search, site, Next, deadline.Token);
         }
         catch (Exception) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            logger.LogInformation("Article search: the time for sites is over at {Host}.", site);
-            return entries;
+            logger.LogInformation("Article search: the time for sites is over at {Host}.", site.Host);
         }
         finally
         {
             search.TimeLeft -= time.GetElapsedTime(started);
+        }
+    }
+
+    /// <summary>The start page, and the feeds that it names. A site with no start page request is not read further.</summary>
+    private async Task StartPageAsync(Search search, SiteRead site, Func<bool> next, CancellationToken cancellationToken)
+    {
+        if (!Uri.TryCreate($"https://{site.Host}/", UriKind.Absolute, out var url) || !next())
+        {
+            site.Closed = true;
+            return;
+        }
+
+        var (answered, page) = await TryFetchAsync(url, cancellationToken);
+        // A made host that nothing answers, or that sends the reader elsewhere, is not the site.
+        if (site.Made && (!answered || page is not null && Bare(page.FinalUrl.Host) != Bare(url.Host)))
+        {
+            site.Closed = true;
+        }
+        else if (page is not null)
+        {
+            site.Feeds.AddRange(FeedsOf(page).Take(2));
+        }
+    }
+
+    /// <summary>The blog index when the start page names no feed, the feeds, and the sitemap when no feed entry is near or before the item.</summary>
+    private async Task RestOfSiteAsync(Search search, SiteRead site, Func<bool> next, CancellationToken cancellationToken)
+    {
+        var (oldest, latest) = (search.Oldest, search.Latest);
+        if (site.Feeds.Count == 0 && Uri.TryCreate($"https://{site.Host}/blog", UriKind.Absolute, out var blog) && next()
+            && await FetchAsync(blog, cancellationToken) is { } index)
+        {
+            site.Feeds.AddRange(FeedsOf(index).Take(2));
+        }
+
+        foreach (var feed in site.Feeds.Distinct())
+        {
+            if (!next())
+            {
+                break;
+            }
+
+            site.Entries.AddRange(ReadFeed(await XmlAsync(feed, cancellationToken), feed));
+        }
+
+        if (site.Entries.Any(e => e.Date <= latest))
+        {
+            return;
+        }
+
+        var maps = new Queue<Uri>();
+        if (Uri.TryCreate($"https://{site.Host}/sitemap.xml", UriKind.Absolute, out var sitemap))
+        {
+            maps.Enqueue(sitemap);
+        }
+
+        while (maps.Count > 0 && next())
+        {
+            var map = maps.Dequeue();
+            if (await XmlAsync(map, cancellationToken) is not { Root: { } root })
+            {
+                continue;
+            }
+
+            if (root.Name.LocalName == "sitemapindex")
+            {
+                // The maps of posts first: there can be more maps than requests.
+                foreach (var child in Elements(root, "sitemap")
+                    .Select(e => (Url: Value(e, "loc"), Date: Date(Value(e, "lastmod"))))
+                    .Where(e => oldest is null || e.Date is null || e.Date >= oldest)
+                    .OrderByDescending(e => e.Url.Contains("post", StringComparison.OrdinalIgnoreCase) || e.Url.Contains("blog", StringComparison.OrdinalIgnoreCase))
+                    .ThenByDescending(e => e.Date))
+                {
+                    if (Uri.TryCreate(child.Url, UriKind.Absolute, out var address) && address.Scheme is "http" or "https" && Bare(address.Host) == Bare(map.Host))
+                    {
+                        maps.Enqueue(address);
+                    }
+                }
+            }
+            else
+            {
+                site.Entries.AddRange(Elements(root, "url").Select(e => new Entry(Value(e, "loc"), SlugTitle(Value(e, "loc")), "", Date(Value(e, "lastmod")))));
+            }
         }
     }
 
