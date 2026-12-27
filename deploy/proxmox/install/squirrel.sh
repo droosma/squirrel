@@ -1073,13 +1073,13 @@ end_update() {
 notice() {
     case "$1" in
         "warning: yt-dlp is not installed yet"*)
-            if [ "$2" = 0 ]; then echo "yt-dlp is not installed yet, so videos wait. Nothing to do: the nightly job tries again (squirrel-status shows it)."; fi ;;
+            if [ "$2" = 0 ]; then echo "yt-dlp is missing, so videos wait. Nothing to do: the nightly job retries."; fi ;;
         *squirrel-ytdlp-update:\ No\ such\ file*) if [ "$2" = 0 ]; then echo "$1"; fi ;;
-        "warning: no Chrome for Testing build for "*) echo "The browser fallback stays off: there is no Chrome for this processor. Nothing to do." ;;
-        "warning: no Claude Code token"*) echo "There is no Claude Code token, so summaries wait. Set the token in Squirrel under Settings." ;;
-        "warning: --skip-provenance:"*) echo "The build provenance was not checked (--skip-provenance). Nothing to do if you checked the file yourself." ;;
+        "warning: no Chrome for Testing build for "*) echo "No browser fallback: there is no Chrome for this processor. Nothing to do." ;;
+        "warning: no Claude Code token"*) echo "No Claude Code token, so summaries wait: set it in Squirrel under Settings." ;;
+        "warning: --skip-provenance:"*) echo "Provenance not checked (--skip-provenance). Nothing to do if that was meant." ;;
         "WARNING: You have not turned on protection against thin pools"* | "WARNING: Sum of all thin volume sizes"*)
-            echo "The thin pool of the Proxmox host can run full. This is about the host, not Squirrel: check its free storage." ;;
+            echo "Proxmox thin pool can run full: check the host storage (not Squirrel)." ;;
         "WARN: Systemd "*nesting* | "perl: warning:"* | *"Failed executing DbCommand"*) ;;
         "error: download of SHA2-256SUMS"* | "error: download of yt-dlp_linux"*) ;;
         "warning: "* | "error: "* | WARN:* | "WARN "* | WARNING:* | "WARNING "* | "Failed "* | *": line "[0-9]*": "*) echo "$1" ;;
