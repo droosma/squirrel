@@ -350,8 +350,9 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         foreach (var read in reads)
         {
             // The start pages of worse hosts leave the first host the requests for its blog and feed.
-            var kept = first is null ? 0
-                : Math.Max(first.Feeds.Count == 0 ? NamedSiteRequests - 1 : first.Feeds.Count, Owes(read.Host) ? NamedSiteRequests : 0);
+            var forFirst = first is null ? 0 : first.Feeds.Count == 0 ? NamedSiteRequests - 1 : first.Feeds.Count;
+            // Only the first host that is tried has no reserve: made hosts that do not answer must not use up the requests.
+            var kept = read == reads[0] ? 0 : Math.Max(forFirst, Owes(read.Host) ? NamedSiteRequests : 0);
             await ReadSiteAsync(search, read, kept, StartPageAsync, cancellationToken);
             if (first is null && !read.Closed)
             {
