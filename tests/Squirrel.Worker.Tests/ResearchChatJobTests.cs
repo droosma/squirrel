@@ -178,7 +178,8 @@ public class ResearchChatJobTests
     }
 
     [Theory]
-    [InlineData("It is cheap.", "a", true, "It is cheap.", null)]
+    [InlineData("It is cheap.", "outside", true, "It is cheap.", null)]
+    [InlineData("It is cheap.", "a", false, "It is cheap [1].", "a")]
     [InlineData("It is cheap [1].", "outside", true, "It is cheap .", null)]
     [InlineData("It is cheap [1].", "a", false, "It is cheap [1].", "a")]
     public async Task ResearchChat_an_answer_is_answered_only_with_a_source_of_the_topic(string answer, string cited, bool answered,

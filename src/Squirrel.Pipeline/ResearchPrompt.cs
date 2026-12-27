@@ -138,7 +138,8 @@ public static partial class ResearchPrompt
     {
         var allowed = citations.ToHashSet(StringComparer.Ordinal);
         var findings = new List<ResearchResultFinding>();
-        foreach (var sentence in SentenceEnd().Split(answer))
+        // The citation check gives a text without a marker all citations, so a sentence without one is not checked.
+        foreach (var sentence in SentenceEnd().Split(answer).Where(s => Marker().IsMatch(s)))
         {
             var (text, cited) = CitedText.Check(sentence, citations, allowed, MaxFindingLength);
             if (cited.Count == 0 && Marker().Match(sentence) is { Success: true } marker)
