@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { creatorOf, firstOpening, foundThroughOf, kindOf, realSourceWords, roleWords, rowWords, sayingWords, scoreOf, sharedOf, subjectsOf , countWords, emptyWords, filterOf, FILTERS, learnedAddress, learnedPath } from '../lib/learnings.js';
+import { byOf, creatorOf, firstOpening, foundThroughOf, kindOf, realSourceWords, roleWords, rowWords, sayingWords, scoreOf, sharedOf, subjectsOf , countWords, emptyWords, filterOf, FILTERS, learnedAddress, learnedPath } from '../lib/learnings.js';
 
 const NOW = Date.parse('2026-12-27T12:00:00.000Z');
 
@@ -118,4 +118,15 @@ test('the words of the list: counts, ticks, the topic and the two empty lists', 
   assert.equal(countWords(0, 0, ''), '0 learnings in this topic.');
   assert.match(emptyWords(0), /next link that you save\. Older links follow by themselves/);
   assert.equal(emptyWords(3), 'You do all of them.');
+});
+
+test('a link is from its creator, else from its site, and a reel without a creator names neither', () => {
+  assert.equal(byOf({ sourceType: 'web', url: 'https://www.claude.dev/post' }), 'claude.dev');
+  assert.equal(byOf({ sourceType: 'youtube', url: 'https://youtube.com/watch?v=1', creator: { name: 'Sam' } }), 'Sam');
+  assert.equal(byOf({ sourceType: 'instagram', url: 'https://www.instagram.com/reel/abc' }), null);
+});
+
+test('each card of "More from" names the creator', () => {
+  const more = creatorOf({ creator: { name: 'Ada', items: [{ id: 'b', title: 'B', url: 'https://www.instagram.com/reel/b', sourceType: 'instagram' }] } });
+  assert.deepEqual(more.cards.map((c) => c.about), ['reel · Ada']);
 });
