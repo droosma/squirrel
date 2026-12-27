@@ -11,6 +11,7 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
     public const int MaxSummaryLength = 1000;
     public const int MaxClaims = 10;
     public const int MaxTotalLength = 80_000;
+    private const int MinTitleStart = 4;
 
     /// <param name="research">The research; only items that its owner can see are read.</param>
     /// <param name="withRecall">A run also searches for items outside the topic. A chat turn does not.</param>
@@ -20,9 +21,18 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
     {
         var scope = owners.ScopeFor(new CallerIdentity(research.Owner.Provider, research.Owner.UserId, null));
         var chosen = await TopicItemsAsync(research, scope, ct);
+        var topicCount = chosen.Count;
         if (withRecall)
         {
             chosen.AddRange(await RecallItemsAsync(research.Question, scope, chosen.Select(i => i.Id).ToHashSet(StringComparer.Ordinal), ct));
+        }
+
+        string[] questions = [research.Question, turnQuestion ?? ""];
+        var named = new bool[chosen.Count];
+        for (var i = 0; i < chosen.Count; i++)
+        {
+            string?[] titles = [chosen[i].DisplayTitle, chosen[i].Title, await content.ReadAsync(chosen[i].Id, Artifacts.Title, ct)];
+            named[i] = questions.Any(q => Names(q, chosen[i].Url, titles));
         }
 
         var left = MaxTotalLength;
@@ -38,54 +48,56 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
             return cut.Length == 0 ? null : cut;
         }
 
-        var sources = new List<ResearchSource>();
-        var named = new List<bool>();
-        string[] questions = [research.Question, turnQuestion ?? ""];
-        foreach (var item in chosen)
-        {
-            var title = item.DisplayTitle ?? item.Title ?? item.Url;
-            if (title.Length > left)
-            {
-                continue;
-            }
+        // By the index of the item, so the order of the sources does not depend on the order in which they get room.
+        var sources = new ResearchSource?[chosen.Count];
 
-            left -= title.Length;
-            var summary = Cut(CaptureValidator.Truncate(item.Summary, MaxSummaryLength));
-            var claims = new List<string>();
-            foreach (var claim in (await knowledge.ListClaimsAsync(research.Owner, item.Id, ct)).Take(MaxClaims))
+        async Task AddHeadsAsync(IEnumerable<int> indexes)
+        {
+            foreach (var i in indexes)
             {
-                if (Cut(claim.Text) is { } text)
+                var item = chosen[i];
+                var title = item.DisplayTitle ?? item.Title ?? item.Url;
+                if (title.Length > left)
                 {
-                    claims.Add(text);
+                    continue;
+                }
+
+                left -= title.Length;
+                var summary = Cut(CaptureValidator.Truncate(item.Summary, MaxSummaryLength));
+                var claims = new List<string>();
+                foreach (var claim in (await knowledge.ListClaimsAsync(research.Owner, item.Id, ct)).Take(MaxClaims))
+                {
+                    if (Cut(claim.Text) is { } text)
+                    {
+                        claims.Add(text);
+                    }
+                }
+
+                sources[i] = new ResearchSource(item.Id, title, summary, claims, null);
+            }
+        }
+
+        async Task AddTextsAsync(IEnumerable<int> indexes)
+        {
+            var texts = new List<(int Index, string Start, int Length)>();
+            foreach (var i in indexes.Where(i => sources[i] is not null))
+            {
+                // Only the start that can fit stays in memory.
+                if (await content.ReadAsync(chosen[i].Id, Artifacts.Text, ct) is { Length: > 0 } text)
+                {
+                    texts.Add((i, CaptureValidator.Truncate(text, MaxTotalLength)!, text.Length));
                 }
             }
 
-            sources.Add(new ResearchSource(item.Id, title, summary, claims, null));
-            named.Add(questions.Any(q => Names(q, item)));
-        }
-
-        // The texts come last, so a long text never pushes out the summary of a later item.
-        var texts = new List<(int Index, string Start, int Length)>();
-        for (var i = 0; i < sources.Count; i++)
-        {
-            // Only the start that can fit stays in memory.
-            if (await content.ReadAsync(sources[i].Id, Artifacts.Text, ct) is { Length: > 0 } text)
-            {
-                texts.Add((i, CaptureValidator.Truncate(text, MaxTotalLength)!, text.Length));
-            }
-        }
-
-        foreach (var group in new[] { true, false })
-        {
             // The shortest first: what it does not use of an equal share goes to the longer ones.
-            var shortestFirst = texts.Where(t => named[t.Index] == group).OrderBy(t => t.Length).ToList();
-            for (var i = 0; i < shortestFirst.Count; i++)
+            var shortestFirst = texts.OrderBy(t => t.Length).ToList();
+            for (var n = 0; n < shortestFirst.Count; n++)
             {
-                var (index, start, length) = shortestFirst[i];
-                var share = Math.Min(start.Length, left / (shortestFirst.Count - i));
+                var (index, start, length) = shortestFirst[n];
+                var share = Math.Min(start.Length, left / (shortestFirst.Count - n));
                 var cut = share == 0 ? "" : CaptureValidator.Truncate(start, share)!;
                 left -= cut.Length;
-                sources[index] = sources[index] with
+                sources[index] = sources[index]! with
                 {
                     Text = cut.Length == 0 ? null : cut,
                     TextCut = cut.Length == length ? null : $"only the first {cut.Length} of {length} characters are here",
@@ -93,13 +105,25 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
             }
         }
 
-        return sources;
+        var all = Enumerable.Range(0, chosen.Count).ToList();
+        var first = all.Where(i => named[i]).ToList();
+        var topic = all.Where(i => !named[i] && i < topicCount).ToList();
+        var outside = all.Where(i => !named[i] && i >= topicCount).ToList();
+
+        await AddHeadsAsync(first.Concat(topic));
+        await AddTextsAsync(first);
+        await AddTextsAsync(topic);
+        await AddHeadsAsync(outside);
+        await AddTextsAsync(outside);
+
+        var single = first.Count == 1 ? sources[first[0]]?.Id : null;
+        return sources.OfType<ResearchSource>().Select(s => s.Id == single ? s with { NamedByQuestion = true } : s).ToList();
     }
 
-    /// <summary>The question holds the address of the item, or the words of its title in their order.</summary>
-    private static bool Names(string question, CaptureItem item)
+    /// <summary>The question holds the address of the item, a whole part of one of its titles, or the first words of one.</summary>
+    private static bool Names(string question, string? url, IEnumerable<string?> titles)
     {
-        var address = Scheme().Replace(item.Url ?? "", "").TrimEnd('/');
+        var address = Scheme().Replace(url ?? "", "").TrimEnd('/');
         if (address.Length > 0 && Regex.IsMatch(question, $@"(?<![\w\-.])(?:www\.)?{Regex.Escape(address)}/?(?![\w\-/%=&#]|[.?]\w)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
         {
@@ -107,12 +131,18 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
         }
 
         var asked = $" {string.Join(' ', Words(question))} ";
-        foreach (var title in new[] { item.DisplayTitle, item.Title })
+        bool Asked(IEnumerable<string> words) => asked.Contains($" {string.Join(' ', words)} ", StringComparison.OrdinalIgnoreCase);
+
+        foreach (var title in titles)
         {
-            // A title often ends with the name of its site, which a question does not repeat.
-            var main = TitleSeparator().Split(title ?? "").Select(Words).MaxBy(words => words.Count)!;
             // One word is too common to name an item.
-            if (main.Count > 1 && asked.Contains($" {string.Join(' ', main)} ", StringComparison.OrdinalIgnoreCase))
+            if (TitleSeparator().Split(title ?? "").Select(Words).Any(part => part.Count > 1 && Asked(part)))
+            {
+                return true;
+            }
+
+            var words = Words(title ?? "");
+            if (words.Count >= MinTitleStart && Asked(words.Take(MinTitleStart)))
             {
                 return true;
             }
@@ -126,7 +156,7 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
     [GeneratedRegex(@"^https?://(www\.)?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Scheme();
 
-    [GeneratedRegex(@"\s+[|·—–-]\s+")]
+    [GeneratedRegex(@"\s+[|·—–/-]\s+|:\s+")]
     private static partial Regex TitleSeparator();
 
     [GeneratedRegex(@"[\p{L}\p{M}\p{Nd}]+")]
