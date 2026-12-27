@@ -497,6 +497,7 @@ public class CaptureEndpointsTests
     [InlineData("""{"fromStep":"fetch","other":1}""", "fetch")]
     [InlineData("""{"fromStep":"summarise"}""", "summarise")]
     [InlineData("""{"fromStep":"distil"}""", "distil")]
+    [InlineData("""{"fromStep":"learnings"}""", "learnings")]
     public async Task Reprocess_is_202_with_the_current_status_and_queues_a_reprocess_job(string body, string? fromStep)
     {
         await Post(Body());
@@ -507,7 +508,7 @@ public class CaptureEndpointsTests
 
         Assert.Equal(202, result.StatusCode);
         Assert.Equal(new CaptureResponse(Id, "summarised"), result.Body);
-        Assert.Equal([new ProcessingMessage(Id, ProcessingReason.Reprocess, fromStep, Lane: fromStep == "distil" ? "knowledge" : null)], queue.Messages);
+        Assert.Equal([new ProcessingMessage(Id, ProcessingReason.Reprocess, fromStep, Lane: fromStep is "distil" or "learnings" ? "knowledge" : null)], queue.Messages);
         Assert.Equal(CaptureStatus.Summarised, store.Items[Id].Status);
     }
 
