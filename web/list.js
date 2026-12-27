@@ -15,6 +15,7 @@ import { activeFilterCount, archiveOutcome, groupCount, isProblem, problemLine, 
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { openAddDialog } from './lib/add-dialog.js';
 import { createTagEditor } from './lib/tag-editor.js';
+import { linkHref, rowWords } from './lib/learnings.js';
 import { connectLive } from './lib/live.js';
 import { barFor, segmentsFor } from './lib/progress.js';
 import { displayUrl } from './lib/row-rules.js';
@@ -377,7 +378,14 @@ async function loadItem() {
   status.textContent = '';
   $('server-list').replaceChildren(serverItem(item));
   itemLoaded = true;
+  if (params.has('menu')) openMenu($('server-list').querySelector('.row-menu'));
   await restoreEditDrafts();
+}
+
+// The "More" of the page of a link (link.js) ends here, with the menu of the item open.
+function openMenu(menu) {
+  menu.open = true;
+  menu.querySelector('summary').focus();
 }
 
 // The unread count of the "Queue" navigation entry. Empty when it cannot be read.
@@ -424,6 +432,7 @@ function serverItem(item) {
   const summary = summaryOf(item);
   if (summary) li.append(line('summary', summary));
   tagsAfterSummary(li);
+  li.append(Object.assign(itemLink(linkHref(item.id), rowWords(item)), { className: 'learn-line' }));
   li.append(itemActions(item, li));
   showFound(li, item);
   if (isProblem(item.status)) setRowArt(li, 'stuck', item, { still: true });
@@ -708,6 +717,7 @@ function applyItem(li, item) {
   if (!text) old?.remove();
   else if (old) old.textContent = text;
   else li.querySelector(BELOW_SUMMARY).before(line('summary', text));
+  li.querySelector(':scope > .learn-line').textContent = rowWords(item);
   showFound(li, item);
   const fresh = itemShell({ title: '', tags: item.tags, onTag: filterByTag }).querySelector('.item-tags');
   const tags = li.querySelector('.item-tags');
@@ -722,7 +732,7 @@ function applyItem(li, item) {
 }
 
 // What follows the text of a row: the parts of showFound, its run box, its suggestions or its tail. The first match is the insert point.
-const BELOW_SUMMARY = ':scope > :is(.tools, .links, .related, .run-art, .run-progress, .item-suggestions, .row-tail)';
+const BELOW_SUMMARY = ':scope > :is(.learn-line, .tools, .links, .related, .run-art, .run-progress, .item-suggestions, .row-tail)';
 const TOOLS_SHOWN = 4; // the list folds the rest behind "Show all"; the page of one item shows all
 
 // Contract v17: the "found via" badge, then Tools, the other links and (on the page of one item) Related.

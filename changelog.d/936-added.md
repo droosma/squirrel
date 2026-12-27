@@ -1,0 +1,1 @@
+- Each saved link has a page with what there is to learn from it, the new ideas first, with the links that say the same, the article that a reel is about and other links by the same creator. A row of the list opens it with a line such as "4 things to learn, 1 new". (#936)

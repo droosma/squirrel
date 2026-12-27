@@ -1,0 +1,128 @@
+// The page of one link (capture contract v23): the words and the choices. Data only; link.js and list.js draw it with textContent.
+import { isHttpUrl } from './capture.js';
+import { displayUrl } from './row-rules.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ARTICLES = new Map([['web', 'an article'], ['arxiv', 'a paper']]);
+const KINDS = { web: 'article', arxiv: 'paper', youtube: 'video', podcast: 'episode', github: 'repository', reddit: 'post' };
+
+const textOr = (value, fallback) => (typeof value === 'string' && value ? value : fallback);
+const list = (value) => (Array.isArray(value) ? value.filter((v) => v !== null && typeof v === 'object') : []);
+
+export const linkHref = (id) => `/link.html?id=${encodeURIComponent(id)}`;
+
+export function kindOf(sourceType, url) {
+  if (sourceType === 'instagram') return /\/reels?\//.test(url ?? '') ? 'reel' : 'post';
+  return Object.hasOwn(KINDS, sourceType) ? KINDS[sourceType] : 'link';
+}
+
+const hostOf = (url) => (isHttpUrl(url) ? new URL(url).hostname.replace(/^www\./, '') : null);
+
+const titleOf = (title, url) => textOr(title, url ? displayUrl(url) : '(no title)');
+
+const things = (n) => `${n} ${n === 1 ? 'thing' : 'things'} to learn`;
+
+/** The line of a row of the list. It reads a list item (`learningCount`) and a full item (`learnings`). */
+export function rowWords(item) {
+  const count = Array.isArray(item?.learnings) ? item.learnings.length : item?.learningCount;
+  if (!Number.isInteger(count)) return 'See what it teaches';
+  if (count === 0) return 'Nothing to learn';
+  const fresh = count - (item.knownLearnings ?? count);
+  return fresh > 0 ? `${things(count)}, ${fresh} new` : things(count);
+}
+
+export const headingWords = (count) => `${things(count)} from it`;
+
+/** The learnings of a full item, or null while the worker has not read it. */
+export const learningsOf = (item) => (Array.isArray(item?.learnings) ? list(item.learnings) : null);
+
+/** A learning is marked as new only beside one that was known: on a first link everything is new. */
+export const showsNew = (learning, item) => learning.isNew === true && item.knownLearnings > 0;
+
+/** "You already knew 3 of these 4", on the first opening or within a day of the save; else null. */
+export function scoreOf(item, { firstOpen, now }) {
+  const learnings = learningsOf(item);
+  const known = item?.knownLearnings;
+  if (!learnings?.length || !(known > 0)) return null;
+  if (!firstOpen && !(now - Date.parse(item.capturedAt) < DAY_MS)) return null;
+  const fresh = learnings.length - known;
+  const rest = fresh === 0 ? 'All of them were already in your links.'
+    : `Green is new. The other ${known === 1 ? 'one was' : `${known} were`} already in your links.`;
+  const title = learnings.length === 1 ? 'You already knew this one' : `You already knew ${known} of these ${learnings.length}`;
+  return { title, rest, fresh, known };
+}
+
+/** The line under the heading of the learnings. */
+export function hintWords(item) {
+  const heard = (learningsOf(item) ?? []).filter((l) => l.links > 1).length;
+  return ARTICLES.has(item.sourceType) && heard > 0
+    ? `${heard} of them you also heard somewhere else.`
+    : 'The acorns show how many of your links say it.';
+}
+
+const card = ({ id, title, url, sourceType, creator }, reason = null) => ({
+  href: linkHref(id),
+  title: titleOf(title, url),
+  about: [sourceType && kindOf(sourceType, url), textOr(creator, hostOf(url))].filter(Boolean).join(' · '),
+  reason,
+});
+
+/** The articles and papers that this link presents. */
+export function subjectsOf(item) {
+  const subjects = list(item?.related).filter((r) => r.id && r.relation === 'mentions' && ARTICLES.has(r.sourceType));
+  if (!subjects.length) return null;
+  const own = kindOf(item.sourceType, item.url);
+  return { heading: `This ${own} is about ${ARTICLES.get(subjects[0].sourceType)}`, cards: subjects.map((r) => card(r)) };
+}
+
+/** The links that talk about this one, and the link that Squirrel found it in. */
+export function foundThroughOf(item) {
+  const cards = list(item?.related).filter((r) => r.id && r.relation === 'mentioned-by')
+    .map((r) => card(r, `This ${kindOf(r.sourceType, r.url)} talks about it`));
+  const via = item?.foundVia;
+  if (via?.id && !cards.some((c) => c.href === linkHref(via.id))) cards.push(card(via, 'Squirrel found it here'));
+  return cards;
+}
+
+/**
+ * "Says the same": the other links behind the learnings of this one, most shared first. `details` are learnings with
+ * their sources. A link that this one mentions, or that mentions it, is not a second voice.
+ */
+export function sharedOf(item, details) {
+  const connected = new Set([item.id, item.foundVia?.id, ...list(item.related).map((r) => r.id)]);
+  const shared = new Map();
+  for (const learning of details.filter(Boolean)) {
+    const sources = list(learning.sources);
+    const own = sources.find((s) => s.itemId === item.id);
+    for (const source of sources) {
+      if (connected.has(source.itemId) || source.about === item.id || own?.about === source.itemId) continue;
+      const entry = shared.get(source.itemId) ?? { source, texts: [] };
+      entry.texts.push(learning.text);
+      shared.set(source.itemId, entry);
+    }
+  }
+  return [...shared.values()].sort((a, b) => b.texts.length - a.texts.length)
+    .map(({ source, texts }) => card({ ...source, id: source.itemId }, texts.length === 1 ? `Also says: ${texts[0]}` : `${texts.length} of the same learnings`));
+}
+
+/** The other links of the creator of this one, or null. */
+export function creatorOf(item) {
+  const name = textOr(item?.creator?.name, null);
+  const cards = list(item?.creator?.items).filter((i) => i.id).map((i) => card(i));
+  return name && cards.length ? { heading: `More from ${name}`, cards } : null;
+}
+
+export const headingOf = (item) => titleOf(item.displayTitle || item.title, item.url);
+
+const SEEN = 'squirrel.seenLinks';
+const SEEN_MAX = 500;
+
+/** True the first time this browser opens the link. It notes the opening. */
+export function firstOpening(id, storage) {
+  let seen;
+  try { seen = JSON.parse(storage.getItem(SEEN)); } catch { seen = null; }
+  if (!Array.isArray(seen)) seen = [];
+  if (seen.includes(id)) return false;
+  storage.setItem(SEEN, JSON.stringify([...seen, id].slice(-SEEN_MAX)));
+  return true;
+}
