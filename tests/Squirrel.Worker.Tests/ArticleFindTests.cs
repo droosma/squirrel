@@ -450,6 +450,26 @@ public class ArticleFindTests
     }
 
     [Fact]
+    public async Task Made_hosts_that_do_not_answer_leave_requests_for_a_named_site()
+    {
+        Busy("claw.dev");
+        Busy("claw.io");
+        foreach (var host in new[] { "claude.dev", "claude.io", "claudecode.dev", "claudecode.io" })
+        {
+            web.Unresolved.Add(host);
+        }
+
+        web.Html("https://anthropic.com/", "<html><head><link rel=\"alternate\" type=\"application/rss+xml\" href=\"/rss.xml\"></head></html>");
+        web.Xml("https://anthropic.com/rss.xml", Fixture("feed.xml").Replace("https://claude.dev/", "https://anthropic.com/", StringComparison.Ordinal));
+        var article = Article.Replace("claude.dev", "anthropic.com", StringComparison.Ordinal);
+        web.Html(article, Fixture("page.html"));
+
+        var found = Assert.Single(Results(await RunAsync(new Claude(), Measured(heard: ["claw.dev", "claw.io"], sites: ["anthropic.com"]))));
+
+        Assert.Equal(("confirmed", article), (found.Status, found.Url));
+    }
+
+    [Fact]
     public async Task Equal_hosts_come_from_the_articles_in_turns_whatever_their_better_hosts()
     {
         web.HackerNews("""{"hits":[]}""");
