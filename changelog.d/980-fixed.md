@@ -1,0 +1,1 @@
+- A learning is no longer cut in the middle of a word: a text that is too long ends after a whole word with "…". A learning that was cut before gets its whole text when its link is processed again. Papers from arXiv now have learnings too, also the ones that you saved before. (#980)

@@ -72,12 +72,13 @@ public class LearningsBackfillTests
         await AddAsync("no-text", 7, text: false);
         await AddAsync("no-summary", 8, summary: null);
         await AddAsync("repo", 9, url: "https://github.com/a/b");
+        await AddAsync("paper", 0, url: "https://arxiv.org/abs/2401.00001");
         await store.CreateIfAbsentAsync(Items.New("theirs", "summarised", "2026-11-02T00:00:00.000Z") with { Summary = "s", Owner = new ItemOwner("github", "2"), ArchivedAt = "2026-11-03T00:00:00.000Z" }, Ct);
         await ((IContentStore)store).SaveAsync("theirs", Artifacts.Text, "text", Ct);
 
         await NewJob().RunAsync(Message, false, Ct);
 
-        Assert.Equal(["theirs", "older-version", "twice", "new"], Pending);
+        Assert.Equal(["theirs", "older-version", "twice", "new", "paper"], Pending);
         Assert.All(queue.Messages, m => Assert.Equal((ProcessingReason.Reprocess, PipelineSteps.Learnings, QueueLanes.Knowledge), (m.Reason, m.FromStep, m.Lane)));
     }
 

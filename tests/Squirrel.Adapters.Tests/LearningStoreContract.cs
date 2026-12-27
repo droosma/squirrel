@@ -104,6 +104,37 @@ public abstract class LearningStoreContract
         Assert.Equal(2, (await ListAsync()).Total);
     }
 
+    [Theory]
+    [InlineData(90)]
+    [InlineData(89)]
+    [InlineData(88)]
+    public async Task A_learning_that_was_cut_gets_its_whole_text_and_keeps_its_id_tick_and_links(int cut)
+    {
+        await StartAsync();
+        var whole = new string('a', cut) + " and the rest";
+        var id = await LearnAsync("a", whole[..cut]);
+        await LearnAsync("b", "the same idea", join: id);
+        await Store.SetDoneAsync(Me, id, true, Ct);
+
+        Assert.Equal([id], await ReplaceAsync("a", Entry(whole)));
+
+        var detail = await DetailAsync(id);
+        Assert.Equal((whole, true), (detail.Learning.Text, detail.Learning.Done));
+        Assert.Equal(["a", "b"], detail.Sources.Select(s => s.ItemId).Order());
+    }
+
+    [Theory]
+    [InlineData(87)]
+    [InlineData(91)]
+    public async Task A_text_that_no_release_cut_is_another_learning_when_it_grows(int length)
+    {
+        await StartAsync();
+        var whole = new string('a', length) + " and the rest";
+        var id = await LearnAsync("a", whole[..length]);
+
+        Assert.NotEqual(id, Assert.Single(await ReplaceAsync("a", Entry(whole))));
+    }
+
     [Fact]
     public async Task A_learning_that_a_run_leaves_without_a_source_is_deleted()
     {

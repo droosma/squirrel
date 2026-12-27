@@ -387,7 +387,7 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
             return true;
         }
 
-        string? SameText(int index) => had.FirstOrDefault(id => !taken.Contains(id) && old[id].Text == entries[index].Text);
+        string? SameText(int index) => had.FirstOrDefault(id => !taken.Contains(id) && LearningWords.Same(old[id].Text, entries[index].Text));
 
         for (var i = 0; i < entries.Count; i++)
         {

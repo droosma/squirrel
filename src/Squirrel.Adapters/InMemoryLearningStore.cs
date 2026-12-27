@@ -290,7 +290,7 @@ public sealed class InMemoryLearningStore : ILearningStore
             return true;
         }
 
-        Data? SameText(int index) => had.FirstOrDefault(l => !taken.Contains(l.Id) && old[l.Id].Text == entries[index].Text);
+        Data? SameText(int index) => had.FirstOrDefault(l => !taken.Contains(l.Id) && LearningWords.Same(old[l.Id].Text, entries[index].Text));
 
         for (var i = 0; i < entries.Count; i++)
         {

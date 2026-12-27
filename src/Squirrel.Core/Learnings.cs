@@ -65,3 +65,15 @@ public interface ILearningStore
 
     Task<string?> AnswerAsync(KnowledgeOwner owner, string id, string otherId, bool same, CancellationToken ct);
 }
+
+public static class LearningWords
+{
+    private const int EarlierCut = 90;
+
+    private const int EarlierCutShortest = EarlierCut - 2;
+
+    /// <summary>True when the texts are equal, or <paramref name="stored"/> is the start of <paramref name="fresh"/> that an earlier release cut at 90 characters.</summary>
+    public static bool Same(string stored, string fresh) =>
+        stored == fresh
+        || (stored.Length is >= EarlierCutShortest and <= EarlierCut && fresh.Length > stored.Length && fresh.StartsWith(stored, StringComparison.Ordinal));
+}
