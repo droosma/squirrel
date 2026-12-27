@@ -1,0 +1,6 @@
+Instagram reel by sample_account
+
+day 146
+
+Transcript:
+Three days ago, Anthropic dropped a 38-minute article explaining that your setup is outdated. In their tests of over, like, a thousand developers, humans only caught 14% of dangerous commands while auto mode caught 89%. If you want to read the article yourself, it's on claw.dev.

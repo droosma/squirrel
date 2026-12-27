@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Made-up blog</title>
+    <item>
+      <title>Rethinking Claude Code best practices</title>
+      <link>https://claude.dev/blog/rethinking-claude-code-best-practices/?utm_source=rss#top</link>
+      <description>&lt;p&gt;Why an older setup may hold you back.&lt;/p&gt;</description>
+      <pubDate>Thu, 24 Dec 2026 09:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>An old release note</title>
+      <link>https://claude.dev/blog/old-release/</link>
+      <pubDate>Mon, 02 Feb 2026 09:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

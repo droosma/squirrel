@@ -18,6 +18,8 @@ public sealed class SharedReelPipelineTests : IDisposable
     private const string VideoReel = "https://www.instagram.com/reel/video2/";
     private const string VideoId = "dQw4w9WgXcQ";
     private const string Video = "https://www.youtube.com/watch?v=" + VideoId;
+    private const string ArticleReel = "https://www.instagram.com/reel/article3/";
+    private const string Article = "https://claude.dev/blog/rethinking-claude-code-best-practices/";
     private const string MethodRepo = "https://github.com/acme-labs/folder-method";
     private static readonly string[] FourTools = ["Paper Trail", "Ledger Lint", "Quill Box", "Nap Timer"];
     private static readonly KnowledgeOwner Me = new("github", "1");
@@ -29,6 +31,7 @@ public sealed class SharedReelPipelineTests : IDisposable
     private readonly InMemoryProcessingQueue queue = new(TimeProvider.System);
     private readonly InMemoryReadingQueueStore readingQueue;
     private readonly FakeClaude claude = new();
+    private readonly List<string> requests = [];
     private readonly string temp = Directory.CreateTempSubdirectory("reel-test-").FullName;
     private readonly PublicAddressProxy proxy = new(new SafeConnect((_, _) => Task.FromResult<IPAddress[]>([]), PublicAddress.IsPublic));
     private readonly JobProcessor processor;
@@ -37,12 +40,16 @@ public sealed class SharedReelPipelineTests : IDisposable
     {
         knowledge = new InMemoryKnowledgeStore(items);
         readingQueue = new InMemoryReadingQueueStore(items, knowledge, TimeProvider.System);
-        var web = new HttpClient(new StubHttp(request => request.RequestUri!.Host switch
+        var web = new HttpClient(new StubHttp(request => Record(request.RequestUri!) switch
         {
-            "www.instagram.com" => Reel(request.RequestUri.AbsolutePath.Contains("tools1", StringComparison.Ordinal)
+            "claude.dev" when request.RequestUri!.AbsoluteUri == Article => StubHttp.Html(Fixture("page.html")),
+            "claude.dev" when request.RequestUri!.AbsolutePath == "/sitemap.xml" => StubHttp.Html(Fixture("sitemap.xml"), "application/xml"),
+            "www.instagram.com" when request.RequestUri!.AbsolutePath.Contains("article3", StringComparison.Ordinal) => Reel("day 146. A 38 minute article says your setup is outdated; auto mode caught 89% of dangerous commands."),
+            "hn.algolia.com" => StubHttp.Html("""{"hits":[]}""", "application/json"),
+            "www.instagram.com" => Reel(request.RequestUri!.AbsolutePath.Contains("tools1", StringComparison.Ordinal)
                 ? File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "instagram-tools-caption.txt"))
                 : $"Organise an agent with the Folder Method. The full walkthrough: {Video}"),
-            "github.com" => StubHttp.Html($"<html><head><title>{request.RequestUri.AbsolutePath[1..]}</title></head><body><p>{string.Join(' ', Enumerable.Repeat("A small tool that does one thing well.", 20))}</p></body></html>"),
+            "github.com" => StubHttp.Html($"<html><head><title>{request.RequestUri!.AbsolutePath[1..]}</title></head><body><p>{string.Join(' ', Enumerable.Repeat("A small tool that does one thing well.", 20))}</p></body></html>"),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         }));
         var fetch = new GenericHttpFetch(web, new FetchOptions { MinInterval = TimeSpan.Zero }, TimeProvider.System);
@@ -63,6 +70,8 @@ public sealed class SharedReelPipelineTests : IDisposable
             new KnowledgeDistil(claude, knowledge, Me, claudeOptions, new InMemoryResearchStore(TimeProvider.System), queue, NullLogger<KnowledgeDistil>.Instance),
             new ToolRepos(claude, github, new RepoCandidates(github), knowledge, Me, claudeOptions),
             new EntityConfirm(knowledge, [], github, confirm),
+            new ArticleFind(claude, fetch, new PodcastHttp(web, new FetchOptions()), new HackerNewsSearch(web, TimeProvider.System, NullLogger<HackerNewsSearch>.Instance, newestFirst: true),
+                items, claudeOptions, NullLogger<ArticleFind>.Instance),
             new FoundItems(items, items, items, queue, knowledge, Me, new FoundOptions(), TimeProvider.System, NullLogger<FoundItems>.Instance),
         ]);
         var runner = new PipelineRunner(registry, items, items, items, TimeProvider.System, NullLogger<PipelineRunner>.Instance);
@@ -73,6 +82,14 @@ public sealed class SharedReelPipelineTests : IDisposable
     {
         proxy.Dispose();
         Directory.Delete(temp, recursive: true);
+    }
+
+    private static string Fixture(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "articles", name));
+
+    private string Record(Uri url)
+    {
+        requests.Add(url.Host);
+        return url.Host;
     }
 
     private static HttpResponseMessage Reel(string caption) =>
@@ -118,11 +135,23 @@ public sealed class SharedReelPipelineTests : IDisposable
 
         public int RepoChoices { get; private set; }
 
+        public int ArticleCalls { get; private set; }
+
         public Task<ClaudeCliResult> RunAsync(IReadOnlyList<string> arguments, string stdin, TimeSpan timeout, CancellationToken cancellationToken)
         {
             var schema = arguments[arguments.ToList().IndexOf("--json-schema") + 1];
             object output;
-            if (schema.Contains("\"choices\"", StringComparison.Ordinal))
+            if (stdin.StartsWith("<<<CANDIDATES-", StringComparison.Ordinal))
+            {
+                ArticleCalls++;
+                output = new { choices = new[] { new { article = 0, candidates = new[] { "c1" } } } };
+            }
+            else if (stdin.StartsWith("<<<PAGES-", StringComparison.Ordinal))
+            {
+                ArticleCalls++;
+                output = new { verdicts = new[] { new { article = 0, candidate = "c1", verdict = "confirmed", confidence = 0.95 } } };
+            }
+            else if (schema.Contains("\"choices\"", StringComparison.Ordinal))
             {
                 RepoChoices++;
                 string[] asked = [.. FourTools, "Folder Method"];
@@ -148,6 +177,9 @@ public sealed class SharedReelPipelineTests : IDisposable
                     tools = tools.Select(t => new { name = t, hint = "" }),
                     claims = Array.Empty<object>(),
                     questions = Array.Empty<string>(),
+                    articles = stdin.Contains(ArticleReel, StringComparison.Ordinal)
+                        ? new[] { new { about = "Outdated setups", publisher = "Anthropic", sites = new[] { "claude.dev" }, searches = Array.Empty<string>(), facts = new[] { "38 minute article", "89% of dangerous commands" } } }
+                        : [],
                 };
             }
             else
@@ -232,5 +264,27 @@ public sealed class SharedReelPipelineTests : IDisposable
 
         Assert.Equal(3, (await ItemsAsync()).Count);
         Assert.Equal(edges, await EdgesAsync());
+    }
+
+    [Fact]
+    public async Task A_reel_that_talks_about_an_article_gets_the_article_as_a_found_item_with_its_own_summary_and_tags()
+    {
+        await ShareAsync("reel-3", ArticleReel);
+
+        var all = await ItemsAsync();
+        var article = Assert.Single(all, i => i.Id != "reel-3");
+        Assert.Equal((Article, CaptureClients.Found, CaptureStatus.Summarised, "About agent tools."), (article.Url, article.Client, article.Status, article.Summary));
+        Assert.Equal(["ai-skills", "development"], article.Tags);
+        Assert.Equal([(ArticleReel, Article)], await EdgesAsync());
+        Assert.Equal(2, claude.ArticleCalls);
+    }
+
+    [Fact]
+    public async Task A_reel_that_presents_no_article_costs_no_request_and_no_call_for_one()
+    {
+        await ShareAsync("reel-2", VideoReel);
+
+        Assert.Equal(0, claude.ArticleCalls);
+        Assert.DoesNotContain(requests, h => h is "hn.algolia.com" or "claude.dev");
     }
 }

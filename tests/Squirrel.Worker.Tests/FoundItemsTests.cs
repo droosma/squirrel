@@ -195,6 +195,74 @@ public class FoundItemsTests
         Assert.Empty(await JobsAsync());
     }
 
+    private Task ArticlesAsync(string itemId, params (string Status, string Url)[] articles) =>
+        StoreStepAsync(itemId, PipelineSteps.Articles, new JsonObject
+        {
+            ["articles"] = new JsonArray([.. articles.Select(a => (JsonNode)new JsonObject { ["status"] = a.Status, ["url"] = a.Url })]),
+        });
+
+    private const string Article = "https://claude.dev/blog/practices/";
+
+    [Fact]
+    public async Task A_confirmed_article_becomes_an_item_found_via_the_reel_and_a_guess_does_not()
+    {
+        var reel = await SaveAsync("reel", Reel);
+        await ArticlesAsync("reel", ("confirmed", Article + "?utm_source=x&page=2#top"), ("guess", "https://claude.dev/blog/other/"));
+
+        var found = Assert.Single(await RunAsync(reel));
+
+        Assert.Equal((Article + "?page=2", (string?)null, true), (found.Url, found.Tool, found.Created));
+        var article = (await items.GetAsync(found.ItemId!, Ct))!;
+        Assert.Equal((FoundItems.Client, SourceTypes.Web, Mine), (article.Client, article.SourceType, article.Owner!));
+        Assert.Equal([("reel", article.Id)], (await EdgesAsync("reel")).Select(e => (e.FromId, e.ToId)));
+        Assert.Equal([article.Id], (await JobsAsync()).Select(j => j.ItemId));
+    }
+
+    [Theory]
+    [InlineData("http://www.claude.dev/blog/practices")]
+    [InlineData("https://claude.dev/blog/practices/?utm_medium=social#part")]
+    public async Task An_article_the_owner_saved_before_is_linked_and_not_made_again(string saved)
+    {
+        await SaveAsync("saved", saved);
+        await SaveAsync("theirs", Article, new ItemOwner("github", "2"));
+        var reel = await SaveAsync("reel", Reel);
+        await ArticlesAsync("reel", ("confirmed", Article));
+
+        var found = Assert.Single(await RunAsync(reel));
+
+        Assert.Equal(("saved", false), (found.ItemId, found.Created));
+        Assert.Empty(await JobsAsync());
+    }
+
+    [Fact]
+    public async Task An_article_of_another_owner_is_not_used()
+    {
+        await SaveAsync("theirs", Article, new ItemOwner("github", "2"));
+        var reel = await SaveAsync("reel", Reel);
+        await ArticlesAsync("reel", ("confirmed", Article));
+
+        var found = Assert.Single(await RunAsync(reel));
+
+        Assert.True(found.Created);
+        Assert.NotEqual("theirs", found.ItemId);
+    }
+
+    [Fact]
+    public async Task A_deleted_article_is_not_made_again_and_the_limit_of_the_item_holds()
+    {
+        options.MaxPerItem = 1;
+        var reel = await SaveAsync("reel", Reel);
+        await ArticlesAsync("reel", ("confirmed", Article), ("confirmed", "https://claude.dev/blog/second/"));
+        var first = await RunAsync(reel);
+        await items.DeleteAsync(new OwnerScope(Mine, IncludeUnowned: false), first[0].ItemId!, Ct);
+
+        var again = await RunAsync(reel);
+
+        Assert.Equal(["limit"], first.Where(f => f.ItemId is null).Select(f => f.Skipped));
+        Assert.Equal(["deleted", "limit"], again.Select(f => f.Skipped));
+        Assert.Equal(1, await CountAsync());
+    }
+
     private static string Repos(int from, int count) => string.Join(' ', Enumerable.Range(from, count).Select(i => $"https://github.com/o/r{i}"));
 
     [Fact]

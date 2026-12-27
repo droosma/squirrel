@@ -119,6 +119,15 @@ public static class WorkerSetup
                 return new ToolRepos(sp.GetRequiredService<IClaudeCli>(), client, new RepoCandidates(client), sp.GetRequiredService<IKnowledgeStore>(),
                     owner, sp.GetRequiredService<ClaudeOptions>());
             });
+            services.AddSingleton<IHandler>(sp =>
+            {
+                var time = sp.GetRequiredService<TimeProvider>();
+                var search = new HttpClient(GenericHttpFetch.CreateHttpHandler(fetch)) { Timeout = Timeout.InfiniteTimeSpan };
+                return new ArticleFind(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<GenericHttpFetch>(),
+                    new PodcastHttp(new HttpClient(GenericHttpFetch.CreateHttpHandler(fetch)) { Timeout = Timeout.InfiniteTimeSpan }, fetch),
+                    new HackerNewsSearch(search, time, sp.GetRequiredService<ILogger<HackerNewsSearch>>(), newestFirst: true),
+                    sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<ILogger<ArticleFind>>());
+            });
             var found = config.GetSection("Found").Get<FoundOptions>() ?? new FoundOptions();
             services.AddSingleton<IHandler>(sp => new FoundItems(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
                 sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IProcessingQueue>(), sp.GetRequiredService<IKnowledgeStore>(), owner,

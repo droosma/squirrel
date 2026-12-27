@@ -10,6 +10,8 @@ public static partial class PageAddress
 {
     public const string GitHubKey = "github:";
 
+    public const string PageKey = "page:";
+
     /// <summary>The canonical address of a repository or a video. <c>Key</c> is what two addresses of the same page share; <c>Term</c> finds stored URLs of it.</summary>
     public sealed record Address(string Url, string Key, string Term);
 
@@ -64,6 +66,28 @@ public static partial class PageAddress
         return video && VideoId(uri.AbsoluteUri) is { } id
             ? new Address($"https://www.youtube.com/watch?v={id}", $"youtube:{id}", id)
             : null;
+    }
+
+    /// <summary>
+    /// The canonical address of a web page (D910): <c>https</c>, no fragment and no <c>utm_*</c> parameter. Null for a URL that is not
+    /// <c>http</c> or <c>https</c>, has another port, a user or an IP address as host, or a host without a dot.
+    /// </summary>
+    public static Address? Page(string? url)
+    {
+        if (url is null || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")
+            || !uri.IsDefaultPort || uri.UserInfo.Length > 0 || uri.HostNameType != UriHostNameType.Dns || !uri.Host.TrimEnd('.').Contains('.'))
+        {
+            return null;
+        }
+
+        var kept = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Where(p => !p.StartsWith("utm_", StringComparison.OrdinalIgnoreCase));
+        var query = string.Join('&', kept);
+        query = query.Length == 0 ? "" : "?" + query;
+        var host = uri.IdnHost.TrimEnd('.').ToLowerInvariant();
+        var bare = host.StartsWith("www.", StringComparison.Ordinal) ? host[4..] : host;
+        var path = uri.AbsolutePath.TrimEnd('/');
+        return new Address($"https://{host}{uri.AbsolutePath}{query}", $"{PageKey}{bare}{path}{query}", $"{bare}{path}");
     }
 
     /// <summary>The address of any URL: the canonical one of a repository or a video, else the URL itself.</summary>

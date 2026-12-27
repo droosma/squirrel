@@ -1,7 +1,7 @@
 namespace Squirrel.Core;
 
-/// <summary>A source that a place found (D824). <see cref="Description"/> is empty when the place has none.</summary>
-public sealed record FoundSource(string Title, string Url, string Description);
+/// <summary>A source that a place found (D824). <see cref="Description"/> is empty when the place has none, <see cref="Published"/> is null when it gives no date.</summary>
+public sealed record FoundSource(string Title, string Url, string Description, DateTimeOffset? Published = null);
 
 /// <summary>A search at one public place (docs/pipeline-contract.md "Search port").</summary>
 public interface ISourceSearch

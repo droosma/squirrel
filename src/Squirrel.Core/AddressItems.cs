@@ -23,7 +23,7 @@ public static class AddressItems
         do
         {
             var page = await items.ListAsync(scope, query, ct);
-            if (page.Items.FirstOrDefault(i => i.Id != exceptId && PageAddress.Of(i.Url).Key == address.Key) is { } match)
+            if (page.Items.FirstOrDefault(i => i.Id != exceptId && KeyOf(i.Url, address) == address.Key) is { } match)
             {
                 return match.Id;
             }
@@ -34,6 +34,10 @@ public static class AddressItems
 
         return null;
     }
+
+    /// <summary>The key of a stored URL, in the form of the wanted address.</summary>
+    private static string KeyOf(string url, PageAddress.Address wanted) =>
+        (wanted.Key.StartsWith(PageAddress.PageKey, StringComparison.Ordinal) ? PageAddress.Page(url) ?? PageAddress.Of(url) : PageAddress.Of(url)).Key;
 
     /// <summary>A UUID from owner and address, so a second run or a parallel one makes no double.</summary>
     private static string IdFor(ItemOwner owner, PageAddress.Address address) =>

@@ -20,7 +20,7 @@ public sealed class FoundOptions
 }
 
 /// <summary>
-/// Found step (D134, docs/pipeline-contract.md "Found items"): makes items of the videos and repositories that an <c>instagram</c> or
+/// Found step (D134, docs/pipeline-contract.md "Found items"): makes items of the videos, repositories and articles that an <c>instagram</c> or
 /// <c>youtube</c> item presents, and adds a <c>mentions</c> edge to each. An item of the owner with the same address is used as it is.
 /// A found item never enters the reading queue. A guess makes no item. It also applies the automatic tags, once for each item (D136).
 /// </summary>
@@ -43,7 +43,7 @@ public sealed class FoundItems(
 
     public string Name => "FoundItems";
 
-    public string Version => "3";
+    public string Version => "4";
 
     public string Configuration => $"enabled={options.Enabled}\nmaxPerItem={options.MaxPerItem}\nmaxPerDay={options.MaxPerDay}";
 
@@ -219,8 +219,16 @@ public sealed class FoundItems(
                 .Select(u => (u, (string?)null)));
         }
 
+        var articles = await steps.LatestStepsAsync([item.Id], PipelineSteps.Articles, cancellationToken);
+        var pages = articles.TryGetValue(item.Id, out var article) && article.Status == StepStatus.Done
+            ? AutomaticTags.Entries(article.Result, "articles")
+                .Where(a => AutomaticTags.Text(a, "status") == ToolStatus.Confirmed)
+                .Select(a => (Address: AddressOf(AutomaticTags.Text(a, "url")), Tool: (string?)null))
+            : [];
+
         var own = Canonical(item.Url)?.Key;
         return found.Select(f => (Address: Canonical(f.Url), f.Tool))
+            .Concat(pages)
             .Where(f => f.Address is not null && f.Address.Key != own)
             .Select(f => (Address: f.Address!, f.Tool))
             .DistinctBy(f => f.Address.Key)
@@ -240,7 +248,7 @@ public sealed class FoundItems(
 
             foreach (var entry in AutomaticTags.Entries(step.Result, "found"))
             {
-                if (Canonical(AutomaticTags.Text(entry, "url")) is not { } address)
+                if (AddressOf(AutomaticTags.Text(entry, "url")) is not { } address)
                 {
                     continue;
                 }
@@ -259,6 +267,9 @@ public sealed class FoundItems(
 
         return earlier;
     }
+
+    /// <summary>A repository or a video by its canonical address, else the address of a page.</summary>
+    private static Address? AddressOf(string? url) => Canonical(url) ?? Page(url);
 
     private static string? Description(string? videoJson)
     {

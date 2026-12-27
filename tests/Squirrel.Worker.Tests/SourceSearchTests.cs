@@ -105,6 +105,17 @@ public class SourceSearchTests
     }
 
     [Fact]
+    public async Task Hacker_News_newest_first_asks_by_date_and_gives_the_date_of_each_story()
+    {
+        var http = Answers("""{"hits":[{"title":"A","url":"https://a.dev/x","created_at":"2026-12-24T12:00:00Z"},{"title":"B","url":"https://b.dev/y","created_at":"soon"}]}""");
+
+        var found = await new HackerNewsSearch(new HttpClient(http), time, NullLogger<HackerNewsSearch>.Instance, newestFirst: true).SearchAsync("a", Ct);
+
+        Assert.Equal("/api/v1/search_by_date", Assert.Single(http.Requests).RequestUri!.AbsolutePath);
+        Assert.Equal([new DateTimeOffset(2026, 12, 24, 12, 0, 0, TimeSpan.Zero), null], found.Select(f => f.Published));
+    }
+
+    [Fact]
     public async Task The_words_are_cut_to_100_characters_and_blank_words_make_no_request()
     {
         var http = Answers(Fixture(Hn));
