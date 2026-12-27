@@ -125,6 +125,26 @@ public class ResearchChatJobTests
     }
 
     [Fact]
+    public async Task ResearchChat_gives_the_item_that_the_turn_names_its_text_first_and_the_reason_of_a_finding()
+    {
+        await AddAsync("a");
+        await AddAsync("b");
+        await store.SaveAsync("a", Artifacts.Text, new string('a', 70_000), Ct);
+        await store.SaveAsync("b", Artifacts.Text, new string('b', 70_000), Ct);
+        Assert.True(await research.RequestRunAsync(current.Id, Ct));
+        var run = (await research.BeginRunAsync(current.Id, Ct))!.Value;
+        await research.FinishRunAsync(current.Id, run,
+            new ResearchResult("B [1].", ["b"], [new ResearchResultFinding("B [1].", ["b"], "one-source", "It is light.")], [], []), Ct);
+
+        await RunAsync(await AskAsync("What does laptop b say?"));
+
+        var stdin = Assert.Single(cli.Calls).Stdin;
+        var named = Block(stdin, "SOURCES").EnumerateArray().Single(s => s.GetProperty("id").GetString() == "b");
+        Assert.Equal(70_000, named.GetProperty("text").GetString()!.Length);
+        Assert.Equal("It is light.", Block(stdin, "PAGE").GetProperty("findings")[0].GetProperty("why").GetString());
+    }
+
+    [Fact]
     public async Task ResearchChat_takes_the_last_six_answered_turns_before_this_one()
     {
         await AddAsync("a");

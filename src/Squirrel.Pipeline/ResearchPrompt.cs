@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Squirrel.Core;
 
 namespace Squirrel.Pipeline;
@@ -8,6 +9,7 @@ namespace Squirrel.Pipeline;
 public sealed record ResearchSource(string Id, string Title, string? Summary, IReadOnlyList<string> Claims, string? Text)
 {
     /// <summary>Set only when <see cref="Text"/> is not the whole text: how much of it is there.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TextCut { get; init; }
 }
 

@@ -170,6 +170,26 @@ public class ResearchPromptTests
     public void A_failed_call_is_refused() =>
         Assert.Throws<InvalidOperationException>(() => ResearchPrompt.Parse("""{"is_error":true,"result":"boom"}""", Sources, []));
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_sources_block_has_textCut_only_for_a_cut_text(bool chat)
+    {
+        ResearchSource[] sources =
+        [
+            new("a", "A", null, [], "start") { TextCut = "only the first 5 of 9 characters are here" },
+            new("b", "B", null, [], "whole"),
+        ];
+
+        var input = chat
+            ? ResearchChatPrompt.Input("Why?", null, [], [], [], sources, "n1")
+            : ResearchPrompt.Input("Why?", null, [], sources, "n1");
+
+        using var block = JsonDocument.Parse(input.TrimEnd('\n').Split('\n')[^2]);
+        Assert.Equal("only the first 5 of 9 characters are here", block.RootElement[0].GetProperty("textCut").GetString());
+        Assert.False(block.RootElement[1].TryGetProperty("textCut", out _));
+    }
+
     [Fact]
     public void Questions_page_and_sources_stay_data_in_their_blocks()
     {

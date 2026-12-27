@@ -66,7 +66,7 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
 
         // The texts come last, so a long text never pushes out the summary of a later item.
         var texts = new List<(int Index, string Start, int Length)>();
-        for (var i = 0; i < sources.Count && left > 0; i++)
+        for (var i = 0; i < sources.Count; i++)
         {
             // Only the start that can fit stays in memory.
             if (await content.ReadAsync(sources[i].Id, Artifacts.Text, ct) is { Length: > 0 } text)

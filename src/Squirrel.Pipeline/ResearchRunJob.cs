@@ -62,7 +62,12 @@ public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore know
         if (result is { Answer: not null, Findings.Count: 0 })
         {
             var (second, secondEnded) = await CallAsync(ResearchPrompt.FindingsRequest);
-            result = second is { Findings.Count: 0 } ? result : second;
+            result = second switch
+            {
+                { Findings.Count: 0 } => result,
+                { Answer: null } => second with { Answer = result.Answer, Citations = result.Citations },
+                _ => second,
+            };
             ended = secondEnded;
         }
 
