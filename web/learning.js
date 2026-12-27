@@ -89,8 +89,8 @@ async function change(path, method, body) {
   } else if (res.signedOut) {
     await showAuthProblem($('banner'));
   } else if (res.status === 404 || res.status === 409) {
-    say('This changed in the meantime.');
     await load();
+    say('This changed in the meantime.');
     focus('h1');
   } else if (!res.data) {
     say(`Could not save that (HTTP ${res.status}).`, back);
@@ -180,17 +180,17 @@ async function split(learning, itemId) {
   const done = $('learning').querySelector('.tick').getAttribute('aria-pressed') === 'true';
   const made = await change(`${encodeURIComponent(kept)}/split`, 'POST', { itemId });
   if (!made) return;
-  say('Taken out. Squirrel remembers that these two are different.', () => join(kept, made.id, itemId, done));
   await load();
+  say('Taken out. Squirrel remembers that these two are different.', () => join(kept, made.id, itemId, done));
   $('undo').focus();
 }
 
 /** Undo of a split: joins the two again. A join keeps the tick only when both have it, so it is set again. */
 async function join(kept, made, itemId, done) {
   if (!await change(`${encodeURIComponent(kept)}/answer`, 'POST', { otherId: made, same: true })) return;
-  say('Put back.');
-  if (done) await change(encodeURIComponent(kept), 'PATCH', { done: true });
+  const ticked = !done || await change(encodeURIComponent(kept), 'PATCH', { done: true });
   await load();
+  say(ticked ? 'Put back.' : 'Put back, but not ticked off again.');
   focus(`.not-same[data-item="${CSS.escape(itemId)}"]`, 'h1');
 }
 
@@ -202,8 +202,8 @@ function question(learning, ask) {
       id = stored.id;
       history.replaceState(history.state, '', `/learning.html?id=${encodeURIComponent(id)}`);
     }
-    say(same ? 'The two are one learning now.' : 'Kept apart. Squirrel will not ask this again.');
     await load();
+    say(same ? 'The two are one learning now.' : 'Kept apart. Squirrel will not ask this again.');
     focus('.maybe button', 'h2');
   };
   return el('section', 'item maybe',
