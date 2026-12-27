@@ -240,10 +240,10 @@ public class CaptureEndpointsTests
     [Theory]
     [InlineData("""{"fromStep":1}""", "invalid-body", "The body must be empty or a JSON object with an optional string fromStep.")]
     [InlineData("""{"fromStep":"\ud800"}""", "invalid-body", "fromStep must be valid text.")]
-    [InlineData("""{"fromStep":"pipeline"}""", "invalid-from-step", "fromStep must be fetch, extract, summarise, links or distil.")]
-    [InlineData("""{"fromStep":"repos"}""", "invalid-from-step", "fromStep must be fetch, extract, summarise, links or distil.")]
-    [InlineData("""{"fromStep":"articles"}""", "invalid-from-step", "fromStep must be fetch, extract, summarise, links or distil.")]
-    [InlineData("""{"fromStep":"found"}""", "invalid-from-step", "fromStep must be fetch, extract, summarise, links or distil.")]
+    [InlineData("""{"fromStep":"pipeline"}""", "invalid-from-step", "fromStep must be fetch, extract, summarise, links, distil or learnings.")]
+    [InlineData("""{"fromStep":"repos"}""", "invalid-from-step", "fromStep must be fetch, extract, summarise, links, distil or learnings.")]
+    [InlineData("""{"fromStep":"articles"}""", "invalid-from-step", "fromStep must be fetch, extract, summarise, links, distil or learnings.")]
+    [InlineData("""{"fromStep":"found"}""", "invalid-from-step", "fromStep must be fetch, extract, summarise, links, distil or learnings.")]
     public async Task Reprocess_with_an_invalid_body_says_why(string body, string error, string message)
     {
         var result = await Reprocess("unknown", body);

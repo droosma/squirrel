@@ -31,7 +31,7 @@ public sealed class PodcastTests : IDisposable
     private const string ShowHtml = $"<html><head><link rel=\"alternate\" type=\"application/rss+xml\" href=\"{FeedUrl}\"><title>{Title}</title></head><body></body></html>";
 
     private static string Feed(string extra = "", string duration = "46:17", long length = 66745760, string notes = "&lt;p&gt;Show notes about teams.&lt;/p&gt;", string title = Title, string guid = "libsyn-1", string link = ShowPage) => $"""
-        <?xml version="1.0"?><rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:podcast="https://podcastindex.org/namespace/1.0" version="2.0"><channel>
+        <?xml version="1.0"?><rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:podcast="https://podcastindex.org/namespace/1.0" version="2.0"><channel><title>Thoughtworks Technology Podcast</title>
         <item><title>Another episode</title><guid>other</guid><link>https://x.example/other</link><enclosure url="https://traffic.libsyn.com/other.mp3" length="1" type="audio/mpeg"/></item>
         <item><title>{title}</title><guid isPermaLink="false">{guid}</guid><link>{link}</link>
         <description>{notes}</description><itunes:duration>{duration}</itunes:duration>
@@ -183,6 +183,7 @@ public sealed class PodcastTests : IDisposable
         Assert.Equal(2777, episode.GetProperty("duration").GetInt32());
         Assert.Equal("audio/mpeg", episode.GetProperty("enclosureType").GetString());
         Assert.Equal("Show notes about teams.", episode.GetProperty("notes").GetString());
+        Assert.Equal("Thoughtworks Technology Podcast", episode.GetProperty("show").GetString());
         Assert.Empty(episode.GetProperty("transcripts").EnumerateArray());
         Assert.Equal(["page: feed link on thoughtworks.libsyn.com", "feed: feeds.libsyn.com", "feed: matched item by guid, link or title"], Strings(episode.GetProperty("resolvedBy")));
         Assert.Equal(2, Result(outcome).GetProperty("hops").GetInt32());

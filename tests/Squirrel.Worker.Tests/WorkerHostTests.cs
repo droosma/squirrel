@@ -316,7 +316,7 @@ public class WorkerHostTests
     [Theory]
     [InlineData("github:1", true)]
     [InlineData(null, false)]
-    public void The_found_step_is_last_needs_a_knowledge_owner_and_binds_its_options(string? owner, bool registered)
+    public void The_found_step_comes_before_learnings_needs_a_knowledge_owner_and_binds_its_options(string? owner, bool registered)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Settings)
@@ -326,9 +326,11 @@ public class WorkerHostTests
         builder.Services.AddSquirrelStorage(builder.Configuration);
         builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
         using var host = builder.Build();
-        var last = new HandlerRegistry(host.Services.GetServices<IHandler>()).Plan(Items.New("a"))[^1];
+        var plan = new HandlerRegistry(host.Services.GetServices<IHandler>()).Plan(Items.New("a"));
+        var last = registered ? plan[^2] : plan[^1];
 
         Assert.Equal(registered, last.Step == PipelineSteps.Found);
+        Assert.Equal(registered, plan[^1].Step == PipelineSteps.Learnings);
         if (registered)
         {
             Assert.IsType<FoundItems>(last.Handler);
@@ -353,7 +355,7 @@ public class WorkerHostTests
         Assert.DoesNotContain(PipelineSteps.Articles, registry.Plan(Items.New("a")).Select(p => p.Step));
         if (registered)
         {
-            Assert.Equal([PipelineSteps.Confirm, PipelineSteps.Articles, PipelineSteps.Found], plan[^3..]);
+            Assert.Equal([PipelineSteps.Confirm, PipelineSteps.Articles, PipelineSteps.Found, PipelineSteps.Learnings], plan[^4..]);
         }
     }
 

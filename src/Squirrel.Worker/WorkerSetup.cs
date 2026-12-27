@@ -132,6 +132,9 @@ public static class WorkerSetup
             services.AddSingleton<IHandler>(sp => new FoundItems(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
                 sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IProcessingQueue>(), sp.GetRequiredService<IKnowledgeStore>(), owner,
                 found, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<FoundItems>>()));
+            services.AddSingleton<IHandler>(sp => new ItemLearnings(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<ILearningStore>(),
+                sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IStepStore>(),
+                owner, sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<ILogger<ItemLearnings>>()));
             services.AddSingleton(knowledgeOptions);
             services.AddSingleton<IKindJob, TopicDigestJob>();
             services.AddSingleton<IKindJob, DistilBackfillJob>();
