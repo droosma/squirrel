@@ -177,6 +177,7 @@ button.link:active:not(:disabled) { transform: none; }
 .item h3 { font: 600 1.1875rem/1.25 Fraunces, Georgia, serif; overflow-wrap: anywhere; }
 
 .item p { margin: 0; }
+.learn-line { align-self: flex-start; display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
 
 /* A deleted, archived or restored item fades out before it leaves the list (list.js removeWithStatus). */
 .item.removing {

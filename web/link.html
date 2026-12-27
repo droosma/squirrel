@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eceed0">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101b20">
+  <title>Squirrel: link</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/squirrel.css">
+  <link rel="stylesheet" href="/scene.css">
+  <link rel="stylesheet" href="/learnings.css">
+  <script type="module" src="/link.js"></script>
+</head>
+<body class="link-page">
+  <header class="scene low">
+    <div class="bar">
+      <a class="brand" href="/index.html"><img src="/icons/icon.svg" alt="" width="28" height="28">Squirrel</a>
+      <span id="auth-link"></span>
+    </div>
+    <nav class="site-nav tabs" aria-label="Pages">
+      <a href="/queue.html">Queue</a>
+      <a href="/topics.html">Topics</a>
+      <a href="/ask.html">Ask</a>
+    </nav>
+  </header>
+  <main>
+    <p id="banner" class="banner" hidden></p>
+    <a id="back" class="back" href="/index.html"><span aria-hidden="true">‹</span> Back</a>
+    <p id="link-status" class="status" role="status"></p>
+    <article id="link"></article>
+  </main>
+</body>
+</html>

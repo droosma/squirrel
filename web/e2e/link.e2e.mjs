@@ -1,0 +1,274 @@
+// The page of one link (link.html, capture contract v23) in headless Chromium against the mock API, with the sample links of
+// the design sketch. Run: cd web && npm run e2e. SHOT=<path prefix> also writes the pages at 390 and 1280 px, by day and by night.
+import { after, before, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { launch } from './browser.mjs';
+import { createMockApi } from './mock-api.mjs';
+
+let mock;
+let base;
+let browser;
+let p;
+
+const LINKS = {
+  blog: { title: 'Rethinking Claude Code best practices', url: 'https://claude.dev/best-practices', sourceType: 'web', capturedAt: '2026-12-16T10:00:00.000Z', summary: 'Best practices moved from the prompt to your setup, because models now run for hours without you.' },
+  reel: { title: 'Why bloated prompts and memory files hurt newer models', url: 'https://www.instagram.com/reel/reel1', sourceType: 'instagram', capturedAt: '2026-12-19T10:00:00.000Z', creatorName: 'Aiden Johnston', summary: 'Long prompts and memory files do more harm than good with newer models. Important rules belong in hard gates in the code.' },
+  dorm: { title: 'Seven computers in a dorm room, shared by his agents', url: 'https://www.instagram.com/reel/dorm1', sourceType: 'instagram', capturedAt: '2026-12-06T10:00:00.000Z', creatorName: 'Aiden Johnston', summary: 'He and his roommate lend their idle computers to agents.' },
+  guard: { title: 'Three guardrails before you let an agent loose', url: 'https://www.instagram.com/reel/guard1', sourceType: 'instagram', capturedAt: '2026-12-22T10:00:00.000Z', summary: 'A checklist: block what you cannot undo, run it in a box, and make the tests the judge.' },
+  fresh: { title: 'Four habits that save me hours with Claude Code', url: 'https://www.instagram.com/reel/fresh1', sourceType: 'instagram', creatorName: 'Another creator', summary: 'Short memory file, rules as hooks, tests first, and a folder of its own for each agent.' },
+};
+
+// The learnings of the sketch, in its order, each with its links in the order in which they joined.
+const LEARNINGS = [
+  ['tree', 'Give each agent a folder of its own', 'Two agents in one folder overwrite each other’s work.', ['fresh']],
+  ['short', 'Keep CLAUDE.md to what Claude cannot see in the code', 'Shouted rules make newer models apply them too widely.', ['blog', 'reel', 'fresh']],
+  ['rules', 'Turn hard rules into deny rules, hooks or CI checks', '“Never” in a text is still up to the model. A gate is not.', ['blog', 'reel', 'fresh']],
+  ['auto', 'Let auto mode approve commands', 'In a test it caught 89% of the dangerous commands.', ['blog', 'reel']],
+  ['undo', 'Block what you cannot undo', 'Ask yourself if you could take a wrong action back.', ['blog', 'guard']],
+  ['box', 'Run commands in a sandbox', 'A deny rule sees only the text of a command.', ['blog', 'guard']],
+  ['tests', 'Let Claude pass tests that were there first', 'Then the checks decide if it is done.', ['blog', 'guard', 'fresh']],
+  ['review', 'Let a fresh Claude review every change', 'The one that wrote the code should not approve its own work.', ['blog']],
+  ['lead', 'Let one main session start the others', 'Starting sessions is the last step that you still do by hand.', ['blog']],
+  ['own', 'Run the tests on computers you already have', 'His GitHub bill of $20 a month went to zero.', ['dorm']],
+];
+
+const source = (itemId, text, index) => ({
+  itemId, title: LINKS[itemId].title, url: LINKS[itemId].url, sourceType: LINKS[itemId].sourceType, creator: LINKS[itemId].creatorName ?? null,
+  text, why: '', quote: null, original: index === 0, about: itemId === 'reel' ? 'blog' : null,
+});
+
+const sample = () => LEARNINGS.map(([id, text, why, links]) => ({
+  id, text, why, how: null, done: false, createdAt: '2026-12-22T10:00:00.000Z', asks: [], sources: links.map((l, i) => source(l, text, i)),
+}));
+
+const related = (id, relation) => ({ id, title: LINKS[id].title, url: LINKS[id].url, sourceType: LINKS[id].sourceType, relation });
+
+const view = (width, height = 844) => browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 700 }, p.sessionId);
+const emulate = (scheme) => browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: 'reduce' }] }, p.sessionId);
+const text = (selector) => p.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
+const texts = (selector) => p.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((n) => n.textContent)`);
+const headings = () => texts('#link h2');
+const noSideways = () => p.evaluate(`document.documentElement.scrollWidth <= innerWidth`);
+const key = async (name, code) => {
+  for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code }, p.sessionId);
+};
+const learning = (id, title, sources) => ({ id, text: title, why: 'Why.', how: null, done: false, createdAt: '2026-12-22T10:00:00.000Z', asks: [], sources });
+const only = (id) => [{ itemId: id, original: true, about: null }];
+
+async function open(id) {
+  await p.goto(`${base}/link.html${id === null ? '' : `?id=${id}`}`);
+  await p.waitFor(`document.querySelector('#link h1') !== null || !['', 'Loading...'].includes(document.querySelector('#link-status').textContent)`, { what: `the page of ${id}` });
+}
+
+/** Waits for the sources of the learnings, which come after the page itself. */
+const shared = () => p.waitFor(`[...document.querySelectorAll('#link h2')].some((h) => h.textContent === 'Says the same')`, { what: 'Says the same' });
+
+before(async () => {
+  mock = createMockApi();
+  base = await mock.listen();
+  browser = await launch({ extraArgs: process.env.CI ? ['--no-sandbox'] : [] });
+  p = await browser.newPage();
+  await browser.send('Page.enable', {}, p.sessionId);
+  await browser.send('Network.enable', {}, p.sessionId);
+});
+
+beforeEach(async () => {
+  await browser.send('Network.setBlockedURLs', { urls: [] }, p.sessionId);
+  await p.goto(`${base}/__mock/blank`);
+  await p.evaluate(`localStorage.clear()`);
+  Object.assign(mock.state, { offline: false, auth: true, requests: [], itemFailures: 0 });
+  mock.state.items.clear();
+  mock.state.topics = [];
+  mock.seed(Object.entries(LINKS).map(([id, link]) => ({ id, ...link, status: 'summarised', tags: [], capturedAt: link.capturedAt ?? new Date().toISOString() })));
+  mock.state.items.get('reel').related = [related('blog', 'mentions')];
+  mock.state.items.get('blog').related = [related('reel', 'mentioned-by')];
+  mock.state.learnings = sample();
+  await view(390);
+  await emulate('light');
+});
+
+after(async () => {
+  await browser?.close();
+  await mock?.close();
+});
+
+test('the article: title, status, summary, learnings with their links, and the links beside it', async () => {
+  await open('blog');
+  await shared();
+  assert.equal(await text('#link h1'), LINKS.blog.title);
+  assert.deepEqual(await texts('#link .meta .gem-word'), ['summarised']);
+  assert.equal(await text('#link .summary'), LINKS.blog.summary);
+  assert.deepEqual(await headings(), ['8 things to learn from it', 'Found through', 'Says the same']);
+  assert.deepEqual(await texts('.learn-row b'), LEARNINGS.slice(1, 9).map(([, title]) => title));
+  assert.deepEqual(await texts('.learn-row .count'), ['3', '3', '2', '2', '2', '3', '1', '1']);
+  assert.deepEqual(await texts('.learn-row .new'), [], 'on a first link nothing is marked as new');
+  assert.equal(await p.evaluate(`document.querySelector('#link .score')`), null);
+  assert.equal(await text('#link > .quiet-text'), '6 of them you also heard somewhere else.');
+  assert.deepEqual(await texts('.link-part b'), [LINKS.reel.title, LINKS.fresh.title, LINKS.guard.title]);
+  assert.deepEqual(await texts('.link-part .reason'), ['This reel talks about it', '3 of the same learnings', '3 of the same learnings']);
+  assert.equal(await p.evaluate(`document.querySelector('#link a.key').href`), LINKS.blog.url);
+});
+
+test('a row has the number of links as text for a screen reader', async () => {
+  await open('blog');
+  const acorns = await p.evaluate(`[...document.querySelectorAll('.acorns')].map((a) => [...a.children].filter((c) => !c.hasAttribute('aria-hidden')).map((c) => c.textContent).join(''))`);
+  assert.deepEqual(acorns.slice(0, 3), ['3 links', '3 links', '2 links']);
+  assert.equal(acorns.at(-1), '1 link');
+});
+
+test('the reel is about the article, which is not a second voice, and has more from its creator', async () => {
+  await open('reel');
+  await shared();
+  assert.equal(await text('#link .eyebrow'), 'This reel is about an article');
+  assert.equal(await p.evaluate(`document.querySelector('#link .eyebrow + ul a').getAttribute('href')`), '/link.html?id=blog');
+  assert.deepEqual(await headings(), ['3 things to learn from it', 'Says the same', 'More from Aiden Johnston']);
+  assert.deepEqual(await texts('.link-part:nth-of-type(1) b, .link-part b'), [LINKS.fresh.title, LINKS.dorm.title]);
+  assert.deepEqual(await texts('.link-part .reason'), ['2 of the same learnings']);
+});
+
+test('a new reel says what was known, with the new learning on top; an article without a creator has no "More from"', async () => {
+  await open('fresh');
+  await shared();
+  assert.equal(await text('#link .score .big'), 'You already knew 3 of these 4');
+  assert.equal(await text('#link .score .quiet-text'), 'Green is new. The other 3 were already in your links.');
+  assert.equal((await texts('.pips i')).length, 4);
+  assert.equal(await text('.learn li:first-child b'), 'Give each agent a folder of its own');
+  assert.deepEqual(await texts('.learn li:first-child .new'), ['New']);
+  assert.equal((await texts('.learn .new')).length, 1);
+  assert.equal(await p.evaluate(`document.querySelector('#link > .quiet-text')`), null);
+  assert.equal((await headings()).some((h) => h.startsWith('More from')), false);
+});
+
+test('the score shows on the first opening or within a day of the save', async () => {
+  mock.state.items.get('fresh').capturedAt = '2026-01-01T10:00:00.000Z';
+  await open('fresh');
+  assert.equal(await text('#link .score .big'), 'You already knew 3 of these 4');
+  await open('fresh');
+  assert.equal(await p.evaluate(`document.querySelector('#link .score')`), null);
+  mock.state.items.get('fresh').capturedAt = new Date().toISOString();
+  await open('fresh');
+  assert.equal(await text('#link .score .big'), 'You already knew 3 of these 4');
+});
+
+test('12 learnings, one ticked, and no sideways scrolling at 360 px', async () => {
+  mock.seed([{ id: 'long', url: `https://example.com/${'a-very-long-path-without-a-break'.repeat(6)}`, status: 'summarised', creatorName: 'Longname'.repeat(20) }]);
+  mock.state.learnings = Array.from({ length: 12 }, (_, i) => ({ ...learning(`n${i}`, `${'Unbroken'.repeat(8)} ${i + 1}`, only('long')), done: i === 0 }));
+  await view(360);
+  await open('long');
+  assert.equal((await texts('.learn li')).length, 12);
+  assert.deepEqual(await headings(), ['12 things to learn from it']);
+  assert.equal(await text('.learn li.done .n'), '✓You do this.');
+  assert.equal(await noSideways(), true);
+});
+
+test('while the step has not run, and with nothing to learn', async () => {
+  mock.seed([{ id: 'unread', url: 'https://example.com/unread', status: 'processing' }, { id: 'none', url: 'https://example.com/none', status: 'summarised', learnings: [] }]);
+  await open('unread');
+  assert.deepEqual(await texts('#link > .status'), ['Squirrel is still reading.']);
+  assert.equal(await p.evaluate(`document.querySelector('.learn')`), null);
+  await open('none');
+  assert.deepEqual(await texts('#link > .status'), ['Nothing to learn from this one.']);
+});
+
+test('an unknown link, offline, a server error, signed out and no id each say what happened', async () => {
+  const status = () => text('#link-status');
+  await open('nope');
+  assert.equal(await status(), 'This item does not exist anymore.');
+  await open(null);
+  assert.equal(await status(), 'This item does not exist anymore.');
+  mock.state.itemFailures = 1;
+  await open('blog');
+  assert.match(await status(), /^Could not load the item \(HTTP 5\d\d\)\.$/);
+  mock.state.offline = true;
+  await open('blog');
+  assert.equal(await status(), 'Offline. The item cannot be loaded.');
+  Object.assign(mock.state, { offline: false, auth: false });
+  await p.goto(`${base}/link.html?id=blog`);
+  await p.waitFor(`document.querySelector('#banner').checkVisibility()`, { what: 'the sign-in banner' });
+  assert.equal(await p.evaluate(`document.querySelector('#link').childElementCount`), 0);
+});
+
+test('a learning that cannot be read leaves the rest of the page', async () => {
+  await browser.send('Network.setBlockedURLs', { urls: ['*/api/learnings/short'] }, p.sessionId);
+  await open('reel');
+  await shared();
+  assert.deepEqual(await texts('.link-part .reason'), ['Also says: Turn hard rules into deny rules, hooks or CI checks']);
+  mock.state.learnings.find((l) => l.id === 'auto').sources = only('reel');
+  await browser.send('Network.setBlockedURLs', { urls: ['*/api/learnings/*'] }, p.sessionId);
+  await open('reel');
+  assert.deepEqual(await headings(), ['3 things to learn from it', 'More from Aiden Johnston']);
+});
+
+test('no text of a model or page becomes HTML', async () => {
+  const bad = '<img src=x onerror="window.pwned=1"><b>bold</b>';
+  mock.seed([{ id: 'html', url: 'javascript:window.pwned=1', title: bad, summary: bad, creatorName: bad, status: 'summarised' }, { id: 'twin', url: 'javascript:window.pwned=1', title: bad, creatorName: bad, status: 'summarised' }]);
+  mock.state.items.get('html').related = [{ ...related('blog', 'mentions'), title: bad }];
+  mock.state.learnings = [{ ...learning('x', bad, [{ itemId: 'html', original: true, about: null }, { itemId: 'twin', title: bad, url: 'javascript:window.pwned=1', sourceType: bad, creator: bad, about: null }]), why: bad }];
+  await open('html');
+  await shared();
+  assert.equal(await text('#link h1'), bad);
+  assert.equal(await text('.learn-row b'), bad);
+  assert.equal(await text('.learn-row .why'), bad);
+  assert.equal(await text('#link .summary'), bad);
+  assert.equal(await p.evaluate(`document.querySelector('#link img, #link b b, #link a[href^="javascript:"]')`), null);
+  assert.equal(await p.evaluate(`window.pwned === undefined`), true);
+});
+
+test('the keyboard reaches each learning with a visible focus, after the heading has it', async () => {
+  await open('reel');
+  await shared();
+  assert.equal(await p.evaluate(`document.activeElement === document.querySelector('#link h1')`), true);
+  const reached = [];
+  for (let i = 0; i < 8; i++) {
+    await key('Tab', 9);
+    const at = await p.evaluate(`(() => { const a = document.activeElement; return a.matches('.learn-row') ? [a.getAttribute('href'), getComputedStyle(a).outlineStyle] : null; })()`);
+    if (at) reached.push(at);
+  }
+  assert.deepEqual(reached, ['short', 'rules', 'auto'].map((id) => [`/learning.html?id=${id}`, 'solid']));
+});
+
+test('the list says what each link teaches and opens its page; Back returns to the same list', async () => {
+  mock.seed([{ id: 'unread', url: 'https://example.com/unread', status: 'processing' }, { id: 'none', url: 'https://example.com/none', status: 'summarised', learnings: [] }]);
+  await p.goto(`${base}/index.html?sourceType=instagram&sourceType=web`);
+  await p.waitFor(`document.querySelectorAll('#server-list .learn-line').length === 7`, { what: 'the rows' });
+  const line = (id) => text(`#server-list li[data-id="${id}"] .learn-line`);
+  assert.equal(await line('fresh'), '4 things to learn, 1 new');
+  assert.equal(await line('blog'), '8 things to learn, 8 new');
+  assert.equal(await line('none'), 'Nothing to learn');
+  assert.equal(await line('unread'), 'See what it teaches');
+  await p.evaluate(`document.querySelector('#server-list li[data-id="fresh"] .learn-line').click()`);
+  await p.waitFor(`location.search === '?id=fresh' && document.querySelector('#link h1') !== null`, { what: 'the page of the link' });
+  await p.evaluate(`document.querySelector('#back').click()`);
+  await p.waitFor(`location.pathname === '/index.html' && location.search === '?sourceType=instagram&sourceType=web'`, { what: 'the list' });
+});
+
+test('More opens the menu of the item', async () => {
+  await open('blog');
+  await p.evaluate(`document.querySelector('#link a.key.quiet').click()`);
+  await p.waitFor(`document.querySelector('#server-list .row-menu')?.open === true`, { what: 'the menu' });
+  assert.equal(await p.evaluate(`document.activeElement.matches('.row-menu summary')`), true);
+});
+
+test('by day and by night, at 390 and 1280 px, the pages stay inside the window', async () => {
+  for (const scheme of ['light', 'dark']) {
+    await emulate(scheme);
+    for (const width of [390, 1280]) {
+      await view(width);
+      for (const id of ['blog', 'reel', 'fresh']) {
+        await p.evaluate(`localStorage.clear()`);
+        await open(id);
+        await shared();
+        assert.equal(await noSideways(), true, `${id} ${width} ${scheme}`);
+        if (process.env.SHOT) {
+          await p.evaluate(`document.activeElement.blur()`);
+          const height = await p.evaluate(`document.documentElement.scrollHeight`);
+          await view(width, height);
+          const { data } = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+          await writeFile(`${process.env.SHOT}-${id}-${width}-${scheme}.png`, Buffer.from(data, 'base64'));
+          await view(width);
+        }
+      }
+    }
+  }
+});
