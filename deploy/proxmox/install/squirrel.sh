@@ -44,6 +44,7 @@
 set -euo pipefail
 # pct exec and cron start with a short PATH; the pinned tools (D87 d) live in /usr/local/bin.
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C.UTF-8
 
 ROOT=/opt/squirrel
 ENV_FILE=/etc/squirrel/squirrel.env
@@ -383,7 +384,9 @@ ensure_media() {
     mkdir -p /var/log/squirrel /etc/cron.daily
     printf '#!/bin/sh\nexec /usr/local/bin/squirrel-ytdlp-update >> /var/log/squirrel/ytdlp-update.log 2>&1\n' > /etc/cron.daily/squirrel-ytdlp-update
     chmod 0755 /etc/cron.daily/squirrel-ytdlp-update
-    /usr/local/bin/squirrel-ytdlp-update || echo "warning: yt-dlp is not installed yet, the nightly job retries" >&2
+    if [ -x /usr/local/bin/squirrel-ytdlp-update ]; then
+        /usr/local/bin/squirrel-ytdlp-update || echo "warning: yt-dlp is not installed yet, the nightly job retries" >&2
+    fi
     # Older guests have no yt-dlp path in the worker env (the binary is not on PATH). Only when the worker env exists and lacks it.
     # D84: the setting is Media__YtDlpPath now. Rename an old line (once), else add the line.
     if [ -f /etc/squirrel/worker.env ]; then
@@ -1041,6 +1044,7 @@ cmd_fetch() {
 # Sends the output to the terminal and to the log. tee ignores a closed terminal and goes on writing the log.
 start_update_log() {
     mkdir -p "$(dirname "$UPDATE_LOG")"
+    LOG_FROM="$(stat -c %s "$UPDATE_LOG" 2>/dev/null || echo 0)"
     exec 7>&1
     exec > >(trap '' HUP INT; exec tee --output-error=warn -a "$UPDATE_LOG" 2>/dev/null) 2>&1
     LOG_PID=$!
@@ -1061,6 +1065,48 @@ end_update() {
     [ -z "$TTY_STATE" ] || { stty "$TTY_STATE" < /dev/tty; } 2>/dev/null || true
     exec >&7 2>&7
     wait "$LOG_PID" || true
+    if [ -n "$UPDATE_DONE" ] && [ -z "${SQUIRREL_NO_VERDICT:-}" ]; then
+        { echo; cmd_verdict Updated "$UPDATE_LOG" "$LOG_FROM"; } | tee -a "$UPDATE_LOG" || true
+    fi
+}
+
+notice() {
+    case "$1" in
+        "warning: yt-dlp is not installed yet"*)
+            if [ "$2" = 0 ]; then echo "yt-dlp is not installed yet, so videos wait. Nothing to do: the nightly job tries again (squirrel-status shows it)."; fi ;;
+        *squirrel-ytdlp-update:\ No\ such\ file*) if [ "$2" = 0 ]; then echo "$1"; fi ;;
+        "warning: no Chrome for Testing build for "*) echo "The browser fallback stays off: there is no Chrome for this processor. Nothing to do." ;;
+        "warning: no Claude Code token"*) echo "There is no Claude Code token, so summaries wait. Set the token in Squirrel under Settings." ;;
+        "warning: --skip-provenance:"*) echo "The build provenance was not checked (--skip-provenance). Nothing to do if you checked the file yourself." ;;
+        "WARNING: You have not turned on protection against thin pools"* | "WARNING: Sum of all thin volume sizes"*)
+            echo "The thin pool of the Proxmox host can run full. This is about the host, not Squirrel: check its free storage." ;;
+        "WARN: Systemd "*nesting* | "perl: warning:"* | *"Failed executing DbCommand"*) ;;
+        "error: download of SHA2-256SUMS"* | "error: download of yt-dlp_linux"*) ;;
+        "warning: "* | "error: "* | WARN:* | "WARN "* | WARNING:* | "WARNING "* | "Failed "* | *": line "[0-9]*": "*) echo "$1" ;;
+    esac
+}
+
+cmd_verdict() {
+    local word="$1" log="$2" from="$3" extra="${4:-}" clean line text ytdlp=0 count
+    local -a list=()
+    local -A shown=()
+    clean="$(tail -c "+$((from + 1))" "$log" | sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g' -e 's/\r$//')"
+    if grep -qE '^yt-dlp [^ ]+ (is current|-> [^ ]+)$' <<< "$clean"; then ytdlp=1; fi
+    if [ -n "$extra" ]; then list+=("$extra"); fi
+    while read -r line; do
+        text="$(notice "$line" "$ytdlp")"
+        if [ -z "$text" ] || [ -n "${shown[$text]:-}" ]; then continue; fi
+        shown[$text]=1
+        list+=("$text")
+    done <<< "$clean"
+    count=${#list[@]}
+    if [ "$count" = 0 ]; then
+        echo "Everything went well."
+    else
+        if [ "$count" = 1 ]; then echo "$word. 1 thing to know:"; else echo "$word. $count things to know:"; fi
+        printf -- '- %s\n' "${list[@]}"
+    fi
+    echo "Log: $log"
 }
 
 # require_quiet <seconds>: stops the update when a job still runs after that time, or when the check fails.
@@ -1154,6 +1200,9 @@ cmd_update() {
     # Expand/contract (D31): the previous release keeps working on the new schema, so a failed start can switch back.
     ensure_utf8_database
     log "Applying database migrations"
+    if [ -z "$old" ]; then
+        echo "    A first install: a \"Failed executing DbCommand\" about __EFMigrationsHistory below is expected. The database is new."
+    fi
     migrate "$new"
     grant_app_role
 
@@ -1210,6 +1259,19 @@ cmd_status() {
     echo "health:   $(curl -sS "http://127.0.0.1:${SQUIRREL_PORT:-8080}/health" || echo unreachable)"
     echo "backup:   $(ls -1t "$BACKUP_DIR" 2>/dev/null | head -n 1)"
     echo "OAuth callbacks: https://${SQUIRREL_HOSTNAME:-<host>}/signin-oidc and https://${SQUIRREL_HOSTNAME:-<host>}/signin-github"
+    open_items
+}
+
+open_items() {
+    local items=""
+    [ -x "$LIB_DIR/ytdlp/yt-dlp" ] || items+="open:     yt-dlp is not installed, so videos wait: the nightly job retries, or run squirrel-ytdlp-update"$'\n'
+    if [ "$(uname -m)" = x86_64 ] && [ ! -x "$BROWSER_DIR/chrome" ]; then
+        items+="open:     the browser is not installed: run bash $LIB_DIR/squirrel.sh browser"$'\n'
+    fi
+    if [ -e "$MODEL_DIR/ggml-small.bin.failed" ]; then
+        items+="open:     the whisper model is missing ($(head -n 1 "$MODEL_DIR/ggml-small.bin.failed")): the nightly job retries"$'\n'
+    fi
+    printf '%s' "${items:-open:     nothing$'\n'}"
 }
 
 dump_in_unit() { PATH="/usr/local/bin:$PATH" runuser -s /bin/sh postgres -c "$1"; }
@@ -1768,6 +1830,7 @@ main() {
         setup-expire) expire_setup ;;
         rollback) cmd_rollback ;;
         status) cmd_status ;;
+        verdict) cmd_verdict "$@" ;;
         backup) cmd_backup ;;
         export) cmd_export "$@" ;;
         import) cmd_import "$@" ;;

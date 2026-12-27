@@ -72,6 +72,7 @@ LOG=""
 TICKER=""
 END_TEXT=""    # set when the install is done: leaving then prints it
 BACKUP_MISSING=0
+TEXT_LOG=""
 
 # tint <SGR> <text>: the text in that colour, plain with NO_COLOR.
 tint() { if [ -n "${NO_COLOR:-}" ]; then printf '%s' "$2"; else printf '\e[%sm%s\e[0m' "$1" "$2"; fi; }
@@ -89,7 +90,7 @@ pve() {
         printf ' %q' "$@"
         printf '\n'
     else
-        "$@"
+        LC_ALL=C.UTF-8 "$@"
     fi
 }
 
@@ -702,6 +703,7 @@ build_container() {
     fi
     CTID="$var_ctid"
     msg "Creating LXC $CTID ($var_cpu CPU, $var_ram MB RAM, $var_disk GB disk, unprivileged=$var_unprivileged, no nesting)"
+    echo "    Proxmox may warn that this systemd needs nesting: Squirrel leaves nesting off on purpose."
     pve pct create "$CTID" "$var_template_storage:vztmpl/$TEMPLATE" \
         --hostname "$var_hostname" --cores "$var_cpu" --memory "$var_ram" --swap "$var_swap" \
         --rootfs "$var_storage:$var_disk" --net0 "$net" --unprivileged "$var_unprivileged" --features nesting=0 \
@@ -1218,7 +1220,7 @@ ticker_start() {
     local row=$((${#FRAME[@]} + 1))
     (
         while sleep 1; do
-            line="$(tail -n 1 "$LOG" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | tr -cd '[:print:]')"
+            line="$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$LOG" | grep -a '^==> ' | tail -n 1 | tr -cd '[:print:]')"
             printf '\e[%d;1H\e[2K  %s' "$row" "${line:0:COLS-4}" >&3
         done
     ) &
@@ -1241,12 +1243,19 @@ step() { # step <number> <command...>
 }
 
 # Keeps the lines with the setup address and key for the last screen. The key does not go to the log.
-keep_key() {
-    local line
+keep_key() { # keep_key [fd that gets each line as it is]
+    local line key
+    local -a keys=()
     while IFS= read -r line || [ -n "$line" ]; do
         line="${line%$'\r'}"
+        if [ -n "${1:-}" ]; then printf '%s\n' "$line" >&"$1" || true; fi
         case "$line" in *"#key="* | *"Address: "* | *"Key: "* | *"link works"*) printf '%s\n' "$line" >> "$WORK/setup" ;; esac
+        if [[ "$line" =~ (#key=|Key:\ +)([A-Za-z0-9_-]+) ]]; then keys+=("${BASH_REMATCH[2]}"); fi
+        for key in "${keys[@]}"; do
+            case "$line" in *warning:* | *error:* | *WARN*) line="${line//"$key"/(the setup key)}" ;; esac
+        done
         case "$line" in
+            *warning:* | *error:* | *WARN*) printf '%s\n' "$line" ;;
             *"#key="* | *"Key: "*) echo "    (the setup key is not written to the log)" ;;
             *) printf '%s\n' "$line" ;;
         esac
@@ -1266,9 +1275,8 @@ failed() { # failed <what>: after the menu closed, the last lines of the log and
 }
 
 install_with_progress() {
-    LOG="$(mktemp "${TMPDIR:-/tmp}/squirrel-install-XXXXXX.log")"
+    new_log
     STEPS=("Get the Ubuntu template" "Create and start the container" "Install Squirrel in it" "Set the backup job")
-    : > "$WORK/setup"
     CHANGING=1 PROGRESS=1
     exec >>"$LOG" 2>&1
     step 0 select_template
@@ -1281,12 +1289,38 @@ install_with_progress() {
     PROGRESS=0 CHANGING=0
 }
 
+new_log() {
+    LOG="$(mktemp "${TMPDIR:-/tmp}/squirrel-install-XXXXXX.log")"
+    : > "$WORK/setup"
+}
+
+text_log_start() {
+    new_log
+    exec 6>&1 7>&2
+    exec > >(trap '' INT HUP; keep_key 6 >> "$LOG") 2>&1
+    TEXT_LOG=$!
+}
+
+text_log_stop() {
+    [ -n "$TEXT_LOG" ] || return 0
+    exec 1>&6 2>&7
+    wait "$TEXT_LOG" || true
+    TEXT_LOG=""
+}
+
+verdict() {
+    local extra=""
+    if [ "$BACKUP_MISSING" = 1 ]; then extra="$(backup_missing_text)"; fi
+    bash "$WORK/squirrel.sh" verdict Installed "$LOG" 0 "$extra" 2>/dev/null && return
+    if [ -n "$extra" ]; then echo "$extra"; fi
+    echo "The messages of the install could not be read: look in the log."
+    echo "Log: $LOG"
+}
+
 # The setup link, large and alone. Without a link (an installer before #896): the address and the key.
-end_text() {
+setup_link_text() {
     local link
     link="$(grep -o 'https\?://[^ ]*#key=[^ ]*' "$WORK/setup" | tail -n 1)" || link=""
-    echo "$APP is installed in LXC $CTID."
-    echo
     if [ -n "$link" ]; then
         echo "Open this link to set it up:"
         echo
@@ -1299,11 +1333,14 @@ end_text() {
         sed -n 's/^ *\(Address:\|Key:\) */\1 /p' "$WORK/setup"
         echo
     fi
-    if [ "$BACKUP_MISSING" = 1 ]; then
-        backup_missing_text
-        if [ -n "$LOG" ]; then echo "Details: $LOG"; fi
-        echo
-    fi
+}
+
+end_text() {
+    echo "$APP is installed in LXC $CTID."
+    echo
+    verdict
+    echo
+    setup_link_text
     echo "Point nginx at the container address, port $SQUIRREL_PORT."
     echo "Update later:  pct enter $CTID   then type: update"
 }
@@ -1364,13 +1401,20 @@ text_install() {
     summary
     confirm
     CHANGING=1
+    if [ "$DRY_RUN" = 0 ]; then text_log_start; fi
     run_install
+    text_log_stop
     msg "$APP is installed in LXC $CTID. Shell: pct enter $CTID. Status: pct exec $CTID -- /usr/local/bin/squirrel-status"
     echo "    Point nginx at the container address, port ${SQUIRREL_PORT}. See deploy/proxmox/README.md."
     if needs_setup; then
         echo "    Finish in the browser: open the setup link above. A new link: pct exec $CTID -- /usr/local/bin/squirrel-setup"
     fi
     update_help "$CTID"
+    [ "$DRY_RUN" = 0 ] || return 0
+    echo
+    verdict
+    echo
+    setup_link_text
 }
 
 # Every way out ends here: the terminal comes back first.
@@ -1378,6 +1422,7 @@ on_exit() {
     local rc=$? menu=$UI_OPEN
     set +e
     ui_close
+    text_log_stop
     if [ "$rc" != 0 ] && [ "$menu" = 1 ] && [ "$CHANGING" = 1 ]; then failed "The install failed"; fi
     rm -rf "$WORK"
 }

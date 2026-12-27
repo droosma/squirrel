@@ -480,7 +480,9 @@ case "$1" in
             *"hostname -I"*) echo "hostname-noise" >&2; echo "fd00::23 10.0.0.23 172.17.0.1 " ;;
             *getent*) [ "$CT_INSTALL" != network ] || sleep 30 ;;
             *--answers*)
+                echo "LC_ALL=${LC_ALL:-}" >> "$PCT_LOG"
                 echo "==> Installing packages"
+                if [ -n "${CT_OUTPUT:-}" ]; then cat "$CT_OUTPUT"; sleep "${CT_OUTPUT_SLEEP:-0}"; fi
                 [ "$CT_INSTALL" != wait ] || sleep 30
                 if [ "$CT_INSTALL" = fail ]; then echo "error: apt-get failed"; exit 1; fi
                 if [ "$CT_INSTALL" = nolink ]; then
@@ -928,5 +930,86 @@ CT_BACKUPS="tower pbs" CT_JOB_CREATE="wait" MENU_ENV=(TERM=dumb)
 press "${text_run[@]}" 'expect:link works' 'sleep:3' "$ctrlc"
 job_stopped_text() { [ "$rc" = 0 ] && shows 'The backup job was not made' && ! grep -q 'nothing changed\|pct destroy' <<<"$out" && given_back; }
 check "163 text questions: Ctrl+C in the backup job" job_stopped_text
+
+# The end of the install says what needs attention (#913).
+says() { printf '%s\n' "$@" > "$TMP/output"; }
+# end_of <output line...>: an install whose container writes these lines. after: the normal screen after the menu closed.
+end_of() {
+    defaults
+    says "$@"
+    MENU_ENV=(CT_OUTPUT="$TMP/output")
+    press "$first" "$enter" "${done_screen[@]}"
+    after="$(tail_of)"
+    log="$(echo "$TMP"/logs/squirrel-install-*.log)"
+}
+well() { installed && grep -qx 'Everything went well.' <<<"$after" && grep -qx "Log: $log" <<<"$after" && ! grep -q 'to know' <<<"$after"; }
+# things <count text> <line...>: the list holds exactly these lines, above the setup link, and names the log.
+things() {
+    local expected; expected="$(printf -- '- %s\n' "${@:2}")"
+    installed && grep -qx "Installed. $1 to know:" <<<"$after" && [ "$(grep '^- ' <<<"$after")" = "$expected" ] \
+        && grep -qx "Log: $log" <<<"$after" && ! grep -q 'Everything went well' <<<"$after" \
+        && [ "$(grep -n '^Log: ' <<<"$after" | cut -d : -f 1)" -lt "$(grep -n '^http.*#key=' <<<"$after" | cut -d : -f 1)" ]
+}
+end_of "==> Done."
+check "170 no message: everything went well" well
+check "171 the commands in the container get a locale that it has" grep -qx 'LC_ALL=C.UTF-8' "$PCT_LOG"
+check "172 the log explains the nesting warning" grep -q 'leaves nesting off on purpose' "$log"
+printf '%s\n' "$after"
+perl_lines=('perl: warning: Setting locale failed.' 'perl: warning: Please check that your locale settings:' 'perl: warning: Falling back to the standard locale ("C").')
+end_of 'fail: Microsoft.EntityFrameworkCore.Database.Command[20102]' '      Failed executing DbCommand (5ms) [Parameters=[]]' \
+    '      FROM "__EFMigrationsHistory"' 'WARN: Systemd 255 detected. You may need to enable nesting.' 'Task finished with 1 warning(s)!' \
+    "${perl_lines[@]}" 'warning: yt-dlp is not installed yet, the nightly job retries' 'yt-dlp none -> 2026.12.01' \
+    'update-alternatives: warning: skip creation of /usr/share/man/man1/x.1.gz'
+check "173 the messages of a good install: everything went well" well
+ytdlp_thing='yt-dlp is not installed yet, so videos wait. Nothing to do: the nightly job tries again (squirrel-status shows it).'
+end_of 'error: download of yt-dlp_linux failed' 'warning: yt-dlp is not installed yet, the nightly job retries'
+check "174 a failed yt-dlp download: one thing to know" things '1 thing' "$ytdlp_thing"
+end_of '  WARNING: You have not turned on protection against thin pools running out of space.' \
+    '  WARNING: Sum of all thin volume sizes (48.00 GiB) exceeds the size of thin pool pve/data.' \
+    'warning: no Chrome for Testing build for aarch64: the browser fallback stays off' \
+    'warning: no Claude Code token, every summary gets blocked-auth until you set it' \
+    'warning: --skip-provenance: the build provenance of squirrel.tar.gz is not checked'
+check "175 each known message has our words" things '4 things' \
+    'The thin pool of the Proxmox host can run full. This is about the host, not Squirrel: check its free storage.' \
+    'The browser fallback stays off: there is no Chrome for this processor. Nothing to do.' \
+    'There is no Claude Code token, so summaries wait. Set the token in Squirrel under Settings.' \
+    'The build provenance was not checked (--skip-provenance). Nothing to do if you checked the file yourself.'
+printf '%s\n' "$after"
+end_of $'\e[1;31mwarning:\e[0m something odd' 'WARN: another odd thing'
+check "176 an unknown message is shown as it is, without colours" things '2 things' 'warning: something odd' 'WARN: another odd thing'
+end_of 'warning: a service did not restart' 'warning: a service did not restart' 'warning: a service did not restart'
+check "177 the same message three times is one thing" things '1 thing' 'warning: a service did not restart'
+end_of '  Key:     ABCD-EFGH-JKLM' 'warning: no answer for http://10.0.0.50:8080/setup#key=ABCD-EFGH-JKLM' 'error: the key ABCD-EFGH-JKLM was refused'
+key_hidden() {
+    things '2 things' 'warning: no answer for http://10.0.0.50:8080/setup#key=(the setup key)' 'error: the key (the setup key) was refused' \
+        && ! grep -q 'ABCD' "$log"
+}
+check "178 a message with the setup key: the list and the log do not hold it" key_hidden
+defaults
+says 'compiling something' '==> Step of our own' 'Unpacking libfoo'
+MENU_ENV=(CT_OUTPUT="$TMP/output" CT_OUTPUT_SLEEP=3)
+press "$first" "$enter" "${done_screen[@]}"
+only_ours() { installed && grep -q '  ==> Step of our own' "$SCREEN" && ! grep -q 'Unpacking libfoo' "$SCREEN"; }
+check "179 the line under the steps shows only our own lines" only_ours
+defaults
+says 'warning: something odd' '  Key:     ABCD-EFGH-JKLM' 'error: the key ABCD-EFGH-JKLM was refused'
+MENU_ENV=(TERM=dumb CT_OUTPUT="$TMP/output")
+press "${text_run[@]}"
+text_end() {
+    local log end; log="$(echo "$TMP"/logs/squirrel-install-*.log)"
+    end="${out##*then type: update}"
+    [ "$rc" = 0 ] && grep -q 'Installed. 2 things to know:' <<<"$end" && grep -q -- '- warning: something odd' <<<"$end" \
+        && grep -q "Log: $log" <<<"$end" && grep -q '#key=ABCD-EFGH-JKLM' <<<"$end" && grep -q 'warning: something odd' "$log" && ! grep -q 'ABCD' "$log"
+}
+check "180 text install: the same end, the log without the key" text_end
+old="$TMP/old-release"
+mkdir -p "$old"
+cp -r deploy/proxmox/ct deploy/proxmox/install "$old/"
+sed -i '/^        verdict) /d' "$old/install/squirrel.sh"
+current="$script" script="$old/ct/squirrel.sh"
+end_of "==> Done."
+unread_messages() { installed && grep -qx 'The messages of the install could not be read: look in the log.' <<<"$after" && grep -qx "Log: $log" <<<"$after" && ! grep -q 'Everything went well' <<<"$after"; }
+check "181 install scripts without verdict: the end says to look in the log" unread_messages
+script="$current"
 
 exit "$fail"

@@ -49,6 +49,8 @@ PG_CONF=/etc/postgresql/16/main
 # The browser extension of the GitHub Release. Its manifest key gives it this id (D56, extension/tests/shared.test.js).
 RELEASE_EXTENSION_ORIGIN=chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl
 
+export LC_ALL=C.UTF-8
+
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
 
@@ -439,7 +441,7 @@ main() {
     setup_logrotate
 
     # The update checks the release again, then installs it with its own copy of squirrel.sh.
-    if [ -n "$from" ]; then bash "$ops" update --from "$from" "${skip[@]}"; fi
+    if [ -n "$from" ]; then SQUIRREL_NO_VERDICT=1 bash "$ops" update --from "$from" "${skip[@]}"; fi
     # D84: the pinned model, after the release (its checksum file) is in place. Fails closed. Azure Speech needs no model (D85).
     if [ "$SQUIRREL_MEDIA" = on ] && { [ -z "${SQUIRREL_AZURE_SPEECH_ENDPOINT:-}" ] || [ -z "${SQUIRREL_AZURE_SPEECH_KEY:-}" ]; }; then
         bash "$ops" whisper-model

@@ -200,6 +200,10 @@ app_sql() { lxc "PGPASSWORD=\$(sed -n \"s/.*Username=squirrel_app;Password=\\([^
 worker_curl() { lxc "su -s /bin/sh squirrel-worker -c 'curl -s -o /dev/null --max-time 5 $1'"; }
 
 echo "== Checks after the install"
+own_warnings() { grep '^warning:' <<< "$install_output" | grep -v '^warning: --skip-provenance:\|^warning: no Chrome for Testing build for aarch64' && return 1; return 0; }
+check "the fresh install writes no warning of our own" own_warnings
+check "the log of a fresh install explains the DbCommand message" grep -q 'A first install: a "Failed executing DbCommand"' <<< "$install_output"
+check "the update inside the install gives no end text of its own" fails grep -q 'Everything went well\|to know:' <<< "$install_output"
 check "squirrel-web is started" lxc "systemctl is-active squirrel-web"
 check "squirrel-worker is started" lxc "systemctl is-active squirrel-worker"
 check "postgresql is started" lxc "systemctl is-active postgresql"
@@ -306,6 +310,12 @@ check "ffmpeg and quickjs installed" lxc "ffmpeg -version >/dev/null && /usr/loc
 check "yt-dlp installed, signed and run by the nightly cron" lxc "/usr/local/lib/squirrel/ytdlp/yt-dlp --version && [ -x /etc/cron.daily/squirrel-ytdlp-update ]"
 check "yt-dlp folder is root-owned and read-only for the worker" lxc "[ \"\$(stat -c %U /usr/local/lib/squirrel/ytdlp)\" = root ] && ! su -s /bin/sh squirrel-worker -c 'touch /usr/local/lib/squirrel/ytdlp/x'"
 check "a second squirrel-ytdlp-update finds yt-dlp current" lxc "squirrel-ytdlp-update | grep -q 'is current'"
+check "squirrel-status has nothing open" lxc "squirrel-status | grep -qx 'open:     nothing'"
+lxc "mv /usr/local/lib/squirrel/ytdlp /root/ytdlp.keep"
+media_output="$(lxc "YTDLP_RELEASE_URL=file:///nonexistent bash /usr/local/lib/squirrel/squirrel.sh media 2>&1")" || fail "squirrel.sh media with a failed yt-dlp download exits 0"
+check "a failed yt-dlp download gives the warning" grep -qx 'warning: yt-dlp is not installed yet, the nightly job retries' <<< "$media_output"
+check "squirrel-status lists the missing yt-dlp" lxc "squirrel-status | grep -q '^open:     yt-dlp is not installed'"
+lxc "rm -rf /usr/local/lib/squirrel/ytdlp && mv /root/ytdlp.keep /usr/local/lib/squirrel/ytdlp"
 check "the release has whisper.cpp and the model checksum" lxc "/opt/squirrel/current/whisper/whisper-cli --help >/dev/null 2>&1; [ -x /opt/squirrel/current/whisper/whisper-cli ] && grep -q ggml-small.bin /opt/squirrel/current/whisper/ggml-small.bin.sha256 && command -v squirrel-media-selftest"
 check "the fresh install has $browser_label" lxc "$browser_state"
 check "the browser self-test is linked" lxc "[ -L /usr/local/bin/squirrel-browser-selftest ]"
@@ -585,7 +595,11 @@ lxc "sed -i 's/^Media__YtDlpPath=/YouTube__YtDlpPath=/' /etc/squirrel/worker.env
 # The same guest has no browser: no user, no doas rule, no files, no Browser lines (the update of v0.16.3 and older).
 lxc "pkill -u squirrel-browser; userdel squirrel-browser; sed -i '/squirrel-browser/d' /etc/doas.conf; rm -rf /usr/local/lib/squirrel/browser /var/lib/squirrel-browser /usr/local/bin/squirrel-browser-selftest; sed -i '/^SQUIRREL_BROWSER_USER=/d;/^Browser__/d' /etc/squirrel/worker.env"
 lxc "apt-get remove -y -q ffmpeg >/dev/null; rm -rf /usr/local/bin/qjs /etc/cron.daily/squirrel-ytdlp-update /usr/local/lib/squirrel/ytdlp /usr/local/bin/squirrel-ytdlp-update /usr/local/bin/squirrel-media-selftest"
-lxc "$gh_api squirrel-update --skip-provenance" || fail "squirrel-update (latest) exits 0"
+latest_output="$(lxc "LC_ALL=nl_NL.UTF-8 $gh_api squirrel-update --skip-provenance 2>&1")" || fail "squirrel-update (latest) exits 0"
+printf '%s\n' "$latest_output"
+ends_with_verdict() { grep -q '^Everything went well\.$\|^Updated\. [0-9]* things\? to know:$' <<< "$latest_output" && [ "$(tail -n 1 <<< "$latest_output")" = "Log: /var/log/squirrel/update.log" ]; }
+check "an update ends with what needs attention and names its log" ends_with_verdict
+check "a locale that the container does not have gives no perl warning" fails grep -q 'perl: warning' <<< "$latest_output"
 check "squirrel-update without --version installs the latest release $V4" current_is "$V4"
 check "/health is 200 after the update to the latest release" healthy
 check "squirrel-update installs ffmpeg, qjs, gnupg, the cron file, the links and yt-dlp on an old guest" lxc "dpkg-query -W ffmpeg gnupg >/dev/null && [ -x /usr/local/bin/qjs ] && [ -x /etc/cron.daily/squirrel-ytdlp-update ] && [ -L /usr/local/bin/squirrel-media-selftest ] && /usr/local/lib/squirrel/ytdlp/yt-dlp --version"
