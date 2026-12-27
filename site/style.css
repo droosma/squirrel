@@ -72,7 +72,7 @@ pre code { display: block; padding: 0.75rem; white-space: pre-wrap; }
 
 h1, h2, h3, .brand, .step, #version { font-family: Fraunces, Georgia, serif; font-weight: 600; }
 
-/* The forest. The title is light text over a shade that stays dark behind it, for a contrast of 4.5:1. */
+/* The forest. The title is light text over a shade that stays dark behind it, for a contrast of 4.5:1. No shade on the face of the squirrel. */
 .scene { position: relative; isolation: isolate; color: #fffbe9; }
 /* A text page has only the header here. The space below it keeps the fade to the page under the brand. */
 .scene.low { padding-bottom: 6rem; }
@@ -86,15 +86,6 @@ h1, h2, h3, .brand, .step, #version { font-family: Fraunces, Georgia, serif; fon
     linear-gradient(transparent calc(100% - 5rem), var(--bg)),
     linear-gradient(rgba(14, 24, 8, 0.78), rgba(14, 24, 8, 0.6) 9rem, rgba(14, 24, 8, 0.6) 22rem, rgba(14, 24, 8, 0) 28rem);
 }
-@media (min-width: 52rem) {
-  .forest::after {
-    background:
-      linear-gradient(transparent calc(100% - 6rem), var(--bg)),
-      linear-gradient(rgba(14, 24, 8, 0.7) 3rem, rgba(14, 24, 8, 0) 8rem),
-      linear-gradient(90deg, rgba(14, 24, 8, 0.66), rgba(14, 24, 8, 0.62) 55%, rgba(14, 24, 8, 0) 74%);
-  }
-}
-
 /* Header: the brand and wooden signs. */
 .top-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.5rem; padding-top: 0.75rem; padding-bottom: 0.75rem; }
 .brand { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; font-size: 1.45rem; color: #fffbe9; text-shadow: 0 1px 2px rgb(10 16 0 / 0.7); text-decoration: none; }
@@ -139,13 +130,35 @@ p { margin: 0 0 1rem; }
 .cta .button { padding: 0.55rem 0.9rem; font-size: 0.95rem; }
 .hero-art { display: flex; justify-content: center; align-items: center; }
 .hero-art .phone { width: 12rem; flex: none; }
-.mate img { display: block; width: 7.5rem; height: auto; margin-left: -1.25rem; position: relative; }
-@media (min-width: 52rem) {
-  .hero-row { grid-template-columns: 1fr 24rem; }
-  .hero { padding: 1rem 0 4rem; }
-  .hero-art { align-items: flex-end; }
-  .hero-art .phone { width: 16.25rem; }
+/* Narrow: the forest has its own place between the text and the phone. The phone stands on its lower part. */
+@media (max-width: 63.999rem) {
+  .scene:not(.low) > .top, .hero-text { background: #0e1808; }
+  .hero { padding-top: 0; }
+  .hero-row { gap: 0; grid-template-columns: minmax(0, 1fr); }
+  .hero-text { margin: 0 -1rem; padding: 0 1rem; }
+  .hero .forest { position: relative; height: 16.5rem; margin: 0 -1rem -8rem; }
+  .hero .forest img { object-position: 50% 51%; }
+  .hero .forest::after { background: linear-gradient(#0e1808, transparent 1rem, transparent calc(100% - 6rem), var(--bg)); }
 }
+@media (min-width: 700px) and (max-width: 63.999rem) {
+  .hero .forest { height: 22rem; }
+  .hero .forest img { object-position: 50% 35%; }
+}
+/* Wide: the picture is wider than the page, so the face stands between the title and the phone. */
+@media (min-width: 64rem) {
+  .hero-row { grid-template-columns: 28rem 1fr; }
+  .hero { padding: 1rem 0 4rem; }
+  .hero-art { align-items: flex-end; justify-content: flex-end; }
+  .hero-art .phone { width: 16.25rem; }
+  .hero .forest img { width: calc(100% + 204px); max-width: none; object-position: 50% 30%; }
+  .hero .forest::after {
+    background:
+      linear-gradient(transparent calc(100% - 6rem), var(--bg)),
+      linear-gradient(rgba(14, 24, 8, 0.7) 2rem, rgba(14, 24, 8, 0) 5rem),
+      linear-gradient(90deg, rgba(14, 24, 8, 0.66), rgba(14, 24, 8, 0.62) calc(50% - 5rem), rgba(14, 24, 8, 0) calc(50% - 1rem));
+  }
+}
+@media (min-width: 100rem) { .scene:not(.low) .wrap { max-width: 72rem; } }
 
 /* Screenshots */
 figure { margin: 0; }

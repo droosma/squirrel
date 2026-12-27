@@ -44,19 +44,49 @@ const view = async (width, height, scheme, motion = 'no-preference', page = 'ind
 };
 
 for (const [width, height] of [[390, 844], [1280, 800]]) {
-  test(`the forest, the squirrel and the app are in the first screen at ${width} px`, async () => {
+  test(`the forest and the app are in the first screen at ${width} px`, async () => {
     await view(width, height, 'light');
-    const seen = await p.evaluate(`['.forest img', '.mate img', '.hero-art .phone img'].map((s) => {
+    const seen = await p.evaluate(`['.forest img', '.hero-art .phone img'].map((s) => {
       const r = document.querySelector(s).getBoundingClientRect();
       return Math.round(100 * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) / Math.min(r.height, innerHeight));
     })`);
-    assert.ok(seen[0] >= 90 && seen[1] >= 90 && seen[2] >= 60, `forest, squirrel, app: ${seen} %`);
+    assert.ok(seen[0] >= 90 && seen[1] >= 60, `forest, app: ${seen} %`);
+  });
+}
+
+// The face in the picture files: [left, top, right, bottom] in their own pixels.
+const FACE = { wide: [610, 185, 840, 440], hero: [345, 305, 560, 540] };
+for (const [width, height] of [[390, 844], [768, 1024], [834, 1112], [1023, 900], [1024, 800], [1280, 800]]) for (const scheme of ['light', 'dark']) {
+  test(`the face of the squirrel is free and in the first screen at ${width} px, ${scheme}`, async () => {
+    await view(width, height, scheme, 'reduce');
+    const { face, over, screen } = await p.evaluate(`(() => {
+      const img = document.querySelector('.forest img');
+      const [l, t, r, b] = ${JSON.stringify(FACE)}[img.currentSrc.split('/').pop().split('-')[0]];
+      const box = img.getBoundingClientRect();
+      const scale = Math.max(box.width / img.naturalWidth, box.height / img.naturalHeight);
+      const [ox, oy] = getComputedStyle(img).objectPosition.split(' ').map((v) => parseFloat(v) / 100);
+      const x = box.x + (box.width - img.naturalWidth * scale) * ox;
+      const y = box.y + (box.height - img.naturalHeight * scale) * oy;
+      const face = { x: x + l * scale, y: y + t * scale, width: (r - l) * scale, height: (b - t) * scale };
+      const narrow = matchMedia('(max-width: 63.999rem)').matches;
+      const over = ['.brand', '.top nav ul', 'h1', '.lead', '.cta', '.hero-art .phone', ...(narrow ? ['.top', '.hero-text'] : [])].filter((s) => {
+        const o = document.querySelector(s).getBoundingClientRect();
+        return o.left < face.x + face.width && o.right > face.x && o.top < face.y + face.height && o.bottom > face.y;
+      });
+      const screen = face.x >= 0 && face.y >= 0 && face.x + face.width <= document.documentElement.clientWidth && face.y + face.height <= innerHeight;
+      return { face, over, screen };
+    })()`);
+    assert.deepEqual({ over, screen }, { over: [], screen: true }, JSON.stringify(face));
+    const shot = async () => (await browser.send('Page.captureScreenshot', { format: 'png', clip: { ...face, scale: 1 } }, p.sessionId)).data;
+    const shaded = await shot();
+    await p.evaluate(`document.head.insertAdjacentHTML('beforeend', '<style>.forest::after { display: none !important; }</style>')`);
+    assert.ok(shaded === await shot(), 'a dark layer is over the face');
   });
 }
 
 // The text is hidden, and then its place is compared, pixel by pixel, with its colour: the brightest pixel counts.
 const OVER_FOREST = { index: ['.brand', 'h1', '.lead'], privacystatement: ['.brand'], termsofservice: ['.brand'] };
-for (const [page, texts] of Object.entries(OVER_FOREST)) for (const width of [360, 768, 1280]) {
+for (const [page, texts] of Object.entries(OVER_FOREST)) for (const width of [360, 768, 1280, 1920]) {
   for (const scheme of ['light', 'dark']) {
     test(`the text over the forest of ${page} has a contrast of 4.5:1 at ${width} px, ${scheme}`, async () => {
       await view(width, 900, scheme, 'reduce', page);
@@ -91,9 +121,6 @@ for (const [page, texts] of Object.entries(OVER_FOREST)) for (const width of [36
 }
 
 test('nothing moves with reduced motion', async () => {
-  const mate = () => p.evaluate(`[document.querySelector('.mate img').currentSrc.split('/').pop(), document.getAnimations().length, getComputedStyle(document.documentElement).scrollBehavior, getComputedStyle(document.querySelector('.button')).transitionDuration]`);
-  await view(390, 844, 'light');
-  assert.equal((await mate())[0], 'burying.webp');
   await view(390, 844, 'light', 'reduce');
-  assert.deepEqual(await mate(), ['burying-still.webp', 0, 'auto', '0s']);
+  assert.deepEqual(await p.evaluate(`[document.getAnimations().length, getComputedStyle(document.documentElement).scrollBehavior, getComputedStyle(document.querySelector('.button')).transitionDuration]`), [0, 'auto', '0s']);
 });
