@@ -237,7 +237,7 @@ public class EntityConfirmTests
     [Fact]
     public void The_step_is_optional_and_comes_after_distil()
     {
-        Assert.Equal([PipelineSteps.Distil, PipelineSteps.Repos, PipelineSteps.Confirm, PipelineSteps.Articles, PipelineSteps.Found], PipelineSteps.InOrder.TakeLast(5));
+        Assert.Equal([PipelineSteps.Distil, PipelineSteps.Repos, PipelineSteps.Confirm, PipelineSteps.Articles, PipelineSteps.Found, PipelineSteps.Learnings], PipelineSteps.InOrder.TakeLast(6));
         var registry = new HandlerRegistry([]);
         Assert.DoesNotContain(registry.Plan(Items.New("a")), p => p.Step == PipelineSteps.Confirm);
     }

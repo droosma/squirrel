@@ -84,6 +84,7 @@ test('patchCapture: offline, errors and a login redirect give a result for failu
 test('reprocessBody keeps a known step and defaults to fetch', async () => {
   const { reprocessBody } = await import('../lib/list-api.js');
   assert.deepEqual(reprocessBody('summarise'), { fromStep: 'summarise' });
+  assert.deepEqual(reprocessBody('learnings'), { fromStep: 'learnings' });
   assert.deepEqual(reprocessBody('nope'), { fromStep: 'fetch' });
 });
 

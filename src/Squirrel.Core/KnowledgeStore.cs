@@ -26,6 +26,9 @@ public static class KnowledgeModel
     /// <summary>The link kind of an edge between two items (D135).</summary>
     public const string Mentions = "mentions";
 
+    /// <summary>The link kind from an item to the entity that made it (D928).</summary>
+    public const string CreatedBy = "created-by";
+
     /// <summary>Link kind to its (from, to) node types.</summary>
     public static readonly IReadOnlyDictionary<string, (string From, string To)> LinkKinds = new Dictionary<string, (string, string)>
     {
@@ -36,6 +39,7 @@ public static class KnowledgeModel
         ["part-of"] = (Topic, Topic),
         ["same-as"] = (Entity, Entity),
         [Mentions] = (Item, Item),
+        [CreatedBy] = (Item, Entity),
     };
 
     /// <summary>The longest path <see cref="IKnowledgeStore.NeighboursAsync"/> follows.</summary>
@@ -187,6 +191,9 @@ public interface IKnowledgeStore
     /// <summary>Adds a link. False when the same link (kind, from, to) exists or a node or the source item is unknown. Entity ends resolve to merge targets.
     /// A <c>mentions</c> edge has its <c>from</c> item as source item; false for an item itself or an item of another owner.</summary>
     Task<bool> AddLinkAsync(KnowledgeOwner owner, KnowledgeLink link, CancellationToken cancellationToken);
+
+    /// <summary>Removes the owner's links of this kind from the node to any node except <paramref name="keepToId"/>.</summary>
+    Task RemoveLinksAsync(KnowledgeOwner owner, string kind, string fromId, string keepToId, CancellationToken cancellationToken);
 
     /// <summary>The <c>mentions</c> edges from or to any of the items, oldest first. An edge with an end that does not exist is not returned.</summary>
     Task<IReadOnlyList<ItemEdge>> ListItemEdgesAsync(KnowledgeOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken);

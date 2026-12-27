@@ -15,7 +15,7 @@ public sealed record PodcastTranscriptLink(string Url, string Type);
 /// <summary>The episode that <see cref="PodcastFeed"/> found. Serialised as episode.json (docs/pipeline-contract.md).</summary>
 public sealed record PodcastEpisode(
     string? FeedUrl, string? Guid, string Title, string EnclosureUrl, string? EnclosureType, long? EnclosureLength, int? Duration,
-    IReadOnlyList<PodcastTranscriptLink> Transcripts, IReadOnlyList<string> ResolvedBy, string? Notes = null);
+    IReadOnlyList<PodcastTranscriptLink> Transcripts, IReadOnlyList<string> ResolvedBy, string? Notes = null, string? Show = null);
 
 /// <summary>
 /// Fetch step for a podcast item (D86): follows the share link to the episode (at most <c>Media:MaxHops</c> page reads, each through the public-address fence).
@@ -260,7 +260,8 @@ public sealed class PodcastFeed(PodcastHttp http, MediaOptions media, FetchOptio
             feedUrl.AbsoluteUri, item.Element("guid")?.Value.Trim(), item.Element("title")?.Value.Trim() is { Length: > 0 } title ? title : hints.Title ?? "Podcast episode",
             new Uri(feedUrl, enclosureUrl).AbsoluteUri, enclosure.Attribute("type")?.Value,
             long.TryParse(enclosure.Attribute("length")?.Value, out var length) && length > 0 ? length : null,
-            DurationOf(item.Element(Itunes + "duration")?.Value), transcripts, hints.Trail, NotesOf(item));
+            DurationOf(item.Element(Itunes + "duration")?.Value), transcripts, hints.Trail, NotesOf(item),
+            item.Parent?.Element("title")?.Value.Trim());
     }
 
     /// <summary>The show notes of a feed item as plain text, at most 20 000 characters.</summary>

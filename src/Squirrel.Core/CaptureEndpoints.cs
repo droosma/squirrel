@@ -188,7 +188,7 @@ public sealed class CaptureEndpoints(CaptureService service, IAccessPolicy polic
             return true;
         }
 
-        error = new ErrorResponse("invalid-from-step", "fromStep must be fetch, extract, summarise, links or distil.");
+        error = new ErrorResponse("invalid-from-step", "fromStep must be fetch, extract, summarise, links, distil or learnings.");
         return false;
     }
 

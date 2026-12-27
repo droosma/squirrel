@@ -557,6 +557,30 @@ public abstract class KnowledgeStoreContract
     }
 
     [Fact]
+    public async Task Removing_links_keeps_the_kept_target_and_the_other_kinds_and_owners()
+    {
+        var (items, k) = await EmptyStoresAsync();
+        await items.CreateIfAbsentAsync(Item("a"), Ct);
+        var old = await k.UpsertEntityAsync(Me, "person", "Old", [], Ct);
+        var kept = await k.UpsertEntityAsync(Me, "person", "Kept", [], Ct);
+        var theirs = await k.UpsertEntityAsync(Other, "person", "Old", [], Ct);
+        foreach (var id in new[] { old.Id, kept.Id })
+        {
+            Assert.True(await k.AddLinkAsync(Me, new KnowledgeLink("created-by", "a", id, "model", "a"), Ct));
+        }
+
+        Assert.True(await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "a", old.Id, "model", "a"), Ct));
+        Assert.True(await k.AddLinkAsync(Other, new KnowledgeLink("created-by", "a", theirs.Id, "model", "a"), Ct));
+
+        await k.RemoveLinksAsync(Me, "created-by", "a", kept.Id, Ct);
+
+        Assert.False(await k.AddLinkAsync(Me, new KnowledgeLink("created-by", "a", kept.Id, "model", "a"), Ct));
+        Assert.False(await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "a", old.Id, "model", "a"), Ct));
+        Assert.False(await k.AddLinkAsync(Other, new KnowledgeLink("created-by", "a", theirs.Id, "model", "a"), Ct));
+        Assert.True(await k.AddLinkAsync(Me, new KnowledgeLink("created-by", "a", old.Id, "model", "a"), Ct));
+    }
+
+    [Fact]
     public async Task Move_to_item_owners_keeps_an_edge_whose_ends_have_the_same_owner()
     {
         var (items, k) = await EmptyStoresAsync();

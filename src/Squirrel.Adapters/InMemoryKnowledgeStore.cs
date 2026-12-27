@@ -443,6 +443,16 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         }
     }
 
+    public Task RemoveLinksAsync(KnowledgeOwner owner, string kind, string fromId, string keepToId, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            links.RemoveAll(l => l.Owner == owner && l.Link.Kind == kind && l.Link.FromId == fromId && l.Link.ToId != keepToId);
+        }
+
+        return Task.CompletedTask;
+    }
+
     /// <summary>True when the item exists and has no other owner.</summary>
     private async Task<bool> IsOwnItemAsync(KnowledgeOwner owner, string id, CancellationToken cancellationToken) =>
         await items.GetAsync(id, cancellationToken) is { } item && (item.Owner is null || owner.For(item) == owner);

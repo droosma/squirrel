@@ -350,6 +350,14 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
             """, cancellationToken) == 1;
     }
 
+    public async Task RemoveLinksAsync(KnowledgeOwner owner, string kind, string fromId, string keepToId, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        await db.Links
+            .Where(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.Kind == kind && l.FromId == fromId && l.ToId != keepToId)
+            .ExecuteDeleteAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<ItemEdge>> ListItemEdgesAsync(KnowledgeOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken)
     {
         var ids = itemIds.ToArray();
