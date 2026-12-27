@@ -592,7 +592,7 @@ Each operation answers null (a list: empty) for an id of another owner.
 - Two entries of one call never go to one learning: the first keeps it, the second makes a new one.
 - The `asked` pairs with this `reason_item_id` are removed first. An entry with an `AskId` then stores an `asked` pair of its learning and `AskId`. No pair is stored when the two are one learning, when `AskId` is gone or of another owner, when the pair exists, or when one of the two has 5 open questions.
 
-**Delete.** A deleted item takes its sources with it, in the same transaction its learnings get new words, and a learning with no source is deleted, with its pairs. The `asked` pairs with that `reason_item_id` are removed. "Delete a user" deletes all three tables of the user.
+**Delete.** A deleted item takes its sources with it, in the same transaction its learnings get new words, and a learning with no source is deleted, with its pairs. The `asked` pairs with that `reason_item_id` are removed. "Delete a user" deletes all three tables of the user. The previous release does not know these tables: a delete there removes only the sources of the item. So each call of the PostgreSQL adapter first repairs the learnings of the owner: it removes the `asked` pairs of items that are gone, sets the words again of each learning whose `text_item_id` is no longer a source, and deletes each learning with no source.
 
 ### Whose words, links and known
 
