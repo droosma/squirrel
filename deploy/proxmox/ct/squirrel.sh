@@ -1220,7 +1220,7 @@ ticker_start() {
     local row=$((${#FRAME[@]} + 1))
     (
         while sleep 1; do
-            line="$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$LOG" | grep -a '^==> ' | tail -n 1 | tr -cd '[:print:]')"
+            line="$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$LOG" | grep -a '^==> ' | tail -n 1 | tr -cd '[:print:]')" || line=""
             printf '\e[%d;1H\e[2K  %s' "$row" "${line:0:COLS-4}" >&3
         done
     ) &
@@ -1252,7 +1252,7 @@ keep_key() { # keep_key [fd that gets each line as it is]
         case "$line" in *"#key="* | *"Address: "* | *"Key: "* | *"link works"*) printf '%s\n' "$line" >> "$WORK/setup" ;; esac
         if [[ "$line" =~ (#key=|Key:\ +)([A-Za-z0-9_-]+) ]]; then keys+=("${BASH_REMATCH[2]}"); fi
         for key in "${keys[@]}"; do
-            case "$line" in *warning:* | *error:* | *WARN*) line="${line//"$key"/(the setup key)}" ;; esac
+            line="${line//"$key"/(the setup key)}"
         done
         case "$line" in
             *warning:* | *error:* | *WARN*) printf '%s\n' "$line" ;;

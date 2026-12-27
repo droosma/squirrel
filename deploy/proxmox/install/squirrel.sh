@@ -385,7 +385,13 @@ ensure_media() {
     printf '#!/bin/sh\nexec /usr/local/bin/squirrel-ytdlp-update >> /var/log/squirrel/ytdlp-update.log 2>&1\n' > /etc/cron.daily/squirrel-ytdlp-update
     chmod 0755 /etc/cron.daily/squirrel-ytdlp-update
     if [ -x /usr/local/bin/squirrel-ytdlp-update ]; then
-        /usr/local/bin/squirrel-ytdlp-update || echo "warning: yt-dlp is not installed yet, the nightly job retries" >&2
+        if ! /usr/local/bin/squirrel-ytdlp-update; then
+            if [ -x "$LIB_DIR/ytdlp/yt-dlp" ]; then
+                echo "warning: yt-dlp is not refreshed, the installed version stays, the nightly job retries" >&2
+            else
+                echo "warning: yt-dlp is not installed yet, the nightly job retries" >&2
+            fi
+        fi
     fi
     # Older guests have no yt-dlp path in the worker env (the binary is not on PATH). Only when the worker env exists and lacks it.
     # D84: the setting is Media__YtDlpPath now. Rename an old line (once), else add the line.
@@ -1074,15 +1080,18 @@ notice() {
     case "$1" in
         "warning: yt-dlp is not installed yet"*)
             if [ "$2" = 0 ]; then echo "yt-dlp is missing, so videos wait. Nothing to do: the nightly job retries."; fi ;;
+        "warning: yt-dlp is not refreshed"*)
+            if [ "$2" = 0 ]; then echo "yt-dlp was not refreshed, the installed version stays. Nothing to do: the nightly job retries."; fi ;;
         *squirrel-ytdlp-update:\ No\ such\ file*) if [ "$2" = 0 ]; then echo "$1"; fi ;;
         "warning: no Chrome for Testing build for "*) echo "No browser fallback: there is no Chrome for this processor. Nothing to do." ;;
         "warning: no Claude Code token"*) echo "No Claude Code token, so summaries wait: set it in Squirrel under Settings." ;;
         "warning: --skip-provenance:"*) echo "Provenance not checked (--skip-provenance). Nothing to do if that was meant." ;;
-        "WARNING: You have not turned on protection against thin pools"* | "WARNING: Sum of all thin volume sizes"*)
+        "WARNING: You have not turned on protection against thin pools"* | "WARNING: Sum of all thin volume sizes"* | "WARNING: Set activation/thin_pool_autoextend_"*)
             echo "Proxmox thin pool can run full: check the host storage (not Squirrel)." ;;
         "WARN: Systemd "*nesting* | "perl: warning:"* | *"Failed executing DbCommand"*) ;;
+        "E: Could not get lock "* | "E: Unable to lock "* | "E: Unable to acquire the dpkg "*) ;;
         "error: download of SHA2-256SUMS"* | "error: download of yt-dlp_linux"*) ;;
-        "warning: "* | "error: "* | WARN:* | "WARN "* | WARNING:* | "WARNING "* | "Failed "* | *": line "[0-9]*": "*) echo "$1" ;;
+        "warning: "* | "error: "* | WARN:* | "WARN "* | WARNING:* | "WARNING "* | "Warning: "* | "Error: "* | "W: "* | "E: "* | "Failed "* | *": line "[0-9]*": "*) echo "$1" ;;
     esac
 }
 
