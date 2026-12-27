@@ -93,7 +93,22 @@ test('an update is followed over a server that is away, until it ends', async ()
 test('the 5 minutes count only the time without an answer', async () => {
   const done = { status: 200, body: { state: 'failed' } };
   assert.equal((await follow((s) => (s < 600 ? running : s < 700 ? away : done))).status, 200);
-  assert.deepEqual(await follow((s) => (s < 60 ? running : away)), { ...away, time: 57_000 + UPDATE_SILENCE_MS });
+  assert.deepEqual(await follow((s) => (s < 60 ? running : away)), { ...away, time: 60_000 + UPDATE_SILENCE_MS });
+});
+
+test('a device that slept sees the result: the time in which the page did not ask does not count', async () => {
+  const done = { status: 200, body: { state: 'done' } };
+  // The request (counted from 0) before which the device sleeps for 10 minutes: before a failure, or between two.
+  for (const [answers, sleptBefore] of [[[running, away, done], 1], [[running, away, away, done], 2]]) {
+    let time = 0;
+    let asked = 0;
+    const result = await followUpdate({
+      read: async () => answers[asked++],
+      wait: async (ms) => { time += asked === sleptBefore ? 600_000 : ms; },
+      now: () => time,
+    });
+    assert.deepEqual(result, done, `slept before request ${sleptBefore}`);
+  }
 });
 
 test('a sign-out or a lost role ends the watch at once', async () => {

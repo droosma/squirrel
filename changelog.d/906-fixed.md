@@ -1,0 +1,1 @@
+- Settings: after a phone or laptop slept during an update, the page shows the real result, not a lost server. The keyboard focus stays on the page when the update button goes away. (#906)
