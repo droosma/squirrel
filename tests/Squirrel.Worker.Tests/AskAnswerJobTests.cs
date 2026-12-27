@@ -383,7 +383,7 @@ public class AskAnswerJobTests
     [Fact]
     public void AskAnswer_has_the_stop_words_of_the_Ask_view()
     {
-        var field = typeof(AskAnswerJob).GetField("StopWords", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var field = typeof(SearchWords).GetField("StopWords", BindingFlags.NonPublic | BindingFlags.Static)!;
         var words = RecallQueryFixture().GetProperty("stopWords").EnumerateArray().Select(w => w.GetString()!);
 
         Assert.Equal(words.Distinct().Order(StringComparer.Ordinal), ((HashSet<string>)field.GetValue(null)!).Order(StringComparer.Ordinal));
