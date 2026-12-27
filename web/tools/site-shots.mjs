@@ -1,5 +1,6 @@
 // Makes the landing page screenshots (site/assets) from the real PWA on the e2e mock API, and from the real menu of
 // deploy/proxmox/ct/squirrel.sh in a pseudo-terminal with stubbed Proxmox commands. All data is made up.
+// The pictures are WebP, at most twice the width that the page shows.
 // Run: node web/tools/site-shots.mjs [outDir]   (default: site/assets). Needs a Chromium browser (BROWSER_PATH) and,
 // for the install menu, Linux with python3.
 import { spawn } from 'node:child_process';
@@ -10,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { launch } from '../e2e/browser.mjs';
 import { createMockApi } from '../e2e/mock-api.mjs';
 import { DEMO_ITEMS } from './demo-items.mjs';
+import { withoutRelease } from './menu-screen.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const out = process.argv[2] ?? join(root, 'site/assets');
@@ -59,7 +61,7 @@ async function installMenu() {
     await run('python3', [join(root, 'deploy/test/pty-keys.py'), '22', '76', log, 'expect:Cancel', 'sleep:1', 'send:\\x1b', '--',
       'bash', join(root, 'deploy/proxmox/ct/squirrel.sh'), '--version', `v${release}`], { env });
     const screen = (await readFile(log, 'utf8')).split('\x1b[0m\x1b[?25h')[0];
-    return screen.split('\x1b[H\x1b[2J').at(-1);
+    return withoutRelease(screen.split('\x1b[H\x1b[2J').at(-1));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -89,17 +91,19 @@ const mock = createMockApi();
 const base = await mock.listen();
 const browser = await launch({ extraArgs: process.env.CI ? ['--no-sandbox'] : [] });
 const p = await browser.newPage();
-const view = (width, height, mobile) => browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile }, p.sessionId);
+const view = (width, height, scale) => browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: true }, p.sessionId);
 const scheme = (name) => browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: name }, { name: 'prefers-reduced-motion', value: 'reduce' }] }, p.sessionId);
 const capture = async (file, options = {}) => {
-  const d = await browser.send('Page.captureScreenshot', options, p.sessionId);
-  await writeFile(join(out, `${file}.png`), Buffer.from(d.data, 'base64'));
+  const d = await browser.send('Page.captureScreenshot', { format: 'webp', quality: 82, ...options }, p.sessionId);
+  await writeFile(join(out, `${file}.webp`), Buffer.from(d.data, 'base64'));
 };
-const shot = async (name) => {
+// `height` cuts the picture to the part from the top of the window that the page is about.
+const shot = async (name, height) => {
   for (const s of ['light', 'dark']) {
     await scheme(s);
     await sleep(800);
-    await capture(`${name}-${s}`);
+    const clip = height && { x: 0, y: await p.evaluate('scrollY'), width: 390, height, scale: 1 };
+    await capture(`${name}-${s}`, clip ? { clip } : {});
   }
 };
 const scrollTo = (selector) => p.evaluate(`window.scrollTo(0, document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().top + scrollY - 8)`);
@@ -116,13 +120,13 @@ const article = {
   summary: 'A team describes how it plans, checks and reviews the work of a coding agent.', foundVia: { id: 'reel', title: reel.title },
 };
 const research = {
-  id: 'res1', topicId: 'agents', name: 'Coding agents', question: 'What can I learn from the reel about coding agents?', status: 'ready', stopped: false,
+  id: 'res1', topicId: 'agents', name: 'Coding agents', question: 'What can I learn from this article?', status: 'ready', stopped: false,
   answer: 'Give the agent a small task, a way to check its own work and a second pair of eyes on the result [1].',
   citations: ['article'],
   findings: [
-    { id: 'f1', text: 'Write the plan first and keep each task small [1]', citations: ['article'], kind: 'agree', origin: 'model' },
-    { id: 'f2', text: 'Let tests tell the agent when it is done [1][2]', citations: ['article', 'reel'], kind: 'agree', origin: 'model' },
-    { id: 'f3', text: 'Review its changes as you review those of a colleague [1]', citations: ['article'], kind: 'one-source', origin: 'model' },
+    { id: 'f1', text: 'Write the plan first and keep each task small [1]', citations: ['article'], kind: 'agree', origin: 'model', why: 'A small task is easy to check.' },
+    { id: 'f2', text: 'Let tests tell the agent when it is done [1][2]', citations: ['article', 'reel'], kind: 'agree', origin: 'model', why: 'It can then correct itself.' },
+    { id: 'f3', text: 'Review its changes as you review those of a colleague [1]', citations: ['article'], kind: 'one-source', origin: 'model', why: 'You stay responsible for the code.' },
   ],
   questions: [], sources: [article, reel], updatedAt: '2026-12-11T12:00:00.000Z', error: null,
 };
@@ -130,7 +134,7 @@ const research = {
 try {
   await mkdir(out, { recursive: true });
   mock.seed([...DEMO_ITEMS, reel, article]);
-  await view(390, 844, true);
+  await view(390, 844, 4 / 3);
   await p.goto(`${base}/index.html`);
   await rows(7);
   await shot('list');
@@ -144,7 +148,7 @@ try {
   })()`);
   await p.waitFor(`location.pathname === '/note.html' && !document.getElementById('share').hidden`, { what: 'note page' });
   await p.evaluate(`document.activeElement?.blur()`);
-  await shot('note');
+  await shot('note', 620);
   await p.evaluate(`document.querySelector('#share button[type="submit"]').click()`);
   await sleep(1500);
 
@@ -154,22 +158,14 @@ try {
   await p.goto(`${base}/index.html?found`);
   await rows(2);
   await scrollTo('#server-list');
-  await shot('found');
+  await shot('found', 620);
 
   mock.state.topics = [{ id: 'agents', name: 'Coding agents', state: 'active', digest: null, itemIds: ['article', 'reel'], entities: {} }];
   mock.state.research = [research];
   await p.goto(`${base}/topics.html?id=agents`);
   await p.waitFor(`document.querySelector('[data-section="sources"] li') !== null`, { what: 'research' });
-  await scrollTo('#research');
-  await shot('research');
-
-  mock.state.admin = true;
-  const [major, minor] = release.split('.').map(Number);
-  const [current, latest] = [`${major}.${minor + 1}.0`, `${major}.${minor + 2}.0`]; // the button is in no release yet
-  mock.state.update = { current, latest, available: true, state: 'idle', from: null, to: null, message: null, notesUrl: 'https://github.com/droosma/squirrel/releases/latest' };
-  await p.goto(`${base}/settings.html`);
-  await p.waitFor(`!document.getElementById('version-offer').hidden`, { what: 'update offer' });
-  await shot('update');
+  await scrollTo('[data-section="found"]');
+  await shot('research', 620);
 
   mock.state.setup = { key: 'mock-setup-key', wrong: 0, unsaved: false, publicCheck: null, checkResult: { result: 'ok', detail: null } };
   await p.goto(`${base}/__mock/blank`);
@@ -180,7 +176,7 @@ try {
 
   const screen = await installMenu();
   for (const s of ['light', 'dark']) {
-    await view(720, 460, true);
+    await view(720, 460, 2);
     await scheme(s);
     await p.goto(`data:text/html;base64,${Buffer.from(terminalPage(screen, TERMINAL[s])).toString('base64')}`);
     await p.waitFor(`document.querySelector('pre') !== null`, { what: 'terminal' });

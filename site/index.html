@@ -13,83 +13,97 @@
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="top">
-    <div class="wrap top-row">
-      <a class="brand" href="./"><img src="assets/icon.svg" alt="" width="32" height="32"> Squirrel</a>
-      <nav aria-label="Sections">
-        <ul>
-          <li><a href="#how">How it works</a></li>
-          <li><a href="#features">Features</a></li>
-          <li><a href="#install">Install</a></li>
-          <li><a href="#phone">On your phone</a></li>
-          <li><a href="https://github.com/droosma/squirrel">GitHub</a></li>
-        </ul>
-      </nav>
-    </div>
-  </header>
+  <div class="scene">
+    <picture class="forest">
+      <source srcset="assets/wide-night.webp" width="1440" height="900" media="(min-width: 700px) and (prefers-color-scheme: dark)">
+      <source srcset="assets/wide-day.webp" width="1440" height="900" media="(min-width: 700px)">
+      <source srcset="assets/hero-night.webp" width="900" height="1125" media="(prefers-color-scheme: dark)">
+      <img src="assets/hero-day.webp" width="900" height="1125" alt="">
+    </picture>
+    <header class="top">
+      <div class="wrap top-row">
+        <a class="brand" href="./"><img src="assets/icon.svg" alt="" width="32" height="32"> Squirrel</a>
+        <nav aria-label="Sections">
+          <ul>
+            <li><a href="#how">How it works</a></li>
+            <li><a href="#features">Features</a></li>
+            <li><a href="#install">Install</a></li>
+            <li><a href="#phone">On your phone</a></li>
+            <li><a href="https://github.com/droosma/squirrel">GitHub</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
 
-  <main id="main">
-    <section class="hero">
+    <div class="hero">
       <div class="wrap hero-row">
         <div class="hero-text">
           <h1>Share a link now. Ask what you can learn from it later.</h1>
-          <p class="lead">
-            Squirrel keeps the links that you share from your phone or browser, reads them for you with Claude Code
-            and answers your questions from what you saved. You host it yourself.
-          </p>
+          <p class="lead">Share a reel or an article and get back what you can learn from it, with the sources.</p>
           <p class="cta">
             <a class="button" href="#install">Install on Proxmox</a>
             <a class="button secondary" href="https://github.com/droosma/squirrel">View the source</a>
           </p>
-          <p class="small">Current release: <a href="https://github.com/droosma/squirrel/releases/latest" id="version">v0.25.1</a>. Open source under the MIT license. For you and the people whom you give access.</p>
         </div>
-        <figure class="phone">
+        <div class="hero-art">
+          <figure class="phone">
               <picture>
-                <source srcset="assets/list-dark.png" media="(prefers-color-scheme: dark)">
-                <img src="assets/list-light.png" width="780" height="1688"
+                <source srcset="assets/list-dark.webp" width="520" height="1125" media="(prefers-color-scheme: dark)">
+                <img src="assets/list-light.webp" width="520" height="1125"
                      alt="The Squirrel app on a phone: a forest scene with the squirrel, a search field and cards of saved links, each with a title, summary and tags.">
               </picture>
             </figure>
+          <picture class="mate">
+            <source srcset="assets/burying-still.webp" width="240" height="185" media="(prefers-reduced-motion: reduce)">
+            <img src="assets/burying.webp" width="240" height="185" alt="The squirrel buries an acorn.">
+          </picture>
+        </div>
       </div>
-    </section>
+    </div>
+  </div>
+
+  <main id="main">
+    <div class="wrap">
+      <p class="release">Current release: <a href="https://github.com/droosma/squirrel/releases/latest" id="version">v0.25.1</a>. Open source under the MIT license. You host it yourself.</p>
+    </div>
 
     <section id="how" class="band" aria-labelledby="how-title">
       <div class="wrap">
-        <h2 id="how-title">How it works</h2>
+        <h2 id="how-title">From a reel to what you can learn</h2>
         <ol class="flow">
           <li>
             <span class="step">1</span>
             <h3>Share a reel</h3>
-            <p>Somebody in a reel talks about a good article. Tap Share, choose Squirrel and add a note if you want. A share without network waits on your phone.</p>
+            <p>Somebody in a reel talks about a good article. Tap Share, choose Squirrel and add a note if you want.</p>
             <figure class="phone">
               <picture>
-                <source srcset="assets/note-dark.png" media="(prefers-color-scheme: dark)">
-                <img src="assets/note-light.png" width="780" height="1688" loading="lazy"
-                     alt="The note page after a share of a reel: the title and link, tag suggestions, a note field and a Save button.">
+                <source srcset="assets/note-dark.webp" width="520" height="827" media="(prefers-color-scheme: dark)">
+                <img src="assets/note-light.webp" width="520" height="827" loading="lazy"
+                     alt="The note page after a share of a reel: the title and link, tag suggestions and a field to add a tag.">
               </picture>
             </figure>
           </li>
           <li>
             <span class="step">2</span>
             <h3>Squirrel finds the article</h3>
-            <p>Your server reads the post and writes a summary. It also finds the article that the reel is about, and saves it as its own item with a summary and tags.</p>
+            <p>Your server reads the post, then finds the article that the reel is about and saves it as its own item, with a summary and tags.</p>
             <figure class="phone">
               <picture>
-                <source srcset="assets/found-dark.png" media="(prefers-color-scheme: dark)">
-                <img src="assets/found-light.png" width="780" height="1688" loading="lazy"
-                     alt="Two cards in the list: an article marked found via the reel, with its summary and tags, above the reel.">
+                <source srcset="assets/found-dark.webp" width="520" height="827" media="(prefers-color-scheme: dark)">
+                <img src="assets/found-light.webp" width="520" height="827" loading="lazy"
+                     alt="The list: the article, marked found via the reel, with its summary and tags, above the reel.">
               </picture>
             </figure>
           </li>
           <li>
             <span class="step">3</span>
-            <h3>Ask what you can learn</h3>
-            <p>Ask a question in the Ask view, or start research on a topic. The answer comes from what you saved and names its sources.</p>
+            <h3>See what you can learn</h3>
+            <p>Start a research on the topic and ask <q>What can I learn from this article?</q>. Each point has its reason and its source.</p>
             <figure class="phone">
               <picture>
-                <source srcset="assets/research-dark.png" media="(prefers-color-scheme: dark)">
-                <img src="assets/research-light.png" width="780" height="1688" loading="lazy"
-                     alt="A research page: the question, what can I learn from the reel about coding agents, the answer so far and three findings with their sources.">
+                <source srcset="assets/research-dark.webp" width="520" height="827" media="(prefers-color-scheme: dark)">
+                <img src="assets/research-light.webp" width="520" height="827" loading="lazy"
+                     alt="What a research found: write the plan first and keep each task small, let tests tell the agent when it is done, and review its changes as those of a colleague. Each has a reason and numbered sources.">
               </picture>
             </figure>
           </li>
@@ -104,35 +118,27 @@
         <ul class="cards">
           <li>
             <h3>Save from anywhere</h3>
-            <p>The share sheet on Android, or the browser extension on a computer. Add a note and tags, with suggestions. A share goes to your device first, so you do not lose it.</p>
+            <p>The share sheet on Android, or the browser extension on a computer. Add a note and tags, with suggestions. A share goes to your device first, so you do not lose it, also without network.</p>
           </li>
           <li>
-            <h3>Summaries</h3>
-            <p>A worker fetches each page and Claude Code writes a title and a summary. It runs with no tools and treats the page as untrusted. A page that it cannot read stays in the list with your note. Transcripts of reels and podcasts are off until you turn them on.</p>
-          </li>
-          <li>
-            <h3>What a post talks about</h3>
-            <p>The videos and repositories that a reel or video presents become items of their own, and articles too. Podcast shares lead to the episode, and books and repositories are checked.</p>
+            <h3>Read for you</h3>
+            <p>Claude Code writes a title and a summary, with no tools, and treats the page as untrusted. The videos, repositories and articles that a reel or video presents become items of their own. Podcast shares lead to the episode, and books and repositories are checked. Transcripts of reels and podcasts are off until you turn them on.</p>
           </li>
           <li>
             <h3>Find and read</h3>
-            <p>Search notes, titles, links, summaries and tags. Filter, archive and delete. A reading queue shows what is new, with a time estimate where possible, and you see each step while it runs.</p>
+            <p>Search notes, titles, links, summaries and tags. Filter, archive and delete. A reading queue shows what is new, with a time estimate where possible, and you see each step while it runs. A page that cannot be read stays in the list with your note.</p>
           </li>
           <li>
             <h3>Ask and research</h3>
-            <p>Get a short answer with citations from your own links. A research keeps its answer current when you save more, and can suggest new sources from Hacker News, GitHub and arXiv. Only search words go there.</p>
+            <p>Get a short answer with citations from your own links. In a research, a question such as <q>What can I learn from this article?</q> gives a list with a reason and a source for each point, and long articles are read whole when there is room. A research stays current when you save more, and can suggest new sources from Hacker News, GitHub and arXiv. Only search words go there.</p>
           </li>
           <li>
             <h3>Use it from Claude Code</h3>
             <p>Create an access token in the app and add the read-only MCP endpoint <code>/mcp</code>. Then ask Claude Code "what do I know about X".</p>
           </li>
           <li>
-            <h3>Your own server and login</h3>
-            <p>Sign in with a Microsoft or GitHub account. Each user has their own items. An admin accepts requests, adds and blocks users.</p>
-          </li>
-          <li>
-            <h3>Easy to keep</h3>
-            <p>An unprivileged container, a firewall that lets only your nginx in, nightly database backups, and an update that goes back by itself when the new release is not healthy.</p>
+            <h3>Your server, easy to keep</h3>
+            <p>Sign in with a Microsoft or GitHub account. Each user has their own items, and an admin accepts, adds and blocks users. An unprivileged container, a firewall that lets only your nginx in, nightly database backups, and an update that goes back by itself when the new release is not healthy.</p>
           </li>
         </ul>
       </div>
@@ -167,13 +173,14 @@
           <li>
             <div>
               <h3><span class="step">2</span> Choose Install</h3>
-              <p>The menu shows the container that it will make, with values that it found by itself. Press Enter to install, or choose <b>Change</b> first. It asks for the address of nginx only when it cannot find it. The install takes some minutes.</p>
+              <p>The menu shows the container that it will make, with values that it found by itself. Press Enter to install, or choose <b>Change</b> first. It asks for the address of nginx only when it cannot find it. The install takes some minutes, and ends with <b>Everything went well.</b> or a short list of what to do.</p>
+              <p>The console of the container in Proxmox opens without a password.</p>
             </div>
             <figure class="terminal">
               <picture>
-                <source srcset="assets/menu-dark.png" media="(prefers-color-scheme: dark)">
-                <img src="assets/menu-light.png" width="1328" height="792" loading="lazy"
-                     alt="The install menu in a terminal: container 105, 2 cores, 3072 MB memory, a 16 GB disk, the nginx address, a daily backup and release v0.24.0, with the choices Install, Change and Cancel.">
+                <source srcset="assets/menu-dark.webp" width="1328" height="756" media="(prefers-color-scheme: dark)">
+                <img src="assets/menu-light.webp" width="1328" height="756" loading="lazy"
+                     alt="The install menu in a terminal: container 105, 2 cores, 3072 MB memory, a 16 GB disk, the nginx address and a daily backup, with the choices Install, Change and Cancel.">
               </picture>
             </figure>
           </li>
@@ -192,8 +199,8 @@
             </div>
             <figure class="phone">
               <picture>
-                <source srcset="assets/setup-dark.png" media="(prefers-color-scheme: dark)">
-                <img src="assets/setup-light.png" width="780" height="1688" loading="lazy"
+                <source srcset="assets/setup-dark.webp" width="520" height="1125" media="(prefers-color-scheme: dark)">
+                <img src="assets/setup-light.webp" width="520" height="1125" loading="lazy"
                      alt="The setup page of a new server on a phone: step 2 of 8, start fresh or bring over another Squirrel.">
               </picture>
             </figure>
@@ -213,13 +220,6 @@
               <h3><span class="step">2</span> Update now</h3>
               <p>Press <b>Update now</b>, or type <code>update</code> in the container. It waits until no job runs and makes a backup first.</p>
             </div>
-            <figure class="phone">
-              <picture>
-                <source srcset="assets/update-dark.png" media="(prefers-color-scheme: dark)">
-                <img src="assets/update-light.png" width="780" height="1688" loading="lazy"
-                     alt="The Settings page: a newer version is ready, with the button Update now.">
-              </picture>
-            </figure>
           </li>
           <li>
             <div>
@@ -271,6 +271,8 @@
           <li><a href="https://github.com/droosma/squirrel">Source code on GitHub</a></li>
           <li><a href="https://github.com/droosma/squirrel/blob/main/DESIGN.md">Design decisions (DESIGN.md)</a></li>
           <li><a href="https://github.com/droosma/squirrel/blob/main/LICENSE">MIT license</a></li>
+          <li><a href="privacystatement.html">Privacy statement</a></li>
+          <li><a href="termsofservice.html">Terms of service</a></li>
         </ul>
       </div>
     </section>
@@ -282,8 +284,8 @@
         Claude and Claude Code are products of Anthropic.</p>
       <nav aria-label="Legal">
         <ul>
-          <li><a href="privacystatement.html">Privacy</a></li>
-          <li><a href="termsofservice.html">Terms</a></li>
+          <li><a href="privacystatement.html">Privacy statement</a></li>
+          <li><a href="termsofservice.html">Terms of service</a></li>
         </ul>
       </nav>
     </div>
