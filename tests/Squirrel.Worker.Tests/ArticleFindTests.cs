@@ -168,7 +168,7 @@ public class ArticleFindTests
         }
     }
 
-    private sealed record Found(string About, string Status, string? Url, string? Title, int Facts);
+    private sealed record Found(string About, string Status, string? Url, string? Title, int Facts, string[] Hosts, int Candidates, string? Reason);
 
     /// <summary>What distil gave for the reel on 2026-12-27: the transcript says "claw.dev" and the model never names claude.dev.</summary>
     private static ArticleClue Measured(string[]? heard = null, string[]? sites = null) => new(
@@ -242,6 +242,91 @@ public class ArticleFindTests
         Assert.Equal(("confirmed", Article, 4, 2), (found.Status, found.Url, found.Facts, Calls(outcome)));
         Assert.Equal(["claw.dev", "claude.dev"], Hosts().Take(2));
         Assert.Equal(["claw.dev", "claude.dev", "claudecode.dev", "anthropic.dev", "anthropic.com", "Anthropic article auto mode dangerous commands 14% 89%"], Queries());
+    }
+
+    /// <summary>A named site that answers and has more feeds and sitemaps than the requests of one site.</summary>
+    private void Busy(string host)
+    {
+        web.Html($"https://{host}/", "<html><head><link rel=\"alternate\" type=\"application/rss+xml\" href=\"/a.xml\"><link rel=\"alternate\" type=\"application/rss+xml\" href=\"/b.xml\"></head></html>");
+        var maps = string.Concat(Enumerable.Range(0, 20).Select(i => $"<sitemap><loc>https://{host}/map{i}.xml</loc></sitemap>"));
+        web.Xml($"https://{host}/sitemap.xml", $"<sitemapindex>{maps}</sitemapindex>");
+    }
+
+    [Theory]
+    [InlineData(new object[] { new[] { "anthropic.com", "claude.com", "docs.claude.com" } })]
+    [InlineData(new object[] { new[] { "claude.com", "anthropic.com", "claude.dev" } })]
+    public async Task Each_measured_set_of_clues_gives_the_article(string[] sites)
+    {
+        foreach (var host in sites.Where(s => s != "claude.dev"))
+        {
+            Busy(host);
+        }
+
+        web.Place(Feed);
+        web.Html(Article, Fixture("page.html"));
+
+        var found = Assert.Single(Results(await RunAsync(new Claude(), Measured(sites: sites))));
+
+        Assert.Equal(("confirmed", Article), (found.Status, found.Url));
+    }
+
+    [Fact]
+    public async Task The_named_site_with_a_heard_ending_is_read_before_the_made_and_the_other_named_ones()
+    {
+        string[] sites = ["alpha.com", "platform.dev", "claude.dev"];
+        foreach (var host in sites.Concat(["alpha.dev", "beta.dev", "gamma.dev", "delta.dev"]))
+        {
+            web.Html($"https://{host}/", "<html></html>");
+        }
+
+        var outcome = await RunAsync(new Claude(), Measured(sites: sites) with { Names = ["Beta", "Gamma", "Delta"], Publisher = "Alpha" });
+
+        var found = Assert.Single(Results(outcome));
+        Assert.Equal("claude.dev", found.Hosts[1]);
+        Assert.Equal("claw.dev", found.Hosts[0]);
+        Assert.Equal(["alpha.com"], found.Hosts.TakeLast(1));
+        Assert.Equal(1 + ArticleFind.MaxMadeHosts + sites.Length, found.Hosts.Length);
+        Assert.Equal(["claw.dev", "claude.dev"], Queries().Take(2));
+        var second = web.Requests.SkipWhile(r => r != "https://claude.dev/").Where(r => !r.StartsWith("https://hn.algolia.com/", StringComparison.Ordinal)).ToList();
+        Assert.Equal(found.Hosts.Skip(1).Select(h => $"https://{h}/"), second.Take(found.Hosts.Length - 1));
+    }
+
+    [Theory]
+    [InlineData("no-candidates", 0)]
+    [InlineData("none-chosen", 1)]
+    [InlineData("page-not-read", 1)]
+    [InlineData("not-confirmed", 1)]
+    public async Task A_none_says_why(string reason, int candidates)
+    {
+        if (reason != "no-candidates")
+        {
+            web.Place(Feed);
+        }
+
+        if (reason == "not-confirmed")
+        {
+            web.Html(Article, Fixture("page.html"));
+        }
+
+        var claude = new Claude { Verdict = "none", Choose = _ => reason != "none-chosen" };
+
+        var found = Assert.Single(Results(await RunAsync(claude, Clue(["claude.dev"], []))));
+
+        Assert.Equal(("none", reason, candidates), (found.Status, found.Reason, found.Candidates));
+        Assert.Equal(["claude.dev"], found.Hosts);
+    }
+
+    [Theory]
+    [InlineData("confirmed", null)]
+    [InlineData("guess", "not-confirmed")]
+    public async Task Only_a_confirmed_article_has_no_reason(string verdict, string? reason)
+    {
+        web.Place(Feed);
+        web.Html(Article, Fixture("page.html"));
+
+        var found = Assert.Single(Results(await RunAsync(new Claude { Verdict = verdict }, Clue(["claude.dev"], []))));
+
+        Assert.Equal((verdict, reason), (found.Status, found.Reason));
     }
 
     [Fact]
@@ -419,7 +504,7 @@ public class ArticleFindTests
     [Theory]
     [InlineData(61, 0, new[] { "https://claw.dev/" })]
     [InlineData(60, 0, new[] { "https://claw.dev/" })]
-    [InlineData(40, 20, new[] { "https://claw.dev/", "https://claw.dev/blog" })]
+    [InlineData(40, 20, new[] { "https://claw.dev/", "https://claude.dev/", "https://claw.dev/blog" })]
     public async Task No_site_is_read_after_the_time_for_sites_is_over(int first, int second, string[] read)
     {
         var clock = new LateTimer();
@@ -459,7 +544,7 @@ public class ArticleFindTests
 
         await RunAsync(new Claude(), Clue(["a.dev", "b.dev"], []));
 
-        Assert.Equal(["https://a.dev/", "https://a.dev/blog", "https://a.dev/sitemap.xml", "https://b.dev/"],
+        Assert.Equal(["https://a.dev/", "https://b.dev/"],
             web.Requests.Where(r => !r.StartsWith("https://hn.algolia.com/", StringComparison.Ordinal)));
     }
 
