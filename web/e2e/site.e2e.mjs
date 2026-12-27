@@ -36,10 +36,10 @@ for (const name of ['privacystatement', 'termsofservice', 'index']) {
   });
 }
 
-const view = async (width, height, scheme, motion = 'no-preference') => {
+const view = async (width, height, scheme, motion = 'no-preference', page = 'index') => {
   await browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, p.sessionId);
   await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: motion }] }, p.sessionId);
-  await p.goto(new URL('../../site/index.html', import.meta.url).href);
+  await p.goto(new URL(`../../site/${page}.html`, import.meta.url).href);
   await p.waitFor(`document.fonts.status === 'loaded' && [...document.querySelectorAll('.scene img')].every((i) => i.complete && i.naturalWidth > 0)`, { what: 'the first screen' });
 };
 
@@ -55,11 +55,12 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
 }
 
 // The text is hidden, and then its place is compared, pixel by pixel, with its colour: the brightest pixel counts.
-for (const width of [360, 768, 1280]) {
+const OVER_FOREST = { index: ['.brand', 'h1', '.lead'], privacystatement: ['.brand'], termsofservice: ['.brand'] };
+for (const [page, texts] of Object.entries(OVER_FOREST)) for (const width of [360, 768, 1280]) {
   for (const scheme of ['light', 'dark']) {
-    test(`the title over the forest has a contrast of 4.5:1 at ${width} px, ${scheme}`, async () => {
-      await view(width, 900, scheme, 'reduce');
-      const boxes = await p.evaluate(`['.brand', 'h1', '.lead'].map((s) => {
+    test(`the text over the forest of ${page} has a contrast of 4.5:1 at ${width} px, ${scheme}`, async () => {
+      await view(width, 900, scheme, 'reduce', page);
+      const boxes = await p.evaluate(`${JSON.stringify(texts)}.map((s) => {
         const e = document.querySelector(s);
         const range = document.createRange();
         range.selectNodeContents(e);
@@ -67,7 +68,7 @@ for (const width of [360, 768, 1280]) {
         const color = getComputedStyle(e).color.match(/\\d+/g).map(Number);
         return { s, color, x: r.x, y: r.y, width: r.width, height: r.height };
       })`);
-      await p.evaluate(`document.querySelectorAll('.brand, h1, .lead').forEach((e) => { e.style.visibility = 'hidden'; })`);
+      await p.evaluate(`document.querySelectorAll('${texts.join()}').forEach((e) => { e.style.visibility = 'hidden'; })`);
       for (const { s, color, ...box } of boxes) {
         const shot = await browser.send('Page.captureScreenshot', { format: 'png', clip: { ...box, scale: 1 } }, p.sessionId);
         const ratio = await p.evaluate(`(async () => {

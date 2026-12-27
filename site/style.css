@@ -74,6 +74,8 @@ h1, h2, h3, .brand, .step, #version { font-family: Fraunces, Georgia, serif; fon
 
 /* The forest. The title is light text over a shade that stays dark behind it, for a contrast of 4.5:1. */
 .scene { position: relative; isolation: isolate; color: #fffbe9; }
+/* A text page has only the header here. The space below it keeps the fade to the page under the brand. */
+.scene.low { padding-bottom: 6rem; }
 .forest { position: absolute; inset: 0; z-index: -1; overflow: hidden; }
 .forest img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 60%; }
 .forest::after {

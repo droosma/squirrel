@@ -24,6 +24,14 @@ test('the page names the newest released version (update site/index.html with ea
   assert.equal(pageVersion(read('site/index.html')), newest, `site/index.html must say "v${newest}" in the element with id="version"`);
 });
 
+test('the skip link of the page goes to the title, in a named landmark', () => {
+  const html = read('site/index.html');
+  const id = /<a class="skip" href="#([\w-]+)"/.exec(html)?.[1];
+  const target = new RegExp(`<(section|main)\\b[^>]*\\bid="${id}"[^>]*\\baria-labelledby="([\\w-]+)"[^>]*>([\\s\\S]*?)</\\1>`).exec(html);
+  assert.ok(target, `#${id} is a named landmark`);
+  assert.ok(target[3].includes(`<h1 id="${target[2]}">`), `#${id} holds the title`);
+});
+
 test('the install line of the page is the one of README.md', () => {
   const line = (text) => /bash -c "\$\(curl -fsSL [^"\n]*squirrel-lxc\.sh\)"/.exec(text.replaceAll('&quot;', '"'))?.[0];
   assert.ok(line(read('README.md')), 'README.md has the install line');

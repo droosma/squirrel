@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <a class="skip" href="#main">Skip to content</a>
+  <a class="skip" href="#hero">Skip to content</a>
   <div class="scene">
     <picture class="forest">
       <source srcset="assets/wide-night.webp" width="1440" height="900" media="(min-width: 700px) and (prefers-color-scheme: dark)">
@@ -35,11 +35,11 @@
       </div>
     </header>
 
-    <div class="hero">
+    <section class="hero" id="hero" aria-labelledby="hero-title">
       <div class="wrap hero-row">
         <div class="hero-text">
-          <h1>Share a link now. Ask what you can learn from it later.</h1>
-          <p class="lead">Share a reel or an article and get back what you can learn from it, with the sources.</p>
+          <h1 id="hero-title">Share a link now. Ask what you can learn from it later.</h1>
+          <p class="lead">Share a reel or an article, then ask what you can learn from it. The answer names its sources.</p>
           <p class="cta">
             <a class="button" href="#install">Install on Proxmox</a>
             <a class="button secondary" href="https://github.com/droosma/squirrel">View the source</a>
@@ -59,7 +59,7 @@
           </picture>
         </div>
       </div>
-    </div>
+    </section>
   </div>
 
   <main id="main">
