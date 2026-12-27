@@ -1170,10 +1170,10 @@ cmd_status() {
     echo "OAuth callbacks: https://${SQUIRREL_HOSTNAME:-<host>}/signin-oidc and https://${SQUIRREL_HOSTNAME:-<host>}/signin-github"
 }
 
-# Nightly pg_dump (D37). The dumps hold the cookie keys: mode 0600, folder 0700. Owner postgres (it can read all the
-# data anyway), so the restore runs as postgres (deploy/proxmox/README.md) and the service users cannot read them.
 dump_in_unit() { PATH="/usr/local/bin:$PATH" runuser -s /bin/sh postgres -c "$1"; }
 
+# Nightly pg_dump (D37). The dumps hold the cookie keys: mode 0600, folder 0700. Owner postgres (it can read all the
+# data anyway), so the restore runs as postgres (deploy/proxmox/README.md) and the service users cannot read them.
 # Sets BACKUP_FILE. Each step returns on its own: a caller with || or && turns set -e off.
 cmd_backup() {
     local file database="${1:-squirrel}"
