@@ -29,15 +29,18 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
         }
 
         string[] questions = [research.Question, turnQuestion ?? ""];
-        var names = new string?[chosen.Count];
+        var byAddress = new bool[chosen.Count];
+        var byWords = new string?[chosen.Count];
         for (var i = 0; i < chosen.Count; i++)
         {
             string?[] titles = [chosen[i].DisplayTitle, chosen[i].Title, await content.ReadAsync(chosen[i].Id, Artifacts.Title, ct)];
-            names[i] = questions.Select(q => NameIn(q, chosen[i].Url, titles)).MaxBy(n => n?.Length ?? 0);
+            byAddress[i] = questions.Any(q => HoldsAddress(q, chosen[i].Url));
+            byWords[i] = questions.Select(q => TitleWordsIn(q, titles)).MaxBy(words => words?.Length ?? 0);
         }
 
-        // A name that is only a piece of the longer name of another item does not count.
-        var named = names.Select(n => n is not null && !names.Any(other => other is not null && other.Length > n.Length && other.Contains(n, StringComparison.Ordinal))).ToArray();
+        // Title words that are only a piece of the longer words of another item do not count. An address always counts.
+        var named = byWords.Select((n, i) => byAddress[i]
+            || (n is not null && !byWords.Any(other => other is not null && other.Length > n.Length && other.Contains(n, StringComparison.Ordinal)))).ToArray();
 
         var left = MaxTotalLength;
         string? Cut(string? value)
@@ -124,19 +127,19 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
         return sources.OfType<ResearchSource>().Select(s => s.Id == single ? s with { NamedByQuestion = true } : s).ToList();
     }
 
-    /// <summary>
-    /// What of the question names the item: its address, or else the longest words of one of its titles that the question holds, with a space at
-    /// each end. Those are a part that no part as long or longer is missing next to, or the first words of a title. Null when the question does not name it.
-    /// </summary>
-    private static string? NameIn(string question, string? url, IEnumerable<string?> titles)
+    private static bool HoldsAddress(string question, string? url)
     {
         var address = Scheme().Replace(url ?? "", "").TrimEnd('/');
-        if (address.Length > 0 && Regex.IsMatch(question, $@"(?<![\w\-.])(?:www\.)?{Regex.Escape(address)}/?(?![\w\-/%=&#]|[.?]\w)",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
-        {
-            return address;
-        }
+        return address.Length > 0 && Regex.IsMatch(question, $@"(?<![\w\-.])(?:www\.)?{Regex.Escape(address)}/?(?![\w\-/%=&#]|[.?]\w)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
 
+    /// <summary>
+    /// The longest words of one of the titles that the question holds, with a space at each end. Those are a whole part of a title or its first
+    /// words. Null when the question holds none that name the item.
+    /// </summary>
+    private static string? TitleWordsIn(string question, IEnumerable<string?> titles)
+    {
         var asked = Phrase(Words(question));
         bool Asked(IEnumerable<string> words) => asked.Contains(Phrase(words), StringComparison.Ordinal);
 
@@ -145,8 +148,9 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
         {
             var parts = TitleSeparator().Split(title ?? "").Select(Words).Where(part => part.Count > 0).ToList();
             var missing = parts.Where(part => !Asked(part)).Select(part => part.Count).DefaultIfEmpty(0).Max();
-            // One word is too common to name an item.
-            found.AddRange(parts.Where(part => part.Count > Math.Max(1, missing) && Asked(part)).Select(Phrase));
+            // One word is too common to name an item, and so are two words of a title that the question holds only in part.
+            var shortest = missing == 0 ? 2 : 3;
+            found.AddRange(parts.Where(part => part.Count >= shortest && part.Count > missing && Asked(part)).Select(Phrase));
 
             var start = Words(title ?? "").Take(MinTitleStart).ToList();
             if (start.Count == MinTitleStart && start.Count(Telling) >= MinTellingWords && Asked(start))
