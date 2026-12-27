@@ -1,10 +1,137 @@
-# Capture contract v22
+# Capture contract v23
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v23
+
+v23 adds learnings (DESIGN.md [D928](decisions/D928.md)): each idea that a saved link teaches, with every link that says it. It adds the routes under `/api/learnings`, fields on the item responses and the reprocess value `learnings`. It is additive: no field, status or route of v22 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only: the Azure host maps no learnings route and returns `null` for the new item fields (D47). How the worker fills them: `docs/pipeline-contract.md`, "Learnings".
+
+A learning belongs to one user. Each route shows and changes only the learnings of the caller. The checks of "Authentication and authorization" apply: 401 and 403 first; then, for `PATCH` and `POST`, "Request checks" (403 `forbidden-origin`, 415, 413); then the body and the query (400); then the lookup (404), where an id of another user is the same as an unknown id; then 409. Error bodies are `{ "error": "<code>", "message": "<text>" }`. All text of a learning is model output about web pages: render it as text, never as HTML.
+
+### The learning shape (v23)
+
+```json
+{ "id": "…", "text": "Turn hard rules into hooks", "why": "An instruction can be forgotten.",
+  "how": "Add a deny rule or a CI check.", "links": 2, "sources": 1, "done": false,
+  "createdAt": "2026-12-27T10:00:00.000Z" }
+```
+
+| Field | Meaning |
+|---|---|
+| `text` | The idea, at most 90 characters. |
+| `why` | The reason, at most 200 characters. |
+| `how` | How to do it, at most 300 characters, or null. |
+| `links` | The number of items behind the learning. |
+| `sources` | The number of real sources: an item that mentions another item of the same learning does not count. At least 1. |
+| `done` | The user does this already. |
+
+`text`, `why` and `how` are those of the leading link, the one with `original` `true`.
+
+### GET /api/learnings (v23)
+
+Query parameters, all optional. An empty value counts as absent.
+
+| Parameter | Values | Meaning |
+|---|---|---|
+| `sort` | `heard` (default), `newest` | `heard`: most `sources`, then most `links`, then newest. `newest`: by `createdAt`, newest first. Ties by id ascending. |
+| `todo` | `true`, `false` (default) | `true`: without the learnings that are `done`. |
+| `topicId` | a topic id | Only learnings with a source in that topic. An unknown topic, also one of another user, gives an empty list. |
+| `continuationToken` | from an earlier response | The next page, with the same other parameters. |
+
+Response 200:
+
+```json
+{ "learnings": [ { "id": "…", "text": "…", "why": "…", "how": null, "links": 2, "sources": 2, "done": false, "createdAt": "…" } ],
+  "total": 42, "done": 7, "continuationToken": null }
+```
+
+A page holds at most 50 learnings. `total` is the number of learnings of the caller (in the topic, with `topicId`), and `done` is how many of those are ticked. Neither depends on `todo`, `sort` or the page. A null `continuationToken` means that there are no more.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | Always, unless a row below applies | the list |
+| 400 | `sort` or `todo` has another value | `invalid-filter` |
+| 400 | `continuationToken` is malformed or of other parameters | `invalid-continuation-token` |
+
+### GET /api/learnings/{id} (v23)
+
+The learning shape, but `sources` is the array of its links in place of the number, and `asks` is added:
+
+```json
+{ "id": "…", "text": "Turn hard rules into hooks", "why": "…", "how": "…", "links": 1, "done": false, "createdAt": "…",
+  "sources": [ { "itemId": "…", "title": "…", "url": "https://…", "sourceType": "web", "creator": null,
+                 "text": "…", "quote": "…", "original": true, "about": null } ],
+  "asks": [ { "id": "…", "text": "Never do what you cannot undo", "why": "…" } ] }
+```
+
+| Field | Meaning |
+|---|---|
+| `sources[]` | The `original` first, then newest first by the time that the item joined the learning. |
+| `sources[].title` | The heading of the item (`displayTitle`, else `title`), or null. |
+| `sources[].creator` | The name of the creator of the item, or null. |
+| `sources[].text` | The sentence of this link, at most 90 characters. |
+| `sources[].quote` | The words of the page, at most 200 characters, or null. |
+| `sources[].about` | The `itemId` of the source that this item mentions, or null. The number of real sources is the number of entries with `about` null, at least 1. |
+| `asks[]` | Open questions "is this the same?", at most 5. `id` is the other learning. |
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The learning of the caller | the above |
+| 404 | Unknown id, or of another user | `not-found` |
+
+### PATCH /api/learnings/{id} (v23)
+
+Body: `{ "done": <boolean> }`. Unknown fields are ignored. The same call twice changes nothing.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | Stored | the learning shape |
+| 400 | The body is not an object with a boolean `done` | `invalid-body` |
+| 404 | Unknown id, or of another user | `not-found` |
+
+### POST /api/learnings/{id}/split (v23)
+
+"Not the same": takes one link out of a learning. Body: `{ "itemId": "<item id>" }`. The link gets a learning of its own, and Squirrel never joins the two again by itself.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | Split | `{ "id": "<the learning that the item now has>" }` |
+| 400 | The body is not an object with a text `itemId` | `invalid-body` |
+| 404 | No learning of the caller with this id, or the item is not one of its sources | `not-found` |
+| 409 | The item is the only source | `last-source` |
+
+### POST /api/learnings/{id}/answer (v23)
+
+Says whether two learnings are one. Body: `{ "otherId": "<learning id>", "same": <boolean> }`. It answers a question of `asks`, and it also works for two learnings with no question, for example to undo a split. `same` `true` joins them: `{id}` stays and `otherId` is gone. `same` `false` keeps them apart for good.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | Stored | `{ "id": "<{id}>" }` |
+| 400 | Not an object with a text `otherId` and a boolean `same`, or `otherId` equals `{id}` | `invalid-body` |
+| 404 | `{id}` or `otherId` is unknown or of another user | `not-found` |
+
+### Item fields (v23)
+
+`GET /api/captures/{id}` adds:
+
+```json
+{ "learnings": [ { "id": "…", "text": "…", "why": "…", "how": null, "links": 2, "isNew": false, "done": false } ],
+  "knownLearnings": 1,
+  "creator": { "name": "…", "items": [ { "id": "…", "title": "…", "url": "https://…", "sourceType": "instagram" } ] } }
+```
+
+| Field | Meaning |
+|---|---|
+| `learnings` | The learnings of the item, the new ones first, then in the order of the item. At most 12 for `web`, `youtube` and `podcast`, 5 for `instagram`. `[]` when there is nothing to learn, and for every other source type. `null` when the worker has not read the item for learnings. |
+| `learnings[].isNew` | No link that the user added before, other than one that mentions this item or that it mentions, says it. |
+| `knownLearnings` | The number of `learnings` with `isNew` `false`, or null when `learnings` is null. |
+| `creator` | Who made the item, with at most 10 other items of the caller by the same creator, newest first by `capturedAt`. `null` when there is none. |
+
+`CaptureListItem` (`GET /api/captures` and `PATCH`) adds `learningCount` (the number of `learnings`) and `knownLearnings`. Both are null when `learnings` is null.
 
 ## What is new in v22
 
@@ -1653,7 +1780,7 @@ Request body: empty, or a JSON object. Every field is optional. The server ignor
 
 | Field | Type | Meaning |
 |---|---|---|
-| `fromStep` | string | `fetch` (default): run every step. **(v3)** `extract`: keep the stored fetched page and run from the extract step. `summarise`: keep the stored extracted text and run only the summary and the links. `links` (D59): keep the stored extracted text and run only the GitHub link lookup. `distil` (D83): keep the stored summary and text and run the knowledge steps from `distil` on, in the worker lane `knowledge`. **(v7)** `follow` (D90): the same from the link follow on. `confirm` (D92): the same from the entity lookup on. When the stored data for that step is missing, the worker runs every step. |
+| `fromStep` | string | `fetch` (default): run every step. **(v3)** `extract`: keep the stored fetched page and run from the extract step. `summarise`: keep the stored extracted text and run only the summary and the links. `links` (D59): keep the stored extracted text and run only the GitHub link lookup. `distil` (D83): keep the stored summary and text and run the knowledge steps from `distil` on, in the worker lane `knowledge`. **(v7)** `follow` (D90): the same from the link follow on. `confirm` (D92): the same from the entity lookup on. **(v23)** `learnings` (D928): only the learnings of the item. When the stored data for that step is missing, the worker runs every step. |
 
 Rules:
 
@@ -1671,7 +1798,7 @@ Responses:
 | 403 | Logged in, but not on the allow-list | none |
 | 404 | No item with this id | `{ "error": "not-found", "message": "<text>" }` |
 
-Error codes for 400: `invalid-body` (not empty and not a JSON object, or `fromStep` not a string), `invalid-from-step` (`fromStep` not `fetch`, `extract`, `summarise`, `links`, `follow`, `distil` or `confirm`).
+Error codes for 400: `invalid-body` (not empty and not a JSON object, or `fromStep` not a string), `invalid-from-step` (`fromStep` not `fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `confirm` or, **(v23)**, `learnings`).
 The server validates the body before it looks up the item.
 
 ### GET /api/tags (v2)
@@ -1765,7 +1892,7 @@ Rename and merge of tags are not in v2.
 
 ## CaptureItem (stored, returned by GET /api/captures/{id})
 
-**(v3)** `CaptureListItem` (returned by `GET /api/captures` and `PATCH`) has the same fields without `text`, `steps` and **(v17)** `related`. It has `links`, `displayTitle`, `progress`, `tools` and `foundVia`.
+**(v3)** `CaptureListItem` (returned by `GET /api/captures` and `PATCH`) has the same fields without `text`, `steps`, **(v17)** `related` and **(v23)** `learnings` and `creator`. It has `links`, `displayTitle`, `progress`, `tools`, `foundVia`, `learningCount` and `knownLearnings`.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -1790,6 +1917,10 @@ Rename and merge of tags are not in v2.
 | `tools` | array or null | **(v17)** See "`tools` (v17)". |
 | `foundVia` | object or null | **(v17)** See "`foundVia` (v17)". |
 | `related` | array or null | **(v17)** See "`related` (v17)". Not in `CaptureListItem`. |
+| `learnings` | array or null | **(v23)** See "Item fields (v23)". Not in `CaptureListItem`. |
+| `learningCount` | int or null | **(v23)** Only in `CaptureListItem`. |
+| `knownLearnings` | int or null | **(v23)** See "Item fields (v23)". |
+| `creator` | object or null | **(v23)** See "Item fields (v23)". Not in `CaptureListItem`. |
 | `updatedAt` | string (ISO 8601) | **(v2)** The last change by the user: set to `receivedAt` at create, then to the server time by each PATCH that changes a value. Pipeline changes (`status`, `summary`, `links`, `steps`) do not change it. |
 
 **(v2)** All timestamps use the fixed-width UTC format of `capturedAt`.
@@ -1816,7 +1947,7 @@ Each entry in `steps`:
 
 | Field | Type | Notes |
 |---|---|---|
-| `step` | string | `fetch`, `extract`, `summarise`, **(v3)** `links`, `follow` (D90), `distil` (D83), `confirm` (D92), **(v17)** `repos`, `found`, `articles` (D910), or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
+| `step` | string | `fetch`, `extract`, `summarise`, **(v3)** `links`, `follow` (D90), `distil` (D83), `confirm` (D92), **(v17)** `repos`, `found`, `articles` (D910), **(v23)** `learnings`, or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
 | `handler`, `version` | string | The handler name and version, for example `GenericHttpFetch` and `1`. |
 | `status` | string | `done`, `needs-extractor`, `blocked-auth`, **(v3)** `blocked-quota`, or `failed`. |
 | `startedAt`, `finishedAt` | string | Fixed-width UTC, like `capturedAt`. |
