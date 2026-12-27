@@ -25,6 +25,8 @@ public static class SourceTypes
         ("podcasts.apple.com", Podcast),
     ];
 
+    public static bool HasLearnings(string sourceType) => sourceType is Web or YouTube or Podcast or Instagram;
+
     /// <summary>Matches the domain itself and its subdomains (www.youtube.com, m.youtube.com).</summary>
     public static string FromUrl(string url)
     {

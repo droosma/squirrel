@@ -581,6 +581,42 @@ public abstract class KnowledgeStoreContract
     }
 
     [Fact]
+    public async Task The_creator_of_an_item_has_the_newest_ten_other_items_in_scope()
+    {
+        var (items, k) = await EmptyStoresAsync();
+        var scope = new OwnerScope(new ItemOwner(Me.Provider, Me.UserId), IncludeUnowned: false);
+        var maker = await k.UpsertEntityAsync(Me, "person", "Maker", [], Ct);
+        var ids = Enumerable.Range(1, 13).Select(i => $"i{i:00}").ToList();
+        foreach (var (id, day) in ids.Select((id, i) => (id, i + 1)))
+        {
+            await items.CreateIfAbsentAsync(Item(id) with
+            {
+                Owner = scope.Owner, CapturedAt = $"2026-11-{day:00}T00:00:00.000Z", Title = "title " + id, DisplayTitle = id == "i12" ? "shown" : null,
+            }, Ct);
+            Assert.True(await k.AddLinkAsync(Me, new KnowledgeLink("created-by", id, maker.Id, "model", id), Ct));
+        }
+
+        await items.CreateIfAbsentAsync(Item("none") with { Owner = scope.Owner }, Ct);
+        await items.CreateIfAbsentAsync(Item("theirs") with { Owner = new ItemOwner(Other.Provider, Other.UserId) }, Ct);
+        var theirs = await k.UpsertEntityAsync(Other, "person", "Maker", [], Ct);
+        Assert.True(await k.AddLinkAsync(Other, new KnowledgeLink("created-by", "theirs", theirs.Id, "model", "theirs"), Ct));
+        await items.DeleteAsync(scope, "i11", Ct);
+
+        var creator = Assert.IsType<ItemCreator>(await k.GetCreatorAsync(scope, "i13", Ct));
+
+        Assert.Equal("Maker", creator.Name);
+        Assert.Equal(["i12", "i10", "i09", "i08", "i07", "i06", "i05", "i04", "i03", "i02"], creator.Items.Select(i => i.Id));
+        Assert.Equal(new CreatorItem("i12", "shown", "https://example.com/i12", "web"), creator.Items[0]);
+        Assert.Equal("title i10", creator.Items[1].Title);
+        Assert.Null(await k.GetCreatorAsync(scope, "none", Ct));
+        Assert.Null(await k.GetCreatorAsync(scope, "theirs", Ct));
+
+        var target = await k.UpsertEntityAsync(Me, "person", "Target", [], Ct);
+        Assert.True(await k.MergeEntityAsync(Me, maker.Id, target.Id, Ct));
+        Assert.Equal("Target", (await k.GetCreatorAsync(scope, "i01", Ct))!.Name);
+    }
+
+    [Fact]
     public async Task Removing_links_keeps_the_kept_target_and_the_other_kinds_and_owners()
     {
         var (items, k) = await EmptyStoresAsync();

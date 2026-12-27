@@ -88,6 +88,25 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
         return rows.Select(r => ToLearning(r) with { Item = new ItemLearning(r.ItemText, r.ItemWhy, r.ItemHow, r.Quote, r.Position, r.IsNew) }).ToList();
     }
 
+    public async Task<IReadOnlyDictionary<string, ItemLearningCounts>> CountForItemsAsync(KnowledgeOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken ct)
+    {
+        await using var db = await OpenAsync(owner, ct);
+        var ids = itemIds.ToArray();
+        var rows = await db.Database.SqlQuery<ItemCountRow>($"""
+            SELECT i.item_id AS item_id, count(*)::int AS total,
+                   count(*) FILTER (WHERE EXISTS (
+                       SELECT 1 FROM learning_sources o
+                       WHERE o.learning_id = i.learning_id AND o.item_id <> i.item_id AND o.added_at < i.added_at
+                         AND NOT EXISTS (
+                             SELECT 1 FROM links k WHERE k.provider = {owner.Provider} AND k.user_id = {owner.UserId} AND k.kind = 'mentions'
+                               AND ((k.from_id = i.item_id AND k.to_id = o.item_id) OR (k.from_id = o.item_id AND k.to_id = i.item_id)))))::int AS known
+            FROM learning_sources i JOIN learnings l ON l.id = i.learning_id
+            WHERE l.owner_provider = {owner.Provider} AND l.owner_user_id = {owner.UserId} AND i.item_id = ANY({ids})
+            GROUP BY i.item_id
+            """).ToListAsync(ct);
+        return rows.ToDictionary(r => r.ItemId, r => new ItemLearningCounts(r.Total, r.Known), StringComparer.Ordinal);
+    }
+
     public async Task<LearningPage> ListAsync(KnowledgeOwner owner, LearningQuery query, CancellationToken ct)
     {
         var newest = query.Sort == LearningSorts.Newest;
@@ -568,6 +587,8 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
 
         public bool IsNew { get; set; }
     }
+
+    private sealed record ItemCountRow(string ItemId, int Total, int Known);
 
     private sealed record ItemOwnerRow(string? OwnerProvider, string? OwnerUserId);
 

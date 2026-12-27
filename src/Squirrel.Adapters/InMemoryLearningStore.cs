@@ -120,6 +120,21 @@ public sealed class InMemoryLearningStore : ILearningStore
                 .ToList();
         });
 
+    public async Task<IReadOnlyDictionary<string, ItemLearningCounts>> CountForItemsAsync(KnowledgeOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken ct)
+    {
+        var counts = new Dictionary<string, ItemLearningCounts>(StringComparer.Ordinal);
+        foreach (var itemId in itemIds.Distinct(StringComparer.Ordinal))
+        {
+            var found = await ListForItemAsync(owner, itemId, ct);
+            if (found.Count > 0)
+            {
+                counts[itemId] = new ItemLearningCounts(found.Count, found.Count(l => !l.Item!.IsNew));
+            }
+        }
+
+        return counts;
+    }
+
     public Task<LearningPage> ListAsync(KnowledgeOwner owner, LearningQuery query, CancellationToken ct) =>
         Locked(_ =>
         {

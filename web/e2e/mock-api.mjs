@@ -298,10 +298,37 @@ export function createMockApi() {
   // Counts: total and sourceType ignore their own facet; a value with count 0 is absent (contract v4).
   const byFacet = (items, params, key) => items.filter((i) => !params.has(key) || params.getAll(key).includes(i[key]));
 
+  // Contract v23 item fields. The sources of a learning are in the order in which they joined it. A seeded item with
+  // `learnings: []` was read and taught nothing; `creatorName` is who made it.
+  function itemLearnings({ id, sourceType, learnings }) {
+    const found = state.learnings.filter((l) => l.sources.some((s) => s.itemId === id)).map((l) => {
+      const at = l.sources.findIndex((s) => s.itemId === id);
+      const known = l.sources.slice(0, at).some((s) => s.about !== id && l.sources[at].about !== s.itemId);
+      return { id: l.id, text: l.text, why: l.why, how: l.how, links: l.sources.length, isNew: !known, done: l.done };
+    });
+    if (!found.length && !learnings && ['web', 'youtube', 'podcast', 'instagram'].includes(sourceType)) return null;
+    return found.sort((a, b) => b.isNew - a.isNew);
+  }
+
+  function itemCreator({ id, creatorName }) {
+    if (!creatorName) return null;
+    const items = [...state.items.values()].filter((i) => i.id !== id && i.creatorName === creatorName)
+      .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt) || a.id.localeCompare(b.id)).slice(0, 10)
+      .map((i) => ({ id: i.id, title: i.displayTitle ?? i.title, url: i.url, sourceType: i.sourceType }));
+    return { name: creatorName, items };
+  }
+
+  function fullItem(item) {
+    const { creatorName, ...rest } = item;
+    const learnings = itemLearnings(item);
+    return { ...rest, learnings, knownLearnings: learnings && learnings.filter((l) => !l.isNew).length, creator: itemCreator(item) };
+  }
+
   // Contract v3: list items and PATCH responses have no text and no steps (BUG-9), and (v17) no related.
-  function listItem({ text, steps, related, ...rest }) {
+  function listItem(item) {
+    const { text, steps, related, learnings, creator, ...rest } = fullItem(item);
     const suggested = steps.find((s) => s.step === 'summarise')?.result?.suggestedTags;
-    return { ...rest, suggestedTags: suggested ?? null };
+    return { ...rest, learningCount: learnings && learnings.length, suggestedTags: suggested ?? null };
   }
 
   function tagList() {
@@ -567,7 +594,7 @@ export function createMockApi() {
     const item = state.items.get(id);
     if (req.method === 'GET' && id && url.pathname.split('/').length === 4) {
       if (state.itemFailures > 0) { state.itemFailures--; return send(res, 500, { error: 'server-error', message: 'Test failure.' }); }
-      return item ? send(res, 200, item) : send(res, 404, { error: 'not-found', message: 'No such item.' });
+      return item ? send(res, 200, fullItem(item)) : send(res, 404, { error: 'not-found', message: 'No such item.' });
     }
     if (req.method === 'POST' && id && url.pathname.endsWith('/reprocess')) {
       return item ? send(res, 202, { id, status: 'captured', fromStep: body.fromStep }) : send(res, 404, { error: 'not-found', message: 'No such item.' });

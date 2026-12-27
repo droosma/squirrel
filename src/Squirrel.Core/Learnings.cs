@@ -9,6 +9,10 @@ public sealed record ItemLearning(string Text, string Why, string? How, string? 
 
 public sealed record LearningEntry(string Text, string Why, string? How, string? Quote, int Position, string? JoinId = null, string? AskId = null);
 
+public sealed record ItemLearningView(string Id, string Text, string Why, string? How, int Links, bool IsNew, bool Done);
+
+public sealed record ItemLearningCounts(int Total, int Known);
+
 public sealed record ReplaceResult(IReadOnlyList<string> Ids);
 
 public static class LearningSorts
@@ -48,6 +52,8 @@ public interface ILearningStore
     Task<ReplaceResult> ReplaceForItemAsync(KnowledgeOwner owner, string itemId, IReadOnlyList<LearningEntry> entries, CancellationToken ct);
 
     Task<IReadOnlyList<Learning>> ListForItemAsync(KnowledgeOwner owner, string itemId, CancellationToken ct);
+
+    Task<IReadOnlyDictionary<string, ItemLearningCounts>> CountForItemsAsync(KnowledgeOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken ct);
 
     Task<LearningPage> ListAsync(KnowledgeOwner owner, LearningQuery query, CancellationToken ct);
 

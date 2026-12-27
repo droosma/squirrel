@@ -280,4 +280,12 @@ public class LearningPromptTests
         Assert.NotEqual(LearningPrompt.ExtractInput("t", SourceTypes.Web, "x"), LearningPrompt.ExtractInput("t", SourceTypes.Web, "x"));
         Assert.NotEqual(LearningPrompt.CompareInput([], []), LearningPrompt.CompareInput([], []));
     }
+
+    [Fact]
+    public void The_source_types_with_a_limit_are_the_ones_that_have_learnings()
+    {
+        string[] all = [SourceTypes.Web, SourceTypes.YouTube, SourceTypes.Podcast, SourceTypes.Instagram, SourceTypes.GitHub, SourceTypes.Arxiv, SourceTypes.Reddit];
+
+        Assert.All(all, type => Assert.Equal(LearningPrompt.Limit(type) > 0, SourceTypes.HasLearnings(type)));
+    }
 }

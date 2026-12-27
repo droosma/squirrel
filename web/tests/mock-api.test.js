@@ -88,6 +88,31 @@ test('a client that resets a rejected live upgrade does not raise an uncaught er
   await new Promise((resolve) => setTimeout(resolve, 100)); // the server reads the reset
 });
 
+test('items: learnings, knownLearnings, learningCount and creator answer as contract v23 says', async () => {
+  mock.state.learnings = structuredClone(LEARNINGS_FIXTURE);
+  mock.seed([
+    { id: 'i1', creatorName: 'Ada', capturedAt: '2026-10-01T00:00:00.000Z' },
+    { id: 'i2', creatorName: 'Ada', capturedAt: '2026-10-02T00:00:00.000Z', sourceType: 'instagram', title: 'Reel' },
+    { id: 'i4', capturedAt: '2026-10-03T00:00:00.000Z' },
+    { id: 'i5', capturedAt: '2026-10-04T00:00:00.000Z', learnings: [] },
+  ]);
+  mock.state.learnings[0].sources.push({ ...mock.state.learnings[0].sources[0], itemId: 'i4', original: false });
+
+  const reel = (await get('/api/captures/i2')).body;
+  assert.deepEqual(reel.learnings, [{ id: 'l1', text: 'Turn hard rules into hooks', why: 'An instruction can be forgotten.', how: 'Add a deny rule or a CI check.', links: 3, isNew: true, done: false }]);
+  assert.equal(reel.knownLearnings, 0);
+  assert.deepEqual(reel.creator, { name: 'Ada', items: [{ id: 'i1', title: null, sourceType: 'web' }] });
+  assert.equal((await get('/api/captures/i4')).body.knownLearnings, 1);
+  assert.deepEqual([(await get('/api/captures/i5')).body.learnings, (await get('/api/captures/i5')).body.creator], [[], null]);
+  assert.equal((await get('/api/captures/a')).body.learnings, null);
+
+  const listed = Object.fromEntries((await get('/api/captures?pageSize=100')).body.items.map((i) => [i.id, i]));
+  assert.deepEqual([listed.i4.learningCount, listed.i4.knownLearnings, listed.a.learningCount, listed.a.knownLearnings], [1, 1, null, null]);
+  assert.ok(!('learnings' in listed.i4) && !('creator' in listed.i1));
+
+  for (const id of ['i1', 'i2', 'i4', 'i5']) mock.state.items.delete(id);
+});
+
 test('learnings: the five routes answer as contract v23 says', async () => {
   mock.state.learnings = structuredClone(LEARNINGS_FIXTURE);
   mock.state.topics = [{ id: 't', name: 'T', itemIds: ['i3'] }];

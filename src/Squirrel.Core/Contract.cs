@@ -63,6 +63,12 @@ public sealed record CaptureListItem(
     /// <summary>Contract v17: the oldest item that mentions a found item.</summary>
     public FoundVia? FoundVia { get; init; }
 
+    /// <summary>Contract v23: read when the item is returned, never stored.</summary>
+    public int? LearningCount { get; init; }
+
+    /// <summary>Contract v23: read when the item is returned, never stored.</summary>
+    public int? KnownLearnings { get; init; }
+
     public static CaptureListItem From(CaptureItem item) =>
         new(item.Id, item.SchemaVersion, item.Url, item.Title, item.Note, item.SourceType, item.Status, item.CapturedAt, item.ReceivedAt, item.Client,
             item.Summary, item.Tags, item.ArchivedAt, item.UpdatedAt, item.Links, DisplayTitle: item.DisplayTitle, Progress: item.Progress);
@@ -235,6 +241,15 @@ public sealed record CaptureItem(
 
     /// <summary>Contract v17: read when the item is returned, never stored.</summary>
     public IReadOnlyList<RelatedItem>? Related { get; init; }
+
+    /// <summary>Contract v23: read when the item is returned, never stored.</summary>
+    public IReadOnlyList<ItemLearningView>? Learnings { get; init; }
+
+    /// <summary>Contract v23: read when the item is returned, never stored.</summary>
+    public int? KnownLearnings { get; init; }
+
+    /// <summary>Contract v23: read when the item is returned, never stored.</summary>
+    public ItemCreator? Creator { get; init; }
 
     /// <summary>
     /// The owner of the item (contract v8, D97): the (provider, userId) of the user who captured it, set by the server

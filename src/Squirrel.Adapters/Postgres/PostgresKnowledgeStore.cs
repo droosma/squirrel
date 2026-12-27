@@ -382,6 +382,32 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
         return found.GroupBy(x => x.FromId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last().Name, StringComparer.Ordinal);
     }
 
+    public async Task<ItemCreator?> GetCreatorAsync(OwnerScope scope, string itemId, CancellationToken cancellationToken)
+    {
+        var (owner, includeUnowned) = (scope.Owner, scope.IncludeUnowned);
+        var knowledgeOwner = new KnowledgeOwner(owner.Provider, owner.UserId);
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var made = db.Links.Where(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.Kind == KnowledgeModel.CreatedBy);
+        var creator = await made.Where(l => l.FromId == itemId)
+            .Join(Entities(db, knowledgeOwner), l => l.ToId, e => e.Id, (l, e) => new { l.Id, l.ToId, e.Name })
+            .OrderByDescending(x => x.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (creator is null)
+        {
+            return null;
+        }
+
+        var others = await db.Captures.AsNoTracking()
+            .Where(c => c.Id != itemId
+                && ((c.OwnerProvider == owner.Provider && c.OwnerUserId == owner.UserId) || (includeUnowned && c.OwnerProvider == null))
+                && made.Any(l => l.ToId == creator.ToId && l.FromId == c.Id))
+            .OrderByDescending(c => c.CapturedAt).ThenBy(c => EF.Functions.Collate(c.Id, "C"))
+            .Take(ItemCreator.MaxItems)
+            .Select(c => new { c.Id, c.DisplayTitle, c.Title, c.Url, c.SourceType })
+            .ToListAsync(cancellationToken);
+        return new ItemCreator(creator.Name, others.Select(c => new CreatorItem(c.Id, c.DisplayTitle ?? c.Title, c.Url, c.SourceType)).ToList());
+    }
+
     public async Task<IReadOnlyList<KnowledgeNeighbour>> NeighboursAsync(KnowledgeOwner owner, string nodeType, string nodeId, int depth, CancellationToken cancellationToken)
     {
         KnowledgeModel.Require([KnowledgeModel.Item, KnowledgeModel.Topic, KnowledgeModel.Entity], nodeType, nameof(nodeType));
