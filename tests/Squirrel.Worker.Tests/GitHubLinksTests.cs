@@ -8,7 +8,7 @@ namespace Squirrel.Tests;
 
 public class GitHubLinksTests
 {
-    private sealed class StubGitHub(Func<string, string, GitHubRepo?>? repo = null, IReadOnlyList<GitHubRepo>? matches = null, bool down = false) : IGitHubClient
+    internal sealed class StubGitHub(Func<string, string, GitHubRepo?>? repo = null, IReadOnlyList<GitHubRepo>? matches = null, bool down = false) : IGitHubClient
     {
         public List<string> Calls { get; } = [];
 
@@ -121,7 +121,7 @@ public class GitHubLinksTests
         var (_, context) = await RunPage(github, "<meta name=\"keywords\" content=\"GitHub,icm-architect,folder structure,workspace\">", "It's called icm-architect on GitHub");
 
         Assert.Equal(["search icm-architect in:name"], github.Calls);
-        Assert.Equal([new ItemLink("https://github.com/RinDig/icm-architect", "confirmed", "RinDig/icm-architect")], context.Links);
+        Assert.Equal([new ItemLink("https://github.com/RinDig/icm-architect", "guess", "RinDig/icm-architect")], context.Links);
     }
 
     [Theory]
@@ -148,16 +148,17 @@ public class GitHubLinksTests
     }
 
     [Theory]
-    [InlineData(50, "confirmed")]
-    [InlineData(49, "guess")]
-    public async Task A_name_search_match_needs_enough_stars_to_be_confirmed(int stars, string status)
+    [InlineData(14850)]
+    [InlineData(49)]
+    public async Task A_match_on_one_keyword_is_a_guess_whatever_the_stars(int stars)
     {
         var github = new StubGitHub(matches: [Repo("x/other") with { Stars = 999 }, Repo("x/mcpfs") with { Stars = stars }]);
 
-        var (_, context) = await RunPage(github, "<meta name=\"keywords\" content=\"mcpfs\">");
+        var (outcome, context) = await RunPage(github, "<meta name=\"keywords\" content=\"mcpfs\">");
 
         Assert.Equal(["search mcpfs in:name"], github.Calls);
-        Assert.Equal([new ItemLink("https://github.com/x/mcpfs", status, "x/mcpfs")], context.Links);
+        Assert.Equal([new ItemLink("https://github.com/x/mcpfs", "guess", "x/mcpfs")], context.Links);
+        Assert.Equal(0, outcome.Result!["confirmed"]!.GetValue<int>());
     }
 
     [Fact]
