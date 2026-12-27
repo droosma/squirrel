@@ -1459,7 +1459,13 @@ check "app export: stopped while gpgconf hangs: nothing is left" stop_leaves_not
 lxc "rm -f /tmp/gpg.runs && su -s /bin/sh squirrel -c 'umask 077; echo dummy > /var/lib/squirrel/transfer/import.squirrel; echo $transfer_password > /var/lib/squirrel/transfer/import-password; touch /var/lib/squirrel/requests/import'"
 comes /tmp/gpg.runs || fail "the app import starts gpg"
 check "app import: stopped while gpgconf hangs: nothing is left" stop_leaves_nothing import
-lxc "rm -f /usr/local/sbin/gpg /usr/local/sbin/gpgconf /tmp/gpg.runs /var/lib/squirrel/transfer/import.squirrel /var/lib/squirrel/import-state.json"
+lxc "rm -f /tmp/gpg.runs"
+fake gpg "trap \"\" TERM\nparent=\$(systemctl show -p MainPID --value squirrel-app-import)\ntouch /tmp/gpg.runs\nsleep 3\nif [ -d /proc/\$parent ]; then touch /tmp/import.waited; fi"
+lxc "su -s /bin/sh squirrel -c 'umask 077; echo $transfer_password > /var/lib/squirrel/transfer/import-password; touch /var/lib/squirrel/requests/import'"
+comes /tmp/gpg.runs || fail "the app import starts gpg again"
+check "app import: stopped during gpg: nothing is left" stop_leaves_nothing import
+check "app import: the unit waits for the import before it ends" lxc "[ -e /tmp/import.waited ]"
+lxc "rm -f /usr/local/sbin/gpg /usr/local/sbin/gpgconf /tmp/gpg.runs /tmp/import.waited /var/lib/squirrel/transfer/import.squirrel /var/lib/squirrel/import-state.json"
 # A unit that wrote its last state and has not ended yet.
 lxc "jq '.state = \"failed\"' /var/lib/squirrel/export-state.json > /tmp/state.json && cp /tmp/state.json /var/lib/squirrel/export-state.json && systemd-run --quiet --collect --unit=squirrel-app-export sleep 3"
 ask_export "$transfer_password"
@@ -1484,7 +1490,7 @@ check "app import: the start is 202" [ "$(start_import wrong-horse-882)" = 202 ]
 check "app import: a wrong password ends as failed with the reason" state_is import '.state == "failed" and (.message | contains("the password is wrong"))'
 check "app import: the upload stays for another try" lxc "[ -f /var/lib/squirrel/transfer/import.squirrel ]"
 for _ in $(seq 30); do healthy >/dev/null 2>&1 && break; sleep 2; done
-lock_table topics
+lock_table worker_heartbeats
 [ "$(start_import "$transfer_password")" = 202 ] || fail "app import: the start before the stop is 202"
 dump_waits || fail "the app import waits in its backup"
 check "app import: stopped during the backup: nothing is left" stop_leaves_nothing import

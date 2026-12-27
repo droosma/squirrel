@@ -778,6 +778,7 @@ cmd_app_import() {
     local file="$TRANSFER/import.squirrel" output rc=0 numbers items="" users=""
     take_password import
     write_transfer_state import running ""
+    trap 'exit 1' HUP INT TERM
     if [ ! -f "$file" ] || [ -L "$file" ]; then
         write_transfer_state import failed "the uploaded file is gone: upload it again"
         return 1
