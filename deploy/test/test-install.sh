@@ -1155,8 +1155,8 @@ lxc "printf '#!/bin/sh\necho \"2: eth0 inet $NGINX_IP/24 scope global eth0\"\n' 
 check "root refuses the address of the server, with the reason" lxc "! out=\$(bash /usr/local/lib/squirrel/squirrel.sh set-proxy 2>&1) && echo \"\$out\" | grep -q 'the nginx address is the address of this server'"
 lxc "rm /usr/local/sbin/ip"
 check "setup: nginx gets 404" sh -c "[ \"\$(timeout 30 docker exec $NGINX curl -s -o /dev/null -w '%{http_code}' $base/setup)\" = 404 ]"
-new_key="$(lxc "echo y | /usr/local/bin/squirrel-setup --reopen" | sed -n 's/^ *Key: *\([0-9a-f]\{32\}\)$/\1/p')"
-check "squirrel-setup --reopen gives a key without a question" test -n "$new_key"
+new_key="$(lxc "/usr/local/bin/squirrel-setup </dev/null" | sed -n 's/^ *Key: *\([0-9a-f]\{32\}\)$/\1/p')"
+[ -n "$new_key" ] || fail "a new key inside the container"
 lxc "curl -sf -c /tmp/jar945 -H 'content-type: application/json' -d '{\"key\":\"$new_key\"}' $base/setup/unlock >/dev/null" || fail "unlock inside the container"
 lxc "bash /usr/local/lib/squirrel/squirrel.sh close-setup >/dev/null"
 check "outside setup the nginx address reaches the port" reaches "$NGINX"
@@ -1202,6 +1202,10 @@ lxc "su -s /bin/sh postgres -c \"psql -q -v ON_ERROR_STOP=1 squirrel -c \\\"INSE
 third="$(timeout 600 docker exec "$LXC" bash /usr/local/lib/squirrel/squirrel-install.sh </dev/null 2>&1)" || fail "the run with an admin exits 0"
 third_quiet() { ! grep -q 'Setup is open\|Key:' <<< "$third" && lxc "[ ! -e /etc/nftables.d/squirrel-setup.nft ]"; }
 check "a run on a server with an admin opens no setup" third_quiet
+reopened="$(lxc "/usr/local/bin/squirrel-setup --reopen </dev/null 2>&1")" || fail "squirrel-setup --reopen on a server with an admin exits 0"
+reopen_quiet() { grep -q 'Key: *[0-9a-f]\{32\}' <<< "$reopened" && ! grep -q 'Open setup again?' <<< "$reopened"; }
+check "on a server with an admin squirrel-setup --reopen gives a key without a question" reopen_quiet
+lxc "bash /usr/local/lib/squirrel/squirrel.sh close-setup >/dev/null"
 
 echo "== An allow-list without a client id ends with the setup key"
 # An empty user table and no stored login, as on a new server: the web host makes github:42 the admin before setup runs.

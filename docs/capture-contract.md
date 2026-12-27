@@ -1362,6 +1362,7 @@ The server checks the caller first: 401, then 403 (no access, or not an admin), 
 | 403 | No access, or not an admin; or the request is from another site | none; or `forbidden-origin` |
 | 409 | The change would leave no working login | `{ "error": "no-login-left", "message": "<text>" }` |
 | 503 | The key file is missing or not usable. Nothing is stored. | `{ "error": "no-settings-key", "message": "<text>" }` |
+| 503 | **(v24)** A new `proxyAddress` was given, but the server cannot leave the request for root. The changes are stored, the nginx address does not change. | `{ "error": "no-proxy-request", "message": "<text>" }` |
 
 ```
 PUT /api/settings { "settings": { "claude.token": "sk-ant-…", "github.clientSecret": null } }
@@ -1503,6 +1504,7 @@ The body, the names and the checks of `PUT /api/settings`, with the same code. D
 | 200 | The changes are stored | `{ "restarting": false }`, or **(v24)** `{ "restarting": true }` when it left `set-proxy`: the page then waits until `GET /setup/state` shows the new address |
 | 400 | As for `PUT /api/settings` | `invalid-body` or `invalid-setting` |
 | 503 | The key file is missing or not usable. Nothing is stored. | `{ "error": "no-settings-key", "message": "<text>" }` |
+| 503 | **(v24)** A new `proxyAddress` was given, but the server cannot leave the request for root. The changes are stored, the nginx address does not change. | `{ "error": "no-proxy-request", "message": "<text>" }` |
 
 ### POST /setup/check
 

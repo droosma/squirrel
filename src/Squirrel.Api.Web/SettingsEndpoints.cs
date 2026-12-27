@@ -141,17 +141,26 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
 
         // Users by id and settings by name only: a value can be a secret.
         var saved = string.Join(", ", changes.Keys);
-        var asked = proxy is not null && proxy != ServerValue(SettingsCatalogue.ProxyAddress)
-            && RootRequest.Leave(config, caller is null ? "set-proxy" : "try-proxy", logger);
+        var moves = proxy is not null && proxy != ServerValue(SettingsCatalogue.ProxyAddress);
+        var asked = moves && RootRequest.Leave(config, caller is null ? "set-proxy" : "try-proxy", logger);
         if (caller is null)
         {
             logger.LogInformation("Setup saved the settings {Names}.", saved);
-            return new EndpointResult(200, new { restarting = asked });
+        }
+        else
+        {
+            restart.Release();
+            logger.LogInformation("{Provider}:{UserId} saved the settings {Names}.", caller.Provider, caller.UserId, saved);
         }
 
-        restart.Release();
-        logger.LogInformation("{Provider}:{UserId} saved the settings {Names}.", caller.Provider, caller.UserId, saved);
-        return new EndpointResult(202, asked ? new { restarting = true, proxyTrial = true } : new { restarting = true });
+        if (moves && !asked)
+        {
+            return Error(503, "no-proxy-request", "The settings are stored, but the server could not ask for the new nginx address. Try again.");
+        }
+
+        return caller is null
+            ? new EndpointResult(200, new { restarting = asked })
+            : new EndpointResult(202, asked ? new { restarting = true, proxyTrial = true } : new { restarting = true });
     }
 
     /// <summary>True when the public check can use this public address.</summary>

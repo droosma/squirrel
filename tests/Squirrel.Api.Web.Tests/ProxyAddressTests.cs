@@ -177,6 +177,27 @@ public sealed class ProxyAddressTests : IDisposable
     }
 
     [Fact]
+    public async Task A_save_says_when_root_cannot_be_asked_for_the_new_address()
+    {
+        Directory.Delete(Requests);
+
+        var saved = await Admin("PUT", "/api/settings", Change("\"10.0.0.6\""));
+
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, "no-proxy-request"), (saved.Status, Json(saved.Body).GetProperty("error").GetString()));
+    }
+
+    [Fact]
+    public async Task A_setup_step_says_when_root_cannot_be_asked_for_the_new_address()
+    {
+        var session = await SetupSession();
+        Directory.Delete(Requests);
+
+        var saved = await Send("PUT", "/setup/settings", Change("\"10.0.0.6\""), headers: ("Cookie", session));
+
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, "no-proxy-request"), (saved.Status, Json(saved.Body).GetProperty("error").GetString()));
+    }
+
+    [Fact]
     public async Task The_address_that_counts_already_asks_nothing()
     {
         var saved = await Admin("PUT", "/api/settings", Change($"\"{Nginx}\""));

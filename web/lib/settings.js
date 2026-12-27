@@ -27,7 +27,7 @@ export const readUpdate = () => call(UPDATE_URL);
 export const startUpdate = () => call(UPDATE_URL, 'POST');
 
 export const PROXY_POLL_MS = 3000;
-export const PROXY_LIMIT_MS = 11 * 60_000;
+export const PROXY_LIMIT_MS = 13 * 60_000;
 
 export async function checkThroughNginx({ request = fetch } = {}) {
   const { status, body } = await call(`${SETTINGS_URL}/public-check`, 'POST');
