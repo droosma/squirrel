@@ -1,1 +1,0 @@
-- Proxmox: when the app export or import is stopped on the server, it no longer leaves a working folder behind, and the stop no longer hangs while the database is dumped. (#908)

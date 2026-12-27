@@ -1,1 +1,0 @@
-- A repository that is found only by the name in one page keyword of a reel is shown as a possible link, not as a found repository, and gives no found item or tag. A possible link is hidden when a tool of the item is confirmed. Reprocess an earlier item to get this result; a found item that exists already stays until you delete it. (#924)

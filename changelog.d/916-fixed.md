@@ -1,1 +1,0 @@
-- The article of a reel or video is found on more sites (a percentage written with a space or split by the page, and an article that only the sitemap names), and one small number such as 5% no longer confirms an article. (#916)

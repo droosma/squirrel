@@ -1,1 +1,0 @@
-- The installed app looks for a new version when you come back to it (within one minute) and each 15 minutes. It has an icon for themed icons on Android, a home screen icon on iPhone, and Chrome shows screenshots in its install window. (#944)
