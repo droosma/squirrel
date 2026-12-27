@@ -11,8 +11,6 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
     public const int MaxSummaryLength = 1000;
     public const int MaxClaims = 10;
     public const int MaxTotalLength = 80_000;
-    private const int MinTitleStart = 4;
-    private const int MinTellingWords = 2;
 
     /// <param name="research">The research; only items that its owner can see are read.</param>
     /// <param name="withRecall">A run also searches for items outside the topic. A chat turn does not.</param>
@@ -29,18 +27,22 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
         }
 
         string[] questions = [research.Question, turnQuestion ?? ""];
-        var byAddress = new bool[chosen.Count];
-        var byWords = new string?[chosen.Count];
-        for (var i = 0; i < chosen.Count; i++)
+        var titles = new List<string?[]>(chosen.Count);
+        foreach (var item in chosen)
         {
-            string?[] titles = [chosen[i].DisplayTitle, chosen[i].Title, await content.ReadAsync(chosen[i].Id, Artifacts.Title, ct)];
-            byAddress[i] = questions.Any(q => HoldsAddress(q, chosen[i].Url));
-            byWords[i] = questions.Select(q => TitleWordsIn(q, titles)).MaxBy(words => words?.Length ?? 0);
+            titles.Add([item.DisplayTitle, item.Title, await content.ReadAsync(item.Id, Artifacts.Title, ct)]);
         }
 
-        // Title words that are only a piece of the longer words of another item do not count. An address always counts.
-        var named = byWords.Select((n, i) => byAddress[i]
-            || (n is not null && !byWords.Any(other => other is not null && other.Length > n.Length && other.Contains(n, StringComparison.Ordinal)))).ToArray();
+        var named = chosen.Select(item => questions.Any(q => HoldsAddress(q, item.Url))).ToArray();
+        foreach (var question in questions)
+        {
+            var held = titles.Select(t => TitleWordsIn(question, t)).ToList();
+            // Title words that are only a piece of the longer words of another item in the same question do not count. An address always counts.
+            for (var i = 0; i < held.Count; i++)
+            {
+                named[i] |= held[i] is { } n && !held.Any(other => other is not null && other.Length > n.Length && other.Contains(n, StringComparison.Ordinal));
+            }
+        }
 
         var left = MaxTotalLength;
         string? Cut(string? value)
@@ -134,10 +136,7 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 
-    /// <summary>
-    /// The longest words of one of the titles that the question holds, with a space at each end. Those are a whole part of a title or its first
-    /// words. Null when the question holds none that name the item.
-    /// </summary>
+    /// <summary>The longest whole part of one of the titles that the question holds, with a space at each end. Null when no part names the item.</summary>
     private static string? TitleWordsIn(string question, IEnumerable<string?> titles)
     {
         var asked = Phrase(Words(question));
@@ -151,21 +150,12 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
             // One word is too common to name an item, and so are two words of a title that the question holds only in part.
             var shortest = missing == 0 ? 2 : 3;
             found.AddRange(parts.Where(part => part.Count >= shortest && part.Count > missing && Asked(part)).Select(Phrase));
-
-            var start = Words(title ?? "").Take(MinTitleStart).ToList();
-            if (start.Count == MinTitleStart && start.Count(Telling) >= MinTellingWords && Asked(start))
-            {
-                found.Add(Phrase(start));
-            }
         }
 
         return found.MaxBy(phrase => phrase.Length);
     }
 
     private static string Phrase(IEnumerable<string> words) => $" {string.Join(' ', words).ToLowerInvariant()} ";
-
-    /// <summary>A word that says what a title is about, and not only how a question starts.</summary>
-    private static bool Telling(string word) => word.ToLowerInvariant() is var lower && !AskAnswerJob.StopWords.Contains(lower) && lower is not ("best" or "way");
 
     private static List<string> Words(string text) => Word().Matches(text).Select(m => m.Value).ToList();
 
