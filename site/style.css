@@ -77,7 +77,7 @@ p { margin: 0 0 1rem; }
 /* Hero */
 .hero-row { display: grid; gap: 2rem; align-items: center; }
 @media (min-width: 52rem) { .hero-row { grid-template-columns: 1fr 18rem; } }
-.cta, .install-links { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1.5rem 0 1rem; }
+.cta { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1.5rem 0 1rem; }
 
 .button {
   display: inline-block;
@@ -92,56 +92,25 @@ p { margin: 0 0 1rem; }
 .button.secondary { background: transparent; color: var(--accent); }
 .button:hover { filter: brightness(1.1); }
 
-/* Phone screenshots */
+/* Screenshots */
 figure { margin: 0; }
-.phone img {
-  display: block;
-  width: 100%;
-  max-width: 17rem;
-  height: auto;
-  margin: 0 auto;
-  border: 1px solid var(--border);
-  border-radius: 1.25rem;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
-}
-.hero-shot { display: none; }
-@media (min-width: 52rem) { .hero-shot { display: block; } }
-.shots { display: grid; gap: 2rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); margin-bottom: 1.5rem; }
-.wide img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 0.75rem; box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); }
-figcaption { text-align: center; margin-top: 0.75rem; color: var(--muted); font-size: 0.95rem; }
+figure img { display: block; width: 100%; height: auto; margin: 0 auto; border: 1px solid var(--border); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); }
+.phone img { max-width: 17rem; border-radius: 1.25rem; }
+.terminal img { max-width: 41.5rem; border-radius: 0.75rem; }
 
-/* Flow diagram */
-.flow { list-style: none; margin: 0 0 1.5rem; padding: 0; display: grid; gap: 1.75rem; }
+/* How it works */
+.flow { list-style: none; margin: 0 0 1.5rem; padding: 0; display: grid; gap: 1.5rem; }
 .flow li {
-  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 1rem 1rem 0.25rem;
+  padding: 1rem;
 }
-.flow li:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  bottom: -1.5rem;
-  transform: translateX(-50%);
-  border: 0.6rem solid transparent;
-  border-top: 0.75rem solid var(--accent);
-  border-bottom: 0;
-}
-@media (min-width: 52rem) {
-  .flow { grid-template-columns: repeat(5, 1fr); gap: 1.75rem; }
-  .flow li:not(:last-child)::after {
-    left: auto;
-    right: -1.45rem;
-    bottom: auto;
-    top: 50%;
-    transform: translateY(-50%);
-    border: 0.6rem solid transparent;
-    border-left: 0.75rem solid var(--accent);
-    border-right: 0;
-  }
-}
+.flow figure { width: 100%; margin-top: auto; }
+@media (min-width: 52rem) { .flow { grid-template-columns: repeat(3, 1fr); } }
 .step {
   display: inline-grid;
   place-items: center;
@@ -155,15 +124,30 @@ figcaption { text-align: center; margin-top: 0.75rem; color: var(--muted); font-
 }
 .flow p { font-size: 0.95rem; }
 
+/* Install and update steps */
+.steps { list-style: none; margin: 1.5rem 0 2rem; padding: 0; display: grid; gap: 1rem; }
+.steps > li {
+  display: grid;
+  gap: 1rem;
+  align-items: start;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem;
+}
+.steps > li > * { min-width: 0; }
+.steps .step { margin: 0 0.4rem 0 0; }
+@media (min-width: 52rem) {
+  .steps > li:has(.phone) { grid-template-columns: 1fr 17rem; }
+}
+details { margin: 0 0 1rem; }
+summary { cursor: pointer; font-weight: 600; margin-bottom: 0.75rem; }
+
 /* Feature cards */
-.cards { list-style: none; margin: 0 0 2.5rem; padding: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); }
+.cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
 .cards li { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1rem 0.25rem; }
 .cards p { font-size: 0.95rem; }
 
-.planned-title { font-size: 1.3rem; }
-.planned { list-style: none; margin: 0; padding: 0; }
-.planned li { padding: 0.6rem 0; border-top: 1px dashed var(--border); }
-.planned li:last-child { border-bottom: 1px dashed var(--border); }
 .tag {
   display: inline-block;
   margin-right: 0.5rem;

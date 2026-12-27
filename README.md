@@ -538,8 +538,9 @@ To publish a release:
 1. On a release branch, run `bash deploy/release-prepare.sh <version> <yyyy-mm-dd> "<one sentence>"`. It writes the section
    `## [<version>] - <date>` in `CHANGELOG.md` from the files in [changelog.d/](changelog.d/README.md), deletes them and sets the
    version in `site/index.html`. Then add the compare link of the version at the end of `CHANGELOG.md`.
-2. Bring "What it does today" and "Later" in `site/index.html` up to the new section. To make new screenshots, run
-   `node --experimental-websocket web/tools/site-shots.mjs`. Open the release pull request and merge it.
+2. Bring `site/index.html` up to the new section: "What it does today" and the steps. To make new screenshots, run
+   `node --experimental-websocket web/tools/site-shots.mjs` (the install menu picture needs Linux and python3).
+   Open the release pull request and merge it.
 3. Check the notes: `bash deploy/release-notes.sh <version>`.
 4. On the merged `main`, tag and push: `git tag v<version> && git push origin v<version>`.
 

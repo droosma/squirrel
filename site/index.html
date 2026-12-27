@@ -6,8 +6,8 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eceed0">
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101b20">
-  <meta name="description" content="Squirrel is a personal, self-hosted tool. Share a link from your phone or browser, add a note, and read a summary later.">
-  <title>Squirrel: share a link, read the summary later</title>
+  <meta name="description" content="Squirrel keeps the links that you share, reads them for you and answers questions about them. You host it yourself on Proxmox.">
+  <title>Squirrel: share a link, ask about it later</title>
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -21,6 +21,7 @@
           <li><a href="#how">How it works</a></li>
           <li><a href="#features">Features</a></li>
           <li><a href="#install">Install</a></li>
+          <li><a href="#phone">On your phone</a></li>
           <li><a href="https://github.com/droosma/squirrel">GitHub</a></li>
         </ul>
       </nav>
@@ -31,109 +32,69 @@
     <section class="hero">
       <div class="wrap hero-row">
         <div class="hero-text">
-          <h1>Share a link. Add a note. Read the summary later.</h1>
+          <h1>Share a link now. Ask what you can learn from it later.</h1>
           <p class="lead">
-            Squirrel is a personal tool that you host yourself.
-            You share a link from your Android phone or your browser and add a short note.
-            Your server keeps the link, gets the page and writes a summary with Claude Code on your own Claude subscription.
+            Squirrel keeps the links that you share from your phone or browser, reads them for you with Claude Code
+            and answers your questions from what you saved. You host it yourself.
           </p>
           <p class="cta">
-            <a class="button" href="https://github.com/droosma/squirrel/blob/main/deploy/proxmox/README.md">Install on Proxmox</a>
+            <a class="button" href="#install">Install on Proxmox</a>
             <a class="button secondary" href="https://github.com/droosma/squirrel">View the source</a>
           </p>
-          <p class="small">Current release: <a href="https://github.com/droosma/squirrel/releases/latest" id="version">v0.24.0</a>. Open source under the MIT license. Built for one user on one server.</p>
+          <p class="small">Current release: <a href="https://github.com/droosma/squirrel/releases/latest" id="version">v0.24.0</a>. Open source under the MIT license. For you and the people whom you give access. What is marked <span class="tag">After v0.24.0</span> is not in v0.24.0.</p>
         </div>
-        <figure class="phone hero-shot">
-          <picture>
-            <source srcset="assets/note-dark.png" media="(prefers-color-scheme: dark)">
-            <img src="assets/note-light.png" width="780" height="1688"
-                 alt="The Squirrel note page after a share, under a forest scene: the squirrel, the page title and link, tag suggestions, a note field and a Save button.">
-          </picture>
-        </figure>
+        <figure class="phone">
+              <picture>
+                <source srcset="assets/list-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="assets/list-light.png" width="780" height="1688"
+                     alt="The Squirrel app on a phone: a forest scene with the squirrel, a search field and cards of saved links, each with a title, summary and tags.">
+              </picture>
+            </figure>
       </div>
     </section>
 
-    <section class="band" aria-labelledby="who">
-      <div class="wrap">
-        <h2 id="who">Who it is for</h2>
-        <p>
-          Squirrel is for one person who finds more links than there is time to read.
-          It runs on your own Proxmox server, and only the people whom you give access can use it.
-          You need a Claude subscription for the summaries: Squirrel calls the Claude Code CLI with your own token.
-        </p>
-      </div>
-    </section>
-
-    <section id="how" aria-labelledby="how-title">
+    <section id="how" class="band" aria-labelledby="how-title">
       <div class="wrap">
         <h2 id="how-title">How it works</h2>
         <ol class="flow">
           <li>
             <span class="step">1</span>
-            <h3>Share</h3>
-            <p>Use the Android share sheet or the browser extension. Add a note and tags if you want.</p>
+            <h3>Share a reel</h3>
+            <p>Somebody in a reel talks about a good article. Tap Share, choose Squirrel and add a note if you want. A share without network waits on your phone.</p>
+            <figure class="phone">
+              <picture>
+                <source srcset="assets/note-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="assets/note-light.png" width="780" height="1688" loading="lazy"
+                     alt="The note page after a share of a reel: the title and link, tag suggestions, a note field and a Save button.">
+              </picture>
+            </figure>
           </li>
           <li>
             <span class="step">2</span>
-            <h3>Keep</h3>
-            <p>The app saves the share on your device first, then sends it to your server. The server stores it and puts it in a queue.</p>
+            <h3>Squirrel finds the article</h3>
+            <p>Your server reads the post and writes a summary. <span class="tag">After v0.24.0</span> It also finds the article that the reel is about, and saves it as its own item with a summary and tags.</p>
+            <figure class="phone">
+              <picture>
+                <source srcset="assets/found-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="assets/found-light.png" width="780" height="1688" loading="lazy"
+                     alt="Two cards in the list: an article marked found via the reel, with its summary and tags, above the reel.">
+              </picture>
+            </figure>
           </li>
           <li>
             <span class="step">3</span>
-            <h3>Fetch and extract</h3>
-            <p>A worker gets the page with one request and takes out the main text, title and description.</p>
-          </li>
-          <li>
-            <span class="step">4</span>
-            <h3>Summarise</h3>
-            <p>Claude Code reads the text and writes a short summary. It runs with no tools and treats the page as untrusted input.</p>
-          </li>
-          <li>
-            <span class="step">5</span>
-            <h3>Read</h3>
-            <p>The list shows each link with its status, note, tags and summary, and new items appear by themselves. Search it, filter it, archive what you are done with.</p>
+            <h3>Ask what you can learn</h3>
+            <p>Ask a question in the Ask view, or start research on a topic. The answer comes from what you saved and names its sources.</p>
+            <figure class="phone">
+              <picture>
+                <source srcset="assets/research-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="assets/research-light.png" width="780" height="1688" loading="lazy"
+                     alt="A research page: the question, what can I learn from the reel about coding agents, the answer so far and three findings with their sources.">
+              </picture>
+            </figure>
           </li>
         </ol>
-        <p class="small">
-          Some pages cannot be read with a plain request.
-          Squirrel marks them <code>needs-extractor</code> and keeps them in the list with your note and link.
-          Instagram posts are the exception: the caption is the text, and a GitHub link in it is found and checked.
-        </p>
-      </div>
-    </section>
-
-    <section class="band" aria-labelledby="shots-title">
-      <div class="wrap">
-        <h2 id="shots-title">The app</h2>
-        <div class="shots">
-          <figure class="phone">
-            <picture>
-              <source srcset="assets/list-dark.png" media="(prefers-color-scheme: dark)">
-              <img src="assets/list-light.png" width="780" height="1688" loading="lazy"
-                   alt="The Squirrel list on a phone: a forest scene with the squirrel and the Add button, a search field, a Filters button, and saved link cards with status, title, link, note, summary and tags.">
-            </picture>
-            <figcaption>The list on a phone, with search and summaries.</figcaption>
-          </figure>
-          <figure class="phone">
-            <picture>
-              <source srcset="assets/note-dark.png" media="(prefers-color-scheme: dark)">
-              <img src="assets/note-light.png" width="780" height="1688" loading="lazy"
-                   alt="The Squirrel note page after a share, under a forest scene: the squirrel, the page title and link, tag suggestions, a note field and a Save button.">
-            </picture>
-            <figcaption>The note page after a share, with tag suggestions.</figcaption>
-          </figure>
-        </div>
-        <div class="wide">
-          <figure>
-            <picture>
-              <source srcset="assets/list-wide-dark.png" media="(prefers-color-scheme: dark)">
-              <img src="assets/list-wide-light.png" width="1280" height="800" loading="lazy"
-                   alt="The Squirrel list on a wide screen: a forest band with the search field, a filter pane with counts on the left and the saved links as a grid of cards, one with a step progress bar.">
-            </picture>
-            <figcaption>On a wide screen the list has a filter pane and a card grid.</figcaption>
-          </figure>
-        </div>
-        <p class="small">Screenshots of the real app in headless Chrome. The items are sample data from the test server.</p>
+        <p class="small">Pictures of the real app with made-up sample data.</p>
       </div>
     </section>
 
@@ -142,120 +103,163 @@
         <h2 id="features-title">What it does today</h2>
         <ul class="cards">
           <li>
-            <h3>A forest look</h3>
-            <p>The app opens in a forest, by day or by night, with paper cards and wooden buttons. On a wide screen the list has a filter pane and a card grid. A squirrel shows what each item is doing.</p>
+            <h3>Save from anywhere</h3>
+            <p>The share sheet on Android, or the browser extension on a computer. Add a note and tags, with suggestions. A share goes to your device first, so you do not lose it.</p>
           </li>
           <li>
-            <h3>Capture with a note and tags</h3>
-            <p>Add a note and flat tags when you share. Tags are optional. Suggestions come from your recent, frequent and same-site tags. Your note shapes the summary and the suggestions.</p>
+            <h3>Summaries</h3>
+            <p>A worker fetches each page and Claude Code writes a title and a summary. It runs with no tools and treats the page as untrusted. A page that it cannot read stays in the list with your note. Transcripts of reels and podcasts are off until you turn them on.</p>
           </li>
           <li>
-            <h3>Offline-first share target</h3>
-            <p>Install the web app on Android and it appears in the share sheet. Every share goes to the device first, so you do not lose a share when you have no network.</p>
+            <h3>What a post talks about</h3>
+            <p>The videos and repositories that a reel or video presents become items of their own, and articles too <span class="tag">After v0.24.0</span>. Podcast shares lead to the episode, and books and repositories are checked.</p>
           </li>
           <li>
-            <h3>Browser extension</h3>
-            <p>Save the current page from Chrome, Edge or Firefox 140 and later, with a toolbar button or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>.</p>
+            <h3>Find and read</h3>
+            <p>Search notes, titles, links, summaries and tags. Filter, archive and delete. A reading queue shows what is new, with a time estimate where possible, and you see each step while it runs.</p>
           </li>
           <li>
-            <h3>Search, tags and archive</h3>
-            <p>Search matches notes, titles, links, summaries and tags. Filter by tag, status or source, with a count for each. Edit the note and tags later, archive or delete items.</p>
+            <h3>Ask and research</h3>
+            <p>Get a short answer with citations from your own links. A research keeps its answer current when you save more, and can suggest new sources from Hacker News, GitHub and arXiv. Only search words go there.</p>
           </li>
           <li>
-            <h3>A reading queue</h3>
-            <p>New items wait in your queue until you mark them done or archive them, with their summaries and, where possible, a time estimate to read, listen or watch. You can keep a share out of the queue on the note page, and Claude Code can read the queue with the MCP tool <code>list_queue</code>.</p>
+            <h3>Use it from Claude Code</h3>
+            <p>Create an access token in the app and add the read-only MCP endpoint <code>/mcp</code>. Then ask Claude Code "what do I know about X".</p>
           </li>
           <li>
-            <h3>Live progress</h3>
-            <p>A segmented bar shows the step that runs now. New items and finished items show up in the open list without a reload. A stopped item says why.</p>
+            <h3>Your own server and login</h3>
+            <p>Sign in with a Microsoft or GitHub account. Each user has their own items. An admin accepts requests, adds and blocks users.</p>
           </li>
           <li>
-            <h3>Fetch, extract, summarise</h3>
-            <p>A worker fetches each page, extracts the text and asks Claude Code for a title and a summary. Each step stores its result with the handler name and version, so you can run one step again.</p>
+            <h3>Easy to keep</h3>
+            <p>An unprivileged container, a firewall that lets only your nginx in, nightly database backups, and an update that goes back by itself when the new release is not healthy.</p>
           </li>
-          <li>
-            <h3>Instagram and GitHub links</h3>
-            <p>An Instagram post gets a summary from its caption. A repository named in the caption or the page keywords becomes a checked GitHub link. On a self-hosted server with a knowledge owner, the videos and repositories that a post presents can become items of their own, with automatic tags.</p>
-          </li>
-          <li>
-            <h3>Podcasts, books and repositories</h3>
-            <p>Podcast shares resolve to the episode. The <code>confirm</code> step checks books against Open Library and Google Books, and repositories against GitHub.</p>
-          </li>
-          <li>
-            <h3>Ask Claude Code about it</h3>
-            <p>Create an access token in the app and add the read-only MCP endpoint <code>/mcp</code> to Claude Code. Then you can ask "what do I know about X". A token is valid for 90 days and you can revoke it.</p>
-          </li>
-          <li>
-            <h3>Recall what you saved</h3>
-            <p>The Ask view in the app and the MCP tool <code>recall</code> run one ranked search over your items, page text, claims, entities and topics.</p>
-          </li>
-          <li>
-            <h3>Answers with citations</h3>
-            <p>Ask a question in the Ask view and get a short answer from what you saved, with citations to the items. The app keeps your questions and answers, and Claude Code can read them with the MCP tools <code>list_asks</code> and <code>get_ask</code>.</p>
-          </li>
-          <li>
-            <h3>Research a topic</h3>
-            <p>Ask a question on a topic and get an answer from your saved links, with findings, open questions and sources. New links renew the answer on a self-hosted server with a knowledge owner. You can chat about it and keep an answer. It uses your Claude subscription. The server also looks for new sources on Hacker News, GitHub and arXiv; you can switch this off for each research. Only search words go there, and a result counts only after you keep it.</p>
-          </li>
-          <li>
-            <h3>A knowledge store</h3>
-            <p>The <code>distil</code> step writes topics, entities and claims for each item into a knowledge store. New topics start as proposed. An API call builds topic digests.</p>
-          </li>
-          <li>
-            <h3>Media transcripts, off by default</h3>
-            <p>Audio from reels and podcasts can be turned into a transcript with whisper.cpp or Azure AI Speech. You turn it on with <code>Media:Enabled</code>.</p>
-          </li>
-          <li>
-            <h3>Self-hosted on Proxmox</h3>
-            <p>One command on the Proxmox host creates an Ubuntu 24.04 LTS container and installs Squirrel with PostgreSQL. Update and rollback are one command each. Nightly database backups are included.</p>
-          </li>
-          <li>
-            <h3>Hardened container</h3>
-            <p>An unprivileged LXC with one non-root user per service and no SSH. Downloads and Claude Code run as separate users. The firewall lets only your nginx reach the app. The installer checks the release checksum and its build provenance.</p>
-          </li>
-          <li>
-            <h3>Your own login</h3>
-            <p>Log in with a Microsoft or GitHub account. Access is checked against the stored users by fixed account id, not by email address. An admin adds, blocks and removes users on the Settings page.</p>
-          </li>
-        </ul>
-
-        <h3 class="planned-title">Later</h3>
-        <p>These items are not in a release yet. They have no date.</p>
-        <ul class="planned">
-          <li><span class="tag">Later</span> A button in the app to build topic digests.</li>
-          <li><span class="tag">Later</span> Source-specific extractors for more sites, for example arXiv and Reddit.</li>
-          <li><span class="tag">Later</span> Audio over what you saved.</li>
         </ul>
       </div>
     </section>
 
     <section id="install" class="band" aria-labelledby="install-title">
       <div class="wrap">
-        <h2 id="install-title">Install</h2>
-        <p>You need:</p>
+        <h2 id="install-title">Install on a server</h2>
+        <h3>Have this ready</h3>
         <ul class="needs">
-          <li>A Proxmox VE host (x86-64 or arm64) with room for a container with 4 GB of memory.</li>
-          <li>nginx with TLS in front of it, and a host name for Squirrel.</li>
-          <li>A Microsoft or GitHub OAuth app for the login.</li>
-          <li>A Claude subscription and a Claude Code token from <code>claude setup-token</code>.</li>
+          <li>A Proxmox VE host (x86-64 or arm64) with room for a container with 3 GB of memory and a 16 GB disk.</li>
+          <li>nginx with a valid TLS certificate in front of it, and a host name for Squirrel that points at nginx.</li>
+          <li>A computer on the same local network as the server, for the setup page.</li>
+          <li>A sign-in app at GitHub or Microsoft (below).</li>
+          <li>A Claude subscription, and a token from <code>claude setup-token</code> on a computer where Claude Code is signed in. It is valid for one year. You can add it later: until then, links are saved but not summarised.</li>
         </ul>
-        <p>Run this as root on the Proxmox host. It installs Squirrel:</p>
-        <pre><code>bash -c &quot;$(curl -fsSL https://github.com/droosma/squirrel/releases/latest/download/squirrel-lxc.sh)&quot;</code></pre>
-        <p>To update later, run <code>update</code> inside the container.</p>
-        <p>It works from the first release after v0.18.0. For v0.18.0, follow the install guide.</p>
+        <details>
+          <summary>Make the GitHub or Microsoft sign-in app</summary>
+          <p>Use your own host name in place of <code>squirrel.example.com</code>.</p>
+          <p><strong>GitHub:</strong> open <code>github.com/settings/developers</code>, choose <b>OAuth Apps</b>, then <b>New OAuth App</b>. Homepage URL: <code>https://squirrel.example.com/</code>. Authorization callback URL: <code>https://squirrel.example.com/signin-github</code>. Copy the client id, choose <b>Generate a new client secret</b> and copy it.</p>
+          <p><strong>Microsoft:</strong> open <code>entra.microsoft.com</code>, choose <b>App registrations</b>, then <b>New registration</b>. Account types: any organizational directory and personal Microsoft accounts. Redirect URI: platform <b>Web</b>, <code>https://squirrel.example.com/signin-oidc</code>. Under <b>Certificates &amp; secrets</b>, make a client secret and copy its value. Copy the Application (client) ID from <b>Overview</b>.</p>
+        </details>
+
+        <ol class="steps">
+          <li>
+            <div>
+              <h3><span class="step">1</span> Paste one line</h3>
+              <p>Open the shell of your Proxmox host and run this as root:</p>
+              <pre><code>bash -c &quot;$(curl -fsSL https://github.com/droosma/squirrel/releases/latest/download/squirrel-lxc.sh)&quot;</code></pre>
+            </div>
+          </li>
+          <li>
+            <div>
+              <h3><span class="step">2</span> Choose Install</h3>
+              <p>The menu shows the container that it will make, with values that it found by itself. Press Enter to install, or choose <b>Change</b> first. It asks for the address of nginx only when it cannot find it. The install takes some minutes.</p>
+            </div>
+            <figure class="terminal">
+              <picture>
+                <source srcset="assets/menu-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="assets/menu-light.png" width="1328" height="792" loading="lazy"
+                     alt="The install menu in a terminal: container 105, 2 cores, 3072 MB memory, a 16 GB disk, the nginx address, a daily backup and release v0.24.0, with the choices Install, Change and Cancel.">
+              </picture>
+            </figure>
+          </li>
+          <li>
+            <div>
+              <h3><span class="step">3</span> Open the link</h3>
+              <p>The install ends with a setup link. Open it on a computer on the same local network. It works once, for 24 hours. The page then asks, one step at a time:</p>
+              <ul class="needs">
+                <li>the public <code>https</code> address;</li>
+                <li>the client id and secret of your sign-in app;</li>
+                <li>the Claude token, and audio and video transcripts (you can skip both);</li>
+                <li>it shows the nginx block: add it to nginx, reload nginx and press <b>Check the public address</b>;</li>
+                <li>sign in. The person who signs in here is the admin.</li>
+              </ul>
+              <p class="small">The setup page is plain HTTP, so use it on a network that you trust. Lost the link? Run <code>pct exec &lt;id&gt; -- /usr/local/bin/squirrel-setup</code> on the host.</p>
+            </div>
+            <figure class="phone">
+              <picture>
+                <source srcset="assets/setup-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="assets/setup-light.png" width="780" height="1688" loading="lazy"
+                     alt="The setup page of a new server on a phone: step 2 of 8, start fresh or bring over another Squirrel.">
+              </picture>
+            </figure>
+          </li>
+        </ol>
+
+        <h3>Update</h3>
+        <ol class="steps">
+          <li>
+            <div>
+              <h3><span class="step">1</span> Open Squirrel</h3>
+              <p><span class="tag">After v0.24.0</span> As an admin, open <b>Settings</b>. Under <b>Version</b> you see when a newer release is there. In v0.24.0, use the container: run <code>pct enter &lt;id&gt;</code> on the Proxmox host.</p>
+            </div>
+          </li>
+          <li>
+            <div>
+              <h3><span class="step">2</span> Update now</h3>
+              <p>Press <b>Update now</b> <span class="tag">After v0.24.0</span>, or type <code>update</code> in the container. It waits until no job runs and makes a backup first.</p>
+            </div>
+            <figure class="phone">
+              <picture>
+                <source srcset="assets/update-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="assets/update-light.png" width="780" height="1688" loading="lazy"
+                     alt="The Settings page: a newer version is ready, with the button Update now.">
+              </picture>
+            </figure>
+          </li>
+          <li>
+            <div>
+              <h3><span class="step">3</span> Done</h3>
+              <p>Squirrel restarts on the new release. When that release is not healthy, it goes back to the old one by itself.</p>
+            </div>
+          </li>
+        </ol>
+        <p>The <a href="https://github.com/droosma/squirrel/blob/main/deploy/proxmox/README.md">install guide</a> has every setting, going back, offline installs and releases before v0.23.0.</p>
+      </div>
+    </section>
+
+    <section id="phone" aria-labelledby="phone-title">
+      <div class="wrap">
+        <h2 id="phone-title">On your phone</h2>
+        <p>You need an Android phone with Chrome.</p>
+        <ol class="needs">
+          <li>Open the address of your Squirrel in Chrome and sign in.</li>
+          <li>Open the menu of Chrome (⋮) and choose <b>Install app</b>.</li>
+          <li>Done. Squirrel is now in the share sheet of your apps: tap <b>Share</b>, then <b>Squirrel</b>.</li>
+        </ol>
+        <p>When the server is on your home network, Chrome can ask for <b>Nearby devices</b>. Allow it, or the page does not load.</p>
+        <p class="small">Use Chrome for this. Brave makes only a shortcut, so Squirrel is not in the share sheet. Users report the same for Firefox and Edge, but this is not tested. Other browsers and iPhone sharing are not tested.</p>
+
+        <h3>On a computer: the browser extension</h3>
         <p>
-          The script asks about the container and nginx, then prints a link that opens the setup page.
-          Open the address from a computer on the same local network and finish in the browser: the public address, the login,
-          the Claude token and media. The person who signs in at the end is the admin.
-          If no admin can sign in later, <code>squirrel-setup</code> on the server opens the setup again.
+          Get <code>squirrel-extension-&lt;version&gt;.zip</code> from the <a href="https://github.com/droosma/squirrel/releases">Releases page</a> and unzip it into a folder that you keep.
+          In Chrome or Edge, open the extensions page, turn on <b>Developer mode</b>, choose <b>Load unpacked</b> and select the folder.
+          Enter the address of your Squirrel in the options of the extension. Then save a page with its toolbar button or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>.
         </p>
-        <div class="install-links">
-          <a class="button" href="https://github.com/droosma/squirrel/blob/main/deploy/proxmox/README.md">Read the install guide</a>
-          <a class="button secondary" href="https://github.com/droosma/squirrel/releases">Get a release</a>
-        </div>
+        <p class="small">Firefox needs one more server setting and nobody has tried it yet: see the <a href="https://github.com/droosma/squirrel/blob/main/extension/README.md">extension guide</a>.</p>
+      </div>
+    </section>
+
+    <section class="band" aria-labelledby="move-title">
+      <div class="wrap">
+        <h2 id="move-title">Move to another server</h2>
         <p>
-          The install guide has the configuration questions, updates and going back, and the nginx and Cloudflare setup.
-          The <a href="https://github.com/droosma/squirrel/releases">Releases page</a> has the server release and the browser extension.
+          As an admin, make one password-protected file in <b>Settings</b>, under <b>Move or keep a copy</b>, and download it.
+          On the setup page of the new server, choose <b>Bring over another Squirrel</b>: your items, users and settings come along.
         </p>
       </div>
     </section>
@@ -266,7 +270,6 @@
         <ul class="links">
           <li><a href="https://github.com/droosma/squirrel">Source code on GitHub</a></li>
           <li><a href="https://github.com/droosma/squirrel/blob/main/DESIGN.md">Design decisions (DESIGN.md)</a></li>
-          <li><a href="https://github.com/droosma/squirrel/blob/main/extension/README.md">Browser extension guide</a></li>
           <li><a href="https://github.com/droosma/squirrel/blob/main/LICENSE">MIT license</a></li>
         </ul>
       </div>
