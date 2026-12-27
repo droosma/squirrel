@@ -86,6 +86,9 @@ async function pressKey(key, code = key) {
   }
 }
 
+// Hides the shares that earlier tests left. A style, not `hidden`: list.js reads IndexedDB and can unhide #local after the server rows show.
+const hideLocal = () => p.evaluate(`(() => { const s = new CSSStyleSheet(); s.replaceSync('#local { display: none }'); document.adoptedStyleSheets.push(s); })()`);
+
 const serverTitles = () => p.evaluate(`[...document.querySelectorAll('#server-list li h3')].map((h) => h.textContent)`);
 
 before(async () => {
@@ -1403,7 +1406,7 @@ test('list: the filters sit behind a Filters button; the list starts under the s
     await p.waitFor(`document.querySelectorAll('#server-list li').length > 0`, { what: 'rows' });
     assert.equal(await p.evaluate(`document.getElementById('filter-panel').open`), false);
     assert.equal(await p.evaluate(`document.getElementById('filter-summary').textContent`), 'Filters');
-    await p.evaluate(`document.getElementById('local').hidden = true`); // shares left by earlier tests
+    await hideLocal(); // shares left by earlier tests
     const gap = await p.evaluate(`document.querySelector('#server-list li').getBoundingClientRect().top - document.querySelector('.search-row').getBoundingClientRect().bottom`);
     assert.ok(gap < 160, `first row ${gap}px below the search row`);
     assert.ok(await p.evaluate(`document.getElementById('filter-summary').getBoundingClientRect().height >= 44`));
@@ -1433,7 +1436,7 @@ test('list: at 1280 px the filters are a left pane and the cards form a grid; th
     await p.evaluate(`localStorage.removeItem('squirrel.filterPane')`);
     await p.goto(`${base}/index.html?q=Desktop`);
     await p.waitFor(`document.querySelectorAll('#server-list li').length === 4`, { what: 'rows' });
-    await p.evaluate(`document.getElementById('local').hidden = true`);
+    await hideLocal();
     const box = (sel) => p.evaluate(`(() => { const r = document.querySelector(${js(sel)}).getBoundingClientRect(); return { left: r.left, width: r.width, top: r.top, height: r.height }; })()`);
     assert.equal(await p.evaluate(`getComputedStyle(document.getElementById('filter-summary')).display`), 'none');
     const pane = await box('#filter-panel');
@@ -1487,7 +1490,7 @@ test('list: desktop proof shots with the pane open and collapsed (#240, SHOT onl
       await p.evaluate(`localStorage.setItem('squirrel.filterPane', ${js(state)})`);
       await p.goto(`${base}/index.html?q=Saved%20link`);
       await p.waitFor(`document.querySelectorAll('#server-list li').length === 6`, { what: 'rows' });
-      await p.evaluate(`document.getElementById('local').hidden = true`);
+      await hideLocal();
       for (const scheme of ['light', 'dark']) {
         await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
         const { data } = await browser.send('Page.captureScreenshot', { format: 'png' }, p.sessionId);
@@ -1508,7 +1511,7 @@ test('list: a summarised row shows the summary before small tag pills (#229)', a
     await p.waitFor(`document.querySelector('#server-list .item-tags')`, { what: 'tags' });
     assert.equal(await p.evaluate(`document.querySelector('#server-list p.summary').nextElementSibling.classList.contains('item-tags')`), true);
     assert.ok(await p.evaluate(`document.querySelector('#server-list .item-tags button').getBoundingClientRect().height < 32`), 'small pill');
-    await p.evaluate(`document.getElementById('local').hidden = true`);
+    await hideLocal();
     await shotRows('row-tags', 420);
   } finally {
     mock.state.items.delete('s1');
