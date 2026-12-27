@@ -67,12 +67,23 @@ const card = ({ id, title, url, sourceType, creator }, reason = null) => ({
   reason,
 });
 
+/** "an article", "another paper", "2 articles and a paper": the number and the kinds of the subjects. */
+function subjectWords(subjects, own) {
+  return [...ARTICLES].map(([type, one]) => {
+    const count = subjects.filter((r) => r.sourceType === type).length;
+    const kind = KINDS[type];
+    if (!count) return null;
+    if (count === 1) return kind === own ? `another ${kind}` : one;
+    return `${count} ${kind === own ? 'other ' : ''}${kind}s`;
+  }).filter(Boolean).join(' and ');
+}
+
 /** The articles and papers that this link presents. */
 export function subjectsOf(item) {
   const subjects = list(item?.related).filter((r) => r.id && r.relation === 'mentions' && ARTICLES.has(r.sourceType));
   if (!subjects.length) return null;
   const own = kindOf(item.sourceType, item.url);
-  return { heading: `This ${own} is about ${ARTICLES.get(subjects[0].sourceType)}`, cards: subjects.map((r) => card(r)) };
+  return { heading: `This ${own} is about ${subjectWords(subjects, own)}`, cards: subjects.map((r) => card(r)) };
 }
 
 /** The links that talk about this one, and the link that Squirrel found it in. */
@@ -117,12 +128,16 @@ export const headingOf = (item) => titleOf(item.displayTitle || item.title, item
 const SEEN = 'squirrel.seenLinks';
 const SEEN_MAX = 500;
 
-/** True the first time this browser opens the link. It notes the opening. */
+/** True the first time this browser opens the link. It notes the opening, when the browser lets it. */
 export function firstOpening(id, storage) {
   let seen;
   try { seen = JSON.parse(storage.getItem(SEEN)); } catch { seen = null; }
   if (!Array.isArray(seen)) seen = [];
   if (seen.includes(id)) return false;
-  storage.setItem(SEEN, JSON.stringify([...seen, id].slice(-SEEN_MAX)));
+  try {
+    storage.setItem(SEEN, JSON.stringify([...seen, id].slice(-SEEN_MAX)));
+  } catch {
+    return true;
+  }
   return true;
 }
