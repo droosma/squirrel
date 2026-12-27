@@ -66,7 +66,7 @@ public class ResearchPromptTests
     {
         var result = Parse(findings:
         [
-            Finding("no marker", "agree", "a"),
+            Finding("no source", "agree"),
             Finding("unknown [1]", "agree", "nowhere"),
             Finding("  ", "agree", "a"),
             Finding("first [2]", "one-source", "a", "b"),
@@ -188,6 +188,45 @@ public class ResearchPromptTests
         Assert.Equal(["a", "b", "a,b", "b"], findings.Select(f => string.Join(',', f.Citations)));
         Assert.Equal(["one-source", "one-source", "agree", "one-source"], findings.Select(f => f.Kind));
         Assert.All(findings, f => Assert.Null(f.Why));
+    }
+
+    [Fact]
+    public void Each_recorded_answer_keeps_its_findings_and_adds_no_citation()
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "research-recorded-answers.json")));
+        var runs = document.RootElement.EnumerateArray().ToList();
+        static string[] Ids(JsonElement value) => value.GetProperty("citations").EnumerateArray().Select(c => c.GetString()!).ToArray();
+        var sources = runs.SelectMany(r => r.GetProperty("findings").EnumerateArray().Append(r)).SelectMany(Ids).Distinct()
+            .Select(id => new ResearchSource(id, id, null, [], null)).ToList();
+
+        Assert.Equal(10, runs.Count);
+        foreach (var run in runs)
+        {
+            var given = run.GetProperty("findings").EnumerateArray().ToList();
+
+            var result = ResearchPrompt.Parse(Stdout(new
+            {
+                answer = run.GetProperty("answer"),
+                citations = run.GetProperty("citations"),
+                findings = run.GetProperty("findings"),
+                openQuestions = Array.Empty<string>(),
+                answeredQuestions = Array.Empty<string>(),
+            }), sources, []);
+
+            Assert.True(result.Findings.Count >= 9, run.GetProperty("run").GetString());
+            Assert.Equal(given.Count, result.Findings.Count);
+            Assert.All(result.Findings.Zip(given), pair => Assert.Subset(Ids(pair.Second).ToHashSet(), pair.First.Citations.ToHashSet()));
+            Assert.All(result.Findings, f => Assert.Matches(@"\[[0-9]+\]", f.Text));
+            Assert.Subset(Ids(run).ToHashSet(), result.Citations.ToHashSet());
+        }
+    }
+
+    [Fact]
+    public void A_sentence_without_a_marker_is_no_finding_of_an_answer()
+    {
+        var finding = Assert.Single(ResearchPrompt.FindingsFromAnswer("No marker here. This one [1].", ["a", "b"], Sources));
+
+        Assert.Equal("This one [1].", finding.Text);
     }
 
     [Fact]

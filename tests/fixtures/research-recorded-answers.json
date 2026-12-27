@@ -1,0 +1,846 @@
+[
+ {
+  "run": "out.0.1",
+  "answer": "The post argues that Claude Code best practices have moved from writing good prompts to setting up the environment, because models now run for hours unsupervised [1]. Wherever you step out of the loop, the model, the harness or the environment must take over. The post covers four parts (steering, approving, checking, orchestrating) and ends with a prompt that sets up a repo [1].",
+  "citations": [
+   "source-1"
+  ],
+  "findings": [
+   {
+    "text": "Best practices have shifted from prompting well to setting up the environment, since models understand intent and run for hours unsupervised. Wherever you leave the loop, the model, the harness or the environment must take over.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Trim CLAUDE.md: remove code descriptions, 'think hard', all-caps IMPORTANT/MUST, step-by-step instructions and old fixes. Keep only what Claude can't see from the code, and give a reason for each rule. Run /doctor prompt-audit, again on each new model.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Rules that can never be broken should be deny rules, hooks or CI checks, not CLAUDE.md lines.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Use auto mode, where a second model classifies commands, and remove old broad allow rules. Tell it what you trust through autoMode settings (environment, allow, soft_deny, hard_deny) and keep \"$defaults\". It asks you after three blocks in a row or twenty in total.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Know the limits of auto mode. In a study with 1,053 testers, about 14% of people caught a planted dangerous command, against 89% for auto mode. It lowers risk but doesn't remove it.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Set deny rules in the repo's .claude/settings.json for what can't be undone, such as reading .env, git clean, git restore, merging and publishing. They run before the classifier, but Bash rules only match command text.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Turn on the sandbox with /sandbox to limit what files, folders and hosts commands can reach, including dependencies. It is good at catching mistakes but not a security boundary, and a repo's own settings can loosen it.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Run long sessions in the cloud, in a per-project environment with limited network access, setup script, test-only variables and network secrets. Give keys the smallest scope and protect the default branch.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Write acceptance tests first and review them, and deny Claude editing them. Prefer end-to-end, property and differential tests. Add a verify skill so Claude runs the app like a user.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Use a Stop hook running scripts/check.sh that exits 2 on failure so Claude is sent back to fix it. Give up after three tries, and run it only in cloud sessions.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Run the same CI on every PR and protect the checks with CODEOWNERS and branch rules, including for admins. Keep deploy secrets out of CI jobs that run on pushed branches.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Have Claude review every PR with fresh context, guided by a short REVIEW.md that caps nits at five. Scale human review to risk, with a fresh agent finding problems, the PR agent fixing them and your rules deciding the merge.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Let one orchestrating session, such as a Projects coordinator, start cloud threads, with written project instructions on what done means. Cloud threads don't read the repo's deny rules or hooks, so CI must catch the rest.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Give Claude big tasks, with checks, CI and a limited environment in place, and see where sessions still get stuck, since that is the next thing to hand over. The post ends with a copyable prompt that audits and sets up the repo.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   }
+  ]
+ },
+ {
+  "run": "out.0.2",
+  "answer": "The post argues that Claude Code best practices have moved from prompt writing to environment setup, because models now run for hours unsupervised [1]. Steering, approving, checking and orchestrating each move to the model, the harness or the environment. Rules that must hold belong in deterministic mechanisms, not in prompts [1].",
+  "citations": [
+   "source-1"
+  ],
+  "findings": [
+   {
+    "text": "Best practices have shifted from prompting well to setting up the environment, since models now run for hours unsupervised. Wherever you step out of the loop, the model, the harness or the environment must take over.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Trim CLAUDE.md. Remove folder descriptions, 'think hard', all-caps IMPORTANT/MUST, step-by-step instructions and old fixes. Keep only what Claude can't see from the code, and give a reason for each rule. Run /doctor prompt-audit, again after each model change [1].",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Let auto mode approve commands. It runs a second model as a classifier and asks you after three blocks in a row or twenty in total. Remove broad old allow rules, and use autoMode settings to say what you trust.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Know the limits of auto mode. In Anthropic's study of 1,053 testers, people caught about 14% of planted dangerous commands and auto mode blocked 89%. It lowers risk but doesn't remove it.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Use deny rules for what you can't undo (reading .env, git reset --hard, publishing, merging). A hard rule belongs in a deny rule, a hook or a CI check, not in CLAUDE.md. Bash rules match only command text, so variants can slip past.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Run commands in a sandbox (/sandbox) and long sessions in cloud sessions. The sandbox limits what a command can read, write and reach. A cloud session has no .env or SSH keys, and keys are added as network secrets. The sandbox is not a security boundary.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Add checks Claude must pass. Write acceptance tests first and review them. Add a verify skill and a Stop hook that runs scripts/check.sh, exits 2 on failure and gives up after three tries. Protect these files with Edit deny rules.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Run the same CI on every PR. Use CODEOWNERS and branch rules to protect the checks, and have Claude review each PR first, guided by a short REVIEW.md that caps nits at five. A fresh agent finds problems, the working agent fixes them, and your rules decide the merge.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Let one orchestrator session start the others (Projects coordinator, scheduled tasks). Cloud threads don't read the repo's deny rules and hooks, so CI and project instructions must catch the rest. Then give Claude bigger tasks and see where it still needs you.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   }
+  ]
+ },
+ {
+  "run": "out.0.3",
+  "answer": "The post argues that Claude Code best practice has moved from writing good prompts to setting up the environment, because models now run for hours unsupervised [1]. Each former manual job now falls to the model, the harness or the environment, so you need deterministic limits and checks in place [1].",
+  "citations": [
+   "source-1"
+  ],
+  "findings": [
+   {
+    "text": "Trim CLAUDE.md: remove folder tours, all-caps IMPORTANT/MUST, step-by-step instructions and old bug fixes. Keep only what Claude can't see in the code, and explain why for each rule. Run /doctor prompt-audit, and again after each model change.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Use auto mode as the default permission mode. A second-model classifier reviews commands and asks you after three blocks in a row or twenty in total. Remove broad old allow rules and tell it what you trust via autoMode settings.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Know auto mode's limits: in the study, humans caught about 14% of planted dangerous commands and auto mode blocked 89%, but it lowers risk rather than removing it. Review production changes yourself.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Make rules that can never be broken into deny rules, hooks or CI checks. Decide by asking whether you can undo a mistake, for example discarded uncommitted changes or a leaked key. Bash rules only match command text.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Turn on the sandbox with /sandbox. It limits files, folders and hosts at the OS level, and credential env vars can be removed. It catches mistakes but is not a security boundary.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Run long sessions in cloud sessions with a per-project environment: limited network access, a setup script, test-only env variables and network secrets. Give keys the smallest scope and protect the default branch.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Add checks Claude must pass: review acceptance tests written before any code, a verify skill that runs the app, and a Stop hook running scripts/check.sh. The hook exits 2 on failure, and gives up after three tries.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Run the same CI on every PR and protect the checks with CODEOWNERS, branch rules that apply to admins, and deny rules on test and hook files. Keep deploy keys in a protected GitHub environment.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Have a fresh Claude session review every PR, guided by a short REVIEW.md that requires evidence and caps nits at five. Set review levels by risk, and keep writing, fixing and approving apart.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Orchestrate: let one coordinator session, as in Claude Code Projects, start cloud threads per task. Write project instructions once. Cloud threads don't load the repo's deny rules or hooks, so CI must catch the rest.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Give Claude bigger tasks once checks, CI and a limited environment are in place, then see where sessions still need you and hand that over next. A copyable setup prompt audits the repo and fixes gaps.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   }
+  ]
+ },
+ {
+  "run": "out.0.4",
+  "answer": "The post argues that Claude Code best practices have moved from writing good prompts to setting up the environment, because models now run for hours without supervision [1]. Steering goes to the model, approving to auto mode, saying no to deny rules and the sandbox, and checking to tests, hooks, CI and fresh reviewers [1]. Models, harness and environment must take over wherever the human leaves the loop [1].",
+  "citations": [
+   "source-1"
+  ],
+  "findings": [
+   {
+    "text": "Best practices have shifted from prompting well to setting up the environment, since models now run for hours unsupervised. Wherever you step out of the loop, the model, the harness or the environment must take over.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Trim CLAUDE.md: remove folder descriptions, 'think hard', all-caps IMPORTANT/MUST and step-by-step instructions. Keep only what Claude can't see from the code, and explain why for each rule. /doctor prompt-audit finds outdated instructions.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Rules that can never be broken should be deny rules, hooks or CI checks rather than CLAUDE.md lines, because a never/always in CLAUDE.md is still up to the model.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Use auto mode, which runs a second model as classifier on commands. It asks for approval after three blocks in a row or twenty in total. Remove old broad allow rules, and tell it what you trust through autoMode settings.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Auto mode lowers risk but doesn't remove it: in a study, about 14% of people caught a planted dangerous command while auto mode blocked 89%.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "agree"
+   },
+   {
+    "text": "Set deny rules for what you can't undo, such as reading .env, git reset --hard or publishing. Bash rules only match command text, so variants can slip past.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Run commands in a sandbox (/sandbox) so the OS limits files and hosts a command can reach, and run long sessions in cloud sessions that lack your .env and SSH keys. The sandbox catches mistakes but is not a security boundary.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Add checks Claude must pass: acceptance tests written and reviewed before code changes, a verify skill, and a Stop hook that runs scripts/check.sh, exits 2 on failure and lets Claude stop after three failed tries.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Run the same CI on every PR and protect the checks with CODEOWNERS and branch rules, so Claude can't edit tests to pass them. Have a fresh Claude reviewer with a short REVIEW.md review each PR, capping nits.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Let one orchestrator session start others, for example Projects with a coordinator, so you talk to one session. Cloud threads don't read repo deny rules or hooks, so CI and project instructions must catch the rest. Then give Claude bigger tasks.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   }
+  ]
+ },
+ {
+  "run": "out.0.5",
+  "answer": "The post argues that Claude Code best practices have moved from writing good prompts to setting up the environment, because models now run for hours without supervision [1]. Where you used to steer, approve, say no, check and start sessions yourself, the model, the harness (Claude Code) or the environment now does each of these [1]. The learnings fall into four parts: steering, approving, checking and orchestrating [1].",
+  "citations": [
+   "source-1"
+  ],
+  "findings": [
+   {
+    "text": "Best practices have shifted from prompting well to setting up the environment, since models now run for hours unsupervised. Everywhere you step out of the loop, the model, the harness or the environment has to take over [1].",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Trim CLAUDE.md. Remove folder descriptions, 'think hard', all-caps IMPORTANT/MUST, step-by-step instructions, old fixes and anything a linter can check. Keep only what Claude can't see in the code, and give a reason for each rule. Run /doctor prompt-audit, and run it again on each new model [1].",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Let auto mode approve commands. A second-model classifier checks everything beyond file reads and edits. It asks you after 3 blocks in a row or 20 in total. Tell it what you trust through autoMode settings (/auto-mode-setup) [1].",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Auto mode lowers risk but doesn't remove it. In Anthropic's test of 1,053 testers, about 14% of people caught a planted dangerous command, and auto mode blocked 89%. Still review things like production infrastructure changes yourself [1].",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Remove old broad allow rules, because specific ones like Bash(git push *) can skip the classifier. Set deny rules for what you can't undo, such as reading .env, git --hard, publishing or merging. Rules that can never be broken belong in deny rules, hooks or CI, not CLAUDE.md [1].",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Turn on the sandbox with /sandbox, so the operating system limits which files and hosts a command and its dependencies can reach. It catches mistakes but is not a security boundary [1].",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Run long sessions in cloud sessions. They run on a separate machine with a fresh repo copy, and they keep running when the laptop is closed. Keep network access limited, put API keys in network secrets, scope keys narrowly and protect the default branch [1].",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Add checks Claude must pass. Write acceptance tests first, such as end-to-end, property and differential tests, and review them. Deny edits to those tests, and add a verify skill that actually runs the app [1].",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Enforce the checks with a Stop hook that runs scripts/check.sh. Exit code 2 sends Claude back with the failure on stderr, and any other failure code is treated as a broken hook. Have it give up after three tries so it can't loop forever [1].",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Run the same CI on every PR. Use CODEOWNERS for the files that decide what passes, and branch rules that require CI and review, including for admins. Optionally turn on auto-fix [1].",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Have a fresh Claude reviewer check every PR, guided by a short REVIEW.md. Cap nits at five to avoid endless review rounds. Split the work: a fresh agent finds problems, the working agent fixes them, and your rules decide the merge. Scale human review to risk [1].",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Orchestrate: let one coordinator session (for example in Projects) start and track cloud threads, so you talk to one session. Cloud threads don't read the repo's .claude/settings.json, so CI and review must catch what hooks and deny rules would. Then give Claude bigger tasks and see where sessions still get stuck [1].",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   }
+  ]
+ },
+ {
+  "run": "out.1.1",
+  "answer": "Safety comes mainly from the environment rather than prompts: deterministic layers (deny rules, sandbox, cloud sessions, CI and branch rules) matter more than model judgment or CLAUDE.md lines [1]. Auto mode helps, since people caught few dangerous commands, but it is not a guarantee [1][2]. Hard rules belong in code [2].",
+  "citations": [
+   "source-1",
+   "source-2"
+  ],
+  "findings": [
+   {
+    "text": "Turn rules that can never be broken into deny rules, hooks or CI checks instead of CLAUDE.md lines; a never/always in CLAUDE.md is still up to the model.",
+    "citations": [
+     "source-1",
+     "source-2"
+    ],
+    "kind": "agree"
+   },
+   {
+    "text": "Use auto mode instead of manual approval. A second-model classifier checks commands, and it blocks risky ones like force push. In the test, humans caught about 14% of planted dangerous commands and auto mode 89%. It lowers risk but does not remove it.",
+    "citations": [
+     "source-1",
+     "source-2"
+    ],
+    "kind": "agree"
+   },
+   {
+    "text": "Set deny rules for what you can't undo, such as Read(/.env), git --hard, git clean, gh pr merge and npm publish, plus Read(~/.ssh/**) and Read(~/.aws/**) in your own settings. Deny rules are checked before the classifier. Bash rules only match command text, so variants can slip past.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Remove old broad allow rules (check /permissions). Specific ones like Bash(git push *) can let git push --force run without the classifier seeing it. Configure autoMode settings (environment, allow, soft_deny, hard_deny) and keep \"$defaults\".",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Enable the sandbox (/sandbox) with failIfUnavailable true, allowUnsandboxedCommands false and autoAllowBashIfSandboxed false, and deny your token env vars. It blocks dependencies from reading .env or SSH keys or sending data out. It catches mistakes but is not a full security boundary.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Run long unattended sessions in a cloud session. It gets a fresh repo copy without your .env or SSH keys, limited network access, and API keys as network secrets. Give keys the smallest scope and protect the default branch.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Check a cloned repo's .claude/settings.json before starting Claude in it, since it can loosen settings or turn the sandbox off.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Use a Stop hook that runs your checks (exit 2 to send Claude back), protect hooks, settings and acceptance tests with Edit deny rules, and run the same CI on every PR.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Protect merging: CODEOWNERS for files that decide what passes, branch rules requiring PR, named CI job and review (also for admins), deploy keys in a GitHub environment, and a fresh Claude reviewer with a REVIEW.md.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Trim bloated CLAUDE.md files and drop all-caps IMPORTANT lines. Run /doctor prompt-audit.",
+    "citations": [
+     "source-1",
+     "source-2"
+    ],
+    "kind": "agree"
+   }
+  ]
+ },
+ {
+  "run": "out.1.2",
+  "answer": "Safety comes from the environment, not from prompts. Models now run for hours unsupervised, so rules that must hold should be enforced by deny rules, a sandbox, cloud isolation, hooks and CI rather than by instructions or by you clicking approve [1]. Humans are weak at catching dangerous commands, which is why hard gates matter [1][2].",
+  "citations": [
+   "source-1",
+   "source-2"
+  ],
+  "findings": [
+   {
+    "text": "Turn rules that can never be broken into deny rules, hooks or CI checks. A never or always line in CLAUDE.md is still up to the model [1]. Hard gates in code beat trusting the AI to remember [2].",
+    "citations": [
+     "source-1",
+     "source-2"
+    ],
+    "kind": "agree"
+   },
+   {
+    "text": "Use auto mode instead of manual approvals. A second-model classifier checks commands, and in Anthropic's test it blocked 89% of planted dangerous commands, while humans caught about 14%. It lowers risk but does not remove it, so review production changes yourself [1][2].",
+    "citations": [
+     "source-1",
+     "source-2"
+    ],
+    "kind": "agree"
+   },
+   {
+    "text": "Remove old broad or specific allow rules (check /permissions). Rules like Bash(git push *) also match git push --force and can skip the classifier. Tell auto mode what you trust through autoMode settings in ~/.claude/settings.json, and keep \"$defaults\".",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Add deny rules for what you can't undo. Examples are Read on .env files and on ~/.ssh and ~/.aws, and Bash rules for git --hard, git clean, git restore, gh pr merge and npm publish. Bash rules match only command text, and Claude must be started from the repo root.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Turn on the sandbox with /sandbox. Set enabled and failIfUnavailable to true, set allowUnsandboxedCommands and autoAllowBashIfSandboxed to false, and deny credential env vars. It is OS-enforced but not a full security boundary. Check a cloned repo's own .claude/settings.json first, since it can loosen settings.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Run long sessions in a cloud session. It has a fresh repo copy, no .env or SSH keys, limited network access and network secrets that Claude can use without seeing them. Use minimal-scope keys, protect the default branch, and for private code drop package managers and list only the domains you need.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Add checks Claude must pass. Use acceptance tests that you review, and deny Edit on them. Add a Stop hook that exits 2 on failure, and CI on every PR. Add CODEOWNERS for the files that decide what passes, and branch rules that apply to admins too.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Have a fresh Claude session review every PR, guided by a short REVIEW.md. The agent that wrote the code should not approve its own work. Check that deny rules and hooks may not apply in cloud project threads, so CI must catch what they miss.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Trim bloated CLAUDE.md files and memory files. Remove emphatic IMPORTANT/MUST lines and keep only what Claude can't see from the code, with reasons. Run /doctor prompt-audit when you change models.",
+    "citations": [
+     "source-1",
+     "source-2"
+    ],
+    "kind": "agree"
+   }
+  ]
+ },
+ {
+  "run": "out.1.3",
+  "answer": "Safety in Claude Code now depends less on prompts and more on the environment. Deterministic controls (deny rules, a sandbox, cloud sessions, hooks, CI and protected branches) carry the weight, because model-based approval and CLAUDE.md lines are not guarantees [1]. A short reel makes the same point: enforce key rules as hard gates in code, since people approve prompts by reflex [2].",
+  "citations": [
+   "source-1",
+   "source-2"
+  ],
+  "findings": [
+   {
+    "text": "Use auto mode instead of manual approval, and tell it what you trust through autoMode settings (environment, allow, soft_deny, hard_deny) in ~/.claude/settings.json, keeping \"$defaults\". Run /auto-mode-setup to draft them.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Know the limits of human approval and of auto mode. In Anthropic's test, humans caught about 14% of planted dangerous commands and auto mode caught 89%. Auto mode lowers the risk but does not remove it, so review production infrastructure changes yourself.",
+    "citations": [
+     "source-1",
+     "source-2"
+    ],
+    "kind": "agree"
+   },
+   {
+    "text": "Remove old broad allow rules. Check them with /permissions or .claude/settings.local.json. Specific rules like Bash(git push *) still match git push --force and skip the classifier.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Add deny rules in .claude/settings.json for what you can't undo: reading .env files, git --hard, git clean, merges, publish. Add Read(~/.ssh/**) and Read(~/.aws/**) in your own settings. Bash rules only match command text, so variants can slip past.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Turn on the sandbox with /sandbox. Set enabled and failIfUnavailable to true, set allowUnsandboxedCommands and autoAllowBashIfSandboxed to false, and deny your token env vars. Check a cloned repo's own .claude/settings.json first, because it can loosen these settings.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Run long unattended sessions in a cloud session with a fresh repo copy. Use Limited network access with only the domains you need, test values as env vars, and real keys only as network secrets with the smallest scope.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Enforce must-never-break rules as hooks, deny rules or CI checks rather than CLAUDE.md lines. Use a Stop hook that exits 2 on failure, and protect the hooks, settings and tests with Edit deny rules.",
+    "citations": [
+     "source-1",
+     "source-2"
+    ],
+    "kind": "agree"
+   },
+   {
+    "text": "Trim CLAUDE.md. Remove outdated, shouted instructions such as IMPORTANT, and keep only what Claude can't see from the code. /doctor prompt-audit helps find them.",
+    "citations": [
+     "source-1",
+     "source-2"
+    ],
+    "kind": "agree"
+   },
+   {
+    "text": "Protect the merge path. Run the same CI on every PR, use CODEOWNERS for checks and .claude files, and require a PR, the CI job by name and a code owner review on the default branch, including for admins. Keep deploy keys in a GitHub environment that only the default branch can use.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Have a fresh Claude reviewer check every PR, guided by a short REVIEW.md. Don't let the agent that wrote the code approve its own work, and use human review according to risk.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   }
+  ]
+ },
+ {
+  "run": "out.1.4",
+  "answer": "Safety comes mostly from the environment, not from prompts: deterministic rules and isolation matter more than instructions the model might forget [1]. Layer auto mode, deny rules, a sandbox, cloud sessions, protected CI and review. Treat each layer as a way to limit damage, not as a guarantee [1][2].",
+  "citations": [
+   "source-1",
+   "source-2"
+  ],
+  "findings": [
+   {
+    "text": "Turn rules that can never be broken into deny rules, hooks or CI checks. Don't leave them as lines in CLAUDE.md.",
+    "citations": [
+     "source-1",
+     "source-2"
+    ],
+    "kind": "agree"
+   },
+   {
+    "text": "Use auto mode instead of clicking approve by hand. Remove old broad allow rules (check /permissions), because specific ones like Bash(git push *) skip the classifier. Tell auto mode what you trust in autoMode settings and keep \"$defaults\".",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Know the limits of auto mode. In Anthropic's test humans caught about 14% of planted dangerous commands and auto mode caught 89%. Auto mode still lowers risk without removing it, so review production changes yourself.",
+    "citations": [
+     "source-1",
+     "source-2"
+    ],
+    "kind": "agree"
+   },
+   {
+    "text": "Add deny rules for what you can't undo. Examples are Read(/.env), Read(~/.ssh/**), git --hard, git clean, gh pr merge and npm publish. Start Claude from the repo root. Bash rules match only command text, so variants like sh -c can slip past.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Turn on the sandbox with /sandbox. Set enabled and failIfUnavailable to true and allowUnsandboxedCommands to false, and deny your token env vars. Never put your test runner in excludedCommands.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Inspect a cloned repo's .claude/settings.json before starting Claude in it. It can loosen your settings or turn off the sandbox.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Run long unattended sessions in a cloud session. Use limited network access, test values only in environment variables, real keys as network secrets with the smallest scope, and a protected default branch.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Protect your checks. Use a Stop hook that sends failures back with exit 2, CI on every PR, and CODEOWNERS for tests, hooks and .claude. Require PRs, the CI job and a code owner review, also for admins. Deny edits to the tests and hooks.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Have a fresh Claude reviewer check every PR, guided by a short REVIEW.md. Don't let the author agent approve its own work. Have humans review the riskiest paths.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Trim bloated CLAUDE.md and prompts. Remove all-caps IMPORTANT lines and outdated instructions, for example with /doctor prompt-audit.",
+    "citations": [
+     "source-1",
+     "source-2"
+    ],
+    "kind": "agree"
+   }
+  ]
+ },
+ {
+  "run": "out.1.5",
+  "answer": "Safety in Claude Code now rests mostly on the environment, not on prompts. The main source recommends layering deterministic controls (deny rules, a sandbox, cloud sessions, hooks, CI and branch protection) on top of auto mode, because a model-based classifier lowers risk but does not remove it [1]. A short reel makes the same point: enforce important rules as hard gates in code [2].",
+  "citations": [
+   "source-1",
+   "source-2"
+  ],
+  "findings": [
+   {
+    "text": "Add deny rules in .claude/settings.json for what you can't undo: Read rules for secret files like .env, Read(~/.ssh/**) and Read(~/.aws/**) in your own settings, and Bash rules for hard resets, merges and publishing. Deny rules are checked before the auto mode classifier.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Turn on the sandbox with /sandbox: enabled true, failIfUnavailable true, allowUnsandboxedCommands false, and deny your shell tokens in credentials.envVars. The OS then enforces file and network limits on everything a command starts, including dependencies.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Use auto mode instead of manually approving every command, and prune old broad allow rules (check /permissions). Specific allow rules such as Bash(git push *) can skip the classifier. Set trusted repos and hosts in autoMode settings, keeping $defaults.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Don't rely on manual approval as your safeguard. Humans caught only about 14% of planted dangerous commands, versus 89% for auto mode, and people spam-click approve.",
+    "citations": [
+     "source-2",
+     "source-1"
+    ],
+    "kind": "agree"
+   },
+   {
+    "text": "Enforce rules that must never be broken as deny rules, hooks or CI checks, not as CLAUDE.md lines. Also remove emphatic IMPORTANT/NEVER wording and outdated instructions, which can make newer models over-apply rules.",
+    "citations": [
+     "source-2",
+     "source-1"
+    ],
+    "kind": "agree"
+   },
+   {
+    "text": "Run long unattended sessions in a cloud session. The machine has no .env or SSH keys, the GitHub token is added after the request leaves it, and network access is limited by default. Use a minimal-scope key, restrict allowed domains, and keep real keys as network secrets.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Add checks Claude must pass: acceptance tests you review first, a verify skill, and a Stop hook that exits 2 on failure. Deny Edit on the tests, hooks, settings and check.sh so Claude can't change them to pass.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Protect the merge path: run the same CI on every PR, use CODEOWNERS for files that decide what passes, and require a PR, the named CI job and review on the default branch, also for admins. Keep deploy keys in a GitHub environment only the default branch can use.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Have a fresh Claude session review every PR, guided by a short REVIEW.md. Don't let the agent that wrote the code approve its own work, and cap nits to avoid endless review rounds.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   },
+   {
+    "text": "Check a cloned repo's own .claude/settings.json before starting Claude in it, since it can loosen your settings or turn the sandbox off. Auto mode also doesn't make an untrusted repo or package safer.",
+    "citations": [
+     "source-1"
+    ],
+    "kind": "one-source"
+   }
+  ]
+ }
+]
