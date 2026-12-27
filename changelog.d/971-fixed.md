@@ -1,1 +1,0 @@
-- A research, a chat answer and an ask no longer lose a finding or a citation when the model names its sources but leaves the number out of the text. A question such as "What can I learn from this article?" now gives the full list. (#971)

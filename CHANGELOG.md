@@ -11,6 +11,25 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.25.1] - 2026-12-27
+
+Finding the article of a reel and listing what you can learn from it now work every time in our tests.
+
+### Added
+
+- The worker now writes the learnings of each new article, video, podcast episode and Instagram post, and joins the ones that say the same. It also stores who made the video, episode or post. You can redo them with Reprocess from `learnings`. (#932)
+- The API can now list your learnings, show each one with the links behind it, tick one off, and split or join two of them. The pages of the app do not show them yet. (#934)
+
+### Changed
+
+- Research now rests on the learnings of each link, so a long article counts as a whole. A reel and the article that it is about no longer count as two sources that agree. (#939)
+
+### Fixed
+
+- The article of a reel is now also found when the right site is one that the model names itself. When no article is found, the result of the step says why. (#959)
+- A research with an answer now always has its list of findings. An article that the question names is kept whole, up to 65,000 characters, also in a topic with many items; the other items keep their titles and share the rest, newest first. (#960)
+- A research, a chat answer and an ask no longer lose a finding or a citation when the model names its sources but leaves the number out of the text. A question such as "What can I learn from this article?" now gives the full list. (#971)
+
 ## [0.25.0] - 2026-12-27
 
 A shared reel now leads to the article that it is about, research lists what you can learn from it, and an update is one tap in Settings.

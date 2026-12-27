@@ -1,1 +1,0 @@
-- The article of a reel is now also found when the right site is one that the model names itself. When no article is found, the result of the step says why. (#959)

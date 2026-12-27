@@ -1,1 +1,0 @@
-- The worker now writes the learnings of each new article, video, podcast episode and Instagram post, and joins the ones that say the same. It also stores who made the video, episode or post. You can redo them with Reprocess from `learnings`. (#932)

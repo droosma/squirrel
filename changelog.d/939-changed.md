@@ -1,1 +1,0 @@
-- Research now rests on the learnings of each link, so a long article counts as a whole. A reel and the article that it is about no longer count as two sources that agree. (#939)
