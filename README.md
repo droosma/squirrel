@@ -362,8 +362,8 @@ The `release` workflow builds the release tarball (a tag `v*` publishes a GitHub
 
 With a knowledge owner set (`Knowledge:Owner`, self-hosted target only), the worker saves what a shared post presents, as items of their own (DESIGN.md D133 to D138).
 
-- A shared Instagram post or reel: the videos and repositories of its tools and its caption.
-- A shared YouTube video: the videos and repositories of its tools, and the repositories in its description.
+- A shared Instagram post or reel: the videos and repositories of its tools and its caption, and the article that it talks about.
+- A shared YouTube video: the videos and repositories of its tools, the repositories in its description, and the article that it talks about.
 - A repository that is only a guess makes no item.
 
 Such a found item belongs to the owner of the post, is in the list with a "found via" badge that opens the post, and has its own summary and tags.

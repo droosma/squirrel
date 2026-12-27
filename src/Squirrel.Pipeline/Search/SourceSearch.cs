@@ -100,7 +100,7 @@ public abstract partial class SourceSearch(HttpClient http, TimeProvider time, I
         return title.Length > 0
             && Uri.TryCreate(found.Url, UriKind.Absolute, out var url)
             && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps)
-                ? new FoundSource(title, url.AbsoluteUri, CaptureValidator.Truncate(Line(found.Description), MaxDescription)!)
+                ? new FoundSource(title, url.AbsoluteUri, CaptureValidator.Truncate(Line(found.Description), MaxDescription)!, found.Published)
                 : null;
     }
 

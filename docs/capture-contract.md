@@ -448,7 +448,7 @@ In `foundVia` and `related`, `title` is the heading of the other item: its `disp
 
 ### Found items (v17)
 
-The worker can make items from a shared post: the videos and repositories that it presents. A found item is a normal item of the same owner. It is in the list, has its own summary and tags, and every item route works on it. Its `client` is `squirrel/found` and it has no `note`. It never enters the reading queue by itself; `POST /api/captures/{id}/queue` still adds it. When the user deletes a found item, a new run of the item it was found via does not make it again.
+The worker can make items from a shared post: the videos, repositories and articles that it presents. A found item is a normal item of the same owner. It is in the list, has its own summary and tags, and every item route works on it. Its `client` is `squirrel/found` and it has no `note`. It never enters the reading queue by itself; `POST /api/captures/{id}/queue` still adds it. When the user deletes a found item, a new run of the item it was found via does not make it again.
 
 ### Automatic tags (v17)
 
@@ -1810,7 +1810,7 @@ Each entry in `steps`:
 
 | Field | Type | Notes |
 |---|---|---|
-| `step` | string | `fetch`, `extract`, `summarise`, **(v3)** `links`, `follow` (D90), `distil` (D83), `confirm` (D92), **(v17)** `repos`, `found`, or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
+| `step` | string | `fetch`, `extract`, `summarise`, **(v3)** `links`, `follow` (D90), `distil` (D83), `confirm` (D92), **(v17)** `repos`, `found`, `articles` (D910), or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
 | `handler`, `version` | string | The handler name and version, for example `GenericHttpFetch` and `1`. |
 | `status` | string | `done`, `needs-extractor`, `blocked-auth`, **(v3)** `blocked-quota`, or `failed`. |
 | `startedAt`, `finishedAt` | string | Fixed-width UTC, like `capturedAt`. |

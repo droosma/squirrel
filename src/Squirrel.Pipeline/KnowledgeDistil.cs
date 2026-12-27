@@ -27,6 +27,11 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
     public const int MaxHintLength = 100;
     public const int MaxCandidates = 5;
     public const int MaxStringLength = 200;
+    public const int MaxArticles = 2;
+    public const int MaxSites = 3;
+    public const int MaxSearches = 3;
+    public const int MaxFacts = 5;
+    public const int MaxSearchLength = 100;
     private const int MaxTopicsInPrompt = 100;
 
     /// <summary>A choice of a candidate at or above this confidence adds an alias; below it, the choice is a proposal (a same-as link).</summary>
@@ -37,7 +42,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
     public string Name => "KnowledgeDistil";
 
     /// <summary>The handler version. The backfill queues an item whose latest distil result has another version (D94).</summary>
-    public const string CurrentVersion = "3";
+    public const string CurrentVersion = "4";
 
     public string Version => CurrentVersion;
 
@@ -47,7 +52,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
 
     public IReadOnlyList<string> Inputs => [Artifacts.Text, Artifacts.Title];
 
-    public IReadOnlyList<string> Outputs => [Artifacts.Tools];
+    public IReadOnlyList<string> Outputs => [Artifacts.Tools, Artifacts.Articles];
 
     public bool CanHandle(CaptureItem item) => true;
 
@@ -218,6 +223,8 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
 
         var presented = tools.Select((t, i) => new FoundTool(t.Name, storedIds[toolEntities[i]], t.Hint)).ToList();
         context.Set(Artifacts.Tools, JsonSerializer.Serialize(presented, SquirrelJson.Options));
+        var articles = item.SourceType is SourceTypes.Instagram or SourceTypes.YouTube ? ReadArticles(extracted.Value) : [];
+        context.Set(Artifacts.Articles, JsonSerializer.Serialize(articles, SquirrelJson.Options));
 
         // After every write, so the run sees the new link.
         await RenewResearchAsync(owner, topicIds.Values.ToHashSet(StringComparer.Ordinal), cancellationToken);
@@ -367,6 +374,32 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
             .Take(MaxTools)
             .ToList();
 
+    /// <summary>The clues of the articles that the item presents (D910). A site is a host name; an IP address is none.</summary>
+    private static List<ArticleClue> ReadArticles(JsonElement root) =>
+        Objects(root, "articles")
+            .Select(o => new ArticleClue(
+                Clean(Text(o, "about")),
+                Clean(Text(o, "publisher")),
+                ReadStrings(o, "sites").Select(Site).OfType<string>().Distinct().Take(MaxSites).ToList(),
+                ReadStrings(o, "searches").Select(s => CaptureValidator.Truncate(s, MaxSearchLength)!.Trim())
+                    .Where(s => !s.Contains("://", StringComparison.Ordinal) && !s.Contains('@')).Distinct().Take(MaxSearches).ToList(),
+                ReadStrings(o, "facts").Distinct().Take(MaxFacts).ToList()))
+            .Where(a => a.About.Length > 0)
+            .Take(MaxArticles)
+            .ToList();
+
+    private static string? Site(string value)
+    {
+        var text = value.Contains("://", StringComparison.Ordinal) ? value : "https://" + value;
+        if (value.Contains('@') || !Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.HostNameType != UriHostNameType.Dns)
+        {
+            return null;
+        }
+
+        var host = uri.IdnHost.TrimEnd('.').ToLowerInvariant();
+        return host.Contains('.') ? host : null;
+    }
+
     /// <summary>The entity with the name of the tool: a project before another type. Null when there is none.</summary>
     private static Entity? EntityFor(Tool tool, IReadOnlyList<Entity> entities) =>
         entities.Where(e => KnowledgeModel.Key(e.Name) == KnowledgeModel.Key(tool.Name)).OrderByDescending(e => e.Type == "project").FirstOrDefault();
@@ -424,11 +457,12 @@ public static class DistilPrompt
         Return tools: at most 8 tools, repositories, plugins or skills that the item itself presents or recommends, in the order of the text. A name that is only mentioned in passing is not a tool. Use the name as the page writes it. Give as hint the owner, maker or star count as the text gives it, at most 100 characters, else an empty string. List each tool in entities too when there is room.
         Return claims: short statements the page makes, in your own words, at most 200 characters each. Give a quote of at most 200 characters from the page when one fits, else an empty string. Give the name of the entity the claim is about, else an empty string.
         Return at most 5 questions that the page leaves open. A question holds no URL.
+        Return articles: for each article, blog post or paper that the page presents as its subject or its source, at most 2. An article that is only mentioned in passing is not one. Return an empty list when the page presents none. For each give: about (what the article is about, one line), publisher (who published it, else an empty string), sites (at most 3 host names where it can be: the one that the text names and, when the text is a transcript that may have misheard it, the likely right spelling), searches (at most 3 short searches that would find it) and facts (at most 5 checkable facts of the article that the page states: numbers with what they count, names, length). Take these from the page only, never from the note.
         Return the result only as the structured output.
         """;
 
     public const string ExtractSchema = """
-        {"type":"object","properties":{"topics":{"type":"array","maxItems":3,"items":{"type":"object","properties":{"name":{"type":"string"},"fromNote":{"type":"boolean"},"kind":{"type":"string","enum":["topic","project"]}},"required":["name","fromNote","kind"],"additionalProperties":false}},"entities":{"type":"array","maxItems":10,"items":{"type":"object","properties":{"name":{"type":"string"},"type":{"type":"string","enum":["person","organisation","project","concept","book","skill"]}},"required":["name","type"],"additionalProperties":false}},"tools":{"type":"array","maxItems":8,"items":{"type":"object","properties":{"name":{"type":"string"},"hint":{"type":"string"}},"required":["name","hint"],"additionalProperties":false}},"claims":{"type":"array","maxItems":10,"items":{"type":"object","properties":{"text":{"type":"string"},"quote":{"type":"string"},"entity":{"type":"string"}},"required":["text","quote","entity"],"additionalProperties":false}},"questions":{"type":"array","maxItems":5,"items":{"type":"string"}}},"required":["topics","entities","tools","claims","questions"],"additionalProperties":false}
+        {"type":"object","properties":{"topics":{"type":"array","maxItems":3,"items":{"type":"object","properties":{"name":{"type":"string"},"fromNote":{"type":"boolean"},"kind":{"type":"string","enum":["topic","project"]}},"required":["name","fromNote","kind"],"additionalProperties":false}},"entities":{"type":"array","maxItems":10,"items":{"type":"object","properties":{"name":{"type":"string"},"type":{"type":"string","enum":["person","organisation","project","concept","book","skill"]}},"required":["name","type"],"additionalProperties":false}},"tools":{"type":"array","maxItems":8,"items":{"type":"object","properties":{"name":{"type":"string"},"hint":{"type":"string"}},"required":["name","hint"],"additionalProperties":false}},"claims":{"type":"array","maxItems":10,"items":{"type":"object","properties":{"text":{"type":"string"},"quote":{"type":"string"},"entity":{"type":"string"}},"required":["text","quote","entity"],"additionalProperties":false}},"questions":{"type":"array","maxItems":5,"items":{"type":"string"}},"articles":{"type":"array","maxItems":2,"items":{"type":"object","properties":{"about":{"type":"string"},"publisher":{"type":"string"},"sites":{"type":"array","maxItems":3,"items":{"type":"string"}},"searches":{"type":"array","maxItems":3,"items":{"type":"string"}},"facts":{"type":"array","maxItems":5,"items":{"type":"string"}}},"required":["about","publisher","sites","searches","facts"],"additionalProperties":false}}},"required":["topics","entities","tools","claims","questions","articles"],"additionalProperties":false}
         """;
 
     public const string ResolveSystem = """

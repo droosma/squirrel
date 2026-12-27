@@ -1,0 +1,1 @@
+- A shared reel or video that talks about an article now gets that article as its own item, "found via" the post, with a summary and tags. Reprocess an earlier post to get its article. (#910)

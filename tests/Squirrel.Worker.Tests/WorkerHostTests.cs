@@ -336,6 +336,27 @@ public class WorkerHostTests
         }
     }
 
+    [Theory]
+    [InlineData("github:1", true)]
+    [InlineData(null, false)]
+    public void The_articles_step_comes_between_confirm_and_found_and_needs_a_knowledge_owner(string? owner, bool registered)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Settings) { ["Knowledge:Owner"] = owner });
+        builder.Services.AddSquirrelStorage(builder.Configuration);
+        builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
+        using var host = builder.Build();
+        var registry = new HandlerRegistry(host.Services.GetServices<IHandler>());
+        var plan = registry.Plan(Items.New("a", url: "https://www.instagram.com/reel/abc/")).Select(p => p.Step).ToList();
+
+        Assert.Equal(registered, plan.Contains(PipelineSteps.Articles));
+        Assert.DoesNotContain(PipelineSteps.Articles, registry.Plan(Items.New("a")).Select(p => p.Step));
+        if (registered)
+        {
+            Assert.Equal([PipelineSteps.Confirm, PipelineSteps.Articles, PipelineSteps.Found], plan[^3..]);
+        }
+    }
+
     /// <summary>#560: an item without an owner belongs to Auth:Owner, also when Knowledge:Owner names another user.</summary>
     [Fact]
     public async Task The_distil_step_puts_an_item_without_an_owner_in_the_graph_of_the_auth_owner()
