@@ -10,13 +10,13 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const changelog = '# Changelog\n\n## [Unreleased]\n\nSee changelog.d/.\n\n## [0.1.0] - 2026-01-01\n\n- old\n';
 
-// The real website and what it links to, so that site.test.js can run on the copy.
+// The real website, what it links to and what site.test.js reads, so that site.test.js can run on the copy.
 function copy(t, entries) {
   const dir = mkdtempSync(`${tmpdir()}/release-`) + '/';
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const html = readFileSync(`${root}site/index.html`, 'utf8');
   const linked = [...html.matchAll(/github\.com\/droosma\/squirrel\/(?:blob|tree)\/main\/([^"#]+)/g)].map((m) => m[1]);
-  for (const path of ['site', 'deploy/release-prepare.sh', 'deploy/release-notes.sh', 'web/package.json', 'web/tests/site.test.js', ...linked]) {
+  for (const path of ['site', 'deploy/release-prepare.sh', 'deploy/release-notes.sh', 'web/package.json', 'web/tests/site.test.js', 'README.md', 'deploy/proxmox/ct/squirrel.sh', ...linked]) {
     mkdirSync(dirname(dir + path), { recursive: true });
     cpSync(root + path, dir + path, { recursive: true });
   }
