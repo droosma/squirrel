@@ -5,10 +5,12 @@
 # The last cases move an export to a second Squirrel container (#881), also as the app does it (#882).
 # Usage: deploy/test/test-install.sh   (KEEP=1 keeps the containers for inspection)
 # Each run has its own container names, image tag, network and subnet, so runs in other worktrees on the same Docker host do not meet.
-# The release is built once into dist/ and reused; delete dist/squirrel-0.0.0-testbase-* after a code change.
+# The release is built into dist/ and used again while the code is the same (release-cache.sh). SQUIRREL_TEST_REBUILD=1 always builds.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1   # Git Bash: do not rewrite /paths in docker arguments
 cd "$(dirname "$0")/../.."
+# shellcheck source=SCRIPTDIR/release-cache.sh
+. deploy/test/release-cache.sh
 
 case "$(docker info --format '{{.Architecture}}')" in
     aarch64 | arm64) rid=linux-arm64 ;;
@@ -52,7 +54,7 @@ create_network() {
     return 1
 }
 
-# Release tarballs: one build like CI (reused when it exists), repacked with the current deploy/ scripts as V1 and V2.
+# Release tarballs: one build like CI (release-cache.sh), repacked with the current deploy/ scripts as V1 and V2.
 # V3 has no web host dll: its update must fail and switch back.
 BASE=0.0.0-testbase
 tarball() { echo "dist/squirrel-$1-$rid.tar.gz"; }
@@ -66,7 +68,7 @@ repack() {
     printf '%s  %s\n' "$(sha256sum < "$(tarball "$version")" | cut -d ' ' -f 1)" "$(basename "$(tarball "$version")")" > "$(tarball "$version").sha256"
     rm -rf "$tmp"
 }
-[ -f "$(tarball "$BASE")" ] || bash deploy/build-release.sh "$BASE" "$rid"
+base_release "$BASE" "$rid"
 repack "$V1"
 repack "$V2"
 repack "$V3"
