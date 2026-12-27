@@ -575,6 +575,9 @@ public sealed class ResearchFindingRow
 
     public required string Text { get; set; }
 
+    /// <summary>Null for a finding from the chat and for one from before this column.</summary>
+    public string? Why { get; set; }
+
     public required string Citations { get; set; }
 
     public required string Kind { get; set; }

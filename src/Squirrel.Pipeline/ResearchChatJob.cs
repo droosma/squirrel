@@ -53,7 +53,7 @@ public sealed class ResearchChatJob(IResearchStore research, ResearchEvidence ev
             return KindJobResult.Done; // finished or deleted meanwhile: no call
         }
 
-        var sources = await evidence.ReadAsync(current, withRecall: false, ct);
+        var sources = await evidence.ReadAsync(current, withRecall: false, ct, turn.Question);
         if (sources.Count == 0)
         {
             await research.CompleteMessageAsync(turn.Id, NoSourceAnswer, [], false, FindingKind.OneSource, ct);

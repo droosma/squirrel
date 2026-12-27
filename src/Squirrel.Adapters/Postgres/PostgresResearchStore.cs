@@ -198,7 +198,7 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
 
             await db.ResearchFindings.Where(f => f.ResearchId == id && f.Origin == ResearchOrigin.Model).ExecuteDeleteAsync(ct);
             var finding = await NextFindingPositionAsync(db, id, ct);
-            db.ResearchFindings.AddRange(result.Findings.Select(f => Finding(id, f.Text, JsonSerializer.Serialize(f.Citations), f.Kind, ResearchOrigin.Model, finding++, now)));
+            db.ResearchFindings.AddRange(result.Findings.Select(f => Finding(id, f.Text, JsonSerializer.Serialize(f.Citations), f.Kind, ResearchOrigin.Model, finding++, now, f.Why)));
 
             var answered = result.AnsweredQuestions.ToArray();
             var looking = await db.ResearchQuestions
@@ -589,8 +589,9 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
     private static async Task<int> NextQuestionPositionAsync(SquirrelDbContext db, string researchId, CancellationToken ct) =>
         (await db.ResearchQuestions.Where(q => q.ResearchId == researchId).MaxAsync(q => (int?)q.Position, ct) ?? -1) + 1;
 
-    private static ResearchFindingRow Finding(string researchId, string text, string citations, string kind, string origin, int position, DateTimeOffset now) =>
-        new() { Id = NewId(), ResearchId = researchId, Text = text, Citations = citations, Kind = kind, Origin = origin, Position = position, CreatedAt = now };
+    private static ResearchFindingRow Finding(string researchId, string text, string citations, string kind, string origin, int position, DateTimeOffset now,
+        string? why = null) =>
+        new() { Id = NewId(), ResearchId = researchId, Text = text, Why = why, Citations = citations, Kind = kind, Origin = origin, Position = position, CreatedAt = now };
 
     private static ResearchQuestionRow Question(string researchId, string text, string origin, int position, DateTimeOffset now) =>
         new() { Id = NewId(), ResearchId = researchId, Text = text, Origin = origin, State = QuestionState.Open, Position = position, CreatedAt = now };
@@ -623,7 +624,7 @@ public sealed class PostgresResearchStore(IDbContextFactory<SquirrelDbContext> c
     private static ResearchSuggestion ToSuggestion(ResearchSuggestionRow row) =>
         new(row.Id, row.Title, row.Url, row.Place, row.Reason, row.State, CaptureValidator.FormatTimestamp(row.FoundAt), row.ItemId);
 
-    private static ResearchFinding ToFinding(ResearchFindingRow row) => new(row.Id, row.Text, Ids(row.Citations), row.Kind, row.Origin);
+    private static ResearchFinding ToFinding(ResearchFindingRow row) => new(row.Id, row.Text, Ids(row.Citations), row.Kind, row.Origin, row.Why);
 
     private static ResearchMessage ToMessage(ResearchMessageRow row) => new(
         row.Id,

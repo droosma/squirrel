@@ -1071,6 +1071,7 @@ INSERT INTO users (provider, user_id, role, status, created_at) VALUES ('github'
 INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, owner_provider, owner_user_id) VALUES ('moved-1', 2, 'https://example.com/1', 'web', 'summarised', now(), now(), 'test', 'github', '42'), ('moved-2', 2, 'https://example.com/2', 'web', 'summarised', now(), now(), 'test', 'github', '42');
 INSERT INTO topics (id, provider, user_id, name, name_key, kind, state, created_at, updated_at) VALUES ('topic-881', 'github', '42', 'Move', 'move-881', 'topic', 'active', now(), now());
 INSERT INTO researches (id, owner_provider, owner_user_id, topic_id, question, status, stopped, citations, run_queued, run_again, created_at) VALUES ('research-881', 'github', '42', 'topic-881', 'Does it move?', 'done', false, '[]', false, false, now());
+INSERT INTO research_findings (id, research_id, text, citations, kind, origin, position, created_at, why) VALUES ('finding-881', 'research-881', 'It moves [1]', jsonb_build_array('moved-1'), 'one-source', 'model', 0, now(), 'The export holds it');
 INSERT INTO access_tokens (id, provider, user_id, name, hash, created_at, expires_at) VALUES ('token-881', 'github', '42', 'extension', 'hash-881', now(), now() + interval '30 days');
 INSERT INTO queue_jobs (item_id, reason, attempts, lease_token, visible_at) VALUES ('leased-881', 'captured', 1, gen_random_uuid(), now() + interval '1 hour');
 INSERT INTO worker_heartbeats (worker, beat_at) VALUES ('old-server-881', now());"
@@ -1301,6 +1302,7 @@ echo "--- squirrel-import (exit $import_rc)"; printf '%s\n' "$import_output"; ec
 check "import: exit 0" [ "$import_rc" = 0 ]
 check "import: shows the export and this server" grep -qE '^Items +2 +0$' <<< "$import_output"
 check "import: B has the items, topics, users, research and tokens of A ($a_numbers)" [ "$(numbers)" = "$a_numbers" ]
+check "import: a finding keeps its reason" [ "$(pg "SELECT why FROM research_findings WHERE id = 'finding-881'")" = 'The export holds it' ]
 check "import: the admin" [ "$(pg "SELECT user_id FROM users WHERE role = 'admin'")" = 42 ]
 check "import: the job that ran on A can start again" [ "$(pg "SELECT count(*) FROM queue_jobs WHERE item_id = 'leased-881' AND visible_at > now() + interval '30 minutes'")" = 0 ]
 check "import: the worker of A is not taken over" [ "$(pg "SELECT count(*) FROM worker_heartbeats WHERE worker = 'old-server-881'")" = 0 ]

@@ -1,10 +1,14 @@
-# Capture contract v21
+# Capture contract v22
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v22
+
+v22 gives a finding of research a reason (DESIGN.md [D911](decisions/D911.md)): the field `why` of `findings[]`, and at most 20 findings of the model in place of 12. It is additive: no field, status or route of v21 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only, like v18 (D47).
 
 ## What is new in v21
 
@@ -247,7 +251,7 @@ v19 adds fields to this shape: "The research shape (v19)".
 ```json
 { "id": "…", "topicId": "…", "name": "AI at home", "question": "Can I run a useful AI model at home?",
   "status": "ready", "stopped": false, "answer": "Yes, for small daily jobs [1].", "citations": ["itemA"],
-  "findings": [{ "id": "…", "text": "… [1]", "citations": ["itemA"], "kind": "one-source", "origin": "model" }],
+  "findings": [{ "id": "…", "text": "… [1]", "citations": ["itemA"], "kind": "one-source", "origin": "model", "why": "…" }],
   "questions": [{ "id": "…", "text": "What does it cost per month?", "origin": "model" }],
   "sources": [{ "id": "itemA", "title": "…", "url": "…", "sourceType": "web", "capturedAt": "…", "summary": "…" }],
   "updatedAt": "…", "error": null }
@@ -264,6 +268,7 @@ v19 adds fields to this shape: "The research shape (v19)".
 | `citations` | The ids of the items that `answer` cites, in marker order. A marker `[n]` cites `citations[n - 1]`. `[]` when `answer` is null. |
 | `findings` | The findings: those of the model in the order of the model, then the kept chat answers, oldest first. |
 | `findings[].text`, `.citations` | Plain text with its own markers: `[n]` cites the `citations` of this finding. A finding has at least one citation. |
+| `findings[].why` | **(v22)** The reason for the finding, at most 300 characters of plain text without markers, or null: a finding from the chat, or from before v22, has none. Model output: render it as text. |
 | `findings[].kind` | `agree` (two or more sources), `one-source` or `disagree` (the sources say different things). |
 | `findings[].origin` | `model` (from a run) or `chat` (kept from the chat). A run replaces only the `model` findings. |
 | `questions` | The open questions, oldest first. `origin` is `model` or `user`. |
@@ -406,7 +411,8 @@ The first is sent when the status of a research changes, and the client reads it
 | Running research topics of one user | 10 |
 | Answer of a research, answer of a chat turn | at most 1500 characters |
 | Text of a finding of the model | at most 500 characters |
-| Findings of the model in a research | at most 12 |
+| Reason (`why`) of a finding **(v22)** | at most 300 characters |
+| Findings of the model in a research | at most 20 **(v22)** |
 | Open questions of the model in a research | at most 6 |
 | Open questions of the user in a research | at most 20 |
 | Messages in one response | the newest 200 |

@@ -73,6 +73,22 @@ public abstract class ResearchStoreContract
     }
 
     [Fact]
+    public async Task The_reason_of_a_finding_is_stored_and_a_finding_from_the_chat_has_none()
+    {
+        var store = await StoreAsync();
+        var research = await StartAsync(store);
+        var run = await BeginAsync(store, research.Id);
+        await store.FinishRunAsync(research.Id, run, new ResearchResult("It is [1].", ["item-a"],
+            [new("Do this [1].", ["item-a"], FindingKind.OneSource, "It is faster."), new("Do that [1].", ["item-a"], FindingKind.OneSource)], [], []), Ct);
+        var message = await AnsweredAsync(store, research.Id);
+
+        var kept = (await store.KeepAsync(Owner, research.Id, message.Id, Ct))!;
+
+        Assert.Null(kept.Why);
+        Assert.Equal(["It is faster.", null, null], (await store.ListFindingsAsync(Owner, research.Id, Ct))!.Select(f => f.Why));
+    }
+
+    [Fact]
     public async Task A_second_start_on_a_topic_gives_null_until_the_first_is_stopped()
     {
         var store = await StoreAsync();

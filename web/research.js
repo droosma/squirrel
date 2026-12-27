@@ -529,7 +529,7 @@ export function showResearch(root, id, { onShown, onState } = {}) {
     const signatures = Object.fromEntries(Object.entries({
       question: next.question,
       answer: [next.answer, used(next.citations), next.answer ? updated : missingAnswer(next)],
-      found: next.findings.map((finding) => [finding.text, kindWords(finding), used(finding.citations)]),
+      found: next.findings.map((finding) => [finding.text, finding.why, kindWords(finding), used(finding.citations)]),
       open: next.questions.map((open) => [open.id, open.text]),
       new: [waitingSuggestions(next).map((suggestion) => suggestion.id), asksForWeb(next)],
       sources,
@@ -588,7 +588,9 @@ export function showResearch(root, id, { onShown, onState } = {}) {
         marker.setAttribute('aria-hidden', 'true');
         marker.append(el('i'));
         const words = el('div');
-        words.append(cited(finding.text, finding.citations, numbers), el('p', 'quiet-text kind', kindWords(finding)));
+        words.append(cited(finding.text, finding.citations, numbers));
+        if (finding.why) words.append(el('p', 'why', finding.why));
+        words.append(el('p', 'quiet-text kind', kindWords(finding)));
         li.append(marker, words);
         return li;
       }));

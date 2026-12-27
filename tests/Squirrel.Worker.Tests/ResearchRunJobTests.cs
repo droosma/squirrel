@@ -48,16 +48,26 @@ public class ResearchRunJobTests
         new(0, JsonSerializer.Serialize(new { type = "result", is_error = false, result = "", structured_output = structured }), "");
 
     private static ClaudeCliResult Answer(string answer, params string[] citations) =>
-        Output(new { answer, citations, findings = Array.Empty<object>(), openQuestions = Array.Empty<string>(), answeredQuestions = Array.Empty<string>() });
+        Output(new
+        {
+            answer,
+            citations,
+            findings = citations.Length == 0 ? [] : new[] { new { text = "Found [1].", citations = new[] { citations[0] }, kind = "one-source", why = "Because." } },
+            openQuestions = Array.Empty<string>(),
+            answeredQuestions = Array.Empty<string>(),
+        });
+
+    private static ClaudeCliResult Unlisted(string answer) =>
+        Output(new { answer, citations = new[] { "a" }, findings = Array.Empty<object>(), openQuestions = Array.Empty<string>(), answeredQuestions = Array.Empty<string>() });
 
     private static ClaudeCliResult Failure(string result, int status) =>
         new(1, JsonSerializer.Serialize(new { type = "result", is_error = true, result, api_error_status = status }), "");
 
     private async Task AddAsync(string id, bool inTopic = true, ItemOwner? owner = null, string? summary = null, string? text = null,
-        string capturedAt = "2026-11-29T10:00:00.000Z", string? title = null)
+        string capturedAt = "2026-11-29T10:00:00.000Z", string? title = null, string? url = null)
     {
         var by = owner ?? Me;
-        await store.CreateIfAbsentAsync(Items.New(id) with { Owner = by, Summary = summary, CapturedAt = capturedAt, Title = title ?? "Title " + id }, Ct);
+        await store.CreateIfAbsentAsync(Items.New(id) with { Owner = by, Summary = summary, CapturedAt = capturedAt, Title = title ?? "Title " + id, Url = url ?? Items.New(id).Url }, Ct);
         if (text is not null)
         {
             await store.SaveAsync(id, Artifacts.Text, text, Ct);
@@ -403,9 +413,121 @@ public class ResearchRunJobTests
 
         Assert.Equal(Enumerable.Range(10, 30).Reverse().Select(i => $"i{i:00}"), sources.Select(s => s.Id));
         Assert.All(sources, s => Assert.Equal(1000, s.Summary!.Length));
-        Assert.Equal(3000, sources[0].Text!.Length);
-        Assert.Null(sources[^1].Text);
-        Assert.Equal(80_000, sources.Sum(s => s.Title.Length + (s.Summary?.Length ?? 0) + (s.Text?.Length ?? 0)));
+        // Each text gets the same share, to one character of rounding.
+        Assert.InRange(sources.Max(s => s.Text!.Length) - sources.Min(s => s.Text!.Length), 0, 1);
+        Assert.All(sources, s => Assert.Equal($"only the first {s.Text!.Length} of 5000 characters are here", s.TextCut));
+        Assert.Equal(80_000, sources.Sum(s => s.Title.Length + (s.Summary?.Length ?? 0) + s.Text!.Length));
+    }
+
+    /// <summary>One long text first, then seven short ones.</summary>
+    private async Task<IReadOnlyList<ResearchSource>> ReadLongAndShortAsync(int longLength)
+    {
+        await AddAsync("long", text: new string('l', longLength), capturedAt: "2026-11-29T11:00:00.000Z");
+        for (var i = 0; i < 7; i++)
+        {
+            await AddAsync($"s{i}", summary: "Summary.", text: new string('s', 1000));
+        }
+
+        return await Evidence().ReadAsync(await StartAsync(), withRecall: false, Ct);
+    }
+
+    [Fact]
+    public async Task ResearchEvidence_gives_a_long_text_all_the_room_that_short_ones_leave()
+    {
+        var sources = await ReadLongAndShortAsync(100_000);
+
+        Assert.All(sources.Skip(1), s => Assert.Equal((1000, null), (s.Text!.Length, s.TextCut)));
+        Assert.All(sources.Skip(1), s => Assert.Equal("Summary.", s.Summary));
+        Assert.Equal(80_000, sources.Sum(s => s.Title.Length + (s.Summary?.Length ?? 0) + s.Text!.Length));
+        Assert.Equal($"only the first {sources[0].Text!.Length} of 100000 characters are here", sources[0].TextCut);
+    }
+
+    [Fact]
+    public async Task ResearchEvidence_gives_a_text_that_fits_whole_and_without_a_cut_note()
+    {
+        var sources = await ReadLongAndShortAsync(62_221);
+
+        Assert.Equal((62_221, null), (sources[0].Text!.Length, sources[0].TextCut));
+    }
+
+    [Theory]
+    [InlineData("What are the learnings of the blog post Rethinking Claude Code best practices? List each.", true)]
+    [InlineData("What does HTTPS://claude.dev/blog/rethinking/ say?", true)]
+    [InlineData("What does claude.dev/blog/rethinking say?", true)]
+    [InlineData("What does claude.dev/blog/rethinking-more say?", false)]
+    [InlineData("What are the Claude Code practices?", false)]
+    public async Task ResearchEvidence_gives_an_item_that_the_question_names_its_text_first(string question, bool named)
+    {
+        await AddAsync("a", text: new string('a', 70_000), title: "Rethinking Claude Code best practices | Claude",
+            url: "https://www.claude.dev/blog/rethinking/", capturedAt: "2026-11-29T09:00:00.000Z");
+        await AddAsync("b", text: new string('b', 70_000));
+        var started = await StartAsync(question);
+
+        var sources = await Evidence().ReadAsync(started, withRecall: false, Ct);
+        var turn = await Evidence().ReadAsync(started with { Question = "Why?" }, withRecall: false, Ct, question);
+
+        foreach (var read in new[] { sources, turn })
+        {
+            Assert.Equal(["b", "a"], read.Select(s => s.Id));
+            Assert.Equal(named, read[1].Text!.Length == 70_000);
+            Assert.Equal(named, read[1].TextCut is null);
+        }
+    }
+
+    [Fact]
+    public async Task ResearchRun_asks_once_more_for_the_findings_of_an_answer_without_any()
+    {
+        await AddAsync("a");
+        response = () => cli.Calls.Count == 1 ? Unlisted("The list is (1) x [1].") : Answer("Two things [1].", "a");
+        var started = await StartAsync();
+
+        var done = await RunAsync(started.Id);
+
+        Assert.Equal("Two things [1].", done.Answer);
+        Assert.Equal("Because.", Assert.Single((await research.ListFindingsAsync(Owner, started.Id, Ct))!).Why);
+        Assert.Equal(2, cli.Calls.Count);
+        Assert.Equal(cli.Calls[0].Stdin, cli.Calls[1].Stdin);
+        Assert.Equal(SummaryPrompt.Arguments("", ResearchPrompt.FindingsRequest, ResearchPrompt.Schema, ResearchPrompt.SystemPrompt), cli.Calls[1].Arguments);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResearchRun_stores_the_first_answer_when_the_second_call_has_no_finding_either(bool cited)
+    {
+        await AddAsync("a");
+        response = () => cli.Calls.Count == 1 ? Unlisted("First [1].") : cited ? Unlisted("Second [1].") : Answer("No source.");
+        var started = await StartAsync();
+
+        var done = await RunAsync(started.Id);
+
+        Assert.Equal((ResearchStatus.Ready, "First [1]."), (done.Status, done.Answer));
+        Assert.Empty((await research.ListFindingsAsync(Owner, started.Id, Ct))!);
+        Assert.Equal(2, cli.Calls.Count);
+    }
+
+    [Fact]
+    public async Task ResearchRun_makes_no_second_call_for_an_answer_without_a_source()
+    {
+        await AddAsync("a");
+        response = () => Answer("A guess.");
+        var started = await StartAsync();
+
+        await RunAsync(started.Id);
+
+        Assert.Single(cli.Calls);
+    }
+
+    [Fact]
+    public async Task ResearchRun_waits_when_the_second_call_hits_the_usage_limit()
+    {
+        await AddAsync("a");
+        response = () => cli.Calls.Count == 1 ? Unlisted("First [1].") : Failure("Claude AI usage limit reached", 429);
+        var started = await StartAsync();
+
+        var waiting = await RunAsync(started.Id);
+
+        Assert.Equal((ResearchStatus.WaitingQuota, null), (waiting.Status, waiting.Answer));
     }
 
     [Fact]

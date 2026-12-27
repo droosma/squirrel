@@ -78,19 +78,19 @@ public class ResearchPromptTests
     }
 
     [Fact]
-    public void The_first_12_findings_that_remain_are_kept()
+    public void The_first_20_findings_that_remain_are_kept()
     {
-        var findings = Enumerable.Range(1, 20).Select(i => Finding($"{i} [1]", "one-source", "a")).Prepend(Finding("gone", "agree"));
+        var findings = Enumerable.Range(1, 25).Select(i => Finding($"{i} [1]", "one-source", "a")).Prepend(Finding("gone", "agree"));
 
         var result = Parse(findings: [.. findings]);
 
-        Assert.Equal(Enumerable.Range(1, 12).Select(i => $"{i} [1]"), result.Findings.Select(f => f.Text));
+        Assert.Equal(Enumerable.Range(1, 20).Select(i => $"{i} [1]"), result.Findings.Select(f => f.Text));
     }
 
     [Fact]
-    public void A_wrong_finding_after_the_first_12_fails_the_call()
+    public void A_wrong_finding_after_the_first_20_fails_the_call()
     {
-        var findings = Enumerable.Range(1, 12).Select(i => Finding($"{i} [1]", "one-source", "a")).Append(Finding("13 [1]", "maybe", "a"));
+        var findings = Enumerable.Range(1, 20).Select(i => Finding($"{i} [1]", "one-source", "a")).Append(Finding("21 [1]", "maybe", "a"));
 
         Assert.Throws<InvalidOperationException>(() => Parse(findings: [.. findings]));
     }
@@ -102,6 +102,25 @@ public class ResearchPromptTests
 
         Assert.Equal(1500, result.Answer!.Length);
         Assert.Equal(500, Assert.Single(result.Findings).Text.Length);
+    }
+
+    [Theory]
+    [InlineData("It\u0007 saves [1] time [2]. ", "It saves  time .")]
+    [InlineData("  ", null)]
+    [InlineData("[1]", null)]
+    public void The_reason_of_a_finding_has_no_marker_and_no_control_character(string why, string? expected) =>
+        Assert.Equal(expected, Assert.Single(Parse(findings: [new { text = "x [1]", citations = new[] { "a" }, kind = "one-source", why }]).Findings).Why);
+
+    [Fact]
+    public void The_reason_of_a_finding_is_cut_to_300_characters_and_can_be_absent()
+    {
+        var result = Parse(findings:
+        [
+            new { text = "x [1]", citations = new[] { "a" }, kind = "one-source", why = new string('w', 400) },
+            Finding("y [1]", "one-source", "a"),
+        ]);
+
+        Assert.Equal([new string('w', 300), null], result.Findings.Select(f => f.Why));
     }
 
     [Fact]
@@ -136,6 +155,7 @@ public class ResearchPromptTests
     [InlineData("""{"answer":"","citations":[],"findings":["x"],"openQuestions":[],"answeredQuestions":[]}""")]
     [InlineData("""{"answer":"","citations":[],"findings":[{"text":"x","citations":[],"kind":"maybe"}],"openQuestions":[],"answeredQuestions":[]}""")]
     [InlineData("""{"answer":"","citations":[],"findings":[{"text":"x","kind":"agree"}],"openQuestions":[],"answeredQuestions":[]}""")]
+    [InlineData("""{"answer":"","citations":[],"findings":[{"text":"x","citations":[],"kind":"agree","why":1}],"openQuestions":[],"answeredQuestions":[]}""")]
     [InlineData("""{"answer":"","citations":[],"findings":[],"openQuestions":[null],"answeredQuestions":[]}""")]
     [InlineData("""{"answer":"","citations":[],"findings":[],"openQuestions":[]}""")]
     public void Output_that_does_not_fit_the_schema_is_refused_with_a_short_text(string structured)

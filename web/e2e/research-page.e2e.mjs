@@ -98,6 +98,37 @@ test('the page shows the parts in the order of the sketch, and no digest', async
   assert.equal((await texts('li.source h3')).length, 5);
 });
 
+test('20 findings with a reason show in the page itself, at 390 and 1280 px', async () => {
+  research().findings = Array.from({ length: 20 }, (_, i) => ({
+    ...finding(`f${i}`, `Use a tool guard in place of instruction number ${i + 1} [1]`, ['l1'], 'one-source'),
+    why: 'A guard stops the wrong step each time, and an instruction can be read over. <b>Plain text.</b>',
+  }));
+  for (const width of [390, 1280]) {
+    await view(width);
+    await open();
+    assert.equal((await texts('.finds li')).length, 20);
+    assert.deepEqual(await texts('.finds li:last-child .why'), ['A guard stops the wrong step each time, and an instruction can be read over. <b>Plain text.</b>']);
+    // No sideways scroll, and no box in the list that scrolls on its own.
+    assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, `${width}`);
+    assert.equal(await p.evaluate(`[...document.querySelectorAll('[data-section="found"], [data-section="found"] *')].some((n) => ['auto', 'scroll'].includes(getComputedStyle(n).overflowY))`), false);
+    assert.equal(await p.evaluate(`(() => { const why = document.querySelector('.finds li .why'); return why.getBoundingClientRect().top >= why.previousElementSibling.getBoundingClientRect().bottom; })()`), true);
+    if (process.env.SHOT) {
+      const { data } = await browser.send('Page.captureScreenshot', { captureBeyondViewport: true }, p.sessionId);
+      await writeFile(`${process.env.SHOT}-why-${width}.png`, Buffer.from(data, 'base64'));
+    }
+  }
+  assert.equal((await texts('.finds li:first-child b')).length, 0);
+});
+
+test('a finding with no reason has no second line, and a new reason is offered as a new version', async () => {
+  await open({ live: true });
+  assert.equal(await p.evaluate(`document.querySelector('.finds .why')`), null);
+  await view(390, 400);
+  await p.evaluate(`scrollTo(0, 500)`);
+  change({ findings: research().findings.map((f) => ({ ...f, why: 'Now with a reason.' })) });
+  await offered();
+});
+
 test('the heading of the answer is in its sheet, and each finding has its marker', async () => {
   await open();
   assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#research .sheet h2')].map((h) => h.textContent)`), ['The answer so far']);
