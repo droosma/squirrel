@@ -128,12 +128,13 @@ public class ArticleFindTests
     private sealed record Found(string About, string Status, string? Url, string? Title, int Facts);
 
     private string captured = "2026-12-27T10:00:00.000Z";
+    private string source = Reel;
 
     private async Task<StepOutcome> RunAsync(Claude claude, params ArticleClue[] clues)
     {
         var fetch = new FetchOptions { MinInterval = TimeSpan.Zero };
         var client = web.Client();
-        var item = Items.New("reel", url: Reel) with { Summary = "A reel about setups.", CapturedAt = captured };
+        var item = Items.New("reel", url: source) with { Summary = "A reel about setups.", CapturedAt = captured };
         await items.CreateIfAbsentAsync(item, Ct);
         var step = new ArticleFind(claude, new GenericHttpFetch(client, fetch, TimeProvider.System), new PodcastHttp(client, fetch),
             new HackerNewsSearch(client, new Jumping(), NullLogger<HackerNewsSearch>.Instance, newestFirst: true), items, new ClaudeOptions(), NullLogger<ArticleFind>.Instance);
@@ -266,6 +267,57 @@ public class ArticleFindTests
         Assert.Equal("confirmed", found.Status);
     }
 
+    [Fact]
+    public async Task The_facts_of_a_page_with_no_space_between_its_tags_are_found()
+    {
+        web.Place(HackerNews);
+        web.Html(Article, "<html><body><div><span>Dec 24, 2026</span><span>38 min read</span></div><table><tr><td>developers</td><td>1000</td><td>14</td></tr></table></body></html>");
+
+        var found = Assert.Single(Results(await RunAsync(new Claude(), Clue(facts: ["38 minute article", "1000 developers"]))));
+
+        Assert.Equal(("confirmed", 2), (found.Status, found.Facts));
+    }
+
+    [Fact]
+    public async Task A_sitemap_index_that_names_the_www_host_is_read()
+    {
+        web.Xml("https://claude.dev/sitemap.xml", "<sitemapindex><sitemap><loc>https://www.claude.dev/post-sitemap.xml</loc></sitemap></sitemapindex>");
+        web.Xml("https://www.claude.dev/post-sitemap.xml", Fixture("sitemap.xml"));
+        web.Html(Article, Fixture("page.html"));
+
+        var found = Assert.Single(Results(await RunAsync(new Claude(), Clue(["claude.dev"], []))));
+
+        Assert.Equal(("confirmed", Article), (found.Status, found.Url));
+    }
+
+    [Fact]
+    public async Task Forty_entries_dated_well_after_the_item_do_not_push_out_the_article()
+    {
+        var later = string.Concat(Enumerable.Range(1, 45).Select(i => $"<url><loc>https://claude.dev/blog/later-{i}/</loc><lastmod>2027-03-01</lastmod></url>"));
+        web.Xml("https://claude.dev/sitemap.xml", $"<urlset>{later}<url><loc>{Article}</loc><lastmod>2026-12-24</lastmod></url></urlset>");
+        web.Html(Article, Fixture("page.html"));
+        var claude = new Claude();
+
+        var found = Assert.Single(Results(await RunAsync(claude, Clue(["claude.dev"], []))));
+
+        Assert.Equal(Article, found.Url);
+        var offered = claude.Calls[0].Input.GetProperty("articles")[0].GetProperty("candidates").EnumerateArray().Select(c => c.GetProperty("url").GetString()).ToList();
+        Assert.Equal((ArticleFind.MaxCandidates, Article), (offered.Count, offered[0]));
+    }
+
+    [Fact]
+    public async Task A_video_saved_long_after_the_article_still_finds_it()
+    {
+        source = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+        captured = "2027-06-01T10:00:00.000Z";
+        web.Place(Feed);
+        web.Html(Article, Fixture("page.html"));
+
+        var found = Assert.Single(Results(await RunAsync(new Claude(), Clue())));
+
+        Assert.Equal("confirmed", found.Status);
+    }
+
     [Theory]
     [InlineData("timeout")]
     [InlineData("private")]
@@ -327,6 +379,7 @@ public class ArticleFindTests
     [InlineData("14% of dangerous commands", "People caught 14 percent of the dangerous commands.", 1)]
     [InlineData("1,000 developers", "We watched 1000 developers.", 1)]
     [InlineData("38-minute article", "A 38 minute read.", 1)]
+    [InlineData("38 minute article", "38 min read", 1)]
     [InlineData("14% of dangerous commands", "It costs 14 dollars for dangerous commands.", 0)]
     [InlineData("auto mode", "Auto mode is on.", 1)]
     [InlineData("auto mode", "The mode is manual.", 0)]

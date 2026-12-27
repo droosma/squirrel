@@ -243,6 +243,7 @@ public class CaptureEndpointsTests
     [InlineData("""{"fromStep":"pipeline"}""", "invalid-from-step", "fromStep must be fetch, extract, summarise, links or distil.")]
     [InlineData("""{"fromStep":"repos"}""", "invalid-from-step", "fromStep must be fetch, extract, summarise, links or distil.")]
     [InlineData("""{"fromStep":"articles"}""", "invalid-from-step", "fromStep must be fetch, extract, summarise, links or distil.")]
+    [InlineData("""{"fromStep":"found"}""", "invalid-from-step", "fromStep must be fetch, extract, summarise, links or distil.")]
     public async Task Reprocess_with_an_invalid_body_says_why(string body, string error, string message)
     {
         var result = await Reprocess("unknown", body);

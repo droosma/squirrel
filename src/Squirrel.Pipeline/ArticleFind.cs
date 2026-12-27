@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
 using Microsoft.Extensions.Logging;
 using Squirrel.Core;
@@ -27,6 +28,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
     public const int MaxCandidates = 40;
     public const int MaxChoices = 2;
     public const int MaxAgeDays = 60;
+    public const int LaterDays = 7;
     public const int MaxSiteRequests = 6;
     public const int MaxSearchRequests = 6;
 
@@ -154,10 +156,12 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         }
     }
 
-    /// <summary>For each article: the candidates of its sites and of the Hacker News searches, newest first.</summary>
+    /// <summary>For each article: the candidates of its sites and of the Hacker News searches, newest first, then the later ones.</summary>
     private async Task<List<List<Candidate>>> CandidatesAsync(IReadOnlyList<ArticleClue> clues, CaptureItem item, CancellationToken cancellationToken)
     {
-        var oldest = (await ItemDateAsync(item, cancellationToken))?.AddDays(-MaxAgeDays);
+        var date = await ItemDateAsync(item, cancellationToken);
+        var latest = date?.AddDays(LaterDays) ?? DateTimeOffset.MaxValue;
+        var oldest = item.SourceType == SourceTypes.YouTube ? null : date?.AddDays(-MaxAgeDays);
         var own = PageAddress.Page(item.Url)?.Key;
         var sites = new Dictionary<string, List<Entry>>(StringComparer.Ordinal);
         foreach (var site in clues.SelectMany(c => c.Sites).Distinct(StringComparer.Ordinal))
@@ -184,7 +188,8 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
                 .Where(e => e.Address is not null && e.Address.Key != own && IsArticleAddress(e.Address))
                 .GroupBy(e => e.Address!.Key)
                 .Select(g => (g.First().Entry, g.First().Address, Date: g.Max(e => e.Entry.Date)))
-                .OrderByDescending(e => e.Date ?? DateTimeOffset.MinValue)
+                .OrderBy(e => e.Date is null ? 2 : e.Date > latest ? 1 : 0)
+                .ThenBy(e => e.Date is { } dated ? (latest - dated).Duration() : TimeSpan.Zero)
                 .Take(MaxCandidates)
                 .Select(e => new Candidate($"c{++next}", e.Address!, Cut(e.Entry.Title, MaxTitle), Cut(e.Entry.Description, MaxDescription), e.Date))
                 .ToList())
@@ -274,7 +279,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
                     .OrderByDescending(e => e.Url.Contains("post", StringComparison.OrdinalIgnoreCase) || e.Url.Contains("blog", StringComparison.OrdinalIgnoreCase))
                     .ThenByDescending(e => e.Date))
                 {
-                    if (Uri.TryCreate(next.Url, UriKind.Absolute, out var child) && child.Scheme is "http" or "https" && child.Host == map.Host)
+                    if (Uri.TryCreate(next.Url, UriKind.Absolute, out var child) && child.Scheme is "http" or "https" && Bare(child.Host) == Bare(map.Host))
                     {
                         maps.Enqueue(child);
                     }
@@ -347,7 +352,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         }
     }
 
-    /// <summary>The XML document, or null when it cannot be read for any reason. A document type is refused.</summary>
+    /// <summary>The XML document, or null when it cannot be read for any reason. A document type is skipped.</summary>
     private async Task<XDocument?> XmlAsync(Uri url, CancellationToken cancellationToken)
     {
         try
@@ -383,7 +388,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
             skip.Remove();
         }
 
-        var text = ReadabilityExtract.CleanText(document.Body?.TextContent);
+        var text = ReadabilityExtract.CleanText(string.Join(' ', document.Body?.Descendants<IText>().Select(t => t.Data) ?? []));
         var (facts, lines) = FindFacts(text, clue);
         var host = Bare(new Uri(address.Url).Host);
         var title = Cut(string.IsNullOrWhiteSpace(document.Title) ? candidate.Title : document.Title.Trim(), MaxTitle);
@@ -446,9 +451,11 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
 
     private static bool IsNumber(string word) => char.IsAsciiDigit(word[0]);
 
-    /// <summary>A number is itself; a word also matches its other endings, by its first five letters.</summary>
+    /// <summary>A number is itself; a word also matches its other endings, by its first five letters. <c>min</c> is <c>minute</c>.</summary>
     private static bool Same(string word, string wanted) =>
-        word == wanted || !IsNumber(wanted) && wanted.Length >= 5 && word.Length >= 5 && word.AsSpan(0, 5).SequenceEqual(wanted.AsSpan(0, 5));
+        word == wanted || IsMinute(word) && IsMinute(wanted) || !IsNumber(wanted) && wanted.Length >= 5 && word.Length >= 5 && word.AsSpan(0, 5).SequenceEqual(wanted.AsSpan(0, 5));
+
+    private static bool IsMinute(string word) => word is "min" or "mins" or "minute" or "minutes";
 
     private static string Normalize(string text) => Percent().Replace(Thousands().Replace(text.ToLowerInvariant(), ""), "%");
 
