@@ -185,10 +185,18 @@ async function split(learning, itemId) {
   $('undo').focus();
 }
 
+/** After a join the page is that of the learning that is left. */
+function moveTo(left) {
+  id = left;
+  history.replaceState(history.state, '', `/learning.html?id=${encodeURIComponent(id)}`);
+}
+
 /** Undo of a split: joins the two again. A join keeps the tick only when both have it, so it is set again. */
 async function join(kept, made, itemId, done) {
-  if (!await change(`${encodeURIComponent(kept)}/answer`, 'POST', { otherId: made, same: true })) return;
-  const ticked = !done || await change(encodeURIComponent(kept), 'PATCH', { done: true });
+  const joined = await change(`${encodeURIComponent(kept)}/answer`, 'POST', { otherId: made, same: true });
+  if (!joined) return;
+  moveTo(joined.id);
+  const ticked = !done || await change(encodeURIComponent(id), 'PATCH', { done: true });
   await load();
   say(ticked ? 'Put back.' : 'Put back, but not ticked off again.');
   focus(`.not-same[data-item="${CSS.escape(itemId)}"]`, 'h1');
@@ -198,10 +206,7 @@ function question(learning, ask) {
   const answer = (same) => async () => {
     const stored = await change(`${encodeURIComponent(id)}/answer`, 'POST', { otherId: ask.id, same });
     if (!stored) return;
-    if (same) {
-      id = stored.id;
-      history.replaceState(history.state, '', `/learning.html?id=${encodeURIComponent(id)}`);
-    }
+    if (same) moveTo(stored.id);
     await load();
     say(same ? 'The two are one learning now.' : 'Kept apart. Squirrel will not ask this again.');
     focus('.maybe button', 'h2');

@@ -95,6 +95,8 @@ test('the line about real sources says which links only repeat', () => {
   assert.equal(realSourceWords([blog, paper, reel('a')]), '2 real sources: one reel only repeats the article.');
   assert.equal(realSourceWords([blog, paper, reel('a'), reel('b', 'paper'), reel('c')]), '2 real sources: 3 links only repeat the others.');
   assert.equal(realSourceWords([reel('a', 'gone')]), null);
+  assert.equal(realSourceWords([blog, reel('a', 'gone')]), null);
+  assert.equal(realSourceWords([blog, reel('a'), reel('b', 'gone')]), '2 real sources: one reel only repeats the article.');
   assert.equal(sayingWords(1), 'One link says it');
   assert.equal(sayingWords(5), '5 of your links say it');
 });
