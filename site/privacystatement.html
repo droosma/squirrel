@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eceed0">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101b20">
+  <meta name="description" content="What a Squirrel stores, what leaves its server and how to delete it.">
+  <title>Privacy statement: Squirrel</title>
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <div class="wrap top-row">
+      <a class="brand" href="./"><img src="assets/icon.svg" alt="" width="32" height="32"> Squirrel</a>
+      <nav aria-label="Sections">
+        <ul>
+          <li><a href="./#how">How it works</a></li>
+          <li><a href="./#features">Features</a></li>
+          <li><a href="./#install">Install</a></li>
+          <li><a href="https://github.com/droosma/squirrel">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section>
+      <div class="wrap">
+        <div class="prose">
+          <h1>Privacy statement</h1>
+          <p class="small">Last changed: 27 December 2026</p>
+          <p>Squirrel is free software that people install on their own server. I, Duncan Roosma, make it. I don't run a Squirrel for others, and I get none of your links, notes, keys or usage data.</p>
+          <p><strong>Who is responsible:</strong> the person who runs the Squirrel that you use. That person can read what it stores. Ask that person about your data.</p>
+
+          <h2>What a Squirrel stores, on its own server</h2>
+          <ul>
+            <li>The links that you save, with their title, note and tags, and the text that you share with them.</li>
+            <li>What it reads and makes from them: the web page, its text or transcript, summary, topics and names, claims and research.</li>
+            <li>Your questions, the answers and your reading queue.</li>
+            <li>From your Microsoft or GitHub login: your account id, user name (with Microsoft this is usually your email address) and name. It also keeps these when you sign in without access and ask for it.</li>
+            <li>The Claude token, the login secrets and the Azure Speech key. Those that an admin saves in the app are encrypted in the database. Those that are set at installation, and the copy of the Claude token that Claude Code reads, are files on the server without encryption.</li>
+            <li>Access tokens that you make, only as a hash, with their name and dates.</li>
+            <li>Log files with the addresses of saved links and account ids.</li>
+          </ul>
+          <h3>Cookies and your browser</h3>
+          <ul>
+            <li>One cookie keeps you signed in. It ends after 90 days without a visit, and visits renew it. Signing in and setting up the server use a few short-lived cookies, of at most 24 hours. There are no advertising or tracking cookies.</li>
+            <li>Your browser keeps shares that wait to be sent, drafts, your tags and a few display choices. The browser extension keeps the server address, your tags and saves that wait to be sent.</li>
+          </ul>
+
+          <h2>What leaves the server</h2>
+          <ul>
+            <li><strong>The sites</strong> of the links that you save, and pages that they lead to or that a video or reel names, get a visit from the server.</li>
+            <li><strong>YouTube, Instagram and podcast hosts</strong> give the server details, captions, comments, audio or video of a link. When media is switched on, the server makes a transcript and then deletes the downloaded files.</li>
+            <li><strong>Anthropic (Claude)</strong> gets links, page text, transcripts, titles, notes, tags and your questions, and what was saved before when an answer needs it. This goes through the Claude account of the person who runs the Squirrel. Its program, Claude Code, may also send technical data to Anthropic.</li>
+            <li><strong>Microsoft</strong> and <strong>GitHub</strong> handle the sign-in.</li>
+            <li><strong>GitHub</strong> also gets look-ups of repositories, and of a user name when an admin adds a user. New versions of Squirrel and of the video downloader come from there.</li>
+            <li><strong>Hacker News, arXiv and GitHub</strong> get search words, to find articles and new research sources.</li>
+            <li><strong>Open Library and Google Books</strong> get titles and authors of books, to check them.</li>
+            <li><strong>Microsoft Azure AI Speech</strong> gets audio only when it is switched on. Without it, the audio stays on the server.</li>
+            <li>A program that you give an access token, such as your own Claude Code, can read what you saved.</li>
+          </ul>
+          <p>Those companies and sites follow their own privacy rules.</p>
+
+          <h2>Deleting</h2>
+          <ul>
+            <li>Deleting an item removes the link, the page, its text, summary and claims, and its place in the reading queue. Answers, research, topics and names that were made from it can stay.</li>
+            <li>An admin can remove a user. That removes the user and their links, texts, questions, answers, research, topics and access tokens.</li>
+            <li>Log files and nightly database backups can still hold removed data. Logs rotate each week and eight old ones are kept. The server keeps the last 14 database backups. The person who runs the Squirrel may keep other backups or exports for longer.</li>
+          </ul>
+
+          <h2>This website</h2>
+          <p>This website has no cookies and no statistics. GitHub hosts it and can log your IP address.</p>
+
+          <h2>Questions?</h2>
+          <p>Open an issue at <a href="https://github.com/droosma/squirrel/issues">github.com/droosma/squirrel</a>. Issues are public, so don't put private data in them.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p>Squirrel is a personal open source project under the <a href="https://github.com/droosma/squirrel/blob/main/LICENSE">MIT license</a>.
+        Claude and Claude Code are products of Anthropic.</p>
+      <nav aria-label="Legal">
+        <ul>
+          <li><a href="privacystatement.html">Privacy</a></li>
+          <li><a href="termsofservice.html">Terms</a></li>
+        </ul>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

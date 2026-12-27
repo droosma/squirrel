@@ -1,0 +1,1 @@
+- The website has a privacy statement and terms of service, linked in the footer of every page. (#942)
