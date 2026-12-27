@@ -180,3 +180,10 @@ figcaption { text-align: center; margin-top: 0.75rem; color: var(--muted); font-
 
 footer { border-top: 1px solid var(--border); padding: 1.5rem 0; color: var(--muted); font-size: 0.9rem; }
 footer p { margin: 0; }
+footer ul { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin: 0.5rem 0 0; padding: 0; }
+
+/* Text pages */
+.prose { max-width: 42rem; }
+.prose h2 { margin-top: 2rem; }
+.prose ul { padding-left: 1.25rem; margin: 0 0 1rem; }
+.prose li { margin-bottom: 0.4rem; }
