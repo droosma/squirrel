@@ -47,7 +47,7 @@ public static class LearningPrompt
         part: no, it is only one case or one step of the known one, or the known one is only one case of it.
         related: no, it is about the same subject but gives other advice.
         none: nothing is close; known is then null.
-        When you doubt between same and another answer, give the other answer and set doubt to true.
+        When you hesitate between same and another answer, answer same with that known learning and set doubt to true. Else set doubt to false.
         Give one pair for each new learning. In a pair, new is the id of the new learning (NEW) and known is the id of the known one (KNOWN): copy the value of "id", never the text.
         Return the result only as the structured output.
         """;

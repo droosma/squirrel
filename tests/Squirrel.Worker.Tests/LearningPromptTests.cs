@@ -42,6 +42,7 @@ public class LearningPromptTests
     [InlineData("article-a", "deterministic mechanisms", false)]
     [InlineData("article-a", "deterministic mechanisms", true)]
     [InlineData("article-c", "deterministic enforcement", false)]
+    [InlineData("trap", "make it a hook", false)]
     public void The_pair_of_hard_rules_of_the_fixtures_joins(string article, string words, bool doubt)
     {
         var known = Fixture(article, "k");
@@ -54,6 +55,29 @@ public class LearningPromptTests
 
         Assert.Equal(new LearningDecision(gates.Id, LearningAction.Join, rule.Id), final[0]);
         Assert.All(final.Skip(1), d => Assert.Equal(LearningAction.New, d.Action));
+    }
+
+    [Theory]
+    [InlineData("article-a", "Prune old", "same", LearningAction.Join)]
+    [InlineData("article-c", "Prune outdated", "same", LearningAction.Join)]
+    [InlineData("trap", "memory file under ten lines", "part", LearningAction.New)]
+    public void The_prune_learning_of_the_reel_joins_only_the_articles(string name, string words, string verdict, LearningAction action)
+    {
+        var known = Fixture(name, "k");
+        var fresh = Fixture("reel-a", "n");
+        var slim = With(fresh, "Slim down prompts");
+        var prune = With(known, words);
+
+        var decisions = LearningPrompt.Decisions(Stdout(new { pairs = new[] { Pair(slim.Id, prune.Id, verdict) } }), fresh, known);
+
+        Assert.Equal(new LearningDecision(slim.Id, action, action == LearningAction.New ? null : prune.Id), decisions.Single(d => d.NewId == slim.Id));
+        Assert.All(decisions.Where(d => d.NewId != slim.Id), d => Assert.Equal(LearningAction.New, d.Action));
+    }
+
+    [Fact]
+    public void The_compare_prompt_sends_a_hesitation_to_the_second_call()
+    {
+        Assert.Contains("answer same with that known learning and set doubt to true", LearningPrompt.CompareSystemPrompt);
     }
 
     [Theory]
