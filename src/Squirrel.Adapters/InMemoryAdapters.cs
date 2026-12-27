@@ -32,6 +32,14 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         }
     }
 
+    internal T Locked<T>(Func<Func<string, CaptureItem?>, T> action)
+    {
+        lock (gate)
+        {
+            return action(items.GetValueOrDefault);
+        }
+    }
+
     public Task<CreateResult> CreateIfAbsentAsync(CaptureItem item, CancellationToken cancellationToken)
     {
         lock (gate)

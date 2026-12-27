@@ -8,7 +8,7 @@ namespace Squirrel.Adapters;
 /// </summary>
 public sealed class InMemoryUserDataStore(InMemoryCaptureStore captures, InMemoryKnowledgeStore knowledge, InMemoryReadingQueueStore readingQueue,
     InMemoryAskStore asks, InMemoryResearchStore research,
-    InMemoryAccessTokenStore tokens, InMemoryProcessingQueue? queue) : IUserDataStore
+    InMemoryAccessTokenStore tokens, InMemoryLearningStore learnings, InMemoryProcessingQueue? queue) : IUserDataStore
 {
     public async Task DeleteAllAsync(ItemOwner owner, CancellationToken ct)
     {
@@ -32,6 +32,7 @@ public sealed class InMemoryUserDataStore(InMemoryCaptureStore captures, InMemor
         var (researchIds, messageIds, questionIds) = research.DeleteOwner(graph);
         readingQueue.DeleteOwner(owner);
         tokens.DeleteOwner(owner);
+        learnings.DeleteOwner(graph);
         queue?.Remove(message => message.Kind switch
         {
             null => itemIds.Contains(message.ItemId),

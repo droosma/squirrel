@@ -54,6 +54,16 @@ public class InMemoryRecallStoreTests : RecallStoreContract
     }
 }
 
+public class InMemoryLearningStoreTests : LearningStoreContract
+{
+    protected override Task<LearningStores> EmptyStoresAsync(TimeProvider time)
+    {
+        var items = new InMemoryCaptureStore();
+        var knowledge = new InMemoryKnowledgeStore(items);
+        return Task.FromResult(new LearningStores(items, knowledge, new InMemoryLearningStore(items, knowledge, time)));
+    }
+}
+
 public class InMemoryReadingQueueStoreTests : ReadingQueueStoreContract
 {
     protected override Task<QueueStores> EmptyStoresAsync(TimeProvider time)
@@ -139,7 +149,8 @@ public class InMemoryUserDataStoreTests : UserDataStoreContract
         return Task.FromResult(new UserDataStores(provider.GetRequiredService<IUserDataStore>(), provider.GetRequiredService<ICaptureStore>(),
             provider.GetRequiredService<IContentStore>(), provider.GetRequiredService<IStepStore>(), provider.GetRequiredService<IKnowledgeStore>(),
             provider.GetRequiredService<IReadingQueueStore>(), provider.GetRequiredService<IAskStore>(), provider.GetRequiredService<IResearchStore>(),
-            provider.GetRequiredService<IAccessTokenStore>(), provider.GetRequiredService<IProcessingQueue>()));
+            provider.GetRequiredService<IAccessTokenStore>(), provider.GetRequiredService<IProcessingQueue>())
+        { Learnings = provider.GetRequiredService<ILearningStore>() });
     }
 }
 

@@ -148,7 +148,7 @@ public class FoundItemsTests
     {
         var reel = await SaveAsync("reel", Reel);
         var users = new InMemoryUserDataStore(items, knowledge, readingQueue, new InMemoryAskStore(time), new InMemoryResearchStore(time),
-            new InMemoryAccessTokenStore(), queue);
+            new InMemoryAccessTokenStore(), new InMemoryLearningStore(items, knowledge, time), queue);
         Task? delete = null;
         var store = DispatchProxy.Create<ICaptureStore, BeforeCreate>();
         ((BeforeCreate)store).Inner = items;
