@@ -116,6 +116,8 @@ async function showTopic(topicId) {
     return;
   }
   $('topic-name').textContent = topic.name;
+  $('topic-learned').firstElementChild.href = `/learned.html?topicId=${encodeURIComponent(topic.id)}`;
+  $('topic-learned').hidden = false;
   const titles = new Map(topic.items.map((item) => [item.id, item.title]));
   $('topic-digest').textContent = topic.digest ?? 'No digest yet. Press Build digest on the topics page.';
   $('topic-items').replaceChildren(...topic.items.map((item) => {
@@ -165,7 +167,7 @@ function showResearchViews(topic, researchId) {
 
   function route() {
     const talk = new URLSearchParams(location.search).get('view') === 'chat';
-    for (const part of [$('all-topics'), $('research'), $('topic-lists'), dock]) part.hidden = talk;
+    for (const part of [$('all-topics'), $('topic-learned'), $('research'), $('topic-lists'), dock]) part.hidden = talk;
     $('research-chat').hidden = !talk;
     showReading();
     if (talk) {

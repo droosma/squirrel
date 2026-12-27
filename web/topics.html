@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="/squirrel.css">
   <link rel="stylesheet" href="/scene.css">
   <link rel="stylesheet" href="/research.css">
+  <link rel="stylesheet" href="/learnings.css">
   <script type="module" src="/topics.js"></script>
 </head>
 <body>
@@ -30,6 +31,10 @@
   <main>
     <p id="banner" class="banner" hidden></p>
     <section id="topic-list">
+      <nav class="seg3" aria-label="Show">
+        <a class="key quiet" href="/topics.html" aria-current="true">Topics</a>
+        <a class="key quiet" href="/learned.html">Learnings</a>
+      </nav>
       <div class="saved-head">
         <h1>Topics</h1>
         <div class="head-actions">
@@ -42,6 +47,7 @@
     </section>
     <section id="topic-page" hidden>
       <p id="all-topics"><a href="/topics.html">All topics</a></p>
+      <p id="topic-learned" hidden><a class="key quiet">What this topic taught you</a></p>
       <h1 id="topic-name" class="topic-only"></h1>
       <p id="topic-meta" class="meta topic-only"></p>
       <div id="research" hidden></div>
