@@ -21,6 +21,8 @@ export const startExport = (password) => call(EXPORT_URL, 'POST', { password });
 export const UPDATE_URL = '/api/update';
 export const UPDATE_POLL_MS = 3000;
 export const UPDATE_SILENCE_MS = 5 * 60_000;
+/** The most that one failed request adds to the silence: a longer gap is a device that slept, not a page that asked. */
+export const UPDATE_GAP_MS = 30_000;
 export const readUpdate = () => call(UPDATE_URL);
 export const startUpdate = () => call(UPDATE_URL, 'POST');
 
@@ -119,19 +121,25 @@ export async function healthy() {
 
 /**
  * Asks for the update every 3 seconds until it no longer runs. The server restarts meanwhile, so a failed request is
- * normal. Returns the last { status, body }: 200 with the ended update, 401, 403, or 0 after 5 minutes without an answer.
+ * normal. Returns the last { status, body }: 200 with the ended update, 401, 403, or 0 after 5 minutes of asking without an
+ * answer.
  */
 export async function followUpdate({ read = readUpdate, wait = sleep, now = () => Date.now() } = {}) {
-  let heard = now();
+  let failedAt = null;
+  let silence = 0;
   for (;;) {
     await wait(UPDATE_POLL_MS);
     const { status, body } = await read();
     if (status === 401 || status === 403) return { status, body };
     if (status === 200 && body?.state) {
       if (body.state !== 'running') return { status, body };
-      heard = now();
-    } else if (now() - heard >= UPDATE_SILENCE_MS) {
-      return { status: 0, body: null };
+      failedAt = null;
+      silence = 0;
+    } else {
+      const at = now();
+      if (failedAt !== null) silence += Math.min(at - failedAt, UPDATE_GAP_MS);
+      failedAt = at;
+      if (silence >= UPDATE_SILENCE_MS) return { status: 0, body: null };
     }
   }
 }

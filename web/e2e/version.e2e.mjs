@@ -212,22 +212,23 @@ test('a refused update says why; a release that is no longer newer shows as up t
   await p.waitFor(`document.getElementById('version-reason').textContent === 'This server cannot update itself from the app.'`);
   assert.equal(await state(), 'Version 0.24.0 is ready');
   Object.assign(mock.state.update, { latest: '0.23.0', available: false });
+  await p.evaluate(`document.getElementById('update-now').focus()`);
   await openDialog();
   await confirm();
   await says('Squirrel 0.23.0 is up to date');
   assert.equal(await visible('update-now'), false);
+  assert.equal(await focused(), 'version-heading');
 });
 
 test('after 5 minutes without an answer the page stops asking and says so', async () => {
   Object.assign(mock.state, { updateMs: 600000, updateAwayMs: 600000 });
   await open();
   await says('Version 0.24.0 is ready');
-  await p.evaluate(`(() => { const real = Date.now.bind(Date); window.ahead = 0; Date.now = () => real() + window.ahead; })()`);
+  // The clock and the waits of the page run 100 times as fast: 5 minutes of asking take 3 seconds.
+  await p.evaluate(`(() => { const real = Date.now.bind(Date), later = window.setTimeout.bind(window), from = real(); Date.now = () => from + (real() - from) * 100; window.setTimeout = (run, ms) => later(run, ms / 100); })()`);
   await openDialog();
   await confirm();
-  await says('Updating\u2026');
-  await p.evaluate(`window.ahead = 6 * 60_000`);
-  await says('The server has not answered for 5 minutes. Load this page again later.');
+  await says('The server has not answered for 5 minutes. Load this page again later.', 60000);
 });
 
 test('an admin who loses the role during the update gets the refusal', async () => {

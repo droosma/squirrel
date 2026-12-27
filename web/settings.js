@@ -301,6 +301,7 @@ function showVersion({ text, reason = '', offer = false }, notesUrl) {
   if ($('version-state').textContent !== text) $('version-state').textContent = text;
   $('version-reason').textContent = reason;
   $('version-reason').hidden = !reason;
+  if (!offer && $('version-offer').contains(document.activeElement)) $('version-heading').focus();
   $('version-offer').hidden = !offer;
   if (offer) $('version-notes').href = notesUrl;
 }
