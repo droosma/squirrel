@@ -12,6 +12,7 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
     public const int MaxClaims = 10;
     public const int MaxTotalLength = 80_000;
     private const int MinTitleStart = 4;
+    private const int MinTellingWords = 2;
 
     /// <param name="research">The research; only items that its owner can see are read.</param>
     /// <param name="withRecall">A run also searches for items outside the topic. A chat turn does not.</param>
@@ -28,12 +29,15 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
         }
 
         string[] questions = [research.Question, turnQuestion ?? ""];
-        var named = new bool[chosen.Count];
+        var names = new string?[chosen.Count];
         for (var i = 0; i < chosen.Count; i++)
         {
             string?[] titles = [chosen[i].DisplayTitle, chosen[i].Title, await content.ReadAsync(chosen[i].Id, Artifacts.Title, ct)];
-            named[i] = questions.Any(q => Names(q, chosen[i].Url, titles));
+            names[i] = questions.Select(q => NameIn(q, chosen[i].Url, titles)).MaxBy(n => n?.Length ?? 0);
         }
+
+        // A name that is only a piece of the longer name of another item does not count.
+        var named = names.Select(n => n is not null && !names.Any(other => other is not null && other.Length > n.Length && other.Contains(n, StringComparison.Ordinal))).ToArray();
 
         var left = MaxTotalLength;
         string? Cut(string? value)
@@ -120,36 +124,44 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
         return sources.OfType<ResearchSource>().Select(s => s.Id == single ? s with { NamedByQuestion = true } : s).ToList();
     }
 
-    /// <summary>The question holds the address of the item, a whole part of one of its titles, or the first words of one.</summary>
-    private static bool Names(string question, string? url, IEnumerable<string?> titles)
+    /// <summary>
+    /// What of the question names the item: its address, or else the longest words of one of its titles that the question holds, with a space at
+    /// each end. Those are a part that no part as long or longer is missing next to, or the first words of a title. Null when the question does not name it.
+    /// </summary>
+    private static string? NameIn(string question, string? url, IEnumerable<string?> titles)
     {
         var address = Scheme().Replace(url ?? "", "").TrimEnd('/');
         if (address.Length > 0 && Regex.IsMatch(question, $@"(?<![\w\-.])(?:www\.)?{Regex.Escape(address)}/?(?![\w\-/%=&#]|[.?]\w)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
         {
-            return true;
+            return address;
         }
 
-        var asked = $" {string.Join(' ', Words(question))} ";
-        bool Asked(IEnumerable<string> words) => asked.Contains($" {string.Join(' ', words)} ", StringComparison.OrdinalIgnoreCase);
+        var asked = Phrase(Words(question));
+        bool Asked(IEnumerable<string> words) => asked.Contains(Phrase(words), StringComparison.Ordinal);
 
+        var found = new List<string>();
         foreach (var title in titles)
         {
+            var parts = TitleSeparator().Split(title ?? "").Select(Words).Where(part => part.Count > 0).ToList();
+            var missing = parts.Where(part => !Asked(part)).Select(part => part.Count).DefaultIfEmpty(0).Max();
             // One word is too common to name an item.
-            if (TitleSeparator().Split(title ?? "").Select(Words).Any(part => part.Count > 1 && Asked(part)))
-            {
-                return true;
-            }
+            found.AddRange(parts.Where(part => part.Count > Math.Max(1, missing) && Asked(part)).Select(Phrase));
 
-            var words = Words(title ?? "");
-            if (words.Count >= MinTitleStart && Asked(words.Take(MinTitleStart)))
+            var start = Words(title ?? "").Take(MinTitleStart).ToList();
+            if (start.Count == MinTitleStart && start.Count(Telling) >= MinTellingWords && Asked(start))
             {
-                return true;
+                found.Add(Phrase(start));
             }
         }
 
-        return false;
+        return found.MaxBy(phrase => phrase.Length);
     }
+
+    private static string Phrase(IEnumerable<string> words) => $" {string.Join(' ', words).ToLowerInvariant()} ";
+
+    /// <summary>A word that says what a title is about, and not only how a question starts.</summary>
+    private static bool Telling(string word) => word.ToLowerInvariant() is var lower && !AskAnswerJob.StopWords.Contains(lower) && lower is not ("best" or "way");
 
     private static List<string> Words(string text) => Word().Matches(text).Select(m => m.Value).ToList();
 
