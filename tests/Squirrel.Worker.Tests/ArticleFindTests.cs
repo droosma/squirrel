@@ -419,6 +419,49 @@ public class ArticleFindTests
         Assert.Equal(("confirmed", Post), (found.Status, found.Url));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_first_host_keeps_the_requests_for_its_blog_and_feed(bool heardUsesSix)
+    {
+        if (heardUsesSix)
+        {
+            Busy("claw.dev");
+        }
+        else
+        {
+            web.Unresolved.Add("claw.dev");
+        }
+
+        string[] sites = heardUsesSix ? ["unrelated-one.com", "unrelated-two.com", "unrelated-three.com"]
+            : ["unrelated-one.com", "unrelated-two.com", "unrelated-three.com", "unrelated-four.com", "unrelated-five.com", "unrelated-six.com"];
+        foreach (var host in sites.Concat(["claudecode.dev", "anthropic.dev", "code.dev"]))
+        {
+            web.Html($"https://{host}/", "<html></html>");
+        }
+
+        web.Place(Feed);
+        web.Html(Article, Fixture("page.html"));
+
+        var found = Assert.Single(Results(await RunAsync(new Claude(), Measured(sites: sites) with { Names = ["Claude", "Claude Code", "Code"] })));
+
+        Assert.Equal(("confirmed", Article), (found.Status, found.Url));
+        Assert.Contains("https://claude.dev/rss.xml", web.Requests);
+    }
+
+    [Fact]
+    public async Task Equal_hosts_come_from_the_articles_in_turns_whatever_their_better_hosts()
+    {
+        web.HackerNews("""{"hits":[]}""");
+
+        await RunAsync(new Claude(),
+            Clue(["a1.com", "a2.com", "a3.com"], ["words"]),
+            new ArticleClue("Widgets", "", ["b1.com"], [], [], ["x.dev"], []));
+
+        var named = Queries().Where(q => q.EndsWith(".com", StringComparison.Ordinal)).ToList();
+        Assert.Equal(["a1.com", "b1.com", "a2.com"], named.Take(3));
+    }
+
     [Fact]
     public async Task Parked_made_hosts_leave_requests_for_a_named_site()
     {

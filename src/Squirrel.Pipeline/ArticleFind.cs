@@ -338,17 +338,25 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
     {
         var order = ByFit(heard, made, named);
         var guessed = made.SelectMany(h => h).ToHashSet(StringComparer.Ordinal);
-        // A made host that comes before the first named site leaves requests for that site.
+        // A made host that comes before the first named site leaves requests for that site. The first host in the order leaves none.
+        SiteRead? first = null;
         bool Owes(string host)
         {
             var at = order.IndexOf(host);
-            return guessed.Contains(host) && !order.Take(at).Any(search.Unheard.Contains) && order.Skip(at + 1).Any(search.Unheard.Contains);
+            return guessed.Contains(host) && host != first?.Host && !order.Take(at).Any(search.Unheard.Contains) && order.Skip(at + 1).Any(search.Unheard.Contains);
         }
 
         var reads = order.Where(h => !search.Sites.ContainsKey(h)).Select(h => new SiteRead(h, guessed.Contains(h))).ToList();
         foreach (var read in reads)
         {
-            await ReadSiteAsync(search, read, Owes(read.Host) ? NamedSiteRequests : 0, StartPageAsync, cancellationToken);
+            // The start pages of worse hosts leave the first host the requests for its blog and feed.
+            var kept = first is null ? 0
+                : Math.Max(first.Feeds.Count == 0 ? NamedSiteRequests - 1 : first.Feeds.Count, Owes(read.Host) ? NamedSiteRequests : 0);
+            await ReadSiteAsync(search, read, kept, StartPageAsync, cancellationToken);
+            if (first is null && !read.Closed)
+            {
+                first = read;
+            }
         }
 
         foreach (var read in reads)
@@ -399,7 +407,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         IReadOnlyList<IReadOnlyList<string>> named)
     {
         var fits = new Dictionary<string, (int Group, int Distance)>(StringComparer.Ordinal);
-        var lists = heard.Select((hosts, article) => (IReadOnlyList<string>)hosts.Concat(made[article]).Concat(named[article]).ToList()).ToList();
+        var lists = heard.Select((hosts, article) => hosts.Concat(made[article]).Concat(named[article]).Distinct(StringComparer.Ordinal).ToList()).ToList();
         for (var article = 0; article < lists.Count; article++)
         {
             var parts = heard[article].Select(Parts).Where(p => p.Name.Length > 0).ToList();
@@ -416,7 +424,11 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
             }
         }
 
-        return InTurns(lists).Distinct(StringComparer.Ordinal).OrderBy(h => fits[h]).ToList();
+        // The turns are taken inside each group of equal fit, so that the better hosts of an article do not move its other ones back.
+        return fits.Values.Distinct().Order()
+            .SelectMany(fit => InTurns(lists.Select(list => list.Where(h => fits[h] == fit).ToList())))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
     }
 
     private static IEnumerable<string> InTurns(IEnumerable<IReadOnlyList<string>> lists)
