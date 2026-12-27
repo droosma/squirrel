@@ -186,6 +186,7 @@ public sealed class GitHubClient(HttpClient http, GitHubOptions options, TimePro
 /// <summary>
 /// Links step (D59): finds the repository behind "comment X and I'll send you the link" posts. Reads only the stored text, sends nothing to Instagram.
 /// A repository named in the caption and found by the GitHub API is confirmed, also when found by "Owner's repo-name". A repository of a named author whose name is a word of the caption is confirmed.
+/// A repository found by the name in one page keyword is a guess.
 /// The caption is untrusted: no Claude call, and only safe characters reach a search query. A GitHub error gives a done step without links.
 /// </summary>
 public sealed partial class GitHubLinks(IGitHubClient github) : IHandler
@@ -196,7 +197,6 @@ public sealed partial class GitHubLinks(IGitHubClient github) : IHandler
     private const int MaxAuthorMatches = 3;
     private const int MaxKeywordCandidates = 3;
     private const int MaxKeywords = 20;
-    private const int MinKeywordStars = 50;
 
     private static readonly HashSet<string> StopWords = new(
         ["the", "a", "an", "and", "or", "of", "to", "in", "on", "it", "is", "this", "that", "my", "our", "your", "his", "her", "its", "new", "open", "source", "open-source", "free", "design", "project", "repo", "tool", "here", "there", "let", "what", "who", "me", "you", "i", "we"],
@@ -211,7 +211,7 @@ public sealed partial class GitHubLinks(IGitHubClient github) : IHandler
 
     public string Name => "GitHubLinks";
 
-    public string Version => "6";
+    public string Version => "7";
 
     public string Configuration => "links=2";
 
@@ -322,7 +322,7 @@ public sealed partial class GitHubLinks(IGitHubClient github) : IHandler
             && (await github.SearchReposAsync($"{name} in:name", 5, cancellationToken))
                 .FirstOrDefault(r => r.FullName.Split('/')[^1].Equals(name, StringComparison.OrdinalIgnoreCase)) is { } match)
         {
-            Add(links, match, match.Stars >= MinKeywordStars ? LinkStatus.Confirmed : LinkStatus.Guess);
+            Add(links, match, LinkStatus.Guess);
         }
     }
 

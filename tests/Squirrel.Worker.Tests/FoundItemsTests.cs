@@ -346,6 +346,23 @@ public class FoundItemsTests
         Assert.Equal([Repo], found.Select(f => f.Url));
     }
 
+    [Fact]
+    public async Task A_repository_named_by_one_page_keyword_makes_no_item()
+    {
+        var reel = await SaveAsync("reel", Reel);
+        var github = new GitHubLinksTests.StubGitHub(matches: [new GitHubRepo("x-raizor/Efficiency", "https://github.com/x-raizor/Efficiency", 500)]);
+        var context = new PipelineContext(reel with { SourceType = SourceTypes.Instagram })
+        {
+            Text = "Instagram reel by someone\n\n20 free Google AI plugins",
+            Page = new FetchedPage(new Uri(Reel), "text/html", "<meta name=\"keywords\" content=\"claude code, google ai plugins, productivity, efficiency, developers\">"),
+        };
+        await new GitHubLinks(github).RunAsync(context, Ct);
+
+        Assert.Equal(LinkStatus.Guess, Assert.Single(context.Links!).Status);
+        Assert.Empty(await RunAsync(reel with { Links = context.Links }));
+        Assert.Equal(1, await CountAsync());
+    }
+
     [Theory]
     [InlineData("https://example.com/article")]
     [InlineData("https://github.com/some/repository")]

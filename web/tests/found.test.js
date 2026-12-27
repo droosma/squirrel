@@ -32,6 +32,16 @@ test('linksBesideTools: a repository of a tool is not listed again', () => {
   assert.equal(linksBesideTools({ links }).length, 2);
 });
 
+test('linksBesideTools: a confirmed tool hides a guess link, a guessed tool does not', () => {
+  const links = [
+    { url: 'https://github.com/x/efficiency', status: 'guess', title: 'x/efficiency' },
+    { url: 'https://github.com/o/other', status: 'confirmed', title: 'o/other' },
+  ];
+  const tool = (status) => [{ name: 'A', status, url: repo, title: 'o/r' }];
+  assert.deepEqual(linksBesideTools({ links, tools: tool('confirmed') }).map((l) => l.title), ['o/other']);
+  assert.equal(linksBesideTools({ links, tools: tool('guess') }).length, 2);
+});
+
 test('foundViaOf: the badge goes to the source item', () => {
   assert.deepEqual(foundViaOf({ foundVia: { id: 'a b', title: 'Reel' } }), { href: '/index.html?item=a%20b', label: 'found via Reel' });
   assert.equal(foundViaOf({ foundVia: { id: 'a', title: null } }).label, 'found via another item');

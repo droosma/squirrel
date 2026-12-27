@@ -17,11 +17,13 @@ export function toolsOf(item) {
     });
 }
 
-/** The links of the item that no tool shows already. GitHub names ignore case, so the comparison does too. */
+/** The links of the item that no tool shows already; a confirmed tool also hides each guess. GitHub names ignore case, so the comparison does too. */
 export function linksBesideTools(item) {
   const key = (url) => url.toLowerCase().replace(/\/+$/, '');
-  const shown = new Set(toolsOf(item).filter((t) => t.url).map((t) => key(t.url)));
-  return linksOf(item).filter((l) => !shown.has(key(l.url)));
+  const tools = toolsOf(item).filter((t) => t.url);
+  const shown = new Set(tools.map((t) => key(t.url)));
+  const confirmed = tools.some((t) => !t.guess);
+  return linksOf(item).filter((l) => !shown.has(key(l.url)) && !(confirmed && l.status === 'guess'));
 }
 
 /** The page of one item. */
