@@ -64,7 +64,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
                     scores.AddRange(await ScoreAsync(one, run, cases, texts, outcomes, matches, claude, ct));
                 }
             }
-            catch (CaseStopped stop)
+            catch (Exception stop) when (stop is CaseStopped or InvalidOperationException && !ct.IsCancellationRequested)
             {
                 stopped = $"Stopped at run {run}: {stop.Message}";
             }
