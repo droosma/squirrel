@@ -234,6 +234,28 @@ test('after a lost merge answer, a reload and a second try both say that the acc
   }
 });
 
+test('after a lost merge answer, Leave it says what happened and never that nothing was moved', async () => {
+  for (const [leaving, prepare, words, logins] of [
+    ['204', () => {}, 'Your accounts are together. You can sign in with both.', ['GitHub', 'Microsoft']],
+    ['no-offer', () => p.evaluate(`window.fetch = (url, options) => url === '/api/logins/merge' && options.method === 'DELETE' ? Promise.resolve(new Response('{"error":"no-offer"}', { status: 404 })) : window.fetchBefore(url, options)`), 'Your accounts are together. You can sign in with both.', ['GitHub', 'Microsoft']],
+    ['failed read', () => p.evaluate(`window.fetch = (url, options) => url === '/api/logins' ? Promise.resolve(new Response('', { status: 500 })) : window.fetchBefore(url, options)`), 'The offer has ended. Load this page again.', ['GitHub (off)']],
+  ]) {
+    mock.state.logins = [login('github', 'sample-user', true)];
+    mock.state.loginOffer = offer();
+    await open('?login=offer');
+    await offerShows();
+    await loseMergeAnswer();
+    await enter('Bring together');
+    await says('logins-result', 'The server did not answer.');
+    await prepare();
+    await enter('Leave it');
+    await says('logins-result', words);
+    assert.equal(await visible('login-offer'), false, leaving);
+    assert.equal(await focused(), 'logins-heading', leaving);
+    assert.deepEqual(await rows(), logins, leaving);
+  }
+});
+
 test('a failed read of the offer keeps it for a reload', async () => {
   for (const status of [500, 503]) {
     mock.state.loginOffer = offer();
@@ -261,6 +283,7 @@ test('a refused add and remove say why', async () => {
   await enter('Remove Microsoft');
   await answer('remove');
   await says('logins-result', 'You are offline.');
+  assert.equal(await focused(), 'logins-heading');
   mock.state.offline = false;
 
   mock.state.logins.pop();
@@ -268,6 +291,7 @@ test('a refused add and remove say why', async () => {
   mock.state.providers = ['github'];
   await enter('Add Microsoft');
   await says('logins-result', 'This provider is not on.');
+  assert.equal(await focused(), 'logins-heading');
 });
 
 test('a failed read, a failed Leave it and an offer that ended meanwhile say why', async () => {
@@ -278,6 +302,7 @@ test('a failed read, a failed Leave it and an offer that ended meanwhile say why
   await enter('Leave it');
   await says('logins-result', 'Test failure.');
   assert.equal(await visible('login-offer'), true);
+  assert.equal(await focused(), 'login-leave');
   mock.state.loginsFail = 0;
   mock.state.loginOffer = null;
   await enter('Bring together');
