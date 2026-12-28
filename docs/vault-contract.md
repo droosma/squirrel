@@ -48,7 +48,7 @@ Two names are equal when they are equal without regard to case (`StringComparer.
 
 **The first name stays.** When the title, text or name of a node changes, its note keeps its name, so that links and the text of the user stay in place. `aliases` then holds the present title, text or name (step 1 applied), when the name that it gives (steps 1 to 7, without a number) differs from the name of the note without its number. Else `aliases` is `[]`.
 
-A note that the user moves or renames is found by its id in OneDrive. Its new name is kept, and the other notes link to that name.
+A note that the user moves or renames is found by its id in OneDrive. Its new name is kept. A rename alone starts no write: Squirrel reads the present names when it next has a note to write, and then also writes each note that links to the renamed one, with the new name (pipeline contract, "Vault sync").
 
 ## Properties
 
@@ -79,7 +79,7 @@ The text follows the properties without an empty line. Its blocks have one empty
 
 **Extract kinds** (`ExtractKinds`) become a property and a section by their entry in the list. The property (`NoteProperty`) holds the texts of the entries as quoted values, after `names`; the section is `## <Label>` with `- text` (`- text: detail` with a detail) and the quote as `  > `. Kinds are in the order of the list, entries in the order of their `position`. A kind with no entry has no property and no section.
 
-**Text from pages, models and users** (the note, summary, `why`, `how`, quote, digest and extract entries) must break no link, no property and not the line. CR and CRLF become LF, a tab becomes a space, and other control characters are removed. Lines are trimmed at the end, and more than one empty line becomes one. Only the note and the summary keep their line ends; the others are one line. Then each `\`, backtick, `[`, `]`, `#`, `<`, `$` and `~`, and each `%` that is next to another `%`, gets a `\` in front. A line of only `-`, `=`, `*`, `_` and spaces gets a `\` in front.
+**Text from pages, models and users** (the note, summary, `why`, `how`, quote, digest and extract entries) must break no link, no property and not the line. CR and CRLF become LF, a tab becomes a space, and other control characters are removed. Lines are trimmed at the end, and more than one empty line becomes one. Only the note and the summary keep their line ends; the others are one line. A URL is `http://` or `https://`, in any case, and all that follows up to white space, `<` or `>`. Then, outside a URL, each `\`, backtick, `[`, `]`, `#`, `<`, `$` and `~`, and each `%` that is next to another `%`, gets a `\` in front. A URL gets no `\`: `#` and `~` stay, each `[`, `]`, backtick, `$` and `\` is written `%5B`, `%5D`, `%60`, `%24` and `%5C`, and each `%` that is next to another `%` is written `%25`. A line of only `-`, `=`, `*`, `_` and spaces gets a `\` in front.
 
 ## The line
 
@@ -101,7 +101,7 @@ A write keeps everything from the start of the line to the end of the file, byte
 | `yours` | The line is gone | It writes nothing and does not delete the note. It looks again when it next has something to write: with the line back, the note is `synced` |
 | `gone` | The node is gone (a deleted link or topic, a learning that joined another one, an entity that no longer gets a note) and the user wrote in the note | It adds one line, as the first line of the text, and does not write the note again |
 
-When the node is gone and the user did not write in the note, Squirrel deletes the note (OneDrive keeps it in its recycle bin). When the user deletes a note, Squirrel writes it again only after its node changes. A node that comes back makes its `gone` note `synced`.
+A note without the line is `yours`, also when its node is gone: Squirrel looks for the line first, and leaves such a note alone. When the node is gone, the note has the line and the user did not write in it, Squirrel deletes the note (OneDrive keeps it in its recycle bin). When the user deletes a note, Squirrel writes it again only after its node changes. A node that comes back makes its `gone` note `synced`.
 
 The added line of a `gone` note has its own empty line after it. `<word>` is `link`, `learning`, `topic` or `name` (also for a creator):
 
@@ -117,7 +117,7 @@ The graph, of one user:
 
 | Node | Values |
 |---|---|
-| Item `10000000-0000-4000-8000-000000000001` | `instagram`, `https://www.instagram.com/reel/EXAMPLE1/`, title `Aiden Johnston on rules that Claude cannot skip`, `capturedAt` `2026-12-19T10:00:00.000Z`, note `Try the hook idea.`, summary `A reel about an article on hooks in Claude Code.`, tags `ai-coding`, `claude code` |
+| Item `10000000-0000-4000-8000-000000000001` | `instagram`, `https://www.instagram.com/reel/EXAMPLE1/`, title `Aiden Johnston on rules that Claude cannot skip`, `capturedAt` `2026-12-19T10:00:00.000Z`, note `Try the hook idea: https://example.com/hooks#stop-hook`, summary `A reel about an article on hooks in Claude Code.`, tags `ai-coding`, `claude code` |
 | Item `10000000-0000-4000-8000-000000000002` | `web`, `https://example.com/rethinking-claude-code`, title `Rethinking Claude Code best practices`, `capturedAt` `2026-12-19T09:00:00.000Z`, no note, summary `The author moves rules from the instructions into hooks.`, tags `ai-coding` |
 | Edge `mentions` | Item 1 to item 2 |
 | Learning `20000000-0000-4000-8000-000000000001` | `Enforce hard rules with deterministic mechanisms`; why `A written instruction can be forgotten; a hook cannot.`; how `Add a deny rule or a Stop hook that runs the check.`; not ticked; sources: item 2 (original, quote `If a rule must always hold, make it a hook.`) and item 1 (no quote) |
@@ -144,7 +144,7 @@ tags: [ai-coding, claude-code]
 aliases: []
 squirrel_id: "10000000-0000-4000-8000-000000000001"
 ---
-> Try the hook idea.
+> Try the hook idea: https://example.com/hooks#stop-hook
 
 A reel about an article on hooks in Claude Code.
 

@@ -42,6 +42,8 @@ The configuration key `OneDrive:ClientId` names the app at Microsoft. Without it
 | `sign-in-refused` | `not-connected` or `connected` | The user refused at Microsoft | Connect again |
 | `sign-in-expired` | `not-connected` or `connected` | The code ran out | Connect again |
 
+The connection stores its own trouble (the first five codes). The host keeps the result of a failed sign-in (`sign-in-refused`, `sign-in-expired`) apart from it, in memory, until the next sign-in starts, `DELETE` or a restart. While the host keeps it, `trouble` shows it. It changes nothing in the connection: a connection that `signed-out` or `refused` stopped stays stopped.
+
 ### GET /api/settings/onedrive (v28)
 
 200 with the OneDrive shape. It makes no call to Microsoft.
@@ -73,7 +75,7 @@ Forgets the token, ends a sign-in and stops the runs. The notes stay in the OneD
 |---|---|---|
 | 202 | A run is queued or waits already | the OneDrive shape |
 | 409 | No connection | `not-connected` |
-| 409 | `trouble` is `signed-out` or `refused` | `sign-in-needed` |
+| 409 | The connection is stopped by `signed-out` or `refused`, also while `trouble` shows a failed sign-in | `sign-in-needed` |
 
 ## What is new in v27
 

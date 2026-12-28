@@ -771,17 +771,21 @@ The job kind `vault-sync` keeps the notes of `docs/vault-contract.md` in the One
 
 It is a kind job: it has no item, no step history and no follow-up. It makes no model call.
 
-**When.** A worker that serves lane `knowledge` queues it every 5 minutes for each connected user whose graph or format version changed since the last run that ended with nothing left to write, and for a user whose last run left something: a link that is held back, a note that changed twice, or `full`, `busy` or `out-of-reach`. A finished sign-in and `POST /api/settings/onedrive/sync` queue it too. A user has at most one waiting job.
+**When.** A worker that serves lane `knowledge` queues it every 5 minutes for each connected user whose graph or format version changed since the last run that ended with nothing left to write, and for a user whose last run left something: a link that is held back, a note that changed twice, a write that OneDrive did not confirm, or `full`, `busy` or `out-of-reach`. A finished sign-in and `POST /api/settings/onedrive/sync` queue it too. A user has at most one waiting job.
 
-**Run.** Without a connection, or with `signed-out` or `refused`, complete the job and do no work. Else read the graph of the user (only that user's), make the notes (`VaultWriter`), and write each note whose part above the line differs from the one that was written last. A run with no note to write makes no request to Microsoft.
+**Run.** Without a connection, or with `signed-out` or `refused`, complete the job and do no work. Else read the graph of the user (only that user's), make the notes (`VaultWriter`). A note is due when its part above the line differs from that of its last confirmed write, or when it has a pending write; a node that is gone is due too. A run with no due note makes no request to Microsoft. Else the run first reads the present names (below), makes the notes again with these names, and writes each due note.
+
+- **Present names.** The run lists the folder of Squirrel and the folders in it, and asks by OneDrive id for each stored note that it did not see there. It stores each new name before it makes the notes again. So each note that links to a renamed note has other bytes than at its last write, and is due. A rename alone queues no run: Squirrel sees it in the next run that has a due note.
 
 - A run writes at most 200 notes, then queues the next run. So a long first fill lets other jobs pass, and a restart goes on where it was. No note is made twice.
 - The first fill writes links and their learnings first, newest first.
 - A new link waits until the step `learnings` is done for it or its status is final, and at most 15 minutes after `receivedAt`.
-- For each note Squirrel stores its node, name, OneDrive id, ETag, the hash of the written part, the format version and the state. It stores the hash before the upload, so a write whose answer is lost is recognised later and not repeated as a new note.
+- For each note Squirrel stores its node, name, OneDrive id, ETag, the format version, the state, and two hashes of the part above the line: that of the last confirmed write and that of a pending write.
+- Before an upload it stores the pending hash. When OneDrive confirms the write, that hash becomes the confirmed one, with the id and the ETag, and no write is pending. A write that failed, or a worker that stopped, leaves the pending hash, so each later run does this note again until OneDrive confirms it.
+- A pending new note has no OneDrive id, and its answer can be lost. So the run first looks for a file with its name in its folder. When the hash of that file is the pending one, the file is this note: the write counts as confirmed. No second note is made.
 - An existing note is written with `If-Match`. When OneDrive says that it changed: read it, merge as the vault contract says, and write with the new ETag. When it changed again, the next run does this note.
-- When the note is not there (the user deleted it), write it again only when its node changed since the last write.
-- For a node that is gone, read the note: delete it (with `If-Match`) when the user did not write in it, else write it as `gone`.
+- When the note is not there (the user deleted it), write it again only when its node changed since the last confirmed write.
+- For a node that is gone, read the note. Without the line it is `yours`: leave it. Else delete it (with `If-Match`) when the user did not write in it, else write it as `gone`.
 
 **Failure.** `signed-out` and `refused` stop the runs of the user until a new sign-in. `full`, `busy` (not before the time that Microsoft gave) and `out-of-reach` are tried again by a later run. Each of these completes the job, stores the trouble and counts no attempt. A run that ends without one clears the trouble. Another error follows "Worker rules": retry with back-off, then poison. No failure changes an item or stops another job. No token, code or download address is in a log, a trace, an error or a note.
 
