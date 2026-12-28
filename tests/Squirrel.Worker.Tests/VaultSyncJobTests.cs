@@ -974,8 +974,6 @@ public class VaultSyncJobTests(ITestOutputHelper output)
     {
         var w = await TwoUsersAsync(1, 1);
         w.Cloud.Remove(w.File("Their link")!.Id);
-        await w.ItemAsync("d", "Later", Other, minute: 4);
-        await w.RunAsync(Other);
 
         await w.MergeAsync();
         await w.RunAsync();
@@ -985,6 +983,29 @@ public class VaultSyncJobTests(ITestOutputHelper output)
         await w.Captures.UpdateAsync(new OwnerScope(Me, false), "b", i => i with { Note = "my own change" }, Ct);
         await w.RunAsync();
         Assert.Contains("> my own change", w.Text("Their link"));
+    }
+
+    [Fact]
+    public async Task A_deleted_note_that_no_run_missed_before_the_next_change_stays_deleted_after_a_merge()
+    {
+        var w = new World();
+        await w.ItemAsync("b", "Their link", Other);
+        await w.TopicAsync("b", "rust", Other);
+        await w.SignInAsync(Other, 1, w.Cloud);
+        await w.RunAsync(Other);
+        await w.Knowledge.CreateTopicAsync(new KnowledgeOwner(Me.Provider, Me.UserId), "rust", "topic", "active", null, null, Ct);
+        w.Cloud.Remove(w.File("Their link")!.Id);
+
+        await w.MergeAsync();
+        await w.RunAsync();
+        var topic = w.Cloud.Entries.FindIndex(e => e.Name == "rust.md");
+        w.Cloud.Entries[topic] = w.Cloud.Entries[topic] with { Name = "Rust lang.md" };
+        await w.ItemAsync("c", "Newer", minute: 3);
+        await w.RunAsync();
+        await w.RunAsync();
+
+        Assert.NotNull(w.File("Newer"));
+        Assert.Null(w.File("Their link"));
     }
 
     [Fact]

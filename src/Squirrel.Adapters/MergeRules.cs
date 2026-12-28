@@ -137,14 +137,18 @@ internal static class MergeRules
         {
             var map = row.Node.Type == VaultNodes.Topic ? topics : row.Node.Type == VaultNodes.Entity ? entities : null;
             var node = row.Node with { Id = map?.GetValueOrDefault(row.Node.Id) ?? row.Node.Id };
-            if (!nodes.Add(node))
+            if (!nodes.Add(node) && !nodes.Add(node = row.Node))
             {
-                node = nodes.Add(row.Node) ? row.Node : row.Node with { Id = $"{row.Node.Id}@{from.Provider}:{from.UserId}" };
-                nodes.Add(node);
+                var own = $"{row.Node.Id}@{from.Provider}:{from.UserId}";
+                node = row.Node with { Id = own };
+                for (var number = 2; !nodes.Add(node); number++)
+                {
+                    node = row.Node with { Id = $"{own}:{number}" };
+                }
             }
 
-            // Format 0 makes the next run confirm the hashes of a deleted note under the joined ids, without a write.
-            var next = row with { Node = node, LookedSinceGone = false, Format = row.NotThere ? 0 : row.Format };
+            // Format 0 makes the next run confirm the hashes under the joined ids; a note that was deleted is then not written.
+            var next = row with { Node = node, LookedSinceGone = false, Format = 0 };
             if (theirs.Contains(row.Name))
             {
                 next = next with { Name = VaultNames.Take(VaultNames.WithoutNumber(row.Name), taken), FileName = row.FileName ?? row.Name };
