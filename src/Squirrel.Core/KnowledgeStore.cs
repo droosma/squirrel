@@ -18,11 +18,27 @@ public readonly record struct KnowledgeOwner(string Provider, string UserId)
 /// The knowledge owner of the items without an owner, for a step or job of the worker: the instance owner at the time of each use,
 /// which changes when its login goes to another user (capture contract v29, "The instance owner").
 /// </summary>
-public sealed class FallbackOwner(OwnerPolicy owners)
+public sealed class FallbackOwner(OwnerPolicy owners, IUserLogins? logins = null, TimeProvider? time = null)
 {
     public KnowledgeOwner Current => owners.InstanceOwner is { } owner
         ? new KnowledgeOwner(owner.Provider, owner.UserId)
         : throw new InvalidOperationException("No instance owner is set.");
+
+    /// <summary>
+    /// The owner for the writes under the hold of an item with this owner. For an item without one it reads the instance owner again, so a
+    /// merge right before the hold counts. Only then: a merge takes the lock of the users and waits for the hold of an item with an owner.
+    /// </summary>
+    public async Task<KnowledgeOwner> HeldAsync(ItemOwner? stored, CancellationToken cancellationToken)
+    {
+        if (stored is null && logins is not null)
+        {
+            using var timeout = new CancellationTokenSource(OwnerPolicy.FollowInterval, time ?? TimeProvider.System);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+            await owners.FollowAsync(logins, linked.Token);
+        }
+
+        return Current.For(stored);
+    }
 
     /// <summary>A fallback that never changes.</summary>
     public static implicit operator FallbackOwner(KnowledgeOwner owner) => new(new OwnerPolicy(new ItemOwner(owner.Provider, owner.UserId)));

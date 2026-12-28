@@ -117,9 +117,9 @@ public static class WorkerSetup
         if (KnowledgeOwner.Parse(config["Knowledge:Owner"]) is not null && ownerPolicy.InstanceOwner is not null)
         {
             // Without Knowledge:Owner (provider:userId) there is no distil step (D83).
-            var owner = new FallbackOwner(ownerPolicy);
+            FallbackOwner Owner(IServiceProvider sp) => new(ownerPolicy, sp.GetService<IUserLogins>(), sp.GetRequiredService<TimeProvider>());
             services.AddSingleton<IHandler>(sp => new KnowledgeDistil(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<IKnowledgeStore>(),
-                owner, sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<IResearchStore>(), sp.GetRequiredService<IProcessingQueue>(),
+                Owner(sp), sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<IResearchStore>(), sp.GetRequiredService<IProcessingQueue>(),
                 sp.GetRequiredService<ILogger<KnowledgeDistil>>()));
             var knowledgeOptions = new KnowledgeOptions();
             if (int.TryParse(config["Knowledge:BackfillPerDay"], out var perDay) && perDay >= 0)
@@ -131,7 +131,7 @@ public static class WorkerSetup
             {
                 var client = sp.GetRequiredService<IGitHubClient>();
                 return new ToolRepos(sp.GetRequiredService<IClaudeCli>(), client, new RepoCandidates(client), sp.GetRequiredService<IKnowledgeStore>(),
-                    owner, sp.GetRequiredService<ClaudeOptions>());
+                    Owner(sp), sp.GetRequiredService<ClaudeOptions>());
             });
             services.AddSingleton<IHandler>(sp =>
             {
@@ -141,11 +141,11 @@ public static class WorkerSetup
             });
             var found = config.GetSection("Found").Get<FoundOptions>() ?? new FoundOptions();
             services.AddSingleton<IHandler>(sp => new FoundItems(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
-                sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IProcessingQueue>(), sp.GetRequiredService<IKnowledgeStore>(), owner,
+                sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IProcessingQueue>(), sp.GetRequiredService<IKnowledgeStore>(), Owner(sp),
                 found, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<FoundItems>>()));
             services.AddSingleton<IHandler>(sp => new ItemLearnings(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<ILearningStore>(),
                 sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IStepStore>(),
-                owner, sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<IExtractStore>(), sp.GetRequiredService<ExtractKinds>(),
+                Owner(sp), sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<IExtractStore>(), sp.GetRequiredService<ExtractKinds>(),
                 sp.GetRequiredService<ILogger<ItemLearnings>>()));
             services.AddSingleton<IHandler>(sp => new ItemExtracts(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<IExtractStore>(),
                 sp.GetRequiredService<ExtractKinds>(), sp.GetRequiredService<IReadOnlyDictionary<string, PromptFile>>(),
@@ -154,15 +154,15 @@ public static class WorkerSetup
             services.AddSingleton<IKindJob, TopicDigestJob>();
             services.AddSingleton<BackfillBudget>();
             services.AddSingleton<IKindJob>(sp => new DistilBackfillJob(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
-                sp.GetRequiredService<IProcessingQueue>(), knowledgeOptions, sp.GetRequiredService<BackfillBudget>(), sp.GetRequiredService<TimeProvider>(), owner));
+                sp.GetRequiredService<IProcessingQueue>(), knowledgeOptions, sp.GetRequiredService<BackfillBudget>(), sp.GetRequiredService<TimeProvider>(), Owner(sp)));
             services.AddSingleton(sp => new LearningsBackfillJob(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
-                sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IProcessingQueue>(), owner,
+                sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IProcessingQueue>(), Owner(sp),
                 knowledgeOptions, sp.GetRequiredService<BackfillBudget>()));
             services.AddSingleton<IKindJob>(sp => sp.GetRequiredService<LearningsBackfillJob>());
             services.AddHostedService<LearningsBackfillStarter>();
             services.AddSingleton<IHandler>(sp =>
             {
-                var confirm = new ConfirmOptions(owner) { GoogleBooksApiKey = config["GoogleBooks:ApiKey"] };
+                var confirm = new ConfirmOptions(Owner(sp)) { GoogleBooksApiKey = config["GoogleBooks:ApiKey"] };
                 var http = new CatalogueHttp(new HttpClient { Timeout = TimeSpan.FromSeconds(30) }, confirm);
                 return new EntityConfirm(sp.GetRequiredService<IKnowledgeStore>(), [new OpenLibraryCatalogue(http), new GoogleBooksCatalogue(http, confirm)], sp.GetRequiredService<IGitHubClient>(), confirm);
             });

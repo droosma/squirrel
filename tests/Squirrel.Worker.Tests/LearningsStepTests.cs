@@ -367,6 +367,30 @@ public partial class LearningsStepTests(ITestOutputHelper log)
         Assert.Single(await rig.Learnings.ListForItemAsync(new KnowledgeOwner("github", "2"), "article", Ct));
     }
 
+    [Fact]
+    public async Task A_run_for_an_item_without_an_owner_writes_for_the_user_that_the_instance_owner_went_to()
+    {
+        using var rig = new Rig();
+        var from = new ItemOwner("github", "1");
+        var into = new ItemOwner("github", "2");
+        var users = rig.Get<IUserStore>();
+        foreach (var user in new[] { from, into })
+        {
+            await users.AddAsync(new AppUser(user.Provider, user.UserId, null, null, UserRole.User, UserStatus.Active, DateTimeOffset.UtcNow), Ct);
+        }
+
+        var article = Tests.Items.New("article", url: ArticleUrl) with { Summary = "A summary.", Status = CaptureStatus.Summarised };
+        await rig.Items.CreateIfAbsentAsync(article, Ct);
+        await rig.Get<IUserDataStore>().MergeAsync(from, into, Ct);
+        var step = new ItemLearnings(rig.Cli, rig.Learnings, rig.Knowledge, rig.Get<IContentStore>(), rig.Get<IStepStore>(),
+            new FallbackOwner(new OwnerPolicy(from), (IUserLogins)users), new ClaudeOptions(), rig.Get<IExtractStore>(), rig.Get<ExtractKinds>(),
+            NullLogger<ItemLearnings>.Instance);
+
+        await step.RunAsync(new PipelineContext(article) { Text = "ARTICLE" }, Ct);
+
+        Assert.Single(await rig.Learnings.ListForItemAsync(new KnowledgeOwner("github", "2"), "article", Ct));
+    }
+
     private sealed class DeletesAfterRead(IContentStore inner, Func<Task> delete) : IContentStore
     {
         public Task<bool> SaveAsync(string itemId, string name, string text, CancellationToken cancellationToken) =>

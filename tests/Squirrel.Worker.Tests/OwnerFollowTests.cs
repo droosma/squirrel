@@ -73,6 +73,43 @@ public class OwnerFollowTests
     }
 
     [Fact]
+    public async Task A_step_reads_the_owner_again_under_the_hold_before_the_next_interval()
+    {
+        using var host = Build();
+        var users = host.Services.GetRequiredService<IUserStore>();
+        foreach (var user in new[] { Kept, Old })
+        {
+            await users.AddAsync(new AppUser(user.Provider, user.UserId, null, null, UserRole.User, UserStatus.Active, time.GetUtcNow()), Ct);
+        }
+
+        var distil = host.Services.GetServices<IHandler>().OfType<KnowledgeDistil>().Single();
+        var item = Items.New("a") with { Summary = "A summary." };
+        await host.Services.GetRequiredService<ICaptureStore>().CreateIfAbsentAsync(item, Ct);
+        await host.Services.GetRequiredService<IUserDataStore>().MergeAsync(Old, Kept, Ct);
+
+        await distil.RunAsync(new PipelineContext(item) { Text = "Page." }, Ct);
+
+        var knowledge = host.Services.GetRequiredService<IKnowledgeStore>();
+        Assert.Single(await knowledge.ListTopicsAsync(new KnowledgeOwner(Kept.Provider, Kept.UserId), null, Ct));
+        Assert.Empty(await knowledge.ListTopicsAsync(new KnowledgeOwner(Old.Provider, Old.UserId), null, Ct));
+    }
+
+    [Fact]
+    public async Task The_read_under_a_hold_is_only_for_an_item_without_an_owner_and_it_ends()
+    {
+        var logins = new OneLogin { Hangs = true };
+        var fallback = new FallbackOwner(OwnerPolicy.FromConfiguration("github:2", null), logins, time);
+
+        // A merge holds the lock of the users while it waits for this item: a read would not end.
+        Assert.Equal(new KnowledgeOwner("github", "9"), await fallback.HeldAsync(new ItemOwner("github", "9"), Ct));
+
+        var held = fallback.HeldAsync(null, Ct);
+        time.Advance(OwnerPolicy.FollowInterval);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => held.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
     public void The_worker_reads_the_owner_before_anything_uses_it()
     {
         using var host = Build();
@@ -116,8 +153,15 @@ public class OwnerFollowTests
 
         public int Failed { get; private set; }
 
+        public bool Hangs { get; init; }
+
         public Task<UserLogin?> StoredAsync(string provider, string loginId, CancellationToken ct)
         {
+            if (Hangs)
+            {
+                return NeverAsync(ct);
+            }
+
             if (User is { } user)
             {
                 return Task.FromResult<UserLogin?>(new UserLogin(provider, loginId, user, null, DateTimeOffset.UnixEpoch, false));
@@ -125,6 +169,12 @@ public class OwnerFollowTests
 
             Failed++;
             throw new InvalidOperationException("login store down");
+        }
+
+        private static async Task<UserLogin?> NeverAsync(CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return null;
         }
 
         public Task<UserLogin?> FindAsync(string provider, string loginId, IReadOnlySet<string> on, CancellationToken ct) => throw new NotSupportedException();

@@ -103,7 +103,7 @@ public sealed class ToolRepos(IClaudeCli cli, IGitHubClient github, RepoCandidat
 
         // Held over the writes: a merge of users can have moved the item, and the writes are for the owner that it has now.
         await using var hold = await knowledge.HoldItemAsync(item.Id, cancellationToken);
-        var owner = instanceOwner.Current.For(hold is null ? item.Owner : hold.Owner);
+        var owner = await instanceOwner.HeldAsync(hold is null ? item.Owner : hold.Owner, cancellationToken);
         var results = new JsonArray();
         for (var i = 0; i < tools.Count; i++)
         {
