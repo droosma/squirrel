@@ -21,7 +21,7 @@ import {
   spelled, troubleAdvice, writeNotes,
 } from './lib/onedrive.js';
 import {
-  acceptOffer, leaveOffer, markUsed, mergeFailure, offerText, PROVIDER_NAMES, readLogins, readOffer, removeBlock,
+  acceptOffer, leaveOffer, markUsed, mergeFailure, offerGoneText, offerText, PROVIDER_NAMES, readLogins, readOffer, removeBlock,
   removeLogin, removeQuestion, returnText, startLogin,
 } from './lib/logins.js';
 
@@ -610,6 +610,9 @@ function confirmDisconnect() {
 function setUpLogins() {
   $('login-merge').addEventListener('click', merge);
   $('login-leave').addEventListener('click', leave);
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) for (const button of $('login-add').querySelectorAll('button')) button.disabled = false;
+  });
   loginsRead = loadLogins();
   loginsLoaded = loginsRead.then(afterReturn);
 }
@@ -701,12 +704,19 @@ function forgetReturn() {
 
 async function showOffer() {
   const response = await readOffer();
+  if (response.status === 0 || response.status >= 500) { // the offer can still be there, so `?login=offer` stays
+    say('logins-result', 'Could not read the offer. Load this page again.');
+    $('logins-heading').focus();
+    return;
+  }
+  if (response.body?.error === 'no-offer') return offerGone(history.state?.offered);
   if (response.status !== 200) {
     forgetReturn();
     say('logins-result', mergeFailure(response));
     $('logins-heading').focus();
     return;
   }
+  history.replaceState({ offered: response.body.provider }, ''); // a reload must know it after a lost merge answer
   $('login-offer-text').textContent = offerText(response.body);
   $('login-offer').dataset.provider = response.body.provider;
   $('login-offer').hidden = false;
@@ -725,13 +735,24 @@ function endOffer(words) {
   $('logins-heading').focus();
 }
 
+/** A merge whose answer was lost can have used the offer, so the list says what happened. */
+async function offerGone(provider) {
+  const added = (await loadLogins()) && logins.logins.find((l) => l.provider === provider);
+  if (added) {
+    markUsed(added);
+    renderLogins();
+  }
+  endOffer(offerGoneText(added));
+}
+
 async function merge() {
   offerBusy(true);
   say('logins-result', 'Bringing together\u2026');
   const response = await acceptOffer();
   offerBusy(false);
   if (response.status !== 200) {
-    if (['no-offer', 'not-allowed'].includes(response.body?.error)) return endOffer(mergeFailure(response));
+    if (response.body?.error === 'no-offer') return offerGone($('login-offer').dataset.provider);
+    if (response.body?.error === 'not-allowed') return endOffer(mergeFailure(response));
     say('logins-result', mergeFailure(response));
     $('login-merge').focus();
     return;

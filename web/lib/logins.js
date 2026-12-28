@@ -14,12 +14,12 @@ export const leaveOffer = () => call(`${LOGINS_URL}/merge`, 'DELETE');
 
 const usedKey = (login) => `squirrel.login-used:${login.provider}:${login.addedAt}`;
 
-export function markUsed(login, storage = globalThis.localStorage) {
-  try { storage.setItem(usedKey(login), '1'); } catch { /* no storage: Remove asks for a sign-in instead */ }
+export function markUsed(login, storage) {
+  try { (storage ?? globalThis.localStorage).setItem(usedKey(login), '1'); } catch { /* no storage: Remove asks for a sign-in instead */ }
 }
 
-export function wasUsed(login, storage = globalThis.localStorage) {
-  try { return storage.getItem(usedKey(login)) === '1'; } catch { return false; }
+export function wasUsed(login, storage) {
+  try { return (storage ?? globalThis.localStorage).getItem(usedKey(login)) === '1'; } catch { return false; }
 }
 
 /** Why Remove of `login` is off, or null. `used` says that a login signed in here, or was just added. */
@@ -60,11 +60,17 @@ export function returnText(result, added) {
   return Object.hasOwn(RETURNS, result) ? RETURNS[result] : null;
 }
 
-/** What to say when there is no offer to show, or when a merge failed. */
+/** What to say when the server has no offer. `added` is the offered login, when the list has it now. */
+export function offerGoneText(added) {
+  return added
+    ? 'Your accounts are together. You can sign in with both.'
+    : 'The offer has ended. Load this page again. If the account is not in your logins then, add it again.';
+}
+
+/** What to say when an offer is refused, or when a merge failed. */
 export function mergeFailure({ status, body }) {
   if (status === 0) return 'The server did not answer. Load this page again to see whether your links are together.';
   if (status === 401) return 'You are signed out. Sign in again.';
-  if (body?.error === 'no-offer') return 'The offer has ended. Nothing was changed. Add the login again.';
   if (body?.error === 'not-allowed') return 'That account can not be brought together with yours. Nothing was changed.';
   if (status >= 500) return 'Bringing together failed. Nothing was changed. Try again.';
   return body?.message || `The server refused the change (${status}). Nothing was changed.`;
