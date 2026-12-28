@@ -1,6 +1,7 @@
 using System.Text.Json;
 using DotNet.Testcontainers.Builders;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Npgsql;
 using Squirrel.Adapters.Postgres;
@@ -34,10 +35,11 @@ public static class TestServers
         return new NpgsqlConnectionStringBuilder(server) { Database = name }.ConnectionString;
     }
 
-    public static IDbContextFactory<SquirrelDbContext> Contexts(string connectionString)
+    public static IDbContextFactory<SquirrelDbContext> Contexts(string connectionString, params IInterceptor[] interceptors)
     {
         var builder = new DbContextOptionsBuilder<SquirrelDbContext>();
         SquirrelDbContext.Configure(builder, connectionString);
+        builder.AddInterceptors(interceptors);
         return new PooledDbContextFactory<SquirrelDbContext>(builder.Options);
     }
 
