@@ -178,6 +178,53 @@ public sealed class InMemoryVaultStore(Func<CancellationToken, Task<SettingsCiph
         }
     }
 
+    internal async Task<byte[]?> MovedTokenAsync(ItemOwner from, ItemOwner into, CancellationToken ct)
+    {
+        byte[]? stored;
+        lock (gate)
+        {
+            stored = connections.GetValueOrDefault(from)?.StoredToken;
+        }
+
+        return stored is null ? null : await tokens.MoveAsync(from, into, stored, ct);
+    }
+
+    internal void MoveOwner(ItemOwner from, ItemOwner into, byte[]? token, IReadOnlyDictionary<string, string> topics,
+        IReadOnlyDictionary<string, string> entities, DateTimeOffset now)
+    {
+        lock (gate)
+        {
+            var moved = false;
+            foreach (var key in lists.Keys.Where(k => k.Owner == from).ToList())
+            {
+                var target = (into, key.AccountId);
+                var staying = lists.GetValueOrDefault(target) ?? [];
+                foreach (var note in MergeRules.Notes(from, lists[key].Values, staying.Values, topics, entities))
+                {
+                    staying[note.Node] = note;
+                    moved = true;
+                }
+
+                lists[target] = staying;
+                lists.Remove(key);
+            }
+
+            if (connections.GetValueOrDefault(into) is { } kept)
+            {
+                if (moved)
+                {
+                    connections[into] = kept with { SavedAt = now };
+                }
+            }
+            else if (connections.GetValueOrDefault(from) is { } coming)
+            {
+                connections[into] = coming with { Owner = into, StoredToken = token ?? coming.StoredToken };
+            }
+
+            connections.Remove(from);
+        }
+    }
+
     internal void DeleteOwner(ItemOwner owner)
     {
         lock (gate)

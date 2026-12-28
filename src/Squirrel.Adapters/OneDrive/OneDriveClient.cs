@@ -214,6 +214,20 @@ public sealed class OneDriveClient(
         return answer.Ok ? Read(answer, "write") : throw Failed(answer, "write", Target.Item);
     }
 
+    public async Task<OneDriveItem> RenameAsync(
+        OneDriveConnection connection, string id, string eTag, string name, CancellationToken ct)
+    {
+        var body = JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { ["name"] = name });
+        using var answer = await Graph(connection, HttpMethod.Patch, Item(id), ct, body, "application/json", eTag);
+        if (answer.Ok) return Read(answer, "rename");
+        if (answer.Status == HttpStatusCode.Conflict && answer.ErrorCode == "nameAlreadyExists")
+        {
+            throw new OneDriveException(OneDriveFailure.Changed);
+        }
+
+        throw Failed(answer, "rename", Target.Item);
+    }
+
     public async Task DeleteAsync(OneDriveConnection connection, string id, string eTag, CancellationToken ct)
     {
         using var answer = await Graph(connection, HttpMethod.Delete, Item(id), ct, eTag: eTag);

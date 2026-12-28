@@ -36,7 +36,7 @@ public sealed class InMemoryUserDataStore(InMemoryCaptureStore captures, InMemor
         await knowledge.HoldGate.WaitAsync(ct);
         try
         {
-            Merge(from, into);
+            Merge(from, into, await vault.MovedTokenAsync(from, into, ct));
         }
         finally
         {
@@ -44,18 +44,19 @@ public sealed class InMemoryUserDataStore(InMemoryCaptureStore captures, InMemor
         }
     }
 
-    private void Merge(ItemOwner from, ItemOwner into)
+    private void Merge(ItemOwner from, ItemOwner into, byte[]? token)
     {
         var (source, target) = (new KnowledgeOwner(from.Provider, from.UserId), new KnowledgeOwner(into.Provider, into.UserId));
         captures.MoveOwner(from, into);
-        var (topics, endedRuns) = knowledge.MoveOwner(source, target);
+        var (topics, entities, endedRuns) = knowledge.MoveOwner(source, target);
         research.MoveOwner(source, target, topics);
         learnings.MoveOwner(source, target);
         readingQueue.MoveOwner(from, into);
         asks.MoveOwner(from, into);
         tokens.MoveOwner(from, into);
-        vault.DeleteOwner(from);
-        users?.Merge(from, into, (time ?? TimeProvider.System).GetUtcNow());
+        var now = (time ?? TimeProvider.System).GetUtcNow();
+        vault.MoveOwner(from, into, token, topics, entities, now);
+        users?.Merge(from, into, now);
         var vaultJobId = JobKinds.VaultSyncItemId(from);
         queue?.Remove(message => message.Kind switch
         {

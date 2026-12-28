@@ -296,8 +296,29 @@ public sealed class OneDriveClientTests : IDisposable
 
         await Fails(OneDriveFailure.Changed, () => drive.ReplaceAsync(connection, file.Id, file.ETag, Bytes("mine"), default));
         await Fails(OneDriveFailure.Changed, () => drive.DeleteAsync(connection, file.Id, file.ETag, default));
+        await Fails(OneDriveFailure.Changed, () => drive.RenameAsync(connection, file.Id, file.ETag, "mine.md", default));
 
+        Assert.Equal("note.md", Assert.Single(microsoft.Entries).Name);
         Assert.Equal("theirs", Encoding.UTF8.GetString(Assert.Single(microsoft.Entries).Content));
+    }
+
+    [Fact]
+    public async Task A_rename_keeps_the_file_and_takes_no_name_that_is_in_the_folder()
+    {
+        var connection = await Connect();
+        var file = microsoft.Add("note.md", "one");
+        microsoft.Add("taken.md", "two");
+
+        await Fails(OneDriveFailure.Changed, () => drive.RenameAsync(connection, file.Id, file.ETag, "taken.md", default));
+        var renamed = await drive.RenameAsync(connection, file.Id, file.ETag, "new (2).md", default);
+
+        Assert.Equal((file.Id, "new (2).md"), (renamed.Id, renamed.Name));
+        Assert.NotEqual(file.ETag, renamed.ETag);
+        Assert.Equal(file.ETag, microsoft.Calls.Last().IfMatch);
+        Assert.Equal("one", Encoding.UTF8.GetString(await drive.ReadAsync(connection, file.Id, default)));
+        microsoft.Remove(file.Id);
+        await Fails(OneDriveFailure.Missing, () => drive.RenameAsync(connection, file.Id, renamed.ETag, "gone.md", default));
+        NoSecretIn([.. log.All, .. thrown]);
     }
 
     [Fact]

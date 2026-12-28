@@ -65,6 +65,11 @@ public interface IOneDrive
     /// <summary><see cref="OneDriveFailure.Changed"/> when the file no longer has <paramref name="eTag"/>.</summary>
     Task<OneDriveItem> ReplaceAsync(OneDriveConnection connection, string id, string eTag, byte[] content, CancellationToken ct);
 
+    /// <summary>
+    /// <see cref="OneDriveFailure.Changed"/> when the file no longer has <paramref name="eTag"/> or the name is taken in its folder.
+    /// </summary>
+    Task<OneDriveItem> RenameAsync(OneDriveConnection connection, string id, string eTag, string name, CancellationToken ct);
+
     /// <summary><see cref="OneDriveFailure.Changed"/> when the file no longer has <paramref name="eTag"/>.</summary>
     Task DeleteAsync(OneDriveConnection connection, string id, string eTag, CancellationToken ct);
 }

@@ -239,6 +239,19 @@ public sealed class FakeMicrosoft(TimeProvider? time = null) : HttpMessageHandle
             return Item(HttpStatusCode.OK, Entries.Single(e => e.Id == id));
         }
 
+        if (call.Method == HttpMethod.Patch && action == "")
+        {
+            var name = JsonDocument.Parse(call.Body).RootElement.GetProperty("name").GetString()!;
+            if (Entries.Any(e => e.Id != id && e.ParentId == entry.ParentId && e.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            {
+                return Error(HttpStatusCode.Conflict, "nameAlreadyExists");
+            }
+
+            var index = Entries.IndexOf(entry);
+            Entries[index] = entry with { Name = name, ETag = $"\"etag-{++numbers}\"" };
+            return Item(HttpStatusCode.OK, Entries[index]);
+        }
+
         if (call.Method == HttpMethod.Delete && action == "")
         {
             Remove(id);

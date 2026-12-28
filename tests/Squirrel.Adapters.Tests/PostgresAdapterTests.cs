@@ -125,7 +125,7 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
     {
         await database.TruncateAsync();
         var contexts = database.Contexts;
-        return new UserDataStores(new PostgresUserDataStore(contexts, TimeProvider.System), new PostgresCaptureStore(contexts), new PostgresContentStore(contexts),
+        return new UserDataStores(new PostgresUserDataStore(contexts, TimeProvider.System, _ => Task.FromResult<SettingsCipher?>(new SettingsCipher(new byte[32]))), new PostgresCaptureStore(contexts), new PostgresContentStore(contexts),
             new PostgresStepStore(contexts), new PostgresKnowledgeStore(contexts), new PostgresReadingQueueStore(contexts, TimeProvider.System),
             new PostgresAskStore(contexts, TimeProvider.System), new PostgresResearchStore(contexts, TimeProvider.System), new PostgresAccessTokenStore(contexts),
             new PostgresVaultStore(contexts, _ => Task.FromResult<SettingsCipher?>(new SettingsCipher(new byte[32]))), new PostgresProcessingQueue(contexts))
@@ -215,13 +215,13 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
         // A new table with an owner column is here without rows, so it fails until FillAsync and the merge know it.
         Assert.All(before, table => Assert.True(table.Value.Gone > 0 && table.Value.Stays > 0, table.Key));
         Assert.All(after, table => Assert.True(table.Value.Gone == 0, table.Key));
-        // Rows that become one, and the OneDrive connection and lists, which go. Every other row is still there.
+        // Rows that become one, and the OneDrive connection of the merged user, which goes. Every other row is still there.
         foreach (var (table, count) in before)
         {
             var total = count.Gone + count.Stays;
             var expected = table switch
             {
-                "onedrive_connections" or "vault_notes" => count.Stays,
+                "onedrive_connections" => count.Stays,
                 "topics" or "entities" or "users" => count.Stays,
                 // Both users get the login row of their key, which they did not have.
                 "user_logins" => total + 2,

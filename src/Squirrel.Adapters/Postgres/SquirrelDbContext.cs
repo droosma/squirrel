@@ -525,6 +525,8 @@ public sealed class VaultNoteRow
     public bool LookedSinceGone { get; set; }
 
     public bool NotThere { get; set; }
+
+    public string? FileName { get; set; }
 }
 
 /// <summary>One stored setting (SettingsStore).</summary>

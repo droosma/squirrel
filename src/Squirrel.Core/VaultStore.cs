@@ -25,7 +25,8 @@ public sealed record VaultHashes(string Part, string Content);
 
 /// <summary>
 /// One note in the list of a user and an account. <paramref name="ItemId"/> is the OneDrive id, null until a write is confirmed.
-/// <paramref name="Sending"/> is the pending write.
+/// <paramref name="Sending"/> is the pending write. <paramref name="FileName"/> is the name of the file while it differs from
+/// <paramref name="Name"/>, because a merge of two users gave the note another one.
 /// </summary>
 public sealed record WrittenVaultNote(
     VaultNode Node,
@@ -39,7 +40,8 @@ public sealed record WrittenVaultNote(
     DateTimeOffset? WrittenAt,
     VaultHashes? Sending,
     bool LookedSinceGone,
-    bool NotThere);
+    bool NotThere,
+    string? FileName = null);
 
 /// <summary>
 /// The connection of a user to OneDrive. <paramref name="Token"/> is null when the stored token cannot be read; the trouble is
