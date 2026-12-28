@@ -769,12 +769,18 @@ async function merge() {
 async function leave() {
   offerBusy(true);
   const response = await leaveOffer();
-  offerBusy(false);
-  if (response.status !== 204) {
+  if (response.status !== 204 && response.body?.error !== 'no-offer') {
+    offerBusy(false);
     say('logins-result', failureText(response));
+    $('login-leave').focus();
     return;
   }
-  endOffer('Left as it is. Nothing was moved.');
+  // A merge whose answer was lost can be done, so only the list can say that nothing was moved.
+  const { provider } = $('login-offer').dataset;
+  const unmoved = response.status === 204 && await loadLogins() && !logins.logins.some((l) => l.provider === provider);
+  if (unmoved) endOffer('Left as it is. Nothing was moved.');
+  else await offerGone(provider);
+  offerBusy(false);
 }
 
 async function addLogin(provider, button) {
@@ -785,6 +791,7 @@ async function addLogin(provider, button) {
   button.disabled = false;
   say('logins-result', failureText(response));
   if (response.body?.error === 'has-provider') await loadLogins();
+  $('logins-heading').focus();
 }
 
 function confirmRemove(login) {
@@ -802,6 +809,7 @@ async function remove(login) {
   if (response.status !== 204) {
     if (response.status) await loadLogins(); // offline, what the page shows stays
     say('logins-result', failureText(response));
+    $('logins-heading').focus();
     return;
   }
   if (login.current) { // this session has no access now: sign out, to the page with the sign-in buttons
