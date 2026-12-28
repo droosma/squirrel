@@ -98,6 +98,25 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task The_tags_are_applied_when_the_merge_comes_right_before_the_update()
+    {
+        var item = await SaveAsync();
+        var captures = (InMemoryCaptureStore)items;
+        await StoreStepAsync(PipelineSteps.Repos, new { tools = new[] { new { name = "alpha", status = "none" } } });
+        await StoreStepAsync(PipelineSteps.Summarise, new { });
+        var merging = MergeBeforeUpdate.Wrap(items, Merge);
+        var step = new FoundItems(merging, captures, captures, provider.GetRequiredService<IProcessingQueue>(), knowledge, Old, new FoundOptions(),
+            TimeProvider.System, NullLogger<FoundItems>.Instance);
+
+        var outcome = await step.RunAsync(new PipelineContext(item) { Text = "A reel." }, Ct);
+
+        var stored = (await items.GetAsync("a", Ct))!;
+        Assert.Equal(Into, stored.Owner);
+        Assert.Equal(["alpha"], stored.Tags);
+        Assert.True((bool)outcome.Result!["tagsApplied"]!);
+    }
+
+    [Fact]
     public async Task The_repository_of_a_tool_is_set_for_the_user_that_the_item_went_to()
     {
         var item = await SaveAsync();
@@ -129,6 +148,35 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
         await new EntityConfirm(merging, [], new OneRepository(null), new ConfirmOptions(Old)).RunAsync(new PipelineContext(item), Ct);
 
         Assert.Equal(EntityStatus.Unverified, (await knowledge.GetEntityAsync(New, entity.Id, Ct))!.Status);
+    }
+
+    [Fact]
+    public async Task The_check_goes_to_the_entity_that_stays_when_both_users_have_one()
+    {
+        var item = await SaveAsync();
+        var entity = await knowledge.UpsertEntityAsync(Old, "skill", "Pairing", [], Ct);
+        var mine = await knowledge.UpsertEntityAsync(New, "skill", "pairing", [], Ct);
+        Assert.True(await knowledge.AddLinkAsync(Old, new KnowledgeLink("item-entity", "a", entity.Id, "model", "a"), Ct));
+        var merging = MergeAfterRead.Wrap(knowledge, Merge);
+
+        var outcome = await new EntityConfirm(merging, [], new OneRepository(null), new ConfirmOptions(Old)).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal(EntityStatus.Unverified, (await knowledge.GetEntityAsync(New, mine.Id, Ct))!.Status);
+        Assert.Single(outcome.Result!["entities"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task A_check_that_is_not_stored_is_not_in_the_result()
+    {
+        var item = await SaveAsync();
+        var entity = await knowledge.UpsertEntityAsync(Old, "skill", "Pairing", [], Ct);
+        Assert.True(await knowledge.AddLinkAsync(Old, new KnowledgeLink("item-entity", "a", entity.Id, "model", "a"), Ct));
+        var deleting = MergeAfterRead.Wrap(knowledge,
+            () => provider.GetRequiredService<IUserDataStore>().DeleteAllAsync(From, Ct).GetAwaiter().GetResult());
+
+        var outcome = await new EntityConfirm(deleting, [], new OneRepository(null), new ConfirmOptions(Old)).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Empty(outcome.Result!["entities"]!.AsArray());
     }
 
     [Fact]
@@ -164,6 +212,31 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
 
         public Task<IReadOnlyList<GitHubRepo>> SearchReposAsync(string query, int max, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<GitHubRepo>>(repo is null ? [] : [repo]);
+    }
+
+    /// <summary>Calls <c>merge</c> before the first update of an item.</summary>
+    public class MergeBeforeUpdate : System.Reflection.DispatchProxy
+    {
+        private ICaptureStore inner = null!;
+        private Action? merge;
+
+        public static ICaptureStore Wrap(ICaptureStore inner, Action merge)
+        {
+            var proxy = Create<ICaptureStore, MergeBeforeUpdate>();
+            var self = (MergeBeforeUpdate)(object)proxy;
+            (self.inner, self.merge) = (inner, merge);
+            return proxy;
+        }
+
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod!.Name == nameof(ICaptureStore.UpdateAsync) && Interlocked.Exchange(ref merge, null) is { } run)
+            {
+                run();
+            }
+
+            return targetMethod.Invoke(inner, args);
+        }
     }
 
     /// <summary>Calls <c>merge</c> after the first entity that is read.</summary>

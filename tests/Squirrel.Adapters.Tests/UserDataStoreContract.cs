@@ -250,11 +250,21 @@ public abstract class UserDataStoreContract
     private static async Task<int> UnreadAsync(UserDataStores stores, ItemOwner owner) =>
         (await stores.ReadingQueue.ListAsync(owner, new QueueQuery(QueueQuery.Newest, null, null, null, 10), Ct)).UnreadCount;
 
+    private static async Task NextTimestampAsync()
+    {
+        var start = CaptureValidator.FormatTimestamp(TimeProvider.System.GetUtcNow());
+        while (CaptureValidator.FormatTimestamp(TimeProvider.System.GetUtcNow()) == start)
+        {
+            await Task.Delay(1);
+        }
+    }
+
     [Fact]
     public async Task A_merge_brings_everything_to_one_user_and_loses_nothing()
     {
         var stores = await EmptyStoresAsync();
         var from = await FillAsync(stores, Gone);
+        await NextTimestampAsync();
         var into = await FillAsync(stores, Stays);
         var third = await FillAsync(stores, Third);
         await AddItemAsync(stores, "same", "https://example.com/" + into.ItemId, Gone);
@@ -406,6 +416,37 @@ public abstract class UserDataStoreContract
         Assert.NotNull(removed.SessionsEndedAt);
         Assert.Equal(Stays, (await stores.Logins.FindAsync(Gone.Provider, Gone.UserId, On, Ct))!.User);
         Assert.Empty(await stores.Logins.ListAsync(Gone, On, Ct));
+    }
+
+    [Fact]
+    public async Task A_merge_makes_a_removed_login_of_the_key_a_login_again()
+    {
+        var stores = await EmptyStoresAsync();
+        await AddUserAsync(stores, Gone);
+        await AddUserAsync(stores, Stays);
+        Assert.Equal(LoginChange.Done, await stores.Logins.AddAsync(new UserLogin("google", "from", Gone, null, DateTimeOffset.UnixEpoch, false), Ct));
+        Assert.Equal(LoginChange.Done, await stores.Logins.RemoveAsync(Gone, Gone.Provider, On, Ct));
+
+        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+
+        var login = (await stores.Logins.FindAsync(Gone.Provider, Gone.UserId, On, Ct))!;
+        Assert.Equal((Stays, false), (login.User, login.Removed));
+        Assert.NotNull(login.SessionsEndedAt);
+    }
+
+    [Fact]
+    public async Task A_merge_takes_the_login_of_the_key_from_a_third_user()
+    {
+        var stores = await EmptyStoresAsync();
+        await AddUserAsync(stores, Third);
+        Assert.Equal(LoginChange.Done, await stores.Logins.AddAsync(new UserLogin(Gone.Provider, Gone.UserId, Third, null, DateTimeOffset.UnixEpoch, false), Ct));
+        await AddUserAsync(stores, Gone);
+        await AddUserAsync(stores, Stays);
+
+        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+
+        Assert.Equal(Stays, (await stores.Logins.FindAsync(Gone.Provider, Gone.UserId, On, Ct))!.User);
+        Assert.Equal(["google:1"], (await stores.Logins.ListAsync(Third, On, Ct)).Select(l => $"{l.Provider}:{l.LoginId}"));
     }
 
     [Fact]

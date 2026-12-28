@@ -563,7 +563,6 @@ public class FoundItemsTests
         }
     }
 
-    /// <summary>A knowledge store that stops the run at the first edge: a cancel when <see cref="Cancel"/> is set, else an error.</summary>
     private sealed class NoHold : IItemHold
     {
         public ItemOwner? Owner => Mine;
@@ -571,6 +570,7 @@ public class FoundItemsTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
+    /// <summary>A knowledge store that stops the run at the first edge: a cancel when <see cref="Cancel"/> is set, else an error.</summary>
     public class StoppingLinks : DispatchProxy
     {
         public CancellationTokenSource? Cancel { get; set; }
