@@ -56,7 +56,7 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
 
 // The face in the picture files: [left, top, right, bottom] in their own pixels.
 const FACE = { wide: [610, 185, 840, 440], hero: [345, 305, 560, 540] };
-for (const [width, height] of [[390, 844], [768, 1024], [834, 1112], [1023, 900], [1024, 800], [1280, 800]]) for (const scheme of ['light', 'dark']) {
+for (const [width, height] of [[390, 844], [430, 932], [600, 960], [699, 900], [768, 1024], [834, 1112], [1023, 900], [1024, 800], [1280, 800], [1920, 1080], [2560, 1440]]) for (const scheme of ['light', 'dark']) {
   test(`the face of the squirrel is free and in the first screen at ${width} px, ${scheme}`, async () => {
     await view(width, height, scheme, 'reduce');
     const { face, over, screen } = await p.evaluate(`(() => {
@@ -86,7 +86,7 @@ for (const [width, height] of [[390, 844], [768, 1024], [834, 1112], [1023, 900]
 
 // The text is hidden, and then its place is compared, pixel by pixel, with its colour: the brightest pixel counts.
 const OVER_FOREST = { index: ['.brand', 'h1', '.lead'], privacystatement: ['.brand'], termsofservice: ['.brand'] };
-for (const [page, texts] of Object.entries(OVER_FOREST)) for (const width of [360, 768, 1280, 1920]) {
+for (const [page, texts] of Object.entries(OVER_FOREST)) for (const width of [360, 768, 1024, 1280, 1920]) {
   for (const scheme of ['light', 'dark']) {
     test(`the text over the forest of ${page} has a contrast of 4.5:1 at ${width} px, ${scheme}`, async () => {
       await view(width, 900, scheme, 'reduce', page);
