@@ -58,6 +58,7 @@ before(async () => {
 beforeEach(async () => {
   await p.goto(`${base}/__mock/blank`).catch(() => {});
   Object.assign(mock.state, {
+    loginsServed: true,
     admin: true, auth: true, requests: [], update: update(), updateMs: 1500, updateDelayMs: 0, updateAwayMs: 0,
     updateOutcome: { state: 'done', message: null }, updateEndsAt: 0, updateAwayFrom: 0, updateAwayUntil: 0, updateFailure: null,
     users: [{ provider: 'github', userId: '1', login: 'tester', name: null, role: 'admin', status: 'active', createdAt: '2026-12-01T10:00:00.000Z', isMe: true }],
@@ -104,6 +105,7 @@ test('a server without the route, or not installed from a release, and a user wh
   }
   Object.assign(mock.state, { update: update(), admin: false, requests: [] });
   mock.state.oneDrive.available = false;
+  mock.state.loginsServed = false; // else the user has How you sign in
   await p.goto(`${base}/settings.html`);
   await p.waitFor(`document.getElementById('settings-status').textContent === 'Only an admin can open this'`);
   assert.equal(await visible('version'), false);
@@ -234,6 +236,7 @@ test('after 5 minutes without an answer the page stops asking and says so', asyn
 
 test('an admin who loses the role during the update gets the refusal', async () => {
   mock.state.oneDrive.available = false;
+  mock.state.loginsServed = false; // else the user still has How you sign in
   mock.state.updateMs = 60000;
   await open();
   await says('Version 0.24.0 is ready');

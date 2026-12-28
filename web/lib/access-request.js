@@ -35,8 +35,11 @@ function element(tag, textContent) {
 }
 
 function render(panel, status, reload, problem = '') {
-  const parts = [element('h1', 'You have no access yet')];
-  if (status === 'none') {
+  const removed = status === 'removed';
+  const parts = [element('h1', removed ? 'This account has no access' : 'You have no access yet')];
+  if (removed) {
+    parts.push(element('p', 'It was removed as a login. Log out and sign in with your other account.'));
+  } else if (status === 'none') {
     const button = element('button', 'Ask for access');
     button.type = 'button';
     button.addEventListener('click', () => ask(panel, button, reload));
@@ -44,6 +47,7 @@ function render(panel, status, reload, problem = '') {
   } else {
     parts.push(element('p', status === 'requested' ? 'Waiting for an admin' : 'An admin declined your request.'));
   }
+  if (!removed) parts.push(element('p', 'Do you have links here with another account? Sign in with that one and add this one in Settings.'));
   const note = element('p', problem);
   note.setAttribute('role', 'status');
   parts.push(note, logoutForm('Log out'));
@@ -68,6 +72,7 @@ async function ask(panel, button, reload) {
   }
   const error = res ? (await res.json().catch(() => null))?.error : null;
   if (error === 'has-access' || res?.status === 401) return reload();
+  if (error === 'login-removed') return render(panel, 'removed', reload);
   const problem = error === 'too-many-requests' ? 'Too many requests are open. Try again later.'
     : error === 'no-admin' ? 'This server has no admin yet, so nobody can accept a request.'
     : 'Could not send the request. Try again.';

@@ -39,7 +39,7 @@ before(async () => {
 });
 
 beforeEach(async () => {
-  Object.assign(mock.state, { admin: false, offline: false, requests: [], users: [], settings: {} });
+  Object.assign(mock.state, { admin: false, offline: false, requests: [], users: [], settings: {}, loginsServed: true });
   Object.assign(mock.state.oneDrive, { available: true, connection: null, signIn: null, answer: 'waiting', failure: null, unreachable: false, syncs: 0, failWith: null, failReads: 0 });
   await width(390);
 });
@@ -145,10 +145,11 @@ test('Try again reads once and keeps its failure, and a failed read after Discon
 });
 
 test('a user whose second try shows there is no OneDrive is told only an admin can open this', async () => {
+  mock.state.loginsServed = false; // else the section How you sign in is there for this user
   for (const gone of [{ available: false }, { failWith: 404 }]) {
     Object.assign(mock.state.oneDrive, { available: true, failWith: null });
     await open();
-    await shows(`document.getElementById('settings-link') !== null && document.getElementById('onedrive-connect').checkVisibility()`, 'loaded');
+    await shows(`document.getElementById('onedrive-connect').checkVisibility()`, 'loaded');
     mock.state.offline = true;
     await click('onedrive-connect');
     await says('onedrive-result', 'You are offline.');
@@ -249,6 +250,7 @@ test('Write now on a connection that stopped meanwhile shows why and offers to c
 });
 
 test('without a client id a user sees nothing, and an admin one line with the guide', async () => {
+  mock.state.loginsServed = false;
   mock.state.oneDrive.available = false;
   await p.goto(`${base}/settings.html`);
   await says('settings-status', 'Only an admin can open this');

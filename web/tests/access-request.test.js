@@ -118,3 +118,21 @@ test('no panel when the host has no route, the caller has access or the network 
     assert.equal(panel.hidden, true);
   }
 });
+
+test('a removed login is offered nothing to ask, also when it learns that from the request', async () => {
+  const showAccessRequest = await load();
+  server(state('removed'));
+  const removed = new El('section');
+  await showAccessRequest(removed);
+  assert.match(removed.text(), /removed as a login/);
+  assert.equal(removed.button('Ask for access'), undefined);
+
+  server(state('none'), [409, { error: 'login-removed' }]);
+  const panel = new El('section');
+  await showAccessRequest(panel);
+  assert.match(panel.text(), /with another account\? Sign in with that one and add this one in Settings/);
+  panel.button('Ask for access').listeners.click();
+  await settle();
+  assert.match(panel.text(), /removed as a login/);
+  assert.equal(panel.button('Ask for access'), undefined);
+});

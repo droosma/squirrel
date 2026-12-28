@@ -1,0 +1,306 @@
+// The section "How you sign in" of the Settings page (#1036) in headless Chromium against the mock API.
+// Run: cd web && npm run e2e. SHOT=<path prefix> also writes the screenshot of each state at 390 px and 1280 px, light and dark.
+import { after, before, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { launch } from './browser.mjs';
+import { createMockApi } from './mock-api.mjs';
+
+let mock;
+let base;
+let browser;
+let p;
+
+const ADDED_AT = '2026-11-01T12:00:00.000Z';
+const login = (provider, name, current = false) => ({ provider, name, addedAt: ADDED_AT, current });
+const offer = (extra = {}) => ({ provider: 'aad', name: 'sample@example.com', items: 12, learnings: 30, sameAddress: 3, expiresAt: '2026-12-28T12:10:00.000Z', ...extra });
+const item = (id, title) => ({ id, title, url: `https://example.com/${id}` });
+
+const width = (w) => browser.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false }, p.sessionId);
+const scheme = (value) => browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] }, p.sessionId);
+const shows = (expression, what) => p.waitFor(expression, { what, timeout: 15000 });
+const text = (id) => p.evaluate(`document.getElementById('${id}').textContent`);
+const says = (id, part) => shows(`document.getElementById('${id}')?.textContent.includes(${JSON.stringify(part)})`, part);
+const visible = (id) => p.evaluate(`document.getElementById('${id}').checkVisibility()`);
+const focused = () => p.evaluate(`document.activeElement.id`);
+const button = (label) => `[...document.querySelectorAll('#logins button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent) === '${label}')`;
+const enter = async (label) => {
+  await p.evaluate(`${button(label)}.focus()`);
+  await p.press('Enter');
+};
+const answer = async (value) => {
+  await shows(`document.getElementById('remove-login-dialog').open`, 'question');
+  await p.evaluate(`document.querySelector('#remove-login-dialog button[value="${value}"]').focus()`);
+  await p.press('Enter');
+  await shows(`!document.getElementById('remove-login-dialog').open`, 'closed');
+};
+const calls = () => mock.state.requests.filter((r) => r.path.startsWith('/api/logins') && r.method !== 'GET').map((r) => `${r.method} ${r.path.slice('/api/logins'.length)}`);
+const rows = () => p.evaluate(`[...document.querySelectorAll('#login-list li')].map((li) => li.querySelector('h3').textContent + (li.querySelector('button').disabled ? ' (off)' : ''))`);
+const reason = (provider) => p.evaluate(`document.getElementById(document.querySelector('#login-list li[data-provider="${provider}"] button').getAttribute('aria-describedby'))?.textContent ?? null`);
+const fits = () => p.evaluate(`document.documentElement.scrollWidth <= document.documentElement.clientWidth`);
+
+/** Goes to a page that redirects or changes its own address, which `goto` cannot wait for. */
+async function visit(path) {
+  await p.goto(`${base}/__mock/blank`);
+  await p.evaluate(`location.href = '${path}'`);
+}
+
+async function open(query = '') {
+  await visit(`/settings.html${query}`);
+  await shows(`document.querySelector('#login-list li') !== null`, 'logins');
+}
+
+before(async () => {
+  mock = createMockApi();
+  base = await mock.listen();
+  browser = await launch({ extraArgs: process.env.CI ? ['--no-sandbox'] : [] });
+  p = await browser.newPage();
+});
+
+beforeEach(async () => {
+  Object.assign(mock.state, {
+    admin: false, offline: false, requests: [], users: [], settings: {}, providers: ['github', 'aad'], signedOut: false, forbidden: false,
+    loginsServed: true, loginsFail: 0, loginTicket: null, addResult: 'added', addName: 'sample@example.com', loginOffer: null, mergeFails: false,
+    otherItems: [], logins: [login('github', 'sample-user', true)],
+  });
+  Object.assign(mock.state.oneDrive, { available: false, connection: null, signIn: null, failWith: null, failReads: 0 });
+  mock.state.items.clear();
+  await width(390);
+  await p.goto(`${base}/__mock/blank`);
+  await p.evaluate(`localStorage.clear()`);
+});
+
+after(async () => {
+  await browser?.close();
+  await mock?.close();
+});
+
+test('a user moves from GitHub to Microsoft with links in both, by keyboard', async () => {
+  mock.seed([item('own-github', 'Saved with GitHub')]);
+  mock.state.otherItems = [item('own-microsoft', 'Saved with Microsoft')];
+  mock.state.addResult = 'offer';
+  await p.goto(`${base}/topics.html`);
+  await shows(`document.getElementById('settings-link') !== null`, 'the Settings link of a user');
+  await open();
+  await shows(`document.getElementById('settings-link') !== null`, 'the link stays');
+  assert.equal(await text('settings-status'), '');
+  assert.deepEqual(await rows(), ['GitHub (off)']);
+
+  // Back from Microsoft, the server holds the offer. A new POST forgets an older one, so the test sets it on the return.
+  await enter('Add Microsoft');
+  await says('logins-result', 'The offer has ended.');
+  mock.state.loginOffer = offer({ items: 1, sameAddress: 1 });
+  await open('?login=offer');
+  await shows(`document.getElementById('login-offer').checkVisibility()`, 'offer');
+  assert.equal(await text('login-offer-text'), 'This Microsoft account has 1 link of its own here. Bring it together with yours? 1 is of the same page; both stay. This can not be undone.');
+  assert.equal(await focused(), 'login-offer');
+
+  await enter('Bring together');
+  await says('logins-result', 'Brought together. 1 link came to yours. You can sign in with both.');
+  assert.equal(await focused(), 'logins-heading');
+  assert.equal(await visible('login-offer'), false);
+  assert.equal(await p.evaluate(`location.search`), '');
+  assert.deepEqual(await rows(), ['GitHub', 'Microsoft']);
+
+  await visit('/.auth/login/aad?post_login_redirect_uri=/settings.html');
+  await shows(`document.querySelector('#login-list li[data-provider="aad"] .meta')?.textContent.includes('this session')`, 'signed in with Microsoft');
+  await enter('Remove GitHub');
+  await shows(`document.getElementById('remove-login-dialog').open`, 'question');
+  assert.equal(await text('remove-login-question'), 'You then sign in with Microsoft only. Your links stay.');
+  await answer('remove');
+  await says('logins-result', 'GitHub removed. Your links stay.');
+  assert.equal(await focused(), 'logins-heading');
+  assert.deepEqual(await rows(), ['Microsoft (off)']);
+  assert.match(await reason('aad'), /only login/);
+  assert.deepEqual(calls(), ['POST /aad', 'POST /merge', 'DELETE /github']);
+
+  await p.goto(`${base}/index.html`);
+  await shows(`document.querySelectorAll('#server-list li.item').length === 2`, 'both links');
+  const list = await p.evaluate(`document.getElementById('server-list').textContent`);
+  assert.match(list, /Saved with GitHub/);
+  assert.match(list, /Saved with Microsoft/);
+});
+
+test('after adding a login it says so, and the login of this session can be removed, which signs out', async () => {
+  await open();
+  await enter('Add Microsoft');
+  await says('logins-result', 'Microsoft added. You can sign in with both.');
+  assert.equal(await focused(), 'logins-heading');
+  assert.deepEqual(await rows(), ['GitHub', 'Microsoft']);
+  assert.equal(await p.evaluate(`location.search + location.hash`), '#logins');
+
+  await enter('Remove GitHub');
+  await shows(`document.getElementById('remove-login-dialog').open`, 'question');
+  assert.equal(await text('remove-login-question'), 'You then sign in with Microsoft only. Your links stay. You are signed in with GitHub now, so you sign in again.');
+  await answer('cancel');
+  assert.deepEqual(calls(), ['POST /aad']);
+  await enter('Remove GitHub');
+  await answer('remove');
+  await shows(`location.pathname === '/' && document.getElementById('welcome')?.checkVisibility()`, 'signed out');
+  assert.equal(mock.state.signedOut, true);
+});
+
+test('the last login can not be removed, and the page says why; a login that never signed in here does not free this one', async () => {
+  await open();
+  assert.deepEqual(await rows(), ['GitHub (off)']);
+  assert.equal(await reason('github'), 'This is your only login, so you can not remove it. Add another one first.');
+
+  mock.state.logins.push({ ...login('aad', 'sample@example.com'), addedAt: '2026-12-01T12:00:00.000Z' });
+  await open();
+  assert.deepEqual(await rows(), ['GitHub (off)', 'Microsoft']);
+  assert.equal(await reason('github'), 'To remove this one, sign in with Microsoft once first.');
+
+  mock.state.providers = ['github'];
+  await open();
+  assert.match(await reason('github'), /no other login of yours can take its place/);
+});
+
+test('a provider without an app: an admin gets the way to Sign-in, another user nothing', async () => {
+  mock.state.providers = ['github'];
+  await open();
+  assert.equal(await p.evaluate(`document.getElementById('login-add').textContent`), '');
+
+  mock.state.admin = true;
+  await open();
+  assert.equal(await p.evaluate(`document.getElementById('login-add').textContent`), 'Microsoft: Set it up under Sign-in');
+  await shows(`!document.getElementById('config').hidden`, 'settings');
+  await p.evaluate(`document.querySelector('#login-add a').focus()`);
+  await p.press('Enter');
+  assert.equal(await p.evaluate(`location.hash`), '#signin-heading');
+});
+
+test('each other return from the provider says what happened and takes the focus', async () => {
+  for (const [result, words] of [
+    ['unchanged', 'You have this login already.'], ['not-allowed', 'can not be added'], ['has-provider', 'a login of this provider already'],
+    ['expired', 'took too long'], ['failed', 'did not work'],
+  ]) {
+    await open(`?login=${result}`);
+    await says('logins-result', words);
+    assert.equal(await focused(), 'logins-heading', result);
+  }
+  await open('?login=offer');
+  await says('logins-result', 'The offer has ended.');
+  mock.state.loginOffer = 'not-allowed';
+  await open('?login=offer');
+  await says('logins-result', 'can not be brought together');
+  assert.equal(await visible('login-offer'), false);
+});
+
+test('the API fails in the middle of a merge: nothing was changed, and Leave it forgets the offer', async () => {
+  mock.state.loginOffer = offer();
+  mock.state.mergeFails = true;
+  await open('?login=offer');
+  await shows(`document.getElementById('login-offer').checkVisibility()`, 'offer');
+  await enter('Bring together');
+  await says('logins-result', 'Bringing together failed. Nothing was changed.');
+  assert.equal(await visible('login-offer'), true);
+  assert.equal(await focused(), 'login-merge');
+  assert.deepEqual(await rows(), ['GitHub (off)']);
+
+  await enter('Leave it');
+  await says('logins-result', 'Left as it is. Nothing was moved.');
+  assert.equal(await focused(), 'logins-heading');
+  assert.equal(mock.state.loginOffer, null);
+  assert.deepEqual(calls(), ['POST /merge', 'DELETE /merge']);
+});
+
+test('a refused add and remove say why', async () => {
+  mock.state.logins.push({ ...login('aad', 'sample@example.com'), current: false });
+  await open();
+  mock.state.offline = true;
+  await enter('Remove Microsoft');
+  await answer('remove');
+  await says('logins-result', 'You are offline.');
+  mock.state.offline = false;
+
+  mock.state.logins.pop();
+  await open();
+  mock.state.providers = ['github'];
+  await enter('Add Microsoft');
+  await says('logins-result', 'This provider is not on.');
+});
+
+test('a failed read, a failed Leave it and an offer that ended meanwhile say why', async () => {
+  mock.state.loginOffer = offer();
+  await open('?login=offer');
+  await shows(`document.getElementById('login-offer').checkVisibility()`, 'offer');
+  mock.state.loginsFail = 500;
+  await enter('Leave it');
+  await says('logins-result', 'Test failure.');
+  assert.equal(await visible('login-offer'), true);
+  mock.state.loginsFail = 0;
+  mock.state.loginOffer = null;
+  await enter('Bring together');
+  await says('logins-result', 'The offer has ended.');
+  assert.equal(await visible('login-offer'), false);
+
+  mock.state.loginsFail = 500;
+  await visit('/settings.html');
+  await says('logins-result', 'Could not load your logins.');
+  mock.state.loginsFail = 401;
+  await visit('/settings.html');
+  await shows(`document.getElementById('banner').checkVisibility()`, 'signed out');
+});
+
+test('a login of this provider that came meanwhile is shown', async () => {
+  await open();
+  mock.state.logins.push(login('aad', 'sample@example.com'));
+  await enter('Add Microsoft');
+  await says('logins-result', 'You have a login of this provider.');
+  await shows(`document.querySelectorAll('#login-list li').length === 2`, 'read again');
+});
+
+test('a host without logins has no section', async () => {
+  mock.state.loginsServed = false;
+  await p.goto(`${base}/settings.html`);
+  await says('settings-status', 'Only an admin can open this');
+  assert.equal(await visible('logins'), false);
+});
+
+test('the page for an account without access tells how to add it, and a removed login asks for nothing', async () => {
+  mock.state.forbidden = true;
+  const request = async (status) => {
+    await p.goto(`${base}/__mock/blank`);
+    await p.goto(`${base}/index.html`);
+    await p.evaluate(`window.fetchBefore = window.fetch; window.fetch = (url, options) => url === '/api/access-request' ? Promise.resolve(new Response(JSON.stringify({ status: '${status}' }))) : window.fetchBefore(url, options)`);
+    await p.evaluate(`import('/lib/access-request.js').then((m) => m.showAccessRequest(document.getElementById('access-request')))`);
+    return p.evaluate(`document.getElementById('access-request').textContent`);
+  };
+  const stranger = await request('none');
+  assert.match(stranger, /Ask for access/);
+  assert.match(stranger, /Do you have links here with another account\? Sign in with that one and add this one in Settings\./);
+  const removed = await request('removed');
+  assert.match(removed, /removed as a login/);
+  assert.doesNotMatch(removed, /Ask for access/);
+});
+
+test('proof shots of each state at 390 px and 1280 px, by day and by night; nothing scrolls sideways at 320 px', async () => {
+  const both = () => [login('github', 'sample-user', true), login('aad', 'sample@example.com')];
+  const states = [
+    ['one', async () => open()],
+    ['two', async () => { mock.state.logins = both(); await open(); }],
+    ['offer', async () => { mock.state.loginOffer = offer(); await open('?login=offer'); await shows(`document.getElementById('login-offer').checkVisibility()`, 'offer'); }],
+    ['remove', async () => {
+      mock.state.logins = both();
+      await open('?login=added');
+      await enter('Remove GitHub');
+      await shows(`document.getElementById('remove-login-dialog').open`, 'question');
+    }],
+  ];
+  for (const [name, show] of states) {
+    for (const w of [320, 390, 1280]) {
+      for (const day of ['light', 'dark']) {
+        mock.state.logins = [login('github', 'sample-user', true)];
+        mock.state.loginOffer = null;
+        await width(w);
+        await scheme(day);
+        await show();
+        assert.equal(await fits(), true, `${name} ${w}`);
+        if (!process.env.SHOT || w === 320) continue;
+        const { data } = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true }, p.sessionId);
+        await writeFile(`${process.env.SHOT}-${name}-${w}-${day}.png`, Buffer.from(data, 'base64'));
+      }
+    }
+  }
+  await scheme('light');
+});

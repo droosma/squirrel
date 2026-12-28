@@ -1,0 +1,1 @@
+- Settings has **How you sign in** for each user: add Microsoft or GitHub, bring the links of a second account together with yours, and remove a login. So you can move from one to the other yourself. Each user now has the Settings link, and the page for an account without access tells how to add it. (#1036)

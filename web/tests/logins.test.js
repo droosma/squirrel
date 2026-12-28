@@ -1,0 +1,44 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { markUsed, mergeFailure, offerText, removeBlock, removeQuestion, returnText, wasUsed } from '../lib/logins.js';
+
+const github = { provider: 'github', addedAt: '2026-12-01T10:00:00.000Z', current: true, removable: true };
+const aad = { provider: 'aad', addedAt: '2026-12-02T10:00:00.000Z', current: false, removable: true };
+
+test('the login of this session goes only after the other one signed in here', () => {
+  const stored = new Map();
+  const storage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v) };
+  const used = (login) => wasUsed(login, storage);
+  assert.match(removeBlock(github, [github, aad], used), /sign in with Microsoft once/);
+  assert.equal(removeBlock(aad, [github, aad], used), null);
+  markUsed(aad, storage);
+  assert.equal(removeBlock(github, [github, aad], used), null);
+  assert.equal(used({ ...aad, addedAt: '2026-12-03T10:00:00.000Z' }), false, 'added again, not used yet');
+});
+
+test('a browser without storage counts no login as used', () => {
+  assert.doesNotThrow(() => markUsed(aad, undefined));
+  assert.equal(wasUsed(aad, undefined), false);
+});
+
+test('the only login and a login that nothing can replace say why', () => {
+  assert.match(removeBlock({ ...github, removable: false }, [github]), /only login/);
+  assert.match(removeBlock({ ...github, removable: false }, [github, aad]), /can take its place/);
+});
+
+test('the questions and the answers name the providers and the counts', () => {
+  assert.equal(removeQuestion(aad, [github, aad]), 'You then sign in with GitHub only. Your links stay.');
+  assert.equal(offerText({ provider: 'aad', items: 12, sameAddress: 3 }),
+    'This Microsoft account has 12 links of its own here. Bring them together with yours? 3 are of the same page; both stay. This can not be undone.');
+  assert.equal(offerText({ provider: 'github', items: 0, sameAddress: 0 }),
+    'This GitHub account is a user of its own here. Bring it together with yours? This can not be undone.');
+  assert.equal(returnText('added', aad), 'Microsoft added. You can sign in with both.');
+  assert.equal(returnText('added', undefined), null);
+  assert.equal(returnText('toString'), null);
+});
+
+test('a failed merge says that nothing was changed, except when the server did not answer', () => {
+  assert.match(mergeFailure({ status: 500, body: null }), /Nothing was changed/);
+  assert.match(mergeFailure({ status: 403, body: null }), /Nothing was changed/);
+  assert.doesNotMatch(mergeFailure({ status: 0, body: null }), /Nothing was changed/);
+});

@@ -58,8 +58,10 @@ export function createMockApi() {
     // Contract v29 logins of the signed-in user, of the providers in `providers`. `loginTicket`: the ticket of the last POST.
     // `addResult`: the result of the next sign-in that adds a login; `addName`: the name that its provider gives.
     // `loginOffer`: null, 'not-allowed' or { provider, name, items, learnings, sameAddress, expiresAt }. `mergeFails`: a merge answers 500.
+    // `otherItems`: the links that a merge brings. `loginsServed: false`: a host without the routes. `loginsFail`: the status of every answer.
     logins: [{ provider: 'github', name: 'tester', addedAt: '2026-11-01T12:00:00.000Z', current: true }],
     loginTicket: null, addResult: 'added', addName: 'tester@example.com', loginOffer: null, mergeFails: false,
+    otherItems: [], loginsServed: true, loginsFail: 0, signedOut: false,
     // Contract v28. `available: false`: no client id. `connection`: null or { account, folder, written, waiting, lastSyncedAt, trouble }.
     // `signIn`: the running sign-in. `answer`: what Microsoft says to the next GET of it: waiting, done, refused or expired.
     // `failWith`: the status of every answer, like 404 of a host
@@ -536,6 +538,8 @@ export function createMockApi() {
 
   // Contract v29, "Logins of a user".
   function loginsApi(req, res, url) {
+    if (!state.loginsServed) return send(res, 404);
+    if (state.loginsFail) return send(res, state.loginsFail, { error: 'test-failure', message: 'Test failure.' });
     const error = (status, code, message) => send(res, status, { error: code, message });
     const ok = (status, body) => send(res, status, body, 'application/json', { 'cache-control': 'no-store' });
     const name = url.pathname.slice('/api/logins/'.length);
@@ -557,6 +561,9 @@ export function createMockApi() {
       if (req.method === 'GET') return ok(200, offer);
       if (state.mergeFails) return send(res, 500);
       state.loginOffer = null;
+      // Like the host: the login of the other user is the caller's now, and their links are too.
+      state.logins.push({ provider: offer.provider, name: offer.name, addedAt: now(), current: false });
+      seed(state.otherItems);
       return ok(200, { items: offer.items });
     }
     if (req.method === 'POST') {
@@ -620,7 +627,7 @@ export function createMockApi() {
 
   async function api(req, res, url, body) {
     if (state.forbidden) return send(res, 403);
-    if (!state.auth || (state.requireCookie && !hasLoginCookie(req))) return send(res, 401);
+    if (state.signedOut || !state.auth || (state.requireCookie && !hasLoginCookie(req))) return send(res, 401);
     const id = decodeURIComponent(url.pathname.split('/')[3] ?? '');
     if (url.pathname === '/api/users' || url.pathname.startsWith('/api/users/')) return usersApi(req, res, url, body);
     if (['/api/settings', '/api/settings/check', '/api/settings/public-check'].includes(url.pathname)) return settingsApi(req, res, url, body);
@@ -929,12 +936,22 @@ export function createMockApi() {
       return send(res, down ? 503 : 200, { status: down ? 'unhealthy' : 'healthy' });
     }
     if (url.pathname === '/.auth/me') {
-      const signedIn = state.auth && (!state.requireCookie || hasLoginCookie(req));
+      const signedIn = !state.signedOut && state.auth && (!state.requireCookie || hasLoginCookie(req));
       return send(res, 200, { clientPrincipal: signedIn ? { identityProvider: 'github', userId: '1', userDetails: 'tester', userRoles: state.admin ? ['authenticated', 'admin'] : ['authenticated'] } : null });
     }
     if (url.pathname === '/.auth/providers') return send(res, 200, { providers: state.providers });
     if (url.pathname.startsWith('/.auth/login/') && url.searchParams.has('add')) return addLogin(res, url);
+    if (url.pathname === '/.auth/logout' && req.method === 'POST') {
+      state.signedOut = true;
+      return send(res, 302, '', 'text/plain', { location: '/' });
+    }
     if (url.pathname.startsWith('/.auth/login/')) { // like the host: sign in, then go back to post_login_redirect_uri
+      const provider = url.pathname.slice('/.auth/login/'.length);
+      if (state.logins.some((l) => l.provider === provider)) {
+        for (const l of state.logins) l.current = l.provider === provider;
+        state.forbidden = false;
+      }
+      state.signedOut = false;
       res.setHeader('set-cookie', 'squirrel.auth=ok; Path=/; HttpOnly; Secure; SameSite=Lax');
       return send(res, 302, '', 'text/plain', { location: url.searchParams.get('post_login_redirect_uri') ?? '/' });
     }
