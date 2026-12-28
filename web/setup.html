@@ -113,6 +113,16 @@
           <p class="meta" id="f-microsoft-clientId-state" data-state="microsoft.clientId"></p>
         </div>
         <div class="field">
+          <label for="f-microsoft-accounts">Accounts that sign in with Microsoft</label>
+          <select id="f-microsoft-accounts" data-setting="microsoft.accounts" aria-describedby="f-microsoft-accounts-help f-microsoft-accounts-state f-microsoft-accounts-wrong">
+            <option value="all">Personal and work accounts</option>
+            <option value="personal">Only personal accounts</option>
+          </select>
+          <p class="meta" id="f-microsoft-accounts-help">It must be the same as “Supported account types” at Microsoft.</p>
+          <p class="meta" id="f-microsoft-accounts-state" data-state="microsoft.accounts"></p>
+          <p class="error" id="f-microsoft-accounts-wrong" data-wrong="microsoft.accounts" role="alert"></p>
+        </div>
+        <div class="field">
           <label for="f-microsoft-clientSecret">Microsoft client secret</label>
           <input type="password" id="f-microsoft-clientSecret" data-setting="microsoft.clientSecret" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-microsoft-clientSecret-state f-microsoft-clientSecret-wrong">
           <p class="meta" id="f-microsoft-clientSecret-state" data-state="microsoft.clientSecret"></p>

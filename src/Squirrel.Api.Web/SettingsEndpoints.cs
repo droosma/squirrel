@@ -14,6 +14,7 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
     RestartHold restart, OwnAddresses own, IHeartbeatStore heartbeats, TimeProvider time, ILogger<SettingsEndpoints> logger)
 {
     private const string PublicAddress = "publicAddress";
+    private const string Accounts = "microsoft.accounts";
     private const string MediaEnabled = "media.enabled";
     private const string ClaudeToken = "claude.token";
     private const string SpeechEndpoint = "speech.endpoint";
@@ -179,11 +180,12 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
         var checks = new Dictionary<string, string>();
         foreach (var login in Logins)
         {
-            if ((changes.ContainsKey(login.Id) || changes.ContainsKey(login.Secret))
+            if ((changes.ContainsKey(login.Id) || changes.ContainsKey(login.Secret)
+                    || (login.Provider == SquirrelAuth.MicrosoftProvider && changes.ContainsKey(Accounts)))
                 && Value(login.Id, stored, changes) is { Length: > 0 } id && Value(login.Secret, stored, changes) is { Length: > 0 } secret)
             {
-                var outcome = await loginApps.CheckAsync(login.Provider, id, secret, ct);
-                checks[login.Entry] = outcome.ToString().ToLowerInvariant();
+                var outcome = await loginApps.CheckAsync(login.Provider, id, secret, PersonalOnly(stored, changes), ct);
+                checks[login.Entry] = outcome == CheckOutcome.WrongAccounts ? "wrong-accounts" : outcome.ToString().ToLowerInvariant();
             }
         }
 
@@ -205,25 +207,30 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
         IReadOnlyDictionary<string, string?> changes, CancellationToken ct)
     {
         var none = new Dictionary<string, string?>();
-        (string Id, string Secret)? Pair(string idName, string secretName, IReadOnlyDictionary<string, string?> changed) =>
-            Value(idName, stored, changed) is { Length: > 0 } id && Value(secretName, stored, changed) is { Length: > 0 } secret ? (id, secret) : null;
+        var personalBefore = PersonalOnly(stored, none);
+        var personalAfter = PersonalOnly(stored, changes);
+        (string Id, string Secret, bool Personal)? Pair(string provider, string idName, string secretName,
+            IReadOnlyDictionary<string, string?> changed) =>
+            Value(idName, stored, changed) is { Length: > 0 } id && Value(secretName, stored, changed) is { Length: > 0 } secret
+                ? (id, secret, provider == SquirrelAuth.MicrosoftProvider && PersonalOnly(stored, changed))
+                : null;
 
-        async Task<bool> Wrong(string provider, (string Id, string Secret) pair) =>
-            await loginApps.CheckAsync(provider, pair.Id, pair.Secret, ct) == CheckOutcome.Wrong;
+        async Task<bool> Wrong(string provider, (string Id, string Secret, bool Personal) pair) =>
+            await loginApps.CheckAsync(provider, pair.Id, pair.Secret, pair.Personal, ct) is CheckOutcome.Wrong or CheckOutcome.WrongAccounts;
 
         var before = new HashSet<string>();
         var after = new HashSet<string>();
-        var unchanged = new List<(string Provider, (string Id, string Secret) Pair)>();
+        var unchanged = new List<(string Provider, (string Id, string Secret, bool Personal) Pair)>();
         var lost = false;
         foreach (var login in Logins)
         {
-            var old = Pair(login.Id, login.Secret, none);
+            var old = Pair(login.Provider, login.Id, login.Secret, none);
             if (old is not null)
             {
                 before.Add(login.Provider);
             }
 
-            var next = Pair(login.Id, login.Secret, changes);
+            var next = Pair(login.Provider, login.Id, login.Secret, changes);
             if (next is { } same && same == old)
             {
                 unchanged.Add((login.Provider, same));
@@ -256,13 +263,23 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
             return false;
         }
 
-        if (after.Contains(caller.Provider) || !before.Contains(caller.Provider))
+        // With personal accounts only, an account of a work or school tenant cannot sign in.
+        static bool Admits(string provider, string userId, bool personalOnly) =>
+            provider != SquirrelAuth.MicrosoftProvider || !personalOnly
+            || userId.StartsWith(MicrosoftAccounts.PersonalTenant + ":", StringComparison.Ordinal);
+        bool Works(string provider, string userId) => after.Contains(provider) && Admits(provider, userId, personalAfter);
+
+        if (Works(caller.Provider, caller.UserId) || !before.Contains(caller.Provider)
+            || !Admits(caller.Provider, caller.UserId, personalBefore))
         {
             return true;
         }
 
-        return (await users.ListAsync(ct)).Any(u => u.IsAdmin && (u.Provider, u.UserId) != (caller.Provider, caller.UserId) && after.Contains(u.Provider));
+        return (await users.ListAsync(ct)).Any(u => u.IsAdmin && (u.Provider, u.UserId) != (caller.Provider, caller.UserId) && Works(u.Provider, u.UserId));
     }
+
+    private bool PersonalOnly(IReadOnlyDictionary<string, (StoredSetting Setting, string Value)> stored,
+        IReadOnlyDictionary<string, string?> changes) => Value(Accounts, stored, changes) == MicrosoftAccounts.Personal;
 
     private async Task<Dictionary<string, (StoredSetting Setting, string Value)>> ReadStoredAsync(CancellationToken ct) =>
         Read(await store.ReadAsync(ct), await StoredSettings.ReadCipherAsync(config, ct));

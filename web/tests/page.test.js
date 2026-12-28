@@ -6,6 +6,8 @@ import { DEFAULT_PROVIDERS, getProviders, loginUrl, showAuthProblem } from '../l
 class El {
   constructor(tag) { this.tag = tag; this.children = []; this.hidden = false; this.attrs = {}; }
   append(...kids) { this.children.push(...kids); }
+  prepend(...kids) { this.children.unshift(...kids); }
+  setAttribute(name, value) { this.attrs[name] = value; }
   replaceChildren(...kids) { this.children = kids; }
   insertAdjacentHTML() {}
   querySelector() { return this.slot ??= new El('div'); }
@@ -54,6 +56,25 @@ test('state signed out: welcome page with one button per provider, banner hidden
   assert.deepEqual(links.map((a) => a.text()), ['Sign in with GitHub', 'Sign in with Microsoft']);
   assert.match(links[0].href, /^\/\.auth\/login\/github\?post_login_redirect_uri=/);
   assert.match(links[1].href, /^\/\.auth\/login\/aad\?/);
+});
+
+test('a sign-in that Microsoft refused says which accounts to choose, and the next sign-in drops the parameter', async () => {
+  globalThis.fetch = respond({ ...ME(null), '/.auth/providers': { providers: ['aad'] } });
+  try {
+    for (const [value, choice] of [['microsoft-personal', 'Only personal accounts'], ['microsoft-all', 'Personal and work accounts']]) {
+      globalThis.location.search = `?q=a&signin=${value}`;
+      const welcome = new El('section');
+      await showAuthProblem(new El('p'), welcome);
+      assert.ok(welcome.querySelector().all('p')[0].text().includes(`choose \u201c${choice}\u201d`), value);
+      assert.equal(welcome.querySelector().all('a')[0].href, loginUrl('aad', '/index.html?q=a'));
+    }
+    globalThis.location.search = '?signin=toString';
+    const welcome = new El('section');
+    await showAuthProblem(new El('p'), welcome);
+    assert.equal(welcome.querySelector().all('p').length, 0);
+  } finally {
+    globalThis.location.search = '?q=a';
+  }
 });
 
 test('state signed out without a welcome page: banner with buttons and the outbox text', async () => {

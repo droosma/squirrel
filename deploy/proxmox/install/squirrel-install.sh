@@ -19,6 +19,7 @@
 #   SQUIRREL_PORT            app port (default 8080)
 #   SQUIRREL_ALLOWED_USERS   comma-separated immutable ids, for example github:12345678 (D35); empty denies everyone
 #   SQUIRREL_MS_CLIENT_ID, SQUIRREL_MS_CLIENT_SECRET   Microsoft login (optional)
+#   SQUIRREL_MS_ACCOUNTS     all (default) or personal: the same as "Supported account types" of the Microsoft app
 #   SQUIRREL_GH_CLIENT_ID, SQUIRREL_GH_CLIENT_SECRET   GitHub login (optional)
 #   SQUIRREL_ONEDRIVE_CLIENT_ID  client id (GUID) of an own Microsoft app for OneDrive; never asked (empty: keep
 #                            OneDrive__ClientId of the env files, else the id of the release)
@@ -109,6 +110,8 @@ configure() {
     setting SQUIRREL_ALLOWED_USERS
     setting SQUIRREL_MS_CLIENT_ID
     setting SQUIRREL_MS_CLIENT_SECRET
+    : "${SQUIRREL_MS_ACCOUNTS:=$(existing Auth__Microsoft__Accounts)}" # a re-run keeps a line that was added by hand
+    setting SQUIRREL_MS_ACCOUNTS
     setting SQUIRREL_GH_CLIENT_ID
     setting SQUIRREL_GH_CLIENT_SECRET
     : "${SQUIRREL_ONEDRIVE_CLIENT_ID:=$(own_onedrive_client_id)}"
@@ -123,6 +126,7 @@ configure() {
 
     [[ -z "$SQUIRREL_HOSTNAME" || "$SQUIRREL_HOSTNAME" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "SQUIRREL_HOSTNAME must be a host name, for example squirrel.example.com"
     [[ -z "$SQUIRREL_NGINX_IP" || "$SQUIRREL_NGINX_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "SQUIRREL_NGINX_IP must be an IPv4 address"
+    [[ "$SQUIRREL_MS_ACCOUNTS" =~ ^(all|personal)?$ ]] || die "SQUIRREL_MS_ACCOUNTS must be all or personal"
     [[ "$SQUIRREL_MEDIA" =~ ^(on|off)$ ]] || die "SQUIRREL_MEDIA must be on or off"
     [[ "$SQUIRREL_PORT" =~ ^[0-9]+$ ]] || die "SQUIRREL_PORT must be a number"
     [[ -z "$SQUIRREL_ONEDRIVE_CLIENT_ID" || "$SQUIRREL_ONEDRIVE_CLIENT_ID" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] \
@@ -268,6 +272,8 @@ write_env() {
         line Auth__Microsoft__ClientId "$SQUIRREL_MS_CLIENT_ID"
         line SQUIRREL_MS_CLIENT_SECRET "${SQUIRREL_MS_CLIENT_SECRET:-}"
         line Auth__Microsoft__ClientSecret "${SQUIRREL_MS_CLIENT_SECRET:-}"
+        line SQUIRREL_MS_ACCOUNTS "$SQUIRREL_MS_ACCOUNTS"
+        line Auth__Microsoft__Accounts "$SQUIRREL_MS_ACCOUNTS"
         line SQUIRREL_GH_CLIENT_ID "$SQUIRREL_GH_CLIENT_ID"
         line Auth__GitHub__ClientId "$SQUIRREL_GH_CLIENT_ID"
         line SQUIRREL_GH_CLIENT_SECRET "${SQUIRREL_GH_CLIENT_SECRET:-}"

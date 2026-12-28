@@ -1,0 +1,1 @@
+- A Microsoft app for personal accounts only now works for sign-in: choose **Only personal accounts** under the Microsoft client id on the Settings or setup page, or set `Auth__Microsoft__Accounts=personal`. A server without the setting signs in as before. (#1035)

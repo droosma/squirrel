@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { passwordProblem, sentence, sizeText, callbackUrls, changedSettings, stateText, tokenWarning, waitForRestart, followUpdate, versionView, UPDATE_SILENCE_MS, followProxy } from '../lib/settings.js';
+import { passwordProblem, sentence, sizeText, callbackUrls, changedSettings, stateText, tokenWarning, waitForRestart, fieldValue, followUpdate, versionView, UPDATE_SILENCE_MS, followProxy } from '../lib/settings.js';
 
 const stored = (extra) => ({ source: 'stored', isSet: true, updatedAt: '2026-12-23T12:00:00.000Z', ...extra });
 const server = (extra) => ({ source: 'server', isSet: true, ...extra });
@@ -37,6 +37,14 @@ test('the token warning starts 30 days before one year after the change', () => 
 test('callback addresses follow the public address', () => {
   assert.deepEqual(callbackUrls('https://a.example/'), [['Microsoft', 'https://a.example/signin-oidc'], ['GitHub', 'https://a.example/signin-github']]);
   assert.deepEqual(callbackUrls(undefined), []);
+});
+
+test('the Microsoft accounts show all without a value, and only a change is sent', () => {
+  assert.equal(fieldValue('microsoft.accounts', server({ isSet: false })), 'all');
+  assert.equal(stateText('microsoft.accounts', server({ isSet: false })), '');
+  assert.deepEqual(changedSettings({ 'microsoft.accounts': server({ isSet: false }) }, { 'microsoft.accounts': 'all' }), {});
+  assert.deepEqual(changedSettings({ 'microsoft.accounts': server({ isSet: false }) }, { 'microsoft.accounts': 'personal' }), { 'microsoft.accounts': 'personal' });
+  assert.deepEqual(changedSettings({ 'microsoft.accounts': stored({ value: 'personal' }) }, { 'microsoft.accounts': 'all' }), { 'microsoft.accounts': 'all' });
 });
 
 test('the restart is done only after /health failed and answers again', async () => {

@@ -225,6 +225,7 @@ An admin can save some of these values in the app, and a saved value wins (see "
 |---|---|
 | `Auth:AllowedUsers` | Comma-separated `provider:userId` entries (contract, "Allow-list"). It only fills an empty user table (contract, "First fill"): after that, the stored users decide who has access and a change of this setting does nothing. With an empty table, an empty setting denies everyone. On the Azure target the allow-list stays the access rule. See "Users and roles". |
 | `Auth:Owner` | The instance owner, `provider:userId` in the format of the allow-list entries (D99). Items stored before item ownership (capture contract v8) have no owner and count as the instance owner's: only the instance owner sees them (D98). Falls back to `Knowledge:Owner` (D83); `Auth:Owner` wins when both are set. With neither set, items with no owner are visible to nobody and the host logs a warning at startup. |
+| `Auth:Microsoft:Accounts` | `all` (default, also when empty) or `personal`: which accounts sign in with Microsoft. The same as "Supported account types" of the app. Another value stops the start. An admin can also set it on the Settings page. |
 | `Auth:Microsoft:ClientId`, `Auth:Microsoft:ClientSecret` | Enables Microsoft login (`/.auth/login/aad`). Without both, the route returns 404. |
 | `Auth:GitHub:ClientId`, `Auth:GitHub:ClientSecret` | Enables GitHub login (`/.auth/login/github`). Without both, the route returns 404. |
 | `Auth:FakeLogin:Enabled` | Development and Debug builds only. The host refuses to start with `true` in any other environment or in a Release build. |
@@ -325,6 +326,7 @@ Microsoft ids look like `aad:<tenant id>:<object id>` (`tid` and `oid` from the 
 1. Open https://entra.microsoft.com → **App registrations** → **New registration**.
 2. Name: `Squirrel`. Supported account types: **Accounts in any organizational directory and personal Microsoft accounts**.
    The host signs in through the `/common` endpoint, so work, school and personal accounts can log in. Who gets access is a separate choice (see "Users and roles").
+   An app for **Personal Microsoft accounts only** also works, for example the app that you use for OneDrive: then set `Auth__Microsoft__Accounts=personal`, or choose **Only personal accounts** on the Settings or setup page. Such an app needs the platform **Web**, the redirect URI and a client secret too.
 3. Redirect URI: platform **Web**, `https://<host>/signin-oidc`.
    To test real login on your PC, also add `http://localhost:5080/signin-oidc` and turn off fake login.
 4. **Certificates & secrets** → **New client secret**. Copy the value at once. Record its expiry date (at most 24 months, D37).

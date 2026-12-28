@@ -9,6 +9,9 @@ public enum CheckOutcome
     Valid,
     Wrong,
 
+    /// <summary>The app does not accept the accounts of <c>Auth:Microsoft:Accounts</c>.</summary>
+    WrongAccounts,
+
     /// <summary>The provider gave no usable answer.</summary>
     Unreachable,
 }
@@ -16,8 +19,8 @@ public enum CheckOutcome
 /// <summary>Asks a login provider whether a client id and client secret belong together.</summary>
 public interface ILoginAppCheck
 {
-    /// <summary><paramref name="provider"/> is <see cref="SquirrelAuth.GitHubProvider"/> or <see cref="SquirrelAuth.MicrosoftProvider"/>.</summary>
-    Task<CheckOutcome> CheckAsync(string provider, string clientId, string clientSecret, CancellationToken ct);
+    /// <summary><paramref name="provider"/> is <see cref="SquirrelAuth.GitHubProvider"/> or <see cref="SquirrelAuth.MicrosoftProvider"/>. <paramref name="personalOnly"/> counts for Microsoft only.</summary>
+    Task<CheckOutcome> CheckAsync(string provider, string clientId, string clientSecret, bool personalOnly, CancellationToken ct);
 }
 
 /// <summary>
@@ -27,7 +30,6 @@ public interface ILoginAppCheck
 public sealed class LoginAppCheck(HttpClient http) : ILoginAppCheck
 {
     private const string GitHubTokens = "https://github.com/login/oauth/access_token";
-    private const string MicrosoftTokens = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
 
     // The shape of a code of a personal account. With free text, Microsoft answers "malformed" before it looks at the client.
     private const string MicrosoftDummyCode = "M.C507_BAY.2.00000000-0000-0000-0000-000000000000";
@@ -45,7 +47,7 @@ public sealed class LoginAppCheck(HttpClient http) : ILoginAppCheck
     /// <summary>No redirects: the secret goes to the token endpoint only.</summary>
     public static HttpMessageHandler Handler() => new SocketsHttpHandler { AllowAutoRedirect = false };
 
-    public async Task<CheckOutcome> CheckAsync(string provider, string clientId, string clientSecret, CancellationToken ct)
+    public async Task<CheckOutcome> CheckAsync(string provider, string clientId, string clientSecret, bool personalOnly, CancellationToken ct)
     {
         var gitHub = provider == SquirrelAuth.GitHubProvider;
         var form = new Dictionary<string, string> { ["client_id"] = clientId, ["client_secret"] = clientSecret };
@@ -63,7 +65,7 @@ public sealed class LoginAppCheck(HttpClient http) : ILoginAppCheck
         try
         {
             using var content = new FormUrlEncodedContent(form);
-            using var response = await http.PostAsync(gitHub ? GitHubTokens : MicrosoftTokens, content, ct);
+            using var response = await http.PostAsync(gitHub ? GitHubTokens : MicrosoftAccounts.TokenEndpoint(personalOnly), content, ct);
             // GitHub answers 404 for a client id that it does not know.
             if (gitHub && response.StatusCode == HttpStatusCode.NotFound)
             {
@@ -73,6 +75,11 @@ public sealed class LoginAppCheck(HttpClient http) : ILoginAppCheck
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
             var answer = document.RootElement;
             var error = answer.GetProperty("error").GetString();
+            if (!gitHub && RefusesTheAccounts(answer, personalOnly))
+            {
+                return CheckOutcome.WrongAccounts;
+            }
+
             return gitHub
                 ? error switch
                 {
@@ -92,6 +99,12 @@ public sealed class LoginAppCheck(HttpClient http) : ILoginAppCheck
         {
             return CheckOutcome.Unreachable;
         }
+    }
+
+    private static bool RefusesTheAccounts(JsonElement answer, bool personalOnly)
+    {
+        var text = answer.TryGetProperty("error_description", out var description) ? description.GetString() : null;
+        return MicrosoftAccounts.Refusal(text is null ? null : new InvalidOperationException(text), personalOnly).Choose is not null;
     }
 
     private static bool IsMalformed(JsonElement answer) =>

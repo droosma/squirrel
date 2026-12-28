@@ -206,6 +206,7 @@ Without a terminal, an install needs `--yes`. The script stops and lists the mis
 | `SQUIRREL_PORT` | App port. Asked. Default `8080` |
 | `SQUIRREL_ALLOWED_USERS` | Allow-list, comma-separated immutable ids such as `github:12345678` (D35). Empty: the setup page makes the first admin. It only fills an empty user table, and the first entry becomes admin: once the table holds a user, a change does nothing (see "Add a user") |
 | `SQUIRREL_MS_CLIENT_ID`, `SQUIRREL_MS_CLIENT_SECRET` | Microsoft login. Empty: no Microsoft login |
+| `SQUIRREL_MS_ACCOUNTS` | `all` (default) or `personal`: the same as "Supported account types" of the Microsoft app. `squirrel-install.sh` only |
 | `SQUIRREL_GH_CLIENT_ID`, `SQUIRREL_GH_CLIENT_SECRET` | GitHub login. Empty: no GitHub login |
 | `SQUIRREL_ONEDRIVE_CLIENT_ID` | Optional, never asked. The client id of your own Microsoft app for OneDrive (see "OneDrive"). Empty: the id of the release |
 | `SQUIRREL_AZURE_SPEECH_ENDPOINT`, `SQUIRREL_AZURE_SPEECH_KEY` | Optional, both or neither (D85). Transcribe audio with your own Azure AI Speech resource instead of local whisper.cpp. The audio file leaves the guest. The key goes to `worker.env` only |

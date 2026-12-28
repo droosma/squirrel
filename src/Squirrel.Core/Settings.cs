@@ -36,6 +36,7 @@ public static class SettingsCatalogue
         new("publicAddress", "PublicAddress", false, CheckPublicAddress),
         new("microsoft.clientId", "Auth:Microsoft:ClientId", false, CheckGuid),
         new("microsoft.clientSecret", "Auth:Microsoft:ClientSecret", true, CheckSecret),
+        new("microsoft.accounts", "Auth:Microsoft:Accounts", false, CheckMicrosoftAccounts),
         new("github.clientId", "Auth:GitHub:ClientId", false, CheckGitHubClientId),
         new("github.clientSecret", "Auth:GitHub:ClientSecret", true, CheckSecret),
         new("claude.token", "CLAUDE_CODE_OAUTH_TOKEN", true, CheckClaudeToken),
@@ -78,6 +79,8 @@ public static class SettingsCatalogue
         && Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Host.Length > 0
             ? null
             : "Use an absolute https URL of at most 500 characters.";
+
+    private static string? CheckMicrosoftAccounts(string value) => value is "all" or "personal" ? null : "Use all or personal.";
 
     private static string? CheckGuid(string value) =>
         value.Length == 36 && Guid.TryParseExact(value, "D", out _) ? null : "Use a GUID.";

@@ -22,6 +22,7 @@ const SETTINGS = () => ({
   publicAddress: { source: 'server', isSet: true, value: 'https://squirrel.example.com' },
   'microsoft.clientId': { source: 'server', isSet: false },
   'microsoft.clientSecret': { source: 'server', isSet: false },
+  'microsoft.accounts': { source: 'server', isSet: false },
   'github.clientId': { source: 'server', isSet: false },
   'github.clientSecret': { source: 'server', isSet: false },
   'claude.token': { source: 'server', isSet: null },

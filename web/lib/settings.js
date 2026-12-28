@@ -85,6 +85,7 @@ export const sentence = (text) => String(text ?? '').trim().replace(/([^.!?])$/,
 
 /** What a field shows for its setting. Empty for a secret: the server never sends one. */
 export function fieldValue(name, setting) {
+  if (name === 'microsoft.accounts') return setting?.value || 'all';
   if (SECRETS.has(name) || setting?.value === undefined) return '';
   return String(setting.value);
 }
@@ -114,6 +115,8 @@ const formatDate = (date) => date.toLocaleDateString('en-GB', { day: 'numeric', 
 /** The line under a field: where its value comes from. */
 export function stateText(name, setting) {
   if (!setting) return '';
+  // The choice itself shows what counts when no value is set.
+  if (name === 'microsoft.accounts' && setting.source === 'server' && !setting.isSet) return '';
   if (setting.source === 'stored') {
     const changed = `changed on ${formatDate(new Date(setting.updatedAt))}`;
     if (!SECRETS.has(name)) return `saved here, ${changed}`;
