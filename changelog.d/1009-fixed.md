@@ -1,0 +1,1 @@
+- A learning that you ticked stays when Squirrel reads its links again and gets other learnings from them. It then says "No link says this any more". (#1009)

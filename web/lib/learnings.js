@@ -186,7 +186,10 @@ const SEEN = 'squirrel.seenLinks';
 const SEEN_MAX = 500;
 
 /** "2 of your links say it": the heading above the sentences of a learning. */
-export const sayingWords = (count) => (count === 1 ? 'One link says it' : `${count} of your links say it`);
+export const sayingWords = (count) => {
+  if (count === 0) return 'No link says this any more';
+  return count === 1 ? 'One link says it' : `${count} of your links say it`;
+};
 
 /** "The original", "About the original" or "Says it too" (capture contract: `original`, `about`). */
 export function roleWords(source, sources) {

@@ -5,13 +5,15 @@ namespace Squirrel.Adapters.Postgres;
 
 public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> contexts, TimeProvider time, bool readOnly = false) : ILearningStore
 {
+    private const string NoSource = "";
+
     private const string Mine = "l.owner_provider = {0} AND l.owner_user_id = {1}";
 
     private const string Shape = """
-        SELECT l.id AS id, l.text AS text, l.why AS why, l.how AS how, count(*)::int AS links,
-               greatest(1, count(*) FILTER (WHERE r.from_id IS NULL))::int AS sources,
+        SELECT l.id AS id, l.text AS text, l.why AS why, l.how AS how, count(s.item_id)::int AS links,
+               CASE WHEN count(s.item_id) = 0 THEN 0 ELSE greatest(1, count(*) FILTER (WHERE r.from_id IS NULL)) END::int AS sources,
                l.done_at IS NOT NULL AS done, l.created_at AS created_at
-        FROM learnings l JOIN learning_sources s ON s.learning_id = l.id
+        FROM learnings l LEFT JOIN learning_sources s ON s.learning_id = l.id
         LEFT JOIN (
             SELECT DISTINCT o.learning_id, k.from_id FROM links k JOIN learning_sources o ON o.item_id = k.to_id
             WHERE k.provider = {0} AND k.user_id = {1} AND k.kind = 'mentions') r ON r.learning_id = s.learning_id AND r.from_id = s.item_id
@@ -121,7 +123,7 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
         var (filtered, topicId) = (query.TopicId is not null, query.TopicId ?? "");
         var counts = await db.Database.SqlQueryRaw<CountRow>(
             "SELECT count(DISTINCT l.id)::int AS total, count(DISTINCT l.id) FILTER (WHERE l.done_at IS NOT NULL)::int AS done, "
-            + "count(DISTINCT s.item_id)::int AS links FROM learnings l JOIN learning_sources s ON s.learning_id = l.id WHERE " + Mine + InTopic,
+            + "count(DISTINCT s.item_id)::int AS links FROM learnings l LEFT JOIN learning_sources s ON s.learning_id = l.id WHERE " + Mine + InTopic,
             owner.Provider, owner.UserId, topicId, filtered).SingleAsync(ct);
         var found = (await ReadAsync(db, "SELECT * FROM (" + Shape + InTopic + """
              GROUP BY l.id) v
@@ -322,7 +324,7 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
               AND NOT EXISTS (SELECT 1 FROM captures c WHERE c.id = p.reason_item_id)
             """, ct);
         var stale = await Owned(db, owner)
-            .Where(l => !db.LearningSources.Any(s => s.LearningId == l.Id && s.ItemId == l.TextItemId))
+            .Where(l => l.TextItemId != NoSource && !db.LearningSources.Any(s => s.LearningId == l.Id && s.ItemId == l.TextItemId))
             .Select(l => l.Id).ToArrayAsync(ct);
         if (stale.Length == 0)
         {
@@ -363,6 +365,8 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
             await AskAsync(db, owner, targets[i], entries[i], itemId, ct);
         }
 
+        await Owned(db, owner).Where(l => had.Contains(l.Id) && l.DoneAt != null && !db.LearningSources.Any(s => s.LearningId == l.Id))
+            .ExecuteUpdateAsync(s => s.SetProperty(l => l.TextItemId, NoSource), ct);
         await DeleteWithoutSourceAsync(db, had, ct);
         return new ReplaceResult(targets);
     }
@@ -532,7 +536,7 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
             """, ct);
 
     private static Task DeleteWithoutSourceAsync(SquirrelDbContext db, string[] ids, CancellationToken ct) =>
-        db.Learnings.Where(l => ids.Contains(l.Id) && !db.LearningSources.Any(s => s.LearningId == l.Id)).ExecuteDeleteAsync(ct);
+        db.Learnings.Where(l => ids.Contains(l.Id) && l.TextItemId != NoSource && !db.LearningSources.Any(s => s.LearningId == l.Id)).ExecuteDeleteAsync(ct);
 
     private static IQueryable<LearningRow> Owned(SquirrelDbContext db, KnowledgeOwner owner) =>
         db.Learnings.AsNoTracking().Where(l => l.OwnerProvider == owner.Provider && l.OwnerUserId == owner.UserId);

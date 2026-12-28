@@ -108,6 +108,13 @@ test('the three filters, each in the address, with the number of links and the t
   assert.equal(await search(), '');
 });
 
+test('a ticked learning that no link says has these words and no acorns', async () => {
+  Object.assign(mock.state.learnings.find((l) => l.id === 'own'), { done: true, sources: [] });
+  await open();
+  assert.equal(await text('#list li.done .badges'), 'No link says this any more');
+  assert.equal(await p.evaluate(`document.querySelector('#list li.done .acorns')`), null);
+});
+
 test('one topic: only its learnings, its name, the way back, and the filters keep it', async () => {
   await open('?topicId=t1');
   await rowCount(3);
