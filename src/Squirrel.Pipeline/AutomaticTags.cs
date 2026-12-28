@@ -40,11 +40,11 @@ internal sealed class AutomaticTags(ICaptureStore items, IStepStore steps, IKnow
 
         var match = SummaryPrompt.ExistingTagMatcher((await items.ListTagsAsync(scope, cancellationToken)).Select(t => t.Tag).ToList());
         List<string> Matched(IEnumerable<string> raw) =>
-            raw.Select(TagRules.Normalize).Where(t => t.Length > 0).Select(t => match(t) ?? t).DistinctBy(SummaryPrompt.VariantKey).ToList();
+            raw.Select(TagRules.Normalize).Where(t => t.Length > 0).Select(t => match(t) ?? t).DistinctBy(TagRules.VariantKey).ToList();
 
         var tags = Matched(tools);
-        var toolKeys = tags.Select(SummaryPrompt.VariantKey).ToHashSet(StringComparer.Ordinal);
-        tags.AddRange(Matched(suggested.Select(s => s.Tag)).Where(t => !toolKeys.Contains(SummaryPrompt.VariantKey(t))).Take(MaxSuggested));
+        var toolKeys = tags.Select(TagRules.VariantKey).ToHashSet(StringComparer.Ordinal);
+        tags.AddRange(Matched(suggested.Select(s => s.Tag)).Where(t => !toolKeys.Contains(TagRules.VariantKey(t))).Take(MaxSuggested));
         if (tags.Count == 0)
         {
             return false;
@@ -53,8 +53,8 @@ internal sealed class AutomaticTags(ICaptureStore items, IStepStore steps, IKnow
         // The user-field update reads the item again, so a tag that the user added meanwhile is kept. updatedAt stays.
         await items.UpdateAsync(scope, item.Id, current =>
         {
-            var own = current.Tags.Select(SummaryPrompt.VariantKey).ToHashSet(StringComparer.Ordinal);
-            var added = tags.Where(t => !own.Contains(SummaryPrompt.VariantKey(t))).Take(Math.Max(0, TagRules.MaxTags - current.Tags.Count));
+            var own = current.Tags.Select(TagRules.VariantKey).ToHashSet(StringComparer.Ordinal);
+            var added = tags.Where(t => !own.Contains(TagRules.VariantKey(t))).Take(Math.Max(0, TagRules.MaxTags - current.Tags.Count));
             return current with { Tags = [.. current.Tags, .. added] };
         }, cancellationToken);
         return true;

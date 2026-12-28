@@ -156,6 +156,37 @@ internal sealed class LoginRules
         return LoginChange.Done;
     }
 
+    /// <summary>
+    /// Makes every login of <paramref name="from"/> one of <paramref name="into"/>, its key too, wherever that one points. Of a provider
+    /// that <paramref name="into"/> has, the login that moves is removed.
+    /// </summary>
+    public bool Merge(ItemOwner from, ItemOwner into, DateTimeOffset now)
+    {
+        foreach (var user in new[] { from, into })
+        {
+            if (!rows.ContainsKey(user) && users.TryGetValue(user, out var own))
+            {
+                Write(new UserLoginRow(user.Provider, user.UserId, user.Provider, user.UserId, own.Login, own.CreatedAt, null, null));
+            }
+        }
+
+        var moving = rows.Values.Where(r => r.User == from || r.Key == from)
+            .OrderBy(r => r.Key != from).ThenBy(r => r.AddedAt).ThenBy(r => r.Provider, StringComparer.Ordinal).ToList();
+        var taken = rows.Values.Where(r => r.User == into && r.Key != from && r.RemovedAt is null).Select(r => r.Provider).ToHashSet(StringComparer.Ordinal);
+        foreach (var row in moving)
+        {
+            var moved = row with { UserProvider = into.Provider, UserId = into.UserId, RemovedAt = row.Key == from ? null : row.RemovedAt };
+            if (moved.RemovedAt is null && !taken.Add(moved.Provider))
+            {
+                moved = moved with { RemovedAt = now, SessionsEndedAt = now };
+            }
+
+            Write(moved);
+        }
+
+        return true;
+    }
+
     private static UserLogin Login(UserLoginRow row) =>
         new(row.Provider, row.LoginId, row.User, row.Name, row.AddedAt, row.RemovedAt is not null, row.SessionsEndedAt);
 

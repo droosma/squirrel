@@ -15,18 +15,27 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
 
     private static IQueryable<TopicRow> Mine(SquirrelDbContext db, KnowledgeOwner o) => db.Topics.Where(t => t.Provider == o.Provider && t.UserId == o.UserId);
 
+    private sealed record HeldItem(string? Provider, string? UserId);
+
+    private sealed class Hold(SquirrelDbContext db, ItemOwner? owner) : IItemHold
+    {
+        public ItemOwner? Owner => owner;
+
+        public ValueTask DisposeAsync() => db.DisposeAsync();
+    }
+
     /// <summary>A transaction that only holds the row lock: disposing the context rolls it back and releases the lock.</summary>
-    public async Task<IAsyncDisposable?> HoldItemAsync(string itemId, CancellationToken cancellationToken)
+    public async Task<IItemHold?> HoldItemAsync(string itemId, CancellationToken cancellationToken)
     {
         var db = await contexts.CreateDbContextAsync(cancellationToken);
         try
         {
             await db.Database.BeginTransactionAsync(cancellationToken);
             // KEY SHARE: updates of the item and the foreign key checks of the writes under the hold go on.
-            var found = await db.Database.SqlQuery<string>($"SELECT id AS \"Value\" FROM captures WHERE id = {itemId} FOR KEY SHARE").ToListAsync(cancellationToken);
+            var found = await db.Database.SqlQuery<HeldItem>($"SELECT owner_provider AS provider, owner_user_id AS user_id FROM captures WHERE id = {itemId} FOR KEY SHARE").ToListAsync(cancellationToken);
             if (found.Count > 0)
             {
-                return db;
+                return new Hold(db, found[0] is { Provider: { } provider, UserId: { } userId } ? new ItemOwner(provider, userId) : null);
             }
         }
         catch
@@ -75,10 +84,31 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
     public async Task<bool> SetDigestAsync(KnowledgeOwner owner, string topicId, string digest, string? lastItemId, int? builtFromItemCount, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        return await WriteDigestAsync(db, owner, topicId, digest, lastItemId, builtFromItemCount, cancellationToken);
+    }
+
+    private static async Task<bool> WriteDigestAsync(SquirrelDbContext db, KnowledgeOwner owner, string topicId, string digest, string? lastItemId, int? builtFromItemCount, CancellationToken cancellationToken)
+    {
         var now = DateTimeOffset.UtcNow;
         return await Mine(db, owner).Where(t => t.Id == topicId).ExecuteUpdateAsync(
             s => s.SetProperty(t => t.Digest, digest).SetProperty(t => t.DigestLastItemId, lastItemId).SetProperty(t => t.BuiltFromItemCount, builtFromItemCount)
                 .SetProperty(t => t.DigestVersion, t => (t.DigestVersion ?? 0) + 1).SetProperty(t => t.UpdatedAt, now), cancellationToken) == 1;
+    }
+
+    public async Task<bool> SetDigestAsync(KnowledgeOwner owner, string topicId, string digest, string? lastItemId, int? builtFromItemCount, string runId, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        // The lock on the run waits for a merge of users that ends it, and holds that one back until the digest is written.
+        var running = await db.Database.SqlQuery<string>($"SELECT id AS \"Value\" FROM digest_runs WHERE id = {runId} AND provider = {owner.Provider} AND user_id = {owner.UserId} AND status = 'running' FOR SHARE").ToListAsync(cancellationToken);
+        if (running.Count == 0)
+        {
+            return false;
+        }
+
+        var written = await WriteDigestAsync(db, owner, topicId, digest, lastItemId, builtFromItemCount, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return written;
     }
 
     private static DigestRun ToRun(DigestRunRow r) =>
@@ -151,7 +181,7 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
         KnowledgeModel.Require(DigestRunStatus.Finished, status, nameof(status));
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
         var now = DateTimeOffset.UtcNow;
-        return await Runs(db, owner).Where(r => r.Id == runId).ExecuteUpdateAsync(
+        return await Runs(db, owner).Where(r => r.Id == runId && (r.Status == DigestRunStatus.Requested || r.Status == DigestRunStatus.Running)).ExecuteUpdateAsync(
             s => s.SetProperty(r => r.Status, status).SetProperty(r => r.FinishedAt, now).SetProperty(r => r.TopicsUpdated, topicsUpdated)
                 .SetProperty(r => r.ItemsFolded, itemsFolded).SetProperty(r => r.Skipped, skipped), cancellationToken) == 1;
     }

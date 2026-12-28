@@ -302,6 +302,10 @@ public sealed class UsersTests : IDisposable
 
     private sealed class FailingUserData : IUserDataStore
     {
+        public Task<MergeCounts> CountAsync(ItemOwner from, ItemOwner into, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task MergeAsync(ItemOwner from, ItemOwner into, CancellationToken ct) => throw new NotSupportedException();
+
         public bool Fail { get; set; } = true;
 
         public Task DeleteAllAsync(ItemOwner owner, CancellationToken ct) => Fail ? throw new InvalidOperationException("no database") : Task.CompletedTask;

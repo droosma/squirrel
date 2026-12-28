@@ -254,6 +254,19 @@ public sealed class InMemoryLearningStore : ILearningStore
             return true;
         });
 
+    internal int CountOwner(KnowledgeOwner owner) => items.Locked(_ => Owned(owner).Count());
+
+    internal void MoveOwner(KnowledgeOwner from, KnowledgeOwner into) =>
+        items.Locked(_ =>
+        {
+            foreach (var learning in Owned(from).ToList())
+            {
+                learning.Owner = into;
+            }
+
+            return true;
+        });
+
     private Task<T> Locked<T>(Func<Func<string, CaptureItem?>, T> action) => Task.FromResult(items.Locked(action));
 
     private void RemoveItem(string itemId)

@@ -116,14 +116,17 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
     {
         await database.TruncateAsync();
         var contexts = database.Contexts;
-        return new UserDataStores(new PostgresUserDataStore(contexts), new PostgresCaptureStore(contexts), new PostgresContentStore(contexts),
+        return new UserDataStores(new PostgresUserDataStore(contexts, TimeProvider.System), new PostgresCaptureStore(contexts), new PostgresContentStore(contexts),
             new PostgresStepStore(contexts), new PostgresKnowledgeStore(contexts), new PostgresReadingQueueStore(contexts, TimeProvider.System),
             new PostgresAskStore(contexts, TimeProvider.System), new PostgresResearchStore(contexts, TimeProvider.System), new PostgresAccessTokenStore(contexts),
             new PostgresVaultStore(contexts, _ => Task.FromResult<SettingsCipher?>(new SettingsCipher(new byte[32]))), new PostgresProcessingQueue(contexts))
-        { Learnings = new PostgresLearningStore(contexts, TimeProvider.System), Extracts = new PostgresExtractStore(contexts) };
+        {
+            Learnings = new PostgresLearningStore(contexts, TimeProvider.System), Extracts = new PostgresExtractStore(contexts),
+            Users = new PostgresUserStore(contexts), Logins = new PostgresUserLogins(contexts, TimeProvider.System),
+        };
     }
 
-    /// <summary>#590: every table of the model with an owner column, so a new one fails here until the delete knows it.</summary>
+    /// <summary>#590: every table of the database with an owner column, so a new one fails here until the delete knows it.</summary>
     [Fact]
     public async Task No_row_of_the_deleted_user_is_left_in_any_table_with_an_owner()
     {
@@ -184,24 +187,99 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
         Assert.All((await CountAsync()).Values, count => Assert.Equal(0, count.Gone));
     }
 
-    /// <summary>Rows of the two users in each table of the model that has owner columns.</summary>
+    [Fact]
+    public async Task No_row_has_the_merged_user_as_owner_in_any_table_with_an_owner()
+    {
+        var stores = await EmptyStoresAsync();
+        await FillForCountAsync(stores);
+        var before = await CountAsync();
+
+        await stores.UserData.MergeAsync(Gone, Stays, default);
+        var after = await CountAsync();
+
+        output.WriteLine("table: merged user before -> after, other user before -> after");
+        foreach (var (table, count) in before)
+        {
+            output.WriteLine($"{table}: {count.Gone} -> {after[table].Gone}, {count.Stays} -> {after[table].Stays}");
+        }
+
+        // A new table with an owner column is here without rows, so it fails until FillAsync and the merge know it.
+        Assert.All(before, table => Assert.True(table.Value.Gone > 0 && table.Value.Stays > 0, table.Key));
+        Assert.All(after, table => Assert.True(table.Value.Gone == 0, table.Key));
+        // Rows that become one, and the OneDrive connection and lists, which go. Every other row is still there.
+        foreach (var (table, count) in before)
+        {
+            var total = count.Gone + count.Stays;
+            var expected = table switch
+            {
+                "onedrive_connections" or "vault_notes" => count.Stays,
+                "topics" or "entities" or "users" => count.Stays,
+                // Both users get the login row of their key, which they did not have.
+                "user_logins" => total + 2,
+                _ => total,
+            };
+            Assert.True(expected == after[table].Stays, $"{table}: {after[table].Stays} rows, expected {expected}");
+        }
+    }
+
+    [Fact]
+    public async Task A_failure_halfway_changes_nothing_and_the_merge_can_be_repeated()
+    {
+        var stores = await EmptyStoresAsync();
+        await FillForCountAsync(stores);
+        var before = await CountAsync();
+        await using var db = await database.Owner.CreateDbContextAsync();
+        // The user row is the last delete of the transaction.
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+            CREATE TRIGGER refuse BEFORE DELETE ON users FOR EACH ROW EXECUTE FUNCTION refuse();
+            """);
+        try
+        {
+            await Assert.ThrowsAsync<Npgsql.PostgresException>(() => stores.UserData.MergeAsync(Gone, Stays, default));
+            Assert.Equal(before, await CountAsync());
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER refuse ON users; DROP FUNCTION refuse();");
+        }
+
+        await stores.UserData.MergeAsync(Gone, Stays, default);
+
+        Assert.All((await CountAsync()).Values, count => Assert.Equal(0, count.Gone));
+    }
+
+    /// <summary>Gives both users a row in every table with an owner.</summary>
+    private async Task FillForCountAsync(UserDataStores stores)
+    {
+        foreach (var owner in new[] { Gone, Stays })
+        {
+            await stores.Users.AddAsync(new AppUser(owner.Provider, owner.UserId, null, null, UserRole.User, UserStatus.Active, DateTimeOffset.UnixEpoch), default);
+            await stores.Logins.AddAsync(new UserLogin("microsoft-" + owner.Provider, "1", owner, null, DateTimeOffset.UnixEpoch, false), default);
+            var filled = await FillAsync(stores, owner);
+            var graph = new KnowledgeOwner(owner.Provider, owner.UserId);
+            var ids = (await stores.Learnings!.ReplaceForItemAsync(graph, filled.ItemId,
+                [new LearningEntry("A learning.", "Why.", null, null, 0), new LearningEntry("Another.", "Why.", null, null, 1)], default)).Ids;
+            await stores.Learnings.AnswerAsync(graph, ids[0], ids[1], false, default);
+        }
+    }
+
+    /// <summary>Rows of the two users in each table of the database that has a column for an owner or a user.</summary>
     private async Task<SortedDictionary<string, (long Gone, long Stays)>> CountAsync()
     {
         await using var db = await database.Contexts.CreateDbContextAsync();
+        var columns = await db.Database.SqlQueryRaw<string>("""
+            SELECT table_name || '.' || column_name AS "Value" FROM information_schema.columns
+            WHERE table_schema = current_schema() AND (column_name LIKE '%owner%' OR column_name LIKE '%user%')
+            """).ToListAsync();
         var counts = new SortedDictionary<string, (long, long)>(StringComparer.Ordinal);
-        foreach (var type in db.Model.GetEntityTypes())
+        foreach (var table in columns.GroupBy(c => c.Split('.')[0], c => c.Split('.')[1]))
         {
-            var provider = type.FindProperty("OwnerProvider") ?? type.FindProperty("UserProvider") ?? type.FindProperty("Provider");
-            var userId = type.FindProperty("OwnerUserId") ?? type.FindProperty("UserId");
-            if (provider is null || userId is null)
-            {
-                continue;
-            }
-
-            var table = type.GetTableName()!;
-            var storedIn = StoreObjectIdentifier.Table(table, type.GetSchema());
-            var sql = $"SELECT count(*) AS \"Value\" FROM {table} WHERE {provider.GetColumnName(storedIn)} = {{0}} AND {userId.GetColumnName(storedIn)} = {{1}}";
-            counts[table] = (await db.Database.SqlQueryRaw<long>(sql, Gone.Provider, Gone.UserId).SingleAsync(),
+            var userId = table.Contains("owner_user_id") ? "owner_user_id" : "user_id";
+            var provider = table.Contains("owner_provider") ? "owner_provider" : table.Contains("user_provider") ? "user_provider" : "provider";
+            Assert.True(table.Contains(userId), $"{table.Key}: an owner column that this test does not know");
+            var sql = $"SELECT count(*) AS \"Value\" FROM {table.Key} WHERE {provider} = {{0}} AND {userId} = {{1}}";
+            counts[table.Key] = (await db.Database.SqlQueryRaw<long>(sql, Gone.Provider, Gone.UserId).SingleAsync(),
                 await db.Database.SqlQueryRaw<long>(sql, Stays.Provider, Stays.UserId).SingleAsync());
         }
 

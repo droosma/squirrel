@@ -35,6 +35,16 @@ public static partial class TagRules
         return text;
     }
 
+    /// <summary>
+    /// The key of two names that are one: hyphens and a final plural <c>s</c> do not count.
+    /// shortcut: plural is only a final "s" (no "ies"), upgrade when real near-duplicates show up.
+    /// </summary>
+    public static string VariantKey(string name)
+    {
+        var key = name.Replace("-", "");
+        return key.Length > 3 && key.EndsWith('s') ? key[..^1] : key;
+    }
+
     /// <summary>Normalizes a tag list: drops empty results and duplicates (first one wins), then keeps the first 10.</summary>
     public static IReadOnlyList<string> NormalizeList(IEnumerable<string> tags) =>
         tags.Select(Normalize).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal).Take(MaxTags).ToList();

@@ -99,16 +99,13 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
 
             var before = entry.Research;
             var research = before with { Question = question ?? before.Question, Stopped = stopped ?? before.Stopped, Web = web ?? before.Web };
+            entry.Research = research;
             if (stopped == true)
             {
-                entry.Run++;
-                entry.RunQueued = false;
-                entry.RunAgain = false;
-                var busy = research.Status is ResearchStatus.Pending or ResearchStatus.Running or ResearchStatus.WaitingQuota;
-                research = research with { Status = busy ? ResearchStatus.Ready : research.Status, Error = null };
+                Stop(entry);
+                research = entry.Research;
             }
 
-            entry.Research = research;
             if (research.Stopped || !research.Web)
             {
                 Schedule(entry, null);
@@ -624,6 +621,47 @@ public sealed class InMemoryResearchStore(TimeProvider time) : IResearchStore
                 gone.SelectMany(e => e.Messages.Keys).ToHashSet(StringComparer.Ordinal),
                 gone.SelectMany(e => e.Questions.Select(q => q.Id)).ToHashSet(StringComparer.Ordinal));
         }
+    }
+
+    /// <summary>Moves the research of <paramref name="from"/>, to the topics that stay, and stops all but the newest of one topic.</summary>
+    internal void MoveOwner(KnowledgeOwner from, KnowledgeOwner into, IReadOnlyDictionary<string, string> topics)
+    {
+        lock (gate)
+        {
+            foreach (var entry in entries.Values.Where(e => e.Research.Owner == from))
+            {
+                var topicId = topics.GetValueOrDefault(entry.Research.TopicId) ?? entry.Research.TopicId;
+                entry.Research = entry.Research with { Owner = into, TopicId = topicId };
+            }
+
+            var running = entries.Values.Select(e => e.Research).Where(r => r.Owner == into && !r.Stopped)
+                .Select(r => new MergeResearch(r.Id, r.TopicId, r.CreatedAt));
+            foreach (var id in MergeRules.Stopped(running).ToList())
+            {
+                var entry = entries[id];
+                entry.Research = entry.Research with { Stopped = true };
+                Stop(entry);
+                Schedule(entry, null);
+                EndLooks(entry, _ => true);
+            }
+
+            for (var i = 0; i < looks.Count; i++)
+            {
+                if (looks[i].Owner == from)
+                {
+                    looks[i] = (into, looks[i].At);
+                }
+            }
+        }
+    }
+
+    private static void Stop(Entry entry)
+    {
+        entry.Run++;
+        entry.RunQueued = false;
+        entry.RunAgain = false;
+        var busy = entry.Research.Status is ResearchStatus.Pending or ResearchStatus.Running or ResearchStatus.WaitingQuota;
+        entry.Research = entry.Research with { Status = busy ? ResearchStatus.Ready : entry.Research.Status, Error = null };
     }
 
     private static string NewId() => Guid.NewGuid().ToString();

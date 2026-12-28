@@ -14,6 +14,10 @@ public abstract class UserDataStoreContract
         public ILearningStore? Learnings { get; init; }
 
         public IExtractStore? Extracts { get; init; }
+
+        public required IUserStore Users { get; init; }
+
+        public required IUserLogins Logins { get; init; }
     }
 
     protected static readonly ItemOwner Gone = new("github", "1");
@@ -228,5 +232,210 @@ public abstract class UserDataStoreContract
 
         await AssertKeptAsync(stores, Stays, stays);
         Assert.Equal(stays.JobIds, await ClaimAllAsync(stores.Queue));
+    }
+
+    private static readonly ItemOwner Third = new("google", "1");
+
+    private static readonly IReadOnlySet<string> On = new HashSet<string> { "github", "aad", "google" };
+
+    private static KnowledgeOwner Graph(ItemOwner owner) => new(owner.Provider, owner.UserId);
+
+    private static async Task AddItemAsync(UserDataStores stores, string id, string url, ItemOwner? owner) =>
+        await stores.Items.CreateIfAbsentAsync(new CaptureItem(id, 2, url, "Title", null, null, "web", CaptureStatus.Summarised,
+            "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z", "pwa/1", "Summary", [], [], null, "2026-12-01T00:00:00.000Z") { Owner = owner }, Ct);
+
+    private static Task AddUserAsync(UserDataStores stores, ItemOwner owner, UserRole role = UserRole.User) =>
+        stores.Users.AddAsync(new AppUser(owner.Provider, owner.UserId, "login-" + owner.Provider, null, role, UserStatus.Active, DateTimeOffset.UnixEpoch), Ct);
+
+    private static async Task<int> UnreadAsync(UserDataStores stores, ItemOwner owner) =>
+        (await stores.ReadingQueue.ListAsync(owner, new QueueQuery(QueueQuery.Newest, null, null, null, 10), Ct)).UnreadCount;
+
+    [Fact]
+    public async Task A_merge_brings_everything_to_one_user_and_loses_nothing()
+    {
+        var stores = await EmptyStoresAsync();
+        var from = await FillAsync(stores, Gone);
+        var into = await FillAsync(stores, Stays);
+        var third = await FillAsync(stores, Third);
+        await AddItemAsync(stores, "same", "https://example.com/" + into.ItemId, Gone);
+
+        Assert.Equal(new MergeCounts(2, stores.Learnings is null ? 0 : 1, 1), await stores.UserData.CountAsync(Gone, Stays, Ct));
+        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+
+        var graph = Graph(Stays);
+        foreach (var id in new[] { from.ItemId, into.ItemId, "same" })
+        {
+            Assert.Equal(Stays, (await stores.Items.GetAsync(id, Ct))!.Owner);
+        }
+
+        Assert.Equal("private text", await stores.Content.ReadAsync(from.ItemId, "text", Ct));
+        var topic = Assert.Single(await stores.Knowledge.ListTopicsAsync(graph, null, Ct));
+        Assert.Equal((into.TopicId, 2), (topic.Topic.Id, topic.ItemCount));
+        var entity = Assert.Single(await stores.Knowledge.FindEntityCandidatesAsync(graph, "Ada", 5, Ct));
+        Assert.Equal(into.EntityId, entity.Id);
+        Assert.Equal(["Ada L"], entity.Aliases);
+        foreach (var id in new[] { from.ItemId, into.ItemId })
+        {
+            var claim = Assert.Single(await stores.Knowledge.ListClaimsAsync(graph, id, Ct));
+            Assert.Equal(into.EntityId, claim.SubjectEntityId);
+            Assert.Equal([topic.Topic.Id], (await stores.Knowledge.NeighboursAsync(graph, KnowledgeModel.Item, id, 1, Ct)).Select(n => n.Id));
+            if (stores.Learnings is { } learnings)
+            {
+                Assert.Single(await learnings.ListForItemAsync(graph, id, Ct));
+            }
+        }
+
+        Assert.Equal(2, await UnreadAsync(stores, Stays));
+        Assert.Equal(0, await UnreadAsync(stores, Gone));
+        Assert.NotNull(await stores.Asks.GetAsync(Stays, from.AskId, Ct));
+        Assert.Equal(2, (await stores.Tokens.ListAsync(Stays.Provider, Stays.UserId, Ct)).Count);
+
+        var research = await stores.Research.ListAsync(graph, Ct);
+        Assert.Equal(2, research.Count);
+        Assert.All(research, r => Assert.Equal(into.TopicId, r.TopicId));
+        Assert.True(research.Single(r => r.Id == from.ResearchId).Stopped);
+        Assert.False(research.Single(r => r.Id == into.ResearchId).Stopped);
+        Assert.NotNull(await stores.Research.GetMessageForWorkerAsync(from.MessageId, Ct));
+
+        foreach (var run in new[] { from.RunId, into.RunId })
+        {
+            Assert.Equal(DigestRunStatus.Failed, (await stores.Knowledge.GetDigestRunAsync(graph, run, Ct))!.Status);
+        }
+
+        Assert.Null(await stores.Vault.GetConnectionAsync(Gone, Ct));
+        Assert.Empty(await stores.Vault.ListNotesAsync(Gone, "account", Ct));
+        Assert.NotNull(await stores.Vault.GetConnectionAsync(Stays, Ct));
+        Assert.Single(await stores.Vault.ListNotesAsync(Stays, "account", Ct));
+
+        await AssertKeptAsync(stores, Third, third);
+        string[] ended = [from.RunId, into.RunId, from.VaultJobId];
+        Assert.Equal(from.JobIds.Concat(into.JobIds).Concat(third.JobIds).Where(id => !ended.Contains(id)), await ClaimAllAsync(stores.Queue));
+    }
+
+    [Fact]
+    public async Task Topics_and_entities_with_the_same_name_are_one_with_the_links_of_both()
+    {
+        var stores = await EmptyStoresAsync();
+        var (from, into) = (Graph(Gone), Graph(Stays));
+        await AddItemAsync(stores, "a", "https://example.com/a", Gone);
+        await AddItemAsync(stores, "b", "https://example.com/b", Stays);
+        var knowledge = stores.Knowledge;
+
+        var kept = (await knowledge.CreateTopicAsync(into, "Home-Lab", "topic", "proposed", null, null, Ct))!;
+        var other = (await knowledge.CreateTopicAsync(from, "home labs", "project", "active", "Servers.", "lab", Ct))!;
+        Assert.True(await knowledge.SetDigestAsync(into, kept.Id, "My digest.", "b", 1, Ct));
+        var alone = (await knowledge.CreateTopicAsync(from, "C#", "topic", "active", null, null, Ct))!;
+        var apart = (await knowledge.CreateTopicAsync(into, "C++", "topic", "active", null, null, Ct))!;
+
+        // "Bob" of the first user was merged into "Robert"; only "Bob" has a name that the second user knows.
+        var bob = await knowledge.UpsertEntityAsync(from, "person", "Bob", [], Ct);
+        var robert = await knowledge.UpsertEntityAsync(from, "person", "Robert", ["Rob"], Ct);
+        Assert.True(await knowledge.MergeEntityAsync(from, bob.Id, robert.Id, Ct));
+        var theirs = await knowledge.UpsertEntityAsync(into, "person", "bob", [], Ct);
+        var book = await knowledge.UpsertEntityAsync(from, "book", "Bob", [], Ct);
+        Assert.True(await knowledge.SetEntityCheckAsync(from, robert.Id, "https://example.com/bob", EntityStatus.Confirmed, Ct));
+
+        Assert.True(await knowledge.AddLinkAsync(from, new KnowledgeLink("item-entity", "a", robert.Id, "model", "a"), Ct));
+        Assert.True(await knowledge.AddLinkAsync(into, new KnowledgeLink("item-entity", "b", theirs.Id, "model", "b"), Ct));
+        Assert.True(await knowledge.AddLinkAsync(from, new KnowledgeLink("item-topic", "a", other.Id, "model", "a"), Ct));
+        Assert.True(await knowledge.AddLinkAsync(from, new KnowledgeLink("entity-topic", robert.Id, other.Id, "owner"), Ct));
+        Assert.True(await knowledge.AddLinkAsync(into, new KnowledgeLink("entity-topic", theirs.Id, kept.Id, "model"), Ct));
+        Assert.True(await knowledge.AddLinkAsync(from, new KnowledgeLink("related", other.Id, alone.Id, "owner"), Ct));
+
+        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+
+        var topics = (await knowledge.ListTopicsAsync(into, null, Ct)).ToDictionary(t => t.Topic.Id);
+        Assert.Equal(new[] { kept.Id, alone.Id, apart.Id }.Order(), topics.Keys.Order());
+        var joined = topics[kept.Id].Topic;
+        Assert.Equal(("Home-Lab", "topic", "active", "Servers.", "My digest.", "lab"), (joined.Name, joined.Kind, joined.State, joined.Description, joined.Digest, joined.Tag));
+        Assert.Null(joined.DigestLastItemId);
+        Assert.Null(joined.BuiltFromItemCount);
+
+        var person = (await knowledge.GetEntityAsync(into, theirs.Id, Ct))!;
+        Assert.Equal(["Rob", "Robert"], person.Aliases.Order(StringComparer.Ordinal));
+        Assert.Equal(("https://example.com/bob", EntityStatus.Confirmed), (person.Url, person.Status));
+        Assert.Equal(theirs.Id, (await knowledge.GetEntityAsync(into, robert.Id, Ct))!.Id);
+        Assert.Null(await knowledge.GetEntityAsync(into, bob.Id, Ct));
+        Assert.NotNull(await knowledge.GetEntityAsync(into, book.Id, Ct));
+
+        var near = (await knowledge.NeighboursAsync(into, KnowledgeModel.Entity, theirs.Id, 1, Ct)).Select(n => n.Id).Order();
+        Assert.Equal(new[] { "a", "b", kept.Id }.Order(), near);
+        Assert.Equal(new[] { "a", theirs.Id, alone.Id }.Order(), (await knowledge.NeighboursAsync(into, KnowledgeModel.Topic, kept.Id, 1, Ct)).Select(n => n.Id).Order());
+        // The link that both had is there once: a second one would be refused.
+        Assert.False(await knowledge.AddLinkAsync(into, new KnowledgeLink("entity-topic", theirs.Id, kept.Id, "model"), Ct));
+    }
+
+    [Fact]
+    public async Task An_item_without_an_owner_that_both_have_in_their_queue_stays_there_once_and_unread()
+    {
+        var stores = await EmptyStoresAsync();
+        await AddItemAsync(stores, "free", "https://example.com/free", null);
+        Assert.True(await stores.ReadingQueue.AddAsync(Gone, "free", Ct));
+        Assert.True(await stores.ReadingQueue.AddAsync(Stays, "free", Ct));
+        Assert.True(await stores.ReadingQueue.MarkDoneAsync(Stays, "free", Ct));
+
+        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+
+        Assert.Equal(1, await UnreadAsync(stores, Stays));
+        Assert.Equal(0, await UnreadAsync(stores, Gone));
+    }
+
+    [Theory]
+    [InlineData(UserRole.Admin, UserRole.User, UserRole.Admin)]
+    [InlineData(UserRole.User, UserRole.Admin, UserRole.Admin)]
+    [InlineData(UserRole.User, UserRole.User, UserRole.User)]
+    public async Task A_merge_leaves_one_user_with_the_highest_role_and_the_logins_of_both(UserRole fromRole, UserRole intoRole, UserRole expected)
+    {
+        var stores = await EmptyStoresAsync();
+        await AddUserAsync(stores, Gone, fromRole);
+        await AddUserAsync(stores, Stays, intoRole);
+        await AddUserAsync(stores, Third, UserRole.Admin);
+        // Both have a login of the provider "google": the one of the user that stays counts.
+        Assert.Equal(LoginChange.Done, await stores.Logins.AddAsync(new UserLogin("google", "from", Gone, null, DateTimeOffset.UnixEpoch, false), Ct));
+        Assert.Equal(LoginChange.Done, await stores.Logins.AddAsync(new UserLogin("google", "into", Stays, null, DateTimeOffset.UnixEpoch, false), Ct));
+
+        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+
+        var users = await stores.Users.ListAsync(Ct);
+        Assert.DoesNotContain(users, u => u.Provider == Gone.Provider && u.UserId == Gone.UserId);
+        Assert.Equal((expected, "login-aad"), users.Where(u => u.Provider == Stays.Provider).Select(u => (u.Role, u.Login)).Single());
+        var logins = await stores.Logins.ListAsync(Stays, On, Ct);
+        Assert.Equal(["aad:1", "github:1", "google:into"], logins.Where(l => !l.Removed).Select(l => $"{l.Provider}:{l.LoginId}").Order(StringComparer.Ordinal));
+        var removed = Assert.Single(logins, l => l.Removed);
+        Assert.Equal(("google", "from"), (removed.Provider, removed.LoginId));
+        Assert.NotNull(removed.SessionsEndedAt);
+        Assert.Equal(Stays, (await stores.Logins.FindAsync(Gone.Provider, Gone.UserId, On, Ct))!.User);
+        Assert.Empty(await stores.Logins.ListAsync(Gone, On, Ct));
+    }
+
+    [Fact]
+    public async Task A_merge_waits_for_a_hold_and_a_new_hold_gives_the_new_owner()
+    {
+        var stores = await EmptyStoresAsync();
+        var from = await FillAsync(stores, Gone);
+        var hold = await stores.Knowledge.HoldItemAsync(from.ItemId, Ct);
+        Assert.Equal(Gone, hold!.Owner);
+
+        var merge = Task.Run(() => stores.UserData.MergeAsync(Gone, Stays, Ct));
+        Assert.NotSame(merge, await Task.WhenAny(merge, Task.Delay(TimeSpan.FromMilliseconds(500))));
+        var topic = (await stores.Knowledge.CreateTopicAsync(Graph(Gone), "late", "topic", "proposed", null, null, Ct))!;
+        Assert.True(await stores.Knowledge.AddLinkAsync(Graph(Gone), new KnowledgeLink("item-topic", from.ItemId, topic.Id, "model", from.ItemId), Ct));
+        await hold.DisposeAsync();
+        await merge.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.NotNull(await stores.Knowledge.GetTopicAsync(Graph(Stays), topic.Id, Ct));
+        await using var next = await stores.Knowledge.HoldItemAsync(from.ItemId, Ct);
+        Assert.Equal(Stays, next!.Owner);
+    }
+
+    [Fact]
+    public async Task A_user_cannot_be_merged_into_itself()
+    {
+        var stores = await EmptyStoresAsync();
+        var stays = await FillAsync(stores, Stays);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => stores.UserData.MergeAsync(Stays, Stays, Ct));
+
+        await AssertKeptAsync(stores, Stays, stays);
     }
 }

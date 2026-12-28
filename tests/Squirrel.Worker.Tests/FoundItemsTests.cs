@@ -564,6 +564,13 @@ public class FoundItemsTests
     }
 
     /// <summary>A knowledge store that stops the run at the first edge: a cancel when <see cref="Cancel"/> is set, else an error.</summary>
+    private sealed class NoHold : IItemHold
+    {
+        public ItemOwner? Owner => Mine;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     public class StoppingLinks : DispatchProxy
     {
         public CancellationTokenSource? Cancel { get; set; }
@@ -572,7 +579,7 @@ public class FoundItemsTests
         {
             if (targetMethod!.Name == nameof(IKnowledgeStore.HoldItemAsync))
             {
-                return Task.FromResult<IAsyncDisposable?>(new MemoryStream());
+                return Task.FromResult<IItemHold?>(new NoHold());
             }
 
             Cancel?.Cancel();
