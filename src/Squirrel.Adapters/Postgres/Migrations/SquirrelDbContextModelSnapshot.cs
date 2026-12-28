@@ -1426,6 +1426,10 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasColumnType("text")
                         .HasColumnName("worker");
 
+                    b.Property<int?>("BackfillLeft")
+                        .HasColumnType("integer")
+                        .HasColumnName("backfill_left");
+
                     b.Property<DateTimeOffset>("BeatAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("beat_at");

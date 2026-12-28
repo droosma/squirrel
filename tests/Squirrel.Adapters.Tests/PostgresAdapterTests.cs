@@ -846,6 +846,7 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         added.Remove("worker_heartbeats.media_enabled_set"); // added by HeartbeatServerSettings, a later migration (nullable)
         added.Remove("worker_heartbeats.speech_endpoint_set"); // added by HeartbeatServerSettings, a later migration (nullable)
         added.Remove("worker_heartbeats.speech_key_set"); // added by HeartbeatServerSettings, a later migration (nullable)
+        added.Remove("worker_heartbeats.backfill_left"); // added by HeartbeatBackfillLeft, a later migration (nullable)
         Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version", "setup_state", "researches", "research_findings", "research_questions", "research_messages", "research_suggestions", "research_looks", "learnings", "learning_sources", "learning_pairs", "item_extracts", "onedrive_connections", "vault_notes", "user_logins" }));
         var store = new PostgresKnowledgeStore(TestServers.Contexts(db.Database.GetConnectionString()!));
         await store.AddClaimAsync(new KnowledgeOwner("github", "1"), "a", "x", null, null, CancellationToken.None);

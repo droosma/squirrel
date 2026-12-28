@@ -124,9 +124,10 @@ public sealed record ServerSettings(bool? ClaudeToken, bool? MediaEnabled, bool?
 
 /// <summary>
 /// The latest heartbeat of a worker. <paramref name="Media"/> is null for a beat without a media state,
-/// <paramref name="Server"/> for one that says nothing of the server settings.
+/// <paramref name="Server"/> for one that says nothing of the server settings. <paramref name="BackfillLeft"/> is the number of older items that
+/// wait for a new version of a step; null: not counted.
 /// </summary>
-public sealed record Heartbeat(DateTimeOffset At, MediaStatus? Media = null, ServerSettings? Server = null);
+public sealed record Heartbeat(DateTimeOffset At, MediaStatus? Media = null, ServerSettings? Server = null, int? BackfillLeft = null);
 
 /// <summary>The local speech model of media (D84, D129).</summary>
 public static class SpeechModel

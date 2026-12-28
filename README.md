@@ -415,9 +415,7 @@ Claude gets no tools, and the page text is marked as data.
 
 ### Backfill
 
-Links that you saved before get their learnings by themselves, newest first, and only while no new link waits. The backfill takes at most `Knowledge:BackfillPerDay` links per UTC day (default 50, shared with the backfill of the knowledge graph, which goes first). The count is in worker memory, so a restart starts again at 0. A link that fails 3 times needs a reprocess.
-
-The full rules are in [docs/pipeline-contract.md](docs/pipeline-contract.md), "Learnings", and the routes in [docs/capture-contract.md](docs/capture-contract.md).
+When a release changes what Squirrel takes from a link, links that you saved before get the new version by themselves, newest first, and only while no new link waits. This applies to the topics and claims, to the learnings and to each extra kind of information. A summary does not change by itself. The backfill takes at most `Knowledge:BackfillPerDay` links per UTC day (default 50, for all of these together) and stops for the day after a login failure or a usage limit. Settings shows how many links are left. Your tags, ticks, splits, notes and deleted links stay as they are. The count of the day is in worker memory, so a restart starts again at 0. See [docs/extraction.md](docs/extraction.md#choose-who-gets-it).
 
 ## Obsidian in OneDrive
 

@@ -126,6 +126,10 @@ public sealed class PipelineRunner(
         return followUp is null || result.Status != CaptureStatus.Summarised ? result : result with { FollowUpStep = followUp };
     }
 
+    /// <summary>True when a run from <paramref name="step"/> starts at that step and not at the first one.</summary>
+    public async Task<bool> CanResumeAsync(CaptureItem item, string step, CancellationToken cancellationToken) =>
+        await ResumeIndexAsync(item, registry.Plan(item), step, new PipelineContext(item), cancellationToken) > 0;
+
     private async Task<PipelineResult> FinalStatusAsync(CaptureItem item, IReadOnlyList<PlannedStep> plan, int start, PipelineContext context, string runId, CancellationToken cancellationToken)
     {
         // A run that starts after the summarise step (fromStep links) keeps the stored summary.

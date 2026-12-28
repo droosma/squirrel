@@ -188,7 +188,6 @@ public class PromptFileTests
     [Theory]
     [InlineData("extracts.tools", "kind: tools\n", "", "`kind` is not `tools`")]
     [InlineData("extracts.tools", "kind: tools", "kind: other", "`kind` is not `tools`")]
-    [InlineData("extracts.tools", "older: none", "older: all", "`older` of a kind is not `none`")]
     [InlineData("ask.answer", "kind: tools", "kind: tools", "only a file extracts.<kind>.md has a `kind`")]
     public void A_kind_file_that_is_not_right_fails_with_its_name(string name, string part, string with, string problem)
     {

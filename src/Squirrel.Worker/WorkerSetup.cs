@@ -153,13 +153,13 @@ public static class WorkerSetup
             services.AddSingleton(knowledgeOptions);
             services.AddSingleton<IKindJob, TopicDigestJob>();
             services.AddSingleton<BackfillBudget>();
-            services.AddSingleton<IKindJob>(sp => new DistilBackfillJob(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
-                sp.GetRequiredService<IProcessingQueue>(), knowledgeOptions, sp.GetRequiredService<BackfillBudget>(), sp.GetRequiredService<TimeProvider>(), Owner(sp)));
-            services.AddSingleton(sp => new LearningsBackfillJob(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
-                sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IProcessingQueue>(), Owner(sp),
-                knowledgeOptions, sp.GetRequiredService<BackfillBudget>()));
-            services.AddSingleton<IKindJob>(sp => sp.GetRequiredService<LearningsBackfillJob>());
-            services.AddHostedService<LearningsBackfillStarter>();
+            services.AddSingleton(sp => new BackfillJob(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
+                sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IProcessingQueue>(), sp.GetRequiredService<HandlerRegistry>(),
+                sp.GetRequiredService<PipelineRunner>(), sp.GetRequiredService<IReadOnlyDictionary<string, PromptFile>>(), Owner(sp), knowledgeOptions,
+                sp.GetRequiredService<BackfillBudget>(), sp.GetRequiredService<BackfillProgress>()));
+            services.AddSingleton<IKindJob>(sp => new BackfillKindJob(JobKinds.LearningsBackfill, sp.GetRequiredService<BackfillJob>()));
+            services.AddSingleton<IKindJob>(sp => new BackfillKindJob(JobKinds.DistilBackfill, sp.GetRequiredService<BackfillJob>()));
+            services.AddHostedService<BackfillStarter>();
             services.AddSingleton<IHandler>(sp =>
             {
                 var confirm = new ConfirmOptions(Owner(sp)) { GoogleBooksApiKey = config["GoogleBooks:ApiKey"] };
@@ -169,6 +169,7 @@ public static class WorkerSetup
         }
 
         services.AddSingleton<HandlerRegistry>();
+        services.AddSingleton<BackfillProgress>();
         services.AddSingleton<PipelineRunner>();
         services.AddSingleton<JobProcessor>();
         services.AddSingleton<Sweeper>();
@@ -253,7 +254,7 @@ public static class WorkerSetup
 /// A failed write is logged and tried again at the next interval.
 /// </summary>
 public sealed class HeartbeatWriter(IHeartbeatStore heartbeats, WorkerMedia media, ServerSettingsReport report, TimeProvider time,
-    ILogger<HeartbeatWriter> logger) : BackgroundService
+    ILogger<HeartbeatWriter> logger, BackfillProgress? backfill = null) : BackgroundService
 {
     /// <summary>How long a server settings report is repeated: the Claude launcher reads claude.env at every run, so it can change while the worker runs.</summary>
     public static readonly TimeSpan ReportInterval = TimeSpan.FromMinutes(5);
@@ -273,7 +274,7 @@ public sealed class HeartbeatWriter(IHeartbeatStore heartbeats, WorkerMedia medi
                     readAt = time.GetUtcNow();
                 }
 
-                await heartbeats.BeatAsync(WorkerHeartbeat.Pipeline, new Heartbeat(time.GetUtcNow(), media.Status(), server), stoppingToken);
+                await heartbeats.BeatAsync(WorkerHeartbeat.Pipeline, new Heartbeat(time.GetUtcNow(), media.Status(), server, backfill?.Left), stoppingToken);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {

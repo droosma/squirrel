@@ -219,7 +219,7 @@ export function createMockApi() {
 
   function settingsApi(req, res, url, body) {
     if (!state.admin) return send(res, 403);
-    if (req.method === 'GET') return send(res, 200, { settings: state.settings, proxyChange: state.proxyChange });
+    if (req.method === 'GET') return send(res, 200, { settings: state.settings, proxyChange: state.proxyChange, backfill: state.backfill ?? null });
     if (req.method === 'POST' && url.pathname.endsWith('/public-check')) return send(res, 200, { url: `http://${req.headers.host}/setup/public-check/admin` });
     if (req.method === 'POST' && url.pathname.endsWith('/check')) {
       const checks = {};

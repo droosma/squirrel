@@ -128,7 +128,7 @@ The model is **missing** when media is on, the transcriber is `whisper`, `Media:
 
 ## Owner backfill (D97 to D101)
 
-Job kind `owner-backfill` gives the items that were stored before item ownership (capture contract v8) the owner they get at read time. Like `distil-backfill`, it is not per item: `itemId` is the literal `owner-backfill`. It runs in the default lane:
+Job kind `owner-backfill` gives the items that were stored before item ownership (capture contract v8) the owner they get at read time. It is not per item: `itemId` is the literal `owner-backfill`. It runs in the default lane:
 
 ```json
 { "itemId": "owner-backfill", "reason": "sweep", "kind": "owner-backfill" }
@@ -293,7 +293,35 @@ Port operations on `IKnowledgeStore`, each with shared-suite cases:
 
 `POST /api/topics/digest` calls `RequestDigestRun`. A new run also queues a job of kind `topic-digest` with the run id in `itemId`, lane `knowledge`. The job digests every `active` and `proposed` topic of the run's owner (curation stays in #19), except a topic with running research (D809, "Research"). Per topic, one Claude Code call folds in at most 30 items that joined since `digest_last_item_id` (the next press continues). Its input is the current digest (at most 1 500 characters), the topic description, and the summary (cut to 1 000 characters) and at most 5 claims of each new item. It never holds the text of an old item. The run records the topics updated, the items folded and `skipped`: the items with a summary and no topic yet (not a failure). `blocked-quota` releases the job with `Worker:QuotaDelay` and the run stays `running`; `blocked-auth` ends the run `failed`. A job that fails at its last attempt ends the run `failed`.
 
-Job kind `distil-backfill` selects the items of every owner (each one goes into its owner's graph) that have a summary and no `distil` result for the current distil handler version, within `older` of the distil prompt files (`newest <n>`: only the n newest items with a summary of each owner; `none`: no item). It queues for each one `{ itemId, reason: "reprocess", fromStep: "follow", lane: "knowledge" }`, so saved reels get `follow`, the new `distil` and `confirm`. Until the `follow` step exists, `fromStep` is `distil`. It queues newest first, at most 20 items per batch and `Knowledge:BackfillPerDay` (default 50) per UTC day, and only while lanes `default` and `media` have no jobs: otherwise the job is released for 5 minutes (`distil-backfill` runs again until no item is left). The day's count is in worker memory. The button queues one backfill pass with each new digest run. `blocked-quota` of a queued item stops the backfill through the item job, as for any item (D52).
+The button also queues one job of kind `distil-backfill`, which runs the backfill of all steps ("Backfill").
+
+### Backfill
+
+A new version of a step reaches the items that are saved already by itself: one backfill for all steps. It is not per item:
+
+```json
+{ "itemId": "learnings-backfill", "reason": "sweep", "kind": "learnings-backfill", "lane": "knowledge" }
+```
+
+The kinds `learnings-backfill` (queued by the worker) and `distil-backfill` (queued by the digest button) run the same job. Both names are those of earlier releases: a waiting job runs after an update, and the previous release runs one after a roll-back.
+
+**Which items.** It reads the items of every owner with status `summarised` or `processed` and a summary, archived ones too, newest first. For each item it takes the steps of its plan in order. A step counts when `older` of its prompt files is not `none`: today `distil` and `learnings` (`all`), and `extracts` with a kind file (`newest 200`). `summarise` and `articles` have `none`, and a step with no prompt file never counts. With `newest <n>` a step counts only for the n newest items of each owner that have the step in their plan.
+
+The **first old step** of an item is the first such step that has no result of the current handler version or a newer one: no result, an older version, or a latest result that is not `done`. A `done` result with `error` does not settle the step until 3 results of the current version are there. The job queues for the item `{ "itemId": "<id>", "reason": "reprocess", "fromStep": "<first old step>", "lane": "knowledge" }`. The run goes on through the later steps, so they are not queued again. An item whose stored artifacts do not let a run start at that step gets no job: the run would start at the first step and make a new summary.
+
+What the user decided stays in each of these runs: tags, ticks, splits, pairs that are apart, own notes, deleted and archived items.
+
+**When.**
+
+- It queues only while lanes `default` and `media` have no jobs: else the job is released for 5 minutes. So a new link always goes first.
+- At most 20 items per batch, inside a batch an article before the item that mentions it, and at most `Knowledge:BackfillPerDay` (default 50) items per UTC day, one limit for all steps together. An item gets at most one run a day.
+- A login or usage-limit failure of an item that the job queued today (the item or the queued step is `blocked-auth` or `blocked-quota`) stops the backfill until the next UTC day.
+- While an item of an earlier day is still `blocked-quota`, the job is released for 5 minutes and queues nothing.
+- An item is not queued again on a later day while the queued step has no new result.
+- The job completes at the daily limit, after a stop and when no item is left. A worker that serves lane `knowledge` queues one at start and once per UTC day, only while lane `knowledge` has no jobs, not counting a waiting or running `vault-sync` job (it checks each 5 minutes), and none when no item is left. So a restart does not queue a second job while the first one still waits.
+- The day's count, the stop and the list of queued items are in worker memory. A restart loses them, so it can queue an item again while its job still waits, and use a day's limit twice. A second run of an item is safe. No user or admin does anything.
+
+**The count.** At each run that has free `default` and `media` lanes, and when it looks for work at start, the job counts the items that have an old step. The worker heartbeat carries the number ("Worker heartbeat"); with `Knowledge:BackfillPerDay` 0 it is 0.
 
 ### The distil step and lane `knowledge` (D83)
 
@@ -398,14 +426,14 @@ model: default
 |---|---|
 | `version` | A whole number from 1 |
 | `kind` | Only in a file `extracts.<kind>.md`, where it is required: the name of a kind ("Extracts") |
-| `older` | `none`, `newest <n>` or `all`: which older items get this version. All files of one step name the same value. `distil-backfill` and `learnings-backfill` read it; for the other steps no backfill runs, so it is `none` |
+| `older` | `none`, `newest <n>` or `all`: which older items get this version. All files of one step name the same value. The backfill reads it ("Backfill"); for a step whose new version must not reach older items by itself it is `none` |
 | `model` | `default` (the value of `Claude:Model`) or a model name for this call |
 
 A `{name}` in the system prompt or the request is a value of the program: one that is known at start, or one that each call fills. The schema has none.
 
 The worker reads all files at start. It does not start when a file or a part is missing, a `{name}` has no value, the schema is no JSON object, or the files of a step name different `older` values. The error names the file.
 
-The **handler version** of a step with prompt files is 1, plus one for each time the `version` of one of its files went up. So a change of the code that needs a new handler version also raises a `version`. The configuration text holds the content of the files, and a `model` that is not `default`.
+The **handler version** of a step with prompt files is 1, plus one for each time the `version` of one of its files went up (the step `extracts`: "Step `extracts`"). So a change of the code that needs a new handler version also raises a `version`. The configuration text holds the content of the files, and a `model` that is not `default`.
 
 `Prompts/versions.json` holds the version and a hash of each file. A test fails when a prompt changed and its version did not go up.
 
@@ -735,22 +763,6 @@ Every other verdict is a new learning without a question.
 
 `POST /api/captures/{id}/reprocess` with `fromStep` `learnings` queues the job in lane `knowledge`.
 
-### Backfill
-
-Job kind `learnings-backfill` gives older items their learnings, so a new item is compared with all of them. Like `distil-backfill` it is not per item:
-
-```json
-{ "itemId": "learnings-backfill", "reason": "sweep", "kind": "learnings-backfill", "lane": "knowledge" }
-```
-
-- It selects the items of every owner that have a summary, a `text` artifact, a source type with learnings and, of the current handler version, no `learnings` result without `error` and fewer than 3 with `error`, newest first. `older` of the learnings prompt files limits this: `newest <n>` takes only the n newest items with a summary and such a source type of each owner, `none` takes no item. Inside a batch an article comes before the item that mentions it.
-- It queues for each one `{ "itemId": "<id>", "reason": "reprocess", "fromStep": "learnings", "lane": "knowledge" }`, at most 20 items per batch.
-- `Knowledge:BackfillPerDay` (default 50) per UTC day is one limit for this job and `distil-backfill` together. The count is in worker memory.
-- It queues only while lanes `default` and `media` have no jobs: else the job is released for 5 minutes. So a new capture never waits for it.
-- A usage limit stops the item job as for any item (D52). While the latest `learnings` result of an item that the backfill queued is `blocked-quota`, the backfill job is released for 5 minutes and queues nothing, also after the UTC day changes.
-- One worker process queues an item at most once per UTC day, and not again on a later day while the item has no new `learnings` result or its latest one is `blocked-quota`; the list is in worker memory. So a short fault does not use the 3 tries at once. After the third result with `error` only a reprocess runs the item again.
-- The job completes at the daily limit and when no item is left. A worker that serves lane `knowledge` queues one at start and once per UTC day, only while lane `knowledge` has no jobs, not counting a waiting or running `vault-sync` job (it checks each 5 minutes), and none when no item is left. So a restart does not queue a second backfill job while the first one still waits. A restart loses the list and the daily count, so it can queue an item again while its job still waits, and a failing item can use more than one try on that day. A second run of an item is safe ("Replace"). A waiting `distil-backfill` job is also a job of lane `knowledge`, and it stays there until it has no item left. So the worker queues the `learnings-backfill` job only after the `distil` backfill is complete, and until then the daily limit goes to `distil-backfill`. No user or admin does anything.
-
 ## Extracts
 
 An extract is one entry of a kind of information that Squirrel takes from an item: a text with an optional detail and quote. The list of kinds is `ExtractKinds` in Core. Self-hosted targets only (D47).
@@ -787,7 +799,7 @@ So the delete of an item or of a user removes its entries, also in the previous 
 
 **`extracts`** (handler `ItemExtracts`) is an optional step, the last one, after `learnings`, in lane `knowledge`. It runs the kinds that have their own prompt file `extracts.<kind>.md` with `kind: <name>` in the header and are in the list, for the source types of `learnings` and an item with a `text` artifact. With no such file it is not in the plan. One handler does every such kind, one call each, without tools (D21), with the input of the extract call of `learnings`. So a new kind is one prompt file and one line in the list: no migration and no new page. The file has its line in `Prompts/versions.json` ("Prompt files"), as each prompt file.
 
-The file has `older: none`: no backfill queues this step. Older items get a kind when they are processed again from `learnings` or an earlier step. The system prompt and the request can use `{limit}` (the maximum of the kind), `{maxText}`, `{maxDetail}` and `{maxQuote}`. The schema gives `{ "entries": [{ "text": string, "detail": string, "quote": string }] }`.
+`older` of the files says which older items the backfill gives the kinds to ("Backfill"); a new kind file starts with `older: newest 200`. The handler version of this step is the sum of the `version` of its files, so a new file raises it and the older items get the new kind. A release that removes a kind file does not lower what stored results have: it raises the `version` of another kind file when a later kind must reach those items. The system prompt and the request can use `{limit}` (the maximum of the kind), `{maxText}`, `{maxDetail}` and `{maxQuote}`. The schema gives `{ "entries": [{ "text": string, "detail": string, "quote": string }] }`.
 
 Checks in code, for every kind, also `facts`: `text`, `detail` and `quote` are cut as the texts of a learning, at 300, 500 and 200 characters. `text` is one line; a blank `text` drops the entry; a blank `detail` is null; a `quote` that is not in the text of the page is null. More entries than the maximum of the kind are cut.
 
@@ -1290,7 +1302,8 @@ A claim with more attempts than `Worker:MaxAttempts` does no search: the questio
 
 ## Worker heartbeat (D37, BUG-8)
 
-The worker writes a heartbeat every 30 seconds: PostgreSQL table `worker_heartbeats` (`worker` = `pipeline`, `beat_at`, `media_state`, `media_reason`, and the four columns below).
+The worker writes a heartbeat every 30 seconds: PostgreSQL table `worker_heartbeats` (`worker` = `pipeline`, `beat_at`, `media_state`, `media_reason`, and the columns below).
+`backfill_left` (nullable integer, null = not counted) is the number of older items that wait for a new version of a step ("Backfill"). The column is additive: the previous release does not write or read it.
 The beat also says, without any value, whether the server configuration of the worker sets each of these, stored settings not counted: `claude_token_set`, `media_enabled_set`, `speech_endpoint_set`, `speech_key_set` (nullable boolean, null = unknown). The web host shows them in `GET /api/settings` (capture contract "Settings"). The worker reads them at start and again every 5 minutes: the launcher reads `claude.env` at every Claude run, so an edit there counts without a restart, and an answer that was unknown is tried again. A beat in between repeats the last answer.
 
 - Media and speech: whether `Media:Enabled`, `Media:AzureSpeech:Endpoint` and `Media:AzureSpeech:Key` (or the older `YouTube:*` keys, D84) have a value.

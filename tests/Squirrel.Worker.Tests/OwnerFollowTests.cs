@@ -117,7 +117,7 @@ public class OwnerFollowTests
         var hosted = host.Services.GetServices<IHostedService>().Select(s => s.GetType()).ToList();
 
         var follow = hosted.IndexOf(typeof(OwnerFollow));
-        Assert.InRange(follow, 0, hosted.IndexOf(typeof(LearningsBackfillStarter)) - 1);
+        Assert.InRange(follow, 0, hosted.IndexOf(typeof(BackfillStarter)) - 1);
         Assert.InRange(follow, 0, hosted.IndexOf(typeof(OwnerBackfillStarter)) - 1);
         Assert.InRange(follow, 0, hosted.IndexOf(typeof(PipelineWorker)) - 1);
     }

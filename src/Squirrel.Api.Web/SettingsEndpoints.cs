@@ -36,7 +36,14 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
     private readonly SemaphoreSlim gate = new(1, 1);
 
     public async Task<EndpointResult> GetAsync(CancellationToken ct) =>
-        new(200, new { settings = await ViewAllAsync(ct), proxyChange = ProxyTrial.Read(config, logger) });
+        new(200, new { settings = await ViewAllAsync(ct), proxyChange = ProxyTrial.Read(config, logger), backfill = await BackfillAsync(ct) });
+
+    /// <summary>The older items that wait for a new version of a step, from a fresh worker beat; null when none do.</summary>
+    private async Task<object?> BackfillAsync(CancellationToken ct)
+    {
+        var beat = await heartbeats.LastBeatAsync(WorkerHeartbeat.Pipeline, ct);
+        return beat is { BackfillLeft: > 0 } && time.GetUtcNow() - beat.At <= WorkerHeartbeat.MaxAge ? new { left = beat.BackfillLeft } : null;
+    }
 
     /// <summary>Every setting as <c>GET /api/settings</c> shows it, so no secret.</summary>
     public async Task<IReadOnlyDictionary<string, object>> ViewAllAsync(CancellationToken ct)

@@ -185,12 +185,6 @@ public sealed partial class PromptFile
             throw Fault(name, expected is null ? $"only a file {KindPrefix}<kind>.md has a `kind`" : $"`kind` is not `{expected}`");
         }
 
-        // No backfill queues the extracts step.
-        if (kind is not null && older != OlderItems.None)
-        {
-            throw Fault(name, "`older` of a kind is not `none`");
-        }
-
         var body = lines[(end + 1)..];
         var starts = new[] { "# System", "# Request", "# Schema" }.Select(title =>
             Array.IndexOf(body, title) is var at and >= 0 ? at : throw Fault(name, $"the part `{title}` is missing")).ToArray();
