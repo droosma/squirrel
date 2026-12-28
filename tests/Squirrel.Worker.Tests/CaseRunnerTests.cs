@@ -251,6 +251,23 @@ public sealed class CaseRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_learning_that_is_only_in_apart_is_not_expected()
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce, Short }, apart = new[] { new[] { Deny, Enforce } } });
+        claude.LearningsOf["ARTICLE"] = [Enforce, Short, Deny];
+
+        var (exit, output) = await RunAsync();
+
+        Assert.True(exit == 0, output);
+        Assert.StartsWith("2 of 2 0 1", Row(output, "a", "learnings"), StringComparison.Ordinal);
+        Assert.Contains($"not expected: {Deny} (1 of 1 run(s))", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_percent_is_not_rounded_down_by_floating_point() =>
+        Assert.StartsWith("58% found", new ScoreRow("a", 1, 29, 50, 0, 1, 1).Text, StringComparison.Ordinal);
+
+    [Fact]
     public async Task Learnings_of_two_links_that_do_not_join_are_missing()
     {
         Case("a", new { url = Reel, together = new[] { new[] { Article, Enforce } } });
@@ -450,6 +467,8 @@ public sealed class CaseRunnerTests : IDisposable
 
         Assert.True(exit == 0, output);
         Assert.Contains(claude.Prompts, p => p.Contains("MY OWN RULE", StringComparison.Ordinal));
+        Assert.Contains("A prompt is replaced: there is no row to keep.", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("row for docs", output, StringComparison.Ordinal);
         using var written = JsonDocument.Parse(await File.ReadAllTextAsync(json));
         Assert.Equal("learnings", written.RootElement.GetProperty("scores")[0].GetProperty("step").GetString());
     }
