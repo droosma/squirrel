@@ -16,6 +16,7 @@ case "$(docker info --format '{{.Architecture}}')" in
     aarch64 | arm64) rid=linux-arm64 ;;
     *) rid=linux-x64 ;;
 esac
+RELEASE_ONEDRIVE_ID=aaaaaaaa-0000-4000-8000-000000000001 OWN_ONEDRIVE_ID=bbbbbbbb-0000-4000-8000-000000000002
 V1=0.0.1-test1 V2=0.0.2-test2 V3=0.0.3-broken V4=0.0.4-test4
 RUN="$$-$RANDOM"
 NET=squirrel-test-$RUN LXC=squirrel-lxc-$RUN NGINX=squirrel-nginx-$RUN OTHER=squirrel-other-$RUN IMAGE=squirrel-lxc-emu:$RUN
@@ -64,6 +65,13 @@ repack() {
     echo "$version" > "$tmp/VERSION"
     rm -rf "$tmp/deploy" && mkdir "$tmp/deploy" && cp -R deploy/proxmox "$tmp/deploy/"
     if [ "$version" = "$V3" ]; then rm "$tmp/app/Squirrel.Api.Web.dll"; fi
+    # V2 is a release with a OneDrive client id, as build-release.sh writes it (#1020).
+    if [ "$version" = "$V2" ]; then
+        for settings in "$tmp/app/appsettings.json" "$tmp/worker/appsettings.json"; do
+            jq --arg id "$RELEASE_ONEDRIVE_ID" '.OneDrive.ClientId = $id' "$settings" > "$settings.new"
+            mv "$settings.new" "$settings"
+        done
+    fi
     tar -C "$tmp" -czf "$(tarball "$version")" VERSION app worker efbundle whisper deploy
     printf '%s  %s\n' "$(sha256sum < "$(tarball "$version")" | cut -d ' ' -f 1)" "$(basename "$(tarball "$version")")" > "$(tarball "$version").sha256"
     rm -rf "$tmp"
@@ -560,6 +568,43 @@ check "/health is 200 after the second run" healthy
 check "the queue row is still there" health_has '"queue":{"depth":0,"poisoned":1}'
 check "the env file allows the release extension by default" lxc "grep -qx \"Auth__ExtensionOrigins='chrome-extension://meggmfccnnkhiioojonkdoehhjmikmfl'\" /etc/squirrel/squirrel.env"
 check "cosign and jq are installed for squirrel-update" lxc "command -v cosign && command -v jq"
+
+echo "== OneDrive__ClientId (#1020): an own id is kept by the installer and an update, and wins over the one of the release"
+onedrive_lines() { lxc "grep -h '^OneDrive__ClientId=' /etc/squirrel/squirrel.env /etc/squirrel/worker.env || true"; }
+# own_id_is <id>: one line with this id in each of the two env files.
+own_id_is() { [ "$(onedrive_lines)" = "OneDrive__ClientId='$1'"$'\n'"OneDrive__ClientId='$1'" ] || { onedrive_lines; return 1; }; }
+rerun() { timeout 600 docker exec "$LXC" sh -c "env $1 bash /usr/local/lib/squirrel/squirrel-install.sh </dev/null" 2>&1; }
+no_own_id() { [ -z "$(onedrive_lines)" ]; }
+check "without an own id the installer writes no OneDrive__ClientId" no_own_id
+lxc "echo OneDrive__ClientId=$OWN_ONEDRIVE_ID >> /etc/squirrel/worker.env"
+rerun "" >/dev/null || fail "a run with a line added by hand exits 0"
+check "a second run keeps a OneDrive__ClientId that was added by hand" own_id_is "$OWN_ONEDRIVE_ID"
+rerun "SQUIRREL_ONEDRIVE_CLIENT_ID=$RELEASE_ONEDRIVE_ID" >/dev/null || fail "a run with another id exits 0"
+check "SQUIRREL_ONEDRIVE_CLIENT_ID changes the own id" own_id_is "$RELEASE_ONEDRIVE_ID"
+rerun "SQUIRREL_ONEDRIVE_CLIENT_ID=$OWN_ONEDRIVE_ID" >/dev/null || fail "a run with the own id exits 0"
+rerun "" >/dev/null || fail "a second run exits 0"
+check "a second run keeps the own id" own_id_is "$OWN_ONEDRIVE_ID"
+id_refused() {
+    local before out
+    before="$(lxc "sha256sum /etc/squirrel/*")"
+    if out="$(rerun "SQUIRREL_ONEDRIVE_CLIENT_ID=not-a-guid")"; then echo "$out"; return 1; fi
+    [[ "$out" == *"must be a GUID"* && "$(lxc "sha256sum /etc/squirrel/*")" = "$before" ]] || { echo "$out"; return 1; }
+}
+check "a client id that is not a GUID stops the installer and changes nothing" id_refused
+from_release="$(lxc "basename \$(readlink /opt/squirrel/current)")"
+lxc "squirrel-update --from /root/$(basename "$(tarball "$V2")") --skip-provenance" >/dev/null || fail "the update to a release with a client id exits 0"
+check "the current release has a client id of its own" lxc "grep -q $RELEASE_ONEDRIVE_ID /opt/squirrel/current/worker/appsettings.json"
+check "an update keeps the own id" own_id_is "$OWN_ONEDRIVE_ID"
+# An environment variable wins over appsettings.json: each service must have the own id in its environment.
+runs_with_own_id() {
+    local part
+    for part in Squirrel.Api.Web Squirrel.Worker; do
+        lxc "tr '\\0' '\\n' < /proc/\$(pgrep -f '^/usr/bin/dotnet /opt/squirrel/current/.*/$part.dll')/environ | grep -qx OneDrive__ClientId=$OWN_ONEDRIVE_ID" || return 1
+    done
+}
+check "the services run with the own id, over the one of the release" runs_with_own_id
+if [ "$from_release" != "$V2" ]; then lxc "squirrel-rollback" >/dev/null || fail "squirrel-rollback after the OneDrive checks exits 0"; fi
+lxc "sed -i '/^OneDrive__ClientId=/d' /etc/squirrel/squirrel.env /etc/squirrel/worker.env"
 
 echo "== Media on (#415): the pinned model from a local file, a re-run keeps it, a wrong SHA-256 stops, Azure needs no model"
 sha_file=/opt/squirrel/current/whisper/ggml-small.bin.sha256
@@ -1229,7 +1274,7 @@ CT_PATH=/sbin:/bin:/usr/sbin:/usr/bin
 password='correct-horse-881'
 old_host=squirrel.example.test
 # A: a login, an allowed user, a Claude token, stored settings (one of them a secret), and data of every counted kind.
-timeout 900 docker exec "$A" env SQUIRREL_HOSTNAME=$old_host SQUIRREL_ALLOWED_USERS=github:42 SQUIRREL_GH_CLIENT_ID=env-client-id SQUIRREL_GH_CLIENT_SECRET=test-client-secret SQUIRREL_CLAUDE_TOKEN=test-claude-token bash /usr/local/lib/squirrel/squirrel-install.sh </dev/null >/dev/null 2>&1 || fail "A gets its settings"
+timeout 900 docker exec "$A" env SQUIRREL_HOSTNAME=$old_host SQUIRREL_ALLOWED_USERS=github:42 SQUIRREL_GH_CLIENT_ID=env-client-id SQUIRREL_GH_CLIENT_SECRET=test-client-secret SQUIRREL_CLAUDE_TOKEN=test-claude-token SQUIRREL_ONEDRIVE_CLIENT_ID=$OWN_ONEDRIVE_ID bash /usr/local/lib/squirrel/squirrel-install.sh </dev/null >/dev/null 2>&1 || fail "A gets its settings"
 save_stored_setting() {
     local key
     lxc "su -s /bin/sh postgres -c \"psql -q -v ON_ERROR_STOP=1 squirrel -c 'DELETE FROM instance_settings'\""
@@ -1488,6 +1533,7 @@ check "import: /health is 200 from nginx, with the public host name of A" health
 check "import: the values of A" lxc "grep -qx \"SQUIRREL_HOSTNAME='$old_host'\" /etc/squirrel/squirrel.env && grep -qx \"AllowedHosts='$old_host;localhost;127.0.0.1'\" /etc/squirrel/squirrel.env && grep -qx \"Auth__GitHub__ClientSecret='test-client-secret'\" /etc/squirrel/squirrel.env && grep -qx \"SQUIRREL_GH_CLIENT_ID='env-client-id'\" /etc/squirrel/squirrel.env && grep -qx \"SQUIRREL_ALLOWED_USERS='github:42'\" /etc/squirrel/squirrel.env && grep -qx \"Knowledge__Owner='github:42'\" /etc/squirrel/worker.env && grep -qx \"CLAUDE_CODE_OAUTH_TOKEN='test-claude-token'\" /etc/squirrel/claude.env"
 login_uses_stored() { local out; out="$(web "-D - -o /dev/null http://$LXC_IP:8181/.auth/login/github")"; [[ "$out" == *"client_id=stored-client"* ]] || { echo "$out"; return 1; }; }
 check "import: the saved setting can be read: the login uses it" login_uses_stored
+check "import: the own OneDrive client id of A is in both env files" own_id_is "$OWN_ONEDRIVE_ID"
 check "import: the nginx address, the port and the database passwords of B stay" [ "$(db_passwords)" = "$kept_before" ]
 check "import: the settings key is the key of A, root:squirrel-settings 0640" [ "$(lxc "sha256sum < /etc/squirrel/settings.key; stat -c '%U:%G %a' /etc/squirrel/settings.key")" = "$(docker exec "$A" sh -c 'sha256sum < /etc/squirrel/settings.key'; echo 'root:squirrel-settings 640')" ]
 check "import: the env files keep their owner and mode" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/squirrel.env /etc/squirrel/worker.env /etc/squirrel/claude.env | tr '\n' ' ')\" = 'root:squirrel 640 root:squirrel-worker 640 root:squirrel-claude 640 ' ]"
@@ -1572,6 +1618,12 @@ whisper_values() {
 }
 remake whisper "echo \"Media__Enabled='true'\" >> files.env"
 check "import: media without Azure Speech gets the whisper paths" whisper_values
+
+remake noid "sed -i '/^OneDrive__ClientId=/d' files.env"
+keeps_own_id() { replace_with noid && own_id_is "$OWN_ONEDRIVE_ID"; }
+check "import: an export without a OneDrive client id keeps the one of this server" keeps_own_id
+remake wrongid "sed -i 's/^OneDrive__ClientId=.*/OneDrive__ClientId=\\x27typo\\x27/' files.env"
+check "import: a OneDrive client id that is not a GUID is refused" import_refused "is not a GUID" /root/wrongid.squirrel
 
 remake noadmin "$(dump_edit "UPDATE users SET role = 'user';")"
 lxc "echo y | /usr/local/bin/squirrel-setup >/dev/null"

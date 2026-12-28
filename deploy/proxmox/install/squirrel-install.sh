@@ -20,6 +20,8 @@
 #   SQUIRREL_ALLOWED_USERS   comma-separated immutable ids, for example github:12345678 (D35); empty denies everyone
 #   SQUIRREL_MS_CLIENT_ID, SQUIRREL_MS_CLIENT_SECRET   Microsoft login (optional)
 #   SQUIRREL_GH_CLIENT_ID, SQUIRREL_GH_CLIENT_SECRET   GitHub login (optional)
+#   SQUIRREL_ONEDRIVE_CLIENT_ID  client id (GUID) of an own Microsoft app for OneDrive; never asked (empty: keep
+#                            OneDrive__ClientId of the env files, else the id of the release)
 #   SQUIRREL_AZURE_SPEECH_ENDPOINT, SQUIRREL_AZURE_SPEECH_KEY   Azure AI Speech transcription (optional, D85). Both or neither
 #   SQUIRREL_MEDIA           on or off (default off, D84). on: Media__Enabled, the whisper paths and the pinned model (or Azure Speech, no model)
 #   SQUIRREL_CLAUDE_TOKEN    Claude Code token from `claude setup-token` (D12). Only the Claude Code child can read it (SEC-12-05).
@@ -87,6 +89,11 @@ ask() {
     setting "$var" "${3:-}"
 }
 
+# OneDrive__ClientId of this server, also a line that was added by hand with or without quotes.
+own_onedrive_client_id() {
+    cat "$WEB_ENV" "$WORKER_ENV" 2>/dev/null | sed -n 's/^OneDrive__ClientId=//p' | tail -n 1 | tr -d "\"'\r" || true
+}
+
 # True when the nginx address or a complete login with an allowed user is missing: the setup page then asks for them.
 needs_setup() {
     [ -z "$SQUIRREL_ALLOWED_USERS" ] && return 0
@@ -104,6 +111,8 @@ configure() {
     setting SQUIRREL_MS_CLIENT_SECRET
     setting SQUIRREL_GH_CLIENT_ID
     setting SQUIRREL_GH_CLIENT_SECRET
+    : "${SQUIRREL_ONEDRIVE_CLIENT_ID:=$(own_onedrive_client_id)}"
+    setting SQUIRREL_ONEDRIVE_CLIENT_ID
     : "${SQUIRREL_AZURE_SPEECH_ENDPOINT:=$(existing Media__AzureSpeech__Endpoint)}" # a re-run keeps the lines (D85)
     : "${SQUIRREL_AZURE_SPEECH_KEY:=$(existing Media__AzureSpeech__Key)}"
     if [ -z "${SQUIRREL_MEDIA:-}" ] && [ "$(existing Media__Enabled)" = true ]; then SQUIRREL_MEDIA=on; fi # a re-run keeps media on
@@ -116,6 +125,8 @@ configure() {
     [[ -z "$SQUIRREL_NGINX_IP" || "$SQUIRREL_NGINX_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "SQUIRREL_NGINX_IP must be an IPv4 address"
     [[ "$SQUIRREL_MEDIA" =~ ^(on|off)$ ]] || die "SQUIRREL_MEDIA must be on or off"
     [[ "$SQUIRREL_PORT" =~ ^[0-9]+$ ]] || die "SQUIRREL_PORT must be a number"
+    [[ -z "$SQUIRREL_ONEDRIVE_CLIENT_ID" || "$SQUIRREL_ONEDRIVE_CLIENT_ID" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] \
+        || die "SQUIRREL_ONEDRIVE_CLIENT_ID (or OneDrive__ClientId in $WEB_ENV or $WORKER_ENV) must be a GUID"
 }
 
 # apt_get <args>: the apt_get of squirrel.sh (noninteractive, keeps local config files, waits for another apt run).
@@ -261,6 +272,7 @@ write_env() {
         line Auth__GitHub__ClientId "$SQUIRREL_GH_CLIENT_ID"
         line SQUIRREL_GH_CLIENT_SECRET "${SQUIRREL_GH_CLIENT_SECRET:-}"
         line Auth__GitHub__ClientSecret "${SQUIRREL_GH_CLIENT_SECRET:-}"
+        line OneDrive__ClientId "$SQUIRREL_ONEDRIVE_CLIENT_ID"
     } | write_file "$WEB_ENV" root:squirrel 0640
     {
         echo "# squirrel-worker config, written by squirrel-install.sh. Secrets: keep this file root:squirrel-worker 0640."
@@ -290,6 +302,7 @@ write_env() {
             line Media__AzureSpeech__Key "$SQUIRREL_AZURE_SPEECH_KEY"
         fi
         line Claude__Path /usr/local/bin/claude
+        line OneDrive__ClientId "$SQUIRREL_ONEDRIVE_CLIENT_ID"
         # D96: the browser fallback is on when squirrel.sh installed agent-browser (x86_64). A re-run keeps it: this file is written again from here.
         if [ -x /usr/local/lib/squirrel/browser/agent-browser ]; then
             line SQUIRREL_BROWSER_USER squirrel-browser

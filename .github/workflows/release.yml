@@ -64,6 +64,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           RID: ${{ matrix.rid }}
+          ONEDRIVE_CLIENT_ID: ${{ vars.ONEDRIVE_CLIENT_ID }}
         run: bash deploy/build-release.sh "$VERSION" "$RID"
       # Proof that the tarball has the expected layout and that the bundle starts on Ubuntu 24.04 with the apt runtime.
       # The runner has the architecture of the tarball, so docker runs the native ubuntu image.

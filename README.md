@@ -560,6 +560,7 @@ The command stores the token in the Claude Code config (scope `local` by default
 A tag `v<version>` (for example `v0.18.0`) runs the `release` workflow. It publishes one GitHub Release with the server tarball,
 the browser extension zip, a `.sha256` file and a `.sigstore.json` build provenance attestation for each (DESIGN.md D55, D56).
 It also publishes the Proxmox host script `squirrel-lxc.sh`, with the tag written into it, and its `.sha256` file.
+The repository variable `ONEDRIVE_CLIENT_ID` goes into the settings of the server tarball ([deploy/proxmox/README.md](deploy/proxmox/README.md#onedrive)).
 The release notes are the section `## [<version>]` of [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog 1.1.0, D57).
 
 To publish a release:
