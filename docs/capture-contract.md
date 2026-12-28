@@ -65,7 +65,7 @@ Each Microsoft account of the user has its own list of written notes (vault cont
 
 ### DELETE /api/settings/onedrive (v28)
 
-Forgets the token, ends a sign-in and stops the runs. The notes stay in the OneDrive, and Squirrel keeps their lists (vault contract, "Accounts"). 204, also when there was no connection.
+Forgets the token, ends a sign-in and stops the runs. It answers at once: an active run ends before its next upload or delete, so at most the one upload that is on its way still arrives. The notes stay in the OneDrive, and Squirrel keeps their lists (vault contract, "Accounts"). 204, also when there was no connection.
 
 ### POST /api/settings/onedrive/sync (v28)
 
