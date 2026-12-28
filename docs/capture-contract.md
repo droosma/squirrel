@@ -1,10 +1,88 @@
-# Capture contract v31
+# Capture contract v32
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v32
+
+v32 shows the things that a post presents (DESIGN.md [D1072](decisions/D1072.md)): the fields `things` and `thing`, and `said` and `rating` in `related[]`. It is additive: a response only gets new fields, no route or request body changes, and the `schemaVersion` of capture bodies stays 2. A client that does not know the fields ignores them. Self-hosted host only: the Azure host returns `null` for them (D47). How the worker fills them: `docs/pipeline-contract.md`, "Things".
+
+### `things` (v32)
+
+In `CaptureItem` and `CaptureListItem`. The things of a post, in the order of the post, at most 20, or `null` when there is none. A client shows them in groups under their `label`, so it needs no list of kinds.
+
+```json
+{
+  "things": [
+    {
+      "kind": "book",
+      "label": "Books",
+      "name": "Project Hail Mary",
+      "maker": "Andy Weir",
+      "said": "The one that got me back into reading",
+      "rating": "10/10",
+      "seen": ["screen"],
+      "status": "confirmed",
+      "url": "https://www.goodreads.com/book/isbn/9780593135204",
+      "title": "Project Hail Mary",
+      "details": { "author": "Andy Weir", "year": 2021, "isbn": "9780593135204" },
+      "itemId": "7b0c2f9e-4d1a-4c55-9a3e-1f2d3c4b5a69"
+    },
+    {
+      "kind": "tool",
+      "label": "Tools",
+      "name": "Sprite Stacking",
+      "maker": null,
+      "said": "Claude draws a tiny car and stacks it into 3D",
+      "rating": null,
+      "seen": ["caption", "screen"],
+      "status": "none",
+      "url": null,
+      "title": null,
+      "details": {},
+      "itemId": null
+    }
+  ]
+}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `kind`, `label` | string | The name of the kind, and the words to show above its things. A thing of a kind that this release does not know is stored and not returned. |
+| `name` | string | The name as the post writes it. |
+| `maker` | string or null | The author, brand or owner that the post names. |
+| `said`, `rating` | string or null | What the maker of this post says about the thing, and the rating that he gives, as written. |
+| `seen` | array of strings | Where the post names it: `caption`, `comments`, `speech`, `screen`. `[]` for a thing from an old `tools` result. A client ignores a value that it does not know. |
+| `status` | string | `confirmed`: `url` is the address of the thing. `guess`: it can be; a client shows it as a guess, never as confirmed. `none`: no sure address. |
+| `url` | string or null | An `https` URL. With `none` it is `null`, or an address that searches for the thing. |
+| `title` | string or null | The title at `url`. |
+| `details` | object | Strings and numbers about the thing, for example `author` and `year`. `{}` when there are none. A client shows the keys that it knows and ignores the others. |
+| `itemId` | string or null | The item of this thing. `null` when it has none, also after the user deleted it. |
+
+`name`, `maker`, `said`, `rating`, `title` and the strings of `details` are model output or text of web pages: render them as text, never as HTML. The server checks the stored data again: it drops an entry with a blank name or an unknown status, and a `confirmed` or `guess` entry without an `https` URL.
+
+### `thing` (v32)
+
+In `CaptureItem` only. For an item of a thing: `{ "kind", "label", "name", "maker", "details" }`, from the oldest item that mentions it and has this thing. `null` for every other item.
+
+```json
+{ "thing": { "kind": "book", "label": "Books", "name": "Project Hail Mary", "maker": "Andy Weir", "details": { "year": 2021 } } }
+```
+
+### `said` and `rating` in `related[]` (v32)
+
+Each entry of `related` has `said` and `rating`: what the maker of the post says about the thing that the other item is, or about this item when the other item is the post. So each of two reels about one book keeps its own words. `null` when there are none. The server reads them from the latest `things` result of the post.
+
+### `tools` and `things` (v32)
+
+`things` replaces `tools`. In this release the server returns both: `tools` as in v17, and `things`. A client uses `things` when it is not `null`, else `tools`. A later version removes `tools`, not earlier than the next release (`docs/pipeline-contract.md`, "From `tools` to `things`").
+
+### MCP (v32)
+
+`get_item` returns `things`, `thing` and `related`; `search_items` returns `things`. `name`, `maker`, `said` and `rating` are wrapped in the untrusted-content envelope with `source="model-generated"`; `title` and the strings of `details` with `source="fetched-web-page"`.
 
 ## What is new in v31
 
@@ -2240,7 +2318,7 @@ Rename and merge of tags are not in v2.
 
 ## CaptureItem (stored, returned by GET /api/captures/{id})
 
-**(v3)** `CaptureListItem` (returned by `GET /api/captures` and `PATCH`) has the same fields without `text`, `steps`, **(v17)** `related` and **(v23)** `learnings` and `creator`. It has `links`, `displayTitle`, `progress`, `tools`, `foundVia`, `learningCount` and `knownLearnings`.
+**(v3)** `CaptureListItem` (returned by `GET /api/captures` and `PATCH`) has the same fields without `text`, `steps`, **(v17)** `related`, **(v23)** `learnings` and `creator` and **(v32)** `thing`. It has `links`, `displayTitle`, `progress`, `tools`, **(v32)** `things`, `foundVia`, `learningCount` and `knownLearnings`.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -2263,6 +2341,8 @@ Rename and merge of tags are not in v2.
 | `problem` | object or null | **(v5)** Why a problem item stopped: `{ step, message }` (see "What is new in v5"). Read from the step store when the item is returned, never stored. `null` for other items and on hosts with no step store. Only in the responses; PATCH ignores it. |
 | `suggestedTags` | array or null | **(v3)** Tags the summary step suggests: `[{ "tag": "rust", "kind": "existing" \| "new" }]`, at most 8. `null` when there are none or the host has no step store (Azure). Only in `CaptureListItem` (the full item has the same data in `steps`). The server validated every tag; a client never applies one without a tap (the worker does so only as in **(v17)** "Automatic tags"). |
 | `tools` | array or null | **(v17)** See "`tools` (v17)". |
+| `things` | array or null | **(v32)** See "`things` (v32)". |
+| `thing` | object or null | **(v32)** See "`thing` (v32)". Not in `CaptureListItem`. |
 | `foundVia` | object or null | **(v17)** See "`foundVia` (v17)". |
 | `related` | array or null | **(v17)** See "`related` (v17)". Not in `CaptureListItem`. |
 | `learnings` | array or null | **(v23)** See "Item fields (v23)". Not in `CaptureListItem`. |
