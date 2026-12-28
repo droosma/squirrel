@@ -1481,6 +1481,9 @@ Media__Transcriber $WORKER_ENV
 Media__AzureSpeech__Endpoint $WORKER_ENV
 Media__AzureSpeech__Key $WORKER_ENV
 EOF
+    value="$(file_value "$WORKER_ENV" OneDrive__ClientId)"
+    value="${value:-$(file_value "$ENV_FILE" OneDrive__ClientId)}"
+    if [ -n "$value" ]; then printf "OneDrive__ClientId='%s'\n" "$value"; fi
 }
 
 # read_password [open]: "open" asks once, for a file that exists.
@@ -1597,6 +1600,8 @@ IMPORT_PARTS="database.dump files.env manifest.json settings.key"
 IMPORT_WEB_NAMES="SQUIRREL_HOSTNAME|Auth__Microsoft__ClientId|Auth__Microsoft__ClientSecret|Auth__GitHub__ClientId|Auth__GitHub__ClientSecret|Auth__AllowedUsers|Auth__ExtensionOrigins"
 IMPORT_WORKER_NAMES="Knowledge__Owner|Media__Enabled|Media__Transcriber|Media__AzureSpeech__Endpoint|Media__AzureSpeech__Key"
 IMPORT_CLAUDE_NAMES="CLAUDE_CODE_OAUTH_TOKEN"
+# Goes to both env files. An export without it leaves the own id of this server.
+IMPORT_SHARED_NAMES="OneDrive__ClientId"
 
 postgres_sql() { su -s /bin/sh postgres -c "psql -XtAq -v ON_ERROR_STOP=1 -d ${2:-postgres}" <<< "$1"; }
 
@@ -1663,11 +1668,12 @@ check_export() {
     while IFS= read -r line || [ -n "$line" ]; do
         [[ "$line" =~ ^([A-Za-z_]+)=\'([^\'[:cntrl:]]*)\'$ ]] || die "files.env of the export has a line that is not NAME='value'. Nothing was changed"
         name="${BASH_REMATCH[1]}" value="${BASH_REMATCH[2]}"
-        [[ "|$IMPORT_WEB_NAMES|$IMPORT_WORKER_NAMES|$IMPORT_CLAUDE_NAMES|" == *"|$name|"* && "$seen" != *" $name "* ]] \
+        [[ "|$IMPORT_WEB_NAMES|$IMPORT_WORKER_NAMES|$IMPORT_CLAUDE_NAMES|$IMPORT_SHARED_NAMES|" == *"|$name|"* && "$seen" != *" $name "* ]] \
             || die "files.env of the export has an unknown or repeated name ($name). Nothing was changed"
         seen="$seen$name "
         case "$name" in
             SQUIRREL_HOSTNAME) [[ "$value" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "SQUIRREL_HOSTNAME of the export is not a host name. Nothing was changed" ;;
+            OneDrive__ClientId) [[ "$value" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] || die "OneDrive__ClientId of the export is not a GUID. Nothing was changed" ;;
             Media__Enabled) [[ "$value" =~ ^(true|false)$ ]] || die "Media__Enabled of the export must be true or false. Nothing was changed" ;;
         esac
     done < "$parts/files.env"
@@ -1736,7 +1742,8 @@ take() { local value; value="$(file_value "$1" "$2")"; if [ -n "$value" ]; then 
 
 # The new env files and key, next to the live ones. The nginx address, the port, the passwords and the paths stay.
 stage_files() {
-    local parts="$1" values="$1/files.env" host name
+    local parts="$1" values="$1/files.env" host name shared=""
+    if [ -n "$(file_value "$values" OneDrive__ClientId)" ]; then shared="|$IMPORT_SHARED_NAMES"; fi
     host="$(file_value "$values" SQUIRREL_HOSTNAME)"
     {
         take "$values" SQUIRREL_HOSTNAME
@@ -1746,15 +1753,16 @@ stage_files() {
             take "$values" "Auth__${name%:*}" "SQUIRREL_${name#*:}"
             take "$values" "Auth__${name%:*}"
         done
-    } | stage_env "$ENV_FILE" "$IMPORT_WEB_NAMES|AllowedHosts|SQUIRREL_(MS_CLIENT_ID|MS_CLIENT_SECRET|GH_CLIENT_ID|GH_CLIENT_SECRET|ALLOWED_USERS|EXTENSION_ORIGINS)"
+        take "$values" OneDrive__ClientId
+    } | stage_env "$ENV_FILE" "$IMPORT_WEB_NAMES$shared|AllowedHosts|SQUIRREL_(MS_CLIENT_ID|MS_CLIENT_SECRET|GH_CLIENT_ID|GH_CLIENT_SECRET|ALLOWED_USERS|EXTENSION_ORIGINS)"
     {
-        for name in ${IMPORT_WORKER_NAMES//|/ }; do take "$values" "$name"; done
+        for name in ${IMPORT_WORKER_NAMES//|/ } OneDrive__ClientId; do take "$values" "$name"; done
         # As the installer: whisper needs its paths when media is on without Azure Speech.
         if [ "$(file_value "$values" Media__Enabled)" = true ] && [ -z "$(file_value "$values" Media__AzureSpeech__Key)" ]; then
             grep -q '^Media__WhisperPath=' "$WORKER_ENV" || echo "Media__WhisperPath='/opt/squirrel/current/whisper/whisper-cli'"
             grep -q '^Media__WhisperModelPath=' "$WORKER_ENV" || echo "Media__WhisperModelPath='$MODEL_DIR/ggml-small.bin'"
         fi
-    } | stage_env "$WORKER_ENV" "$IMPORT_WORKER_NAMES"
+    } | stage_env "$WORKER_ENV" "$IMPORT_WORKER_NAMES$shared"
     take "$values" CLAUDE_CODE_OAUTH_TOKEN | stage_env "$CLAUDE_ENV" "$IMPORT_CLAUDE_NAMES"
     cp -p "$SETTINGS_KEY" "$SETTINGS_KEY.import"
     cat "$parts/settings.key" > "$SETTINGS_KEY.import"

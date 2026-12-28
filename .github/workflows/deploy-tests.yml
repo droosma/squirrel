@@ -31,4 +31,5 @@ jobs:
         with:
           global-json-file: global.json
       - run: bash deploy/test/test-health-gate.sh
+      - run: bash deploy/test/test-build-release.sh
       - run: bash "deploy/test/${{ matrix.test }}"

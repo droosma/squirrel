@@ -207,6 +207,7 @@ Without a terminal, an install needs `--yes`. The script stops and lists the mis
 | `SQUIRREL_ALLOWED_USERS` | Allow-list, comma-separated immutable ids such as `github:12345678` (D35). Empty: the setup page makes the first admin. It only fills an empty user table, and the first entry becomes admin: once the table holds a user, a change does nothing (see "Add a user") |
 | `SQUIRREL_MS_CLIENT_ID`, `SQUIRREL_MS_CLIENT_SECRET` | Microsoft login. Empty: no Microsoft login |
 | `SQUIRREL_GH_CLIENT_ID`, `SQUIRREL_GH_CLIENT_SECRET` | GitHub login. Empty: no GitHub login |
+| `SQUIRREL_ONEDRIVE_CLIENT_ID` | Optional, never asked. The client id of your own Microsoft app for OneDrive (see "OneDrive"). Empty: the id of the release |
 | `SQUIRREL_AZURE_SPEECH_ENDPOINT`, `SQUIRREL_AZURE_SPEECH_KEY` | Optional, both or neither (D85). Transcribe audio with your own Azure AI Speech resource instead of local whisper.cpp. The audio file leaves the guest. The key goes to `worker.env` only |
 | `SQUIRREL_MEDIA` | `on` or `off`. Default `off` (D84). `on` turns media on: `Media__Enabled`, the whisper paths and the pinned `ggml-small.bin` model in `/var/lib/squirrel-models` (466 MiB, SHA-256 checked). With the Azure Speech variables set, no model is downloaded. A config re-run keeps `on` |
 | `SQUIRREL_CLAUDE_TOKEN` | Claude Code token from `claude setup-token`. Empty: every summary waits as `blocked-auth` until you set it |
@@ -520,6 +521,29 @@ su -s /bin/sh postgres -c "psql -d squirrel -c \"DELETE FROM instance_settings W
 systemctl restart squirrel-web squirrel-worker
 ```
 
+## OneDrive
+
+Squirrel reaches OneDrive as an app that is registered at Microsoft. The client id of that app is not a secret. This app is separate from the app for signing in to Squirrel.
+
+- **In the release.** The release workflow writes the repository variable `ONEDRIVE_CLIENT_ID` (GitHub Actions variable) into `OneDrive:ClientId` of `app/appsettings.json` and `worker/appsettings.json`. An install of such a release needs no setting. An empty variable gives a release without OneDrive. A value that is not a GUID stops the release.
+- **Your own app.** It wins over the app of the release:
+
+  ```bash
+  pct exec <ctid> -- env SQUIRREL_ONEDRIVE_CLIENT_ID=<client id> bash /usr/local/lib/squirrel/squirrel-install.sh
+  ```
+
+  The installer writes the line `OneDrive__ClientId` to `/etc/squirrel/squirrel.env` and `/etc/squirrel/worker.env`. Updates, later runs of the installer, and an export with its import keep it. A value that is not a GUID stops the installer. To go back to the app of the release, remove the line from both files and run the installer again.
+
+### Register the app at Microsoft
+
+1. Open the [Microsoft Entra admin center](https://entra.microsoft.com), **App registrations**, **New registration**.
+2. Name: `Squirrel`. OneDrive names the folder of the app after it.
+3. Supported account types: **Personal accounts only**. Set no redirect address. Press **Register**.
+4. **Authentication**: allow public client flows.
+5. **API permissions**: Microsoft Graph, delegated permissions `Files.ReadWrite.AppFolder` and `offline_access`. Remove each other permission.
+6. **Branding & properties**: the addresses of your website, your privacy statement and your terms of service.
+7. **Overview**: copy the **Application (client) ID**.
+
 ## Add a user
 
 `SQUIRREL_ALLOWED_USERS` only fills the empty user table. After that, an admin adds users in the app, with no restart and no file on the server.
@@ -603,7 +627,7 @@ The file holds:
 | `manifest.json` | the format, the Squirrel version, the last migration, the time, and the number of items, topics, users and research |
 | `database.dump` | the whole database (`pg_dump --format=custom`) |
 | `settings.key` | the key of the settings that are saved in the app |
-| `files.env` | from the files of the server: the public address, the logins with their secrets, the allowed users, the extension origins, the knowledge owner, the Claude token, media and speech |
+| `files.env` | from the files of the server: the public address, the logins with their secrets, the allowed users, the extension origins, the knowledge owner, the Claude token, media and speech, your own OneDrive client id |
 
 It does not hold the database passwords, the nginx address, the port, paths or other values of this one server. A value that you added by hand to an env file under another name is not in it either.
 
