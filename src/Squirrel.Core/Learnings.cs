@@ -7,7 +7,7 @@ public sealed record Learning(string Id, string Text, string Why, string? How, i
 
 public sealed record ItemLearning(string Text, string Why, string? How, string? Quote, int Position, bool IsNew);
 
-public sealed record LearningEntry(string Text, string Why, string? How, string? Quote, int Position, string? JoinId = null, string? AskId = null);
+public sealed record LearningEntry(string Text, string Why, string? How, string? Quote, int Position, string? JoinId = null, string? AskId = null, string? AskReason = null);
 
 public sealed record ItemLearningView(string Id, string Text, string Why, string? How, int Links, bool IsNew, bool Done);
 
@@ -32,7 +32,7 @@ public sealed record LearningDetail(Learning Learning, IReadOnlyList<LearningSou
 
 public sealed record LearningSource(string ItemId, string Text, string? Quote, bool Original, string? About);
 
-public sealed record LearningAsk(string Id, string Text, string Why);
+public sealed record LearningAsk(string Id, string Text, string Why, string? Differs = null);
 
 public enum SplitStatus
 {

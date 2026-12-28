@@ -253,6 +253,25 @@ public abstract class LearningStoreContract
     }
 
     [Fact]
+    public async Task A_question_keeps_what_differs_on_both_sides_and_through_a_join()
+    {
+        await StartAsync();
+        var kept = await LearnAsync("a", "kept");
+        var gone = await LearnAsync("b", "gone");
+        var asking = Assert.Single(await ReplaceAsync(await ItemAsync("c"), Entry("asking", ask: gone) with { AskReason = "One is wider." }));
+
+        Assert.Equal("One is wider.", Assert.Single((await DetailAsync(asking)).Asks).Differs);
+        Assert.Equal("One is wider.", Assert.Single((await DetailAsync(gone)).Asks).Differs);
+
+        await Store.AnswerAsync(Me, kept, gone, true, Ct);
+
+        Assert.Equal("One is wider.", Assert.Single((await DetailAsync(kept)).Asks).Differs);
+
+        await ReplaceAsync("c", Entry("asking", ask: kept));
+        Assert.Null(Assert.Single((await DetailAsync(kept)).Asks).Differs);
+    }
+
+    [Fact]
     public async Task A_learning_has_at_most_five_open_questions()
     {
         await StartAsync();

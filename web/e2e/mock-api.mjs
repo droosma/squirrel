@@ -40,7 +40,7 @@ export const LEARNINGS_FIXTURE = [
       { itemId: 'i1', title: 'Hooks for agents', url: 'https://example.com/hooks', sourceType: 'web', creator: 'Ada', text: 'Turn hard rules into hooks', why: 'An instruction can be forgotten.', quote: 'A hook runs every time.', original: true, about: null },
       { itemId: 'i2', title: null, url: 'https://instagram.com/reel/1', sourceType: 'instagram', creator: null, text: 'Put a rule in a hook', why: 'A prompt is a wish.', quote: null, original: false, about: 'i1' },
     ],
-    asks: [{ id: 'l2', text: 'Never do what you cannot undo', why: 'A delete has no way back.' }],
+    asks: [{ id: 'l2', text: 'Never do what you cannot undo', why: 'A delete has no way back.', differs: 'One is about any rule that must hold, the other about actions that you cannot take back.' }],
   },
   {
     id: 'l2', text: 'Never do what you cannot undo', why: 'A delete has no way back.', how: null, done: false, createdAt: '2026-12-27T11:00:00.000Z',

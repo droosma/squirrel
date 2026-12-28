@@ -570,12 +570,12 @@ New tables only (expand/contract; the previous release ignores them):
 |---|---|---|
 | `learnings` | `id`, `owner_provider`, `owner_user_id`, `text` (at most 120 characters), `why` (200), `how` (300, null), `text_item_id`, `done_at` (null), `created_at` | `text`, `why` and `how` are those of the leading source, `text_item_id` is its item ("Whose words") |
 | `learning_sources` | `learning_id`, `item_id`, `text` (120), `why` (200), `how` (300, null), `quote` (200, null), `position`, `added_at` | Unique on (`learning_id`, `item_id`). `item_id` is a foreign key to `captures`, delete cascades. `position` is the place of the entry in its item, from 0. `added_at` is when the item first joined the learning: a later run and a move keep it |
-| `learning_pairs` | `owner_provider`, `owner_user_id`, `a_id`, `b_id`, `state` (`asked`, `different`), `reason_item_id` (null) | `a_id` < `b_id` (ordinal). Unique on (`a_id`, `b_id`). `reason_item_id` is the item whose run asked; null for `different` |
+| `learning_pairs` | `owner_provider`, `owner_user_id`, `a_id`, `b_id`, `state` (`asked`, `different`), `reason_item_id` (null), `differs` (200, null) | `a_id` < `b_id` (ordinal). Unique on (`a_id`, `b_id`). `reason_item_id` is the item whose run asked; null for `different`. `differs` says what differs between the two, in one sentence of the model; null when it gave none, and for `different` |
 
 | Operation | Effect |
 |---|---|
 | `CandidatesAsync(owner, itemId, texts, limit)` | The learnings to compare with, each once: first those that the item has (by `position`), then those of items in the same topics (most sources first), then those with a word of their `text`, `why` or `how` in common with one of `texts` (the stop words of an ask are left out; most sources first). Equal ones: newest first, then by id |
-| `ReplaceForItemAsync(owner, itemId, entries)` | One step: it takes the item out of its learnings, writes the entries, sets the words of each learning, stores the questions, and only then deletes each learning with no source. An entry is `text`, `why`, `how`, `quote`, `position`, `JoinId` (null: no known learning) and `AskId` (null: no question). See "Replace" |
+| `ReplaceForItemAsync(owner, itemId, entries)` | One step: it takes the item out of its learnings, writes the entries, sets the words of each learning, stores the questions, and only then deletes each learning with no source. An entry is `text`, `why`, `how`, `quote`, `position`, `JoinId` (null: no known learning), `AskId` (null: no question) and `AskReason` (null: no sentence; stored as `differs` of the question). See "Replace" |
 | `ListForItemAsync(owner, itemId)` | The learnings of the item, by `position`. Each also has what the item itself says (`text`, `why`, `how`, `quote`, `position`) and `isNew` |
 | `CountForItemsAsync(owner, itemIds)` | For each of the items that has learnings: their number and the number that are known ("Known"), in one read for all items |
 | `ListAsync(owner, query)` | One page of at most 50, with `total` and `done` (capture contract "GET /api/learnings") |
@@ -593,7 +593,7 @@ Each operation answers null (a list: empty) for an id of another owner.
 - A `JoinId` that is one of the learnings that the item had is always accepted, also when it is in a `different` pair with another of them.
 - A `JoinId` of a learning that the item did not have, and that is in a `different` pair with a learning that the item had, is refused: the entry goes to that learning of the item when no other entry takes it, else it counts as none. So a run never undoes a split.
 - Two entries of one call never go to one learning: the first keeps it, the second makes a new one.
-- The `asked` pairs with this `reason_item_id` are removed first. An entry with an `AskId` then stores an `asked` pair of its learning and `AskId`. No pair is stored when the two are one learning, when `AskId` is gone or of another owner, when the pair exists, or when one of the two has 5 open questions.
+- The `asked` pairs with this `reason_item_id` are removed first. An entry with an `AskId` then stores an `asked` pair of its learning and `AskId`, with `AskReason` as `differs`. No pair is stored when the two are one learning, when `AskId` is gone or of another owner, when the pair exists, or when one of the two has 5 open questions.
 
 **Delete.** A deleted item takes its sources with it, in the same transaction its learnings get new words, and a learning with no source is deleted, with its pairs. The `asked` pairs with that `reason_item_id` are removed. "Delete a user" deletes all three tables of the user. The previous release does not know these tables: a delete there removes only the sources of the item. So each call of the PostgreSQL adapter first repairs the learnings of the owner: it removes the `asked` pairs of items that are gone, sets the words again of each learning whose `text_item_id` is no longer a source, and deletes each learning with no source.
 
@@ -606,8 +606,8 @@ Each operation answers null (a list: empty) for an id of another owner.
 ### Split, same and different
 
 - **Split** makes a new learning from the source of `itemId`: it has the words of that source, is not ticked, and the two are stored as `different`. The other learning gets new words. It is refused with `last-source` when the item is the only source.
-- **Same** joins two learnings: `id` stays and `otherId` goes. The sources move; when an item is a source of both, one source stays, that of `id`, with the earlier `added_at`. `done_at` stays when both have it, else it is null. The pairs of `otherId` move to `id`; a pair of the two is removed, and of two equal pairs a `different` one wins. The words are set again. When `id` then has more than 5 `asked` pairs, pairs that came from `otherId` are removed until 5 are left, the one with the highest id of the other learning first (ordinal). It also works for a `different` pair: the last answer of the owner counts.
-- **Different** stores the pair as `different`, also when nothing was asked.
+- **Same** joins two learnings: `id` stays and `otherId` goes. The sources move; when an item is a source of both, one source stays, that of `id`, with the earlier `added_at`. `done_at` stays when both have it, else it is null. The pairs of `otherId` move to `id` with their `differs`; a pair of the two is removed, and of two equal pairs a `different` one wins. The words are set again. When `id` then has more than 5 `asked` pairs, pairs that came from `otherId` are removed until 5 are left, the one with the highest id of the other learning first (ordinal). It also works for a `different` pair: the last answer of the owner counts.
+- **Different** stores the pair as `different`, also when nothing was asked, and clears `differs`.
 - A pair that is `different` is never asked or joined again by a run.
 
 `ReplaceForItemAsync`, `SplitAsync`, `AnswerAsync` and the delete of an item lock the learnings that they touch in the order of their ids.
@@ -644,7 +644,11 @@ Checks in code (untrusted model output):
 | A `new` id with no pair | It counts as `none` |
 | Two entries with the same known learning | The first keeps it, the second is a new one |
 
-Decision: `same` without doubt joins (`JoinId`). `same` with doubt goes into the second compare call, with only those pairs: `same` again joins (of this call only a pair with an offered `new` and `known` counts, the first of them), anything else asks (`AskId`, a new learning). Every other verdict is a new learning without a question.
+Decision: `same` without doubt joins (`JoinId`). `same` with doubt goes into the second compare call, with only those pairs: `same` again joins (of this call only a pair with an offered `new` and `known` counts, the first of them), anything else asks (`AskId`, a new learning).
+
+The second compare call has one more field in each pair: `"reason": string`. For a pair that it does not confirm, the prompt asks for one sentence that says what differs, of at most 120 characters, such as "One is about any rule that must hold, the other about actions that you cannot take back."; else it is empty. The first compare call asks for no reason. The reason of a pair that asks becomes `AskReason`: on one line, cut as the other texts at 200 characters; a blank or missing one is null.
+
+Every other verdict is a new learning without a question.
 
 **Creator.** The step also stores who made the item: `author` of the `extract` result (`instagram`), the channel in `video.json` (`youtube`, field `uploader`) or the show of the episode (`podcast`, field `show` of `episode.json`; an episode that no feed gave has none). `web` and `arxiv` have no creator. It is `UpsertEntity` with type `person`, then `AddLink` of kind `created-by`, origin `model`, source item the item. An item has one creator: the step replaces an earlier `created-by` link of the item, so it removes every `created-by` link of the item to another entity before `AddLink`. With no creator name in this run the earlier link stays.
 

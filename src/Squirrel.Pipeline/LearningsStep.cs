@@ -27,7 +27,8 @@ public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKno
     public string Configuration =>
         $"model={options.Model}\nmaxTextChars={LearningPrompt.MaxTextChars}\nmaxKnown={LearningPrompt.MaxKnown}\n"
         + $"extractPrompt={LearningPrompt.ExtractSystemPrompt(SourceTypes.Web)}\nextractSchema={LearningPrompt.ExtractSchema}\n"
-        + $"comparePrompt={LearningPrompt.CompareSystemPrompt}\ncompareSchema={LearningPrompt.CompareSchema}";
+        + $"comparePrompt={LearningPrompt.CompareSystemPrompt}\ncompareSchema={LearningPrompt.CompareSchema}\n"
+        + $"confirmPrompt={LearningPrompt.ConfirmSystemPrompt}\nconfirmSchema={LearningPrompt.ConfirmSchema}";
 
     public IReadOnlyList<string> Inputs => [Artifacts.Text, Artifacts.Title];
 
@@ -137,22 +138,25 @@ public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKno
         IReadOnlyList<LearningDecision> decisions = fresh.Select(f => new LearningDecision(f.Id, LearningAction.New, null)).ToList();
         if (known.Count > 0)
         {
-            decisions = LearningPrompt.Decisions(await CallCompareAsync(LearningPrompt.CompareInput(fresh, known), tally, cancellationToken), fresh, known);
+            decisions = LearningPrompt.Decisions(await CallCompareAsync(LearningPrompt.CompareSystemPrompt, LearningPrompt.CompareSchema,
+                LearningPrompt.CompareInput(fresh, known), tally, cancellationToken), fresh, known);
             if (LearningPrompt.ConfirmInput(decisions, fresh, known) is { } doubtful)
             {
-                decisions = LearningPrompt.Confirmed(await CallCompareAsync(doubtful, tally, cancellationToken), decisions);
+                decisions = LearningPrompt.Confirmed(await CallCompareAsync(LearningPrompt.ConfirmSystemPrompt, LearningPrompt.ConfirmSchema,
+                    doubtful, tally, cancellationToken), decisions);
             }
         }
 
         return extracted.Zip(decisions, (l, d) => (Learning: l, Decision: d))
             .Select((x, position) => new LearningEntry(x.Learning.Text, x.Learning.Why, x.Learning.How, x.Learning.Quote, position,
                 x.Decision.Action == LearningAction.Join ? x.Decision.KnownId : null,
-                x.Decision.Action == LearningAction.Ask ? x.Decision.KnownId : null))
+                x.Decision.Action == LearningAction.Ask ? x.Decision.KnownId : null,
+                x.Decision.Reason))
             .ToList();
     }
 
-    private Task<string> CallCompareAsync(string stdin, Tally tally, CancellationToken cancellationToken) =>
-        CallAsync(LearningPrompt.CompareSystemPrompt, LearningPrompt.CompareSchema, LearningPrompt.CompareRequest, stdin, tally, cancellationToken);
+    private Task<string> CallCompareAsync(string system, string schema, string stdin, Tally tally, CancellationToken cancellationToken) =>
+        CallAsync(system, schema, LearningPrompt.CompareRequest, stdin, tally, cancellationToken);
 
     private async Task<string> CallAsync(string system, string schema, string request, string stdin, Tally tally, CancellationToken cancellationToken)
     {

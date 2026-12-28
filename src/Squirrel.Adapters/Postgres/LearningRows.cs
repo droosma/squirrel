@@ -57,4 +57,6 @@ public sealed class LearningPairRow
     public required string State { get; set; }
 
     public string? ReasonItemId { get; set; }
+
+    public string? Differs { get; set; }
 }

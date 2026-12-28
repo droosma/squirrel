@@ -27,15 +27,16 @@ const source = ([itemId, text], i, why = 'Why.') => ({
 
 const learning = (id, text, why, by, more = {}) => ({ id, text, why, how: null, done: false, createdAt: '2026-12-22T10:00:00.000Z', asks: [], sources: by.map((b, i) => source(b, i, why)), ...more });
 
-const asking = (l) => ({ id: l[0], text: l[1], why: l[2] });
+const asking = (l) => ({ id: l[0], text: l[1], why: l[2], differs: l[3] ?? null });
 const UNDO = ['undo', 'Block what you cannot undo', 'Ask yourself if you could take a wrong action back.'];
 const BOX = ['box', 'Run commands in a sandbox', 'A deny rule sees only the text of a command.'];
+const UNDO_DIFFERS = 'One is about any rule that must hold, the other about actions that you cannot take back.';
 const BLOG_SAYS = 'Rules that must never be broken should be deny rules, hooks or CI checks, not CLAUDE.md lines.';
 const REEL_SAYS = 'You turn those rules into hard gates in the code.';
 
 const sample = () => [
   learning('rules', 'Turn hard rules into deny rules, hooks or CI checks', '“Never” in a text is still up to the model. A gate is not.',
-    [['blog', BLOG_SAYS], ['reel', REEL_SAYS]], { asks: [asking(UNDO), asking(BOX)] }),
+    [['blog', BLOG_SAYS], ['reel', REEL_SAYS]], { asks: [asking([...UNDO, UNDO_DIFFERS]), asking(BOX)] }),
   learning(...UNDO, [['guard', 'If you can’t undo it, the agent can’t do it.']]),
   learning(...BOX, [['fresh', 'Put it in a box first, then let it play.']]),
   learning('own', 'Run the tests on computers you already have', 'His GitHub bill of $20 a month went to zero.', [['dorm', 'That is how we got our $20 month GitHub bill down to zero.']]),
@@ -289,11 +290,12 @@ test('an unknown learning, no id, a server error, offline and signed out each sa
 
 test('no text of a model or page becomes HTML', async () => {
   const bad = '<img src=x onerror="window.pwned=1"><b>bold</b>';
-  mock.state.learnings = [learning('x', bad, bad, [['blog', bad], ['reel', bad]], { how: bad, asks: [{ id: 'y', text: bad, why: bad }] })];
+  mock.state.learnings = [learning('x', bad, bad, [['blog', bad], ['reel', bad]], { how: bad, asks: [{ id: 'y', text: bad, why: bad, differs: bad }] })];
   Object.assign(mock.state.learnings[0].sources[0], { creator: bad, url: 'javascript:window.pwned=1' });
   await open('x');
   assert.equal(await text('#learning h1'), bad);
   assert.equal(await text('.maybe b'), bad);
+  assert.equal(await text('.maybe p:nth-of-type(2)'), `Squirrel is not sure. ${bad}`);
   assert.equal(await p.evaluate(`document.querySelector('#learning img, #learning b b, #learning a[href^="javascript:"]')`), null);
   assert.equal(await p.evaluate(`window.pwned === undefined`), true);
 });

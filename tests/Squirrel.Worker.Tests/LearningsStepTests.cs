@@ -26,6 +26,10 @@ public sealed class LearningCli : IClaudeCli
 
     public string SecondVerdict { get; set; } = "same";
 
+    public const string Reason = "One is about rules, the other about undo.";
+
+    public List<string> Schemas { get; } = [];
+
     public TimeSpan Delay { get; set; }
 
     public void Page(string marker, params (string Text, string Why)[] learnings) => pages[marker] = learnings;
@@ -35,6 +39,7 @@ public sealed class LearningCli : IClaudeCli
         var compare = stdin.StartsWith("<<<NEW-", StringComparison.Ordinal);
         var second = compare && Stdins.LastOrDefault()?.StartsWith("<<<NEW-", StringComparison.Ordinal) == true;
         Stdins.Add(stdin);
+        Schemas.Add(arguments[arguments.ToList().IndexOf("--json-schema") + 1]);
         await Task.Delay(Delay, cancellationToken);
         if (Override(stdin) is { } result)
         {
@@ -54,7 +59,7 @@ public sealed class LearningCli : IClaudeCli
             {
                 var same = lists[1].FirstOrDefault(k => k.Why == n.Why);
                 var verdict = same is null ? "none" : second ? SecondVerdict : "same";
-                return new Dictionary<string, object?> { ["new"] = n.Id, ["known"] = same?.Id, ["verdict"] = verdict, ["doubt"] = same is not null && Doubt };
+                return new Dictionary<string, object?> { ["new"] = n.Id, ["known"] = same?.Id, ["verdict"] = verdict, ["doubt"] = same is not null && Doubt, ["reason"] = second && verdict != "same" ? Reason : "" };
             }),
         });
     }
@@ -131,6 +136,8 @@ public class LearningsStepTests(ITestOutputHelper log)
 
         public async Task<IReadOnlyList<Learning>> AllAsync() =>
             (await Learnings.ListAsync(Me, new LearningQuery(LearningSorts.Newest, false, null, null), Ct)).Learnings;
+
+        public async Task<IReadOnlyList<LearningAsk>> AsksAsync(string id) => (await Learnings.GetAsync(Me, id, Ct))!.Asks;
 
         public void Dispose() => host.Dispose();
     }
@@ -210,6 +217,14 @@ public class LearningsStepTests(ITestOutputHelper log)
         var result = await rig.ResultAsync("reel");
         Assert.Equal((3, asked), (Number(result, "calls"), Number(result, "asked")));
         Assert.Equal(learnings, (await rig.AllAsync()).Count);
+        Assert.Equal([LearningPrompt.CompareSchema, LearningPrompt.ConfirmSchema], rig.Cli.Schemas.TakeLast(2));
+        var asks = new List<LearningAsk>();
+        foreach (var learning in await rig.AllAsync())
+        {
+            asks.AddRange(await rig.AsksAsync(learning.Id));
+        }
+
+        Assert.Equal(Enumerable.Repeat(LearningCli.Reason, asked * 2), asks.Select(a => a.Differs));
     }
 
     [Fact]

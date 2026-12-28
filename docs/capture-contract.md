@@ -79,7 +79,7 @@ The learning shape, but `sources` is the array of its links in place of the numb
 { "id": "…", "text": "Turn hard rules into hooks", "why": "…", "how": "…", "links": 1, "done": false, "createdAt": "…",
   "sources": [ { "itemId": "…", "title": "…", "url": "https://…", "sourceType": "web", "creator": null,
                  "text": "…", "quote": "…", "original": true, "about": null } ],
-  "asks": [ { "id": "…", "text": "Never do what you cannot undo", "why": "…" } ] }
+  "asks": [ { "id": "…", "text": "Never do what you cannot undo", "why": "…", "differs": "One is about any rule that must hold, the other about actions that you cannot take back." } ] }
 ```
 
 | Field | Meaning |
@@ -91,6 +91,7 @@ The learning shape, but `sources` is the array of its links in place of the numb
 | `sources[].quote` | The words of the page, at most 200 characters, or null. |
 | `sources[].about` | The `itemId` of the source that this item mentions, or null. The number of real sources is the number of entries with `about` null, at least 1. |
 | `asks[]` | Open questions "is this the same?", at most 5. `id` is the other learning. |
+| `asks[].differs` | One sentence of the model that says what differs between the two, at most 200 characters, or null. Show it as text, never as HTML. |
 
 | Status | When | Body |
 |---|---|---|

@@ -214,6 +214,6 @@ function question(learning, ask) {
   return el('section', 'item maybe',
     el('b', '', String(ask.text)),
     el('p', 'quiet-text', String(ask.why ?? '')),
-    el('p', 'quiet-text', 'Squirrel is not sure.'),
+    el('p', 'quiet-text', ask.differs ? `Squirrel is not sure. ${ask.differs}` : 'Squirrel is not sure.'),
     el('div', 'pair', key('secondary same', 'Same', answer(true)), key('different', 'Different', answer(false))));
 }

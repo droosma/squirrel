@@ -109,6 +109,37 @@ public class LearningPromptTests
         Assert.Equal([new("n1", LearningAction.Ask, "k1"), new("n2", LearningAction.Ask, "k2")], final);
     }
 
+    [Theory]
+    [InlineData("One is about rules,\nthe other about undo.", "One is about rules, the other about undo.")]
+    [InlineData("  ", null)]
+    [InlineData(7, null)]
+    public void A_pair_that_asks_has_the_reason_of_the_second_call_on_one_line(object reason, string? expected)
+    {
+        LearningDecision[] doubtful = [new("n1", LearningAction.Confirm, "k1")];
+        var pair = new { @new = "n1", known = "k1", verdict = "related", doubt = false, reason };
+
+        Assert.Equal(new LearningDecision("n1", LearningAction.Ask, "k1", expected), Confirm(doubtful, pair).Single());
+    }
+
+    [Fact]
+    public void A_long_reason_is_cut_and_a_pair_that_joins_has_none()
+    {
+        LearningDecision[] doubtful = [new("n1", LearningAction.Confirm, "k1")];
+        object With(string verdict) => new { @new = "n1", known = "k1", verdict, doubt = false, reason = new string('r', 250) };
+
+        Assert.Equal(LearningPrompt.MaxReasonLength, Confirm(doubtful, With("part")).Single().Reason!.Length);
+        Assert.Null(Confirm(doubtful, With("same")).Single().Reason);
+    }
+
+    [Fact]
+    public void Only_the_second_call_asks_for_a_reason()
+    {
+        Assert.DoesNotContain("reason", LearningPrompt.CompareSchema);
+        Assert.Contains("\"doubt\",\"reason\"", LearningPrompt.ConfirmSchema);
+        Assert.StartsWith(LearningPrompt.CompareSystemPrompt, LearningPrompt.ConfirmSystemPrompt);
+        Assert.Contains("what differs", LearningPrompt.ConfirmSystemPrompt);
+    }
+
     [Fact]
     public void The_second_call_counts_only_the_offered_pair_and_its_first_answer()
     {

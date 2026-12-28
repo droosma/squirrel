@@ -437,6 +437,10 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasColumnType("text")
                         .HasColumnName("b_id");
 
+                    b.Property<string>("Differs")
+                        .HasColumnType("text")
+                        .HasColumnName("differs");
+
                     b.Property<string>("OwnerProvider")
                         .IsRequired()
                         .HasColumnType("text")

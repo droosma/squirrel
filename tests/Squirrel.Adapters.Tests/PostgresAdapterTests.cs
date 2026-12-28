@@ -785,6 +785,14 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         Assert.Equal(["learning_pairs", "learning_sources", "learnings"], operations.OfType<CreateTableOperation>().Select(t => t.Name).Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public void The_learning_pair_differs_migration_adds_one_nullable_column_only()
+    {
+        var column = Assert.IsType<AddColumnOperation>(Assert.Single(new Squirrel.Adapters.Postgres.Migrations.LearningPairDiffers().UpOperations));
+
+        Assert.Equal(("learning_pairs", "differs", true), (column.Table, column.Name, column.IsNullable));
+    }
+
     /// <summary>#469 (expand release, CLAUDE.md): the RecallSearch migration adds one generated search column per
     /// searchable table, the IMMUTABLE tags helper and six GIN indexes, and nothing else, so the queries of the
     /// previous release run on the new schema and the search columns hold the weighted vectors.</summary>

@@ -28,7 +28,7 @@ public sealed class InMemoryLearningStore : ILearningStore
         public string Other(string id) => A == id ? B : A;
     }
 
-    private sealed record PairData(bool Different, string? ReasonItemId);
+    private sealed record PairData(bool Different, string? ReasonItemId, string? Differs = null);
 
     private readonly InMemoryCaptureStore items;
     private readonly InMemoryKnowledgeStore knowledge;
@@ -97,7 +97,7 @@ public sealed class InMemoryLearningStore : ILearningStore
             RemoveQuestionsOf(itemId);
             for (var i = 0; i < entries.Count; i++)
             {
-                Ask(owner, targets[i].Id, entries[i].AskId, itemId);
+                Ask(owner, targets[i].Id, entries[i], itemId);
             }
 
             DeleteWithoutSource(had);
@@ -181,8 +181,8 @@ public sealed class InMemoryLearningStore : ILearningStore
                     learning.Sources.Keys.Where(other => mentions.Contains((s.ItemId, other))).Order(StringComparer.Ordinal).FirstOrDefault()))
                 .ToList();
             var asks = pairs.Where(p => !p.Value.Different && p.Key.Has(id))
-                .Select(p => p.Key.Other(id)).Order(StringComparer.Ordinal)
-                .Select(other => new LearningAsk(other, learnings[other].Text, learnings[other].Why))
+                .Select(p => (Other: p.Key.Other(id), p.Value.Differs)).OrderBy(p => p.Other, StringComparer.Ordinal)
+                .Select(p => new LearningAsk(p.Other, learnings[p.Other].Text, learnings[p.Other].Why, p.Differs))
                 .ToList();
             return new LearningDetail(ToLearning(learning, mentions), sources, asks);
         });
@@ -326,8 +326,9 @@ public sealed class InMemoryLearningStore : ILearningStore
     private Data New(KnowledgeOwner owner) =>
         new() { Id = Guid.NewGuid().ToString("N"), Owner = owner, CreatedAt = CaptureValidator.FormatTimestamp(time.GetUtcNow()) };
 
-    private void Ask(KnowledgeOwner owner, string id, string? askId, string itemId)
+    private void Ask(KnowledgeOwner owner, string id, LearningEntry entry, string itemId)
     {
+        var askId = entry.AskId;
         if (askId is null || askId == id || Find(owner, askId) is null)
         {
             return;
@@ -336,7 +337,7 @@ public sealed class InMemoryLearningStore : ILearningStore
         var pair = Pair.Of(id, askId);
         if (!pairs.ContainsKey(pair) && Questions(id) < ILearningStore.MaxQuestions && Questions(askId) < ILearningStore.MaxQuestions)
         {
-            pairs[pair] = new PairData(false, itemId);
+            pairs[pair] = new PairData(false, itemId, entry.AskReason);
         }
     }
 

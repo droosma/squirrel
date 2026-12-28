@@ -157,14 +157,14 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
             ORDER BY s.item_id <> l.text_item_id, s.added_at DESC, s.item_id COLLATE "C"
             """).ToListAsync(ct);
         var asks = await db.Database.SqlQuery<AskViewRow>($"""
-            SELECT l.id AS id, l.text AS text, l.why AS why
+            SELECT l.id AS id, l.text AS text, l.why AS why, p.differs AS differs
             FROM learning_pairs p JOIN learnings l ON l.id = CASE WHEN p.a_id = {id} THEN p.b_id ELSE p.a_id END
             WHERE (p.a_id = {id} OR p.b_id = {id}) AND p.state = 'asked'
             ORDER BY l.id COLLATE "C"
             """).ToListAsync(ct);
         return new LearningDetail(learning,
             sources.Select(s => new LearningSource(s.ItemId, s.Text, s.Quote, s.Original, s.About)).ToList(),
-            asks.Select(a => new LearningAsk(a.Id, a.Text, a.Why)).ToList());
+            asks.Select(a => new LearningAsk(a.Id, a.Text, a.Why, a.Differs)).ToList());
     }
 
     public async Task<Learning?> SetDoneAsync(KnowledgeOwner owner, string id, bool done, CancellationToken ct)
@@ -234,7 +234,7 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
                     await db.Database.ExecuteSqlAsync($"""
                         INSERT INTO learning_pairs (owner_provider, owner_user_id, a_id, b_id, state, reason_item_id)
                         VALUES ({owner.Provider}, {owner.UserId}, {a}, {b}, 'different', NULL)
-                        ON CONFLICT (a_id, b_id) DO UPDATE SET state = 'different', reason_item_id = NULL
+                        ON CONFLICT (a_id, b_id) DO UPDATE SET state = 'different', reason_item_id = NULL, differs = NULL
                         """, ct);
                 }
 
@@ -356,7 +356,7 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
         await db.LearningPairs.Where(p => p.State == LearningPairRow.Asked && p.ReasonItemId == itemId).ExecuteDeleteAsync(ct);
         for (var i = 0; i < entries.Count; i++)
         {
-            await AskAsync(db, owner, targets[i], entries[i].AskId, itemId, ct);
+            await AskAsync(db, owner, targets[i], entries[i], itemId, ct);
         }
 
         await DeleteWithoutSourceAsync(db, had, ct);
@@ -430,8 +430,9 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
         return ([.. targets.OfType<string>()], made);
     }
 
-    private static async Task AskAsync(SquirrelDbContext db, KnowledgeOwner owner, string id, string? askId, string itemId, CancellationToken ct)
+    private static async Task AskAsync(SquirrelDbContext db, KnowledgeOwner owner, string id, LearningEntry entry, string itemId, CancellationToken ct)
     {
+        var askId = entry.AskId;
         if (askId is null || askId == id || !await Owned(db, owner).AnyAsync(l => l.Id == askId, ct))
         {
             return;
@@ -448,6 +449,7 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
         db.LearningPairs.Add(new LearningPairRow
         {
             OwnerProvider = owner.Provider, OwnerUserId = owner.UserId, AId = a, BId = b, State = LearningPairRow.Asked, ReasonItemId = itemId,
+            Differs = entry.AskReason,
         });
         await db.SaveChangesAsync(ct);
     }
@@ -482,6 +484,7 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
                 db.LearningPairs.Add(new LearningPairRow
                 {
                     OwnerProvider = pair.OwnerProvider, OwnerUserId = pair.OwnerUserId, AId = a, BId = b, State = pair.State, ReasonItemId = pair.ReasonItemId,
+                    Differs = pair.Differs,
                 });
                 if (pair.State == LearningPairRow.Asked)
                 {
@@ -491,7 +494,7 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
             else if (pair.State == LearningPairRow.Different && target.State == LearningPairRow.Asked)
             {
                 await db.LearningPairs.Where(p => p.AId == a && p.BId == b)
-                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.State, LearningPairRow.Different).SetProperty(p => p.ReasonItemId, (string?)null), ct);
+                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.State, LearningPairRow.Different).SetProperty(p => p.ReasonItemId, (string?)null).SetProperty(p => p.Differs, (string?)null), ct);
             }
         }
 
@@ -596,5 +599,5 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
 
     private sealed record SourceViewRow(string ItemId, string Text, string? Quote, bool Original, string? About);
 
-    private sealed record AskViewRow(string Id, string Text, string Why);
+    private sealed record AskViewRow(string Id, string Text, string Why, string? Differs);
 }

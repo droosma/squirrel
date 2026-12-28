@@ -18,8 +18,8 @@ public enum LearningAction
     Ask,
 }
 
-/// <summary>What happens to one new learning. <c>KnownId</c> is null for <see cref="LearningAction.New"/>.</summary>
-public sealed record LearningDecision(string NewId, LearningAction Action, string? KnownId);
+/// <summary>What happens to one new learning. <c>KnownId</c> is null for <see cref="LearningAction.New"/>; <c>Reason</c> says what differs, only for <see cref="LearningAction.Ask"/>.</summary>
+public sealed record LearningDecision(string NewId, LearningAction Action, string? KnownId, string? Reason = null);
 
 /// <summary>The prompts, inputs, schemas and checks of the calls of the step <c>learnings</c> (D928; docs/pipeline-contract.md "Step `learnings`").</summary>
 public static class LearningPrompt
@@ -31,6 +31,8 @@ public static class LearningPrompt
     public const int MaxWhyLength = 200;
     public const int MaxHowLength = 300;
     public const int MaxQuoteLength = 200;
+    public const int AskedReasonLength = 120;
+    public const int MaxReasonLength = 200;
     public const int MaxPageLearnings = 12;
     public const int MaxReelLearnings = 5;
 
@@ -56,6 +58,13 @@ public static class LearningPrompt
     public const string CompareRequest = "Compare the new learnings on standard input with the known ones there.";
 
     public const string CompareSchema = """{"type":"object","properties":{"pairs":{"type":"array","items":{"type":"object","properties":{"new":{"type":"string"},"known":{"type":["string","null"]},"verdict":{"type":"string","enum":["same","part","related","none"]},"doubt":{"type":"boolean"}},"required":["new","known","verdict","doubt"],"additionalProperties":false}}},"required":["pairs"],"additionalProperties":false}""";
+
+    public static readonly string ConfirmSystemPrompt = $"""
+        {CompareSystemPrompt}
+        Each pair also has reason. When the verdict is not same, say in one sentence of at most {AskedReasonLength} characters what differs between the two ideas, in the form "One is about ..., the other about ...". Use plain words; never write an id, NEW or KNOWN in it. When the verdict is same, reason is empty.
+        """;
+
+    public const string ConfirmSchema = """{"type":"object","properties":{"pairs":{"type":"array","items":{"type":"object","properties":{"new":{"type":"string"},"known":{"type":["string","null"]},"verdict":{"type":"string","enum":["same","part","related","none"]},"doubt":{"type":"boolean"},"reason":{"type":"string"}},"required":["new","known","verdict","doubt","reason"],"additionalProperties":false}}},"required":["pairs"],"additionalProperties":false}""";
 
     private const string Same = "same";
 
@@ -148,16 +157,29 @@ public static class LearningPrompt
                 nonce);
     }
 
-    /// <summary>The final decisions after the second compare call: a pair that is <c>same</c> again joins, any other pair with doubt asks.</summary>
+    /// <summary>The final decisions after the second compare call: a pair that is <c>same</c> again joins, any other pair with doubt asks, with its reason.</summary>
     public static IReadOnlyList<LearningDecision> Confirmed(string stdout, IReadOnlyList<LearningDecision> decisions)
     {
         var pairs = Pairs(stdout);
-        return decisions.Select(d => d.Action != LearningAction.Confirm
-            ? d
-            : d with { Action = pairs.FirstOrDefault(p => p.New == d.NewId && p.Known == d.KnownId)?.Verdict == Same ? LearningAction.Join : LearningAction.Ask }).ToList();
+        return decisions.Select(d =>
+        {
+            if (d.Action != LearningAction.Confirm)
+            {
+                return d;
+            }
+
+            var pair = pairs.FirstOrDefault(p => p.New == d.NewId && p.Known == d.KnownId);
+            if (pair?.Verdict == Same)
+            {
+                return d with { Action = LearningAction.Join };
+            }
+
+            var reason = Line(pair?.Reason ?? "", MaxReasonLength);
+            return d with { Action = LearningAction.Ask, Reason = reason.Length == 0 ? null : reason };
+        }).ToList();
     }
 
-    private sealed record Pair(string New, string? Known, string Verdict, bool Doubt);
+    private sealed record Pair(string New, string? Known, string Verdict, bool Doubt, string? Reason);
 
     private static List<Pair> Pairs(string stdout) =>
         ResearchPrompt.Property(Structured(stdout), "pairs", JsonValueKind.Array).EnumerateArray().Select(p =>
@@ -167,7 +189,8 @@ public static class LearningPrompt
             var doubt = p.TryGetProperty("doubt", out var d) && d.ValueKind is JsonValueKind.True or JsonValueKind.False
                 ? d.GetBoolean()
                 : throw ResearchPrompt.Misfit();
-            return new Pair(newId, known, ResearchPrompt.Text(p, "verdict"), doubt);
+            var reason = p.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
+            return new Pair(newId, known, ResearchPrompt.Text(p, "verdict"), doubt, reason);
         }).ToList();
 
     private const string Ellipsis = "…";
