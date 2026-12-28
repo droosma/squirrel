@@ -802,9 +802,56 @@ It is a kind job: it has no item, no step history and no follow-up. It makes no 
 
 Port `IUserDataStore` in Core: one operation, `DeleteAll(owner)`. Self-hosted targets only (D47). Every adapter passes the shared suite `UserDataStoreContract`.
 
-It deletes everything that `owner` owns: the captures with their contents, steps and extracts, the reading queue entries, asks, research with its findings, open questions, messages, suggestions and looks, learnings with their sources and pairs, topics, entities with their aliases, claims, links, digest runs and access tokens. It also deletes the queue jobs, poisoned ones too, of these captures (pipeline runs), asks (`ask`), research (`research-run`), research messages (`research-chat`), looks (`research-look`) and digest runs (`topic-digest`). The PostgreSQL adapter does this in one transaction: after a failure nothing is deleted. Items with no owner and the data of other users stay. It does not delete the user row; the caller does that after it (capture contract "DELETE /api/users/{provider}/{userId}").
+It deletes everything that `owner` owns: the captures with their contents, steps and extracts, the reading queue entries, asks, research with its findings, open questions, messages, suggestions and looks, learnings with their sources and pairs, topics, entities with their aliases, claims, links, digest runs, access tokens, the OneDrive connection and the lists of written notes (`vault-sync` job too). It also deletes the queue jobs, poisoned ones too, of these captures (pipeline runs), asks (`ask`), research (`research-run`), research messages (`research-chat`), looks (`research-look`) and digest runs (`topic-digest`). The PostgreSQL adapter does this in one transaction: after a failure nothing is deleted. Items with no owner and the data of other users stay. It does not delete the user row; the caller does that after it (capture contract "DELETE /api/users/{provider}/{userId}"). The logins of the user (table `user_logins`) go in the same step as the user row, not before it: a delete that keeps the row keeps the logins. The web host also forgets the tickets and offers to merge of the user.
 
 A job of the user that runs during the delete finds no item, ask, research, message or run and ends without writing. Topics and entities hang on no item, so `distil` and `learnings` hold their item while they write. After its model calls `distil` calls `IKnowledgeStore.HoldItem(itemId)` and keeps the hold until its last write. `HoldItem` gives null when the item is gone, and `distil` then writes nothing. `learnings` does the same ("Writes" in "Step `learnings`"). `DeleteAll` waits until the holds on the owner's items are released, and then also deletes what was written under them; a `HoldItem` that runs during the delete waits for it and gives null. The PostgreSQL adapter holds a `FOR KEY SHARE` row lock on the capture in a transaction of its own, and `DeleteAll` first locks the owner's captures `FOR UPDATE`. The in-memory adapter has one lock, so its holds and deletes run one at a time.
+
+## Logins (D1030)
+
+One new table (expand/contract; the previous release ignores it):
+
+| Table | Columns | Notes |
+|---|---|---|
+| `user_logins` | `provider`, `login_id` (key); `user_provider`, `user_id`; `name` (null); `added_at`; `removed_at` (null); `sessions_ended_at` (null) | Unique on (`user_provider`, `user_id`, `provider`) where `removed_at` is null. `removed_at` marks a removed login. `sessions_ended_at` is the time of the last removal and stays when the login is added again: a session that was signed in before it has no access. A session that does not say when it was signed in counts as older |
+
+The migration adds one row for each user, with its key, its `login` as `name` and `created_at` as `added_at`. A user row without a login row has its own key as its login (the previous release, `POST /api/users` and the first fill make such a row), and the store answers as if the row is there. The rules of a lookup: capture contract "Sign-in". Adding, removing and merging take one lock for the users, so each of their checks and writes is one step. An export of the database holds the table.
+
+## Merge two users (D1030)
+
+Port `IUserDataStore`: `Count(owner)` and `Merge(from, into)`. Self-hosted targets only (D47). Every adapter passes the shared suite `UserDataStoreContract`. `from` and `into` are two user keys. `Merge` is one transaction: after a failure nothing is changed. It first takes the lock of the users, then locks the captures of both users as `DeleteAll` does, then their learnings in the order of the ids. It makes no model call and throws no item, learning or research away. Other users see no change.
+
+Every table with an owner, or with rows that belong to such a table:
+
+| Table | What happens to the rows of `from` |
+|---|---|
+| `captures` | Owner becomes `into`. Two items with the same `url` both stay, each with its note and tags |
+| `capture_contents`, `capture_steps`, `item_extracts` | No owner column: they go with their item |
+| `reading_queue` | Owner becomes `into`. `queued_at` stays, so an entry stands by its time among the entries of `into` |
+| `asks` | Owner becomes `into` |
+| `researches` | Owner becomes `into`, with the `topic_id` of the topic that stays, before the other topic is deleted. When a topic then has two researches that are not stopped, the older one is stopped as "What removes or stops research" says, and stays |
+| `research_findings`, `research_questions`, `research_messages`, `research_suggestions` | No owner column: they go with their research |
+| `research_looks` | Owner becomes `into`, so the looks of one day count together |
+| `learnings`, `learning_pairs` | Owner becomes `into`. Ticks, splits, open questions and `different` pairs stay. The merge joins no learnings and asks no question; a later run of step `learnings` can |
+| `learning_sources` | No owner column: they go with their learning and item |
+| `topics` | See "Topics with the same name". Else the owner becomes `into` |
+| `entities`, `entity_aliases` | See "Entities with the same name". Else the owner becomes `into`. Aliases go with their entity |
+| `claims` | Owner becomes `into`; a subject that goes into another entity names that one |
+| `links` | Owner becomes `into`; an end that names a topic or entity that went into another one names that one. A link of a thing to itself is dropped. Of two equal links (`kind`, `from_id`, `to_id`) one stays: the one with origin `owner`, else that of `into` |
+| `digest_runs` | A run of `from` in status `requested` or `running` becomes `failed` and its job is deleted. Then the owner becomes `into` |
+| `access_tokens` | Owner becomes `into`, so programs keep working |
+| `onedrive_connections` | Deleted. The connection of `into` stays |
+| `vault_notes` | Deleted. The notes stay in the OneDrive of `from`. The next run of `into` writes the moved nodes to the OneDrive of `into` |
+| `queue_jobs` | No owner column: a job names its item, ask, research, message or look, which keep their ids. The `vault-sync` job of `from` is deleted |
+| `user_logins` | Both users first get the login row that they have without one. The rows of `from` point to `into`. When `into` has a login of the same provider that is not removed, that of `from` is marked removed |
+| `users` | `into` gets the role `admin` when one of the two is admin, and keeps its other fields. The row of `from` is deleted |
+
+The tables `worker_heartbeats`, `instance_settings`, `instance_settings_version`, `setup_state` and `data_protection_keys` have no owner. The merge writes no setting (capture contract "The instance owner"). A test reads the tables of the database and fails when a table with an owner column is not named in both the merge and the delete.
+
+**Topics with the same name** (the same name after case, hyphen and a final plural `s`) become one. The topic of `into` stays with its name and `kind`. Its `state` is that of `into`, but a `proposed` one takes the `active` or `archived` of `from`. `description`, `digest` and `tag` are those of `into`, else of `from`. `digest_last_item_id` and `built_from_item_count` are cleared, so the next digest runs fold all items in. The links and researches of the other topic move to it, and the other topic is deleted.
+
+**Entities with the same name** (same `type` and `name_key`) become one, the one of `into`, or the end of its merge chain. Its `url`, `status` and `checked_at` are its own, else those of `from`. The aliases, claims, links and the entities that were merged into the entity of `from` move to it. The entity of `from` is then deleted: the key allows no second row for one owner.
+
+**Jobs that run.** `Merge` waits for the holds on items (`HoldItem`), as `DeleteAll` does. A step reads the owner of its item after it holds it, and writes for that owner. An ask or research job that read its owner before the merge can answer from the items of one user only; a rerun or renewal sees all.
 
 ## Recall store (D102, D103)
 
