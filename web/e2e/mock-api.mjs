@@ -57,10 +57,10 @@ export function createMockApi() {
   Object.assign(state, {
     // Contract v29 logins of the signed-in user, of the providers in `providers`. `loginTicket`: the ticket of the last POST.
     // `addResult`: the result of the next sign-in that adds a login; `addName`: the name that its provider gives.
-    // `loginOffer`: null, 'not-allowed' or { provider, name, items, learnings, sameAddress, expiresAt }. `mergeFails`: a merge answers 500.
+    // `loginOffer`: null, 'not-allowed' or { provider, name, items, learnings, sameAddress, expiresAt }. `mergeFails`: a merge answers 500. `offerFails`: the status of each read of the offer.
     // `otherItems`: the links that a merge brings. `loginsServed: false`: a host without the routes. `loginsFail`: the status of every answer.
     logins: [{ provider: 'github', name: 'tester', addedAt: '2026-11-01T12:00:00.000Z', current: true }],
-    loginTicket: null, addResult: 'added', addName: 'tester@example.com', loginOffer: null, mergeFails: false,
+    loginTicket: null, addResult: 'added', addName: 'tester@example.com', loginOffer: null, mergeFails: false, offerFails: 0,
     otherItems: [], loginsServed: true, loginsFail: 0, signedOut: false,
     // Contract v28. `available: false`: no client id. `connection`: null or { account, folder, written, waiting, lastSyncedAt, trouble }.
     // `signIn`: the running sign-in. `answer`: what Microsoft says to the next GET of it: waiting, done, refused or expired.
@@ -558,7 +558,7 @@ export function createMockApi() {
       }
       if (offer === 'not-allowed') return error(409, 'not-allowed', 'That user cannot be merged.');
       if (!offer) return error(404, 'no-offer', 'There is no offer to merge.');
-      if (req.method === 'GET') return ok(200, offer);
+      if (req.method === 'GET') return state.offerFails ? send(res, state.offerFails) : ok(200, offer);
       if (state.mergeFails) return send(res, 500);
       state.loginOffer = null;
       // Like the host: the login of the other user is the caller's now, and their links are too.

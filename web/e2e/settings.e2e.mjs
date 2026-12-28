@@ -74,7 +74,7 @@ after(async () => {
   await mock?.close();
 });
 
-test('the header of the pages has a Settings link with the open requests, for an admin only on a host without logins', async () => {
+test('the header of the pages has a Settings link with the open requests, for an admin only on a host without logins and OneDrive', async () => {
   for (const page of ['index', 'queue', 'topics', 'ask', 'note']) {
     await p.goto(`${base}/${page}.html`);
     await shows(`document.querySelector('header #request-count')?.textContent === '1'`, `count on ${page}`);
@@ -83,6 +83,10 @@ test('the header of the pages has a Settings link with the open requests, for an
   }
   mock.state.admin = false;
   mock.state.loginsServed = false;
+  mock.state.oneDrive.available = true;
+  await p.goto(`${base}/topics.html`);
+  await shows(`document.getElementById('settings-link') !== null`, 'the link to OneDrive');
+  mock.state.oneDrive.available = false;
   mock.state.requests.length = 0;
   await p.goto(`${base}/topics.html`);
   await shows(`document.querySelector('.account-menu') !== null`, 'account menu');

@@ -57,15 +57,20 @@ export function setRequestCount(count) {
   else badge.removeAttribute('aria-label');
 }
 
+/** True when Settings has something for a user: the logins, else the card of OneDrive. */
+async function hasOwnSettings() {
+  const logins = await call(LOGINS_URL);
+  if (logins.status === 200 && logins.body?.logins) return true;
+  const { status, body } = await call(ONEDRIVE_URL);
+  return status === 200 && Boolean(body?.state) && body.state !== 'not-available';
+}
+
 /**
- * The Settings link of an admin, and of each user on a host with logins, in the header of `authLink`: in the page navigation, or before the account menu on a
+ * The Settings link of an admin, and of each user on a host with logins or OneDrive, in the header of `authLink`: in the page navigation, or before the account menu on a
  * page without one. Resolves after the number of open requests is on it. A user without access has none.
  */
 export async function renderSettingsLink(principal, authLink) {
-  if (!isAdmin(principal)) {
-    const { status, body } = await call(LOGINS_URL);
-    if (status !== 200 || !body?.logins) return document.getElementById('settings-link')?.remove();
-  }
+  if (!isAdmin(principal) && !(await hasOwnSettings())) return document.getElementById('settings-link')?.remove();
   document.getElementById('settings-link')?.remove();
   const link = document.createElement('a');
   link.id = 'settings-link';

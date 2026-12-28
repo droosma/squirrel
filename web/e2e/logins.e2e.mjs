@@ -60,7 +60,7 @@ before(async () => {
 beforeEach(async () => {
   Object.assign(mock.state, {
     admin: false, offline: false, requests: [], users: [], settings: {}, providers: ['github', 'aad'], signedOut: false, forbidden: false,
-    loginsServed: true, loginsFail: 0, loginTicket: null, addResult: 'added', addName: 'sample@example.com', loginOffer: null, mergeFails: false,
+    loginsServed: true, loginsFail: 0, loginTicket: null, addResult: 'added', addName: 'sample@example.com', loginOffer: null, mergeFails: false, offerFails: 0,
     otherItems: [], logins: [login('github', 'sample-user', true)],
   });
   Object.assign(mock.state.oneDrive, { available: false, connection: null, signIn: null, failWith: null, failReads: 0 });
@@ -202,6 +202,56 @@ test('the API fails in the middle of a merge: nothing was changed, and Leave it 
   assert.equal(await focused(), 'logins-heading');
   assert.equal(mock.state.loginOffer, null);
   assert.deepEqual(calls(), ['POST /merge', 'DELETE /merge']);
+});
+
+const offerShows = () => shows(`document.getElementById('login-offer').checkVisibility()`, 'offer');
+const reload = async () => {
+  await p.evaluate(`window.beforeReload = true; location.reload()`);
+  await shows(`window.beforeReload === undefined && document.querySelector('#login-list li') !== null`, 'loaded again');
+};
+/** The server merges, and the page never gets the answer. */
+const loseMergeAnswer = () => p.evaluate(`window.fetchBefore = window.fetch; window.fetch = async (url, options) => {
+  const res = await window.fetchBefore(url, options);
+  if (url !== '/api/logins/merge' || options.method !== 'POST') return res;
+  window.fetch = window.fetchBefore;
+  throw new TypeError('lost');
+}`);
+
+test('after a lost merge answer, a reload and a second try both say that the accounts are together', async () => {
+  for (const [again, next] of [['reload', reload], ['retry', () => enter('Bring together')]]) {
+    mock.state.logins = [login('github', 'sample-user', true)];
+    mock.state.loginOffer = offer();
+    await open('?login=offer');
+    await offerShows();
+    await loseMergeAnswer();
+    await enter('Bring together');
+    await says('logins-result', 'The server did not answer.');
+    await next();
+    await says('logins-result', 'Your accounts are together. You can sign in with both.');
+    assert.equal(await visible('login-offer'), false, again);
+    assert.equal(await p.evaluate(`location.search`), '', again);
+    assert.deepEqual(await rows(), ['GitHub', 'Microsoft'], again);
+  }
+});
+
+test('a failed read of the offer keeps it for a reload', async () => {
+  for (const status of [500, 503]) {
+    mock.state.loginOffer = offer();
+    mock.state.offerFails = status;
+    await open('?login=offer');
+    await says('logins-result', 'Could not read the offer. Load this page again.');
+    assert.equal(await p.evaluate(`location.search`), '?login=offer');
+    mock.state.offerFails = 0;
+    await reload();
+    await offerShows();
+  }
+});
+
+test('an Add button works again when Back restores the page', async () => {
+  await open();
+  await p.evaluate(`document.querySelector('#login-add button').disabled = true`);
+  await p.evaluate(`window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))`);
+  assert.equal(await p.evaluate(`document.querySelector('#login-add button').disabled`), false);
 });
 
 test('a refused add and remove say why', async () => {

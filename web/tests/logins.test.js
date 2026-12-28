@@ -21,6 +21,14 @@ test('a browser without storage counts no login as used', () => {
   assert.equal(wasUsed(aad, undefined), false);
 });
 
+test('a browser that refuses to give its storage counts no login as used', (t) => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  t.after(() => (before ? Object.defineProperty(globalThis, 'localStorage', before) : delete globalThis.localStorage));
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('SecurityError'); } });
+  assert.doesNotThrow(() => markUsed(aad));
+  assert.equal(wasUsed(aad), false);
+});
+
 test('the only login and a login that nothing can replace say why', () => {
   assert.match(removeBlock({ ...github, removable: false }, [github]), /only login/);
   assert.match(removeBlock({ ...github, removable: false }, [github, aad]), /can take its place/);

@@ -149,7 +149,7 @@ test('a user whose second try shows there is no OneDrive is told only an admin c
   for (const gone of [{ available: false }, { failWith: 404 }]) {
     Object.assign(mock.state.oneDrive, { available: true, failWith: null });
     await open();
-    await shows(`document.getElementById('onedrive-connect').checkVisibility()`, 'loaded');
+    await shows(`document.getElementById('settings-link') !== null && document.getElementById('onedrive-connect').checkVisibility()`, 'loaded');
     mock.state.offline = true;
     await click('onedrive-connect');
     await says('onedrive-result', 'You are offline.');
