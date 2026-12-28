@@ -1954,6 +1954,14 @@ cmd_try() {
                 args+=("$1" "$TRY_DIR/result.json")
                 shift 2
                 ;;
+            --cases)
+                local cases="${SQUIRREL_CASES_DIR:-/var/lib/squirrel/cases}"
+                mkdir -p "$cases"
+                chmod 0700 "$cases"
+                chown -R squirrel-worker:squirrel-worker "$cases"
+                args+=("$1")
+                shift
+                ;;
             *) args+=("$1"); shift ;;
         esac
     done

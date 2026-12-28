@@ -418,6 +418,30 @@ The **handler version** of a step with prompt files is 1, plus one for each time
 - SIGINT stops it with exit code 130, also at its question. It first shows the finished runs and writes the `--json` file.
 - A replaced prompt file applies only to this process.
 
+### Score the extraction (`squirrel-try --cases`)
+
+`Squirrel.Worker try --cases [--runs <n>] [--prompt <file>] [--fetch] [--json <file>] [--yes]` scores the extraction on links with known answers. The cases are the files of `tests/extraction/cases/`. A release has them in `worker/cases/`. A case has these fields, and no other field:
+
+| Field | Meaning |
+|---|---|
+| `url` | The link. Required |
+| `why` | Why the case is here |
+| `article` | The article that the step `articles` confirms |
+| `learnings` | The learnings of the link, as short texts |
+| `together` | Pairs `[address, text]`: the learning `text` of this link joins the same learning of the link `address` |
+| `apart` | Pairs `[text, text]`: two learnings that must not join |
+| `tools` | The names of the tools of step `distil` |
+| `repositories` | The repositories that step `found` gets |
+
+A field that a case does not have is not scored. A list is the complete answer: each other result is "not expected". `[]` means that there must be none.
+
+- **Texts.** The first run reads each link with the steps `fetch` and `extract`, and keeps `text`, `title`, `video.json`, `episode.json` and the `extract` result in `/var/lib/squirrel/cases/`. Later runs use the kept text. `--fetch` reads again. When a link cannot be read then, the command says so and uses the kept text. A reel whose audio could not be read is not kept. No page text is in git.
+- **Run.** Each run of a case uses the pipeline of the worker (`summarise`, `links`, `follow`, `distil`, `repos`, `articles`, `found`, `learnings`) with stores in memory. So no data of the server changes a score. The command reads the database only to wait until the lanes of the worker are empty.
+- **Learnings.** A learning counts as found when the compare call (`learnings.compare`) says `same` for it and a text of the case. Each learning counts for one text only.
+- **Together and apart.** These use the compare call and, with doubt, the second compare call. A pair is joined when the decision is "join".
+- **Output.** For each case and step: found of expected (the sum of all runs), missing, not expected, calls and characters. Then the total, the comparison with the last row of `docs/extraction-scores.md`, and the row of this run. The command does not write that file. A run with an error or a stop gives no comparison and no row.
+- **Limits.** At most 200 calls to Claude Code in one command, as for one step. A usage limit or a login failure stops the command. The exit code is 0, 1 (an error), 2 (a wrong argument or case file) or 130 (SIGINT).
+
 ## Step results and history (D51)
 
 Each step result has the fields in the client contract ("Step results"), including `runId` and `configHash`.

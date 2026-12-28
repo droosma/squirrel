@@ -17,6 +17,8 @@ public sealed record TryEnvironment(ClaudeOptions Claude, FetchOptions Fetch, Ow
     public TimeSpan Poll { get; init; } = TimeSpan.FromSeconds(5);
 
     public Func<HttpMessageHandler>? Web { get; init; }
+
+    public CaseSettings? Cases { get; init; }
 }
 
 public static class TryCommand
@@ -27,11 +29,12 @@ public static class TryCommand
         usage: squirrel-try <step> (--item <id or address> | --items newest:<n> | --items topic:<name>)
                [--runs <n>] [--prompt <file>] [--against stored] [--owner <provider:userId>] [--json <file>] [--yes]
         steps: summarise, distil, articles, learnings
+           or: squirrel-try --cases [--runs <n>] [--prompt <file>] [--fetch] [--json <file>] [--yes]
         """;
 
-    private sealed record Arguments(string Step, string? Item, string? Items, int Runs, string? Prompt, bool AgainstStored, string? Owner, string? Json, bool Yes);
+    private sealed record Arguments(string Step, string? Item, string? Items, int Runs, string? Prompt, bool AgainstStored, string? Owner, string? Json, bool Yes, bool Cases, bool Fetch);
 
-    private sealed class Refused(string message) : Exception(message);
+    internal sealed class Refused(string message) : Exception(message);
 
     public static async Task<int> RunProcessAsync(string[] args)
     {
@@ -59,7 +62,10 @@ public static class TryCommand
 
             var environment = new TryEnvironment(claude, fetch,
                 OwnerPolicy.FromConfiguration(config["Auth:Owner"], config["Knowledge:Owner"]),
-                (config.GetSection("Worker").Get<WorkerOptions>() ?? new WorkerOptions()).Lanes, new ProcessClaudeCli(claude.Path), Console.In, Console.Out);
+                (config.GetSection("Worker").Get<WorkerOptions>() ?? new WorkerOptions()).Lanes, new ProcessClaudeCli(claude.Path), Console.In, Console.Out)
+            {
+                Cases = new CaseSettings(config, builder.Environment),
+            };
             return await RunAsync(args, provider, environment, cancel.Token);
         }
         catch (OperationCanceledException)
@@ -80,6 +86,12 @@ public static class TryCommand
         {
             var arguments = Parse(args);
             using var prompt = ReplacePrompt(arguments);
+            if (arguments.Cases)
+            {
+                return await new CaseRunner(environment.Cases ?? throw new Refused("The cases are not set up."), environment,
+                    storage.GetRequiredService<IProcessingQueue>()).RunAsync(arguments.Runs, arguments.Fetch, arguments.Json, arguments.Yes, ct);
+            }
+
             var sources = new TrySources(storage.GetRequiredService<ICaptureStore>(), storage.GetRequiredService<IContentStore>(),
                 storage.GetRequiredService<IStepStore>(), storage.GetRequiredService<IKnowledgeStore>(), storage.GetRequiredService<ILearningStore>(),
                 storage.GetRequiredService<IResearchStore>(), storage.GetRequiredService<IProcessingQueue>(), storage.GetRequiredService<IExtractStore>());
@@ -104,14 +116,9 @@ public static class TryCommand
                 await output.WriteLineAsync("The step articles reads the pages of the sites again: it fetches from the web.");
             }
 
-            if (!arguments.Yes)
+            if (!arguments.Yes && !await GoOnAsync(environment, ct))
             {
-                await output.WriteAsync("Go on? [y/N] ");
-                if ((await Task.Run(environment.Input.ReadLine, CancellationToken.None).WaitAsync(ct))?.Trim() is not ("y" or "Y" or "yes"))
-                {
-                    await output.WriteLineAsync("Nothing was run.");
-                    return 1;
-                }
+                return 1;
             }
 
             return await RunItemsAsync(arguments, items, steps, sources, environment, ct);
@@ -125,6 +132,18 @@ public static class TryCommand
         {
             return 130;
         }
+    }
+
+    internal static async Task<bool> GoOnAsync(TryEnvironment environment, CancellationToken ct)
+    {
+        await environment.Output.WriteAsync("Go on? [y/N] ");
+        if ((await Task.Run(environment.Input.ReadLine, CancellationToken.None).WaitAsync(ct))?.Trim() is "y" or "Y" or "yes")
+        {
+            return true;
+        }
+
+        await environment.Output.WriteLineAsync("Nothing was run.");
+        return false;
     }
 
     private static async Task<int> RunItemsAsync(Arguments arguments, IReadOnlyList<CaptureItem> items, TrySteps steps, TrySources sources,
@@ -175,18 +194,22 @@ public static class TryCommand
 
         if (arguments.Json is { } path)
         {
-            var json = JsonSerializer.Serialize(new { step = arguments.Step, items = file, stopped }, Json);
-            await File.WriteAllTextAsync(path, json, CancellationToken.None);
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
+            await WriteJsonAsync(path, new { step = arguments.Step, items = file, stopped });
         }
 
         return ct.IsCancellationRequested ? 130 : failed ? 1 : 0;
     }
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    internal static async Task WriteJsonAsync(string path, object value)
+    {
+        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(value, Json), CancellationToken.None);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
 
     private static async Task PrintAsync(TextWriter output, IReadOnlyList<TryRun> runs, IReadOnlyList<TryLine>? stored)
     {
@@ -261,12 +284,14 @@ public static class TryCommand
         await output.WriteLineAsync($"  same     {same}");
     }
 
-    private static string Plain(string text) => new(text.Select(c => char.IsControl(c) ? ' ' : c).ToArray());
+    internal static string Plain(string text) => new(text.Select(c => char.IsControl(c) ? ' ' : c).ToArray());
 
     private static Arguments Parse(string[] args)
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         var yes = false;
+        var cases = false;
+        var fetch = false;
         string? step = null;
         for (var i = 0; i < args.Length; i++)
         {
@@ -274,6 +299,14 @@ public static class TryCommand
             if (arg == "--yes")
             {
                 yes = true;
+            }
+            else if (arg == "--cases")
+            {
+                cases = true;
+            }
+            else if (arg == "--fetch")
+            {
+                fetch = true;
             }
             else if (arg is "--item" or "--items" or "--runs" or "--prompt" or "--against" or "--owner" or "--json")
             {
@@ -292,17 +325,27 @@ public static class TryCommand
             }
         }
 
-        if (step is null)
+        if (cases && (step is not null || values.Keys.Any(k => k is "--item" or "--items" or "--against" or "--owner")))
+        {
+            throw new Refused($"--cases takes no step, --item, --items, --against and --owner.\n{Usage}");
+        }
+
+        if (fetch && !cases)
+        {
+            throw new Refused($"--fetch goes with --cases.\n{Usage}");
+        }
+
+        if (step is null && !cases)
         {
             throw new Refused(Usage);
         }
 
-        if (!TrySteps.All.Contains(step))
+        if (!cases && !TrySteps.All.Contains(step!))
         {
             throw new Refused($"Unknown step '{step}'. squirrel-try runs: {string.Join(", ", TrySteps.All)}.");
         }
 
-        if (values.ContainsKey("--item") == values.ContainsKey("--items"))
+        if (!cases && values.ContainsKey("--item") == values.ContainsKey("--items"))
         {
             throw new Refused($"Give --item or --items.\n{Usage}");
         }
@@ -318,8 +361,8 @@ public static class TryCommand
             throw new Refused("--against takes only 'stored'.");
         }
 
-        return new Arguments(step, values.GetValueOrDefault("--item"), values.GetValueOrDefault("--items"), runs, values.GetValueOrDefault("--prompt"),
-            against is not null, values.GetValueOrDefault("--owner"), values.GetValueOrDefault("--json"), yes);
+        return new Arguments(step ?? "", values.GetValueOrDefault("--item"), values.GetValueOrDefault("--items"), runs, values.GetValueOrDefault("--prompt"),
+            against is not null, values.GetValueOrDefault("--owner"), values.GetValueOrDefault("--json"), yes, cases, fetch);
     }
 
     private static IDisposable? ReplacePrompt(Arguments arguments)
@@ -335,11 +378,11 @@ public static class TryCommand
         }
 
         var name = Path.GetFileNameWithoutExtension(path);
-        var names = PromptFile.LoadAll().Keys.Where(n => n.Split('.')[0] == arguments.Step)
+        var names = PromptFile.LoadAll().Keys.Where(n => arguments.Cases || n.Split('.')[0] == arguments.Step)
             .Order(StringComparer.Ordinal).ToList();
         if (Path.GetExtension(path) != ".md" || !names.Contains(name))
         {
-            throw new Refused($"{Path.GetFileName(path)} is not a prompt file of the step {arguments.Step}. Its files are: {string.Join(", ", names.Select(n => n + ".md"))}.");
+            throw new Refused($"{Path.GetFileName(path)} is not a prompt file{(arguments.Cases ? "" : $" of the step {arguments.Step}")}. {(arguments.Cases ? "The files are" : "Its files are")}: {string.Join(", ", names.Select(n => n + ".md"))}.");
         }
 
         try

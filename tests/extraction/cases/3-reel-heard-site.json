@@ -1,0 +1,10 @@
+{
+  "url": "https://www.instagram.com/p/DhKKeycz8wB/",
+  "why": "Names the site only as it sounds (#919)",
+  "article": "https://claude.dev/blog/rethinking-claude-code-best-practices/",
+  "learnings": ["Enforce hard rules with mechanisms, not with text", "Keep prompts and memory files short"],
+  "together": [["https://claude.dev/blog/rethinking-claude-code-best-practices/", "Enforce hard rules with mechanisms, not with text"]],
+  "apart": [["Set deny rules for actions you cannot undo", "Enforce hard rules with mechanisms, not with text"]],
+  "tools": [],
+  "repositories": []
+}

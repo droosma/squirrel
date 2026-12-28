@@ -1,0 +1,466 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Squirrel.Adapters;
+using Squirrel.Core;
+using Squirrel.Pipeline;
+using Squirrel.Worker;
+
+namespace Squirrel.Tests;
+
+public sealed class CaseRunnerTests : IDisposable
+{
+    private const string Reel = "https://www.instagram.com/p/DhKKeycz8wB/";
+    private const string Article = "https://claude.dev/blog/rethinking-claude-code-best-practices/";
+    private const string Enforce = "Enforce hard rules with mechanisms, not with text";
+    private const string Short = "Keep prompts and memory files short";
+    private const string Deny = "Set deny rules for actions you cannot undo";
+
+    private readonly string folder = Directory.CreateTempSubdirectory("squirrel-cases-").FullName;
+    private readonly Claude claude = new();
+    private readonly HashSet<string> gone = [];
+    private readonly Dictionary<string, string> captions = [];
+
+    public void Dispose() => Directory.Delete(folder, true);
+
+    private sealed class Claude : IClaudeCli
+    {
+        public int Calls { get; private set; }
+
+        public Dictionary<string, string[]> LearningsOf { get; } = new() { ["REEL"] = [Enforce, Short], ["ARTICLE"] = [Enforce, Short] };
+
+        public HashSet<(string, string)> AlsoSame { get; } = [];
+
+        public HashSet<(string, string)> NeverSame { get; } = [];
+
+        public bool Limit { get; set; }
+
+        public Action? Cancel { get; set; }
+
+        public string? Broken { get; set; }
+
+        public List<string> Prompts { get; } = [];
+
+        public Task<ClaudeCliResult> RunAsync(IReadOnlyList<string> arguments, string stdin, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            Calls++;
+            var schema = arguments[arguments.ToList().IndexOf("--json-schema") + 1];
+            Prompts.Add(string.Join('\n', arguments));
+            Cancel?.Invoke();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Broken is { } broken && schema.Contains(broken, StringComparison.Ordinal))
+            {
+                return Task.FromResult(new ClaudeCliResult(1, """{"is_error":true,"result":"the model is not there"}""", ""));
+            }
+
+            return Task.FromResult(Limit ? new ClaudeCliResult(1, """{"is_error":true,"result":"Claude usage limit reached"}""", "") : Answer(schema, stdin));
+        }
+
+        private ClaudeCliResult Answer(string schema, string stdin)
+        {
+            if (schema.Contains("\"choices\"", StringComparison.Ordinal))
+            {
+                return LearningCli.Success(new { choices = new[] { new { article = 0, candidates = new[] { "c1" } } } });
+            }
+
+            if (schema.Contains("\"verdicts\"", StringComparison.Ordinal))
+            {
+                return LearningCli.Success(new { verdicts = new[] { new { article = 0, candidate = "c1", verdict = "confirmed", confidence = 0.95 } } });
+            }
+
+            if (schema.Contains("\"pairs\"", StringComparison.Ordinal))
+            {
+                var lists = stdin.Split('\n').Where(l => l.StartsWith('[')).Select(l => JsonNode.Parse(l)!.AsArray()).ToList();
+                return LearningCli.Success(new
+                {
+                    pairs = lists[0].Select(n =>
+                    {
+                        var text = (string)n!["text"]!;
+                        var known = lists[1].FirstOrDefault(k => !NeverSame.Contains((text, (string)k!["text"]!))
+                            && ((string)k!["text"]! == text || AlsoSame.Contains((text, (string)k!["text"]!))));
+                        return new { @new = (string)n["id"]!, known = (string?)known?["id"], verdict = known is null ? "none" : "same", doubt = false, reason = "" };
+                    }),
+                });
+            }
+
+            if (schema.Contains("\"learnings\"", StringComparison.Ordinal))
+            {
+                var texts = LearningsOf.First(l => stdin.Contains(l.Key, StringComparison.Ordinal)).Value;
+                return LearningCli.Success(new { learnings = texts.Select(text => new { text, why = "rules", how = "", quote = "" }), facts = Array.Empty<object>() });
+            }
+
+            if (schema.Contains("\"topics\"", StringComparison.Ordinal))
+            {
+                var tools = new[] { "Elephant Goldfish Model", "Stitch Skills", "Google Workspace CLI", "Agent Skills" };
+                return LearningCli.Success(new
+                {
+                    topics = Array.Empty<object>(),
+                    entities = Array.Empty<object>(),
+                    claims = Array.Empty<object>(),
+                    questions = Array.Empty<string>(),
+                    tools = stdin.Contains("FOURTOOLS", StringComparison.Ordinal) ? tools.Select(name => new { name, hint = "" }) : [],
+                    articles = stdin.Contains("REEL", StringComparison.Ordinal)
+                        ? new[] { new { about = "the article", publisher = "Anthropic", sites = Array.Empty<string>(), searches = new[] { "claude" }, facts = new[] { "14% of commands", "89% caught" } } }
+                        : [],
+                });
+            }
+
+            return LearningCli.Success(new { summary = "Rules belong in code.", title = "Rules", tags = new[] { "ai" } });
+        }
+    }
+
+    private sealed class Environment : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = Environments.Production;
+
+        public string ApplicationName { get; set; } = "Squirrel.Worker";
+
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    private static HttpResponseMessage Json(object value) => StubHttp.Html(JsonSerializer.Serialize(value), "application/json");
+
+    private HttpMessageHandler Web() => new StubHttp(request =>
+    {
+        var url = request.RequestUri!;
+        if (gone.Contains(url.AbsoluteUri))
+        {
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+
+        if (url.Host == "www.instagram.com")
+        {
+            var caption = captions.GetValueOrDefault(url.AbsoluteUri, "REEL says that a rule in a prompt is only a wish.");
+            return StubHttp.Html($"<html><head><meta property=\"og:title\" content=\"sam on Instagram: &quot;{caption}&quot;\"></head><body></body></html>");
+        }
+
+        if (url.Host == "claude.dev" && url.AbsolutePath.StartsWith("/blog/rethinking", StringComparison.Ordinal))
+        {
+            var text = string.Join(' ', Enumerable.Repeat("ARTICLE: people caught 14% of commands and auto mode 89% caught them.", 30));
+            return StubHttp.Html($"<html><head><title>Best practices</title></head><body><article><h1>Best practices</h1><p>{text}</p></article></body></html>");
+        }
+
+        if (url.Host == "hn.algolia.com")
+        {
+            return Json(new { hits = new[] { new { objectID = "1", title = "Best practices", url = Article, created_at = "2026-12-20T10:00:00Z" } } });
+        }
+
+        if (url.Host == "api.github.com" && url.AbsolutePath.Split('/') is [_, "repos", var owner, var repo])
+        {
+            return Json(new { full_name = $"{owner}/{repo}", html_url = $"https://github.com/{owner}/{repo}", description = "tool", stargazers_count = 5 });
+        }
+
+        return url.Host == "api.github.com" ? Json(new { items = Array.Empty<object>() }) : new HttpResponseMessage(HttpStatusCode.NotFound);
+    });
+
+    private void Case(string name, object content) => File.WriteAllText(Path.Combine(folder, name + ".json"), JsonSerializer.Serialize(content));
+
+    private async Task<(int Exit, string Output)> RunAsync(string command = "--cases --yes", string? cases = null, IHandler? extract = null,
+        CancellationToken ct = default)
+    {
+        var services = new ServiceCollection();
+        services.AddSquirrelStorage(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Store:Provider"] = "InMemory",
+            ["Queue:Provider"] = "InMemory",
+        }).Build());
+        await using var storage = services.BuildServiceProvider();
+        var output = new StringWriter();
+        var settings = new CaseSettings(new ConfigurationBuilder().Build(), new Environment())
+        {
+            Cache = Path.Combine(folder, "kept"),
+            Scores = Path.Combine(folder, "scores.md"),
+            Folder = cases ?? folder,
+            Replace = s =>
+            {
+                s.AddSingleton<IYtDlpRunner>(new FakeYtDlp(_ => new YtDlpResult(1, "", "login required")));
+                if (extract is not null)
+                {
+                    s.Insert(0, ServiceDescriptor.Singleton(extract));
+                }
+            },
+        };
+        var environment = new TryEnvironment(new ClaudeOptions(), new FetchOptions { MinInterval = TimeSpan.Zero }, OwnerPolicy.FromConfiguration(null, null),
+            new WorkerOptions().Lanes, claude, new StringReader("n"), output)
+        {
+            Web = Web,
+            Cases = settings,
+        };
+        var exit = await TryCommand.RunAsync(command.Split(' '), storage, environment, ct);
+        return (exit, output.ToString());
+    }
+
+    private static string Row(string output, string name, string step) =>
+        string.Join(' ', output.Split('\n').Single(l => l.StartsWith(name + " ", StringComparison.Ordinal) && l.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1] == step)
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries).Skip(2).Take(5));
+
+    [Fact]
+    public async Task The_four_shipped_cases_give_a_score_for_each_step()
+    {
+        captions["https://www.instagram.com/p/DhQYMHcvjAz/"] = "FOURTOOLS: https://github.com/google/elephant-goldfish-model https://github.com/google-labs-code/stitch-skills https://github.com/googleworkspace/cli https://github.com/addyosmani/agent-skills";
+        captions["https://www.instagram.com/p/DhJdxBWBgH4/"] = "The code is at https://github.com/RinDig/icm-architect";
+        claude.LearningsOf["github.com"] = ["Try new tools"];
+
+        var (exit, output) = await RunAsync(cases: Path.Combine(AppContext.BaseDirectory, "cases"));
+
+        Assert.True(exit == 0, output);
+        Assert.Equal("4 of 4 0 0", Row(output, "1-reel-four-tools", "tools")[..10]);
+        Assert.StartsWith("4 of 4 0 0", Row(output, "1-reel-four-tools", "repositories"), StringComparison.Ordinal);
+        Assert.StartsWith("1 of 1 0 0", Row(output, "2-reel-video-and-repository", "repositories"), StringComparison.Ordinal);
+        foreach (var (step, found) in new[] { ("articles", "1 of 1"), ("tools", "0 of 0"), ("repositories", "0 of 0"), ("learnings", "2 of 2"), ("together", "1 of 1"), ("apart", "1 of 1") })
+        {
+            Assert.StartsWith($"{found} 0 0", Row(output, "3-reel-heard-site", step), StringComparison.Ordinal);
+        }
+
+        Assert.StartsWith("2 of 2 0 0", Row(output, "4-article-claude-code-best-practices", "learnings"), StringComparison.Ordinal);
+        Assert.Contains("There is no earlier score", output, StringComparison.Ordinal);
+        Assert.Contains($"row for docs/extraction-scores.md: | dev | 1 | 17 | 17 | 0 | {claude.Calls} |", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_missing_learning_one_too_many_and_a_joined_pair_are_counted_and_the_last_score_is_compared()
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce, Short }, apart = new[] { new[] { Deny, Enforce } } });
+        claude.LearningsOf["ARTICLE"] = [Enforce, "Buy more memory"];
+        claude.AlsoSame.Add((Deny, Enforce));
+        await File.WriteAllTextAsync(Path.Combine(folder, "scores.md"), "| Version | Runs | Found | Expected | Not expected | Calls | Characters |\n|---|---|---|---|---|---|---|\n| 0.1.0 | 1 | 3 | 3 | 0 | 9 | 100 |\n");
+
+        var (exit, output) = await RunAsync("--cases --runs 2 --yes");
+
+        Assert.True(exit == 0, output);
+        Assert.StartsWith("2 of 4 2 2", Row(output, "a", "learnings"), StringComparison.Ordinal);
+        Assert.StartsWith("0 of 2 0 2", Row(output, "a", "apart"), StringComparison.Ordinal);
+        Assert.Contains($"missing: {Short} (2 of 2 run(s))", output, StringComparison.Ordinal);
+        Assert.Contains("not expected: Buy more memory (2 of 2 run(s))", output, StringComparison.Ordinal);
+        Assert.Contains($"not expected: joined: {Deny} + {Enforce} (2 of 2 run(s))", output, StringComparison.Ordinal);
+        Assert.Contains("total: 33% found (2 of 6), 2 not expected per run", output, StringComparison.Ordinal);
+        Assert.Contains("last score (0.1.0): 100% found (3 of 3), 0 not expected per run. Now it is worse.", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Learnings_of_two_links_that_do_not_join_are_missing()
+    {
+        Case("a", new { url = Reel, together = new[] { new[] { Article, Enforce } } });
+        claude.NeverSame.Add((Enforce, Enforce));
+        claude.LearningsOf["REEL"] = ["Rules in code"];
+        claude.LearningsOf["ARTICLE"] = ["Rules as gates"];
+        claude.AlsoSame.Add(("Rules in code", Enforce));
+        claude.AlsoSame.Add(("Rules as gates", Enforce));
+
+        var (_, output) = await RunAsync();
+
+        Assert.StartsWith("0 of 1 1 0", Row(output, "a", "together"), StringComparison.Ordinal);
+        Assert.Contains($"missing: {Enforce} (not joined with {Article})", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_page_that_is_gone_since_the_last_fetch_uses_the_kept_text_and_says_so()
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce, Short } });
+        await RunAsync();
+        gone.Add(Article);
+
+        var (kept, without) = await RunAsync();
+        var (exit, output) = await RunAsync("--cases --fetch --yes");
+
+        Assert.True(kept == 0 && exit == 0, output);
+        Assert.DoesNotContain("could not be read", without, StringComparison.Ordinal);
+        Assert.Contains($"{Article} could not be read", output, StringComparison.Ordinal);
+        Assert.Contains("The kept text of ", output, StringComparison.Ordinal);
+        Assert.StartsWith("2 of 2 0 0", Row(output, "a", "learnings"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_page_that_never_could_be_read_fails_the_run_and_gives_no_row_to_keep()
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce } });
+        gone.Add(Article);
+
+        var (exit, output) = await RunAsync();
+
+        Assert.Equal(1, exit);
+        Assert.Contains($"error: {Article} could not be read", output, StringComparison.Ordinal);
+        Assert.StartsWith("0 of 1 1 0", Row(output, "a", "learnings"), StringComparison.Ordinal);
+        Assert.Contains("This score is not complete", output, StringComparison.Ordinal);
+        Assert.Equal(0, claude.Calls);
+    }
+
+    [Fact]
+    public async Task A_usage_limit_stops_and_gives_no_row_to_keep()
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce } });
+        claude.Limit = true;
+
+        var (exit, output) = await RunAsync();
+
+        Assert.Equal(1, exit);
+        Assert.Equal(1, claude.Calls);
+        Assert.Contains("Stopped at run 1: blocked-quota", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("row for docs", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_case_file_with_an_unknown_field_fails_with_its_name()
+    {
+        Case("wrong", new { url = Article, learning = new[] { Enforce } });
+
+        var (exit, output) = await RunAsync();
+
+        Assert.Equal(2, exit);
+        Assert.Contains("wrong.json", output, StringComparison.Ordinal);
+        Assert.Contains("'learning'", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"why":"x"}""", "has no url")]
+    [InlineData("""{"url":"https://example.com/","apart":[["one"]]}""", "two texts")]
+    public async Task A_case_file_that_is_not_right_is_refused(string content, string reason)
+    {
+        await File.WriteAllTextAsync(Path.Combine(folder, "wrong.json"), content);
+
+        var (exit, output) = await RunAsync();
+
+        Assert.Equal(2, exit);
+        Assert.Contains(reason, output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("learnings --cases")]
+    [InlineData("--cases --item a")]
+    [InlineData("learnings --item a --fetch")]
+    public async Task Cases_do_not_mix_with_the_try_of_one_step(string command)
+    {
+        var (exit, output) = await RunAsync(command);
+
+        Assert.Equal(2, exit);
+        Assert.Contains("usage: squirrel-try", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task No_call_is_made_without_a_yes()
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce } });
+
+        var (exit, output) = await RunAsync("--cases");
+
+        Assert.Equal(1, exit);
+        Assert.Contains("Nothing was run.", output, StringComparison.Ordinal);
+        Assert.Equal(0, claude.Calls);
+    }
+
+    private sealed class Deaf : IHandler
+    {
+        public string Step => PipelineSteps.Extract;
+
+        public string Name => "Deaf";
+
+        public string Version => "1";
+
+        public string Configuration => "";
+
+        public IReadOnlyList<string> Inputs => [];
+
+        public bool CanHandle(CaptureItem item) => true;
+
+        public Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
+        {
+            context.Text = "REEL caption only";
+            return Task.FromResult(StepOutcome.Done(new JsonObject { ["audioError"] = "instagram-extractor-failed: login required" }));
+        }
+    }
+
+    [Fact]
+    public async Task A_reel_without_its_transcript_is_not_kept()
+    {
+        Case("a", new { url = Reel, learnings = new[] { Enforce } });
+
+        var (exit, output) = await RunAsync(extract: new Deaf());
+
+        Assert.Equal(1, exit);
+        Assert.Contains($"error: {Reel} could not be read: instagram-extractor-failed: login required", output, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(folder, "kept")));
+    }
+
+    [Theory]
+    [InlineData("\"learnings\"", "learnings")]
+    [InlineData("\"topics\"", "distil")]
+    public async Task A_step_that_fails_is_named_and_gives_no_row_to_keep(string schema, string step)
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce } });
+        claude.Broken = schema;
+
+        var (exit, output) = await RunAsync();
+
+        Assert.Equal(1, exit);
+        Assert.Contains($"error at run 1, {Article}: {step}: ", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("row for docs", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Ctrl_C_ends_with_130_and_no_row_to_keep()
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce } });
+        using var cancel = new CancellationTokenSource();
+        claude.Cancel = cancel.Cancel;
+
+        var (exit, output) = await RunAsync(ct: cancel.Token);
+
+        Assert.Equal(130, exit);
+        Assert.Contains("Stopped by Ctrl-C at run 1.", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("row for docs", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_changed_prompt_of_any_step_is_scored_and_the_scores_go_into_the_json_file()
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce } });
+        var prompt = Path.Combine(folder, "learnings.extract.md");
+        var source = File.ReadAllText(Path.Combine(Root(), "src", "Squirrel.Pipeline", "Prompts", "learnings.extract.md"));
+        await File.WriteAllTextAsync(prompt, source.Replace("# Request", "MY OWN RULE\n# Request", StringComparison.Ordinal));
+        var json = Path.Combine(folder, "result.out");
+
+        var (exit, output) = await RunAsync($"--cases --yes --prompt {prompt} --json {json}");
+
+        Assert.True(exit == 0, output);
+        Assert.Contains(claude.Prompts, p => p.Contains("MY OWN RULE", StringComparison.Ordinal));
+        using var written = JsonDocument.Parse(await File.ReadAllTextAsync(json));
+        Assert.Equal("learnings", written.RootElement.GetProperty("scores")[0].GetProperty("step").GetString());
+    }
+
+    [Fact]
+    public async Task Too_many_runs_are_refused_before_a_call()
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce } });
+
+        var (exit, output) = await RunAsync("--cases --yes --runs 100");
+
+        Assert.Equal(2, exit);
+        Assert.Contains("above the limit of 200 calls", output, StringComparison.Ordinal);
+        Assert.Equal(0, claude.Calls);
+    }
+
+    [Theory]
+    [InlineData(8, 0, "the same")]
+    [InlineData(9, 0, "better")]
+    [InlineData(7, 0, "worse")]
+    [InlineData(9, 1, "mixed")]
+    public void A_score_is_compared_with_the_last_one(int found, int unexpected, string verdict) =>
+        Assert.Equal(verdict, new ScoreRow("b", 1, found, 10, unexpected, 1, 1).Against(new ScoreRow("a", 1, 8, 10, 0, 1, 1)));
+
+    private static string Root()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(folder.FullName, "Squirrel.slnx")))
+        {
+            folder = folder.Parent!;
+        }
+
+        return folder.FullName;
+    }
+}
