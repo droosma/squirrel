@@ -65,6 +65,8 @@ public static partial class UntrustedContent
                     {
                         "suggestedTags" when name == "tag" => ModelGenerated,
                         "claims" when name == "text" => ModelGenerated,
+                        // Contract v27: an entry of an extract kind.
+                        "entries" when name is "text" or "detail" or "quote" => ModelGenerated,
                         // Contract v17: the repository name of a tool, and the heading of a connected item.
                         "tools" or "foundVia" or "related" when name == "title" && forced is null => "fetched-web-page",
                         // Contract v25: the creator of a connected item is a name from its page.

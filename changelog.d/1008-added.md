@@ -1,0 +1,1 @@
+- The page of a link now shows the facts and numbers of an article, video, podcast or paper under "Facts and numbers". Older links get them a few a day. (#1008)

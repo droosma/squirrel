@@ -21,10 +21,12 @@ public sealed record CaptureResult(CaptureOutcome Outcome, CaptureResponse? Resp
 /// <paramref name="steps"/> is the step history; the Azure host has none (D47), and then an item shows its stored steps.
 /// <paramref name="knowledge"/> holds the edges between items; the Azure host has none, and then <c>foundVia</c> and <c>related</c> are null.
 /// <paramref name="learnings"/> holds the learnings (D928); the Azure host has none, and then the learnings fields are null.
+/// <paramref name="extracts"/> holds the entries of the extract kinds; the Azure host has none, and then <c>extracts</c> is null.
 /// <paramref name="readingQueue"/> is the reading queue (D104); the Azure host has none, and then <c>queue</c> is ignored.
 /// </summary>
 public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, TimeProvider time, ILogger<CaptureService> logger, IStepStore? steps = null,
-    IReadingQueueStore? readingQueue = null, IContentStore? content = null, IKnowledgeStore? knowledge = null, ILearningStore? learnings = null)
+    IReadingQueueStore? readingQueue = null, IContentStore? content = null, IKnowledgeStore? knowledge = null, ILearningStore? learnings = null,
+    IExtractStore? extracts = null, ExtractKinds? kinds = null)
 {
     /// <summary>
     /// Captures an item. <paramref name="owner"/> is the caller's (provider, userId): the server sets it on the item
@@ -350,7 +352,21 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
             Learnings = learned,
             KnownLearnings = learned?.Count(l => !l.IsNew),
             Creator = creator,
+            Extracts = await ExtractsOfAsync(id, cancellationToken),
         };
+    }
+
+    /// <summary><c>extracts</c> (contract v27): the kinds of this release that have entries, in the order of the list.</summary>
+    private async Task<IReadOnlyList<ItemExtractGroup>?> ExtractsOfAsync(string itemId, CancellationToken cancellationToken)
+    {
+        if (extracts is null)
+        {
+            return null;
+        }
+
+        var stored = (await extracts.ListAsync(itemId, cancellationToken)).ToLookup(e => e.Kind, e => new ExtractEntry(e.Text, e.Detail, e.Quote), StringComparer.Ordinal);
+        return (kinds ?? ExtractKinds.Default).All.Where(k => stored.Contains(k.Name))
+            .Select(k => new ItemExtractGroup(k.Name, k.Label, stored[k.Name].ToList())).ToList();
     }
 
     /// <summary>Hard delete. Queued jobs stay: the worker completes a job whose item does not exist.</summary>

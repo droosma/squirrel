@@ -15,7 +15,7 @@ namespace Squirrel.Adapters.Postgres;
 /// <summary>
 /// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, the old steps jsonb column is dropped, #23),
 /// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51),
-/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80), reading_queue (D104), asks (D108), researches with research_findings, research_questions and research_messages (D809), research_suggestions and research_looks (D824), learnings with learning_sources and learning_pairs (D928), users (D113), instance_settings with instance_settings_version (D118), setup_state (D124) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
+/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80), reading_queue (D104), asks (D108), researches with research_findings, research_questions and research_messages (D809), research_suggestions and research_looks (D824), learnings with learning_sources and learning_pairs (D928), item_extracts (the entries of the extract kinds), users (D113), instance_settings with instance_settings_version (D118), setup_state (D124) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
 /// The recall search columns (D102): captures, capture_contents, claims, entities, entity_aliases, topics and learnings carry a
 /// generated <c>search</c> tsvector column with a GIN index (migration RecallSearch). The columns are not mapped
 /// here; the recall adapter reads and writes them with raw SQL, so the previous release never sees them.
@@ -76,6 +76,8 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
 
     public DbSet<LearningPairRow> LearningPairs => Set<LearningPairRow>();
 
+    public DbSet<ItemExtractRow> ItemExtracts => Set<ItemExtractRow>();
+
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     /// <summary>Npgsql with snake_case names. Both hosts and the design-time factory use this.</summary>
@@ -97,6 +99,7 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             capture.Ignore(c => c.Related);
             capture.Ignore(c => c.Learnings); // read-time fields (contract v23), not stored
             capture.Ignore(c => c.KnownLearnings);
+            capture.Ignore(c => c.Extracts); // read-time field (contract v27), not stored
             capture.Ignore(c => c.Creator);
             capture.Property(c => c.CapturedAt).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
             capture.Property(c => c.ReceivedAt).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
@@ -288,6 +291,16 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             row.HasOne<LearningRow>().WithMany().HasForeignKey(p => p.BId).OnDelete(DeleteBehavior.Cascade);
             row.HasIndex(p => new { p.OwnerProvider, p.OwnerUserId });
             row.HasIndex(p => p.ReasonItemId);
+        });
+
+        modelBuilder.Entity<ItemExtractRow>(row =>
+        {
+            row.ToTable("item_extracts");
+            row.HasKey(e => new { e.ItemId, e.Kind, e.Position });
+            row.Property(e => e.Text).HasMaxLength(ExtractEntry.MaxTextLength);
+            row.Property(e => e.Detail).HasMaxLength(ExtractEntry.MaxDetailLength);
+            row.Property(e => e.Quote).HasMaxLength(ExtractEntry.MaxQuoteLength);
+            row.HasOne<CaptureItem>().WithMany().HasForeignKey(e => e.ItemId).OnDelete(DeleteBehavior.Cascade);
         });
 
         // The knowledge model (D80). New tables only. Names are matched on the lower-case key; prefix indexes use text_pattern_ops (no pg_trgm, D81).

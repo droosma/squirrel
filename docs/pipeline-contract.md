@@ -41,7 +41,7 @@ Plain JSON, UTF-8, no base64 wrapping. Message TTL is `-1` (never expires).
 |---|---|---|
 | `itemId` | string | The item id. A job with a `kind` can hold another value (below). |
 | `reason` | string | `captured`, `reprocess`, `sweep`, `ask` (only with `kind` `ask`, D109), `research-run` or `research-chat` (each only with the `kind` of the same name, D809). |
-| `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `repos`, `confirm`, `articles`, `found` or `learnings` (D928). Absent means `fetch`. The reprocess route does not accept `repos`, `articles` or `found`. See "Runs and resume". |
+| `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `repos`, `confirm`, `articles`, `found`, `learnings` (D928) or `extracts`. Absent means `fetch`. The reprocess route does not accept `repos`, `articles`, `found` or `extracts`. See "Runs and resume". |
 | `kind` | string, optional | What the job does. Absent (null) means `pipeline`: run the item's plan. Other kinds (D93, D94, D97 to D101): `topic-digest` (`itemId` is the digest run id) and `distil-backfill` (`itemId` is the literal `distil-backfill`), both in lane `knowledge`, `owner-backfill` (`itemId` is the literal `owner-backfill`, default lane), `ask` (D109; `itemId` is the ask id, lane `ask`), `research-run` (D809; `itemId` is the research id, lane `knowledge`) and `research-chat` (D809; `itemId` is the message id, lane `ask`) and `learnings-backfill` (D928; `itemId` is the literal `learnings-backfill`, lane `knowledge`). See "Digest runs and backfill", "Owner backfill", "Asks", "Research" and "Learnings". A worker that does not know the kind poisons the job. |
 | `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. Items with `sourceType` `youtube` or `podcast`, and `instagram` items whose URL path has a `/reel/`, `/reels/` or `/p/` segment, get lane `media` (D77, D86, D95, D130); every other item gets null. Lane `knowledge` (D83) holds the follow-up jobs of items and the digest and backfill jobs. Lane `ask` (D109) holds only jobs of kinds `ask` and `research-chat`; lane `knowledge` also holds `research-run` (D809). |
 
@@ -144,7 +144,7 @@ Azure has no worker (D47): nothing fills old rows there (D101). Cosmos items sta
 
 ## Plan (D51)
 
-The handler registry gives each item an ordered **plan**: for each step in the step order (`fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `repos`, `confirm`, `articles`, `found`, `learnings`), the first registered handler that can handle the item (by `sourceType` and URL).
+The handler registry gives each item an ordered **plan**: for each step in the step order (`fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `repos`, `confirm`, `articles`, `found`, `learnings`, `extracts`), the first registered handler that can handle the item (by `sourceType` and URL).
 A step with no handler is still in the plan, without a handler: the run stops there with `needs-extractor`. There is no DAG engine: the plan is a list, and the runner runs it in order.
 
 Each handler declares the artifacts it reads (inputs) and writes (outputs):
@@ -167,12 +167,13 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `repos` | `ToolRepos` (D133) | `tools`, `text`, and the item summary | none (the result goes into the step store and the entities) |
 | `confirm` | `EntityConfirm` (D92) | none | none (the status goes into the entities) |
 | `found` | `FoundItems` (D134) | `text`, `video.json` (only `youtube`, when stored), the item links and the `repos` result | none (items, edges and tags go into their stores) |
-| `learnings` | `ItemLearnings` (D928, "Learnings") | `text`, `title`, `video.json` (only `youtube`, when stored), `episode.json` (only `podcast`, when stored) and the `extract` result | none (learnings go into the learning store, the creator into the knowledge store) |
+| `learnings` | `ItemLearnings` (D928, "Learnings") | `text`, `title`, `video.json` (only `youtube`, when stored), `episode.json` (only `podcast`, when stored) and the `extract` result | none (learnings go into the learning store, the creator into the knowledge store, the `facts` into the extract store) |
+| `extracts` | `ItemExtracts` ("Extracts") | `text`, `title` | none (entries go into the extract store) |
 
 `links` is an **optional** step: a plan has it only when a handler is registered. `GitHubLinks` handles every item, but does work only for `instagram` items.
 It does not change the item status. It never stops the run: a GitHub error gives a `done` step with `error` in the result. When the error comes with no links found, the step sets no links and the item keeps its stored links (a reprocess does not lose them). A successful search that finds nothing sets an empty list.
 
-`distil`, `repos`, `found` and `learnings` are **optional** steps, like `links`. For `distil`: a plan has it only when a handler is registered. The worker registers `KnowledgeDistil` only on the self-hosted target and only when `Knowledge:Owner` (`provider:userId`; the installer writes it from the first allowed user) is set. It writes each item into the knowledge graph of that item's owner ("Knowledge owner"). Azure registers none (D47). The worker registers `ToolRepos`, `FoundItems` and `ItemLearnings` only where it registers `KnowledgeDistil`.
+`distil`, `repos`, `found`, `learnings` and `extracts` are **optional** steps, like `links`. For `distil`: a plan has it only when a handler is registered. The worker registers `KnowledgeDistil` only on the self-hosted target and only when `Knowledge:Owner` (`provider:userId`; the installer writes it from the first allowed user) is set. It writes each item into the knowledge graph of that item's owner ("Knowledge owner"). Azure registers none (D47). The worker registers `ToolRepos`, `FoundItems`, `ItemLearnings` and `ItemExtracts` only where it registers `KnowledgeDistil`.
 
 ### Reel analysis steps (D89 to D94)
 
@@ -375,7 +376,7 @@ Before D51, the extracted text was stored under the name `extract/Readability/1`
 
 ## Prompt files
 
-Each call to the model of `summarise`, `distil`, `articles`, `learnings`, research and asks is one file `src/Squirrel.Pipeline/Prompts/<step>.<call>.md`, an embedded resource. The `repos` step and the topic digest keep their prompts in code.
+Each call to the model of `summarise`, `distil`, `articles`, `learnings`, `extracts`, research and asks is one file `src/Squirrel.Pipeline/Prompts/<step>.<call>.md`, an embedded resource. The `repos` step and the topic digest keep their prompts in code.
 
 ```text
 ---
@@ -394,6 +395,7 @@ model: default
 | Key | Values |
 |---|---|
 | `version` | A whole number from 1 |
+| `kind` | Only in a file `extracts.<kind>.md`, where it is required: the name of a kind ("Extracts") |
 | `older` | `none`, `newest <n>` or `all`: which older items get this version. All files of one step name the same value. `distil-backfill` and `learnings-backfill` read it; for the other steps no backfill runs, so it is `none` |
 | `model` | `default` (the value of `Claude:Model`) or a model name for this call |
 
@@ -426,6 +428,7 @@ Each step result has the fields in the client contract ("Step results"), includi
 | `ToolRepos` | model, system prompt, JSON schema, candidate limit (8), thresholds (0.8, 0.5) |
 | `FoundItems` | `Found:Enabled`, `Found:MaxPerItem`, `Found:MaxPerDay`. Handler version 2 (D136): the step applies the automatic tags and records `tagsApplied`. Handler version 3: "Repository addresses". Handler version 4 (D910): the confirmed articles |
 | `ArticleFind` | model, both system prompts, both JSON schemas, thresholds (0.8, 0.5), candidate limit (40), age limit (60 days), requests (6 for each site, 16 and 60 seconds for all sites, 6 to Hacker News), made hosts (4). Handler version 2 (#916): percentages, weak numbers, the date of a reel and the sitemap. Handler version 3 (#919): made hosts. Handler version 4 (#959): one order of hosts, start pages first, `hosts`, `candidates` and `reason` in the result |
+| `ItemExtracts` | model, the system prompt and JSON schema of each kind file, the maximum of each kind, text cut (80 000) |
 | `ItemLearnings` | model, both system prompts, both JSON schemas, text cut (80 000), candidate limit (80), learning limits (12 and 5). Handler version 2 (#980): texts end after a whole word, and `arxiv` items get learnings. So the backfill runs the older items again |
 | `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt, maximum new tags (`maxNewTags=3`). Handler version 4 (D79) adds the note block to the input, so items get a new config hash. The note goes into the input in its own `<<<NOTE-nonce START>>>`/`END` block after the page block, with the same nonce. It is user data and never changes the task. An item without a note (or a blank one) gets the input without the block. A note edited by PATCH is read on the next run; nothing re-runs by itself. Handler version 6 (D136): the prompt asks for the broad subject tags first |
 
@@ -660,7 +663,7 @@ A learning is an idea in general words; commands, files and settings go into `ho
 
 Page text and learnings go to Claude only on standard input, between `<<<NAME-nonce START>>>` and `<<<NAME-nonce END>>>`, with a new random nonce for each call. The system prompt says that they are data, never instructions.
 
-**Extract.** Input: the title, the source type and at most 80 000 characters of `text`. Schema: `{ "learnings": [{ "text": string, "why": string, "how": string, "quote": string }] }`. With no learning there is no compare call.
+**Extract.** Input: the title, the source type and at most 80 000 characters of `text`. Schema: `{ "learnings": [{ "text": string, "why": string, "how": string, "quote": string }], "facts": [{ "text": string, "detail": string, "quote": string }] }`. With no learning there is no compare call. `facts` are the entries of the kind `facts` ("Extracts"), at most the maximum of that kind for `web`, `arxiv`, `youtube` and `podcast` and none for `instagram`. The step replaces the `facts` entries of the item when it writes its learnings, with the version of the prompt file; so facts cost no extra call.
 
 **Compare.** The candidates are `CandidatesAsync` with limit 80. With none there is no compare call. Input: `new` (`id`, `text`, `why`, `how`) and `known` (`id`, `text`, `why`, `how`). Schema: `{ "pairs": [{ "new": string, "known": string | null, "verdict": "same" | "part" | "related" | "none", "doubt": boolean }] }`.
 
@@ -706,11 +709,52 @@ Job kind `learnings-backfill` gives older items their learnings, so a new item i
 - One worker process queues an item at most once per UTC day, and not again on a later day while the item has no new `learnings` result or its latest one is `blocked-quota`; the list is in worker memory. So a short fault does not use the 3 tries at once. After the third result with `error` only a reprocess runs the item again.
 - The job completes at the daily limit and when no item is left. A worker that serves lane `knowledge` queues one at start and once per UTC day, only while lane `knowledge` has no jobs (it checks each 5 minutes), and none when no item is left. So a restart does not queue a second backfill job while the first one still waits. A restart loses the list and the daily count, so it can queue an item again while its job still waits, and a failing item can use more than one try on that day. A second run of an item is safe ("Replace"). A waiting `distil-backfill` job is also a job of lane `knowledge`, and it stays there until it has no item left. So the worker queues the `learnings-backfill` job only after the `distil` backfill is complete, and until then the daily limit goes to `distil-backfill`. No user or admin does anything.
 
+## Extracts
+
+An extract is one entry of a kind of information that Squirrel takes from an item: a text with an optional detail and quote. The list of kinds is `ExtractKinds` in Core. Self-hosted targets only (D47).
+
+| Field of a kind | Meaning |
+|---|---|
+| `Name` | The stored name, and the `kind:` of its prompt file |
+| `Label` | The words above its entries on the page of a link |
+| `NoteProperty` | The name of the property of this kind in a note |
+| `Max` | The most entries of one item |
+| `InResearch` | `true`: research also reads the `text` of these entries, with the claims of the item |
+
+The one kind in the list is `facts` ("Facts and numbers", at most 8, not in research). Its entries come from the extract call of `learnings` ("Step `learnings`"). `claims` stay as they are.
+
+### Extract store
+
+Port `IExtractStore` in Core. Every adapter passes the shared suite `ExtractStoreContract`.
+
+One new table (expand/contract; the previous release ignores it):
+
+| Table | Columns | Notes |
+|---|---|---|
+| `item_extracts` | `item_id`, `kind`, `position`, `text` (at most 300 characters), `detail` (500, null), `quote` (200, null), `version` | Unique on (`item_id`, `kind`, `position`). `item_id` is a foreign key to `captures`, delete cascades. `version` is the version of the prompt file that wrote the entry |
+
+| Operation | Effect |
+|---|---|
+| `ReplaceAsync(itemId, kind, entries, version)` | One step: it replaces the entries of the item of this kind with `entries`, at positions from 0. Entries of other kinds stay. False, and nothing is written, when the item is gone |
+| `ListAsync(itemId)` | The entries of the item of every kind, by kind (ordinal) and position |
+
+So the delete of an item or of a user removes its entries, also in the previous release. The export of the database holds the table. An entry of a kind that the running release does not have in its list is kept and not returned.
+
+### Step `extracts`
+
+**`extracts`** (handler `ItemExtracts`) is an optional step, the last one, after `learnings`, in lane `knowledge`. It runs the kinds that have their own prompt file `extracts.<kind>.md` with `kind: <name>` in the header and are in the list, for the source types of `learnings` and an item with a `text` artifact. With no such file it is not in the plan. One handler does every such kind, one call each, without tools (D21), with the input of the extract call of `learnings`. So a new kind is one prompt file and one line in the list: no migration and no new page.
+
+The file has `older: none`: no backfill queues this step. Older items get a kind when they are processed again from `learnings` or an earlier step. The system prompt and the request can use `{limit}` (the maximum of the kind), `{maxText}`, `{maxDetail}` and `{maxQuote}`. The schema gives `{ "entries": [{ "text": string, "detail": string, "quote": string }] }`.
+
+Checks in code, for every kind, also `facts`: `text`, `detail` and `quote` are cut as the texts of a learning, at 300, 500 and 200 characters. `text` is one line; a blank `text` drops the entry; a blank `detail` is null; a `quote` that is not in the text of the page is null. More entries than the maximum of the kind are cut.
+
+**Failure.** A usage limit and a login failure give `blocked-quota` and `blocked-auth`. Another error of one call keeps the earlier entries of that kind, the other kinds still run, and the step ends `done` with `error`. The step result has `entries`, `calls` and, on an error, `error`.
+
 ## Delete a user (D116)
 
 Port `IUserDataStore` in Core: one operation, `DeleteAll(owner)`. Self-hosted targets only (D47). Every adapter passes the shared suite `UserDataStoreContract`.
 
-It deletes everything that `owner` owns: the captures with their contents and steps, the reading queue entries, asks, research with its findings, open questions, messages, suggestions and looks, learnings with their sources and pairs, topics, entities with their aliases, claims, links, digest runs and access tokens. It also deletes the queue jobs, poisoned ones too, of these captures (pipeline runs), asks (`ask`), research (`research-run`), research messages (`research-chat`), looks (`research-look`) and digest runs (`topic-digest`). The PostgreSQL adapter does this in one transaction: after a failure nothing is deleted. Items with no owner and the data of other users stay. It does not delete the user row; the caller does that after it (capture contract "DELETE /api/users/{provider}/{userId}").
+It deletes everything that `owner` owns: the captures with their contents, steps and extracts, the reading queue entries, asks, research with its findings, open questions, messages, suggestions and looks, learnings with their sources and pairs, topics, entities with their aliases, claims, links, digest runs and access tokens. It also deletes the queue jobs, poisoned ones too, of these captures (pipeline runs), asks (`ask`), research (`research-run`), research messages (`research-chat`), looks (`research-look`) and digest runs (`topic-digest`). The PostgreSQL adapter does this in one transaction: after a failure nothing is deleted. Items with no owner and the data of other users stay. It does not delete the user row; the caller does that after it (capture contract "DELETE /api/users/{provider}/{userId}").
 
 A job of the user that runs during the delete finds no item, ask, research, message or run and ends without writing. Topics and entities hang on no item, so `distil` and `learnings` hold their item while they write. After its model calls `distil` calls `IKnowledgeStore.HoldItem(itemId)` and keeps the hold until its last write. `HoldItem` gives null when the item is gone, and `distil` then writes nothing. `learnings` does the same ("Writes" in "Step `learnings`"). `DeleteAll` waits until the holds on the owner's items are released, and then also deletes what was written under them; a `HoldItem` that runs during the delete waits for it and gives null. The PostgreSQL adapter holds a `FOR KEY SHARE` row lock on the capture in a transaction of its own, and `DeleteAll` first locks the owner's captures `FOR UPDATE`. The in-memory adapter has one lock, so its holds and deletes run one at a time.
 

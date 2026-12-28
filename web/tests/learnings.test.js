@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { byOf, creatorOf, firstOpening, foundThroughOf, kindOf, realSourceWords, roleWords, rowWords, sayingWords, scoreOf, sharedOf, subjectsOf , countWords, emptyWords, filterOf, FILTERS, learnedAddress, learnedPath } from '../lib/learnings.js';
+import { byOf, creatorOf, firstOpening, foundThroughOf, kindOf, realSourceWords, roleWords, rowWords, sayingWords, scoreOf, sharedOf, subjectsOf , countWords, emptyWords, filterOf, FILTERS, learnedAddress, learnedPath, extractsOf } from '../lib/learnings.js';
 
 const NOW = Date.parse('2026-12-27T12:00:00.000Z');
 
@@ -142,4 +142,11 @@ test('a link is from its creator, else from its site, and a reel without a creat
 test('each card of "More from" names the creator', () => {
   const more = creatorOf({ creator: { name: 'Ada', items: [{ id: 'b', title: 'B', url: 'https://www.instagram.com/reel/b', sourceType: 'instagram' }] } });
   assert.deepEqual(more.cards.map((c) => c.about), ['reel · Ada']);
+});
+
+test('a group of entries shows only with a label and an entry with a text', () => {
+  const entries = [{ text: 'A fact.' }, { text: '' }, null];
+  assert.deepEqual(extractsOf({ extracts: [{ kind: 'facts', label: 'Facts and numbers', entries }, { kind: 'x', label: 'X', entries: [] }, { kind: 'y', entries }] }),
+    [{ label: 'Facts and numbers', entries: [{ text: 'A fact.' }] }]);
+  assert.deepEqual(extractsOf({ extracts: null }), []);
 });

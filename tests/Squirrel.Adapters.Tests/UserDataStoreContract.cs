@@ -12,6 +12,8 @@ public abstract class UserDataStoreContract
         IReadingQueueStore ReadingQueue, IAskStore Asks, IResearchStore Research, IAccessTokenStore Tokens, IProcessingQueue Queue)
     {
         public ILearningStore? Learnings { get; init; }
+
+        public IExtractStore? Extracts { get; init; }
     }
 
     protected static readonly ItemOwner Gone = new("github", "1");
@@ -49,6 +51,11 @@ public abstract class UserDataStoreContract
         if (stores.Learnings is { } learnings)
         {
             await learnings.ReplaceForItemAsync(graph, id, [new LearningEntry("A learning.", "Why.", null, null, 0)], Ct);
+        }
+
+        if (stores.Extracts is { } extracts)
+        {
+            Assert.True(await extracts.ReplaceAsync(id, "facts", [new ExtractEntry("A fact.", null, null)], 1, Ct));
         }
 
         var ask = await stores.Asks.CreateAsync(owner, "What do I know?", Ct);
@@ -96,6 +103,11 @@ public abstract class UserDataStoreContract
             Assert.Single(await learnings.ListForItemAsync(graph, filled.ItemId, Ct));
         }
 
+        if (stores.Extracts is { } extracts)
+        {
+            Assert.Single(await extracts.ListAsync(filled.ItemId, Ct));
+        }
+
         Assert.NotEmpty(await stores.Knowledge.NeighboursAsync(graph, KnowledgeModel.Item, filled.ItemId, 1, Ct));
         Assert.NotNull(await stores.Knowledge.GetDigestRunAsync(graph, filled.RunId, Ct));
         Assert.NotNull(await stores.Asks.GetAsync(owner, filled.AskId, Ct));
@@ -117,6 +129,11 @@ public abstract class UserDataStoreContract
         Assert.Null(await stores.Items.GetAsync(gone.ItemId, Ct));
         Assert.Null(await stores.Content.ReadAsync(gone.ItemId, "text", Ct));
         Assert.Empty(await stores.Steps.ListAsync(gone.ItemId, Ct));
+        if (stores.Extracts is { } extracts)
+        {
+            Assert.Empty(await extracts.ListAsync(gone.ItemId, Ct));
+        }
+
         Assert.Equal(0, (await stores.ReadingQueue.ListAsync(Gone, new QueueQuery(QueueQuery.Newest, null, null, null, 10), Ct)).UnreadCount);
         Assert.Empty(await stores.Knowledge.ListTopicsAsync(graph, null, Ct));
         Assert.Null(await stores.Knowledge.GetEntityAsync(graph, gone.EntityId, Ct));

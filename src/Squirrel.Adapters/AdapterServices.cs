@@ -3,6 +3,7 @@ using Microsoft.Azure.Cosmos;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Squirrel.Adapters.Postgres;
 using Squirrel.Core;
 
@@ -18,7 +19,8 @@ public static class AdapterServices
     /// InMemory and Postgres also register IReadingQueueStore (D104).
     /// InMemory and Postgres also register IAskStore (D108).
     /// InMemory and Postgres also register IResearchStore (D809).
-    /// InMemory and Postgres also register ILearningStore (D928).
+    /// InMemory and Postgres also register ILearningStore (D928) and IExtractStore.
+    /// Every provider registers the default ExtractKinds, unless the host registered a list before.
     /// InMemory and Postgres also register IUserStore (D113) and IUserDataStore (D116).
     /// InMemory and Postgres also register ISettingsStore (D118).
     /// InMemory and Postgres also register ISetupStore (D124).
@@ -32,6 +34,8 @@ public static class AdapterServices
             services.AddDbContextFactory<SquirrelDbContext>(options => SquirrelDbContext.Configure(options, connectionString));
         }
 
+        services.TryAddSingleton(ExtractKinds.Default);
+
         switch (config["Store:Provider"])
         {
             case "InMemory":
@@ -44,6 +48,7 @@ public static class AdapterServices
                 services.AddSingleton<InMemoryLearningStore>(sp => new InMemoryLearningStore(sp.GetRequiredService<InMemoryCaptureStore>(),
                     sp.GetRequiredService<InMemoryKnowledgeStore>(), sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<ILearningStore>(sp => sp.GetRequiredService<InMemoryLearningStore>());
+                services.AddSingleton<IExtractStore>(sp => new InMemoryExtractStore(sp.GetRequiredService<InMemoryCaptureStore>()));
                 services.AddSingleton<IRecallStore>(sp => new InMemoryRecallStore(sp.GetRequiredService<InMemoryCaptureStore>(), sp.GetRequiredService<InMemoryKnowledgeStore>()));
                 services.AddSingleton<IReadingQueueStore>(sp => new InMemoryReadingQueueStore(sp.GetRequiredService<InMemoryCaptureStore>(),
                     sp.GetRequiredService<InMemoryKnowledgeStore>(), sp.GetService<TimeProvider>() ?? TimeProvider.System));
@@ -72,6 +77,7 @@ public static class AdapterServices
                 services.AddSingleton<IStepStore, PostgresStepStore>();
                 services.AddSingleton<IKnowledgeStore, PostgresKnowledgeStore>();
                 services.AddSingleton<IRecallStore, PostgresRecallStore>();
+                services.AddSingleton<IExtractStore, PostgresExtractStore>();
                 services.AddSingleton<ILearningStore>(sp => new PostgresLearningStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
                     sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IReadingQueueStore>(sp => new PostgresReadingQueueStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),

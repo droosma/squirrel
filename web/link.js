@@ -1,7 +1,7 @@
 // link.html?id=<item>: the page of one link with what it teaches (capture contract v23).
 // Every value from the API is set with textContent (D21).
 import { isHttpUrl, summaryOf } from './lib/capture.js';
-import { byOf, creatorOf, dayOf, firstOpening, foundThroughOf, headingOf, headingWords, hintWords, kindOf, learningsOf, scoreOf, sharedOf, showsNew, subjectsOf } from './lib/learnings.js';
+import { byOf, creatorOf, dayOf, extractsOf, firstOpening, foundThroughOf, headingOf, headingWords, hintWords, kindOf, learningsOf, scoreOf, sharedOf, showsNew, subjectsOf } from './lib/learnings.js';
 import { learningRow } from './lib/learning-row.js';
 import { anchor, el, renderAuthLink, setUpBack, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { isProblem, toneFor } from './lib/row-rules.js';
@@ -65,6 +65,7 @@ async function show(item) {
     subjects && el('section', 'item', el('p', 'eyebrow', subjects.heading), cardList(subjects.cards, false)),
     summarySheet(item),
     ...learningParts(item, score !== null),
+    extractSection(item),
     found.length ? part('Found through', found) : null,
     shared,
     creator && part(creator.heading, creator.cards),
@@ -159,6 +160,16 @@ function learningParts(item, scored) {
     scored ? null : el('p', 'quiet-text', hintWords(item)),
     el('section', 'item', el('ol', 'learn', ...learnings.map((learning, i) => learningRow(learning, { number: i + 1, fresh: showsNew(learning, item) })))),
   ];
+}
+
+/** One part for each kind of information that the link has, in the order of the answer. */
+function extractSection(item) {
+  const groups = extractsOf(item);
+  if (!groups.length) return null;
+  return el('section', 'link-part', ...groups.map((group) => el('div', 'link-part', el('h2', '', group.label),
+    el('ul', 'item extract', ...group.entries.map((entry) => el('li', '', el('p', 'fact', entry.text),
+      entry.detail ? el('p', 'quiet-text', entry.detail) : null,
+      entry.quote ? el('blockquote', 'quiet-text', entry.quote) : null))))));
 }
 
 function cardList(cards, sheets = true) {

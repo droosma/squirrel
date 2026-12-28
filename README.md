@@ -392,7 +392,7 @@ A learning is one idea that your links teach (self-hosted target only, with a kn
 
 The page of a link lists what it teaches, the new ideas first. The page of a learning shows the sentence of each link. There you can tick **I do this now**, take a link out with **Not the same**, and answer **Same** or **Different** when Squirrel is not sure. **Topics** > **Learnings** lists all of them.
 
-Web pages, arXiv papers, YouTube videos and podcast episodes give at most 12 learnings, Instagram posts and reels at most 5. GitHub repositories and Reddit posts give none. The worker needs to serve the lane `knowledge` (`Worker:Lanes`). Each user has their own learnings.
+Web pages, arXiv papers, YouTube videos and podcast episodes give at most 12 learnings, Instagram posts and reels at most 5. GitHub repositories and Reddit posts give none. The same call also writes at most 8 **Facts and numbers** of a web page, paper, video or episode, which the page of the link shows under the learnings; it costs no extra call. The worker needs to serve the lane `knowledge` (`Worker:Lanes`). Each user has their own learnings.
 
 ### What goes to Claude
 

@@ -41,7 +41,7 @@ public class ResearchRunJobTests
     }
 
     private ResearchEvidence Evidence(IRecallStore? recall = null) =>
-        new(knowledge, recall ?? new InMemoryRecallStore(store, knowledge), store, store, new OwnerPolicy(null), learnings);
+        new(knowledge, recall ?? new InMemoryRecallStore(store, knowledge), store, store, new OwnerPolicy(null), learnings, new InMemoryExtractStore(store), ExtractKinds.Default);
 
     private ResearchRunJob Job(IProcessingQueue jobs, IRecallStore? recall = null) =>
         new(research, knowledge, Evidence(recall), cli, new ClaudeOptions(), jobs, NullLogger<ResearchRunJob>.Instance);

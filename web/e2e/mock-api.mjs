@@ -336,7 +336,7 @@ export function createMockApi() {
 
   // Contract v3: list items and PATCH responses have no text and no steps (BUG-9), and (v17) no related.
   function listItem(item) {
-    const { text, steps, related, learnings, creator, ...rest } = fullItem(item);
+    const { text, steps, related, learnings, creator, extracts, ...rest } = fullItem(item);
     const suggested = steps.find((s) => s.step === 'summarise')?.result?.suggestedTags;
     return { ...rest, learningCount: learnings && learnings.length, suggestedTags: suggested ?? null };
   }

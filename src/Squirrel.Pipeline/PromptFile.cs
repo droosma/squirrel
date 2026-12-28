@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Squirrel.Core;
 
 namespace Squirrel.Pipeline;
 
@@ -28,8 +29,8 @@ public sealed partial class PromptFile
         ("learnings.extract",
         [
             ("askedText", LearningPrompt.AskedTextLength), ("maxWhy", LearningPrompt.MaxWhyLength), ("maxHow", LearningPrompt.MaxHowLength),
-            ("maxQuote", LearningPrompt.MaxQuoteLength),
-        ], ["limit"]),
+            ("maxQuote", LearningPrompt.MaxQuoteLength), ("maxFact", ExtractEntry.MaxTextLength), ("maxDetail", ExtractEntry.MaxDetailLength),
+        ], ["limit", "factLimit"]),
         ("learnings.compare", [], []),
         ("learnings.confirm", [("askedReason", LearningPrompt.AskedReasonLength)], []),
         ("research.run", [], []),
@@ -40,13 +41,24 @@ public sealed partial class PromptFile
         ("ask.answer", [], []),
     ];
 
+    /// <summary>A file of an extract kind (docs/pipeline-contract.md "Extracts") is <c>extracts.&lt;kind&gt;.md</c> and needs no entry in <see cref="Calls"/>.</summary>
+    private const string KindPrefix = "extracts.";
+
+    private static readonly Dictionary<string, string> KindValues = new()
+    {
+        ["maxText"] = ExtractEntry.MaxTextLength.ToString(CultureInfo.InvariantCulture),
+        ["maxDetail"] = ExtractEntry.MaxDetailLength.ToString(CultureInfo.InvariantCulture),
+        ["maxQuote"] = ExtractEntry.MaxQuoteLength.ToString(CultureInfo.InvariantCulture),
+    };
+
     private static readonly Lazy<IReadOnlyDictionary<string, PromptFile>> Embedded = new(() => Read(EmbeddedFiles()));
 
     private readonly string system;
     private readonly string request;
 
-    private PromptFile(string name, int version, OlderItems older, string? model, string system, string request, string schema)
+    private PromptFile(string name, int version, OlderItems older, string? model, string system, string request, string schema, string? kind)
     {
+        Kind = kind;
         Name = name;
         Version = version;
         Older = older;
@@ -57,6 +69,9 @@ public sealed partial class PromptFile
     }
 
     public string Name { get; }
+
+    /// <summary>The extract kind of a file <c>extracts.&lt;kind&gt;.md</c>; null for every other file.</summary>
+    public string? Kind { get; }
 
     public int Version { get; }
 
@@ -89,7 +104,8 @@ public sealed partial class PromptFile
 
     internal static IReadOnlyDictionary<string, PromptFile> Read(IReadOnlyDictionary<string, string> contents)
     {
-        if (contents.Keys.Except(Calls.Select(c => c.Name)).FirstOrDefault() is { } unknown)
+        var kindFiles = contents.Keys.Where(n => n.StartsWith(KindPrefix, StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToList();
+        if (contents.Keys.Except(kindFiles).Except(Calls.Select(c => c.Name)).FirstOrDefault() is { } unknown)
         {
             throw Fault(unknown, "no call uses this file");
         }
@@ -97,6 +113,7 @@ public sealed partial class PromptFile
         var files = Calls.Select(c => contents.TryGetValue(c.Name, out var content)
                 ? Parse(c.Name, content, c.Values.ToDictionary(v => v.Item1, v => v.Item2.ToString(CultureInfo.InvariantCulture)), c.PerCall)
                 : throw Fault(c.Name, "the file is missing"))
+            .Concat(kindFiles.Select(n => Parse(n, contents[n], KindValues, ["limit"])))
             .ToList();
 
         // A stored result has one version for the whole step, so the files of a step cannot name different older items.
@@ -138,6 +155,19 @@ public sealed partial class PromptFile
         };
         var model = Key("model");
 
+        var kind = header.GetValueOrDefault("kind");
+        var expected = name.StartsWith(KindPrefix, StringComparison.Ordinal) ? name[KindPrefix.Length..] : null;
+        if (kind != expected)
+        {
+            throw Fault(name, expected is null ? $"only a file {KindPrefix}<kind>.md has a `kind`" : $"`kind` is not `{expected}`");
+        }
+
+        // No backfill queues the extracts step.
+        if (kind is not null && older != OlderItems.None)
+        {
+            throw Fault(name, "`older` of a kind is not `none`");
+        }
+
         var body = lines[(end + 1)..];
         var starts = new[] { "# System", "# Request", "# Schema" }.Select(title =>
             Array.IndexOf(body, title) is var at and >= 0 ? at : throw Fault(name, $"the part `{title}` is missing")).ToArray();
@@ -171,7 +201,7 @@ public sealed partial class PromptFile
             : perCall.Contains(m.Groups[1].Value) ? m.Value
             : throw Fault(name, $"{m.Value} has no value"));
 
-        return new PromptFile(name, version, older, model == "default" ? null : model, Known(system), Known(request), schema);
+        return new PromptFile(name, version, older, model == "default" ? null : model, Known(system), Known(request), schema, kind);
     }
 
     private string Fill(string text, (string Name, string Value)[] call) => Mark().Replace(text, m =>

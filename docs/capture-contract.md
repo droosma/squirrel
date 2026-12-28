@@ -1,10 +1,27 @@
-# Capture contract v26
+# Capture contract v27
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v27
+
+v27 adds more kinds of information that Squirrel takes from a link: the field `extracts` of `GET /api/captures/{id}`. It is additive: no field, status or route of v26 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only: the Azure host returns `null` (D47). How the worker fills it: `docs/pipeline-contract.md`, "Extracts".
+
+```json
+{ "extracts": [ { "kind": "facts", "label": "Facts and numbers",
+    "entries": [ { "text": "…", "detail": "…", "quote": null } ] } ] }
+```
+
+| Field | Meaning |
+|---|---|
+| `extracts` | One group for each kind that has entries for the item, in the order of the list of kinds. `[]` when there is none. A kind that this release does not know is stored and not returned. |
+| `extracts[].kind`, `extracts[].label` | The name of the kind and the words to show above its entries. A client shows each group under its `label` and needs no list of kinds. |
+| `extracts[].entries` | The entries in the order of the model: `text` (at most 300 characters), `detail` (at most 500, or null) and `quote` (words of the page, at most 200, or null). All three are model output about a web page: render them as text, never as HTML. |
+
+The one kind of v27 is `facts`, "Facts and numbers": at most 8, for `web`, `arxiv`, `youtube` and `podcast`. The list items (`GET /api/captures`) do not have the field. In the MCP tool `get_item`, `entries[].text`, `entries[].detail` and `entries[].quote` are wrapped in the untrusted-content envelope with `source="model-generated"`.
 
 ## What is new in v26
 

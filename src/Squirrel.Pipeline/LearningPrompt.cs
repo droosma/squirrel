@@ -53,7 +53,12 @@ public static class LearningPrompt
         _ => 0,
     };
 
-    public static string ExtractSystemPrompt(string sourceType) => Extract.SystemText(ExtractLimit(sourceType));
+    public static string ExtractSystemPrompt(string sourceType, int maxFacts) => Extract.SystemText(ExtractLimit(sourceType), FactLimit(sourceType, maxFacts));
+
+    /// <summary>The facts come from the extract call. A reel has none.</summary>
+    public static int Facts(string sourceType, int max) => sourceType == SourceTypes.Instagram || Limit(sourceType) == 0 ? 0 : max;
+
+    public static (string, string) FactLimit(string sourceType, int maxFacts) => ("factLimit", Facts(sourceType, maxFacts).ToString(CultureInfo.InvariantCulture));
 
     public static (string, string) ExtractLimit(string sourceType) => ("limit", Limit(sourceType).ToString(CultureInfo.InvariantCulture));
 
@@ -82,8 +87,7 @@ public static class LearningPrompt
                 Text: Line(ResearchPrompt.Text(l, "text"), MaxTextLength),
                 Why: Line(ResearchPrompt.Text(l, "why"), MaxWhyLength),
                 How: Cut(ResearchPrompt.Text(l, "how"), MaxHowLength),
-                Quote: Cut(ResearchPrompt.Text(l, "quote"), MaxQuoteLength),
-                QuoteOnPage: ResearchPrompt.Text(l, "quote")))
+                Quote: ResearchPrompt.Text(l, "quote")))
             .ToList()
             .Where(l => l.Text.Length > 0)
             .Take(Limit(sourceType))
@@ -91,9 +95,41 @@ public static class LearningPrompt
                 l.Text,
                 l.Why,
                 l.How.Length == 0 ? null : l.How,
-                l.Quote.Length > 0 && page.Contains(Squash(Kept(l.QuoteOnPage, MaxQuoteLength)), StringComparison.OrdinalIgnoreCase) ? l.Quote : null))
+                QuoteOnPage(l.Quote, MaxQuoteLength, page)))
             .ToList();
     }
+
+    /// <summary>The checked facts of the same output as <see cref="Learnings"/>.</summary>
+    public static IReadOnlyList<ExtractEntry> Facts(string stdout, string sourceType, int max, string pageText) =>
+        Entries(ResearchPrompt.Property(Structured(stdout), "facts", JsonValueKind.Array), Facts(sourceType, max), pageText);
+
+    /// <summary>The checked entries of one extract kind (untrusted model output).</summary>
+    /// <param name="pageText">A quote that is not in this text becomes null.</param>
+    public static IReadOnlyList<ExtractEntry> Entries(JsonElement array, int max, string pageText)
+    {
+        var page = Squash(pageText);
+        return array.EnumerateArray()
+            .Select(e => (
+                Text: Line(ResearchPrompt.Text(e, "text"), ExtractEntry.MaxTextLength),
+                Detail: Cut(ResearchPrompt.Text(e, "detail"), ExtractEntry.MaxDetailLength),
+                Quote: ResearchPrompt.Text(e, "quote")))
+            .ToList()
+            .Where(e => e.Text.Length > 0)
+            .Take(max)
+            .Select(e => new ExtractEntry(e.Text, e.Detail.Length == 0 ? null : e.Detail, QuoteOnPage(e.Quote, ExtractEntry.MaxQuoteLength, page)))
+            .ToList();
+    }
+
+    /// <summary>The cut quote, or null when it is blank or not on the page.</summary>
+    private static string? QuoteOnPage(string quote, int max, string squashedPage)
+    {
+        var cut = Cut(quote, max);
+        return cut.Length > 0 && squashedPage.Contains(Squash(Kept(quote, max)), StringComparison.OrdinalIgnoreCase) ? cut : null;
+    }
+
+    /// <summary>The entries of a successful call of an extract kind.</summary>
+    public static IReadOnlyList<ExtractEntry> KindEntries(string stdout, int max, string pageText) =>
+        Entries(ResearchPrompt.Property(Structured(stdout), "entries", JsonValueKind.Array), max, pageText);
 
     /// <summary>
     /// The decision for each new learning after the first compare call, in the order of <paramref name="fresh"/>: <c>same</c> without doubt

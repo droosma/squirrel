@@ -8,7 +8,7 @@ namespace Squirrel.Pipeline;
 
 /// <summary>Step learnings (D928; docs/pipeline-contract.md "Step `learnings`").</summary>
 public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKnowledgeStore knowledge, IContentStore content, IStepStore steps,
-    KnowledgeOwner instanceOwner, ClaudeOptions options, ILogger<ItemLearnings> log) : IHandler
+    KnowledgeOwner instanceOwner, ClaudeOptions options, IExtractStore extracts, ExtractKinds kinds, ILogger<ItemLearnings> log) : IHandler
 {
     public static readonly string CurrentVersion = PromptFile.HandlerVersion(LearningPrompt.Extract, LearningPrompt.Compare, LearningPrompt.Confirm);
 
@@ -18,6 +18,8 @@ public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKno
 
     private readonly ConcurrentDictionary<KnowledgeOwner, SemaphoreSlim> turns = new();
 
+    private readonly int maxFacts = kinds.Find(ExtractKinds.Facts)?.Max ?? 0;
+
     public string Step => PipelineSteps.Learnings;
 
     public string Name => "ItemLearnings";
@@ -26,7 +28,7 @@ public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKno
 
     public string Configuration =>
         $"model={options.Model}\nmaxTextChars={LearningPrompt.MaxTextChars}\nmaxKnown={LearningPrompt.MaxKnown}\n"
-        + $"extractPrompt={LearningPrompt.ExtractSystemPrompt(SourceTypes.Web)}\nextractSchema={LearningPrompt.Extract.Schema}\n"
+        + $"extractPrompt={LearningPrompt.ExtractSystemPrompt(SourceTypes.Web, maxFacts)}\nextractSchema={LearningPrompt.Extract.Schema}\n"
         + $"comparePrompt={LearningPrompt.Compare.SystemText()}\ncompareSchema={LearningPrompt.Compare.Schema}\n"
         + $"confirmPrompt={LearningPrompt.Confirm.SystemText()}\nconfirmSchema={LearningPrompt.Confirm.Schema}"
         + PromptFile.ModelOverrides(LearningPrompt.Extract, LearningPrompt.Compare, LearningPrompt.Confirm);
@@ -92,10 +94,11 @@ public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKno
     {
         var item = context.Item;
         var text = context.Text ?? throw new InvalidOperationException("The learnings step needs extracted text.");
-        var extracted = LearningPrompt.Learnings(
-            await CallAsync(LearningPrompt.Extract.Arguments(options.Model, LearningPrompt.ExtractLimit(item.SourceType)),
-                LearningPrompt.ExtractInput(context.Title, item.SourceType, text), tally, cancellationToken),
-            item.SourceType, text);
+        var output = await CallAsync(LearningPrompt.Extract.Arguments(options.Model,
+                LearningPrompt.ExtractLimit(item.SourceType), LearningPrompt.FactLimit(item.SourceType, maxFacts)),
+            LearningPrompt.ExtractInput(context.Title, item.SourceType, text), tally, cancellationToken);
+        var extracted = LearningPrompt.Learnings(output, item.SourceType, text);
+        var facts = LearningPrompt.Facts(output, item.SourceType, maxFacts, text);
         var entries = await CompareAsync(owner, item.Id, extracted, tally, cancellationToken);
         var creator = await CreatorAsync(item, cancellationToken);
 
@@ -106,6 +109,7 @@ public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKno
         }
 
         var ids = (await learnings.ReplaceForItemAsync(owner, item.Id, entries, cancellationToken)).Ids;
+        await extracts.ReplaceAsync(item.Id, ExtractKinds.Facts, facts, LearningPrompt.Extract.Version, cancellationToken);
         tally.Learnings = ids.Count;
         var stored = await learnings.ListForItemAsync(owner, item.Id, cancellationToken);
         tally.Joined = stored.Count(l => l.Links > 1);

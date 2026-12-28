@@ -49,8 +49,8 @@ public class PromptFileTests
         {
             "summarise.page" => [("tags", """["ai-skills","café"]""")],
             "distil.extract" => [("topics", "{topics}")],
-            "learnings.extract" => [LearningPrompt.ExtractLimit(SourceTypes.Web)],
-            "learnings.extract.reel" => [LearningPrompt.ExtractLimit(SourceTypes.Instagram)],
+            "learnings.extract" => [LearningPrompt.ExtractLimit(SourceTypes.Web), LearningPrompt.FactLimit(SourceTypes.Web, 8)],
+            "learnings.extract.reel" => [LearningPrompt.ExtractLimit(SourceTypes.Instagram), LearningPrompt.FactLimit(SourceTypes.Instagram, 8)],
             _ => [],
         };
         var arguments = file.Arguments("", call).ToList();
@@ -108,7 +108,7 @@ public class PromptFileTests
     /// <summary>Everything of a file that reaches the model, with the values that are known at start.</summary>
     private static string Hash(PromptFile file)
     {
-        (string, string)[] marks = [("tags", "{tags}"), ("topics", "{topics}"), ("limit", "{limit}")];
+        (string, string)[] marks = [("tags", "{tags}"), ("topics", "{topics}"), ("limit", "{limit}"), ("factLimit", "{factLimit}")];
         var text = $"{file.Model}\n{file.SystemText(marks)}\n{file.RequestText(marks)}\n{file.Schema}";
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
     }
@@ -148,7 +148,7 @@ public class PromptFileTests
         Assert.Contains(problem, error.Message);
     }
 
-    private static Dictionary<string, string> Contents() => PromptFile.LoadAll().Keys.ToDictionary(n => n, n =>
+    internal static Dictionary<string, string> Contents() => PromptFile.LoadAll().Keys.ToDictionary(n => n, n =>
     {
         using var reader = new StreamReader(typeof(PromptFile).Assembly.GetManifestResourceStream($"Prompts.{n}.md")!);
         return reader.ReadToEnd();
@@ -171,6 +171,35 @@ public class PromptFileTests
         Assert.Equal("Prompt file distil.resolve.md: `older` differs from distil.extract.md.", Fails(mixed));
     }
 
+    private const string KindFile = "---\nversion: 1\nolder: none\nmodel: default\nkind: tools\n---\n# System\nList at most {limit} of {maxText}, {maxDetail}, {maxQuote}.\n# Request\nGo.\n# Schema\n{}\n";
+
+    [Fact]
+    public void A_file_of_an_extract_kind_needs_no_call_in_the_code()
+    {
+        var contents = Contents();
+        contents["extracts.tools"] = KindFile;
+
+        var file = PromptFile.Read(contents)["extracts.tools"];
+
+        Assert.Equal(("tools", "List at most 4 of 300, 500, 200."), (file.Kind, file.SystemText(("limit", "4"))));
+        Assert.All(PromptFile.LoadAll().Values.Where(f => f.Kind is not null), f => Assert.NotNull(ExtractKinds.Default.Find(f.Kind!)));
+    }
+
+    [Theory]
+    [InlineData("extracts.tools", "kind: tools\n", "", "`kind` is not `tools`")]
+    [InlineData("extracts.tools", "kind: tools", "kind: other", "`kind` is not `tools`")]
+    [InlineData("extracts.tools", "older: none", "older: all", "`older` of a kind is not `none`")]
+    [InlineData("ask.answer", "kind: tools", "kind: tools", "only a file extracts.<kind>.md has a `kind`")]
+    public void A_kind_file_that_is_not_right_fails_with_its_name(string name, string part, string with, string problem)
+    {
+        var contents = Contents();
+        contents[name] = KindFile.Replace(part, with, StringComparison.Ordinal);
+
+        var error = Assert.Throws<InvalidOperationException>(() => PromptFile.Read(contents));
+
+        Assert.Equal($"Prompt file {name}.md: {problem}.", error.Message);
+    }
+
     [Fact]
     public void The_handler_version_goes_up_with_each_version_of_a_file()
     {
@@ -178,7 +207,7 @@ public class PromptFileTests
 
         Assert.Equal("5", PromptFile.HandlerVersion(Version(5), Version(1)));
         Assert.Equal("6", PromptFile.HandlerVersion(Version(5), Version(2)));
-        Assert.Equal(("5", "2"), (KnowledgeDistil.CurrentVersion, ItemLearnings.CurrentVersion));
+        Assert.Equal(("5", "3"), (KnowledgeDistil.CurrentVersion, ItemLearnings.CurrentVersion));
     }
 
     [Fact]
