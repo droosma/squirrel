@@ -89,7 +89,7 @@ public static class TryCommand
             if (arguments.Cases)
             {
                 return await new CaseRunner(environment.Cases ?? throw new Refused("The cases are not set up."), environment,
-                    storage.GetRequiredService<IProcessingQueue>()).RunAsync(arguments.Runs, arguments.Fetch, arguments.Json, arguments.Yes, ct);
+                    storage.GetRequiredService<IProcessingQueue>()).RunAsync(arguments.Runs, arguments.Fetch, arguments.Json, arguments.Yes, arguments.Prompt is not null, ct);
             }
 
             var sources = new TrySources(storage.GetRequiredService<ICaptureStore>(), storage.GetRequiredService<IContentStore>(),

@@ -20,7 +20,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
     private readonly TextWriter output = environment.Output;
     private CaseCost judged = new(0, 0);
 
-    public async Task<int> RunAsync(int runs, bool fetch, string? json, bool yes, CancellationToken ct)
+    public async Task<int> RunAsync(int runs, bool fetch, string? json, bool yes, bool replaced, CancellationToken ct)
     {
         var cases = ExtractionCase.Load(settings.Folder);
         var claude = new TryClaude(environment.Cli, ReadOnlyStore.Over(queue), QueueLanes.Parse(environment.Lanes), environment.Poll, output);
@@ -83,7 +83,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
             }
         }
 
-        await PrintAsync(scores, runs, claude, !failed && stopped is null);
+        await PrintAsync(scores, runs, claude, !failed && stopped is null, replaced);
         if (stopped is not null)
         {
             await output.WriteLineAsync(TryCommand.Plain(stopped));
@@ -161,8 +161,9 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
             var before = judged;
             var match = await MatchAsync(one.Url);
             var cost = Cost(PipelineSteps.Learnings) + Since(before);
+            var used = one.Learnings.Where(match.ContainsKey).Select(e => match[e]).ToHashSet();
             Add(Learnings, (one.Learnings.Count, one.Learnings.Count(match.ContainsKey), one.Learnings.Where(e => !match.ContainsKey(e)).ToList(),
-                outcome.Learnings.Where((_, i) => !match.Values.Contains(i)).Select(l => l.Text).ToList()), cost);
+                outcome.Learnings.Where((_, i) => !used.Contains(i)).Select(l => l.Text).ToList()), cost);
         }
 
         if (one.Together is { Count: > 0 } together)
@@ -308,7 +309,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
         return envelope.Kind == ClaudeOutputKind.Success ? result.Stdout : throw new CaseStopped(envelope.Error!);
     }
 
-    private async Task PrintAsync(IReadOnlyList<CaseScore> scores, int runs, TryClaude claude, bool complete)
+    private async Task PrintAsync(IReadOnlyList<CaseScore> scores, int runs, TryClaude claude, bool complete, bool replaced)
     {
         await output.WriteLineAsync();
         var width = scores.Select(s => s.Case.Length).Append(4).Max();
@@ -340,7 +341,9 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
         await output.WriteLineAsync(ScoreRow.Last(settings.Scores) is { } last
             ? $"last score ({last.Version}): {last.Text}. Now it is {now.Against(last)}."
             : "There is no earlier score in docs/extraction-scores.md.");
-        await output.WriteLineAsync($"row for docs/extraction-scores.md: {now.Line}");
+        await output.WriteLineAsync(replaced
+            ? "A prompt is replaced: there is no row to keep."
+            : $"row for docs/extraction-scores.md: {now.Line}");
     }
 
     private static string Version()

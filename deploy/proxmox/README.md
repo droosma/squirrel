@@ -497,7 +497,7 @@ squirrel-try --cases
 squirrel-try --cases --runs 3 --prompt /root/learnings.extract.md
 ```
 
-The first run reads the texts of the links and keeps them in `/var/lib/squirrel/cases/`. Later runs use them again; `--fetch` reads them again. The last lines compare the score with the last score of `docs/extraction-scores.md` and give the row to add there. The fields of a case file and the rules of the score are in `docs/pipeline-contract.md` ("Score the extraction").
+The first run reads the texts of the links and keeps them in `/var/lib/squirrel/cases/`. Later runs use them again; `--fetch` reads them again. The last lines compare the score with the last score of `docs/extraction-scores.md` and give the row to add there (no row with `--prompt`). The fields of a case file and the rules of the score are in `docs/pipeline-contract.md` ("Score the extraction").
 
 ## Change the config
 

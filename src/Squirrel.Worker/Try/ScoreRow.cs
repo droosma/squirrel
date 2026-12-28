@@ -9,7 +9,7 @@ public sealed record ScoreRow(string Version, int Runs, int Found, int Expected,
     private double UnexpectedPerRun => (double)Unexpected / Runs;
 
     public string Text => string.Create(CultureInfo.InvariantCulture,
-        $"{Math.Floor(100 * Share)}% found ({Found} of {Expected}), {UnexpectedPerRun:0.#} not expected per run");
+        $"{100L * Found / Math.Max(1, Expected)}% found ({Found} of {Expected}), {UnexpectedPerRun:0.#} not expected per run");
 
     public string Line => $"| {Version} | {Runs} | {Found} | {Expected} | {Unexpected} | {Calls} | {Characters} |";
 
