@@ -740,7 +740,8 @@ an anonymous `POST https://<host>/api/captures` → 401.
 
 ## Limits of the local test
 
-`deploy/test/test-install.sh` runs the installer in a Docker container (Ubuntu 24.04, systemd as PID 1) that stands in for the LXC. See the comments in that script.
+`deploy/test/test-install.sh` runs the installer in a Docker container (Ubuntu 24.04, systemd as PID 1) that stands in for the LXC. It has three parts (`install`, `update`, `move`) that each run alone: `deploy/test/test-install.sh --part <name>`, and
+`--list` prints them. The head of the script says which part to run for which change.
 
 - `ct/squirrel.sh` runs only with `--dry-run` (no Proxmox). The test checks that the install passes `--version <tag>` into the container
   and that `--update` changes nothing. `deploy/test/test-ct.sh` checks the list of installed containers with a stubbed `pct`.

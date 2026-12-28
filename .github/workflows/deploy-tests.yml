@@ -3,6 +3,7 @@ name: deploy-tests
 # The Docker integration tests of the self-hosted deploy (DESIGN.md D30-D34): install, update, rollback and OS update on
 # an Ubuntu 24.04 container with systemd (D87). The release workflow calls this before it publishes. It also runs every week
 # and on demand, because the tests depend on Ubuntu, apt and GitHub downloads that change without a commit.
+# Each part of deploy/test/test-install.sh is a job of its own; the workflow fails when one of them fails.
 on:
   workflow_call:
   workflow_dispatch:
@@ -18,18 +19,20 @@ env:
 
 jobs:
   deploy-tests:
-    name: ${{ matrix.test }}
+    name: install test (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        test: [test-install.sh]
+        part: [install, update, move]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
       - run: bash deploy/test/test-health-gate.sh
+        if: matrix.part == 'install'
       - run: bash deploy/test/test-build-release.sh
-      - run: bash "deploy/test/${{ matrix.test }}"
+        if: matrix.part == 'install'
+      - run: bash deploy/test/test-install.sh --part "${{ matrix.part }}"
