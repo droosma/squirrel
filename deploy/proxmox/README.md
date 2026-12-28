@@ -525,7 +525,7 @@ systemctl restart squirrel-web squirrel-worker
 
 ## OneDrive
 
-Squirrel reaches OneDrive as an app that is registered at Microsoft. The client id of that app is not a secret. This app is separate from the app for signing in to Squirrel.
+Squirrel reaches OneDrive as an app that is registered at Microsoft. The client id of that app is not a secret. The app of the release is only for OneDrive. Your own app can also do the sign-in (README.md, "Register the Microsoft (Entra) app").
 
 - **In the release.** The release workflow writes the repository variable `ONEDRIVE_CLIENT_ID` (GitHub Actions variable) into `OneDrive:ClientId` of `app/appsettings.json` and `worker/appsettings.json`. An install of such a release needs no setting. An empty variable gives a release without OneDrive. A value that is not a GUID stops the release.
 - **Your own app.** It wins over the app of the release:
@@ -555,6 +555,41 @@ Log in as an admin and open **Settings** in the header.
 - **Microsoft user (or a GitHub user):** the person logs in at `https://<host>/` and presses **Ask for access**. Then press **Accept** under **Requests**.
 
 For roles, block, delete and the last-admin rule, see README.md, "Users and roles".
+
+A person who has a user here and wants to sign in with another account does not ask for access: see "Move from GitHub to Microsoft".
+
+## Move from GitHub to Microsoft
+
+You keep your user, so you keep your links, topics, learnings, access tokens, OneDrive connection and role. The instance owner stays the same person. No setting and no file on the server changes for this. The server needs a release after v0.26.0.
+
+An admin does step 1 once for the server:
+
+1. Register the Microsoft app (README.md, "Register the Microsoft (Entra) app"). Open Squirrel, sign in with GitHub and open **Settings**. Under **Sign-in**, fill in **Microsoft client ID** and **Microsoft client secret**, choose the **Accounts that sign in with Microsoft** and press **Save**. The web host restarts. Keep the GitHub app as it is.
+
+Each user does the other steps:
+
+2. Sign in with **GitHub**, as before. Do not sign in with Microsoft first. When you did, log out.
+3. Open **Settings**. Under **How you sign in**, press **Add Microsoft** and sign in with your Microsoft account. You have 10 minutes.
+4. Read the result:
+   - **Microsoft added**: go to step 5.
+   - A question whether to bring the two together: that Microsoft account is a user of its own here. Press **Bring together** when its links must join yours. It cannot be undone. Two links of the same page both stay. That user is removed, and its OneDrive connection too: its notes stay in its OneDrive, and the links are written to yours. When you had no connection, connect again under **Obsidian in OneDrive**.
+   - **That account can not be added to yours. Nothing was changed.**: the other user is blocked or declined, or the account was the removed first login of another user. An admin can unblock or delete that user. A delete removes its links.
+5. Log out and sign in with **Microsoft**. Check that your links are there.
+6. To stop the GitHub account: open **Settings** and press **Remove** at GitHub. From then on only Microsoft opens your user. Without this step, both accounts work.
+
+### Back to GitHub
+
+Do the same steps the other way around: sign in with Microsoft, press **Add GitHub** under **How you sign in**, sign in with GitHub, and then **Remove** at Microsoft when you want. A login that you removed can be added again. The GitHub app must still be set up on the server.
+
+### What an older release does
+
+The releases up to v0.26.0 do not know added logins. After a rollback to such a release:
+
+- The first account of your user (here GitHub) works, also when you removed it.
+- The added account (here Microsoft) is a stranger. Do not press **Ask for access** with it: an accepted request makes a second user with no links. When that happened and you did not remove GitHub, add Microsoft again after the update and bring the two together.
+- A user that was brought together stays gone. Its links are in your user.
+- A Microsoft app for **Personal Microsoft accounts only** does not sign in. Keep the GitHub app set up as long as you can go back.
+- The added and removed logins stay stored and apply again after the update.
 
 ## Replace the Claude token
 
