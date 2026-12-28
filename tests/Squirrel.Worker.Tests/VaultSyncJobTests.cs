@@ -986,7 +986,7 @@ public class VaultSyncJobTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task A_deleted_note_that_no_run_missed_before_the_next_change_stays_deleted_after_a_merge()
+    public async Task A_note_that_is_deleted_after_a_merge_stays_deleted_when_only_a_name_in_it_changes()
     {
         var w = new World();
         await w.ItemAsync("b", "Their link", Other);
@@ -994,10 +994,10 @@ public class VaultSyncJobTests(ITestOutputHelper output)
         await w.SignInAsync(Other, 1, w.Cloud);
         await w.RunAsync(Other);
         await w.Knowledge.CreateTopicAsync(new KnowledgeOwner(Me.Provider, Me.UserId), "rust", "topic", "active", null, null, Ct);
-        w.Cloud.Remove(w.File("Their link")!.Id);
 
         await w.MergeAsync();
         await w.RunAsync();
+        w.Cloud.Remove(w.File("Their link")!.Id);
         var topic = w.Cloud.Entries.FindIndex(e => e.Name == "rust.md");
         w.Cloud.Entries[topic] = w.Cloud.Entries[topic] with { Name = "Rust lang.md" };
         await w.ItemAsync("c", "Newer", minute: 3);
