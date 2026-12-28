@@ -617,7 +617,7 @@ The command stores the token in the Claude Code config (scope `local` by default
 
 - `formal/<name>.tla`: the model. It names the section of the contract that it is about. A comment `\* step: ...` above an action gives the words for that step.
 - `formal/<name>.<case>.cfg`: a setting that must pass.
-- `formal/<name>.planted-<Rule>[-<what>].cfg`: a setting with a planted fault. It must break the invariant `<Rule>`, else the check fails.
+- `formal/<name>.planted-<Rule>[-<what>].cfg`: a setting with a planted fault. It must break the invariant or property `<Rule>`, else the check fails. A setting that checks a property (something that must happen in the end) names one property on one line: `PROPERTY <Rule>`.
 
 CI runs the check when `formal/`, `docs/*-contract.md` or `.github/workflows/ci.yml` changes.
 

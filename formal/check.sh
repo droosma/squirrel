@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks the models in formal/ with TLC. Usage: formal/check.sh [name]
-# <name>.<case>.cfg must pass. <name>.planted-<Rule>[-<what>].cfg must break the invariant <Rule>.
+# <name>.<case>.cfg must pass. <name>.planted-<Rule>[-<what>].cfg must break the invariant or property <Rule>.
+# A setting that checks a property (liveness) names one property on one line: PROPERTY <Rule>.
 set -euo pipefail
 
 version=1.7.4
@@ -81,6 +82,9 @@ for model in "${models[@]}"; do
     seconds=$((SECONDS - started))
     situations=$(sed -n 's/.* \([0-9][0-9,]*\) distinct states found.*/\1/p' "$meta/out" | tail -n1)
     broken=$(sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated.*/\1/p' "$meta/out" | head -n1)
+    if [ -z "$broken" ] && grep -q '^Error: Temporal properties were violated' "$meta/out"; then
+      broken=$(sed -n 's/^PROPERTY \([A-Za-z0-9_]*\)$/\1/p' "$cfg")
+    fi
     passed=false
     if [ "$status" -eq 0 ] && grep -q 'No error has been found' "$meta/out"; then passed=true; fi
 
