@@ -43,6 +43,8 @@ public sealed class CaseRunnerTests : IDisposable
 
         public string? Broken { get; set; }
 
+        public bool Misfit { get; set; }
+
         public List<string> Prompts { get; } = [];
 
         public Task<ClaudeCliResult> RunAsync(IReadOnlyList<string> arguments, string stdin, TimeSpan timeout, CancellationToken cancellationToken)
@@ -55,6 +57,11 @@ public sealed class CaseRunnerTests : IDisposable
             if (Broken is { } broken && schema.Contains(broken, StringComparison.Ordinal))
             {
                 return Task.FromResult(new ClaudeCliResult(1, """{"is_error":true,"result":"the model is not there"}""", ""));
+            }
+
+            if (Misfit && schema.Contains("\"pairs\"", StringComparison.Ordinal))
+            {
+                return Task.FromResult(LearningCli.Success(new { wrong = true }));
             }
 
             return Task.FromResult(Limit ? new ClaudeCliResult(1, """{"is_error":true,"result":"Claude usage limit reached"}""", "") : Answer(schema, stdin));
@@ -399,6 +406,20 @@ public sealed class CaseRunnerTests : IDisposable
 
         Assert.Equal(1, exit);
         Assert.Contains($"error at run 1, {Article}: {step}: ", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("row for docs", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_compare_answer_that_does_not_fit_stops_and_the_table_is_still_shown()
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce } });
+        claude.Misfit = true;
+
+        var (exit, output) = await RunAsync();
+
+        Assert.Equal(1, exit);
+        Assert.Contains("total: ", output, StringComparison.Ordinal);
+        Assert.Contains("Stopped at run 1: ", output, StringComparison.Ordinal);
         Assert.DoesNotContain("row for docs", output, StringComparison.Ordinal);
     }
 
