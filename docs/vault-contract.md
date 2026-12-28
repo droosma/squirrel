@@ -21,6 +21,7 @@ The notes are in the folder of Squirrel in the OneDrive of the user (`Apps/Squir
 
 - An entity gets a note only when it joins two links or made one.
 - Two entities with one name (names compared as "Names of notes" says) are one note, with the links of both. It is a creator when one of the two made a link. Its node is that of the creator, else of the oldest entity (`created_at`, then id). An entity that was merged into another one counts as that one.
+- When the node of such a note changes (another entity of the name makes a link, or the entity of the node is deleted or merged), the note goes over to the new node. It keeps its folder, name, OneDrive id and the text of the user: it is not `gone`, and no second note is made. When the new node has a note already, that note stays and the other one is a note whose node is gone. When more than one note can go over, the note of the oldest entity does.
 - Notes for research and asks are not written.
 - A note never moves: its folder and name are those of its first write, also when an entity of `Names` becomes a creator. Its properties and text follow the graph.
 
@@ -46,7 +47,7 @@ The name is made from the title of a link (`displayTitle`, else `title`, else `u
 
 Two names are equal when they are equal without regard to case (`StringComparer.OrdinalIgnoreCase`). A name that is taken gets ` (2)`, then ` (3)`, and so on. `Squirrel` is taken by the start page. Names that notes have already are taken first. New notes then get names folder by folder (`Links`, `Learnings`, `Topics`, `People`, `Names`), and in a folder the oldest node first (`capturedAt` of a link, else `created_at`), then by id. When the folder has a file of this name that Squirrel did not write, the note takes the next number.
 
-**The first name stays.** When the title, text or name of a node changes, its note keeps its name, so that links and the text of the user stay in place. `aliases` then holds the present title, text or name (step 1 applied), when the name that it gives (steps 1 to 7, without a number) differs from the name of the note without its number. Else `aliases` is `[]`.
+**The first name stays.** When the title, text or name of a node changes, its note keeps its name, so that links and the text of the user stay in place. `aliases` holds the present title, text or name (step 1 applied) when it differs from the name of the note without its number, also when only steps 2 to 7 made the difference. So a text that is cut or changed in the name is whole in the note. Else `aliases` is `[]`.
 
 A note that the user moves or renames is found by its id in OneDrive. Its new name is kept. A rename alone starts no write: Squirrel reads the present names when it next has a note to write, and then also writes each note that links to the renamed one, with the new name (pipeline contract, "Vault sync").
 
