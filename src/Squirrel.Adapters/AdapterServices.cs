@@ -26,6 +26,7 @@ public static class AdapterServices
     /// Every provider registers the default ExtractKinds, unless the host registered a list before.
     /// InMemory and Postgres also register IUserStore (D113) and IUserDataStore (D116).
     /// InMemory and Postgres also register ISettingsStore (D118).
+    /// InMemory and Postgres also register IVaultStore.
     /// InMemory and Postgres also register ISetupStore (D124).
     /// No host changes the schema: the migration bundle does (D30).
     /// </summary>
@@ -42,6 +43,7 @@ public static class AdapterServices
         }
 
         services.TryAddSingleton(ExtractKinds.Default);
+        Func<CancellationToken, Task<SettingsCipher?>> cipher = ct => StoredSettings.ReadCipherAsync(config, ct);
 
         switch (config["Store:Provider"])
         {
@@ -67,11 +69,12 @@ public static class AdapterServices
                 services.AddSingleton<ISettingsStore, InMemorySettingsStore>();
                 services.AddSingleton<ISetupStore>(sp => new InMemorySetupStore(sp.GetService<TimeProvider>() ?? TimeProvider.System,
                     (InMemoryUserStore)sp.GetRequiredService<IUserStore>(), (InMemorySettingsStore)sp.GetRequiredService<ISettingsStore>()));
+                services.AddSingleton<IVaultStore>(_ => new InMemoryVaultStore(cipher));
                 services.AddSingleton<IUserDataStore>(sp => new InMemoryUserDataStore(sp.GetRequiredService<InMemoryCaptureStore>(),
                     sp.GetRequiredService<InMemoryKnowledgeStore>(), (InMemoryReadingQueueStore)sp.GetRequiredService<IReadingQueueStore>(),
                     (InMemoryAskStore)sp.GetRequiredService<IAskStore>(),
                     (InMemoryResearchStore)sp.GetRequiredService<IResearchStore>(), (InMemoryAccessTokenStore)sp.GetRequiredService<IAccessTokenStore>(),
-                    (InMemoryLearningStore)sp.GetRequiredService<ILearningStore>(),
+                    (InMemoryLearningStore)sp.GetRequiredService<ILearningStore>(), (InMemoryVaultStore)sp.GetRequiredService<IVaultStore>(),
                     sp.GetService<IProcessingQueue>() as InMemoryProcessingQueue));
                 break;
             case "Cosmos":
@@ -99,6 +102,7 @@ public static class AdapterServices
                 services.AddSingleton<ISettingsStore, PostgresSettingsStore>();
                 services.AddSingleton<ISetupStore>(sp => new PostgresSetupStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
                     sp.GetService<TimeProvider>() ?? TimeProvider.System));
+                services.AddSingleton<IVaultStore>(sp => new PostgresVaultStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(), cipher));
                 services.AddSingleton<IUserDataStore, PostgresUserDataStore>();
                 break;
             default:

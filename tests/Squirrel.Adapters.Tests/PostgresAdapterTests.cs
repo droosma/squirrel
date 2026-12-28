@@ -42,7 +42,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await owner.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, researches, research_findings, research_questions, research_messages, research_suggestions, research_looks, learnings, learning_sources, learning_pairs, item_extracts, users, instance_settings, instance_settings_version, setup_state");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, researches, research_findings, research_questions, research_messages, research_suggestions, research_looks, learnings, learning_sources, learning_pairs, item_extracts, onedrive_connections, vault_notes, users, instance_settings, instance_settings_version, setup_state");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -118,7 +118,7 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
         return new UserDataStores(new PostgresUserDataStore(contexts), new PostgresCaptureStore(contexts), new PostgresContentStore(contexts),
             new PostgresStepStore(contexts), new PostgresKnowledgeStore(contexts), new PostgresReadingQueueStore(contexts, TimeProvider.System),
             new PostgresAskStore(contexts, TimeProvider.System), new PostgresResearchStore(contexts, TimeProvider.System), new PostgresAccessTokenStore(contexts),
-            new PostgresProcessingQueue(contexts))
+            new PostgresVaultStore(contexts, _ => Task.FromResult<SettingsCipher?>(new SettingsCipher(new byte[32]))), new PostgresProcessingQueue(contexts))
         { Learnings = new PostgresLearningStore(contexts, TimeProvider.System), Extracts = new PostgresExtractStore(contexts) };
     }
 
@@ -149,7 +149,7 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
             output.WriteLine($"{table}: {count.Gone} -> {after[table].Gone}, {count.Stays} -> {after[table].Stays}");
         }
 
-        Assert.Equal(["access_tokens", "asks", "captures", "claims", "digest_runs", "entities", "learning_pairs", "learnings", "links", "reading_queue", "research_looks", "researches", "topics", "users"], before.Keys);
+        Assert.Equal(["access_tokens", "asks", "captures", "claims", "digest_runs", "entities", "learning_pairs", "learnings", "links", "onedrive_connections", "reading_queue", "research_looks", "researches", "topics", "users", "vault_notes"], before.Keys);
         Assert.All(before.Values, count => Assert.True(count.Gone > 0 && count.Stays > 0));
         Assert.All(after, table => Assert.Equal((0L, before[table.Key].Stays), table.Value));
     }
@@ -752,7 +752,7 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         added.Remove("worker_heartbeats.media_enabled_set"); // added by HeartbeatServerSettings, a later migration (nullable)
         added.Remove("worker_heartbeats.speech_endpoint_set"); // added by HeartbeatServerSettings, a later migration (nullable)
         added.Remove("worker_heartbeats.speech_key_set"); // added by HeartbeatServerSettings, a later migration (nullable)
-        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version", "setup_state", "researches", "research_findings", "research_questions", "research_messages", "research_suggestions", "research_looks", "learnings", "learning_sources", "learning_pairs", "item_extracts" }));
+        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version", "setup_state", "researches", "research_findings", "research_questions", "research_messages", "research_suggestions", "research_looks", "learnings", "learning_sources", "learning_pairs", "item_extracts", "onedrive_connections", "vault_notes" }));
         var store = new PostgresKnowledgeStore(TestServers.Contexts(db.Database.GetConnectionString()!));
         await store.AddClaimAsync(new KnowledgeOwner("github", "1"), "a", "x", null, null, CancellationToken.None);
         // The previous release deletes an item with a plain DELETE.
@@ -1054,6 +1054,18 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         Assert.Equal(["name", "data", "last4", "updated_at"], tables[0].Columns.Select(c => c.Name));
     }
 
+    /// <summary>#1015 (expand release, CLAUDE.md): the VaultStore migration only adds two tables and the index of the names.</summary>
+    [Fact]
+    public void The_vault_store_migration_only_adds_tables()
+    {
+        var operations = UpOperationsOf("VaultStore");
+
+        Assert.All(operations, op => Assert.True(op is CreateTableOperation or CreateIndexOperation, $"The VaultStore migration holds {op.GetType().Name}."));
+        var tables = operations.OfType<CreateTableOperation>().ToList();
+        Assert.Equal(["onedrive_connections", "vault_notes"], tables.Select(t => t.Name).Order(StringComparer.Ordinal));
+        Assert.All(tables, t => Assert.Empty(t.ForeignKeys));
+    }
+
     /// <summary>#608 (expand release, CLAUDE.md): the SetupState migration only adds a table, so the previous release works on the new schema.</summary>
     [Fact]
     public void The_setup_state_migration_only_adds_a_table()
@@ -1271,6 +1283,16 @@ public class PostgresUserStoreTests(PostgresDatabase database) : UserStoreContra
             Assert.Equal(1, stored.Sum());
             Assert.Single(await store.ListAsync(CancellationToken.None));
         }
+    }
+}
+
+[Trait("Backend", "Postgres")]
+public class PostgresVaultStoreTests(PostgresDatabase database) : VaultStoreContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<IVaultStore> EmptyStoreAsync(Func<CancellationToken, Task<SettingsCipher?>> cipher)
+    {
+        await database.TruncateAsync();
+        return new PostgresVaultStore(database.Contexts, cipher);
     }
 }
 

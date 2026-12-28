@@ -692,6 +692,65 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.ToTable("links", (string)null);
                 });
 
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.OneDriveConnectionRow", b =>
+                {
+                    b.Property<string>("OwnerProvider")
+                        .HasColumnType("text")
+                        .HasColumnName("owner_provider");
+
+                    b.Property<string>("OwnerUserId")
+                        .HasColumnType("text")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<string>("AccountId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("account_id");
+
+                    b.Property<string>("AccountName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("account_name");
+
+                    b.Property<string>("Folder")
+                        .HasColumnType("text")
+                        .HasColumnName("folder");
+
+                    b.Property<string>("FolderItemId")
+                        .HasColumnType("text")
+                        .HasColumnName("folder_item_id");
+
+                    b.Property<DateTimeOffset?>("LastRunAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_run_at");
+
+                    b.Property<DateTimeOffset?>("RetryAfter")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("retry_after");
+
+                    b.Property<DateTimeOffset>("SavedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("saved_at");
+
+                    b.Property<byte[]>("Token")
+                        .IsRequired()
+                        .HasColumnType("bytea")
+                        .HasColumnName("token");
+
+                    b.Property<string>("Trouble")
+                        .HasColumnType("text")
+                        .HasColumnName("trouble");
+
+                    b.Property<int>("Waiting")
+                        .HasColumnType("integer")
+                        .HasColumnName("waiting");
+
+                    b.HasKey("OwnerProvider", "OwnerUserId")
+                        .HasName("pk_onedrive_connections");
+
+                    b.ToTable("onedrive_connections", (string)null);
+                });
+
             modelBuilder.Entity("Squirrel.Adapters.Postgres.QueueJobRow", b =>
                 {
                     b.Property<long>("Id")
@@ -1267,6 +1326,98 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasDatabaseName("ix_topics_provider_user_id_state");
 
                     b.ToTable("topics", (string)null);
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.VaultNoteRow", b =>
+                {
+                    b.Property<string>("OwnerProvider")
+                        .HasColumnType("text")
+                        .HasColumnName("owner_provider");
+
+                    b.Property<string>("OwnerUserId")
+                        .HasColumnType("text")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<string>("AccountId")
+                        .HasColumnType("text")
+                        .HasColumnName("account_id");
+
+                    b.Property<string>("NodeType")
+                        .HasColumnType("text")
+                        .HasColumnName("node_type");
+
+                    b.Property<string>("NodeId")
+                        .HasColumnType("text")
+                        .HasColumnName("node_id");
+
+                    b.Property<string>("ContentHash")
+                        .HasColumnType("text")
+                        .HasColumnName("content_hash");
+
+                    b.Property<string>("Etag")
+                        .HasColumnType("text")
+                        .HasColumnName("etag");
+
+                    b.Property<string>("Folder")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("folder");
+
+                    b.Property<int>("Format")
+                        .HasColumnType("integer")
+                        .HasColumnName("format");
+
+                    b.Property<string>("ItemId")
+                        .HasColumnType("text")
+                        .HasColumnName("item_id");
+
+                    b.Property<bool>("LookedSinceGone")
+                        .HasColumnType("boolean")
+                        .HasColumnName("looked_since_gone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<string>("NameKey")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name_key");
+
+                    b.Property<bool>("NotThere")
+                        .HasColumnType("boolean")
+                        .HasColumnName("not_there");
+
+                    b.Property<string>("OwnHash")
+                        .HasColumnType("text")
+                        .HasColumnName("own_hash");
+
+                    b.Property<string>("SendingContentHash")
+                        .HasColumnType("text")
+                        .HasColumnName("sending_content_hash");
+
+                    b.Property<string>("SendingHash")
+                        .HasColumnType("text")
+                        .HasColumnName("sending_hash");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("state");
+
+                    b.Property<DateTimeOffset?>("WrittenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("written_at");
+
+                    b.HasKey("OwnerProvider", "OwnerUserId", "AccountId", "NodeType", "NodeId")
+                        .HasName("pk_vault_notes");
+
+                    b.HasIndex("OwnerProvider", "OwnerUserId", "AccountId", "NameKey")
+                        .IsUnique()
+                        .HasDatabaseName("ix_vault_notes_owner_provider_owner_user_id_account_id_name_key");
+
+                    b.ToTable("vault_notes", (string)null);
                 });
 
             modelBuilder.Entity("Squirrel.Adapters.Postgres.WorkerHeartbeatRow", b =>

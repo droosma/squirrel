@@ -15,7 +15,7 @@ namespace Squirrel.Adapters.Postgres;
 /// <summary>
 /// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, the old steps jsonb column is dropped, #23),
 /// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51),
-/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80), reading_queue (D104), asks (D108), researches with research_findings, research_questions and research_messages (D809), research_suggestions and research_looks (D824), learnings with learning_sources and learning_pairs (D928), item_extracts (the entries of the extract kinds), users (D113), instance_settings with instance_settings_version (D118), setup_state (D124) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
+/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80), reading_queue (D104), asks (D108), researches with research_findings, research_questions and research_messages (D809), research_suggestions and research_looks (D824), learnings with learning_sources and learning_pairs (D928), item_extracts (the entries of the extract kinds), onedrive_connections and vault_notes (vault sync), users (D113), instance_settings with instance_settings_version (D118), setup_state (D124) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
 /// The recall search columns (D102): captures, capture_contents, claims, entities, entity_aliases, topics and learnings carry a
 /// generated <c>search</c> tsvector column with a GIN index (migration RecallSearch). The columns are not mapped
 /// here; the recall adapter reads and writes them with raw SQL, so the previous release never sees them.
@@ -77,6 +77,10 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
     public DbSet<LearningPairRow> LearningPairs => Set<LearningPairRow>();
 
     public DbSet<ItemExtractRow> ItemExtracts => Set<ItemExtractRow>();
+
+    public DbSet<OneDriveConnectionRow> OneDriveConnections => Set<OneDriveConnectionRow>();
+
+    public DbSet<VaultNoteRow> VaultNotes => Set<VaultNoteRow>();
 
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -293,6 +297,18 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             row.HasIndex(p => p.ReasonItemId);
         });
 
+        modelBuilder.Entity<OneDriveConnectionRow>(row =>
+        {
+            row.ToTable("onedrive_connections");
+            row.HasKey(c => new { c.OwnerProvider, c.OwnerUserId });
+        });
+        modelBuilder.Entity<VaultNoteRow>(row =>
+        {
+            row.ToTable("vault_notes");
+            row.HasKey(n => new { n.OwnerProvider, n.OwnerUserId, n.AccountId, n.NodeType, n.NodeId });
+            row.HasIndex(n => new { n.OwnerProvider, n.OwnerUserId, n.AccountId, n.NameKey }).IsUnique();
+        });
+
         modelBuilder.Entity<ItemExtractRow>(row =>
         {
             row.ToTable("item_extracts");
@@ -426,6 +442,77 @@ public sealed class WorkerHeartbeatRow
     public bool? SpeechEndpointSet { get; set; }
 
     public bool? SpeechKeySet { get; set; }
+}
+
+/// <summary>The connection of a user to OneDrive (VaultStore).</summary>
+public sealed class OneDriveConnectionRow
+{
+    public required string OwnerProvider { get; set; }
+
+    public required string OwnerUserId { get; set; }
+
+    public required string AccountId { get; set; }
+
+    public required string AccountName { get; set; }
+
+    public required byte[] Token { get; set; }
+
+    public DateTimeOffset SavedAt { get; set; }
+
+    public string? Trouble { get; set; }
+
+    public DateTimeOffset? RetryAfter { get; set; }
+
+    public string? Folder { get; set; }
+
+    public string? FolderItemId { get; set; }
+
+    public DateTimeOffset? LastRunAt { get; set; }
+
+    public int Waiting { get; set; }
+}
+
+/// <summary>One note that was written to a OneDrive (VaultStore).</summary>
+public sealed class VaultNoteRow
+{
+    public required string OwnerProvider { get; set; }
+
+    public required string OwnerUserId { get; set; }
+
+    public required string AccountId { get; set; }
+
+    public required string NodeType { get; set; }
+
+    public required string NodeId { get; set; }
+
+    public required string Folder { get; set; }
+
+    public required string Name { get; set; }
+
+    /// <summary>The name in upper case: equal for names that are equal with <see cref="StringComparer.OrdinalIgnoreCase"/>.</summary>
+    public required string NameKey { get; set; }
+
+    public string? ItemId { get; set; }
+
+    public string? Etag { get; set; }
+
+    public int Format { get; set; }
+
+    public required string State { get; set; }
+
+    public string? OwnHash { get; set; }
+
+    public string? ContentHash { get; set; }
+
+    public DateTimeOffset? WrittenAt { get; set; }
+
+    public string? SendingHash { get; set; }
+
+    public string? SendingContentHash { get; set; }
+
+    public bool LookedSinceGone { get; set; }
+
+    public bool NotThere { get; set; }
 }
 
 /// <summary>One stored setting (SettingsStore).</summary>

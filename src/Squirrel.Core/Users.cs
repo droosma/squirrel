@@ -76,8 +76,8 @@ public interface IUserStore
 public interface IUserDataStore
 {
     /// <summary>
-    /// Deletes the captures of <paramref name="owner"/> with their contents and steps, the reading queue, asks, knowledge, access tokens and
-    /// the jobs of all of these, in one step: it does all of it or nothing. Items with no owner and the data of other users stay.
+    /// Deletes the captures of <paramref name="owner"/> with their contents and steps, the reading queue, asks, knowledge, access tokens,
+    /// OneDrive connection, lists of written notes and the jobs of all of these, in one step: it does all of it or nothing. Items with no owner and the data of other users stay.
     /// </summary>
     Task DeleteAllAsync(ItemOwner owner, CancellationToken ct);
 }
