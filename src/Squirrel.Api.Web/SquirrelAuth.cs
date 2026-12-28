@@ -474,7 +474,10 @@ public static class SquirrelAuth
         // Only the code: the answer of Microsoft stays out of the log.
         context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SquirrelAuth))
             .LogWarning("Microsoft refused the sign-in with {Code}. Set Auth:Microsoft:Accounts to {Accounts}.", code, choose);
-        context.Response.Redirect($"/?signin=microsoft-{choose}");
+        var refused = $"signin=microsoft-{choose}";
+        context.Response.Redirect(context.Properties?.Items.ContainsKey(LoginEndpoints.Parameter) is true
+            ? LoginEndpoints.Landing($"failed&{refused}")
+            : $"/?{refused}");
         context.HandleResponse();
         return Task.CompletedTask;
     }

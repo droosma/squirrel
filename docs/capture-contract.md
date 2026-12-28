@@ -1579,7 +1579,7 @@ A setting has a **stored** value, which an admin saved in the app, or only the *
 
 The user id stays `tid:oid`, so a later change of the setting or of the app keeps the same user. Another value of `Auth:Microsoft:Accounts`, from the server files or the stored settings, stops the start of the host with a message that names `Auth:Microsoft:Accounts`.
 
-When Microsoft answers a sign-in with an error that shows that the value does not match the app, the host redirects to `/?signin=microsoft-personal` or `/?signin=microsoft-all`: the value to choose. The page shows it with the sign-in buttons, and at the top of the page for a user who is signed in. The log holds the code of Microsoft and no token.
+When Microsoft answers a sign-in with an error that shows that the value does not match the app, the host redirects to `/?signin=microsoft-personal` or `/?signin=microsoft-all`: the value to choose. For a sign-in that adds a login, it redirects to `/settings.html?login=failed&signin=microsoft-personal#logins` or `...&signin=microsoft-all#logins`. The page shows it with the sign-in buttons, and at the top of the page for a user who is signed in. The log holds the code of Microsoft and no token.
 
 | Value | Answer of Microsoft | Value to choose |
 |---|---|---|
