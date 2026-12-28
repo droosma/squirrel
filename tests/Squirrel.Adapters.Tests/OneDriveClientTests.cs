@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text;
 using Microsoft.Extensions.Configuration;
@@ -34,9 +35,9 @@ public sealed class OneDriveClientTests : IDisposable
 
     public void Dispose() => services.Dispose();
 
-    private ServiceProvider Services(HttpMessageHandler handler)
+    private ServiceProvider Services(HttpMessageHandler handler, string? clientId = "client-1")
     {
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["OneDrive:ClientId"] = "client-1" }).Build();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["OneDrive:ClientId"] = clientId }).Build();
         return new ServiceCollection()
             .AddLogging(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(log))
             .AddSingleton<TimeProvider>(time)
@@ -433,6 +434,66 @@ public sealed class OneDriveClientTests : IDisposable
         microsoft.Refuses = true;
         await Fails(OneDriveFailure.Refused, () => drive.ListAsync(connection, Root, default));
         await Fails(OneDriveFailure.Refused, () => drive.GetAppFolderAsync(connection, default));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.Gone)]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge)]
+    public async Task Another_refusal_of_one_file_does_not_stop_the_user(HttpStatusCode status)
+    {
+        var connection = await Connect();
+        var file = microsoft.Add("note.md", "one");
+        microsoft.Instead = c => c.Bearer is null ? null : FakeMicrosoft.Error(status, "invalidRequest");
+
+        await Fails(OneDriveFailure.OutOfReach, () => drive.GetAsync(connection, file.Id, default));
+        await Fails(OneDriveFailure.OutOfReach, () => drive.FindAsync(connection, Root, "note.md", default));
+        await Fails(OneDriveFailure.OutOfReach, () => drive.ReadAsync(connection, file.Id, default));
+        await Fails(OneDriveFailure.OutOfReach, () => drive.ReplaceAsync(connection, file.Id, file.ETag, Bytes("two"), default));
+        await Fails(OneDriveFailure.OutOfReach, () => drive.DeleteAsync(connection, file.Id, file.ETag, default));
+        await Fails(OneDriveFailure.Refused, () => drive.CreateAsync(connection, Root, "new.md", Bytes("x"), default));
+        await Fails(OneDriveFailure.Refused, () => drive.ListAsync(connection, Root, default));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task Without_a_client_id_nothing_goes_to_microsoft_and_the_setting_is_named(string? clientId)
+    {
+        var connection = await Connect();
+        using var unset = Services(microsoft, clientId);
+        var other = unset.GetRequiredService<IOneDrive>();
+
+        var signIn = await Assert.ThrowsAsync<InvalidOperationException>(() => other.StartSignInAsync(One, default));
+        var renewal = await Assert.ThrowsAsync<InvalidOperationException>(() => other.GetAppFolderAsync(connection, default));
+
+        Assert.Contains("OneDrive:ClientId", signIn.Message);
+        Assert.Contains("OneDrive:ClientId", renewal.Message);
+        Assert.Empty(microsoft.Calls);
+    }
+
+    [Theory]
+    [InlineData(90, 90)]
+    [InlineData(0, 10)]
+    [InlineData(-30, 10)]
+    public async Task A_date_to_wait_for_counts_only_when_it_is_still_to_come(int fromNow, int waits)
+    {
+        var connection = await Connect();
+        await drive.GetAppFolderAsync(connection, default);
+        microsoft.Instead = c =>
+        {
+            var answer = FakeMicrosoft.Throttle(HttpStatusCode.TooManyRequests, null);
+            answer.Headers.RetryAfter = new RetryConditionHeaderValue(c.At.AddSeconds(fromNow));
+            return answer;
+        };
+
+        var asked = await Fails(OneDriveFailure.Busy, () => drive.GetAppFolderAsync(connection, default));
+        var sent = microsoft.Calls.Count;
+        var waiting = await Fails(OneDriveFailure.Busy, () => drive.GetAppFolderAsync(connection, default));
+
+        Assert.Equal(TimeSpan.FromSeconds(waits), asked.RetryAfter);
+        Assert.Equal(TimeSpan.FromSeconds(waits), waiting.RetryAfter);
+        Assert.Equal(sent, microsoft.Calls.Count);
     }
 
     [Theory]

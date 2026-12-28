@@ -328,6 +328,11 @@ public sealed class OneDriveClient(
 
     private Task<Answer> PostForm(ItemOwner owner, string endpoint, (string Key, string Value)[] fields, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            throw new InvalidOperationException("The setting OneDrive:ClientId is empty. It names the app of Squirrel at Microsoft.");
+        }
+
         var form = fields.Prepend(("client_id", clientId)).Select(f => KeyValuePair.Create(f.Item1, f.Item2));
         return Send(owner, new HttpRequestMessage(HttpMethod.Post, Login + endpoint) { Content = new FormUrlEncodedContent(form) }, ct);
     }
@@ -395,7 +400,8 @@ public sealed class OneDriveClient(
             }
 
             var after = response.Headers.RetryAfter;
-            return new Answer(response.StatusCode, json, after?.Delta ?? after?.Date - time.GetUtcNow(), body, response.Headers.Location);
+            var wait = after?.Delta ?? after?.Date - time.GetUtcNow();
+            return new Answer(response.StatusCode, json, wait > TimeSpan.Zero ? wait : null, body, response.Headers.Location);
         }
         catch (Exception e) when (e is HttpRequestException or IOException || e is OperationCanceledException && !ct.IsCancellationRequested)
         {
@@ -415,7 +421,7 @@ public sealed class OneDriveClient(
             403 when target == Target.Item => OneDriveFailure.Missing,
             412 => OneDriveFailure.Changed,
             409 or 423 or 429 or 503 => OneDriveFailure.Busy,
-            >= 400 and < 500 => OneDriveFailure.Refused,
+            >= 400 and < 500 when target != Target.Item => OneDriveFailure.Refused,
             _ => OneDriveFailure.OutOfReach,
         };
         logger.LogWarning("Microsoft answered {Status} {Code} to the {Step}: {Failure}.", (int)answer.Status, answer.ErrorCode, step, failure);
