@@ -210,13 +210,53 @@ test('a learning that cannot be read leaves the rest of the page', async () => {
   assert.deepEqual(await headings(), ['3 things to learn from it', 'More from Aiden Johnston']);
 });
 
+const FACTS = {
+  kind: 'facts',
+  label: 'Facts and numbers',
+  entries: [
+    { text: 'Auto mode caught 89% of the dangerous commands.', detail: 'Measured in a test of the maker.', quote: 'it caught 89% of the dangerous commands' },
+    { text: 'The guide was rewritten on 16 December 2026.', detail: null, quote: null },
+    { text: 'A memory file of more than 200 lines is read less well.', detail: 'The page gives it as a rule of thumb.', quote: null },
+  ],
+};
+
+test('each kind with entries shows under its label, after the learnings, in the order of the answer', async () => {
+  // The page knows no kind by name: the second one exists only here.
+  mock.state.items.get('blog').extracts = [FACTS, { kind: 'warnings', label: 'Warnings', entries: [{ text: 'Do not run it as root.', detail: null, quote: null }] }, { kind: 'empty', label: 'Empty', entries: [] }];
+  await open('blog');
+  await shared();
+  assert.deepEqual(await headings(), ['8 things to learn from it', 'Facts and numbers', 'Warnings', 'Found through', 'Says the same']);
+  assert.deepEqual(await texts('.extract .fact'), [...FACTS.entries.map((f) => f.text), 'Do not run it as root.']);
+  assert.deepEqual(await texts('.extract li:first-child .quiet-text'), ['Measured in a test of the maker.', 'it caught 89% of the dangerous commands']);
+  assert.equal(await p.evaluate(`document.querySelectorAll('.extract blockquote').length`), 1);
+  for (const scheme of ['light', 'dark']) {
+    await emulate(scheme);
+    for (const width of [390, 1280]) {
+      await view(width);
+      await p.evaluate(`localStorage.clear()`);
+      await open('blog');
+      await shared();
+      assert.equal(await noSideways(), true, `${width} ${scheme}`);
+      if (process.env.SHOT) {
+        await p.evaluate(`document.activeElement.blur()`);
+        await view(width, await p.evaluate(`document.documentElement.scrollHeight`));
+        const { data } = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+        await writeFile(`${process.env.SHOT}-facts-${width}-${scheme}.png`, Buffer.from(data, 'base64'));
+        await view(width);
+      }
+    }
+  }
+});
+
 test('no text of a model or page becomes HTML', async () => {
   const bad = '<img src=x onerror="window.pwned=1"><b>bold</b>';
   mock.seed([{ id: 'html', url: 'javascript:window.pwned=1', title: bad, summary: bad, creatorName: bad, status: 'summarised' }, { id: 'twin', url: 'javascript:window.pwned=1', title: bad, creatorName: bad, status: 'summarised' }]);
   mock.state.items.get('html').related = [{ ...related('blog', 'mentions'), title: bad }];
   mock.state.learnings = [{ ...learning('x', bad, [{ itemId: 'html', original: true, about: null }, { itemId: 'twin', title: bad, url: 'javascript:window.pwned=1', sourceType: bad, creator: bad, about: null }]), why: bad }];
+  mock.state.items.get('html').extracts = [{ kind: 'facts', label: bad, entries: [{ text: bad, detail: bad, quote: bad }] }];
   await open('html');
   await shared();
+  assert.deepEqual(await texts('.extract p, .extract blockquote'), [bad, bad, bad]);
   assert.equal(await text('#link h1'), bad);
   assert.equal(await text('.learn-row b'), bad);
   assert.equal(await text('.learn-row .why'), bad);

@@ -42,7 +42,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await owner.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, researches, research_findings, research_questions, research_messages, research_suggestions, research_looks, learnings, learning_sources, learning_pairs, users, instance_settings, instance_settings_version, setup_state");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, researches, research_findings, research_questions, research_messages, research_suggestions, research_looks, learnings, learning_sources, learning_pairs, item_extracts, users, instance_settings, instance_settings_version, setup_state");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -119,7 +119,7 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
             new PostgresStepStore(contexts), new PostgresKnowledgeStore(contexts), new PostgresReadingQueueStore(contexts, TimeProvider.System),
             new PostgresAskStore(contexts, TimeProvider.System), new PostgresResearchStore(contexts, TimeProvider.System), new PostgresAccessTokenStore(contexts),
             new PostgresProcessingQueue(contexts))
-        { Learnings = new PostgresLearningStore(contexts, TimeProvider.System) };
+        { Learnings = new PostgresLearningStore(contexts, TimeProvider.System), Extracts = new PostgresExtractStore(contexts) };
     }
 
     /// <summary>#590: every table of the model with an owner column, so a new one fails here until the delete knows it.</summary>
@@ -203,6 +203,29 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
         }
 
         return counts;
+    }
+}
+
+[Trait("Backend", "Postgres")]
+public class PostgresExtractStoreTests(PostgresDatabase database) : ExtractStoreContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<ExtractStores> EmptyStoresAsync()
+    {
+        await database.TruncateAsync();
+        return new ExtractStores(new PostgresCaptureStore(database.Contexts), new PostgresExtractStore(database.Contexts));
+    }
+
+    /// <summary>A writer of the pipeline holds its item: a replace of the extracts must not wait for that hold.</summary>
+    [Fact]
+    public async Task A_replace_does_not_wait_for_a_hold_on_the_item()
+    {
+        var stores = await EmptyStoresAsync();
+        await stores.Items.CreateIfAbsentAsync(new CaptureItem("held", 2, "https://example.com/held", null, null, null, "web", CaptureStatus.Summarised,
+            "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-12-01T00:00:00.000Z"), CancellationToken.None);
+        await using var hold = await new PostgresKnowledgeStore(database.Contexts).HoldItemAsync("held", CancellationToken.None);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        Assert.True(await stores.Extracts.ReplaceAsync("held", "facts", [new ExtractEntry("x", null, null)], 1, limit.Token));
     }
 }
 
@@ -729,7 +752,7 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         added.Remove("worker_heartbeats.media_enabled_set"); // added by HeartbeatServerSettings, a later migration (nullable)
         added.Remove("worker_heartbeats.speech_endpoint_set"); // added by HeartbeatServerSettings, a later migration (nullable)
         added.Remove("worker_heartbeats.speech_key_set"); // added by HeartbeatServerSettings, a later migration (nullable)
-        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version", "setup_state", "researches", "research_findings", "research_questions", "research_messages", "research_suggestions", "research_looks", "learnings", "learning_sources", "learning_pairs" }));
+        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version", "setup_state", "researches", "research_findings", "research_questions", "research_messages", "research_suggestions", "research_looks", "learnings", "learning_sources", "learning_pairs", "item_extracts" }));
         var store = new PostgresKnowledgeStore(TestServers.Contexts(db.Database.GetConnectionString()!));
         await store.AddClaimAsync(new KnowledgeOwner("github", "1"), "a", "x", null, null, CancellationToken.None);
         // The previous release deletes an item with a plain DELETE.
@@ -976,6 +999,37 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         Assert.Equal((false, (string?)null, 0), (research.Web, research.NextLookAt, research.Changes));
         Assert.Equal("open", Assert.Single((await store.ListQuestionsAsync(owner, "r", default))!).State);
         Assert.Empty(await store.DueForLookAsync(DateTimeOffset.MaxValue.AddDays(-1), 10, default));
+    }
+
+    /// <summary>Expand release (CLAUDE.md): the ItemExtracts migration only adds a table, so the previous release works on the new schema.</summary>
+    [Fact]
+    public void The_item_extracts_migration_only_adds_a_table()
+    {
+        var table = Assert.IsType<CreateTableOperation>(Assert.Single(UpOperationsOf("ItemExtracts")));
+
+        Assert.Equal("item_extracts", table.Name);
+        Assert.Equal(["item_id", "kind", "position"], table.PrimaryKey!.Columns);
+        var key = Assert.Single(table.ForeignKeys);
+        Assert.Equal(("captures", ReferentialAction.Cascade), (key.PrincipalTable, key.OnDelete));
+    }
+
+    [Fact]
+    public async Task The_previous_release_deletes_an_item_with_extracts()
+    {
+        var connection = await TestServers.NewPostgresDatabaseAsync();
+        await using var db = await TestServers.Contexts(connection).CreateDbContextAsync();
+        await db.Database.MigrateAsync();
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client)
+            VALUES ('a', 2, 'https://example.com/a', 'web', 'captured', now(), now(), 'pwa/1')
+            """);
+        var store = new PostgresExtractStore(TestServers.Contexts(connection));
+        Assert.True(await store.ReplaceAsync("a", "facts", [new ExtractEntry("x", null, null)], 1, CancellationToken.None));
+
+        // A plain DELETE: the previous release does not know the table.
+        await db.Database.ExecuteSqlAsync($"DELETE FROM captures WHERE id = 'a'");
+
+        Assert.Empty(await store.ListAsync("a", CancellationToken.None));
     }
 
     /// <summary>#585 (expand release, CLAUDE.md): the Users migration adds one table without a foreign key, and nothing else, so the previous release works on the new schema.</summary>

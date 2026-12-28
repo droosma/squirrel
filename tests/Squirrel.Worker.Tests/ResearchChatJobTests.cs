@@ -36,7 +36,8 @@ public class ResearchChatJobTests
         queue = new InMemoryProcessingQueue(time);
         research = new InMemoryResearchStore(time);
         cli = new FakeClaudeCli(() => response());
-        var evidence = new ResearchEvidence(knowledge, new InMemoryRecallStore(store, knowledge), store, store, new OwnerPolicy(null), new InMemoryLearningStore(store, knowledge, time));
+        var evidence = new ResearchEvidence(knowledge, new InMemoryRecallStore(store, knowledge), store, store, new OwnerPolicy(null), new InMemoryLearningStore(store, knowledge, time),
+            new InMemoryExtractStore(store), ExtractKinds.Default);
         job = new ResearchChatJob(research, evidence, cli, new ClaudeOptions(), NullLogger<ResearchChatJob>.Instance);
         var runner = new PipelineRunner(new HandlerRegistry([]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
         processor = new JobProcessor(queue, store, store, runner, options, time, NullLogger<JobProcessor>.Instance, [job]);

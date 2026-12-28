@@ -61,6 +61,21 @@ public sealed class ItemLearningsTests(ITestOutputHelper log) : IDisposable
         Assert.True(await knowledge.AddLinkAsync(owner ?? Mine, new KnowledgeLink(KnowledgeModel.CreatedBy, itemId, entity.Id, "model", itemId), default));
     }
 
+    [Fact]
+    public async Task The_entries_of_the_known_kinds_are_on_the_item_and_not_on_the_list()
+    {
+        var article = await Article();
+        Assert.Equal("[]", Raw(await Get(article), "extracts"));
+        var store = Service<IExtractStore>();
+        Assert.True(await store.ReplaceAsync(article, "facts", [new ExtractEntry("It caught 89%.", "In a test.", null)], 3, default));
+        Assert.True(await store.ReplaceAsync(article, "of-a-later-release", [new ExtractEntry("Kept, not shown.", null, null)], 1, default));
+
+        var saved = await Get(article);
+
+        Assert.Equal("""[{"kind":"facts","label":"Facts and numbers","entries":[{"text":"It caught 89%.","detail":"In a test.","quote":null}]}]""", Raw(saved, "extracts"));
+        Assert.False((await Listed(article)).TryGetProperty("extracts", out var listed) && listed.ValueKind != JsonValueKind.Null);
+    }
+
     private Task<JsonElement> Get(string id) => Send(HttpMethod.Get, "/api/captures/" + id);
 
     private async Task<JsonElement> Listed(string id) =>

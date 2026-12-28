@@ -1242,10 +1242,11 @@ INSERT INTO research_findings (id, research_id, text, citations, kind, origin, p
 INSERT INTO learnings (id, owner_provider, owner_user_id, text, why, text_item_id, created_at) VALUES ('learning-881', 'github', '42', 'It moves', 'The export holds it', 'moved-1', now()), ('learning-882', 'github', '42', 'It stays', 'The export holds it', 'moved-2', now());
 INSERT INTO learning_sources (learning_id, item_id, text, why, position, added_at) VALUES ('learning-881', 'moved-1', 'It moves', 'The export holds it', 0, now()), ('learning-882', 'moved-2', 'It stays', 'The export holds it', 0, now());
 INSERT INTO learning_pairs (owner_provider, owner_user_id, a_id, b_id, state) VALUES ('github', '42', 'learning-881', 'learning-882', 'different');
+INSERT INTO item_extracts (item_id, kind, position, text, version) VALUES ('moved-1', 'facts', 0, 'It moved on 12 May', 3);
 INSERT INTO access_tokens (id, provider, user_id, name, hash, created_at, expires_at) VALUES ('token-881', 'github', '42', 'extension', 'hash-881', now(), now() + interval '30 days');
 INSERT INTO queue_jobs (item_id, reason, attempts, lease_token, visible_at) VALUES ('leased-881', 'captured', 1, gen_random_uuid(), now() + interval '1 hour');
 INSERT INTO worker_heartbeats (worker, beat_at) VALUES ('old-server-881', now());"
-numbers() { pg "SELECT concat_ws(' ', (SELECT count(*) FROM captures), (SELECT count(*) FROM topics), (SELECT count(*) FROM users), (SELECT count(*) FROM researches), (SELECT count(*) FROM access_tokens), (SELECT count(*) FROM learnings), (SELECT count(*) FROM learning_sources), (SELECT count(*) FROM learning_pairs))"; }
+numbers() { pg "SELECT concat_ws(' ', (SELECT count(*) FROM captures), (SELECT count(*) FROM topics), (SELECT count(*) FROM users), (SELECT count(*) FROM researches), (SELECT count(*) FROM access_tokens), (SELECT count(*) FROM learnings), (SELECT count(*) FROM learning_sources), (SELECT count(*) FROM learning_pairs), (SELECT count(*) FROM item_extracts))"; }
 a_numbers="$(numbers)"
 transfer="$(mktemp -d)"
 # to_b <file in A or B> <name>: copies a file of server $LXC to /root/<name> on B.
@@ -1536,7 +1537,7 @@ older() {
     local out
     out="$(import "$password
 replace" "--replace /root/older.squirrel")" || { echo "$out"; return 1; }
-    if [ "$(numbers)" != "1 0 1 0 0 0 0 0" ] || [ "$(pg 'SELECT count(*) FROM "__EFMigrationsHistory" WHERE migration_id COLLATE "C" > '"'$before_last'")" != 1 ] || ! healthy || ! same_schema; then
+    if [ "$(numbers)" != "1 0 1 0 0 0 0 0 0" ] || [ "$(pg 'SELECT count(*) FROM "__EFMigrationsHistory" WHERE migration_id COLLATE "C" > '"'$before_last'")" != 1 ] || ! healthy || ! same_schema; then
         echo "$out"; return 1
     fi
 }

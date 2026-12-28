@@ -183,7 +183,7 @@ public sealed class CaptureEndpoints(CaptureService service, IAccessPolicy polic
         }
 
         // repos, articles and found need the artifacts of distil: a client reprocesses from distil (docs/pipeline-contract.md "Queue message").
-        if (fromStep is not (PipelineSteps.Repos or PipelineSteps.Articles or PipelineSteps.Found) && PipelineSteps.InOrder.Contains(fromStep))
+        if (fromStep is not (PipelineSteps.Repos or PipelineSteps.Articles or PipelineSteps.Found or PipelineSteps.Extracts) && PipelineSteps.InOrder.Contains(fromStep))
         {
             return true;
         }

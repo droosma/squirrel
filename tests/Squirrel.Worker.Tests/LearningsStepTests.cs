@@ -30,6 +30,13 @@ public sealed class LearningCli : IClaudeCli
 
     public List<string> Schemas { get; } = [];
 
+    public List<object> Facts { get; } = [];
+
+    /// <summary>The answer of a call of an extract kind, by its system prompt.</summary>
+    public Func<string, ClaudeCliResult> Kind { get; set; } = _ => Success(new { entries = Array.Empty<object>() });
+
+    public List<string> Systems { get; } = [];
+
     public TimeSpan Delay { get; set; }
 
     public void Page(string marker, params (string Text, string Why)[] learnings) => pages[marker] = learnings;
@@ -40,7 +47,13 @@ public sealed class LearningCli : IClaudeCli
         var second = compare && Stdins.LastOrDefault()?.StartsWith("<<<NEW-", StringComparison.Ordinal) == true;
         Stdins.Add(stdin);
         Schemas.Add(arguments[arguments.ToList().IndexOf("--json-schema") + 1]);
+        Systems.Add(arguments[arguments.ToList().IndexOf("--system-prompt") + 1]);
         await Task.Delay(Delay, cancellationToken);
+        if (Schemas[^1].Contains("\"entries\"", StringComparison.Ordinal))
+        {
+            return Kind(Systems[^1]);
+        }
+
         if (Override(stdin) is { } result)
         {
             return result;
@@ -49,7 +62,7 @@ public sealed class LearningCli : IClaudeCli
         if (!compare)
         {
             var found = pages.FirstOrDefault(p => stdin.Contains(p.Key, StringComparison.Ordinal)).Value ?? [];
-            return Success(new { learnings = found.Select(l => new { text = l.Text, why = l.Why, how = "", quote = "" }) });
+            return Success(new { learnings = found.Select(l => new { text = l.Text, why = l.Why, how = "", quote = "" }), facts = Facts });
         }
 
         var lists = stdin.Split('\n').Where(l => l.StartsWith('[')).Select(l => JsonSerializer.Deserialize<List<ComparedLearning>>(l, SquirrelJson.Options)!).ToList();
@@ -71,7 +84,7 @@ public sealed class LearningCli : IClaudeCli
         new(1, JsonSerializer.Serialize(new { type = "result", is_error = true, api_error_status = status, result = message }), "");
 }
 
-public class LearningsStepTests(ITestOutputHelper log)
+public partial class LearningsStepTests(ITestOutputHelper log)
 {
     private const string ArticleUrl = "https://example.com/gates";
     private const string ReelUrl = "https://www.instagram.com/reel/abc/";
@@ -82,7 +95,7 @@ public class LearningsStepTests(ITestOutputHelper log)
     {
         private readonly IHost host;
 
-        public Rig(Dictionary<string, string?>? extra = null)
+        public Rig(Dictionary<string, string?>? extra = null, Action<IServiceCollection>? services = null)
         {
             var settings = new Dictionary<string, string?> { ["Store:Provider"] = "InMemory", ["Queue:Provider"] = "InMemory", ["Knowledge:Owner"] = "github:1" };
             foreach (var (key, value) in extra ?? [])
@@ -96,6 +109,7 @@ public class LearningsStepTests(ITestOutputHelper log)
             builder.Services.AddSquirrelStorage(builder.Configuration);
             builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
             builder.Services.Replace(ServiceDescriptor.Singleton<IClaudeCli>(Cli));
+            services?.Invoke(builder.Services);
             host = builder.Build();
             Cli.Page("ARTICLE", ("Put rules in code", "gates"));
             Cli.Page("REEL", ("Turn your rules into hard gates", "gates"));
@@ -328,6 +342,7 @@ public class LearningsStepTests(ITestOutputHelper log)
         var content = new DeletesAfterRead(rig.Get<IContentStore>(),
             () => rig.Items.DeleteAsync(new OwnerScope(new ItemOwner("github", "1"), IncludeUnowned: true), "video", Ct));
         var step = new ItemLearnings(rig.Cli, rig.Learnings, rig.Knowledge, content, rig.Get<IStepStore>(), Me, new ClaudeOptions(),
+            rig.Get<IExtractStore>(), rig.Get<ExtractKinds>(),
             NullLogger<ItemLearnings>.Instance);
 
         await step.RunAsync(new PipelineContext(video) { Text = "REEL" }, Ct);

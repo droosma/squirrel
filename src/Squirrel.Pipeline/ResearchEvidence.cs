@@ -5,7 +5,7 @@ namespace Squirrel.Pipeline;
 
 /// <summary>The sources of a research call, by the one evidence rule of runs and chat turns (docs/pipeline-contract.md "Research", "Evidence").</summary>
 public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallStore recall, ICaptureStore items, IContentStore content, OwnerPolicy owners,
-    ILearningStore learnings)
+    ILearningStore learnings, IExtractStore extracts, ExtractKinds kinds)
 {
     public const int MaxTopicItems = 30;
     public const int MaxRecallItems = 20;
@@ -81,6 +81,10 @@ public sealed partial class ResearchEvidence(IKnowledgeStore knowledge, IRecallS
                         }
                     }
                 }
+
+                // The kinds that research reads, beside what the item teaches.
+                claims.AddRange((await extracts.ListAsync(item.Id, ct)).Where(e => kinds.Find(e.Kind)?.InResearch == true)
+                    .Take(MaxClaims).Select(e => Cut(e.Text)).OfType<string>());
 
                 var own = new List<SourceLearning>();
                 var room = MaxLearningsLength;

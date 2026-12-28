@@ -98,5 +98,8 @@ public class AdapterConfigurationTests
         using var built = services.BuildServiceProvider();
 
         Assert.IsType(expected, built.GetRequiredService<ILearningStore>());
+        Assert.Equal(expected == typeof(PostgresLearningStore) ? typeof(PostgresExtractStore) : typeof(InMemoryExtractStore),
+            built.GetRequiredService<IExtractStore>().GetType());
+        Assert.Same(ExtractKinds.Default, built.GetRequiredService<ExtractKinds>());
     }
 }

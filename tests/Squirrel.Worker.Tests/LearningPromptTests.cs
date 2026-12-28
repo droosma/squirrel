@@ -326,7 +326,7 @@ public class LearningPromptTests
     [Fact]
     public void The_prompt_asks_for_less_than_the_check_allows()
     {
-        Assert.Contains("of at most 80 characters", LearningPrompt.ExtractSystemPrompt(SourceTypes.Web));
+        Assert.Contains("of at most 80 characters", LearningPrompt.ExtractSystemPrompt(SourceTypes.Web, 8));
     }
 
     [Theory]
@@ -341,7 +341,7 @@ public class LearningPromptTests
         var learnings = Extract(sourceType, Enumerable.Range(0, 20).Select(i => Learning($"idea {i}")).ToArray());
 
         Assert.Equal(limit, learnings.Count);
-        Assert.Contains($"at most {limit}.", LearningPrompt.ExtractSystemPrompt(sourceType));
+        Assert.Contains($"at most {limit}.", LearningPrompt.ExtractSystemPrompt(sourceType, 8));
     }
 
     [Fact]

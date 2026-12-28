@@ -427,6 +427,46 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.ToTable("instance_settings", (string)null);
                 });
 
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ItemExtractRow", b =>
+                {
+                    b.Property<string>("ItemId")
+                        .HasColumnType("text")
+                        .HasColumnName("item_id");
+
+                    b.Property<string>("Kind")
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer")
+                        .HasColumnName("position");
+
+                    b.Property<string>("Detail")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("detail");
+
+                    b.Property<string>("Quote")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("quote");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("text");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("ItemId", "Kind", "Position")
+                        .HasName("pk_item_extracts");
+
+                    b.ToTable("item_extracts", (string)null);
+                });
+
             modelBuilder.Entity("Squirrel.Adapters.Postgres.LearningPairRow", b =>
                 {
                     b.Property<string>("AId")
@@ -1528,6 +1568,16 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .WithMany()
                         .HasForeignKey("MergedInto")
                         .HasConstraintName("fk_entities_entities_merged_into");
+                });
+
+            modelBuilder.Entity("Squirrel.Adapters.Postgres.ItemExtractRow", b =>
+                {
+                    b.HasOne("Squirrel.Core.CaptureItem", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_item_extracts_captures_item_id");
                 });
 
             modelBuilder.Entity("Squirrel.Adapters.Postgres.LearningPairRow", b =>

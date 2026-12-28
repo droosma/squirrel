@@ -39,6 +39,11 @@ export const headingWords = (count) => `${things(count)} from it`;
 /** The learnings of a full item, or null while the worker has not read it. */
 export const learningsOf = (item) => (Array.isArray(item?.learnings) ? list(item.learnings) : null);
 
+/** The kinds of a full item that have entries, under their labels (contract v27). The page knows no kind by name. */
+export const extractsOf = (item) => list(item?.extracts)
+  .map((group) => ({ label: textOr(group.label, null), entries: list(group.entries).filter((e) => textOr(e.text, null)) }))
+  .filter((group) => group.label && group.entries.length);
+
 /** A learning is marked as new only beside one that was known: on a first link everything is new. */
 export const showsNew = (learning, item) => learning.isNew === true && item.knownLearnings > 0;
 

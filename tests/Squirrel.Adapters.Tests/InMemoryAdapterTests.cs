@@ -150,7 +150,7 @@ public class InMemoryUserDataStoreTests : UserDataStoreContract
             provider.GetRequiredService<IContentStore>(), provider.GetRequiredService<IStepStore>(), provider.GetRequiredService<IKnowledgeStore>(),
             provider.GetRequiredService<IReadingQueueStore>(), provider.GetRequiredService<IAskStore>(), provider.GetRequiredService<IResearchStore>(),
             provider.GetRequiredService<IAccessTokenStore>(), provider.GetRequiredService<IProcessingQueue>())
-        { Learnings = provider.GetRequiredService<ILearningStore>() });
+        { Learnings = provider.GetRequiredService<ILearningStore>(), Extracts = provider.GetRequiredService<IExtractStore>() });
     }
 }
 
@@ -166,5 +166,14 @@ public class InMemorySetupStoreTests : SetupStoreContract
         var users = new InMemoryUserStore();
         var settings = new InMemorySettingsStore();
         return Task.FromResult<(ISetupStore, IUserStore, ISettingsStore)>((new InMemorySetupStore(time, users, settings), users, settings));
+    }
+}
+
+public class InMemoryExtractStoreTests : ExtractStoreContract
+{
+    protected override Task<ExtractStores> EmptyStoresAsync()
+    {
+        var items = new InMemoryCaptureStore();
+        return Task.FromResult(new ExtractStores(items, new InMemoryExtractStore(items)));
     }
 }

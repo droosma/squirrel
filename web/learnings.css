@@ -27,6 +27,13 @@
 .key { flex: 1 1 8rem; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0.5rem 1.05rem; border-radius: 13px; background: url("art/1/wood.webp"), linear-gradient(var(--wood1), var(--wood2)); color: var(--wood-fg); font-weight: 600; text-decoration: none; text-shadow: 0 1px 1px rgba(30, 12, 0, 0.65); box-shadow: inset 0 1.5px 0 rgba(255, 222, 170, 0.55), 0 3px 0 var(--wood-edge); }
 .key.quiet { border: 1px solid var(--border); background: linear-gradient(var(--card), var(--card2)); color: var(--accent); text-shadow: none; box-shadow: inset 0 1px 0 var(--shine), 0 2px 0 var(--border); }
 
+/* The entries of a kind of information (link.js). */
+ul.extract { list-style: none; margin: 0; }
+.extract li { display: grid; gap: 4px; border-top: 1px solid var(--border); padding-top: 10px; }
+.extract li:first-child { border: 0; padding-top: 0; }
+.extract .fact { font-weight: 600; line-height: 1.35; }
+.extract blockquote { margin: 0; padding-left: 0.75rem; border-left: 3px solid var(--border); font-style: italic; }
+
 .learn { list-style: none; margin: 0; padding: 0; }
 .learn li { border-top: 1px solid var(--border); }
 .learn li:first-child { border: 0; }
