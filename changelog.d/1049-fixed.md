@@ -1,0 +1,1 @@
+- On your own server, the owner of the server stays the same person after two users are merged or a login is removed, also for the older links without an owner and for the background jobs. An admin who adds a GitHub user that is already there no longer makes a second, empty user. (#1049)

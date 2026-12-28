@@ -25,7 +25,7 @@ public sealed class FoundOptions
 /// A found item never enters the reading queue. A guess makes no item. It also applies the automatic tags, once for each item (D136).
 /// </summary>
 public sealed class FoundItems(
-    ICaptureStore items, IStepStore steps, IContentStore content, IProcessingQueue queue, IKnowledgeStore knowledge, KnowledgeOwner instanceOwner,
+    ICaptureStore items, IStepStore steps, IContentStore content, IProcessingQueue queue, IKnowledgeStore knowledge, FallbackOwner instanceOwner,
     FoundOptions options, TimeProvider time, ILogger<FoundItems> logger) : IHandler
 {
     /// <summary>The <c>client</c> of a found item.</summary>
@@ -161,9 +161,10 @@ public sealed class FoundItems(
     /// <summary>The owners for an item with this stored owner. D98: the items with no owner belong to the instance owner.</summary>
     private (KnowledgeOwner Knowledge, ItemOwner Items, OwnerScope Scope) OwnersOf(ItemOwner? stored)
     {
-        var knowledgeOwner = instanceOwner.For(stored);
+        var fallback = instanceOwner.Current;
+        var knowledgeOwner = fallback.For(stored);
         var owner = new ItemOwner(knowledgeOwner.Provider, knowledgeOwner.UserId);
-        return (knowledgeOwner, owner, new OwnerScope(owner, IncludeUnowned: knowledgeOwner == instanceOwner));
+        return (knowledgeOwner, owner, new OwnerScope(owner, IncludeUnowned: knowledgeOwner == fallback));
     }
 
     private static JsonObject Result(JsonArray found, bool tagsApplied)

@@ -598,6 +598,22 @@ public class TryCommandTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_instance_owner_is_the_user_that_the_login_of_the_setting_points_to()
+    {
+        var users = seed.GetRequiredService<IUserStore>();
+        var now = DateTimeOffset.UtcNow;
+        var person = new ItemOwner("aad", "tid:oid");
+        await users.AddAsync(new AppUser(person.Provider, person.UserId, null, null, UserRole.User, UserStatus.Active, now), Ct);
+        Assert.Equal(LoginChange.Done, await seed.GetRequiredService<IUserLogins>().AddAsync(new UserLogin("github", "42", person, null, now, false), Ct));
+        await AddItemAsync("persons", "https://example.com/persons", "2026-11-27T10:00:00.000Z", person);
+
+        var (exit, output) = await TryAsync(new Claude(), "summarise --item persons");
+
+        Assert.True(exit == 0, output);
+        Assert.Contains("https://example.com/persons", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Items_are_taken_by_newest_topic_or_address()
     {
         var (_, newest) = await TryAsync(new Claude(), "summarise --items newest:1");

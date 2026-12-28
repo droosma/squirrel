@@ -18,7 +18,7 @@ public sealed record UserView(string Provider, string UserId, string? Login, str
 /// (<see cref="RequestGuards.WithApiGuards"/>), so each caller here is an admin.
 /// </summary>
 public sealed class UserEndpoints(IUserStore store, IUserDataStore data, ICaptureStore captures, OwnerPolicy owners, IGitHubUsers gitHub,
-    UserAccess access, LoginEndpoints logins, TimeProvider time, ILogger<UserEndpoints> logger)
+    UserAccess access, LoginEndpoints logins, IUserLogins userLogins, ProvidersOn providersOn, TimeProvider time, ILogger<UserEndpoints> logger)
 {
     public async Task<EndpointResult> ListAsync(CallerIdentity caller, CancellationToken cancellationToken)
     {
@@ -49,11 +49,27 @@ public sealed class UserEndpoints(IUserStore store, IUserDataStore data, ICaptur
             return new EndpointResult(404, new ErrorResponse("unknown-login", "GitHub has no user with this login."));
         }
 
+        var account = new ItemOwner(SquirrelAuth.GitHubProvider, found.Id);
+        var known = await userLogins.FindAsync(account.Provider, account.UserId, await providersOn(), cancellationToken);
+        // Removed as the first login of a user, or held for the instance owner (capture contract v29, "Sign-in").
+        if (known is { Removed: true } && (known.User == account || owners.Setting == account))
+        {
+            return new EndpointResult(409, new ErrorResponse("login-removed", "This GitHub account was removed as a login, so it cannot be added."));
+        }
+
+        var user = known is { Removed: false } ? known.User : account;
+        var now = time.GetUtcNow();
         var added = await store.AddAsync(
-            new AppUser(SquirrelAuth.GitHubProvider, found.Id, found.Login, found.Name, UserRole.User, UserStatus.Active, time.GetUtcNow()), cancellationToken);
+            new AppUser(user.Provider, user.UserId, found.Login, found.Name, UserRole.User, UserStatus.Active, now), cancellationToken);
+        if (known is { Removed: true })
+        {
+            // The removed login of another user becomes the first login of the new one.
+            await userLogins.AddAsync(new UserLogin(account.Provider, account.UserId, account, found.Login, now, false), CancellationToken.None);
+        }
+
         logger.LogInformation("User {CallerProvider}:{CallerId} added {Provider}:{UserId} (new: {New}).",
-            caller.Provider, caller.UserId, SquirrelAuth.GitHubProvider, found.Id, added);
-        return await ChangedAsync(caller, SquirrelAuth.GitHubProvider, found.Id, added ? 201 : 200);
+            caller.Provider, caller.UserId, user.Provider, user.UserId, added);
+        return await ChangedAsync(caller, user.Provider, user.UserId, added ? 201 : 200);
     }
 
     public async Task<EndpointResult> PatchAsync(CallerIdentity caller, string provider, string userId, string body, CancellationToken cancellationToken)

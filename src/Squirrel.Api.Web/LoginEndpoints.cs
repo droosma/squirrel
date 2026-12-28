@@ -352,7 +352,7 @@ public sealed class LoginEndpoints(IUserLogins logins, IUserStore store, IUserDa
 
     /// <summary>A held login: removed, named by the setting of the instance owner, and of a user with another key that is not the caller.</summary>
     private async Task<bool> IsHeldByOtherAsync(ItemOwner account, ItemOwner user, CancellationToken ct) =>
-        owners.InstanceOwner == account
+        owners.Setting == account
         && await logins.StoredAsync(account.Provider, account.UserId, ct) is { Removed: true } stored
         && stored.User != account && stored.User != user;
 

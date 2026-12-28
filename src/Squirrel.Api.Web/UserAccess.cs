@@ -4,13 +4,13 @@ namespace Squirrel.Api.Web;
 
 /// <summary>
 /// Who may use the self-hosted host: the active users of the user table (D113, capture contract v14, "Who has access"), with a session
-/// whose login is not removed (capture contract v29, "Sign-in"). Users and logins are kept in memory and read again every <see cref="Interval"/> (<see cref="UserAccessRefresh"/>). Code that changes a user
+/// whose login is not removed (capture contract v29, "Sign-in"). Users, logins and the user of the instance owner setting are kept in memory and read again every <see cref="Interval"/> (<see cref="UserAccessRefresh"/>). Code that changes a user
 /// calls <see cref="ReloadAsync"/>, so the change counts at once. The first good read fills an empty table from Auth:AllowedUsers (D115).
 /// </summary>
 public sealed class UserAccess(IUserStore store, IUserLogins logins, ProvidersOn providersOn, AllowList setting, OwnerPolicy owner, TimeProvider time, ILogger<UserAccess> logger) : IAccessPolicy
 {
     /// <summary>The time between two reads, and the longest time that one read may take.</summary>
-    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan Interval = OwnerPolicy.FollowInterval;
 
     private sealed record Snapshot(bool Ok, Dictionary<ItemOwner, AppUser> Users, Dictionary<ItemOwner, UserLogin> Logins);
 
@@ -80,6 +80,7 @@ public sealed class UserAccess(IUserStore store, IUserLogins logins, ProvidersOn
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
             var users = await ReadAsync(linked.Token);
             var all = await logins.AllAsync(await providersOn(), linked.Token);
+            await owner.FollowAsync(logins, linked.Token);
             read = new Snapshot(true, users.ToDictionary(u => new ItemOwner(u.Provider, u.UserId)),
                 all.ToDictionary(l => new ItemOwner(l.Provider, l.LoginId)));
             failing = false;

@@ -99,6 +99,11 @@ public static class TryCommand
             var sources = new TrySources(storage.GetRequiredService<ICaptureStore>(), storage.GetRequiredService<IContentStore>(),
                 storage.GetRequiredService<IStepStore>(), storage.GetRequiredService<IKnowledgeStore>(), storage.GetRequiredService<ILearningStore>(),
                 storage.GetRequiredService<IResearchStore>(), storage.GetRequiredService<IProcessingQueue>(), storage.GetRequiredService<IExtractStore>());
+            if (storage.GetService<IUserLogins>() is { } logins)
+            {
+                await environment.Owners.FollowAsync(logins, ct);
+            }
+
             var owner = OwnerOf(arguments, environment.Owners);
             var steps = new TrySteps(sources, environment, new KnowledgeOwner(owner.Provider, owner.UserId), kinds);
             var items = await SelectAsync(arguments, sources, steps, environment.Owners.ScopeFor(new CallerIdentity(owner.Provider, owner.UserId, null)), output, ct);

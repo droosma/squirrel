@@ -8,7 +8,7 @@ namespace Squirrel.Pipeline;
 
 /// <summary>Step learnings (D928; docs/pipeline-contract.md "Step `learnings`").</summary>
 public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKnowledgeStore knowledge, IContentStore content, IStepStore steps,
-    KnowledgeOwner instanceOwner, ClaudeOptions options, IExtractStore extracts, ExtractKinds kinds, ILogger<ItemLearnings> log) : IHandler
+    FallbackOwner instanceOwner, ClaudeOptions options, IExtractStore extracts, ExtractKinds kinds, ILogger<ItemLearnings> log) : IHandler
 {
     public static readonly string CurrentVersion = PromptFile.HandlerVersion(LearningPrompt.Extract, LearningPrompt.Compare, LearningPrompt.Confirm);
 
@@ -64,7 +64,7 @@ public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKno
 
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
-        var owner = instanceOwner.For(context.Item);
+        var owner = instanceOwner.Current.For(context.Item);
         var turn = turns.GetOrAdd(owner, _ => new SemaphoreSlim(1, 1));
         await turn.WaitAsync(cancellationToken);
         var tally = new Tally();
@@ -109,7 +109,7 @@ public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKno
         }
 
         // A merge of users can have moved the item: write for the owner that it has now.
-        owner = instanceOwner.For(hold.Owner);
+        owner = instanceOwner.Current.For(hold.Owner);
 
         var ids = (await learnings.ReplaceForItemAsync(owner, item.Id, entries, cancellationToken)).Ids;
         await extracts.ReplaceAsync(item.Id, ExtractKinds.Facts, facts, LearningPrompt.Extract.Version, cancellationToken);

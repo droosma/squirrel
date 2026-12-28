@@ -108,10 +108,16 @@ public static class WorkerSetup
         services.AddSingleton<IHandler>(sp => new LinkFollow(sp.GetRequiredService<GenericHttpFetch>(), config.GetSection("Follow").Get<FollowOptions>() ?? new FollowOptions()));
         // D99: one instance owner rule (Auth:Owner, falling back to Knowledge:Owner) for the backfill and for the knowledge of items with no owner.
         var ownerPolicy = OwnerPolicy.FromConfiguration(config["Auth:Owner"], config["Knowledge:Owner"]);
-        if (KnowledgeOwner.Parse(config["Knowledge:Owner"]) is not null && ownerPolicy.InstanceOwner is { } instance)
+        // Before every other service that reads the owner: the user that the setting stands for is read at start and then again (capture contract v29).
+        if (services.Any(s => s.ServiceType == typeof(IUserLogins)))
+        {
+            services.AddHostedService<OwnerFollow>();
+        }
+
+        if (KnowledgeOwner.Parse(config["Knowledge:Owner"]) is not null && ownerPolicy.InstanceOwner is not null)
         {
             // Without Knowledge:Owner (provider:userId) there is no distil step (D83).
-            var owner = new KnowledgeOwner(instance.Provider, instance.UserId);
+            var owner = new FallbackOwner(ownerPolicy);
             services.AddSingleton<IHandler>(sp => new KnowledgeDistil(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<IKnowledgeStore>(),
                 owner, sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<IResearchStore>(), sp.GetRequiredService<IProcessingQueue>(),
                 sp.GetRequiredService<ILogger<KnowledgeDistil>>()));

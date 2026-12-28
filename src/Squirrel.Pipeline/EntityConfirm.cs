@@ -6,10 +6,10 @@ using Squirrel.Core;
 namespace Squirrel.Pipeline;
 
 /// <summary>Settings of the confirm step (D92). The Google Books key comes from the environment variable <c>GoogleBooks__ApiKey</c>, never from a file.</summary>
-public sealed class ConfirmOptions(KnowledgeOwner instanceOwner)
+public sealed class ConfirmOptions(FallbackOwner instanceOwner)
 {
     /// <summary>The owner of the knowledge of items without an owner.</summary>
-    public KnowledgeOwner InstanceOwner { get; } = instanceOwner;
+    public FallbackOwner InstanceOwner { get; } = instanceOwner;
 
     public string? GoogleBooksApiKey { get; init; }
 
@@ -185,7 +185,7 @@ public sealed class EntityConfirm(IKnowledgeStore knowledge, IReadOnlyList<IBook
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
         var item = context.Item;
-        var owner = options.InstanceOwner.For(item);
+        var owner = options.InstanceOwner.Current.For(item);
         var results = new JsonArray();
         string? error = null;
         var neighbours = await knowledge.NeighboursAsync(owner, KnowledgeModel.Item, item.Id, 1, cancellationToken);
@@ -210,7 +210,7 @@ public sealed class EntityConfirm(IKnowledgeStore knowledge, IReadOnlyList<IBook
                 // A merge of users during the lookup can have moved the item: write for the owner that it has now.
                 await using (var hold = await knowledge.HoldItemAsync(item.Id, cancellationToken))
                 {
-                    var current = hold is null ? owner : options.InstanceOwner.For(hold.Owner);
+                    var current = hold is null ? owner : options.InstanceOwner.Current.For(hold.Owner);
                     var written = await knowledge.SetEntityCheckAsync(current, entity.Id, url, status, cancellationToken);
                     if (!written && current != owner)
                     {

@@ -129,6 +129,27 @@ public sealed class UserAccessTests
     }
 
     [Fact]
+    public async Task A_failing_read_of_the_logins_keeps_the_last_known_instance_owner_and_says_so_once()
+    {
+        var owners = OwnerPolicy.FromConfiguration("aad:a", null);
+        var access = new UserAccess(store, store, () => Task.FromResult<IReadOnlySet<string>>(new HashSet<string> { "github", "aad" }),
+            AllowList.Parse("github:1"), owners, time, log);
+        await access.ReloadAsync(default);
+        Assert.Equal(new ItemOwner("aad", "a"), owners.InstanceOwner);
+        await store.Inner.AddAsync(new UserLogin("aad", "a", new ItemOwner("github", "1"), null, time.GetUtcNow(), false), default);
+        await access.ReloadAsync(default);
+        Assert.Equal(new ItemOwner("github", "1"), owners.InstanceOwner);
+
+        store.FailLogins = true;
+        await access.ReloadAsync(default);
+        await access.ReloadAsync(default);
+
+        Assert.Equal(new ItemOwner("github", "1"), owners.InstanceOwner);
+        Assert.Equal(new ItemOwner("aad", "a"), owners.Setting);
+        Assert.Single(log.Messages, m => m.Contains("Reading the users failed"));
+    }
+
+    [Fact]
     public async Task A_first_read_that_fails_fills_the_table_at_the_next_read()
     {
         var access = NewAccess("github:1");
