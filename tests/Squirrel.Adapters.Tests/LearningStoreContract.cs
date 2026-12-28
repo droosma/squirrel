@@ -173,6 +173,28 @@ public abstract class LearningStoreContract
     }
 
     [Fact]
+    public async Task A_learning_without_a_source_stays_when_the_user_unticks_it()
+    {
+        await StartAsync();
+        var id = await LearnAsync("a", "one");
+        await Store.SetDoneAsync(Me, id, true, Ct);
+        await ReplaceAsync("a");
+
+        var open = await Store.SetDoneAsync(Me, id, false, Ct);
+        await ReplaceAsync("a");
+
+        Assert.Equal((false, 0, 0), (open!.Done, open.Links, open.Sources));
+        Assert.Equal([id], (await ListAsync(todo: true)).Learnings.Select(l => l.Id));
+        Assert.True((await Store.SetDoneAsync(Me, id, true, Ct))!.Done);
+
+        await Store.SetDoneAsync(Me, id, false, Ct);
+        await ReplaceAsync("a", Entry("one", join: id));
+        await DeleteItemAsync("a");
+
+        Assert.Null(await Store.GetAsync(Me, id, Ct));
+    }
+
+    [Fact]
     public async Task A_delete_of_an_item_takes_a_ticked_learning_that_only_it_had()
     {
         await StartAsync();

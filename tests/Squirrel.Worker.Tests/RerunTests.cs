@@ -398,9 +398,12 @@ public partial class RerunTests : IAsyncLifetime
     [Fact]
     public async Task Own_tags_stay_when_version_2_is_the_first_to_add_tags()
     {
+        claude.Tags = [];
         var reel = await SaveAsync(ReelOne);
+        Assert.Empty(Strings(await GetAsync($"/api/captures/{reel}"), "tags"));
         await ChangeAsync(HttpMethod.Patch, $"/api/captures/{reel}", new { tags = new[] { "mine" } });
 
+        claude.Tags = ["ai"];
         claude.Tools = ["Gatekeeper"];
         await RunVersionTwoAsync(reel);
 
