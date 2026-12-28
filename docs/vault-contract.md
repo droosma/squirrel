@@ -45,7 +45,7 @@ The name is made from the title of a link (`displayTitle`, else `title`, else `u
 6. An empty name is `Untitled`.
 7. When the part before the first dot is `CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9` or `LPT0` to `LPT9`, in any case, a `-` follows that part.
 
-Two names are equal when they are equal without regard to case (`StringComparer.OrdinalIgnoreCase`). A name that is taken gets ` (2)`, then ` (3)`, and so on. `Squirrel` is taken by the start page. Names that notes have already are taken first. New notes then get names folder by folder (`Links`, `Learnings`, `Topics`, `People`, `Names`), and in a folder the oldest node first (`capturedAt` of a link, else `created_at`), then by id. When the folder has a file of this name that Squirrel did not write, the note takes the next number.
+Two names are equal when they are equal without regard to case (`StringComparer.OrdinalIgnoreCase`). A name that is taken gets ` (2)`, then ` (3)`, and so on. `Squirrel` is taken by the start page. Names that notes have already are taken first. New notes then get names folder by folder (`Links`, `Learnings`, `Topics`, `People`, `Names`), and in a folder the oldest node first (`capturedAt` of a link, else `created_at`), then by id. A new note also takes the next number while any folder of the vault (the folder of Squirrel and every folder under it) has a file of this name that Squirrel did not write, without regard to case.
 
 **The first name stays.** When the title, text or name of a node changes, its note keeps its name, so that links and the text of the user stay in place. `aliases` holds the present title, text or name (step 1 applied) when it differs from the name of the note without its number, also when only steps 2 to 7 made the difference. So a text that is cut or changed in the name is whole in the note. Else `aliases` is `[]`.
 
@@ -80,7 +80,7 @@ The text follows the properties without an empty line. Its blocks have one empty
 
 **Extract kinds** (`ExtractKinds`) become a property and a section by their entry in the list. The property (`NoteProperty`) holds the texts of the entries as quoted values, after `names`; the section is `## <Label>` with `- text` (`- text: detail` with a detail) and the quote as `  > `. Kinds are in the order of the list, entries in the order of their `position`. A kind with no entry has no property and no section.
 
-**Text from pages, models and users** (the note, summary, `why`, `how`, quote, digest and extract entries) must break no link, no property and not the line. CR and CRLF become LF, a tab becomes a space, and other control characters are removed. Lines are trimmed at the end, and more than one empty line becomes one. Only the note and the summary keep their line ends; the others are one line. A URL is `http://` or `https://`, in any case, and all that follows up to white space, `<` or `>`. Then, outside a URL, each `\`, backtick, `[`, `]`, `#`, `<`, `$` and `~`, and each `%` that is next to another `%`, gets a `\` in front. A URL gets no `\`: `#` and `~` stay, each `[`, `]`, backtick, `$` and `\` is written `%5B`, `%5D`, `%60`, `%24` and `%5C`, and each `%` that is next to another `%` is written `%25`. A line of only `-`, `=`, `*`, `_` and spaces gets a `\` in front.
+**Text from pages, models and users** (the note, summary, `why`, `how`, quote, digest and extract entries) must break no link, no property and not the line. CR and CRLF become LF, a tab becomes a space, and other control characters are removed. Lines are trimmed at the end, and more than one empty line becomes one. Only the note and the summary keep their line ends; the others are one line. A URL is `http://` or `https://`, in any case, and all that follows up to white space, `<` or `>`. Then, outside a URL, each `\`, backtick, `[`, `]`, `#`, `<`, `$` and `~`, and each `%` that is next to another `%`, gets a `\` in front. A URL gets no `\`: `#` and `~` stay, each `[`, `]`, backtick, `$` and `\` is written `%5B`, `%5D`, `%60`, `%24` and `%5C`. Then each `%` of the URL itself that stands next to a `%` in that result is written `%25`, so `%[` gives `%25%5B`. A line of only `-`, `=`, `*`, `_` and spaces gets a `\` in front.
 
 ## The line
 
@@ -92,6 +92,15 @@ A new note is its own part (properties and text, then one empty line), the line,
 
 A write keeps everything from the start of the line to the end of the file, byte for byte, and replaces everything above it. The line is the first line of the file that equals the line above after spaces, tabs and CR are removed at both ends. So a text that the user adds above the line is lost, and a second copy of the line is text of the user.
 
+**Each write of an existing note** has these steps, without exception. This holds for each new part above the line, for a `gone` note and for a delete:
+
+1. Read the file with its ETag.
+2. Without the line, the note is `yours`: stop.
+3. Take the bytes from the line to the end, and make the note.
+4. Upload it, or delete the file, with `If-Match` on the ETag of step 1.
+
+When OneDrive refuses step 4 because the file changed, start again at step 1, at most 3 times; then leave the note for the next run. No stored value is a reason to skip the read.
+
 **The user wrote in a note** when, after the line, a line is neither empty nor `## My notes`.
 
 ## States
@@ -102,7 +111,7 @@ A write keeps everything from the start of the line to the end of the file, byte
 | `yours` | The line is gone | It writes nothing and does not delete the note. It looks again when it next has something to write: with the line back, the note is `synced` |
 | `gone` | The node is gone (a deleted link or topic, a learning that joined another one, an entity that no longer gets a note) and the user wrote in the note | It adds one line, as the first line of the text, and does not write the note again |
 
-A note without the line is `yours`, also when its node is gone: Squirrel looks for the line first, and leaves such a note alone. When the node is gone, the note has the line and the user did not write in it, Squirrel deletes the note (OneDrive keeps it in its recycle bin). When the user deletes a note, Squirrel writes it again only after its node changes. A node that comes back makes its `gone` note `synced`.
+A note without the line is `yours`, also when its node is gone: Squirrel looks for the line first, and leaves such a note alone. When the node is gone, the note has the line and the user did not write in it, Squirrel deletes the note (OneDrive keeps it in its recycle bin). When the user deletes a note, Squirrel writes it again only after its own content changes; a new name of a linked note is not such a change (pipeline contract, "Vault sync"). A node that comes back makes its `gone` note `synced`.
 
 The added line of a `gone` note has its own empty line after it. `<word>` is `link`, `learning`, `topic` or `name` (also for a creator):
 
