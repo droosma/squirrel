@@ -26,7 +26,7 @@ The notes are in the folder of Squirrel in the OneDrive of the user (`Apps/Squir
 | `Names` | Each other entity | `name` | `entity`, the entity id |
 
 - An entity gets a note only when it joins two links or made one.
-- Entities with one name (names compared as "Names of notes" says) are one note, with the links of all of them. These links count together, also for the rule above. The note is a creator when one of the entities made a link. Its node is the oldest creator, else the oldest entity (`created_at`, then id). An entity that was merged into another one counts as that one.
+- Entities whose names are equal after step 1 of "Names of notes", without regard to case, are one note, with the links of all of them. These links count together, also for the rule above. The note is a creator when one of the entities made a link. Its node is the oldest creator, else the oldest entity (`created_at`, then id). An entity that was merged into another one counts as that one. So `C#` and `C` are two notes: `C` and `C (2)`.
 - When the node of such a note changes (another entity of the name makes a link, or the entity of the node is deleted or merged), the note goes over to the new node. It keeps its folder, name, OneDrive id and the text of the user: it is not `gone`, and no second note is made. When the new node has a note already, that note stays and the other one is a note whose node is gone. When more than one note can go over, the note of the oldest entity does.
 - Notes for research and asks are not written.
 - A note never moves: its folder and name are those of its first write, also when an entity of `Names` becomes a creator. Its properties and text follow the graph.
@@ -48,12 +48,13 @@ The name is made from the title of a link (`displayTitle`, else `title`, else `u
 3. Each of `" * : < > ? / \ |` (OneDrive refuses them), each of `# ^ [ ]` and the backtick (they break a link in Obsidian), and each `%` that is next to another `%` becomes `-`.
 4. Spaces and dots at both ends and `~` at the start are removed.
 5. The name is cut to at most 110 UTF-16 code units and at most 200 bytes of UTF-8, never inside a character. Then spaces, dots and `-` at the end are removed.
-6. An empty name is `Untitled`.
-7. When the part before the first dot is `CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9` or `LPT0` to `LPT9`, in any case, a `-` follows that part.
+6. When the name ends in a dot followed by 1 to 8 letters or digits, at least one of them a letter, that dot becomes `-`: Obsidian reads such a link as the name of a file. So `CLAUDE.md` gives `CLAUDE-md` and `Node.js` gives `Node-js`.
+7. An empty name is `Untitled`.
+8. When the part before the first dot is `CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9` or `LPT0` to `LPT9`, in any case, a `-` follows that part.
 
 Two names are equal when they are equal without regard to case (`StringComparer.OrdinalIgnoreCase`). A name that is taken gets ` (2)`, then ` (3)`, and so on. `Squirrel` is taken by the start page. Names that notes have already are taken first. New notes then get names folder by folder (`Links`, `Learnings`, `Topics`, `People`, `Names`), and in a folder the oldest node first (`capturedAt` of a link, else `created_at`), then by id. A new note also takes the next number while any folder of the vault (the folder of Squirrel and every folder under it) has a file of this name that Squirrel did not write, without regard to case.
 
-**The first name stays.** When the title, text or name of a node changes, its note keeps its name, so that links and the text of the user stay in place. `aliases` holds the present title, text or name (step 1 applied) when it differs from the name of the note without its number, also when only steps 2 to 7 made the difference. So a text that is cut or changed in the name is whole in the note. Else `aliases` is `[]`.
+**The first name stays.** When the title, text or name of a node changes, its note keeps its name, so that links and the text of the user stay in place. `aliases` holds the present title, text or name (step 1 applied) when it differs from the name of the note without its number, also when only steps 2 to 8 made the difference. So a text that is cut or changed in the name is whole in the note. Else `aliases` is `[]`.
 
 A note that the user moves or renames is found by its id in OneDrive. Its new name is kept. A rename alone starts no write: Squirrel reads the present names when it next has a note to write, and then also writes each note that links to the renamed one, with the new name (pipeline contract, "Vault sync").
 
@@ -86,7 +87,7 @@ The text follows the properties without an empty line. Its blocks have one empty
 
 **Extract kinds** (`ExtractKinds`) become a property and a section by their entry in the list. The property (`NoteProperty`) holds the texts of the entries as quoted values, after `names`; the section is `## <Label>` with `- text` (`- text: detail` with a detail) and the quote as `  > `. Kinds are in the order of the list, entries in the order of their `position`. A kind with no entry has no property and no section.
 
-**Text from pages, models and users** (the note, summary, `why`, `how`, quote, digest and extract entries) must break no link, no property and not the line. CR and CRLF become LF, a tab becomes a space, and other control characters are removed. Lines are trimmed at the end, and more than one empty line becomes one. Only the note and the summary keep their line ends; the others are one line. A URL is `http://` or `https://`, in any case, and all that follows up to white space, `<` or `>`. Then, outside a URL, each `\`, backtick, `[`, `]`, `#`, `<`, `$` and `~`, and each `%` that is next to another `%`, gets a `\` in front. A URL gets no `\`: `#` and `~` stay, each `[`, `]`, backtick, `$` and `\` is written `%5B`, `%5D`, `%60`, `%24` and `%5C`. Then each `%` of the URL itself that stands next to a `%` in that result is written `%25`, so `%[` gives `%25%5B`. A line of only `-`, `=`, `*`, `_` and spaces gets a `\` in front.
+**Text from pages, models and users** (the note, summary, `why`, `how`, quote, digest and extract entries) must break no link, no property and not the line. CR and CRLF become LF, a tab becomes a space, and other control characters are removed. Lines are trimmed at the end, and more than one empty line becomes one. Only the note and the summary keep their line ends; the others are one line, with a space for each line end. An empty line in a quote is `>`, without a space after it. A URL is `http://` or `https://`, in any case, and all that follows up to white space, `<` or `>`. Then, outside a URL, each `\`, backtick, `[`, `]`, `#`, `<`, `$` and `~`, and each `%` that is next to another `%`, gets a `\` in front. A URL gets no `\`: `#` and `~` stay, each `[`, `]`, backtick, `$` and `\` is written `%5B`, `%5D`, `%60`, `%24` and `%5C`. Then each `%` of the URL itself that stands next to a `%` in that result is written `%25`, so `%[` gives `%25%5B`. A line of only `-`, `=`, `*`, `_` and spaces gets a `\` in front.
 
 ## The line
 
@@ -133,13 +134,16 @@ The graph, of one user:
 
 | Node | Values |
 |---|---|
-| Item `10000000-0000-4000-8000-000000000001` | `instagram`, `https://www.instagram.com/reel/EXAMPLE1/`, title `Aiden Johnston on rules that Claude cannot skip`, `capturedAt` `2026-12-19T10:00:00.000Z`, note `Try the hook idea: https://example.com/hooks#stop-hook`, summary `A reel about an article on hooks in Claude Code.`, tags `ai-coding`, `claude code` |
+| Item `10000000-0000-4000-8000-000000000001` | `instagram`, `https://www.instagram.com/reel/EXAMPLE1/`, title `Aiden Johnston on rules that Claude cannot skip`, `capturedAt` `2026-12-19T10:00:00.000Z`, note of two paragraphs `Try the hook idea: https://example.com/hooks#stop-hook` and `Then remove the rule from the instructions.`, summary of two paragraphs `A reel about an article on hooks in Claude Code.` and `It shows one rule that became a hook.`, tags `ai-coding`, `claude code` |
 | Item `10000000-0000-4000-8000-000000000002` | `web`, `https://example.com/rethinking-claude-code`, title `Rethinking Claude Code best practices`, `capturedAt` `2026-12-19T09:00:00.000Z`, no note, summary `The author moves rules from the instructions into hooks.`, tags `ai-coding` |
+| Extract `facts` ("Facts and numbers") of item 2 | Text `3 of 10 rules became hooks`, detail `The author counted them in one repository.`, quote of two lines `Three of the ten rules are hooks now.` and `The others stayed text.` |
 | Edge `mentions` | Item 1 to item 2 |
 | Learning `20000000-0000-4000-8000-000000000001` | `Enforce hard rules with deterministic mechanisms`; why `A written instruction can be forgotten; a hook cannot.`; how `Add a deny rule or a Stop hook that runs the check.`; not ticked; sources: item 2 (original, quote `If a rule must always hold, make it a hook.`) and item 1 (no quote) |
 | Topic `30000000-0000-4000-8000-000000000001` | `agentic-os`, digest `How to set up the place that an agent works in.`, items 1 and 2 |
 | Entity `40000000-0000-4000-8000-000000000001` | `person`, `Aiden Johnston`, no URL, `created-by` of item 1 |
 | Entity `40000000-0000-4000-8000-000000000002` | `project`, `Claude Code`, `https://github.com/anthropics/claude-code`, named by items 1 and 2 |
+| Entity `40000000-0000-4000-8000-000000000003` | `concept`, `CLAUDE.md`, no URL, named by items 1 and 2 |
+| Entity `40000000-0000-4000-8000-000000000004` | `project`, `Node.js`, no URL, named by items 1 and 2 |
 
 ### `Links/Aiden Johnston on rules that Claude cannot skip.md`
 
@@ -154,15 +158,19 @@ talks_about: ["[[Rethinking Claude Code best practices]]"]
 found_through: []
 topics: ["[[agentic-os]]"]
 learnings: ["[[Enforce hard rules with deterministic mechanisms]]"]
-names: ["[[Claude Code]]"]
+names: ["[[CLAUDE-md]]", "[[Claude Code]]", "[[Node-js]]"]
 saved: 2026-12-19
 tags: [ai-coding, claude-code]
 aliases: []
 squirrel_id: "10000000-0000-4000-8000-000000000001"
 ---
 > Try the hook idea: https://example.com/hooks#stop-hook
+>
+> Then remove the rule from the instructions.
 
 A reel about an article on hooks in Claude Code.
+
+It shows one rule that became a hook.
 
 ## It talks about
 - [[Rethinking Claude Code best practices]]
@@ -174,7 +182,7 @@ A reel about an article on hooks in Claude Code.
 
 **Topics:** [[agentic-os]]
 
-**Names:** [[Claude Code]]
+**Names:** [[CLAUDE-md]], [[Claude Code]], [[Node-js]]
 
 %% Squirrel writes everything above this line. What you write below it stays. %%
 
@@ -194,7 +202,8 @@ talks_about: []
 found_through: ["[[Aiden Johnston on rules that Claude cannot skip]]"]
 topics: ["[[agentic-os]]"]
 learnings: ["[[Enforce hard rules with deterministic mechanisms]]"]
-names: ["[[Claude Code]]"]
+names: ["[[CLAUDE-md]]", "[[Claude Code]]", "[[Node-js]]"]
+facts: ["3 of 10 rules became hooks"]
 saved: 2026-12-19
 tags: [ai-coding]
 aliases: []
@@ -208,9 +217,13 @@ The author moves rules from the instructions into hooks.
 ## What you can learn
 - [[Enforce hard rules with deterministic mechanisms]]: A written instruction can be forgotten; a hook cannot.
 
+## Facts and numbers
+- 3 of 10 rules became hooks: The author counted them in one repository.
+  > Three of the ten rules are hooks now. The others stayed text.
+
 **Topics:** [[agentic-os]]
 
-**Names:** [[Claude Code]]
+**Names:** [[CLAUDE-md]], [[Claude Code]], [[Node-js]]
 
 %% Squirrel writes everything above this line. What you write below it stays. %%
 
@@ -310,6 +323,46 @@ squirrel_id: "40000000-0000-4000-8000-000000000002"
 
 ```
 
+### `Names/CLAUDE-md.md`
+
+```markdown
+---
+squirrel: name
+kind: concept
+in_links: ["[[Aiden Johnston on rules that Claude cannot skip]]", "[[Rethinking Claude Code best practices]]"]
+aliases: ["CLAUDE.md"]
+squirrel_id: "40000000-0000-4000-8000-000000000003"
+---
+## In your links
+- [[Aiden Johnston on rules that Claude cannot skip]]
+- [[Rethinking Claude Code best practices]]
+
+%% Squirrel writes everything above this line. What you write below it stays. %%
+
+## My notes
+
+```
+
+### `Names/Node-js.md`
+
+```markdown
+---
+squirrel: name
+kind: project
+in_links: ["[[Aiden Johnston on rules that Claude cannot skip]]", "[[Rethinking Claude Code best practices]]"]
+aliases: ["Node.js"]
+squirrel_id: "40000000-0000-4000-8000-000000000004"
+---
+## In your links
+- [[Aiden Johnston on rules that Claude cannot skip]]
+- [[Rethinking Claude Code best practices]]
+
+%% Squirrel writes everything above this line. What you write below it stays. %%
+
+## My notes
+
+```
+
 ### `Squirrel.md`
 
 ```markdown
@@ -348,7 +401,8 @@ talks_about: []
 found_through: ["[[Aiden Johnston on rules that Claude cannot skip]]"]
 topics: ["[[agentic-os]]"]
 learnings: ["[[Enforce hard rules with deterministic mechanisms]]"]
-names: ["[[Claude Code]]"]
+names: ["[[CLAUDE-md]]", "[[Claude Code]]", "[[Node-js]]"]
+facts: ["3 of 10 rules became hooks"]
 saved: 2026-12-19
 tags: [ai-coding]
 aliases: []
@@ -364,9 +418,13 @@ The author moves rules from the instructions into hooks.
 ## What you can learn
 - [[Enforce hard rules with deterministic mechanisms]]: A written instruction can be forgotten; a hook cannot.
 
+## Facts and numbers
+- 3 of 10 rules became hooks: The author counted them in one repository.
+  > Three of the ten rules are hooks now. The others stayed text.
+
 **Topics:** [[agentic-os]]
 
-**Names:** [[Claude Code]]
+**Names:** [[CLAUDE-md]], [[Claude Code]], [[Node-js]]
 
 %% Squirrel writes everything above this line. What you write below it stays. %%
 
