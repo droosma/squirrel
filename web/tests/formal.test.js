@@ -1,8 +1,8 @@
-// formal/check.sh with a fake Java and a fake jar, and the CI filter that starts it (#1082).
+// formal/check.sh with a fake Java, a fake Docker and a fake jar, and the CI filter that starts it (#1082).
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -37,7 +37,7 @@ State 3: <Overwrite line 10, col 1 to line 10, col 20 of module M>
 `;
 
 // `settings` maps a case to what the fake TLC prints and its exit code.
-function check(settings, { jar = 'jar', args = [] } = {}) {
+function check(settings, { jar = 'jar', args = [], java = '21.0.1', docker = true, path = process.env.PATH } = {}) {
   const dir = temp();
   const sha = createHash('sha256').update('jar').digest('hex');
   write(join(dir, 'formal/check.sh'), script.replace(/^sha=.*$/m, `sha=${sha}`), 0o755);
@@ -47,18 +47,27 @@ function check(settings, { jar = 'jar', args = [] } = {}) {
     write(join(dir, `out/M.${name}.cfg`), output);
     write(join(dir, `out/M.${name}.cfg.status`), String(status));
   }
-  write(join(dir, 'bin/java'), `#!/usr/bin/env bash
-if [ "$1" = -version ]; then echo 'openjdk version "21.0.1"' >&2; exit 0; fi
-while [ "$1" != -config ]; do shift; done
+  const tlc = `while [ "$1" != -config ]; do shift; done
 cat "${dir}/out/$2"
 exit "$(cat "${dir}/out/$2.status")"
-`, 0o755);
-  write(join(dir, 'cache/tla2tools-1.8.0.jar'), jar);
+`;
+  write(join(dir, 'bin/java'), `#!/usr/bin/env bash
+if [ "$1" = -version ]; then echo 'openjdk version "${java}"' >&2; exit 0; fi
+${tlc}`, 0o755);
+  if (docker) {
+    write(join(dir, 'bin/docker'), `#!/usr/bin/env bash
+printf '%s\\n' "$@" >"${dir}/docker-args"
+${tlc}`, 0o755);
+  }
+  const cached = join(dir, `cache/tla2tools-${/^version=(.*)$/m.exec(script)[1]}.jar`);
+  write(cached, jar);
   const run = spawnSync('bash', [join(dir, 'formal/check.sh'), ...args], {
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, TLA_CACHE: join(dir, 'cache') },
+    env: { ...process.env, PATH: `${join(dir, 'bin')}:${path}`, TLA_CACHE: join(dir, 'cache') },
   });
-  return { status: run.status, out: run.stdout + run.stderr };
+  const recorded = join(dir, 'docker-args');
+  const dockerArgs = existsSync(recorded) ? readFileSync(recorded, 'utf8').trimEnd().split('\n') : null;
+  return { status: run.status, out: run.stdout + run.stderr, dir, jar: cached, dockerArgs };
 }
 
 test('a rule that holds and a planted fault that is found pass, with the steps in words', () => {
@@ -84,7 +93,7 @@ test('a planted fault that is not found fails the check', () => {
 test('a planted fault that breaks another rule fails the check', () => {
   const run = check({ 'planted-Kept': [breaks('Other'), 12] });
   assert.equal(run.status, 1, run.out);
-  assert.match(run.out, /FAULT: expected Kept to break, but Other broke/);
+  assert.match(run.out, /FAULT: expected Kept to break, but Other broke$/m);
 });
 
 test('a model that TLC cannot run fails the check and shows why', () => {
@@ -93,10 +102,44 @@ test('a model that TLC cannot run fails the check and shows why', () => {
   assert.match(run.out, /FAULT: TLC stopped \(exit 150\)\nParse error/);
 });
 
+test('a planted fault with a model that TLC cannot run names the exit code', () => {
+  const run = check({ 'planted-Kept': ['Parse error in module M\n', 150] });
+  assert.equal(run.status, 1, run.out);
+  assert.match(run.out, /FAULT: expected Kept to break, but TLC stopped \(exit 150\)$/m);
+});
+
+test('Java 17 or later runs TLC without Docker', () => {
+  const run = check({ today: [passes, 0] }, { java: '17.0.1' });
+  assert.equal(run.status, 0, run.out);
+  assert.equal(run.dockerArgs, null);
+});
+
+test('an older Java runs TLC in Docker, with the model and the jar read only', () => {
+  const run = check({ today: [passes, 0] }, { java: '11.0.2' });
+  assert.equal(run.status, 0, run.out);
+  assert.match(run.out, /^M\.today: 7 situations, \d+ s, ok$/m);
+  const image = /^image=(.*)$/m.exec(script)[1];
+  assert.deepEqual(run.dockerArgs, [
+    'run', '--rm', '--network', 'none', '--user', `${process.getuid()}:${process.getgid()}`, '-w', '/formal',
+    '-v', `${join(run.dir, 'formal')}:/formal:ro`, '-v', `${run.jar}:/tla2tools.jar:ro`, image,
+    'java', '-XX:+UseParallelGC', '-cp', '/tla2tools.jar', 'tlc2.TLC', '-metadir', '/tmp/states', '-config', 'M.today.cfg', 'M.tla',
+  ]);
+});
+
+test('an older Java without Docker stops with a clear text', () => {
+  const tools = temp();
+  for (const name of ['bash', 'cat', 'cut', 'dirname', 'head', 'mkdir', 'mktemp', 'rm', 'sed', 'sha256sum']) {
+    symlinkSync(execFileSync('bash', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim(), join(tools, name));
+  }
+  const run = check({ today: [passes, 0] }, { java: '11.0.2', docker: false, path: tools });
+  assert.equal(run.status, 1, run.out);
+  assert.match(run.out, /needs Java 17 or later, or Docker/);
+});
+
 test('a changed jar stops with a clear text', () => {
   const run = check({ today: [passes, 0] }, { jar: 'other' });
   assert.equal(run.status, 1, run.out);
-  assert.match(run.out, /is not tla2tools\.jar 1\.8\.0: its SHA-256 is [0-9a-f]{64}, expected/);
+  assert.match(run.out, /is not tla2tools\.jar 1\.7\.4: its SHA-256 is [0-9a-f]{64}, expected/);
   assert.doesNotMatch(run.out, /situations/);
 });
 
