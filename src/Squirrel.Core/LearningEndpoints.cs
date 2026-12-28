@@ -8,7 +8,7 @@ public sealed record LearningView(string Id, string Text, string Why, string? Ho
     public static LearningView From(Learning l) => new(l.Id, l.Text, l.Why, l.How, l.Links, l.Sources, l.Done, l.CreatedAt);
 }
 
-public sealed record LearningListResponse(IReadOnlyList<LearningView> Learnings, int Total, int Done, string? ContinuationToken);
+public sealed record LearningListResponse(IReadOnlyList<LearningView> Learnings, int Total, int Done, int Links, string? ContinuationToken);
 
 public sealed record LearningSourceView(string ItemId, string? Title, string Url, string SourceType, string? Creator, string Text, string? Quote, bool Original, string? About);
 
@@ -40,7 +40,7 @@ public sealed class LearningEndpoints(ILearningStore learnings, IKnowledgeStore 
         try
         {
             var page = await learnings.ListAsync(Owner(caller!), new LearningQuery(sort, todo == "true", topicId, First("continuationToken")), ct);
-            return new EndpointResult(200, new LearningListResponse([.. page.Learnings.Select(LearningView.From)], page.Total, page.Done, page.ContinuationToken));
+            return new EndpointResult(200, new LearningListResponse([.. page.Learnings.Select(LearningView.From)], page.Total, page.Done, page.Links, page.ContinuationToken));
         }
         catch (InvalidContinuationTokenException)
         {

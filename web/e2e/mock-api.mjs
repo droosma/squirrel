@@ -383,6 +383,7 @@ export function createMockApi() {
       (sort === 'heard' ? b.sources - a.sources || b.links - a.links : 0) || b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? -1 : 1));
     return send(res, 200, {
       learnings: rows.slice(start, start + 50), total: all.length, done: all.filter((l) => l.done).length,
+      links: new Set(all.flatMap((l) => l.sources.map((s) => s.itemId))).size,
       continuationToken: rows.length > start + 50 ? `${start + 50}|${bound}` : null,
     });
   }

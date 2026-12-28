@@ -91,7 +91,7 @@ async function explain(res) {
 }
 
 function count() {
-  if (totals) $('count').textContent = countWords(totals.total, totals.done, topic);
+  if (totals) $('count').textContent = countWords(totals.total, totals.done, topic, totals.links);
 }
 
 function take(data) {

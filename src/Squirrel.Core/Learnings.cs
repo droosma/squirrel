@@ -23,7 +23,7 @@ public static class LearningSorts
 
 public sealed record LearningQuery(string Sort, bool Todo, string? TopicId, string? ContinuationToken);
 
-public sealed record LearningPage(IReadOnlyList<Learning> Learnings, int Total, int Done, string? ContinuationToken)
+public sealed record LearningPage(IReadOnlyList<Learning> Learnings, int Total, int Done, int Links, string? ContinuationToken)
 {
     public const int Size = 50;
 }

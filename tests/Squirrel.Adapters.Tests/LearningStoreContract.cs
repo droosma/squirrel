@@ -523,9 +523,25 @@ public abstract class LearningStoreContract
         var filtered = await ListAsync(topicId: topic);
         Assert.Equal([twice, oldest], filtered.Learnings.Select(l => l.Id));
         Assert.Equal((2, 1), (filtered.Total, filtered.Done));
+        Assert.Equal((6, 6, 3), ((await ListAsync()).Links, todo.Links, filtered.Links));
         Assert.Empty((await ListAsync(topicId: "unknown")).Learnings);
+        Assert.Equal(0, (await ListAsync(topicId: "unknown")).Links);
         Assert.False((await Store.SetDoneAsync(Me, oldest, false, Ct))!.Done);
         Assert.Equal(0, (await ListAsync()).Done);
+    }
+
+    [Fact]
+    public async Task The_list_counts_each_item_with_a_learning_once()
+    {
+        await StartAsync();
+        var shared = await LearnAsync("a", "shared");
+        await ReplaceAsync("a", Entry("shared", join: shared), Entry("second", 1));
+        await LearnAsync("b", "shared", join: shared);
+        await ItemAsync("empty");
+
+        Assert.Equal((2, 2), ((await ListAsync()).Total, (await ListAsync()).Links));
+        await DeleteItemAsync("b");
+        Assert.Equal((2, 1), ((await ListAsync()).Total, (await ListAsync()).Links));
     }
 
     [Theory]

@@ -141,7 +141,9 @@ public sealed class InMemoryLearningStore : ILearningStore
             var mentions = Mentions(owner);
             var inTopic = query.TopicId is null ? null : knowledge.LinksOf(owner, "item-topic")
                 .Where(l => l.ToId == query.TopicId).Select(l => l.FromId).ToHashSet(StringComparer.Ordinal);
-            var all = Owned(owner).Where(l => inTopic is null || l.Sources.Keys.Any(inTopic.Contains)).Select(l => ToLearning(l, mentions)).ToList();
+            var counted = Owned(owner).Where(l => inTopic is null || l.Sources.Keys.Any(inTopic.Contains)).ToList();
+            var links = counted.SelectMany(l => l.Sources.Keys).Distinct(StringComparer.Ordinal).Count();
+            var all = counted.Select(l => ToLearning(l, mentions)).ToList();
 
             var newest = query.Sort == LearningSorts.Newest;
             var order = Comparer<(int Sources, int Links, string CreatedAt, string Id)>.Create((x, y) =>
@@ -163,7 +165,7 @@ public sealed class InMemoryLearningStore : ILearningStore
             var found = rows.Take(LearningPage.Size + 1).ToList();
             var page = found.Take(LearningPage.Size).ToList();
             var next = found.Count > page.Count ? KeysetToken.Encode(query, page[^1].Sources, page[^1].Links, page[^1].CreatedAt, page[^1].Id) : null;
-            return new LearningPage(page, all.Count, all.Count(l => l.Done), next);
+            return new LearningPage(page, all.Count, all.Count(l => l.Done), links, next);
         });
 
     public Task<LearningDetail?> GetAsync(KnowledgeOwner owner, string id, CancellationToken ct) =>

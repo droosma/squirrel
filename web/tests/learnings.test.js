@@ -125,9 +125,10 @@ test('the list of all learnings: the filter and the topic are in the address and
 });
 
 test('the words of the list: counts, ticks, the topic and the two empty lists', () => {
-  assert.equal(countWords(1, 0, null), '1 learning.');
-  assert.equal(countWords(9, 2, 'Agents'), '9 learnings in “Agents”. You do 2 of them.');
-  assert.equal(countWords(0, 0, ''), '0 learnings in this topic.');
+  assert.equal(countWords(1, 0, null, 1), '1 learning from 1 link.');
+  assert.equal(countWords(9, 2, 'Agents', 4), '9 learnings in “Agents” from 4 links. You do 2 of them.');
+  assert.equal(countWords(9, 0, null, 4), '9 learnings from 4 links.');
+  assert.equal(countWords(0, 0, '', 0), '0 learnings in this topic.');
   assert.match(emptyWords(0), /next link that you save\. Older links follow by themselves/);
   assert.equal(emptyWords(3), 'You do all of them.');
 });

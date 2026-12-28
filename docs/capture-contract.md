@@ -1,10 +1,14 @@
-# Capture contract v25
+# Capture contract v26
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v26
+
+The answer of `GET /api/learnings` has a new field `links`: from how many items the learnings come. It is additive: no field, status or route of v25 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only (D47).
 
 ## What is new in v25
 
@@ -60,10 +64,10 @@ Response 200:
 
 ```json
 { "learnings": [ { "id": "…", "text": "…", "why": "…", "how": null, "links": 2, "sources": 2, "done": false, "createdAt": "…" } ],
-  "total": 42, "done": 7, "continuationToken": null }
+  "total": 42, "done": 7, "links": 19, "continuationToken": null }
 ```
 
-A page holds at most 50 learnings. `total` is the number of learnings of the caller (in the topic, with `topicId`), and `done` is how many of those are ticked. Neither depends on `todo`, `sort` or the page. A null `continuationToken` means that there are no more.
+A page holds at most 50 learnings. `total` is the number of learnings of the caller (in the topic, with `topicId`), and `done` is how many of those are ticked. **(v26)** `links` is the number of distinct items that are a source of at least one of those `total` learnings. An item with more than one learning counts once. With `topicId`, a source outside the topic counts too, when its learning is in the topic. None of the three depends on `todo`, `sort` or the page. A null `continuationToken` means that there are no more.
 
 | Status | When | Body |
 |---|---|---|
