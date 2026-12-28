@@ -1296,7 +1296,7 @@ GET /api/users
 
 Adds a GitHub user by name. Body: `{ "login": "<GitHub login>" }`. The server looks up the public GitHub user and stores its numeric id as `userId`. A login that does not match `^[A-Za-z0-9-]{1,39}$` is unknown, and the server does not send it to GitHub. An organisation is not a user. A Microsoft user cannot be looked up by name: that user signs in and asks for access.
 
-**(v29)** When the GitHub account is a login of a user, that user is the known user. When the account was removed as a login and a user has its `(provider, userId)` as key, the call answers 409 `login-removed` and changes nothing. A removed login that is not the key of a user does not block: the call makes a new user and forgets the removed login.
+**(v29)** When the GitHub account signs in as a user ("Sign-in" of "Logins of a user"), that user is the known user. When the account is a removed login that is the first login of a user, or a held login, and no user of rule 4 has its key, the call answers 409 `login-removed` and changes nothing. Another removed login does not block: the call makes a new user, and the stored login becomes its first login, not removed. The row keeps `sessions_ended_at`.
 
 A new user is `active` with `role` `user`. A known user keeps the role; `requested` and `declined` become `active`; `active` and `blocked` stay as they are.
 
@@ -1308,7 +1308,7 @@ A new user is `active` with `role` `user`. A known user keeps the role; `request
 | 401 | Not logged in | none |
 | 403 | No access, or not an admin; or the request is from another site | none; or `forbidden-origin` |
 | 404 | GitHub has no user with this login | `{ "error": "unknown-login", "message": "<text>" }` |
-| 409 | **(v29)** The account was removed as the first login of a user | `{ "error": "login-removed", "message": "<text>" }` |
+| 409 | **(v29)** The account was removed as the first login of a user, or it is a held login | `{ "error": "login-removed", "message": "<text>" }` |
 | 503 | GitHub cannot be reached or does not give a usable answer (also its rate limit). Nothing is stored. | `{ "error": "github-unavailable", "message": "<text>" }` |
 
 ```
@@ -1400,13 +1400,15 @@ The server looks up the login that the provider returns, and the session is a se
 1. A stored login points to its user. When that user has no row, the server deletes the login and goes on as if it was not there.
 2. An account that is not stored as a login is its own user: the user with that key, else a stranger. So a user without a stored login has its key as its login.
 3. A removed login gives a session without access.
-4. A release before v29 can make a user for an account that is a login of another user ("Going back one release"). That account then signs in as its own user, and the login does not count: it is not listed and it is not a way to sign in. When the other user has no other login with a provider that is on, the login counts and the server ignores the own row, so no user is locked out.
+4. A release before v29 can make a user for an account that is a stored login of another user, removed or not ("Going back one release"). That account then signs in as its own user: this rule wins over rule 3, and `sessions_ended_at` still applies. The stored login of the other user does not count: it is not listed and it is not a way to sign in. When the other user adds another login of that provider, the stored login is marked removed. The own user has its key as its login, and cannot remove it while the stored login points to another user. One exception, only for a login that is not removed: when the other user has no other login with a provider that is on, the login counts and the server ignores the own row, so no user is locked out.
 
 The user of a session is the user that its login points to now, not the one at the time of sign-in. A session from before v29 has its own key as its login. A change of a login applies from the next request. An open live socket of a session that lost access closes with code 1008. When the server cannot read the logins, nobody has access until a read succeeds.
 
 A sign-in stores the name of the provider with the login. It fills the `login` of the user row only for the first login ("First fill"). A sign-in with a setup ticket uses the same lookup. A removed login that signs in with a valid setup ticket is restored for its user, and another login of that provider of that user is removed.
 
-**The instance owner.** A setting that names the instance owner (`Auth:Owner`, `Knowledge:Owner`, the stored `instanceOwner`) names the user with that key. When no user has that key, it names the user that the login with that `provider:userId` points to, removed or not. So the instance owner stays the same person after a merge, and no setting changes.
+**The instance owner.** A setting that names the instance owner (`Auth:Owner`, `Knowledge:Owner`, the stored `instanceOwner`) names a `provider:userId`. When a login with it is stored, removed or not, the instance owner is the user that the login points to, also when another user has that key. Else it is the user with that key. Each use of the instance owner takes this user, also for items with no owner. So the instance owner stays the same person after a merge, a removal and a rollback, and no setting changes.
+
+A **held login** is a removed login that such a setting names and that points to a user with another key. Only that user can add it again: "Adding a login" and `POST /api/users` refuse it for others.
 
 **Tokens.** A personal access token belongs to the user, not to a login. Removing a login keeps the tokens.
 
@@ -1429,7 +1431,7 @@ A provider is **on** when `GET /.auth/providers` lists it.
 | `logins[].name` | The name that the provider gave at the last sign-in, or null. For display only. |
 | `logins[].addedAt` | When the login was added. For the first login: when the user was made. |
 | `logins[].current` | The login of this session. |
-| `logins[].removable` | True when another login of the caller has a provider that is on. |
+| `logins[].removable` | True when another login of the caller has a provider that is on. False for a login that rule 4 of "Sign-in" does not let the caller remove. |
 | `available` | The providers that are on and of which the caller has no login. A server with no Microsoft app has no `aad` here. |
 
 | Status | When | Body |
@@ -1452,14 +1454,16 @@ Starts adding a login. It gives a ticket that works once, for 10 minutes, for th
 
 ### Adding a login
 
+In the table below, an account that signs in as its own user by rule 4 of "Sign-in" is a login of that user, not of the user of the stored login.
+
 `GET /.auth/login/{provider}?add=<ticket>` sends the browser to the provider. The ticket goes in the protected login state, as the setup ticket does (D127), not in a cookie. The server checks the ticket before it sends the browser to the provider and again on the return: it must be unused, not expired, for this provider, and of the user and session of the browser. The return never signs the browser in as the account of the provider: the session stays that of the caller. The server then redirects to `/settings.html?login=<result>#logins`:
 
 | `result` | When | What happens |
 |---|---|---|
-| `added` | The account is no login and has no user; or it is a removed login of the caller; or a removed login of another user that is not its first one; or it has a user with status `requested` that owns no data | The login points to the caller. The request row, when there is one, goes. |
+| `added` | The account is no login and has no user; or it is a removed login of the caller; or a removed login of another user that is not its first one and is not held; or it has a user with status `requested` that owns no data | The login points to the caller. The request row, when there is one, goes. |
 | `unchanged` | The account is a login of the caller already | Nothing |
 | `offer` | The account is a login of another user, also the key of another user without a stored login | No login moves. The server makes an offer to merge. |
-| `not-allowed` | That other user is `blocked` or `declined`; or the account is a removed first login of another user | No login moves and there is no offer. |
+| `not-allowed` | That other user is `blocked` or `declined`; or the account is a removed first login of another user; or it is a held login of another user, also when it has its own user | No login moves and there is no offer. |
 | `has-provider` | The caller has another login of this provider by now | Nothing |
 | `expired` | The ticket does not pass the check | Nothing. Before the provider, the browser is not sent there. |
 | `failed` | The sign-in at the provider failed or was cancelled, or the change could not be stored | Nothing |
@@ -1515,19 +1519,20 @@ Removes the caller's login of this provider. The data does not move.
 | 403 | No access; or the request is from another site | none; or `forbidden-origin` |
 | 404 | The caller has no login of this provider | `not-found` |
 | 409 | No other login of the caller has a provider that is on | `last-login` |
+| 409 | The login is the key of a user of rule 4 of "Sign-in", and the stored login points to another user | `not-allowed` |
 
 The check and the change are one step, so two calls at the same moment cannot remove both logins. A login of a provider that is off can be removed when another login works.
 
-From the next request a session of the removed login has no access, also the session that made the call. A session that was signed in before the removal never gets access again, also when the login is added again. The account is then a stranger without access, also when it was the first login, whose key the user still has. It cannot ask for access (`login-removed`). The user can add it again. Another user can add it too, but not when it was the first login.
+From the next request a session of the removed login has no access, also the session that made the call. A session that was signed in before the removal never gets access again, also when the login is added again. This holds while the login is stored: a delete of its user forgets it. The account is then a stranger without access, also when it was the first login, whose key the user still has. It cannot ask for access (`login-removed`). The user can add it again. Another user can add it too, but not when it was the first login or is a held login.
 
 ### Going back one release
 
 The release before v29 does not know the logins. On the same database:
 
 - The first login of a user works as before, also when it was removed. It opens the user of its key.
-- An added login is a stranger. It can ask for access, and an admin can accept it. That makes a second user. After the update the account signs in as that user (rule 4 of "Sign-in"). The first user can add it again and then merge the two.
+- An added login is a stranger. It can ask for access, and an admin can accept it. That makes a second user. After the update the account signs in as that user (rule 4 of "Sign-in"), also when the login was removed before the rollback. The first user can add it again and then merge the two.
 - A merged user is gone. Its data is data of the user that it was merged into.
-- A setting that names the key of a merged user names nobody there, so items with no owner are visible to nobody.
+- A setting that names the key of a merged user names nobody there, so items with no owner are visible to nobody. When that release makes a user with that key, that user is the instance owner there, and items with no owner that it backfills stay its data. After the update the instance owner is again the user of the stored login.
 - A delete of a user leaves its logins in the database. v29 deletes them when it reads them (rule 1).
 - An added login or a removal stays stored and applies again after the update.
 
