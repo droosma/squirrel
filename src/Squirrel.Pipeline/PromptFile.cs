@@ -91,6 +91,9 @@ public sealed partial class PromptFile
         Replaced.Value is { } other && other.Name == name ? other
         : LoadAll().TryGetValue(name, out var file) ? file : throw Fault(name, "there is no such prompt file");
 
+    /// <summary>A file <c>extracts.&lt;kind&gt;.md</c>. It is not replaced process-wide: the step takes it from its set of files.</summary>
+    public static PromptFile ParseKind(string name, string content) => Parse(name, content, KindValues, ["limit"]);
+
     public static IDisposable Replace(string name, string content)
     {
         var call = Array.Find(Calls, c => c.Name == name);
@@ -133,7 +136,7 @@ public sealed partial class PromptFile
         var files = Calls.Select(c => contents.TryGetValue(c.Name, out var content)
                 ? Parse(c.Name, content, c.Values.ToDictionary(v => v.Item1, v => v.Item2.ToString(CultureInfo.InvariantCulture)), c.PerCall)
                 : throw Fault(c.Name, "the file is missing"))
-            .Concat(kindFiles.Select(n => Parse(n, contents[n], KindValues, ["limit"])))
+            .Concat(kindFiles.Select(n => ParseKind(n, contents[n])))
             .ToList();
 
         // A stored result has one version for the whole step, so the files of a step cannot name different older items.

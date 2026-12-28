@@ -47,6 +47,8 @@ public sealed class CaseRunnerTests : IDisposable
 
         public List<string> Prompts { get; } = [];
 
+        public string[] EntriesOfKind { get; set; } = [];
+
         public Task<ClaudeCliResult> RunAsync(IReadOnlyList<string> arguments, string stdin, TimeSpan timeout, CancellationToken cancellationToken)
         {
             Calls++;
@@ -92,6 +94,11 @@ public sealed class CaseRunnerTests : IDisposable
                         return new { @new = (string)n["id"]!, known = (string?)known?["id"], verdict = known is null ? "none" : "same", doubt = false, reason = "" };
                     }),
                 });
+            }
+
+            if (schema.Contains("\"entries\"", StringComparison.Ordinal))
+            {
+                return LearningCli.Success(new { entries = EntriesOfKind.Select(text => new { text, detail = "", quote = "" }) });
             }
 
             if (schema.Contains("\"learnings\"", StringComparison.Ordinal))
@@ -169,9 +176,14 @@ public sealed class CaseRunnerTests : IDisposable
     private void Case(string name, object content) => File.WriteAllText(Path.Combine(folder, name + ".json"), JsonSerializer.Serialize(content));
 
     private async Task<(int Exit, string Output)> RunAsync(string command = "--cases --yes", string? cases = null, IHandler? extract = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, bool warnings = false)
     {
         var services = new ServiceCollection();
+        if (warnings)
+        {
+            services.AddSingleton(Warnings.Kinds());
+        }
+
         services.AddSquirrelStorage(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Store:Provider"] = "InMemory",
@@ -198,6 +210,7 @@ public sealed class CaseRunnerTests : IDisposable
         {
             Web = Web,
             Cases = settings,
+            Prompts = warnings ? Warnings.Prompts() : PromptFile.LoadAll(),
         };
         var exit = await TryCommand.RunAsync(command.Split(' '), storage, environment, ct);
         return (exit, output.ToString());
@@ -371,6 +384,78 @@ public sealed class CaseRunnerTests : IDisposable
 
         Assert.Equal(2, exit);
         Assert.Contains("usage: squirrel-try", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_expected_entries_of_a_kind_are_scored()
+    {
+        Case("a", new { url = Article, extracts = new { warnings = new[] { Enforce, Short } } });
+        claude.EntriesOfKind = [Enforce, Deny];
+
+        var (exit, output) = await RunAsync(warnings: true);
+
+        Assert.True(exit == 0, output);
+        Assert.StartsWith("1 of 2 1 1", Row(output, "a", Warnings.Step), StringComparison.Ordinal);
+        Assert.Contains($"missing: {Short} (1 of 1 run(s))", output, StringComparison.Ordinal);
+        Assert.Contains($"not expected: {Deny} (1 of 1 run(s))", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("no expected entries", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_kind_without_expected_entries_is_named_and_makes_no_call()
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce, Short } });
+
+        var (exit, output) = await RunAsync(warnings: true);
+
+        Assert.True(exit == 0, output);
+        Assert.Contains($"{Warnings.Step}: no expected entries", output, StringComparison.Ordinal);
+        Assert.DoesNotContain(claude.Prompts, p => p.Contains("warnings of the page", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_changed_file_of_a_kind_is_scored()
+    {
+        Case("a", new { url = Article, extracts = new { warnings = new[] { Enforce } } });
+        claude.EntriesOfKind = [Enforce];
+        var prompt = Path.Combine(folder, Warnings.Step + ".md");
+        await File.WriteAllTextAsync(prompt, Warnings.Prompt().Replace("List at most", "MY OWN: at most", StringComparison.Ordinal));
+
+        var (exit, output) = await RunAsync($"--cases --yes --prompt {prompt}", warnings: true);
+
+        Assert.True(exit == 0, output);
+        Assert.Contains(claude.Prompts, p => p.Contains("MY OWN: at most 2", StringComparison.Ordinal));
+        Assert.StartsWith("1 of 1 0 0", Row(output, "a", Warnings.Step), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"url":"https://example.com/","extracts":{"facts":["one"]}}""", "there is no kind 'facts' with a prompt file")]
+    [InlineData("""{"url":"https://example.com/","extracts":{"warnings":null}}""", "each kind of extracts has a list")]
+    public async Task Entries_of_a_case_that_are_not_right_are_refused(string content, string reason)
+    {
+        await File.WriteAllTextAsync(Path.Combine(folder, "wrong.json"), content);
+
+        var (exit, output) = await RunAsync(warnings: true);
+
+        Assert.Equal(2, exit);
+        Assert.Contains(reason, output, StringComparison.Ordinal);
+        Assert.Equal(0, claude.Calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_failed_call_of_a_kind_gives_no_row_to_keep(bool limit)
+    {
+        Case("a", new { url = Article, extracts = new { warnings = new[] { Enforce } } });
+        claude.Broken = "\"entries\"";
+        claude.Limit = limit;
+
+        var (exit, output) = await RunAsync(warnings: true);
+
+        Assert.Equal(1, exit);
+        Assert.Contains(limit ? "Stopped at run 1: blocked-quota" : $"{Article}: {Warnings.Step}: ", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("row for docs", output, StringComparison.Ordinal);
     }
 
     [Fact]

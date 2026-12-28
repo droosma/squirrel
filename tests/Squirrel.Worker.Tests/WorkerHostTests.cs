@@ -60,6 +60,32 @@ public class WorkerHostTests
         throw new TimeoutException($"Item {id} has no final status.");
     }
 
+    private static List<PlannedStep> WithoutExtracts(HandlerRegistry registry, CaptureItem item) =>
+        registry.Plan(item).Where(p => p.Step != PipelineSteps.Extracts).ToList();
+
+    [Fact]
+    public async Task A_new_kind_runs_as_the_last_step_of_the_worker()
+    {
+        var cli = new LearningCli { Kind = _ => LearningCli.Success(new { entries = new[] { new { text = "Never as root.", detail = "", quote = "" } } }) };
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Settings) { ["Knowledge:Owner"] = "github:1" });
+        builder.Services.AddSquirrelStorage(builder.Configuration);
+        builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
+        builder.Services.Replace(ServiceDescriptor.Singleton<IClaudeCli>(cli));
+        builder.Services.Replace(ServiceDescriptor.Singleton(Warnings.Prompts()));
+        builder.Services.Replace(ServiceDescriptor.Singleton(Warnings.Kinds()));
+        using var host = builder.Build();
+        var item = Items.New("a");
+        await host.Services.GetRequiredService<ICaptureStore>().CreateIfAbsentAsync(item, CancellationToken.None);
+        var last = new HandlerRegistry(host.Services.GetServices<IHandler>()).Plan(item)[^1];
+
+        await last.Handler!.RunAsync(new PipelineContext(item) { Text = "Page." }, CancellationToken.None);
+
+        Assert.Equal(PipelineSteps.Extracts, last.Step);
+        var entry = Assert.Single(await host.Services.GetRequiredService<IExtractStore>().ListAsync("a", CancellationToken.None));
+        Assert.Equal(("warnings", "Never as root."), (entry.Kind, entry.Text));
+    }
+
     [Fact]
     public void The_worker_registers_the_three_source_searches()
     {
@@ -326,7 +352,7 @@ public class WorkerHostTests
         builder.Services.AddSquirrelStorage(builder.Configuration);
         builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
         using var host = builder.Build();
-        var plan = new HandlerRegistry(host.Services.GetServices<IHandler>()).Plan(Items.New("a"));
+        var plan = WithoutExtracts(new HandlerRegistry(host.Services.GetServices<IHandler>()), Items.New("a"));
         var last = registered ? plan[^2] : plan[^1];
 
         Assert.Equal(registered, last.Step == PipelineSteps.Found);
@@ -349,7 +375,7 @@ public class WorkerHostTests
         builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
         using var host = builder.Build();
         var registry = new HandlerRegistry(host.Services.GetServices<IHandler>());
-        var plan = registry.Plan(Items.New("a", url: "https://www.instagram.com/reel/abc/")).Select(p => p.Step).ToList();
+        var plan = WithoutExtracts(registry, Items.New("a", url: "https://www.instagram.com/reel/abc/")).Select(p => p.Step).ToList();
 
         Assert.Equal(registered, plan.Contains(PipelineSteps.Articles));
         Assert.DoesNotContain(PipelineSteps.Articles, registry.Plan(Items.New("a")).Select(p => p.Step));

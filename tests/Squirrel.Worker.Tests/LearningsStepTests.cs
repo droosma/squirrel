@@ -109,6 +109,7 @@ public partial class LearningsStepTests(ITestOutputHelper log)
             builder.Services.AddSquirrelStorage(builder.Configuration);
             builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
             builder.Services.Replace(ServiceDescriptor.Singleton<IClaudeCli>(Cli));
+            builder.Services.Replace(ServiceDescriptor.Singleton(Warnings.WithoutCall));
             services?.Invoke(builder.Services);
             host = builder.Build();
             Cli.Page("ARTICLE", ("Put rules in code", "gates"));

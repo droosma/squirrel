@@ -8,7 +8,10 @@ namespace Squirrel.Pipeline;
 public sealed class ItemExtracts(IClaudeCli cli, IExtractStore extracts, ExtractKinds kinds, IReadOnlyDictionary<string, PromptFile> prompts,
     ClaudeOptions options, ILogger<ItemExtracts> log) : IHandler
 {
-    private readonly (ExtractKind Kind, PromptFile Prompt)[] own =
+    private readonly IReadOnlyList<(ExtractKind Kind, PromptFile Prompt)> own = OwnKinds(kinds, prompts);
+
+    /// <summary>The kinds that have a call of their own: those with a file <c>extracts.&lt;kind&gt;.md</c>, in the order of the list.</summary>
+    public static IReadOnlyList<(ExtractKind Kind, PromptFile Prompt)> OwnKinds(ExtractKinds kinds, IReadOnlyDictionary<string, PromptFile> prompts) =>
     [
         .. from kind in kinds.All
            from prompt in prompts.Values
@@ -29,7 +32,7 @@ public sealed class ItemExtracts(IClaudeCli cli, IExtractStore extracts, Extract
 
     public IReadOnlyList<string> Inputs => [Artifacts.Text, Artifacts.Title];
 
-    public bool CanHandle(CaptureItem item) => own.Length > 0 && SourceTypes.HasLearnings(item.SourceType);
+    public bool CanHandle(CaptureItem item) => own.Count > 0 && SourceTypes.HasLearnings(item.SourceType);
 
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
