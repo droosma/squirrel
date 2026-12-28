@@ -77,6 +77,16 @@ public static class SquirrelAuth
                 options.Events.OnTicketReceived = context => SignInAs(context, MicrosoftProvider, MicrosoftUserId(context.Principal),
                     context.Principal?.FindFirst("preferred_username")?.Value ?? context.Principal?.FindFirst("name")?.Value);
                 options.Events.OnRemoteFailure = LoginFailed;
+                // The default answer of Microsoft is a POST from their site, which does not carry the login cookie. Adding a login needs it.
+                options.Events.OnRedirectToIdentityProvider = context =>
+                {
+                    if (context.Properties.Items.ContainsKey(LoginEndpoints.Parameter))
+                    {
+                        context.ProtocolMessage.ResponseMode = OpenIdConnectResponseMode.Query;
+                    }
+
+                    return Task.CompletedTask;
+                };
             });
         }
 
@@ -110,20 +120,49 @@ public static class SquirrelAuth
                 return Results.BadRequest();
             }
 
+            // A request with this parameter never signs in: the session stays that of the caller.
+            string? add = null;
+            if (context.Request.Query.TryGetValue(LoginEndpoints.Parameter, out var parameter))
+            {
+                if (context.RequestServices.GetService<LoginEndpoints>() is not { } endpoints)
+                {
+                    return Results.NotFound();
+                }
+
+                add = parameter.ToString();
+                if (!endpoints.IsValid(add, provider, Caller(context.User)))
+                {
+                    return Results.Redirect(LoginEndpoints.Landing("expired"));
+                }
+            }
+
 #if DEBUG
             if (fakeLogin)
             {
                 // Development only (checked at startup), and not in a Release build: sign in as any user, like the SWA CLI emulator.
                 var query = context.Request.Query;
-                var principal = await SessionAsync(context, provider, query["userId"].FirstOrDefault() ?? "dev-user", query["userDetails"].FirstOrDefault() ?? "dev@localhost");
+                var userId = query["userId"].FirstOrDefault() ?? "dev-user";
+                var userDetails = query["userDetails"].FirstOrDefault() ?? "dev@localhost";
+                if (add is not null)
+                {
+                    var result = await context.RequestServices.GetRequiredService<LoginEndpoints>()
+                        .CompleteAsync(add, provider, userId, userDetails, Caller(context.User));
+                    return Results.Redirect(LoginEndpoints.Landing(result));
+                }
+
+                var principal = await SessionAsync(context, provider, userId, userDetails);
                 await context.SignInAsync(principal, new AuthenticationProperties { IsPersistent = true });
                 return Results.Redirect(target);
             }
 #endif
 
             var properties = new AuthenticationProperties { RedirectUri = target };
-            // The ticket of the setup wizard goes through the protected login state, not through a cookie (D127).
-            if (context.Request.Query[SetupClaim.Parameter].ToString() is { Length: > 0 } ticket)
+            // The tickets go through the protected login state, not through a cookie (D127).
+            if (add is not null)
+            {
+                properties.Items[LoginEndpoints.Parameter] = add;
+            }
+            else if (context.Request.Query[SetupClaim.Parameter].ToString() is { Length: > 0 } ticket)
             {
                 properties.Items[SetupClaim.Parameter] = ticket;
             }
@@ -357,6 +396,12 @@ public static class SquirrelAuth
     /// <summary>Replaces the provider's claims with the user, the login and a display name, and makes the cookie persistent.</summary>
     private static async Task SignInAs(TicketReceivedContext context, string provider, string? userId, string? name)
     {
+        if (context.Properties!.Items.TryGetValue(LoginEndpoints.Parameter, out var add) && add is not null)
+        {
+            await AddLoginAsync(context, add, provider, userId, name);
+            return;
+        }
+
         if (string.IsNullOrEmpty(userId))
         {
             context.Fail($"The {provider} login returned no user id.");
@@ -384,6 +429,17 @@ public static class SquirrelAuth
         }
     }
 
+    /// <summary>The return of a sign-in that adds a login. It answers itself, so the cookie handler signs nobody in.</summary>
+    private static async Task AddLoginAsync(TicketReceivedContext context, string ticket, string provider, string? userId, string? name)
+    {
+        // The remote handler runs before the cookie is read.
+        var cookie = await context.HttpContext.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        var result = await context.HttpContext.RequestServices.GetRequiredService<LoginEndpoints>()
+            .CompleteAsync(ticket, provider, userId, name, cookie.Principal is { } principal ? Caller(principal) : null);
+        context.Response.Redirect(LoginEndpoints.Landing(result));
+        context.HandleResponse();
+    }
+
     /// <summary>A user from the first fill has no login (D115). The list of users needs one to tell the users apart.</summary>
     private static async Task FillLoginAsync(HttpContext context, string provider, string userId, string? name)
     {
@@ -408,7 +464,7 @@ public static class SquirrelAuth
     {
         context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SquirrelAuth))
             .LogWarning(context.Failure, "Login with {Scheme} failed.", context.Scheme.Name);
-        context.Response.Redirect("/");
+        context.Response.Redirect(context.Properties?.Items.ContainsKey(LoginEndpoints.Parameter) is true ? LoginEndpoints.Landing("failed") : "/");
         context.HandleResponse();
         return Task.CompletedTask;
     }

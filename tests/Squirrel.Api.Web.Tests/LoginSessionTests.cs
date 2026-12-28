@@ -23,83 +23,8 @@ namespace Squirrel.Tests;
 /// cookie of the previous release; the other login is github:77, which signs in through the real GitHub handler with a fake GitHub
 /// behind it. A Release build has no fake login.
 /// </summary>
-public sealed class LoginSessionTests : IDisposable
+public sealed class LoginSessionTests : LoginHost
 {
-    private static readonly ItemOwner Me = new("aad", "tid:oid");
-    private static readonly IReadOnlySet<string> Both = new HashSet<string> { "github", "aad" };
-
-    private readonly FakeTimeProvider time = new(DateTimeOffset.UtcNow);
-    private readonly UserAccessTests.SwitchStore store;
-    private readonly List<IDisposable> disposables = [];
-
-    public LoginSessionTests() => store = new(time);
-
-    public void Dispose()
-    {
-        foreach (var disposable in Enumerable.Reverse(disposables))
-        {
-            disposable.Dispose();
-        }
-    }
-
-    private WebApplicationFactory<Program> Host()
-    {
-        var factory = new WebHostFactory("Development", false,
-            ("Auth:AllowedUsers", "aad:tid:oid"), ("Auth:Owner", "aad:tid:oid"),
-            ("Auth:GitHub:ClientId", "id"), ("Auth:GitHub:ClientSecret", "secret"),
-            ("Auth:Microsoft:ClientId", "id"), ("Auth:Microsoft:ClientSecret", "secret"));
-        var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.AddSingleton<TimeProvider>(time);
-            services.AddSingleton<IUserStore>(store);
-            services.AddSingleton<IUserLogins>(store);
-            // The in-memory setup store needs the in-memory user store itself; these tests do not use setup.
-            services.AddSingleton<ISetupStore>(new Squirrel.Adapters.InMemorySetupStore(time, new(), new()));
-            services.PostConfigure<GitHubAuthenticationOptions>("github", options =>
-                options.Backchannel = new HttpClient(new SetupClaimTests.FakeGitHub()));
-        }));
-        disposables.Add(factory);
-        disposables.Add(host);
-        return host;
-    }
-
-    private HttpClient Client(WebApplicationFactory<Program> host)
-    {
-        var client = host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
-        disposables.Add(client);
-        return client;
-    }
-
-    /// <summary>The session of the user's own login.</summary>
-    private HttpClient Own(WebApplicationFactory<Program> host)
-    {
-        var client = Client(host);
-        client.DefaultRequestHeaders.Add("Cookie", CookieOfPreviousRelease(host));
-        return client;
-    }
-
-    private async Task<HttpClient> SignInAtGitHub(WebApplicationFactory<Program> host) => (await SignInWithCookie(host)).Client;
-
-    private static Task Reload(WebApplicationFactory<Program> host) => host.Services.GetRequiredService<UserAccess>().ReloadAsync(default);
-
-    private async Task AddLogin(WebApplicationFactory<Program> host, string provider, string loginId)
-    {
-        Assert.Equal(LoginChange.Done, await store.AddAsync(new UserLogin(provider, loginId, Me, null, time.GetUtcNow(), false), default));
-        await Reload(host);
-    }
-
-    private async Task RemoveLogin(WebApplicationFactory<Program> host, string provider)
-    {
-        time.Advance(TimeSpan.FromMinutes(1));
-        Assert.Equal(LoginChange.Done, await store.RemoveAsync(Me, provider, Both, default));
-    }
-
-    private static async Task<JsonElement> Principal(HttpClient client) =>
-        JsonDocument.Parse(await client.GetStringAsync("/.auth/me")).RootElement.GetProperty("clientPrincipal");
-
-    private static Task<HttpResponseMessage> Post(HttpClient client, string path, string json) =>
-        client.PostAsync(path, new StringContent(json, Encoding.UTF8, "application/json"));
-
     [Fact]
     public async Task A_session_of_an_added_login_has_the_items_the_role_and_the_tokens_of_the_user()
     {
@@ -202,18 +127,6 @@ public sealed class LoginSessionTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await fresh.GetAsync("/api/captures")).StatusCode);
     }
 
-    private static CookieAuthenticationOptions CookieOptions(WebApplicationFactory<Program> host) =>
-        host.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(CookieAuthenticationDefaults.AuthenticationScheme);
-
-    /// <summary>The login cookie of the previous release: provider, user id and name only.</summary>
-    private string CookieOfPreviousRelease(WebApplicationFactory<Program> host)
-    {
-        var options = CookieOptions(host);
-        var properties = new AuthenticationProperties { IssuedUtc = time.GetUtcNow(), ExpiresUtc = time.GetUtcNow() + SquirrelAuth.CookieLifetime };
-        var ticket = new AuthenticationTicket(SquirrelAuth.Principal(Me.Provider, Me.UserId, "old"), properties, CookieAuthenticationDefaults.AuthenticationScheme);
-        return $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
-    }
-
     [Fact]
     public async Task A_cookie_of_the_previous_release_works_until_its_login_is_removed()
     {
@@ -230,25 +143,6 @@ public sealed class LoginSessionTests : IDisposable
         await Reload(host);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/captures")).StatusCode);
-    }
-
-    /// <summary>Signs in as github:77 and returns the client and its login cookie.</summary>
-    private async Task<(HttpClient Client, string Cookie)> SignInWithCookie(WebApplicationFactory<Program> host)
-    {
-        var client = Client(host);
-        var challenge = await client.GetAsync("/.auth/login/github");
-        var state = QueryHelpers.ParseQuery(challenge.Headers.Location!.Query)["state"].ToString();
-        var response = await client.GetAsync($"/signin-github?code=77&state={Uri.EscapeDataString(state)}");
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        var options = CookieOptions(host);
-        var cookie = response.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith(options.Cookie.Name + "=", StringComparison.Ordinal));
-        return (client, cookie.Split(';')[0]);
-    }
-
-    private static System.Security.Claims.ClaimsPrincipal Read(WebApplicationFactory<Program> host, string cookie)
-    {
-        var options = CookieOptions(host);
-        return options.TicketDataFormat.Unprotect(cookie[(options.Cookie.Name!.Length + 1)..])!.Principal;
     }
 
     [Fact]

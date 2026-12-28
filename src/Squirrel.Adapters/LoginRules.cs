@@ -47,6 +47,9 @@ internal sealed class LoginRules
         return users.TryGetValue(key, out var user) ? Own(user, row) : null;
     }
 
+    public UserLogin? Stored(string provider, string loginId) =>
+        rows.TryGetValue(new ItemOwner(provider, loginId), out var row) ? Login(row) : null;
+
     public IReadOnlyList<UserLogin> All(IReadOnlySet<string> on) =>
         rows.Keys.Union(users.Keys).Select(k => Find(k.Provider, k.UserId, on)).OfType<UserLogin>().ToList();
 

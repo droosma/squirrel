@@ -55,6 +55,11 @@ export function createMockApi() {
   const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, webServed: true, researchFailures: 0, sourceFailures: 0, lookRefusal: null, itemFailures: 0, messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0, learnings: [], learningFailures: 0 };
   const now = () => new Date(state.clock += 1000).toISOString();
   Object.assign(state, {
+    // Contract v29 logins of the signed-in user, of the providers in `providers`. `loginTicket`: the ticket of the last POST.
+    // `addResult`: the result of the next sign-in that adds a login; `addName`: the name that its provider gives.
+    // `loginOffer`: null, 'not-allowed' or { provider, name, items, learnings, sameAddress, expiresAt }. `mergeFails`: a merge answers 500.
+    logins: [{ provider: 'github', name: 'tester', addedAt: '2026-11-01T12:00:00.000Z', current: true }],
+    loginTicket: null, addResult: 'added', addName: 'tester@example.com', loginOffer: null, mergeFails: false,
     // Contract v28. `available: false`: no client id. `connection`: null or { account, folder, written, waiting, lastSyncedAt, trouble }.
     // `signIn`: the running sign-in. `answer`: what Microsoft says to the next GET of it: waiting, done, refused or expired.
     // `failWith`: the status of every answer, like 404 of a host
@@ -529,6 +534,57 @@ export function createMockApi() {
     Object.assign(state.asks.find((a) => a.id === id), { status: 'answered', answer, citations, evidence: state.recall, answeredAt: now() });
   }
 
+  // Contract v29, "Logins of a user".
+  function loginsApi(req, res, url) {
+    const error = (status, code, message) => send(res, status, { error: code, message });
+    const ok = (status, body) => send(res, status, body, 'application/json', { 'cache-control': 'no-store' });
+    const name = url.pathname.slice('/api/logins/'.length);
+    if (req.method === 'GET' && url.pathname === '/api/logins') {
+      const works = (other) => state.logins.some((l) => l !== other && state.providers.includes(l.provider));
+      return ok(200, {
+        logins: state.logins.map((l) => ({ ...l, removable: works(l) })),
+        available: state.providers.filter((p) => !state.logins.some((l) => l.provider === p)).sort(),
+      });
+    }
+    if (name === 'merge') {
+      const offer = state.loginOffer;
+      if (req.method === 'DELETE') {
+        state.loginOffer = null;
+        return ok(204);
+      }
+      if (offer === 'not-allowed') return error(409, 'not-allowed', 'That user cannot be merged.');
+      if (!offer) return error(404, 'no-offer', 'There is no offer to merge.');
+      if (req.method === 'GET') return ok(200, offer);
+      if (state.mergeFails) return send(res, 500);
+      state.loginOffer = null;
+      return ok(200, { items: offer.items });
+    }
+    if (req.method === 'POST') {
+      if (!state.providers.includes(name)) return error(404, 'not-found', 'This provider is not on.');
+      if (state.logins.some((l) => l.provider === name)) return error(409, 'has-provider', 'You have a login of this provider.');
+      state.loginTicket = `ticket-${name}`;
+      state.loginOffer = null;
+      return ok(200, { url: `/.auth/login/${name}?add=${state.loginTicket}` });
+    }
+    const login = state.logins.find((l) => l.provider === name);
+    if (!login) return error(404, 'not-found', 'You have no login of this provider.');
+    if (!state.logins.some((l) => l !== login && state.providers.includes(l.provider))) return error(409, 'last-login', 'This is your last login that works.');
+    state.logins.splice(state.logins.indexOf(login), 1);
+    // Like the host: the next request of a removed login is refused.
+    if (login.current) state.forbidden = true;
+    return ok(204);
+  }
+
+  // The return of a sign-in that adds a login: it changes no session.
+  function addLogin(res, url) {
+    const provider = url.pathname.slice('/.auth/login/'.length);
+    const ticket = url.searchParams.get('add');
+    const result = state.auth && ticket && ticket === state.loginTicket && ticket === `ticket-${provider}` ? state.addResult : 'expired';
+    if (result !== 'expired') state.loginTicket = null;
+    if (result === 'added') state.logins.push({ provider, name: state.addName, addedAt: now(), current: false });
+    return send(res, 302, '', 'text/plain', { location: `/settings.html?login=${result}#logins` });
+  }
+
   // Contract v14 users, for the signed-in admin (`state.admin`). `state.githubLogins`: login -> numeric id.
   function usersApi(req, res, url, body) {
     if (!state.admin) return send(res, 403);
@@ -570,6 +626,7 @@ export function createMockApi() {
     if (['/api/settings', '/api/settings/check', '/api/settings/public-check'].includes(url.pathname)) return settingsApi(req, res, url, body);
     if (url.pathname === '/api/settings/onedrive' || url.pathname.startsWith('/api/settings/onedrive/')) return oneDriveApi(req, res, url);
     if (url.pathname === '/api/update') return updateApi(req, res);
+    if (url.pathname === '/api/logins' || url.pathname.startsWith('/api/logins/')) return loginsApi(req, res, url);
     if (url.pathname === '/api/export' || url.pathname === '/api/export/file') return exportApi(req, res, url, body);
     if (!state.tokensServed && url.pathname.startsWith('/api/tokens')) return send(res, 404, { error: 'not-found', message: 'No route.' }); // Cosmos/Functions host (D47)
     if (url.pathname === '/api/tokens' && req.method === 'GET') return send(res, 200, { tokens: state.tokens.map(({ secret, ...t }) => t) });
@@ -876,6 +933,7 @@ export function createMockApi() {
       return send(res, 200, { clientPrincipal: signedIn ? { identityProvider: 'github', userId: '1', userDetails: 'tester', userRoles: state.admin ? ['authenticated', 'admin'] : ['authenticated'] } : null });
     }
     if (url.pathname === '/.auth/providers') return send(res, 200, { providers: state.providers });
+    if (url.pathname.startsWith('/.auth/login/') && url.searchParams.has('add')) return addLogin(res, url);
     if (url.pathname.startsWith('/.auth/login/')) { // like the host: sign in, then go back to post_login_redirect_uri
       res.setHeader('set-cookie', 'squirrel.auth=ok; Path=/; HttpOnly; Secure; SameSite=Lax');
       return send(res, 302, '', 'text/plain', { location: url.searchParams.get('post_login_redirect_uri') ?? '/' });

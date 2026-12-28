@@ -9,6 +9,9 @@ public sealed class PostgresUserLogins(IDbContextFactory<SquirrelDbContext> fact
     public Task<UserLogin?> FindAsync(string provider, string loginId, IReadOnlySet<string> on, CancellationToken ct) =>
         RunAsync(rules => rules.Find(provider, loginId, on), ct);
 
+    public Task<UserLogin?> StoredAsync(string provider, string loginId, CancellationToken ct) =>
+        RunAsync(rules => rules.Stored(provider, loginId), ct);
+
     public Task<IReadOnlyList<UserLogin>> AllAsync(IReadOnlySet<string> on, CancellationToken ct) =>
         RunAsync(rules => rules.All(on), ct);
 

@@ -193,3 +193,39 @@ test('OneDrive: each state of the v28 shape, a sign-in that goes and one that fa
     assert.equal((await oneDrive(method, route)).status, 404, `${method} ${route}`);
   }
 });
+
+test('logins: the answers of the six routes and of a sign-in that adds a login', async () => {
+  const own = createMockApi();
+  const url = await own.listen();
+  own.state.providers = ['aad', 'github'];
+  const call = async (path, method = 'GET') => {
+    const res = await fetch(`${url}${path}`, { method, redirect: 'manual' });
+    const text = await res.text();
+    return [res.status, res.headers.get('location') ?? (text ? JSON.parse(text) : null)];
+  };
+  try {
+    assert.deepEqual((await call('/api/logins'))[1].available, ['aad']);
+    assert.equal((await call('/api/logins/github', 'DELETE'))[1].error, 'last-login');
+    assert.equal((await call('/api/logins/github', 'POST'))[1].error, 'has-provider');
+    assert.equal((await call('/api/logins/google', 'POST'))[0], 404);
+    assert.deepEqual(await call('/.auth/login/aad?add=other'), [302, '/settings.html?login=expired#logins']);
+    const [, start] = await call('/api/logins/aad', 'POST');
+    assert.deepEqual(await call(start.url), [302, '/settings.html?login=added#logins']);
+    assert.deepEqual(await call(start.url), [302, '/settings.html?login=expired#logins']);
+    const [, listed] = await call('/api/logins');
+    assert.deepEqual(listed.logins.map((l) => [l.provider, l.current, l.removable]), [['github', true, true], ['aad', false, true]]);
+
+    assert.equal((await call('/api/logins/merge'))[1].error, 'no-offer');
+    own.state.loginOffer = 'not-allowed';
+    assert.equal((await call('/api/logins/merge', 'POST'))[1].error, 'not-allowed');
+    own.state.loginOffer = { provider: 'aad', name: null, items: 12, learnings: 30, sameAddress: 3, expiresAt: '2026-12-28T12:10:00.000Z' };
+    assert.equal((await call('/api/logins/merge'))[1].items, 12);
+    assert.deepEqual(await call('/api/logins/merge', 'POST'), [200, { items: 12 }]);
+    assert.deepEqual(await call('/api/logins/merge', 'DELETE'), [204, null]);
+
+    assert.deepEqual(await call('/api/logins/github', 'DELETE'), [204, null]);
+    assert.equal((await call('/api/logins'))[0], 403);
+  } finally {
+    await own.close();
+  }
+});

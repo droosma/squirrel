@@ -18,7 +18,7 @@ public sealed record UserView(string Provider, string UserId, string? Login, str
 /// (<see cref="RequestGuards.WithApiGuards"/>), so each caller here is an admin.
 /// </summary>
 public sealed class UserEndpoints(IUserStore store, IUserDataStore data, ICaptureStore captures, OwnerPolicy owners, IGitHubUsers gitHub,
-    UserAccess access, TimeProvider time, ILogger<UserEndpoints> logger)
+    UserAccess access, LoginEndpoints logins, TimeProvider time, ILogger<UserEndpoints> logger)
 {
     public async Task<EndpointResult> ListAsync(CallerIdentity caller, CancellationToken cancellationToken)
     {
@@ -121,6 +121,7 @@ public sealed class UserEndpoints(IUserStore store, IUserDataStore data, ICaptur
             return LastAdmin(); // another admin gave the user the role and access back during the delete
         }
 
+        logins.Forget(owner);
         await access.ReloadAsync(CancellationToken.None);
         logger.LogInformation("User {CallerProvider}:{CallerId} deleted {Provider}:{UserId} and their data.",
             caller.Provider, caller.UserId, provider, userId);

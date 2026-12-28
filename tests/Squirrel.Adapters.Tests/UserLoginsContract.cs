@@ -312,6 +312,9 @@ public abstract class UserLoginsContract
         Assert.Equal((own, false, removed ? clock.Now : (DateTimeOffset?)null), (found!.User, found.Removed, found.SessionsEndedAt));
         Assert.Equal([First(Me)], await ListAsync(logins, Me));
         Assert.Equal(own, Assert.Single(await ListAsync(logins, own)).User);
+        var stored = await logins.StoredAsync("aad", "a", Ct);
+        Assert.Equal((Me, removed), (stored!.User, stored.Removed));
+        Assert.Null(await logins.StoredAsync("github", "1", Ct));
         Assert.Equal(LoginChange.OfOtherUser, await logins.AddAsync(Aad("a", Me), Ct));
 
         Assert.Equal(LoginChange.Done, await logins.AddAsync(Aad("b", Me), Ct));

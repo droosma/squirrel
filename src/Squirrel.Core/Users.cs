@@ -136,6 +136,12 @@ public interface IUserLogins
     /// <summary>The login of this account, also a removed one. Null for an account that is no login and has no user.</summary>
     Task<UserLogin?> FindAsync(string provider, string loginId, IReadOnlySet<string> on, CancellationToken ct);
 
+    /// <summary>
+    /// The stored login of this account, also one that <see cref="FindAsync"/> passes over because the account has its own user.
+    /// Null when the account is not stored.
+    /// </summary>
+    Task<UserLogin?> StoredAsync(string provider, string loginId, CancellationToken ct);
+
     /// <summary>What <see cref="FindAsync"/> gives for every account for which it gives a login.</summary>
     Task<IReadOnlyList<UserLogin>> AllAsync(IReadOnlySet<string> on, CancellationToken ct);
 

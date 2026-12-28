@@ -228,6 +228,8 @@ public sealed class UserAccessTests
     {
         private readonly InMemoryUserStore inner = new(time ?? TimeProvider.System);
 
+        public InMemoryUserStore Inner => inner;
+
         public bool Fail { get; set; }
 
         public bool Hang { get; set; }
@@ -250,6 +252,7 @@ public sealed class UserAccessTests
 
         public Task<UserLogin?> FindAsync(string provider, string loginId, IReadOnlySet<string> on, CancellationToken ct) =>
             Logins.FindAsync(provider, loginId, on, ct);
+        public Task<UserLogin?> StoredAsync(string provider, string loginId, CancellationToken ct) => Logins.StoredAsync(provider, loginId, ct);
         public Task<IReadOnlyList<UserLogin>> AllAsync(IReadOnlySet<string> on, CancellationToken ct) => Logins.AllAsync(on, ct);
         public Task SetNameAsync(string provider, string loginId, string name, CancellationToken ct) => Logins.SetNameAsync(provider, loginId, name, ct);
         public Task<IReadOnlyList<UserLogin>> ListAsync(ItemOwner user, IReadOnlySet<string> on, CancellationToken ct) => Logins.ListAsync(user, on, ct);
