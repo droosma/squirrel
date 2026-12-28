@@ -138,6 +138,15 @@ public class InMemoryUserStoreTests : UserStoreContract
     protected override Task<IUserStore> EmptyStoreAsync() => Task.FromResult<IUserStore>(new InMemoryUserStore());
 }
 
+public class InMemoryUserLoginsTests : UserLoginsContract
+{
+    protected override Task<(IUserStore Users, IUserLogins Logins)> EmptyStoresAsync(TimeProvider time)
+    {
+        var store = new InMemoryUserStore(time);
+        return Task.FromResult<(IUserStore, IUserLogins)>((store, store));
+    }
+}
+
 public sealed class InMemoryUserDataStoreTests : UserDataStoreContract, IDisposable
 {
     private readonly string keyFile = Path.GetTempFileName();

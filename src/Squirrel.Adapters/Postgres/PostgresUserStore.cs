@@ -83,6 +83,8 @@ public sealed class PostgresUserStore(IDbContextFactory<SquirrelDbContext> facto
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        // Before the row locks: a change of the logins must not add one to a user that is being deleted.
+        await PostgresUserLogins.LockUsersAsync(db, cancellationToken);
         // Locks the admins and the user in one statement, in key order, so two changes cannot deadlock. Only locked
         // rows are counted: a second change waits here and then reads what the first one wrote.
         var locked = await db.Users.FromSql($"""
@@ -106,6 +108,7 @@ public sealed class PostgresUserStore(IDbContextFactory<SquirrelDbContext> facto
         if (changed is null)
         {
             await row.ExecuteDeleteAsync(cancellationToken);
+            await db.UserLogins.Where(l => l.UserProvider == provider && l.UserId == userId).ExecuteDeleteAsync(cancellationToken);
         }
         else
         {

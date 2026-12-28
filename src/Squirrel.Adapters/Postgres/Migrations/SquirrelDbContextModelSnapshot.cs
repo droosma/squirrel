@@ -1460,6 +1460,53 @@ namespace Squirrel.Adapters.Postgres.Migrations
                     b.ToTable("worker_heartbeats", (string)null);
                 });
 
+            modelBuilder.Entity("Squirrel.Adapters.UserLoginRow", b =>
+                {
+                    b.Property<string>("Provider")
+                        .HasColumnType("text")
+                        .HasColumnName("provider");
+
+                    b.Property<string>("LoginId")
+                        .HasColumnType("text")
+                        .HasColumnName("login_id");
+
+                    b.Property<DateTimeOffset>("AddedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("added_at");
+
+                    b.Property<string>("Name")
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<DateTimeOffset?>("RemovedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("removed_at");
+
+                    b.Property<DateTimeOffset?>("SessionsEndedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("sessions_ended_at");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("user_id");
+
+                    b.Property<string>("UserProvider")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("user_provider");
+
+                    b.HasKey("Provider", "LoginId")
+                        .HasName("pk_user_logins");
+
+                    b.HasIndex("UserProvider", "UserId", "Provider")
+                        .IsUnique()
+                        .HasDatabaseName("ix_user_logins_user_provider_user_id_provider")
+                        .HasFilter("removed_at IS NULL");
+
+                    b.ToTable("user_logins", (string)null);
+                });
+
             modelBuilder.Entity("Squirrel.Core.AccessToken", b =>
                 {
                     b.Property<string>("Id")
