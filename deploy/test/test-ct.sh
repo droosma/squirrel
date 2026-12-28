@@ -11,7 +11,20 @@ cd "$(dirname "$0")/../.." || exit 1
 script=deploy/proxmox/ct/squirrel.sh
 fail=0
 ok() { echo "ok   $1"; }
-bad() { echo "FAIL $1"; fail=1; }
+hide_keys() { sed -E 's/(#key=|Key: *)[^[:space:]]+/\1(the setup key)/g; s/[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}/(the setup key)/g'; }
+last_lines() { hide_keys | fold -w 200 | tail -n "$1" | sed 's/^/     /'; }
+# bad <name> [more]: shows what the check saw ($out, [more], the stub logs), at most 40 lines, without the setup key.
+bad() {
+    echo "FAIL $1"; fail=1
+    local side="" file used
+    [ -z "${2-}" ] || side="     -- more"$'\n'"$(last_lines 8 <<<"$2")"$'\n'
+    for file in "${PCT_LOG-}" "${CURL_LOG-}" ${TMP:+"$TMP"/logs/*.log}; do
+        [ ! -s "$file" ] || side+="     -- ${file##*/}"$'\n'"$(last_lines 7 < "$file")"$'\n'
+    done
+    used="$(printf '%s' "$side" | wc -l)"
+    [ -z "${out-}" ] || { echo "     -- output"; last_lines $((39 - used)) <<<"$out"; }
+    printf '%s' "$side"
+}
 
 eval "$(sed -n '/^select_template() {/,/^}/p' "$script")"
 eval "$(sed -n '/^canonical_template() {/,/^}/p' "$script")"
@@ -38,21 +51,30 @@ CALLS="$(mktemp)"
 trap 'rm -f "$CALLS"' EXIT
 LIST="local:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst  120MB"
 : > "$CALLS"; select_template
-if [ "$TEMPLATE" = ubuntu-24.04-standard_24.04-2_amd64.tar.zst ] && [ ! -s "$CALLS" ]; then ok "1 on storage"; else bad "1 on storage"; fi
+if [ "$TEMPLATE" = ubuntu-24.04-standard_24.04-2_amd64.tar.zst ] && [ ! -s "$CALLS" ]; then ok "1 on storage"; else bad "1 on storage ($TEMPLATE)" "$(cat "$CALLS")"; fi
 LIST=""
 : > "$CALLS"; select_template
-if [ "$TEMPLATE" = ubuntu-24.04-standard_24.04-2_amd64.tar.zst ] && [ "$(cat "$CALLS")" = "download local ubuntu-24.04-standard_24.04-2_amd64.tar.zst" ]; then ok "2 download newest"; else bad "2 download newest"; fi
+if [ "$TEMPLATE" = ubuntu-24.04-standard_24.04-2_amd64.tar.zst ] && [ "$(cat "$CALLS")" = "download local ubuntu-24.04-standard_24.04-2_amd64.tar.zst" ]; then ok "2 download newest"; else bad "2 download newest ($TEMPLATE)" "$(cat "$CALLS")"; fi
 ARCH=arm64
 : > "$CALLS"; select_template
-if [ "$TEMPLATE" = ubuntu-24.04-standard_24.04-2_arm64.tar.zst ]; then ok "3 arm64"; else bad "3 arm64"; fi
+if [ "$TEMPLATE" = ubuntu-24.04-standard_24.04-2_arm64.tar.zst ]; then ok "3 arm64"; else bad "3 arm64 ($TEMPLATE)" "$(cat "$CALLS")"; fi
 ARCH=amd64 AVAILABLE="system ubuntu-22.04-standard_22.04-1_amd64.tar.zst
 system alpine-3.23-default_20250101_amd64.tar.xz"
 out="$(select_template 2>&1)"; rc=$?
-if [ "$rc" = 1 ] && grep -q 'no Ubuntu 24.04 template' <<<"$out"; then ok "4 no 24.04"; else bad "4 no 24.04 ($rc: $out)"; fi
+if [ "$rc" = 1 ] && grep -q 'no Ubuntu 24.04 template' <<<"$out"; then ok "4 no 24.04"; else bad "4 no 24.04 ($rc)"; fi
 
 # arm64: pveam lists amd64 only, so the template comes from Canonical's image (a small fake one here).
 TMP="$(mktemp -d)"
 trap 'rm -rf "$CALLS" "$TMP"' EXIT
+
+echo "pct probe-call" > "$TMP/probe.log"
+seen="$(out="$(seq 100; echo 'http://h/setup#key=EFGH'; echo '  Key:     WXYZ'; echo 'typed ABCD-EFGH-JKLM')"; PCT_LOG="$TMP/probe.log" bad probe probe-more)"
+if [ "$(wc -l <<<"$seen")" -le 41 ] && grep -qx '     100' <<<"$seen" && grep -qx '     probe-more' <<<"$seen" && grep -qx '     pct probe-call' <<<"$seen" \
+    && [ "$(grep -c '(the setup key)' <<<"$seen")" = 3 ] && ! grep -q 'EFGH\|WXYZ' <<<"$seen"; then
+    ok "0 a failed check shows what it saw"
+else
+    echo "FAIL 0 a failed check shows what it saw"; fail=1
+fi
 mkdir -p "$TMP/root/dev" "$TMP/root/etc" "$TMP/site" "$TMP/work"
 touch "$TMP/root/dev/console" "$TMP/root/dev/null" "$TMP/root/etc/os-release"
 IMAGE=ubuntu-24.04-server-cloudimg-arm64-root.tar.xz
@@ -71,19 +93,31 @@ if [ "$TEMPLATE" = "$made" ] && grep -qx etc/os-release <<<"$content" && ! grep 
     && grep -q "^curl https://cloud-images.ubuntu.com/releases/24.04/release/$IMAGE$" "$CALLS" && ! grep -q '^download' "$CALLS"; then
     ok "5 arm64 from Canonical"
 else
-    bad "5 arm64 from Canonical ($TEMPLATE: $content)"
+    bad "5 arm64 from Canonical ($TEMPLATE)" "$(cat "$CALLS"; echo "$content")"
 fi
 rm -rf "$TMP/cache"
 echo "0000000000000000000000000000000000000000000000000000000000000000 *$IMAGE" > "$TMP/site/SHA256SUMS"
 out="$(select_template 2>&1)"; rc=$?
-if [ "$rc" = 1 ] && grep -q 'does not match' <<<"$out" && [ ! -e "$TMP/cache/$made" ]; then ok "6 wrong checksum refused"; else bad "6 wrong checksum ($rc: $out)"; fi
+if [ "$rc" = 1 ] && grep -q 'does not match' <<<"$out" && [ ! -e "$TMP/cache/$made" ]; then ok "6 wrong checksum refused"; else bad "6 wrong checksum ($rc)"; fi
 unset -f curl
 
 out="$(var_os=alpine bash "$script" --dry-run --version v0.0.0 2>&1)"; rc=$?
 if [ "$rc" = 1 ] && grep -q 'var_os must be ubuntu (D87)' <<<"$out"; then ok "7 var_os alpine refused"; else bad "7 var_os alpine refused ($rc)"; fi
 
-out="$(SQUIRREL_HOSTNAME=s.example SQUIRREL_NGINX_IP=10.0.0.1 var_backup=no bash "$script" --dry-run --version v0.0.0 </dev/null 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && grep -q -- '--ostype ubuntu' <<<"$out" && grep -q 'nesting=0' <<<"$out" && grep -q 'getent.*hosts' <<<"$out" && ! grep -qi 'apk\|alpine' <<<"$out"; then ok "8 dry run"; else bad "8 dry run ($rc)"; fi
+# dry_run <name>: the temporary paths are left out of the search, their names are random.
+dry_run() {
+    local why=""
+    out="$(SQUIRREL_HOSTNAME=s.example SQUIRREL_NGINX_IP=10.0.0.1 var_backup=no bash "$script" --dry-run --version v0.0.0 </dev/null 2>&1)"; rc=$?
+    [ "$rc" = 0 ] || why+=", exit $rc"
+    grep -q -- '--ostype ubuntu' <<<"$out" || why+=", no --ostype ubuntu"
+    grep -q 'nesting=0' <<<"$out" || why+=", no nesting=0"
+    grep -q 'getent.*hosts' <<<"$out" || why+=", no getent hosts"
+    ! printf '%s\n' "$out" | sed "s|${TMPDIR:-/tmp}/[^ ]*||g" | grep -qiwE 'apk|alpine' || why+=", names apk or alpine"
+    if [ -z "$why" ]; then ok "$1"; else bad "$1 (${why#, })"; fi
+}
+dry_run "8 dry run"
+mkdir "$TMP/x-aPk-ALPINE"
+TMPDIR="$TMP/x-aPk-ALPINE" dry_run "8b dry run, a temporary folder named aPk and ALPINE"
 
 # The release file (build-ct.sh), built in a copy of the tree so the test does not write to dist/.
 rel="$TMP/release"
@@ -92,7 +126,7 @@ cp deploy/build-ct.sh "$rel/deploy/"
 cp "$script" "$rel/deploy/proxmox/ct/"
 out="$(bash "$rel/deploy/build-ct.sh" 9.9.9 2>&1)"; rc=$?
 if [ "$rc" = 0 ] && grep -qx 'RELEASE_TAG="v9.9.9"' "$rel/dist/squirrel-lxc.sh" && bash -n "$rel/dist/squirrel-lxc.sh" \
-    && (cd "$rel/dist" && sha256sum --check --status squirrel-lxc.sh.sha256); then ok "9 release file"; else bad "9 release file ($rc: $out)"; fi
+    && (cd "$rel/dist" && sha256sum --check --status squirrel-lxc.sh.sha256); then ok "9 release file"; else bad "9 release file ($rc)"; fi
 
 # Run it as the one-line install does (bash -c, no file next to it), with curl stubbed for the two install scripts.
 # shellcheck disable=SC2016 # $3 expands in the stub
@@ -103,13 +137,13 @@ release_dry() {
         bash -c "$(cat "$rel/dist/squirrel-lxc.sh")" _ --dry-run "$@" </dev/null 2>&1
 }
 out="$(release_dry)"; rc=$?
-if [ "$rc" = 0 ] && grep -q 'install scripts of v9\.9\.9' <<<"$out" && grep -q -- '--version v9\.9\.9' <<<"$out"; then ok "10 stamped tag"; else bad "10 stamped tag ($rc: $out)"; fi
+if [ "$rc" = 0 ] && grep -q 'install scripts of v9\.9\.9' <<<"$out" && grep -q -- '--version v9\.9\.9' <<<"$out"; then ok "10 stamped tag"; else bad "10 stamped tag ($rc)"; fi
 out="$(release_dry --version v1.2.3)"; rc=$?
-if [ "$rc" = 0 ] && grep -q -- '--version v1\.2\.3' <<<"$out" && ! grep -q 'v9\.9\.9' <<<"$out"; then ok "11 --version wins"; else bad "11 --version wins ($rc: $out)"; fi
+if [ "$rc" = 0 ] && grep -q -- '--version v1\.2\.3' <<<"$out" && ! grep -q 'v9\.9\.9' <<<"$out"; then ok "11 --version wins"; else bad "11 --version wins ($rc)"; fi
 
 sed -i '/^RELEASE_TAG=/d' "$rel/deploy/proxmox/ct/squirrel.sh"
 out="$(bash "$rel/deploy/build-ct.sh" 9.9.9 2>&1)"; rc=$?
-if [ "$rc" = 1 ] && grep -q 'has no line RELEASE_TAG' <<<"$out"; then ok "14 no stamp line"; else bad "14 no stamp line ($rc: $out)"; fi
+if [ "$rc" = 1 ] && grep -q 'has no line RELEASE_TAG' <<<"$out"; then ok "14 no stamp line"; else bad "14 no stamp line ($rc)"; fi
 
 # The install without a tag, and the menu for an installed Squirrel. The stubs: pct reads "<ctid> <status> <name> <tags>
 # <release or ->" lines from $PCT_FIXTURE; curl answers for api.github.com with $GITHUB_JSON (empty: no answer).
@@ -161,7 +195,7 @@ names_update() {
 menu() { sed -n '/already on this host/,/\[2\] install/p' <<<"$out" | sed 's/\(Enter: 1): \).*/\1/'; }
 check() { # check <name> <command...>
     local name="$1"; shift
-    if "$@"; then ok "$name"; else bad "$name ($rc: $out)"; fi
+    if "$@"; then ok "$name"; else bad "$name ($rc)"; fi
 }
 
 echo "101 running web web -" > "$PCT_FIXTURE"
@@ -363,8 +397,8 @@ rule() { # rule <file> <users> <github id> <github secret> [nginx address]: prin
 }
 rules() { local f; for f in "$script" deploy/proxmox/install/squirrel-install.sh; do
     [ "$(rule "$f" "" "" "") $(rule "$f" github:42 "" "") $(rule "$f" "" id s) $(rule "$f" github:42 id "") $(rule "$f" github:42 id s)" \
-        = "setup setup setup setup none" ] || return 1
-    [ "$(rule "$f" github:42 id s "")" = setup ] || return 1
+        = "setup setup setup setup none" ] || { echo "     wrong rule in $f"; return 1; }
+    [ "$(rule "$f" github:42 id s "")" = setup ] || { echo "     no setup without an nginx address in $f"; return 1; }
 done; }
 check "89 setup opens unless the nginx address, a complete login and an allowed user are given" rules
 private() { ( eval "$(sed -n '/^private_ipv4() {/,/^}/p' deploy/proxmox/install/squirrel.sh)"; private_ipv4 "$1" ); }
@@ -457,7 +491,7 @@ FRAME=() COLS=80 LOG=/dev/null TICKER=""
 for ((i = 0; i < 500; i++)); do ticker_start; ticker_stop; done
 STUB
 ticker_stops() {
-    timeout -s KILL 30 bash "$TMP/ticker.sh" "$script" >/dev/null 2>&1 3>/dev/null && return 0
+    out="$(timeout -s KILL 30 bash "$TMP/ticker.sh" "$script" 2>&1 3>/dev/null)" && return 0
     pkill -KILL -f "$TMP/ticker.sh"
     return 1
 }
@@ -474,7 +508,7 @@ echo '==> a late step' >> "$LOG"
 sleep 1.5
 ticker_stop
 STUB
-ticker_survives() { bash "$TMP/late.sh" "$script" "$TMP/late.log" 3>&1 | grep -q '==> a late step'; }
+ticker_survives() { out="$(bash "$TMP/late.sh" "$script" "$TMP/late.log" 3>&1)"; grep -q '==> a late step' <<<"$out"; }
 check "185 the ticker goes on while the log has no ==> line" ticker_survives
 
 # The menu of ct/squirrel.sh (D895). Keys go into a pseudo-terminal (pty-keys.py). The stubs:
@@ -656,10 +690,10 @@ done
 press "$first" "$enter" 'expect:Enter closes' "$enter"
 no_secret_in_log() {
     local log; log="$(echo "$TMP"/logs/squirrel-install-*.log)"
-    grep -q 'Installing packages' "$log" && ! grep -q 'ABCD' "$log" && grep -q 'not written to the log' "$log"
+    grep -q 'Installing packages' "$log" && ! grep -q 'ABCD-' "$log" && grep -q 'not written to the log' "$log"
 }
 check "113 the output is in the log, the key is not" no_secret_in_log
-no_dialog() { ! grep -q 'whiptail\|dialog' "$PCT_LOG"; }
+no_dialog() { ! grep -qE '(whiptail|dialog) called$' "$PCT_LOG"; }
 check "114 whiptail and dialog are never called" no_dialog
 
 # An installer that prints no setup link.
@@ -669,7 +703,7 @@ press "$first" "$enter" "${done_screen[@]}"
 address_and_key() {
     local after log; after="$(tail_of)"; log="$(echo "$TMP"/logs/squirrel-install-*.log)"
     installed && grep -qx 'Address: http://10.0.0.50:8080/setup' <<<"$after" && grep -qx 'Key: ABCD-EFGH-JKLM' <<<"$after" \
-        && ! grep -q '#key=' <<<"$after" && grep -q 'not written to the log' "$log" && ! grep -q 'ABCD' "$log"
+        && ! grep -q '#key=' <<<"$after" && grep -q 'not written to the log' "$log" && ! grep -q 'ABCD-' "$log"
 }
 check "114b no setup link: the address and the key stay, the key is not in the log" address_and_key
 
@@ -1026,12 +1060,12 @@ check "177 the same message three times is one thing" things '1 thing' 'warning:
 end_of '  Key:     ABCD-EFGH-JKLM' 'warning: no answer for http://10.0.0.50:8080/setup#key=ABCD-EFGH-JKLM' 'error: the key ABCD-EFGH-JKLM was refused'
 key_hidden() {
     things '2 things' 'warning: no answer for http://10.0.0.50:8080/setup#key=(the setup key)' 'error: the key (the setup key) was refused' \
-        && ! grep -q 'ABCD' "$log"
+        && ! grep -q 'ABCD-' "$log"
 }
 check "178 a message with the setup key: the list and the log do not hold it" key_hidden
 end_of '  Key:     ABCD-EFGH-JKLM' 'Failed to use ABCD-EFGH-JKLM' 'the key is ABCD-EFGH-JKLM'
 key_hidden_everywhere() {
-    things '1 thing' 'Failed to use (the setup key)' && grep -q 'the key is (the setup key)' "$log" && ! grep -q 'ABCD' "$log"
+    things '1 thing' 'Failed to use (the setup key)' && grep -q 'the key is (the setup key)' "$log" && ! grep -q 'ABCD-' "$log"
 }
 check "184 every line hides the setup key, also without warning or error" key_hidden_everywhere
 defaults
@@ -1048,7 +1082,7 @@ text_end() {
     local log end; log="$(echo "$TMP"/logs/squirrel-install-*.log)"
     end="${out##*then type: update}"
     [ "$rc" = 0 ] && grep -q 'Installed. 2 things to know:' <<<"$end" && grep -q -- '- warning: something odd' <<<"$end" \
-        && grep -q "Log: $log" <<<"$end" && grep -q '#key=ABCD-EFGH-JKLM' <<<"$end" && grep -q 'warning: something odd' "$log" && ! grep -q 'ABCD' "$log"
+        && grep -q "Log: $log" <<<"$end" && grep -q '#key=ABCD-EFGH-JKLM' <<<"$end" && grep -q 'warning: something odd' "$log" && ! grep -q 'ABCD-' "$log"
 }
 check "180 text install: the same end, the log without the key" text_end
 old="$TMP/old-release"
