@@ -56,7 +56,7 @@ Two names are equal when they are equal without regard to case (`StringComparer.
 
 **The first name stays.** When the title, text or name of a node changes, its note keeps its name, so that links and the text of the user stay in place. `aliases` holds the present title, text or name (step 1 applied) when it differs from the name of the note without its number, also when only steps 2 to 8 made the difference. So a text that is cut or changed in the name is whole in the note. Else `aliases` is `[]`.
 
-A note that the user moves or renames is found by its id in OneDrive. Its new name is kept. A rename alone starts no write: Squirrel reads the present names when it next has a note to write, and then also writes each note that links to the renamed one, with the new name (pipeline contract, "Vault sync").
+A note that the user moves or renames is found by its id in OneDrive. Its new name is stored as it is. When step 3 or step 6 would change that name, Squirrel does not link to the note: where a link would be, it writes the name as plain text, escaped as other text, until the user gives the note a name that can be linked. For example, when the user renames `CLAUDE-md` to `CLAUDE.md`, the other notes hold `CLAUDE.md` where they held `[[CLAUDE-md]]`. A rename alone starts no write: Squirrel reads the present names when it next has a note to write, and then also writes each note that links to the renamed one, with the new name (pipeline contract, "Vault sync").
 
 ## Properties
 
