@@ -115,14 +115,18 @@ public static class AdapterServices
         switch (config["Queue:Provider"])
         {
             case "InMemory":
-                services.AddSingleton<IProcessingQueue, InMemoryProcessingQueue>();
+                services.AddSingleton<InMemoryProcessingQueue>();
+                services.AddSingleton<IProcessingQueue>(sp => sp.GetRequiredService<InMemoryProcessingQueue>());
+                services.AddSingleton<IJobQueries>(sp => sp.GetRequiredService<InMemoryProcessingQueue>());
                 break;
             case "StorageQueue":
                 services.AddSingleton(_ => AdapterConfiguration.StorageQueue(config));
                 services.AddSingleton<IProcessingQueue>(sp => new StorageProcessingQueue(sp.GetRequiredService<QueueClient>(), AdapterConfiguration.StoragePoisonQueue(config)));
                 break;
             case "Postgres":
-                services.AddSingleton<IProcessingQueue, PostgresProcessingQueue>();
+                services.AddSingleton<PostgresProcessingQueue>();
+                services.AddSingleton<IProcessingQueue>(sp => sp.GetRequiredService<PostgresProcessingQueue>());
+                services.AddSingleton<IJobQueries>(sp => sp.GetRequiredService<PostgresProcessingQueue>());
                 break;
             default:
                 throw new InvalidOperationException($"Queue:Provider '{config["Queue:Provider"]}' is not supported. Use InMemory, StorageQueue or Postgres.");

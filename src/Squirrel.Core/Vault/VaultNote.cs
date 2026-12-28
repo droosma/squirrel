@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Squirrel.Core;
 
 public sealed record MergeResult(string? Content)
@@ -17,20 +19,31 @@ public sealed record VaultNote(string NodeType, string NodeId, string Folder, st
             return new MergeResult(ownPart + NewUserPart);
         }
 
-        for (var start = 0; start < current.Length;)
+        var bytes = Encoding.UTF8.GetBytes(current);
+        var start = LineStart(bytes);
+        return new MergeResult(start < 0 ? null : ownPart + Encoding.UTF8.GetString(bytes.AsSpan(start)));
+    }
+
+    public static int LineStart(ReadOnlySpan<byte> file)
+    {
+        var line = Encoding.UTF8.GetBytes(Line);
+        for (var start = 0; start < file.Length;)
         {
-            var end = current.IndexOf('\n', start);
-            var next = end < 0 ? current.Length : end + 1;
-            if (current.AsSpan(start, (end < 0 ? current.Length : end) - start).Trim(" \t\r").SequenceEqual(Line))
+            var length = file[start..].IndexOf((byte)'\n');
+            var end = length < 0 ? file.Length : start + length;
+            if (file[start..end].Trim(" \t\r"u8).SequenceEqual(line))
             {
-                return new MergeResult(ownPart + current[start..]);
+                return start;
             }
 
-            start = next;
+            start = end + 1;
         }
 
-        return new MergeResult((string?)null);
+        return -1;
     }
+
+    public static bool UserWrote(ReadOnlySpan<byte> fromLine) =>
+        Encoding.UTF8.GetString(fromLine).Split('\n').Skip(1).Select(l => l.Trim(' ', '\t', '\r')).Any(l => l.Length > 0 && l != "## My notes");
 
     public static string MarkGone(string ownPart, string nodeType)
     {

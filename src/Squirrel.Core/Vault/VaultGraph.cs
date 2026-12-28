@@ -2,6 +2,8 @@ namespace Squirrel.Core;
 
 public sealed record VaultEntity(KnowledgeEntity Entity, DateTimeOffset CreatedAt);
 
+public sealed record KnowledgeGraph(IReadOnlyList<VaultEntity> Entities, IReadOnlyList<KnowledgeLink> Links);
+
 public sealed record VaultGraph(
     IReadOnlyList<CaptureItem> Items,
     IReadOnlyList<KnowledgeTopic> Topics,

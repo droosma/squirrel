@@ -8,7 +8,7 @@ namespace Squirrel.Worker;
 /// The queue port cannot look up a job (D50), so it queues only while lane <c>knowledge</c> is empty: a job that still waits is not queued twice.
 /// </summary>
 public sealed class LearningsBackfillStarter(LearningsBackfillJob job, IProcessingQueue queue, WorkerOptions options, KnowledgeOptions knowledge, TimeProvider time,
-    ILogger<LearningsBackfillStarter> logger) : BackgroundService
+    ILogger<LearningsBackfillStarter> logger, IJobQueries? jobs = null) : BackgroundService
 {
     private static readonly ProcessingMessage Message =
         new(JobKinds.LearningsBackfill, ProcessingReason.Sweep, Kind: JobKinds.LearningsBackfill, Lane: QueueLanes.Knowledge);
@@ -46,7 +46,9 @@ public sealed class LearningsBackfillStarter(LearningsBackfillJob job, IProcessi
     public async Task CheckAsync(CancellationToken cancellationToken)
     {
         var today = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
-        if (today == done || !await queue.IsEmptyAsync([QueueLanes.Knowledge], cancellationToken))
+        if (today == done
+            || (!await queue.IsEmptyAsync([QueueLanes.Knowledge], cancellationToken)
+                && (jobs is null || !await jobs.IsEmptyExceptAsync([QueueLanes.Knowledge], JobKinds.VaultSync, cancellationToken))))
         {
             return;
         }

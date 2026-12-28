@@ -108,6 +108,8 @@ public interface IVaultStore
     /// <summary>Stores the result when the connection has still the account and the sign-in time of <paramref name="read"/>.</summary>
     Task<bool> SaveRunAsync(OneDriveConnection read, VaultRunResult result, CancellationToken ct);
 
+    Task<IAsyncDisposable?> TryLockRunAsync(ItemOwner owner, CancellationToken ct);
+
     /// <summary>Removes the connection. The lists of notes stay.</summary>
     Task DisconnectAsync(ItemOwner owner, CancellationToken ct);
 

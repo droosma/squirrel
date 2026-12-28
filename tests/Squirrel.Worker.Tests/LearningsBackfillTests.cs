@@ -353,6 +353,18 @@ public class LearningsBackfillTests
     }
 
     [Fact]
+    public async Task A_waiting_vault_sync_job_does_not_stop_the_starter()
+    {
+        await AddAsync("a", 1);
+        await queue.EnqueueAsync(JobKinds.VaultSyncMessage(new ItemOwner(Me.Provider, Me.UserId)), Ct);
+
+        await new LearningsBackfillStarter(NewJob(), queue, new WorkerOptions(), options, time, NullLogger<LearningsBackfillStarter>.Instance, queue)
+            .CheckAsync(Ct);
+
+        Assert.Contains(Message, queue.Messages);
+    }
+
+    [Fact]
     public async Task A_check_that_fails_is_tried_again()
     {
         await AddAsync("a", 1);

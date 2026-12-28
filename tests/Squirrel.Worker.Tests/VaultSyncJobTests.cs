@@ -1,0 +1,568 @@
+using System.Text;
+using Microsoft.Extensions.Logging.Abstractions;
+using Squirrel.Adapters;
+using Squirrel.Adapters.OneDrive;
+using Squirrel.Adapters.Tests;
+using Squirrel.Core;
+using Squirrel.Pipeline;
+using Xunit.Abstractions;
+
+namespace Squirrel.Worker.Tests;
+
+public class VaultSyncJobTests(ITestOutputHelper output)
+{
+    private static readonly ItemOwner Me = new("github", "1");
+    private static readonly ItemOwner Other = new("github", "2");
+    private static readonly CancellationToken Ct = CancellationToken.None;
+    private const string Below = "My own words.";
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now = new(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Now += dueTime;
+            ThreadPool.QueueUserWorkItem(_ => callback(state));
+            return new Done();
+        }
+
+        private sealed class Done : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+
+            public void Dispose()
+            {
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class Router(IReadOnlyList<FakeMicrosoft> accounts) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
+            var all = $"{request.RequestUri} {request.Headers.Authorization?.Parameter} {body}";
+            var account = accounts.FirstOrDefault(a => a.Secrets.Any(s => all.Contains(s, StringComparison.Ordinal))) ?? accounts[0];
+            return await new HttpMessageInvoker(account, false).SendAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed class World
+    {
+        public readonly Clock Clock = new();
+        public readonly FakeMicrosoft Cloud;
+        public readonly FakeMicrosoft OtherCloud;
+        public readonly InMemoryCaptureStore Captures = new();
+        public readonly InMemoryKnowledgeStore Knowledge;
+        public readonly InMemoryLearningStore Learnings;
+        public readonly InMemoryExtractStore Extracts;
+        public readonly InMemoryVaultStore Vault;
+        public readonly InMemoryProcessingQueue Queue;
+        private readonly OneDriveClient drive;
+        private readonly SettingsCipher cipher = new(new byte[32]);
+
+        public World()
+        {
+            Cloud = new FakeMicrosoft(Clock);
+            OtherCloud = new FakeMicrosoft(Clock);
+            Knowledge = new InMemoryKnowledgeStore(Captures);
+            Learnings = new InMemoryLearningStore(Captures, Knowledge, Clock);
+            Extracts = new InMemoryExtractStore(Captures);
+            Vault = new InMemoryVaultStore(_ => Task.FromResult<SettingsCipher?>(cipher));
+            Queue = new InMemoryProcessingQueue(Clock);
+            drive = new OneDriveClient(new HttpClient(new Router([Cloud, OtherCloud])), Vault, "client", Clock, NullLogger<OneDriveClient>.Instance);
+        }
+
+        public VaultSyncJob Job() => new(Vault, drive,
+            new VaultGraphReader(Captures, Knowledge, Learnings, Extracts, ExtractKinds.Default, new OwnerPolicy(null)),
+            Captures, Queue, Queue, Clock, NullLogger<VaultSyncJob>.Instance);
+
+        public Task ConnectAsync(ItemOwner owner, FakeMicrosoft cloud) =>
+            Vault.SignInAsync(owner, $"tenant:{owner.UserId}", "name", cloud.NewRefreshToken(), Clock.Now, Ct);
+
+        public async Task<World> ConnectedAsync()
+        {
+            await ConnectAsync(Me, Cloud);
+            return this;
+        }
+
+        public async Task<OneDriveConnection> RunAsync(ItemOwner? owner = null)
+        {
+            var user = owner ?? Me;
+            var result = await Job().RunAsync(JobKinds.VaultSyncMessage(user), false, Ct);
+            Assert.Equal(KindJobResult.Done, result);
+            return (await Vault.GetConnectionAsync(user, Ct))!;
+        }
+
+        public async Task<int> RunAllAsync()
+        {
+            var runs = 1;
+            await RunAsync();
+            while (await Queue.ClaimAsync(TimeSpan.FromMinutes(1), QueueLanes.Knowledge, Ct) is { } job)
+            {
+                await Queue.CompleteAsync(job, Ct);
+                await RunAsync();
+                Assert.True(++runs < 20, "The runs do not end.");
+            }
+
+            return runs;
+        }
+
+        public Task ItemAsync(string id, string title, ItemOwner? owner = null, string status = CaptureStatus.Processed, string? note = null,
+            int minute = 0, DateTimeOffset? received = null)
+        {
+            var captured = CaptureValidator.FormatTimestamp(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero).AddMinutes(minute));
+            return Captures.CreateIfAbsentAsync(new CaptureItem(id, 2, $"https://example.com/{id}", title, null, note, "web", status, captured,
+                received is { } at ? CaptureValidator.FormatTimestamp(at) : captured, "web", null, [], [], null, captured)
+            { Owner = owner ?? Me }, Ct);
+        }
+
+        public Task<bool> DeleteItemAsync(string id) => Captures.DeleteAsync(new OwnerScope(Me, false), id, Ct);
+
+        public async Task<string> LearnAsync(string itemId, string text) =>
+            (await Learnings.ReplaceForItemAsync(new KnowledgeOwner(Me.Provider, Me.UserId), itemId,
+                [new LearningEntry(text, "Because.", null, null, 0)], Ct)).Ids[0];
+
+        public Task NoteAsync(string id, string note) =>
+            Captures.UpdateAsync(new OwnerScope(Me, false), id, i => i with { Note = note }, Ct);
+
+        public FakeMicrosoft.Entry? File(string name, FakeMicrosoft? cloud = null) =>
+            (cloud ?? Cloud).Entries.SingleOrDefault(e => !e.IsFolder && e.Name == name + ".md");
+
+        public string Text(string name, FakeMicrosoft? cloud = null) => Encoding.UTF8.GetString(File(name, cloud)!.Content);
+
+        public void Write(string name, string words = Below) => Cloud.Edit(File(name)!.Id, Text(name) + words + "\n");
+
+        public string[] Names(FakeMicrosoft? cloud = null) =>
+            [.. (cloud ?? Cloud).Entries.Where(e => !e.IsFolder).Select(e => e.Name[..^3]).Order(StringComparer.Ordinal)];
+
+        public async Task<WrittenVaultNote> RowAsync(string name) =>
+            (await Vault.ListNotesAsync(Me, "tenant:1", Ct)).Single(r => r.Name == name);
+
+        public int Writes => Cloud.Calls.Count(c => c.Method == HttpMethod.Put || c.Method == HttpMethod.Delete);
+    }
+
+    private static Task<World> WorldAsync() => new World().ConnectedAsync();
+
+    [Fact]
+    public async Task The_whole_graph_is_written_and_a_change_follows()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "First link", minute: 1);
+        await w.LearnAsync("a", "Keep it small");
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal(["First link", "Keep it small", "Squirrel"], w.Names());
+        Assert.Contains("[[Keep it small]]", w.Text("First link"));
+        Assert.Contains(VaultNote.Line, w.Text("First link"));
+        Assert.Equal((null, 0, "Apps/Squirrel", w.Clock.Now), (connection.Trouble, connection.Waiting, connection.Folder, connection.LastSyncedAt));
+        Dump("After the first fill", w);
+
+        var requests = w.Cloud.Calls.Count;
+        await w.RunAsync();
+        Assert.Equal(requests, w.Cloud.Calls.Count);
+
+        await w.ItemAsync("b", "Second link", minute: 2);
+        await w.RunAsync();
+
+        Assert.Equal(["First link", "Keep it small", "Second link", "Squirrel"], w.Names());
+        Assert.Contains("[[Second link]]", w.Text("Squirrel"));
+        Dump("After a new link", w);
+
+        await w.DeleteItemAsync("b");
+        await w.RunAsync();
+
+        Assert.Equal(["First link", "Keep it small", "Squirrel"], w.Names());
+        Assert.DoesNotContain("[[Second link]]", w.Text("Squirrel"));
+        Dump("After the link was deleted", w);
+    }
+
+    [Fact]
+    public async Task A_first_fill_of_500_nodes_takes_several_runs_and_goes_on_after_a_restart_without_a_second_note()
+    {
+        var w = await WorldAsync();
+        for (var i = 0; i < 500; i++)
+        {
+            await w.ItemAsync($"item-{i:000}", $"Link {i:000}", minute: i);
+        }
+
+        var uploads = 0;
+        w.Cloud.Lost = call => call.Method == HttpMethod.Put && ++uploads == 250 ? throw new InvalidOperationException("stop") : false;
+        await w.RunAsync();
+        Assert.Equal(VaultSyncJob.MaxWrites, uploads);
+        Assert.Equal("Link 499", w.Cloud.Entries.First(e => !e.IsFolder).Name[..^3]);
+        Assert.NotNull(await w.Queue.ClaimAsync(TimeSpan.FromMinutes(1), QueueLanes.Knowledge, Ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => w.RunAsync());
+        w.Cloud.Lost = null;
+
+        var connection = await w.RunAsync();
+        connection = await w.RunAsync();
+
+        Assert.Equal(501, w.Names().Distinct().Count());
+        Assert.Equal(501, w.Names().Length);
+        Assert.Equal(501, w.Cloud.Calls.Count(c => c.Method == HttpMethod.Put));
+        Assert.Equal((null, 0), (connection.Trouble, connection.Waiting));
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(VaultSyncJob.MaxRestarts + 1, false)]
+    public async Task Text_that_the_user_writes_between_the_read_and_the_write_stays(int changes, bool written)
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "A link");
+        await w.RunAsync();
+        await w.NoteAsync("a", "new note");
+        var done = 0;
+        w.Cloud.Instead = call =>
+        {
+            if (call.Method == HttpMethod.Put && call.IfMatch is not null && call.Address.AbsolutePath.Contains(Uri.EscapeDataString(w.File("A link")!.Id))
+                && done < changes)
+            {
+                w.Write("A link", $"{Below} {++done}");
+            }
+
+            return null;
+        };
+
+        await w.RunAsync();
+
+        Assert.Equal(changes, done);
+        for (var i = 1; i <= changes; i++)
+        {
+            Assert.Contains($"{Below} {i}", w.Text("A link"));
+        }
+
+        Assert.Equal(written, w.Text("A link").Contains("> new note"));
+        var connection = await w.RunAsync();
+        Assert.Contains("> new note", w.Text("A link"));
+        Assert.Contains($"{Below} {changes}", w.Text("A link"));
+        Assert.Equal(0, connection.Waiting);
+    }
+
+    [Fact]
+    public async Task A_deleted_link_takes_its_note_only_without_own_text()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "Empty one");
+        await w.ItemAsync("b", "Written one", minute: 1);
+        await w.ItemAsync("c", "Joined", minute: 2);
+        await w.LearnAsync("c", "Gone soon");
+        await w.RunAsync();
+        w.Write("Written one");
+        w.Write("Gone soon");
+
+        await w.DeleteItemAsync("a");
+        await w.DeleteItemAsync("b");
+        await w.LearnAsync("c", "Another one");
+        await w.RunAsync();
+
+        Assert.Null(w.File("Empty one"));
+        Assert.Contains("> Squirrel no longer has this link. It keeps this note because you wrote in it.", w.Text("Written one"));
+        Assert.Contains(Below, w.Text("Written one"));
+        Assert.Contains("> Squirrel no longer has this learning.", w.Text("Gone soon"));
+        Assert.Contains(Below, w.Text("Gone soon"));
+        var writes = w.Writes;
+        await w.ItemAsync("d", "Later", minute: 3);
+        await w.RunAsync();
+        Assert.Single(w.Text("Written one").Split("Squirrel no longer has").Skip(1));
+        Assert.Equal(writes + 2, w.Writes);
+    }
+
+    [Fact]
+    public async Task A_note_that_the_user_deleted_comes_back_only_when_its_own_content_changes()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "Thrown away");
+        await w.RunAsync();
+        w.Cloud.Remove(w.File("Thrown away")!.Id);
+
+        await w.ItemAsync("b", "Another", minute: 1);
+        await w.RunAsync();
+        await w.RunAsync();
+
+        Assert.Null(w.File("Thrown away"));
+        Assert.True((await w.RowAsync("Thrown away")).NotThere);
+
+        await w.NoteAsync("a", "changed");
+        await w.RunAsync();
+
+        Assert.Contains("> changed", w.Text("Thrown away"));
+        Assert.False((await w.RowAsync("Thrown away")).NotThere);
+    }
+
+    [Fact]
+    public async Task A_renamed_note_keeps_its_name_and_the_links_follow_and_a_note_without_the_line_is_left_alone()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "Old name");
+        await w.ItemAsync("b", "Mine now", minute: 1);
+        await w.RunAsync();
+        var renamed = w.File("Old name")!;
+        w.Cloud.Entries[w.Cloud.Entries.IndexOf(renamed)] = renamed with { Name = "New name.md" };
+        w.Cloud.Edit(w.File("Mine now")!.Id, "only my text\n");
+
+        await w.ItemAsync("c", "Third", minute: 2);
+        await w.RunAsync();
+
+        Assert.Null(w.File("Old name"));
+        Assert.Contains("[[New name]]", w.Text("Squirrel"));
+        Assert.Equal("New name", (await w.RowAsync("New name")).Name);
+        Assert.Equal("only my text\n", w.Text("Mine now"));
+
+        await w.NoteAsync("b", "changed");
+        await w.RunAsync();
+        Assert.Equal("only my text\n", w.Text("Mine now"));
+        Assert.Equal(VaultNoteStates.Yours, (await w.RowAsync("Mine now")).State);
+
+        await w.DeleteItemAsync("b");
+        await w.RunAsync();
+        Assert.True((await w.RowAsync("Mine now")).LookedSinceGone);
+        var reads = w.Cloud.Calls.Count;
+        await w.RunAsync();
+        Assert.Equal(reads, w.Cloud.Calls.Count);
+        Assert.Equal("only my text\n", w.Text("Mine now"));
+    }
+
+    [Fact]
+    public async Task A_new_format_renews_all_notes_and_keeps_all_own_text()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "One");
+        await w.ItemAsync("b", "Two", minute: 1);
+        await w.ItemAsync("c", "Deleted", minute: 2);
+        await w.RunAsync();
+        w.Write("One", "kept one");
+        w.Write("Two", "kept two");
+        foreach (var name in new[] { "One", "Two", "Squirrel" })
+        {
+            var file = w.File(name)!;
+            w.Cloud.Edit(file.Id, "the old format\n" + Encoding.UTF8.GetString(file.Content));
+        }
+
+        w.Cloud.Remove(w.File("Deleted")!.Id);
+        var earlier = (await w.Vault.ListNotesAsync(Me, "tenant:1", Ct))
+            .Select(r => r with { Format = 0, Written = new VaultHashes("old", "old") }).ToList();
+        Assert.True(await w.Vault.ChangeNotesAsync(Me, "tenant:1", [], earlier, Ct));
+
+        await w.RunAsync();
+
+        Assert.Equal(["One", "Squirrel", "Two"], w.Names());
+        Assert.DoesNotContain("the old format", w.Text("One") + w.Text("Two") + w.Text("Squirrel"));
+        Assert.Contains("kept one", w.Text("One"));
+        Assert.Contains("kept two", w.Text("Two"));
+        Assert.All(await w.Vault.ListNotesAsync(Me, "tenant:1", Ct), r => Assert.Equal(VaultWriter.FormatVersion, r.Format));
+    }
+
+    [Fact]
+    public async Task A_name_that_is_taken_at_the_upload_is_no_refusal_and_gets_a_number()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "Taken");
+        var added = false;
+        w.Cloud.Instead = call =>
+        {
+            if (!added && call.Method == HttpMethod.Put && call.Address.AbsolutePath.Contains("Taken.md"))
+            {
+                added = true;
+                var folder = w.Cloud.Entries.Single(e => e.IsFolder && e.Name == "Links").Id;
+                w.Cloud.Add("Taken.md", "not of Squirrel\n", folder);
+            }
+
+            return null;
+        };
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal((null, 1, null), (connection.Trouble, connection.Waiting, connection.LastSyncedAt));
+        connection = await w.RunAsync();
+
+        Assert.Equal(["Squirrel", "Taken", "Taken (2)"], w.Names());
+        Assert.Equal("not of Squirrel\n", w.Text("Taken"));
+        Assert.Contains("[[Taken (2)]]", w.Text("Squirrel"));
+        Assert.Equal((null, 0), (connection.Trouble, connection.Waiting));
+    }
+
+    [Fact]
+    public async Task A_note_that_comes_back_into_the_folder_is_due_once()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "Renamed later");
+        await w.ItemAsync("b", "Moved away", minute: 1);
+        await w.Knowledge.AddLinkAsync(new KnowledgeOwner(Me.Provider, Me.UserId), new KnowledgeLink("mentions", "b", "a", "model", "b"), Ct);
+        await w.RunAsync();
+        var moved = w.File("Moved away")!;
+        w.Cloud.MoveOut(moved.Id);
+        var target = w.File("Renamed later")!;
+        w.Cloud.Entries[w.Cloud.Entries.IndexOf(target)] = target with { Name = "Renamed.md" };
+
+        await w.ItemAsync("c", "Something", minute: 2);
+        await w.RunAsync();
+        Assert.True((await w.RowAsync("Moved away")).NotThere);
+        Assert.Null(w.File("Moved away"));
+
+        w.Cloud.Entries.Add(moved);
+        await w.ItemAsync("d", "Something else", minute: 3);
+        await w.RunAsync();
+
+        Assert.Contains("[[Renamed]]", w.Text("Moved away"));
+        Assert.False((await w.RowAsync("Moved away")).NotThere);
+    }
+
+    [Fact]
+    public async Task A_note_of_a_name_goes_over_to_the_entity_that_made_a_link()
+    {
+        var w = await WorldAsync();
+        var owner = new KnowledgeOwner(Me.Provider, Me.UserId);
+        await w.ItemAsync("a", "One");
+        await w.ItemAsync("b", "Two", minute: 1);
+        var project = await w.Knowledge.UpsertEntityAsync(owner, "project", "Ada", [], Ct);
+        await w.Knowledge.AddLinkAsync(owner, new KnowledgeLink("item-entity", "a", project.Id, "model", "a"), Ct);
+        await w.Knowledge.AddLinkAsync(owner, new KnowledgeLink("item-entity", "b", project.Id, "model", "b"), Ct);
+        await w.RunAsync();
+        var file = w.File("Ada")!;
+        w.Write("Ada");
+
+        var person = await w.Knowledge.UpsertEntityAsync(owner, "person", "Ada", [], Ct);
+        await w.Knowledge.AddLinkAsync(owner, new KnowledgeLink("created-by", "a", person.Id, "model", "a"), Ct);
+        await w.RunAsync();
+
+        Assert.Equal(file.Id, w.File("Ada")!.Id);
+        Assert.Contains("squirrel: creator", w.Text("Ada"));
+        Assert.Contains(Below, w.Text("Ada"));
+        Assert.Equal(person.Id, (await w.RowAsync("Ada")).Node.Id);
+    }
+
+    [Theory]
+    [InlineData(CaptureStatus.Summarised, 10, false, false)]
+    [InlineData(CaptureStatus.Summarised, 10, true, true)]
+    [InlineData(CaptureStatus.Summarised, 16, false, true)]
+    [InlineData(CaptureStatus.Failed, 1, false, true)]
+    public async Task A_new_link_waits_for_its_learnings(string status, int minutesAgo, bool learned, bool written)
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "Young", status: status, received: w.Clock.Now.AddMinutes(-minutesAgo));
+        if (learned)
+        {
+            await w.Captures.AddAsync("a", new CaptureStep(PipelineSteps.Learnings, "done", "ItemLearnings", "1",
+                CaptureValidator.FormatTimestamp(w.Clock.Now), CaptureValidator.FormatTimestamp(w.Clock.Now), null, null), Ct);
+        }
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal(written, w.File("Young") is not null);
+        Assert.Equal(written ? 0 : 1, connection.Waiting);
+        Assert.Equal(written, connection.LastSyncedAt is not null);
+    }
+
+    [Theory]
+    [InlineData(507, VaultTrouble.Full)]
+    [InlineData(429, VaultTrouble.Busy)]
+    [InlineData(500, VaultTrouble.OutOfReach)]
+    public async Task A_trouble_at_an_upload_is_stored_and_a_later_run_writes(int status, string trouble)
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "A link");
+        w.Cloud.Instead = call => call.Method == HttpMethod.Put ? FakeMicrosoft.Error((System.Net.HttpStatusCode)status, "x") : null;
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal((trouble, 2), (connection.Trouble, connection.Waiting));
+        w.Cloud.Instead = null;
+        w.Clock.Now += TimeSpan.FromMinutes(10);
+        connection = await w.RunAsync();
+        Assert.Equal((null, 0), (connection.Trouble, connection.Waiting));
+        Assert.Equal(["A link", "Squirrel"], w.Names());
+    }
+
+    [Fact]
+    public async Task One_user_who_is_signed_out_does_not_stop_another_user()
+    {
+        var w = await WorldAsync();
+        await w.ConnectAsync(Other, w.OtherCloud);
+        await w.ItemAsync("a", "Mine");
+        await w.ItemAsync("b", "Theirs", Other);
+        w.Cloud.EndSignIns();
+
+        var mine = await w.RunAsync(Me);
+        var theirs = await w.RunAsync(Other);
+
+        Assert.Equal(VaultTrouble.SignedOut, mine.Trouble);
+        Assert.Null(theirs.Trouble);
+        Assert.Empty(w.Names());
+        Assert.Equal(["Squirrel", "Theirs"], w.Names(w.OtherCloud));
+        var calls = w.Cloud.Calls.Count;
+        await w.RunAsync(Me);
+        Assert.Equal(calls, w.Cloud.Calls.Count);
+    }
+
+    [Fact]
+    public async Task A_disconnect_during_a_run_stops_it_before_the_next_upload()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "One");
+        await w.ItemAsync("b", "Two", minute: 1);
+        w.Cloud.Lost = call =>
+        {
+            if (call.Method == HttpMethod.Put)
+            {
+                w.Vault.DisconnectAsync(Me, Ct).Wait();
+            }
+
+            return false;
+        };
+
+        await w.Job().RunAsync(JobKinds.VaultSyncMessage(Me), false, Ct);
+
+        Assert.Equal(["Two"], w.Names());
+    }
+
+    [Fact]
+    public async Task A_second_run_of_a_user_ends_without_work()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "One");
+        await using var held = await w.Vault.TryLockRunAsync(Me, Ct);
+
+        await w.RunAsync();
+
+        Assert.Empty(w.Cloud.Calls);
+    }
+
+    [Fact]
+    public async Task A_change_during_a_run_queues_the_next_run()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "One");
+        w.Cloud.Lost = call =>
+        {
+            if (call.Method == HttpMethod.Put)
+            {
+                w.Cloud.Lost = null;
+                w.ItemAsync("b", "Meanwhile", minute: 1).Wait();
+            }
+
+            return false;
+        };
+
+        Assert.Equal(2, await w.RunAllAsync());
+        Assert.Equal(["Meanwhile", "One", "Squirrel"], w.Names());
+    }
+
+    private void Dump(string title, World w)
+    {
+        output.WriteLine($"=== {title} ===");
+        foreach (var e in w.Cloud.Entries.Where(e => !e.IsFolder).OrderBy(e => e.Name, StringComparer.Ordinal))
+        {
+            var folder = w.Cloud.Entries.FirstOrDefault(f => f.Id == e.ParentId)?.Name;
+            output.WriteLine($"--- Apps/Squirrel/{(folder is null ? "" : folder + "/")}{e.Name}");
+            output.WriteLine(Encoding.UTF8.GetString(e.Content));
+        }
+    }
+}

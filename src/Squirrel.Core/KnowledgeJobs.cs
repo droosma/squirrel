@@ -33,6 +33,9 @@ public static class JobKinds
     public const string VaultSync = "vault-sync";
 
     public static string VaultSyncItemId(ItemOwner owner) => $"{owner.Provider}:{owner.UserId}";
+
+    public static ProcessingMessage VaultSyncMessage(ItemOwner owner) =>
+        new(VaultSyncItemId(owner), ProcessingReason.VaultSync, Kind: VaultSync, Lane: QueueLanes.Knowledge);
 }
 
 /// <summary>Settings of the knowledge jobs (configuration section Knowledge).</summary>

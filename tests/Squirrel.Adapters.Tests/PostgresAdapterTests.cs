@@ -682,6 +682,17 @@ public class PostgresProcessingQueueTests(PostgresDatabase database) : Processin
 }
 
 [Trait("Backend", "Postgres")]
+public class PostgresJobQueriesTests(PostgresDatabase database) : JobQueriesContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<(IProcessingQueue Queue, IJobQueries Jobs)> EmptyAsync()
+    {
+        await database.TruncateAsync();
+        var queue = new PostgresProcessingQueue(database.Contexts);
+        return (queue, queue);
+    }
+}
+
+[Trait("Backend", "Postgres")]
 public class PostgresSchemaTests(ITestOutputHelper output)
 {
     [Fact]

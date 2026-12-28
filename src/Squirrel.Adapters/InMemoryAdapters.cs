@@ -777,7 +777,7 @@ public sealed class InMemoryUserStore(TimeProvider time) : IUserStore, IUserLogi
 }
 
 /// <summary>ProcessingQueue adapter in process memory, for development and tests. Thread-safe. Data is lost on restart.</summary>
-public sealed class InMemoryProcessingQueue(TimeProvider time) : IProcessingQueue
+public sealed class InMemoryProcessingQueue(TimeProvider time) : IProcessingQueue, IJobQueries
 {
     private readonly Lock gate = new();
     private readonly List<Job> jobs = [];
@@ -877,6 +877,22 @@ public sealed class InMemoryProcessingQueue(TimeProvider time) : IProcessingQueu
         lock (gate)
         {
             return Task.FromResult(!jobs.Any(j => lanes.Contains(j.Message.Lane)));
+        }
+    }
+
+    public Task<bool> HasWaitingAsync(string kind, string itemId, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult(jobs.Any(j => j.Message.Kind == kind && j.Message.ItemId == itemId && j.LeaseToken is null));
+        }
+    }
+
+    public Task<bool> IsEmptyExceptAsync(IReadOnlyList<string?> lanes, string exceptKind, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult(!jobs.Any(j => lanes.Contains(j.Message.Lane) && j.Message.Kind != exceptKind));
         }
     }
 

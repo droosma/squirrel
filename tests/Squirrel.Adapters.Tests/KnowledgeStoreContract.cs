@@ -23,6 +23,27 @@ public abstract class KnowledgeStoreContract
     private static OwnerScope Scope(KnowledgeOwner o) => new(new ItemOwner(o.Provider, o.UserId), IncludeUnowned: true);
 
     [Fact]
+    public async Task The_graph_holds_the_entities_that_were_not_merged_and_the_links_of_one_owner()
+    {
+        var (items, k) = await EmptyStoresAsync();
+        await items.CreateIfAbsentAsync(Item("a"), Ct);
+        var before = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var kept = await k.UpsertEntityAsync(Me, "project", "Kept", [], Ct);
+        var merged = await k.UpsertEntityAsync(Me, "project", "Merged", [], Ct);
+        var theirs = await k.UpsertEntityAsync(Other, "project", "Theirs", [], Ct);
+        Assert.True(await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "a", merged.Id, "model", "a"), Ct));
+        Assert.True(await k.AddLinkAsync(Other, new KnowledgeLink("item-entity", "a", theirs.Id, "model", "a"), Ct));
+        Assert.True(await k.MergeEntityAsync(Me, merged.Id, kept.Id, Ct));
+
+        var graph = await k.ReadGraphAsync(Me, Ct);
+
+        var entity = Assert.Single(graph.Entities);
+        Assert.Equal((kept.Id, "project", "Kept"), (entity.Entity.Id, entity.Entity.Type, entity.Entity.Name));
+        Assert.InRange(entity.CreatedAt, before, DateTimeOffset.UtcNow.AddMinutes(1));
+        Assert.Equal(new KnowledgeLink("item-entity", "a", kept.Id, "model", "a"), Assert.Single(graph.Links));
+    }
+
+    [Fact]
     public async Task A_digest_run_names_its_owner_and_items_of_another_user_are_not_counted()
     {
         var (items, k) = await EmptyStoresAsync();

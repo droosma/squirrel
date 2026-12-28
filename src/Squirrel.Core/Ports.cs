@@ -190,6 +190,13 @@ public interface IProcessingQueue
     Task<bool> IsEmptyAsync(IReadOnlyList<string?> lanes, CancellationToken cancellationToken);
 }
 
+public interface IJobQueries
+{
+    Task<bool> HasWaitingAsync(string kind, string itemId, CancellationToken cancellationToken);
+
+    Task<bool> IsEmptyExceptAsync(IReadOnlyList<string?> lanes, string exceptKind, CancellationToken cancellationToken);
+}
+
 /// <summary>A claimed job. Attempts counts the claims, this one included. LeaseToken identifies this claim.</summary>
 public sealed record QueueJob(string Id, ProcessingMessage Message, int Attempts, string LeaseToken);
 

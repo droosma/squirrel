@@ -372,7 +372,8 @@ internal sealed class LeaseKeeper
 }
 
 /// <summary>The sweep (D19): queues items that stay in captured too long, for example after a failed enqueue, and research runs and chat messages that have no job.</summary>
-public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProcessingQueue queue, TimeProvider time, WorkerOptions options, ILogger<Sweeper> logger)
+public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProcessingQueue queue, TimeProvider time, WorkerOptions options, ILogger<Sweeper> logger,
+    IJobQueries? jobs = null)
 {
     private readonly IReadOnlyList<string?> lanes = QueueLanes.Parse(options.Lanes);
 
@@ -385,7 +386,8 @@ public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProce
     /// </summary>
     public async Task<int> SweepAsync(CancellationToken cancellationToken)
     {
-        if (!await queue.IsEmptyAsync(lanes, cancellationToken))
+        if (!await queue.IsEmptyAsync(lanes, cancellationToken)
+            && (jobs is null || !await jobs.IsEmptyExceptAsync(lanes, JobKinds.VaultSync, cancellationToken)))
         {
             logger.LogDebug("Sweep skipped: the queue has jobs.");
             return 0;
