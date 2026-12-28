@@ -288,7 +288,7 @@ function busy(value, form) {
 }
 
 const CHECKED = { github: 'GitHub', microsoft: 'Microsoft', claude: 'Claude token' };
-const VERDICTS = { valid: 'works', wrong: 'is wrong', 'wrong-accounts': 'does not accept this choice of accounts: choose the same as \u201cSupported account types\u201d', unreachable: 'could not be checked: the provider did not answer' };
+const VERDICTS = { valid: 'works', wrong: 'is wrong', 'wrong-accounts': 'does not accept this app with this choice of accounts: check the client id, and choose the same as \u201cSupported account types\u201d', unreachable: 'could not be checked: the provider did not answer' };
 
 async function check(form) {
   const out = form.querySelector('[data-result]');

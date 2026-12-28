@@ -1,6 +1,6 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_PROVIDERS, getProviders, loginUrl, showAuthProblem } from '../lib/page.js';
+import { DEFAULT_PROVIDERS, getProviders, loginUrl, renderAuthLink, showAuthProblem } from '../lib/page.js';
 
 // A tiny DOM: enough for page.js to build a banner and a welcome slot.
 class El {
@@ -10,6 +10,8 @@ class El {
   setAttribute(name, value) { this.attrs[name] = value; }
   replaceChildren(...kids) { this.children = kids; }
   insertAdjacentHTML() {}
+  addEventListener() {}
+  after() {}
   querySelector() { return this.slot ??= new El('div'); }
   set textContent(v) { this.children = [{ text: v }]; }
   set href(v) { this.attrs.href = v; }
@@ -74,6 +76,39 @@ test('a sign-in that Microsoft refused says which accounts to choose, and the ne
     assert.equal(welcome.querySelector().all('p').length, 0);
   } finally {
     globalThis.location.search = '?q=a';
+  }
+});
+
+test('a signed-in user sees at the top of the page that Microsoft refused the sign-in', async () => {
+  globalThis.fetch = respond(ME({ userDetails: 'octocat' }));
+  const main = new El('main');
+  const realQuerySelector = globalThis.document.querySelector;
+  const realGetElementById = globalThis.document.getElementById;
+  globalThis.document.querySelector = (selector) => (selector === 'main' ? main : null);
+  globalThis.document.getElementById = () => null;
+  try {
+    globalThis.location.search = '?signin=microsoft-all';
+    await renderAuthLink(new El('span'));
+    assert.equal(main.all('p').length, 1);
+    assert.equal(main.all('p')[0].attrs.role, 'alert');
+    assert.ok(main.all('p')[0].text().includes('choose \u201cPersonal and work accounts\u201d'));
+  } finally {
+    globalThis.location.search = '?q=a';
+    globalThis.document.querySelector = realQuerySelector;
+    globalThis.document.getElementById = realGetElementById;
+  }
+});
+
+test('the next sign-in keeps the query in a browser without URLSearchParams.size', async () => {
+  globalThis.fetch = respond({ ...ME(null), '/.auth/providers': { providers: ['aad'] } });
+  const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, 'size');
+  delete URLSearchParams.prototype.size;
+  try {
+    const welcome = new El('section');
+    await showAuthProblem(new El('p'), welcome);
+    assert.equal(welcome.querySelector().all('a')[0].href, loginUrl('aad', '/index.html?q=a'));
+  } finally {
+    Object.defineProperty(URLSearchParams.prototype, 'size', size);
   }
 });
 

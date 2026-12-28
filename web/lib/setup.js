@@ -107,7 +107,7 @@ export const wrongLogins = (checks) => LOGINS.flatMap((login) => {
   const verdict = checks?.[login.id.split('.')[0]];
   if (verdict === 'wrong') return [{ ...login, field: login.secret, text: `${login.label} does not accept this client id and secret.` }];
   if (verdict !== 'wrong-accounts') return [];
-  return [{ ...login, field: 'microsoft.accounts', text: 'Microsoft does not accept this choice for the app. Choose the same as \u201cSupported account types\u201d.' }];
+  return [{ ...login, field: 'microsoft.accounts', text: 'Microsoft does not accept this app with this choice. Check the client id, and choose the same as \u201cSupported account types\u201d.' }];
 });
 
 /**

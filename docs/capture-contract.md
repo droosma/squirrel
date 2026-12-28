@@ -1579,12 +1579,14 @@ A setting has a **stored** value, which an admin saved in the app, or only the *
 
 The user id stays `tid:oid`, so a later change of the setting or of the app keeps the same user. Another value of `Auth:Microsoft:Accounts`, from the server files or the stored settings, stops the start of the host with a message that names `Auth:Microsoft:Accounts`.
 
-When Microsoft answers a sign-in with an error that shows that the value does not match the app, the host redirects to `/?signin=microsoft-personal` or `/?signin=microsoft-all`: the value to choose. The page shows it with the sign-in buttons. The log holds the code of Microsoft and no token.
+When Microsoft answers a sign-in with an error that shows that the value does not match the app, the host redirects to `/?signin=microsoft-personal` or `/?signin=microsoft-all`: the value to choose. The page shows it with the sign-in buttons, and at the top of the page for a user who is signed in. The log holds the code of Microsoft and no token.
 
 | Value | Answer of Microsoft | Value to choose |
 |---|---|---|
 | `all` | `AADSTS9002346` or `AADSTS9002331` | `personal` |
 | `personal` | `AADSTS9002332`, or "not enabled for consumers" | `all` |
+
+Microsoft gives "The client does not exist or is not enabled for consumers" also for a client id that it does not know. So the text of a page for `wrong-accounts` names both causes: the client id and the choice of accounts.
 
 A save of `personal` by an admin who signed in with a work or school account is a change that ends the login of the caller (see "PUT /api/settings").
 
