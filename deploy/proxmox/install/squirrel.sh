@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Squirrel operations inside the LXC (DESIGN.md D33, D34, D37). Installed as /usr/local/lib/squirrel/squirrel.sh.
 # Run it through the links update (/usr/bin/update, the same as squirrel-update), squirrel-update, squirrel-rollback, squirrel-status, squirrel-backup, squirrel-os-upgrade,
-# squirrel-setup, squirrel-export and squirrel-import (both also in /usr/bin), or as: squirrel.sh <update|fetch|rollback|status|backup|os-upgrade|setup|export|import> [args].
+# squirrel-setup, squirrel-export, squirrel-import and squirrel-try (the three also in /usr/bin), or as: squirrel.sh <update|fetch|rollback|status|backup|os-upgrade|setup|export|import|try> [args].
 #
 #   update [--version <tag> | --from <tarball>] [--skip-provenance]   (root; the output is also in /var/log/squirrel/update.log)
 #                         It waits until no job runs, makes a backup, then installs. A closed terminal stops it with nothing
@@ -57,7 +57,7 @@ BACKUP_DIR=/var/backups/squirrel
 LIB_DIR=/usr/local/lib/squirrel
 KEEP_RELEASES=3
 KEEP_BACKUPS="${SQUIRREL_KEEP_BACKUPS:-14}"
-COMMANDS="update rollback status backup os-upgrade setup export import"
+COMMANDS="update rollback status backup os-upgrade setup export import try"
 SERVICES="squirrel-web squirrel-worker"
 UPDATE_LOG=/var/log/squirrel/update.log
 UPDATE_LOCK=/run/squirrel-update.lock
@@ -334,6 +334,7 @@ install_tools() {
     ln -sfn "$LIB_DIR/squirrel.sh" /usr/bin/update
     ln -sfn "$LIB_DIR/squirrel.sh" /usr/bin/squirrel-export
     ln -sfn "$LIB_DIR/squirrel.sh" /usr/bin/squirrel-import
+    ln -sfn "$LIB_DIR/squirrel.sh" /usr/bin/squirrel-try
     ln -sfn "$LIB_DIR/squirrel-ytdlp-update.sh" /usr/local/bin/squirrel-ytdlp-update
     ln -sfn "$LIB_DIR/squirrel-media-selftest.sh" /usr/local/bin/squirrel-media-selftest
     ln -sfn "$LIB_DIR/squirrel-browser-selftest.sh" /usr/local/bin/squirrel-browser-selftest
@@ -1932,6 +1933,42 @@ EOF
     if [ "$admins" = 0 ]; then echo "The export has no admin. To make one, run: /usr/local/bin/squirrel-setup"; fi
 }
 
+cmd_try() {
+    local rc=0 json="" args=()
+    [ "$(id -u)" = 0 ] || die "only root can run squirrel-try"
+    [ -r "$WORKER_ENV" ] || die "$WORKER_ENV is missing. Run squirrel-install.sh first."
+    TRY_DIR="$(mktemp -d "${SQUIRREL_TRY_TMP:-/run}/squirrel-try.XXXXXX")"
+    trap 'rm -rf "$TRY_DIR"' EXIT
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --prompt)
+                [ -f "${2:-}" ] || die "there is no prompt file ${2:-}"
+                cp -- "$2" "$TRY_DIR/"
+                args+=("$1" "$TRY_DIR/$(basename -- "$2")")
+                shift 2
+                ;;
+            --json)
+                json="$(realpath -ms -- "${2:?--json needs a file}")"
+                if [ -d "$json" ]; then die "--json needs a file, $2 is a folder"; fi
+                if [ ! -d "$(dirname -- "$json")" ] || [ ! -w "$(dirname -- "$json")" ]; then die "cannot write $2: the folder $(dirname -- "$json") is missing or not writable"; fi
+                args+=("$1" "$TRY_DIR/result.json")
+                shift 2
+                ;;
+            *) args+=("$1"); shift ;;
+        esac
+    done
+    chown -R squirrel-worker:squirrel-worker "$TRY_DIR"
+    (
+        set -a
+        # shellcheck source=/dev/null
+        . "$WORKER_ENV"
+        set +a
+        cd "$ROOT/current/worker" && runuser -u squirrel-worker -- dotnet Squirrel.Worker.dll try "${args[@]}"
+    ) || rc=$?
+    if [ -n "$json" ] && [ -f "$TRY_DIR/result.json" ]; then install -m 0600 -- "$TRY_DIR/result.json" "$json"; fi
+    return "$rc"
+}
+
 main() {
     local cmd stamp
     cmd="$(basename "$0")"
@@ -1968,6 +2005,7 @@ main() {
         backup) cmd_backup ;;
         export) cmd_export "$@" ;;
         import) cmd_import "$@" ;;
+        try) cmd_try "$@" ;;
         os-upgrade) cmd_os_upgrade ;;
         wait-quiet) cmd_wait_quiet "${1:-}" ;;
         wait-healthy) wait_healthy "${1:?usage: squirrel.sh wait-healthy <utc-time-before-restart>}" ;;

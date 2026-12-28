@@ -3,7 +3,7 @@ using Squirrel.Core;
 
 namespace Squirrel.Adapters.Postgres;
 
-public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> contexts, TimeProvider time) : ILearningStore
+public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> contexts, TimeProvider time, bool readOnly = false) : ILearningStore
 {
     private const string Mine = "l.owner_provider = {0} AND l.owner_user_id = {1}";
 
@@ -300,7 +300,11 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
         var db = await contexts.CreateDbContextAsync(ct);
         try
         {
-            await RepairAsync(db, owner, ct);
+            if (!readOnly)
+            {
+                await RepairAsync(db, owner, ct);
+            }
+
             return db;
         }
         catch

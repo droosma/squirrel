@@ -249,6 +249,9 @@ check "migration env file is root:root 0600" lxc "[ \"\$(stat -c '%U:%G %a' /etc
 check "env file selects Postgres for store and queue" lxc "grep -q \"^Store__Provider='Postgres'\" /etc/squirrel/squirrel.env && grep -q \"^Queue__Provider='Postgres'\" /etc/squirrel/squirrel.env"
 check "only the claude env file has the Claude token" lxc "grep -q test-claude-token /etc/squirrel/claude.env && ! grep -q test-claude-token /etc/squirrel/squirrel.env /etc/squirrel/worker.env /etc/squirrel/migrate.env"
 check "claude env file is root:squirrel-claude 0640" lxc "[ \"\$(stat -c '%U:%G %a' /etc/squirrel/claude.env)\" = 'root:squirrel-claude 640' ]"
+check "squirrel-try reads the database of the worker" lxc "squirrel-try summarise --item nothing --yes 2>&1 | grep -qx \"There is no item 'nothing'.\""
+check "squirrel-try takes a prompt file from /root" lxc "echo x > /root/summarise.page.md && chmod 600 /root/summarise.page.md && squirrel-try summarise --item nothing --prompt /root/summarise.page.md 2>&1 | grep -q 'Prompt file summarise.page.md: '"
+check "squirrel-try is for root only" lxc "su -s /bin/sh squirrel-worker -c '/usr/bin/squirrel-try summarise --item nothing' 2>&1 | grep -q 'only root can run squirrel-try'"
 # SEC-12-05: the children run as other users. A positive control comes first, so a missing pid cannot make the "cannot read" checks pass.
 worker_pid() { lxc "pgrep -u squirrel-worker -f Squirrel.Worker.dll | head -n 1"; }
 check "the worker reads its own environ (control)" lxc "su -s /bin/sh squirrel-worker -c 'grep -qa Postgres__ConnectionString /proc/$(worker_pid)/environ'"

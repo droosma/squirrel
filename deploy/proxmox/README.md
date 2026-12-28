@@ -457,6 +457,37 @@ Before a release that changes whisper (the tag in `deploy/build-whisper.sh`, its
 after the update and check that whisper prints a transcript. A whisper binary with an instruction that this CPU lacks stops with SIGILL there.
 The `build-whisper.sh` check finds such an instruction in CI. The selftest finds one that the check misses.
 
+## Try a prompt
+
+`squirrel-try` runs one step of the pipeline on saved links and changes nothing: no row, no file and no job. Use it to see what a changed
+prompt gives before you release it, or what a new run would give for a link. Only `root` in the container can run it.
+
+```sh
+squirrel-try learnings --items newest:10 --runs 3
+squirrel-try articles  --item <id or address> --runs 10 --prompt /root/articles.choose.md
+squirrel-try learnings --items topic:agentic-os --against stored
+```
+
+| Part | Meaning |
+|---|---|
+| step | `summarise`, `distil`, `articles` or `learnings` |
+| `--item <id or address>` | One link |
+| `--items newest:<n>` or `--items topic:<name>` | The newest links, or the links of a topic. A link that the step cannot run is skipped |
+| `--runs <n>` | Runs for each link (default 1) |
+| `--prompt <file>` | This file replaces the prompt file with the same name, for this command only. The name is that of a file in `src/Squirrel.Pipeline/Prompts`, for example `learnings.extract.md` |
+| `--against stored` | Shows for each run what is new, gone and changed next to what is stored |
+| `--owner <provider:userId>` | The links of another user. Without it: the links of the instance owner |
+| `--json <file>` | Also writes the results to this file (0600): for each run the result, the calls, the characters, the seconds and the errors |
+| `--yes` | Do not ask before the first call |
+
+- It first says the most calls to Claude Code that it can make, and asks to go on. It refuses a command that can make more than 200 calls.
+  These calls use your Claude plan.
+- It makes one call at a time, and only when the worker has no job. It waits while the queue has a job, also a job that is delayed.
+- A usage limit, a refused login or Ctrl-C stops it. It shows the runs that were done, and writes the JSON file.
+- The step `learnings` also shows the facts that it finds on the link.
+- The step reads what is stored for the link, so nothing is fetched. The step `articles` is different: it reads the pages of the sites again.
+- It prints texts of your saved links on the terminal and writes them to no log. Delete the JSON file when you do not need it.
+
 ## Change the config
 
 Run the installer again in the container with the changed values. Values you do not give stay as they are, and so does the database password.
