@@ -417,6 +417,19 @@ public class TryCommandTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_kind_is_not_tried_on_a_source_type_without_learnings()
+    {
+        await AddItemAsync("repo", "https://github.com/acme/gates", "2026-11-26T10:00:00.000Z");
+        var claude = new Claude();
+
+        var (exit, output) = await TryAsync(claude, $"{Warnings.Step} --item repo", warnings: true);
+
+        Assert.Equal(2, exit);
+        Assert.Contains($"the step {Warnings.Step} does not run for source type github", output, StringComparison.Ordinal);
+        Assert.Empty(claude.Calls);
+    }
+
+    [Fact]
     public async Task Ctrl_C_at_the_question_ends_without_an_answer()
     {
         var claude = new Claude();

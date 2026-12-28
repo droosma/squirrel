@@ -336,6 +336,21 @@ public sealed class CaseRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task Entries_of_a_kind_are_missing_for_a_page_that_could_not_be_read()
+    {
+        Case("a", new { url = Article, extracts = new { warnings = new[] { Enforce, Short } } });
+        gone.Add(Article);
+
+        var (exit, output) = await RunAsync(warnings: true);
+
+        Assert.Equal(1, exit);
+        Assert.StartsWith("0 of 2 2 0", Row(output, "a", Warnings.Step), StringComparison.Ordinal);
+        Assert.Contains($"missing: {Enforce} (1 of 1 run(s))", output, StringComparison.Ordinal);
+        Assert.Contains($"missing: {Short} (1 of 1 run(s))", output, StringComparison.Ordinal);
+        Assert.Equal(0, claude.Calls);
+    }
+
+    [Fact]
     public async Task A_usage_limit_stops_and_gives_no_row_to_keep()
     {
         Case("a", new { url = Article, learnings = new[] { Enforce } });
