@@ -148,12 +148,12 @@ public sealed class InMemoryVaultStore(Func<CancellationToken, Task<SettingsCiph
         }
     }
 
-    public Task<bool> ChangeNotesAsync(ItemOwner owner, string accountId, IReadOnlyList<VaultNode> remove, IReadOnlyList<WrittenVaultNote> save,
+    public Task<bool> ChangeNotesAsync(ItemOwner owner, string accountId, DateTimeOffset savedAt, IReadOnlyList<VaultNode> remove, IReadOnlyList<WrittenVaultNote> save,
         CancellationToken ct)
     {
         lock (gate)
         {
-            if (connections.GetValueOrDefault(owner)?.AccountId != accountId)
+            if (connections.GetValueOrDefault(owner) is not { } present || present.AccountId != accountId || present.SavedAt != savedAt)
             {
                 return Task.FromResult(false);
             }

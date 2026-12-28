@@ -209,11 +209,14 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
 
             if (plan.Hashes.TryGetValue(node, out var hashes))
             {
-                return row.Written?.Part != hashes.Part || (row is { FileName: not null, NotThere: false, State: VaultNoteStates.Synced });
+                return row.Written?.Part != hashes.Part || RenameWaits(row) || (row.NotThere && row.Format != VaultWriter.FormatVersion);
             }
 
-            return !(row.State == VaultNoteStates.Gone || (row.State == VaultNoteStates.Yours && row.LookedSinceGone));
+            return RenameWaits(row)
+                || !(row.State == VaultNoteStates.Gone || (row.State == VaultNoteStates.Yours && row.LookedSinceGone));
         }
+
+        private static bool RenameWaits(WrittenVaultNote row) => row is { FileName: not null, NotThere: false };
 
         private List<VaultNode> Due(Plan plan)
         {
@@ -433,19 +436,20 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 }
 
                 var (item, bytes) = file;
-                if (VaultNote.Merge(bytes, note.OwnPart) is not { } merged)
-                {
-                    await ChangeAsync([], [row with
-                    {
-                        State = VaultNoteStates.Yours, Written = hashes, Sending = null, Format = VaultWriter.FormatVersion, LookedSinceGone = false,
-                    }]);
-                    return;
-                }
-
                 var synced = row with { State = VaultNoteStates.Synced, Format = VaultWriter.FormatVersion, LookedSinceGone = false, FileName = null };
                 try
                 {
                     item = await RenameAsync(row, item);
+                    if (VaultNote.Merge(bytes, note.OwnPart) is not { } merged)
+                    {
+                        await ChangeAsync([], [row with
+                        {
+                            State = VaultNoteStates.Yours, Written = hashes, Sending = null, Format = VaultWriter.FormatVersion,
+                            LookedSinceGone = false, FileName = null,
+                        }]);
+                        return;
+                    }
+
                     if (merged.AsSpan().SequenceEqual(bytes))
                     {
                         await ChangeAsync([], [Confirmed(synced, item, hashes)]);
@@ -520,17 +524,19 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
 
                 var (item, bytes) = file;
                 var start = VaultNote.LineStart(bytes);
-                if (start < 0)
-                {
-                    await ChangeAsync([], [row with
-                    {
-                        State = VaultNoteStates.Yours, Sending = null, Format = VaultWriter.FormatVersion, LookedSinceGone = true,
-                    }]);
-                    return;
-                }
-
                 try
                 {
+                    if (start < 0)
+                    {
+                        await RenameAsync(row, item);
+                        await ChangeAsync([], [row with
+                        {
+                            State = VaultNoteStates.Yours, Sending = null, Format = VaultWriter.FormatVersion, LookedSinceGone = true,
+                            FileName = null,
+                        }]);
+                        return;
+                    }
+
                     if (!VaultNote.UserWrote(bytes.AsSpan(start)))
                     {
                         await CheckAsync();
@@ -611,7 +617,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             changed.RemoveAll(r => lost.Contains(r.Node));
             if (changed.Count > 0 || lost.Count > 0)
             {
-                await job.Store.ChangeNotesAsync(owner, connection.AccountId, lost, changed, ct);
+                await job.Store.ChangeNotesAsync(owner, connection.AccountId, connection.SavedAt, lost, changed, ct);
             }
         }
 
@@ -626,7 +632,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
 
         private async Task ChangeAsync(IReadOnlyList<VaultNode> remove, IReadOnlyList<WrittenVaultNote> save)
         {
-            if (!await job.Store.ChangeNotesAsync(owner, connection.AccountId, remove, save, ct))
+            if (!await job.Store.ChangeNotesAsync(owner, connection.AccountId, connection.SavedAt, remove, save, ct))
             {
                 await CheckAsync();
                 job.Logger.LogWarning("The list of notes refused a change: two notes would have one name.");

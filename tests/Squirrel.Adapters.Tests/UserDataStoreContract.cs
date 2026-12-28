@@ -20,6 +20,9 @@ public abstract class UserDataStoreContract
         public required IUserLogins Logins { get; init; }
     }
 
+    /// <summary>Gives the stores of <see cref="EmptyStoresAsync"/> another settings key.</summary>
+    protected abstract void ChangeSettingsKey(byte[] key);
+
     protected static readonly ItemOwner Gone = new("github", "1");
 
     // The same user id under another provider is another user.
@@ -81,7 +84,7 @@ public abstract class UserDataStoreContract
         await stores.Queue.EnqueueAsync(ResearchJobs.Look(started.Id) with { Lane = null }, Ct);
         await stores.Queue.EnqueueAsync(ResearchJobs.LookQuestion(question.Id) with { Lane = null }, Ct);
         Assert.True(await stores.Vault.SignInAsync(owner, "account", "name@example.com", "refresh-token", Now, Ct));
-        Assert.True(await stores.Vault.ChangeNotesAsync(owner, "account", [], [VaultStoreContract.Note(new VaultNode(VaultNodes.Link, id), "A note")], Ct));
+        Assert.True(await stores.Vault.ChangeNotesAsync(owner, "account", Now, [], [VaultStoreContract.Note(new VaultNode(VaultNodes.Link, id), "A note")], Ct));
         var vaultJobId = JobKinds.VaultSyncItemId(owner);
         await stores.Queue.EnqueueAsync(new ProcessingMessage(vaultJobId, ProcessingReason.VaultSync, Kind: JobKinds.VaultSync), Ct);
         return new Filled(id, topic.Id, entity.Id, ask.Id, run.Id, started.Id, message.Id, question.Id) { VaultJobId = vaultJobId };
@@ -262,7 +265,7 @@ public abstract class UserDataStoreContract
     private static async Task ConnectAsync(UserDataStores stores, ItemOwner owner, string account, params WrittenVaultNote[] notes)
     {
         Assert.True(await stores.Vault.SignInAsync(owner, account, "name", "token-of-" + owner.Provider, Now, Ct));
-        Assert.True(await stores.Vault.ChangeNotesAsync(owner, account, [], notes, Ct));
+        Assert.True(await stores.Vault.ChangeNotesAsync(owner, account, Now, [], notes, Ct));
     }
 
     private static WrittenVaultNote Written(string type, string id, string name) =>
@@ -270,6 +273,35 @@ public abstract class UserDataStoreContract
 
     private static async Task<IEnumerable<(string, string, string, string?)>> ListAsync(UserDataStores stores, ItemOwner owner, string account) =>
         (await stores.Vault.ListNotesAsync(owner, account, Ct)).Select(n => (n.Node.Type, n.Node.Id, n.Name, n.FileName)).Order();
+
+    [Fact]
+    public async Task A_merge_keeps_a_token_that_cannot_be_read_and_moves_the_notes()
+    {
+        var stores = await EmptyStoresAsync();
+        await ConnectAsync(stores, Gone, "account", Written(VaultNodes.Link, "a", "Alpha"));
+        var stored = (await stores.Vault.GetConnectionAsync(Gone, Ct))!.StoredToken;
+        ChangeSettingsKey([.. Enumerable.Repeat((byte)1, 32)]);
+
+        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+
+        var connection = (await stores.Vault.GetConnectionAsync(Stays, Ct))!;
+        Assert.Equal((null, VaultTrouble.SignedOut), (connection.Token, connection.Trouble));
+        Assert.Equal(stored, connection.StoredToken);
+        Assert.Null(await stores.Vault.GetConnectionAsync(Gone, Ct));
+        Assert.Equal([(VaultNodes.Link, "a", "Alpha", (string?)null)], await ListAsync(stores, Stays, "account"));
+    }
+
+    [Fact]
+    public async Task A_merge_clears_the_format_of_a_note_that_is_not_there()
+    {
+        var stores = await EmptyStoresAsync();
+        await ConnectAsync(stores, Gone, "account", Written(VaultNodes.Link, "a", "Alpha") with { NotThere = true },
+            Written(VaultNodes.Link, "b", "Beta"));
+
+        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+
+        Assert.Equal([0, 1], (await stores.Vault.ListNotesAsync(Stays, "account", Ct)).Select(n => n.Format));
+    }
 
     [Fact]
     public async Task A_merge_with_one_account_keeps_one_list_with_one_row_for_each_node()

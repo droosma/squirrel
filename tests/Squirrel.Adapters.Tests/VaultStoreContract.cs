@@ -56,7 +56,7 @@ public abstract class VaultStoreContract
     public async Task Another_owner_sees_nothing()
     {
         var store = await ConnectedAsync();
-        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", [], [Note(Link("a"), "A")], Ct));
+        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", Now, [], [Note(Link("a"), "A")], Ct));
 
         Assert.Null(await store.GetConnectionAsync(Other, Ct));
         Assert.Empty(await store.ListNotesAsync(Other, "tid:oid", Ct));
@@ -173,14 +173,14 @@ public abstract class VaultStoreContract
     {
         var store = await ConnectedAsync();
         var read = (await store.GetConnectionAsync(Me, Ct))!;
-        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", [], [Note(Link("a"), "A")], Ct));
+        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", Now, [], [Note(Link("a"), "A")], Ct));
 
         await store.DisconnectAsync(Me, Ct);
         await store.DisconnectAsync(Me, Ct);
 
         Assert.Null(await store.GetConnectionAsync(Me, Ct));
         Assert.False(await store.SaveRunAsync(read, Result, Ct));
-        Assert.False(await store.ChangeNotesAsync(Me, "tid:oid", [Link("a")], [], Ct));
+        Assert.False(await store.ChangeNotesAsync(Me, "tid:oid", Now, [Link("a")], [], Ct));
         Assert.Single(await store.ListNotesAsync(Me, "tid:oid", Ct));
     }
 
@@ -191,11 +191,11 @@ public abstract class VaultStoreContract
         var pending = Note(Link("b"), "B");
         var written = new WrittenVaultNote(new VaultNode(VaultNodes.Entity, "a"), "People", "Ada", "item-id", "etag", 2, VaultNoteStates.Yours,
             new VaultHashes("p", "c"), Now, null, true, true, "The file");
-        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", [], [pending, written], Ct));
+        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", Now, [], [pending, written], Ct));
         Assert.Equal([written, pending], await store.ListNotesAsync(Me, "tid:oid", Ct));
 
         var confirmed = pending with { ItemId = "b-id", Written = pending.Sending, WrittenAt = Now, Sending = null, State = VaultNoteStates.Gone };
-        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", [], [confirmed], Ct));
+        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", Now, [], [confirmed], Ct));
 
         Assert.Equal([written, confirmed], await store.ListNotesAsync(Me, "tid:oid", Ct));
     }
@@ -204,9 +204,9 @@ public abstract class VaultStoreContract
     public async Task A_note_leaves_the_list_or_goes_over_to_another_node()
     {
         var store = await ConnectedAsync();
-        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", [], [Note(Link("a"), "A"), Note(Link("b"), "B")], Ct));
+        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", Now, [], [Note(Link("a"), "A"), Note(Link("b"), "B")], Ct));
 
-        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", [Link("a"), Link("b")], [Note(Link("c"), "A")], Ct));
+        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", Now, [Link("a"), Link("b")], [Note(Link("c"), "A")], Ct));
 
         Assert.Equal([Note(Link("c"), "A")], await store.ListNotesAsync(Me, "tid:oid", Ct));
     }
@@ -215,9 +215,9 @@ public abstract class VaultStoreContract
     public async Task Two_notes_can_swap_their_names_in_one_change()
     {
         var store = await ConnectedAsync();
-        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", [], [Note(Link("a"), "A"), Note(Link("b"), "B")], Ct));
+        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", Now, [], [Note(Link("a"), "A"), Note(Link("b"), "B")], Ct));
 
-        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", [], [Note(Link("a"), "B"), Note(Link("b"), "A")], Ct));
+        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", Now, [], [Note(Link("a"), "B"), Note(Link("b"), "A")], Ct));
 
         Assert.Equal(["B", "A"], (await store.ListNotesAsync(Me, "tid:oid", Ct)).Select(n => n.Name));
     }
@@ -228,9 +228,9 @@ public abstract class VaultStoreContract
     public async Task A_name_that_is_taken_without_regard_to_case_changes_nothing(string taken, string again)
     {
         var store = await ConnectedAsync();
-        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", [], [Note(Link("a"), taken), Note(Link("b"), "B")], Ct));
+        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", Now, [], [Note(Link("a"), taken), Note(Link("b"), "B")], Ct));
 
-        Assert.False(await store.ChangeNotesAsync(Me, "tid:oid", [Link("b")], [Note(Link("c"), "C"), Note(Link("d"), again)], Ct));
+        Assert.False(await store.ChangeNotesAsync(Me, "tid:oid", Now, [Link("b")], [Note(Link("c"), "C"), Note(Link("d"), again)], Ct));
 
         Assert.Equal([taken, "B"], (await store.ListNotesAsync(Me, "tid:oid", Ct)).Select(n => n.Name));
     }
@@ -257,15 +257,27 @@ public abstract class VaultStoreContract
     }
 
     [Fact]
+    public async Task A_change_of_the_list_with_an_earlier_sign_in_changes_nothing()
+    {
+        var store = await ConnectedAsync();
+        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", Now, [], [Note(Link("a"), "A")], Ct));
+        Assert.True(await store.SignInAsync(Me, "tid:oid", "", "second", Now.AddHours(1), Ct));
+
+        Assert.False(await store.ChangeNotesAsync(Me, "tid:oid", Now, [Link("a")], [Note(Link("b"), "B")], Ct));
+
+        Assert.Equal([Note(Link("a"), "A")], await store.ListNotesAsync(Me, "tid:oid", Ct));
+    }
+
+    [Fact]
     public async Task Each_account_has_its_own_list_with_its_own_names()
     {
         var store = await ConnectedAsync();
-        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", [], [Note(Link("a"), "A")], Ct));
+        Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", Now, [], [Note(Link("a"), "A")], Ct));
         Assert.True(await store.SignInAsync(Me, "tid:other", "", "second", Now, Ct));
 
         Assert.Empty(await store.ListNotesAsync(Me, "tid:other", Ct));
-        Assert.False(await store.ChangeNotesAsync(Me, "tid:oid", [], [Note(Link("b"), "B")], Ct));
-        Assert.True(await store.ChangeNotesAsync(Me, "tid:other", [], [Note(Link("a"), "A")], Ct));
+        Assert.False(await store.ChangeNotesAsync(Me, "tid:oid", Now, [], [Note(Link("b"), "B")], Ct));
+        Assert.True(await store.ChangeNotesAsync(Me, "tid:other", Now, [], [Note(Link("a"), "A")], Ct));
         Assert.Single(await store.ListNotesAsync(Me, "tid:oid", Ct));
     }
 }
