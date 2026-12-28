@@ -2,6 +2,8 @@
 // No DOM here except the header link. All text is set with textContent (D21).
 
 export const USERS_URL = '/api/users';
+export const ONEDRIVE_URL = '/api/settings/onedrive';
+
 /** Why the controls of the last admin are off. A 409 last-admin shows the same text. */
 export const LAST_ADMIN_REASON = 'The last admin cannot be changed.';
 
@@ -59,8 +61,11 @@ export function setRequestCount(count) {
  * page without one. Resolves after the number of open requests is on it. Without the admin role there is no link.
  */
 export async function renderSettingsLink(principal, authLink) {
+  if (!isAdmin(principal)) {
+    const { status, body } = await call(ONEDRIVE_URL);
+    if (status !== 200 || !body?.state || body.state === 'not-available') return document.getElementById('settings-link')?.remove();
+  }
   document.getElementById('settings-link')?.remove();
-  if (!isAdmin(principal)) return;
   const link = document.createElement('a');
   link.id = 'settings-link';
   link.href = '/settings.html';
@@ -73,6 +78,7 @@ export async function renderSettingsLink(principal, authLink) {
   const nav = authLink.closest('header')?.querySelector('.site-nav');
   if (nav) nav.append(link);
   else authLink.before(link);
+  if (!isAdmin(principal)) return;
   const { status, body } = await listUsers();
   if (status === 200) setRequestCount(openRequests(body?.users ?? []).length);
 }

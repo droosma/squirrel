@@ -62,6 +62,7 @@ const SHELL_FILES = [
   '/lib/list-api.js',
   '/lib/live.js',
   '/lib/motion.js',
+  '/lib/onedrive.js',
   '/lib/page.js',
   '/lib/progress.js',
   '/lib/remove-item.js',
