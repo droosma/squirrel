@@ -599,7 +599,8 @@ check "an update keeps the own id" own_id_is "$OWN_ONEDRIVE_ID"
 runs_with_own_id() {
     local part
     for part in Squirrel.Api.Web Squirrel.Worker; do
-        lxc "tr '\\0' '\\n' < /proc/\$(pgrep -f '^/usr/bin/dotnet /opt/squirrel/current/.*/$part.dll')/environ | grep -qx OneDrive__ClientId=$OWN_ONEDRIVE_ID" || return 1
+        # Only the user of a process can read its environment in this container.
+        lxc "pid=\$(pgrep -f '^/usr/bin/dotnet /opt/squirrel/current/.*/$part.dll') && runuser -u \$(stat -c %U /proc/\$pid) -- cat /proc/\$pid/environ | tr '\\0' '\\n' | grep -qx OneDrive__ClientId=$OWN_ONEDRIVE_ID" || return 1
     done
 }
 check "the services run with the own id, over the one of the release" runs_with_own_id
