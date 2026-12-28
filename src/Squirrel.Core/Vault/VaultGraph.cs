@@ -15,6 +15,7 @@ public sealed record VaultGraph(
     public ExtractKinds Kinds { get; init; } = ExtractKinds.Default;
 }
 
+/// <summary>The nodes that have a note (docs/vault-contract.md, "Folder and notes").</summary>
 public static class VaultNodes
 {
     public const string Home = "home";

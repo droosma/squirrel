@@ -2,26 +2,17 @@ using System.Text;
 
 namespace Squirrel.Core;
 
-public sealed record MergeResult(string? Content)
-{
-    public bool Yours => Content is null;
-}
-
 public sealed record VaultNote(string NodeType, string NodeId, string Folder, string Name, string OwnPart)
 {
     public const string Line = "%% Squirrel writes everything above this line. What you write below it stays. %%";
     private const string NewUserPart = Line + "\n\n## My notes\n\n";
 
-    public static MergeResult Merge(string? current, string ownPart)
-    {
-        if (current is null)
-        {
-            return new MergeResult(ownPart + NewUserPart);
-        }
+    public static string New(string ownPart) => ownPart + NewUserPart;
 
-        var bytes = Encoding.UTF8.GetBytes(current);
-        var start = LineStart(bytes);
-        return new MergeResult(start < 0 ? null : ownPart + Encoding.UTF8.GetString(bytes.AsSpan(start)));
+    public static byte[]? Merge(ReadOnlySpan<byte> current, string ownPart)
+    {
+        var start = LineStart(current);
+        return start < 0 ? null : [.. Encoding.UTF8.GetBytes(ownPart), .. current[start..]];
     }
 
     public static int LineStart(ReadOnlySpan<byte> file)

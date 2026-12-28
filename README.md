@@ -440,7 +440,7 @@ A change in Squirrel reaches the notes within about five minutes, and **Write no
 
 ### Where
 
-The notes are in the folder of Squirrel in your OneDrive, under `Apps`. Settings shows its name. Open that folder as a vault in Obsidian, or move it into your vault. Squirrel asks only for access to its own folder (`Files.ReadWrite.AppFolder`), so it cannot reach the rest of your OneDrive. A note that you move out of the folder is no longer updated.
+The notes are in the folder of Squirrel in your OneDrive, under `Apps`. Settings shows its name. Open that folder as a vault in Obsidian, or move it into your vault. Squirrel asks only for access to its own folder (`Files.ReadWrite.AppFolder`), so it cannot reach the rest of your OneDrive. Squirrel leaves a note that you move out of the folder as it is, and writes a new one when its content changes. The same holds for a note that you delete.
 
 ### What stays yours
 

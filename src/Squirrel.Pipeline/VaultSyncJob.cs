@@ -151,9 +151,9 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             var hashes = notes.ToDictionary(n => n.Key, n => new VaultHashes(Hash(n.Value.OwnPart), Hash(plain[n.Key].OwnPart)));
 
             var moved = new List<(VaultNode, VaultNode)>();
-            foreach (var (node, note) in notes.Where(n => n.Key.Type == VaultNodeTypes.Entity && !rows.ContainsKey(n.Key)))
+            foreach (var (node, note) in notes.Where(n => n.Key.Type == VaultNodes.Entity && !rows.ContainsKey(n.Key)))
             {
-                var old = rows.Values.FirstOrDefault(r => r.Node.Type == VaultNodeTypes.Entity && !notes.ContainsKey(r.Node) && r.Name == note.Name);
+                var old = rows.Values.FirstOrDefault(r => r.Node.Type == VaultNodes.Entity && !notes.ContainsKey(r.Node) && r.Name == note.Name);
                 if (old is not null)
                 {
                     moved.Add((old.Node, node));
@@ -170,7 +170,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
         {
             var now = job.Time.GetUtcNow();
             var young = user.Items.Values
-                .Where(i => !rows.ContainsKey(new VaultNode(VaultNodeTypes.Link, i.Id)) && !Settled.Contains(i.Status)
+                .Where(i => !rows.ContainsKey(new VaultNode(VaultNodes.Link, i.Id)) && !Settled.Contains(i.Status)
                     && CaptureValidator.ParseTimestamp(i.ReceivedAt) + LongestHold > now)
                 .Select(i => i.Id)
                 .ToList();
@@ -184,7 +184,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             var graph = user.Graph with
             {
                 Items = [.. user.Graph.Items.Where(i => !held.Contains(i.Id))],
-                Learnings = [.. user.Graph.Learnings.Where(l => rows.ContainsKey(new VaultNode(VaultNodeTypes.Learning, l.Learning.Id))
+                Learnings = [.. user.Graph.Learnings.Where(l => rows.ContainsKey(new VaultNode(VaultNodes.Learning, l.Learning.Id))
                     || l.Sources.Count == 0 || l.Sources.Any(s => !held.Contains(s.ItemId)))],
             };
             return (graph, held.Count);
@@ -217,15 +217,15 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
 
         private List<VaultNode> Due(Plan plan)
         {
-            var links = plan.Notes.Values.Where(n => n.NodeType == VaultNodeTypes.Link).ToDictionary(n => n.NodeId);
+            var links = plan.Notes.Values.Where(n => n.NodeType == VaultNodes.Link).ToDictionary(n => n.NodeId);
             var ordered = new List<VaultNode>();
             foreach (var id in plan.LinksNewestFirst.Where(links.ContainsKey))
             {
-                ordered.Add(new VaultNode(VaultNodeTypes.Link, id));
-                ordered.AddRange(plan.LearningsByLink[id].Select(l => new VaultNode(VaultNodeTypes.Learning, l)));
+                ordered.Add(new VaultNode(VaultNodes.Link, id));
+                ordered.AddRange(plan.LearningsByLink[id].Select(l => new VaultNode(VaultNodes.Learning, l)));
             }
 
-            string[] rest = [VaultNodeTypes.Learning, VaultNodeTypes.Topic, VaultNodeTypes.Entity, VaultNodeTypes.Home];
+            string[] rest = [VaultNodes.Learning, VaultNodes.Topic, VaultNodes.Entity, VaultNodes.Home];
             ordered.AddRange(rest.SelectMany(type => plan.Notes.Keys.Where(n => n.Type == type).OrderBy(n => n.Id, StringComparer.Ordinal)));
             ordered.AddRange(rows.Keys.Where(n => !plan.Notes.ContainsKey(n)));
             return [.. ordered.Distinct().Where(n => (plan.Notes.ContainsKey(n) || rows.ContainsKey(n)) && IsDue(plan, n, rows.GetValueOrDefault(n)))];
@@ -418,8 +418,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 }
 
                 var (item, bytes) = file;
-                var start = VaultNote.LineStart(bytes);
-                if (start < 0)
+                if (VaultNote.Merge(bytes, note.OwnPart) is not { } merged)
                 {
                     await ChangeAsync([], [row with
                     {
@@ -428,7 +427,6 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                     return;
                 }
 
-                byte[] merged = [.. Encoding.UTF8.GetBytes(note.OwnPart), .. bytes.AsSpan(start)];
                 var synced = row with { State = VaultNoteStates.Synced, Format = VaultWriter.FormatVersion, LookedSinceGone = false };
                 if (merged.AsSpan().SequenceEqual(bytes))
                 {
@@ -477,7 +475,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             await CheckAsync();
             try
             {
-                var content = Encoding.UTF8.GetBytes(VaultNote.Merge(null, note.OwnPart).Content!);
+                var content = Encoding.UTF8.GetBytes(VaultNote.New(note.OwnPart));
                 var stored = await job.Drive.CreateAsync(connection, folder, row.Name + Extension, content, ct);
                 writes++;
                 await ChangeAsync([], [Confirmed(pending, stored, hashes)]);

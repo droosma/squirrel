@@ -10,16 +10,6 @@ public static class VaultTrouble
     public const string OutOfReach = "out-of-reach";
 }
 
-/// <summary>The nodes that have a note (docs/vault-contract.md, "Folder and notes").</summary>
-public static class VaultNodeTypes
-{
-    public const string Home = "home";
-    public const string Link = "link";
-    public const string Learning = "learning";
-    public const string Topic = "topic";
-    public const string Entity = "entity";
-}
-
 /// <summary>The states of a note (docs/vault-contract.md, "States").</summary>
 public static class VaultNoteStates
 {
