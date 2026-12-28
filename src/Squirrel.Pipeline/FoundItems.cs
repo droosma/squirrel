@@ -124,9 +124,7 @@ public sealed class FoundItems(
             // Last, so a run that stops before this leaves the tags to the retry.
             if (!tagsApplied)
             {
-                var stored = await items.GetAsync(source.Id, cancellationToken) ?? source;
-                var (knowledgeOwner, _, scope) = OwnersOf(stored.Owner);
-                tagsApplied = await automaticTags.ApplyAsync(stored, knowledgeOwner, scope, cancellationToken);
+                tagsApplied = await ApplyTagsAsync(source, cancellationToken);
             }
         }
         catch (Exception ex)
@@ -136,6 +134,28 @@ public sealed class FoundItems(
         }
 
         return StepOutcome.Done(Result(results, tagsApplied));
+    }
+
+    /// <summary>A merge of users can move the item before its update, which then changes nothing: the tags are applied for the new owner.</summary>
+    private async Task<bool> ApplyTagsAsync(CaptureItem source, CancellationToken cancellationToken)
+    {
+        var stored = await items.GetAsync(source.Id, cancellationToken) ?? source;
+        while (true)
+        {
+            var (knowledgeOwner, _, scope) = OwnersOf(stored.Owner);
+            if (await automaticTags.ApplyAsync(stored, knowledgeOwner, scope, cancellationToken))
+            {
+                return true;
+            }
+
+            var current = await items.GetAsync(source.Id, cancellationToken);
+            if (current is null || current.Owner == stored.Owner)
+            {
+                return false;
+            }
+
+            stored = current;
+        }
     }
 
     /// <summary>The owners for an item with this stored owner. D98: the items with no owner belong to the instance owner.</summary>

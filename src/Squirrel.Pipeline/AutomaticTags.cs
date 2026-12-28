@@ -51,13 +51,12 @@ internal sealed class AutomaticTags(ICaptureStore items, IStepStore steps, IKnow
         }
 
         // The user-field update reads the item again, so a tag that the user added meanwhile is kept. updatedAt stays.
-        await items.UpdateAsync(scope, item.Id, current =>
+        return await items.UpdateAsync(scope, item.Id, current =>
         {
             var own = current.Tags.Select(TagRules.VariantKey).ToHashSet(StringComparer.Ordinal);
             var added = tags.Where(t => !own.Contains(TagRules.VariantKey(t))).Take(Math.Max(0, TagRules.MaxTags - current.Tags.Count));
             return current with { Tags = [.. current.Tags, .. added] };
-        }, cancellationToken);
-        return true;
+        }, cancellationToken) is not null;
     }
 
     /// <summary>The names of the tools of the latest <c>repos</c> result, in its order.</summary>
