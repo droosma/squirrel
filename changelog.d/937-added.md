@@ -1,1 +1,0 @@
-- A learning has a page with the sentence of each link that says it, the original first. You can take a link out with "Not the same" (and undo that), answer "Same" or "Different" when Squirrel is not sure, and tick off what you do now. (#937)

@@ -1,1 +1,0 @@
-- You set and change the nginx address in the browser, in setup and in Settings. An install no longer asks for it in the terminal. A wrong address in Settings puts the old one back after 10 minutes, the public check names the address that a request came from, and `squirrel-setup --reopen` works without a question. (#945)

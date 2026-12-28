@@ -1,1 +1,0 @@
-- On the page of a link, a long summary is folded to 4 lines with "Read more", so that what there is to learn comes sooner. (#990)
