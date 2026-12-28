@@ -50,6 +50,7 @@
             <li>What it reads and makes from them: the web page, its text or transcript, summary, topics and names, claims and research.</li>
             <li>Your questions, the answers and your reading queue.</li>
             <li>From your Microsoft or GitHub login: your account id, user name (with Microsoft this is usually your email address) and name. It also keeps these when you sign in without access and ask for it.</li>
+            <li>For each other login that you add: its account id and name, and when you added it. When you remove a login, the server keeps its account id, name and the time of the removal, so that this account stays without access.</li>
             <li>The Claude token, the login secrets and the Azure Speech key. Those that an admin saves in the app are encrypted in the database. Those that are set at installation, and the copy of the Claude token that Claude Code reads, are files on the server without encryption.</li>
             <li>Access tokens that you make, only as a hash, with their name and dates.</li>
             <li>Log files with the addresses of saved links and account ids.</li>
@@ -89,7 +90,9 @@
           <ul>
             <li>Deleting an item removes the link, the page, its text, summary and claims, and its place in the reading queue. Answers, research, topics and names that were made from it can stay.</li>
             <li>While OneDrive is connected, the note of a deleted link goes to the recycle bin of your OneDrive. A note that you wrote in stays, with a line that says that Squirrel no longer has the link. A note from which you removed the Squirrel line is left as it is.</li>
-            <li>An admin can remove a user. That removes the user and their links, texts, questions, answers, research, topics and access tokens, and their OneDrive key and list of notes. The notes stay in their OneDrive.</li>
+            <li>Removing a login does not delete its account id and name. They stay until an admin removes your user, or until that account is added to another user, which moves them there. The first login of a user cannot be moved that way, and neither can a login that the server settings name as the instance owner.</li>
+            <li>When you bring two users of yours together, their data and logins go to one user. The server deletes the other user, its OneDrive key and its list of notes. The notes stay in that OneDrive.</li>
+            <li>An admin can remove a user. That removes the user and their logins, links, texts, questions, answers, research, topics and access tokens, and their OneDrive key and list of notes. The notes stay in their OneDrive.</li>
             <li>Log files and nightly database backups can still hold removed data. Logs rotate each week and eight old ones are kept. The server keeps the last 14 database backups. The person who runs the Squirrel may keep other backups or exports for longer.</li>
           </ul>
 

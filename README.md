@@ -249,7 +249,15 @@ A user has the role `user` or `admin`. A role gives no access to the items of an
 At the first start, the host copies `Auth:AllowedUsers` into the empty user table. The instance owner (`Auth:Owner`, else `Knowledge:Owner`)
 becomes `admin` when the list holds it, else the first entry does. All other entries become `user`.
 
-When the server has OneDrive, every user opens **Settings** in the header (`/settings.html`) and connects under **Obsidian in OneDrive**. A user without the admin role sees only that card.
+Every user opens **Settings** in the header (`/settings.html`). It has **How you sign in** and, when the server has OneDrive, **Obsidian in OneDrive**. A user without the admin role sees only these two.
+
+**More than one login.** A user can have one Microsoft and one GitHub login. Under **How you sign in**:
+
+- **Add Microsoft** or **Add GitHub**: sign in with the other account. After that, both accounts open the same user. The server offers only the providers that it has an app for.
+- **Bring together**: the account that you added is a user of its own here. This moves its links and its other data into your user. It cannot be undone. A blocked or declined user cannot be brought in.
+- **Remove**: that account has no access any more and cannot ask for it. Your links stay. You cannot remove your only working login.
+
+Nothing is joined on an email address or a name. The steps to move from one account to the other are in [deploy/proxmox/README.md](deploy/proxmox/README.md#move-from-github-to-microsoft).
 
 An admin opens **Settings** in the header (`/settings.html`). The link shows the number of open access requests. There the admin can:
 
@@ -259,7 +267,7 @@ An admin opens **Settings** in the header (`/settings.html`). The link shows the
 - Block or unblock a user. A blocked user loses access, also for their access tokens, and keeps their data.
 - Delete a user. This also deletes everything that the user owns, and it cannot be undone. The instance owner cannot be deleted while items without an owner exist.
 
-A person without access who logs in can press **Ask for access** on the start page. A server with no admin takes no requests, and at most 100 requests can be open.
+A person without access who logs in can press **Ask for access** on the start page. A person who has a user here already does not ask: that person signs in with the old account and adds the new one. A server with no admin takes no requests, and at most 100 requests can be open.
 A declined person cannot ask again until an admin deletes them on the Settings page.
 
 **The last admin:** the server always keeps at least one admin once it has one. It refuses to remove the role of the last admin, to block
@@ -324,16 +332,28 @@ Microsoft ids look like `aad:<tenant id>:<object id>` (`tid` and `oid` from the 
 ### Register the Microsoft (Entra) app
 
 1. Open https://entra.microsoft.com → **App registrations** → **New registration**.
-2. Name: `Squirrel`. Supported account types: **Accounts in any organizational directory and personal Microsoft accounts**.
-   The host signs in through the `/common` endpoint, so work, school and personal accounts can log in. Who gets access is a separate choice (see "Users and roles").
-   An app for **Personal Microsoft accounts only** also works, for example the app that you use for OneDrive: then set `Auth__Microsoft__Accounts=personal`, or choose **Only personal accounts** on the Settings or setup page. Such an app needs the platform **Web**, the redirect URI and a client secret too.
+2. Name: `Squirrel`. Supported account types: choose who can sign in. Who gets access is a separate choice (see "Users and roles").
+
+   | Supported account types at Microsoft | Who signs in | In Squirrel |
+   |---|---|---|
+   | **Accounts in any organizational directory and personal Microsoft accounts** | work, school and personal accounts | nothing to set (**Personal and work accounts**) |
+   | **Personal Microsoft accounts only** | personal accounts | set `Auth__Microsoft__Accounts=personal`, or choose **Only personal accounts** on the Settings or setup page |
 3. Redirect URI: platform **Web**, `https://<host>/signin-oidc`.
    To test real login on your PC, also add `http://localhost:5080/signin-oidc` and turn off fake login.
 4. **Certificates & secrets** → **New client secret**. Copy the value at once. Record its expiry date (at most 24 months, D37).
 5. Copy the **Application (client) ID** from **Overview**.
 6. Configure: `Auth__Microsoft__ClientId` = the client id, `Auth__Microsoft__ClientSecret` = the secret value.
 
-No API permissions or optional claims are necessary: the ID token has `tid` and `oid` with the default `openid profile` scopes.
+No API permissions or optional claims are necessary for sign-in: the ID token has `tid` and `oid` with the default `openid profile` scopes.
+
+**One app for sign-in and OneDrive.** On your own server, the app that you registered for OneDrive can also do the sign-in ([deploy/proxmox/README.md](deploy/proxmox/README.md#onedrive)):
+
+1. Open that app at https://entra.microsoft.com → **App registrations**.
+2. **Authentication** → **Add a platform** → **Web**, with the redirect URI `https://<host>/signin-oidc`.
+3. **Certificates & secrets** → **New client secret**. Copy the value and record its expiry date.
+4. Give Squirrel the client id and the secret as the Microsoft login. The OneDrive app of the Proxmox guide takes personal accounts only, so also choose **Only personal accounts**.
+
+Keep the public client flows and the Graph permissions of the app: OneDrive needs them.
 
 ### Register the GitHub OAuth app
 
