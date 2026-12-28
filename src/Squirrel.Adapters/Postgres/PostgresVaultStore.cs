@@ -87,6 +87,47 @@ public sealed class PostgresVaultStore(IDbContextFactory<SquirrelDbContext> fact
                 .SetProperty(c => c.Waiting, result.Waiting), ct) == 1;
     }
 
+    public async Task<IAsyncDisposable?> TryLockRunAsync(ItemOwner owner, CancellationToken ct)
+    {
+        var key = $"vault-run:{owner.Provider}:{owner.UserId}";
+        var db = await factory.CreateDbContextAsync(ct);
+        try
+        {
+            await db.Database.OpenConnectionAsync(ct);
+            var locked = await db.Database.SqlQuery<bool>($"SELECT pg_try_advisory_lock(hashtextextended({key}, 0)) AS \"Value\"").ToListAsync(ct);
+            if (locked[0])
+            {
+                return new RunLock(db, key);
+            }
+        }
+        catch
+        {
+            await db.DisposeAsync();
+            throw;
+        }
+
+        await db.DisposeAsync();
+        return null;
+    }
+
+    private sealed class RunLock(SquirrelDbContext db, string key) : IAsyncDisposable
+    {
+        private SquirrelDbContext? held = db;
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref held, null) is not { } context)
+            {
+                return;
+            }
+
+            await using (context)
+            {
+                await context.Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock(hashtextextended({key}, 0))", CancellationToken.None);
+            }
+        }
+    }
+
     public async Task DisconnectAsync(ItemOwner owner, CancellationToken ct)
     {
         var (provider, userId) = owner;

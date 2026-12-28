@@ -9,7 +9,7 @@ namespace Squirrel.Adapters.Postgres;
 /// it sets visible_at = now() + lease, adds one attempt and commits. No lock is held while the work runs.
 /// Lanes and kinds are columns (null = default lane, pipeline run).
 /// </summary>
-public sealed class PostgresProcessingQueue(IDbContextFactory<SquirrelDbContext> contexts) : IProcessingQueue
+public sealed class PostgresProcessingQueue(IDbContextFactory<SquirrelDbContext> contexts) : IProcessingQueue, IJobQueries
 {
     public async Task EnqueueAsync(ProcessingMessage message, CancellationToken cancellationToken)
     {
@@ -55,6 +55,18 @@ public sealed class PostgresProcessingQueue(IDbContextFactory<SquirrelDbContext>
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
         return !await db.QueueJobs.AnyAsync(j => j.PoisonedAt == null && lanes.Contains(j.Lane), cancellationToken);
+    }
+
+    public async Task<bool> HasWaitingAsync(string kind, string itemId, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        return await db.QueueJobs.AnyAsync(j => j.PoisonedAt == null && j.LeaseToken == null && j.Kind == kind && j.ItemId == itemId, cancellationToken);
+    }
+
+    public async Task<bool> IsEmptyExceptAsync(IReadOnlyList<string?> lanes, string exceptKind, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        return !await db.QueueJobs.AnyAsync(j => j.PoisonedAt == null && lanes.Contains(j.Lane) && j.Kind != exceptKind, cancellationToken);
     }
 
     public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) =>

@@ -10,7 +10,7 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
     private sealed class EntityData
     {
         public required string Id; public required KnowledgeOwner Owner; public required string Type; public required string Name;
-        public List<string> Aliases = []; public string? MergedInto; public string? Url; public string? Status; public string? CheckedAt;
+        public List<string> Aliases = []; public DateTimeOffset CreatedAt = DateTimeOffset.UtcNow; public string? MergedInto; public string? Url; public string? Status; public string? CheckedAt;
     }
 
     private sealed record LinkData(KnowledgeOwner Owner, KnowledgeLink Link, DateTimeOffset CreatedAt);
@@ -574,6 +574,18 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
             }
 
             return result.OrderBy(n => n.Depth).ThenBy(n => n.Type, StringComparer.Ordinal).ThenBy(n => n.Id, StringComparer.Ordinal).ToList();
+        }
+    }
+
+    public async Task<KnowledgeGraph> ReadGraphAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
+    {
+        await PurgeAsync(cancellationToken);
+        lock (gate)
+        {
+            return new KnowledgeGraph(
+                [.. entities.Values.Where(e => e.Owner == owner && e.MergedInto is null)
+                    .Select(e => new VaultEntity(new KnowledgeEntity(e.Id, e.Type, e.Name, [.. e.Aliases], e.Url, e.Status, e.CheckedAt), e.CreatedAt))],
+                [.. links.Where(l => l.Owner == owner).Select(l => l.Link)]);
         }
     }
 

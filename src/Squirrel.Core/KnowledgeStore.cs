@@ -218,6 +218,8 @@ public interface IKnowledgeStore
     /// <summary>The nodes within <paramref name="depth"/> (1 or 2) links of the node, following links in both directions, nearest first. The node itself is not returned.</summary>
     Task<IReadOnlyList<KnowledgeNeighbour>> NeighboursAsync(KnowledgeOwner owner, string nodeType, string nodeId, int depth, CancellationToken cancellationToken);
 
+    Task<KnowledgeGraph> ReadGraphAsync(KnowledgeOwner owner, CancellationToken cancellationToken);
+
     /// <summary>Adds a claim. Null when the item is unknown or the subject entity is not the owner's.</summary>
     Task<KnowledgeClaim?> AddClaimAsync(KnowledgeOwner owner, string itemId, string text, string? quote, string? subjectEntityId, CancellationToken cancellationToken);
 

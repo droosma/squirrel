@@ -236,6 +236,27 @@ public abstract class VaultStoreContract
     }
 
     [Fact]
+    public async Task The_run_lock_has_one_holder_for_each_user_and_blocks_no_change_of_the_connection()
+    {
+        var store = await ConnectedAsync();
+
+        var held = await store.TryLockRunAsync(Me, Ct);
+
+        Assert.NotNull(held);
+        Assert.Null(await store.TryLockRunAsync(Me, Ct));
+        await using (var other = await store.TryLockRunAsync(Other, Ct))
+        {
+            Assert.NotNull(other);
+        }
+
+        await store.DisconnectAsync(Me, Ct);
+        await held.DisposeAsync();
+        await held.DisposeAsync();
+        await using var again = await store.TryLockRunAsync(Me, Ct);
+        Assert.NotNull(again);
+    }
+
+    [Fact]
     public async Task Each_account_has_its_own_list_with_its_own_names()
     {
         var store = await ConnectedAsync();

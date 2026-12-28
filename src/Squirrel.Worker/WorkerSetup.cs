@@ -176,6 +176,9 @@ public static class WorkerSetup
         services.AddSingleton<IKindJob, ResearchRunJob>();
         services.AddSingleton<IKindJob, ResearchChatJob>();
         services.AddSingleton<IKindJob, ResearchLookJob>();
+        services.AddSingleton<VaultGraphReader>();
+        services.AddSingleton<IKindJob, VaultSyncJob>();
+        services.AddHostedService<VaultSyncSchedule>();
         services.AddHostedService<ResearchLookCheck>();
         services.AddHostedService<KnowledgeMoveStarter>();
         services.AddHostedService<OwnerBackfillStarter>();

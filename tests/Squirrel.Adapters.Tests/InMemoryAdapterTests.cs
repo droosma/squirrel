@@ -90,6 +90,15 @@ public class InMemoryHeartbeatStoreTests : HeartbeatStoreContract
     protected override Task<IHeartbeatStore> EmptyStoreAsync() => Task.FromResult<IHeartbeatStore>(new InMemoryHeartbeatStore());
 }
 
+public class InMemoryJobQueriesTests : JobQueriesContract
+{
+    protected override Task<(IProcessingQueue Queue, IJobQueries Jobs)> EmptyAsync()
+    {
+        var queue = new InMemoryProcessingQueue(new FakeClock());
+        return Task.FromResult<(IProcessingQueue, IJobQueries)>((queue, queue));
+    }
+}
+
 public class InMemoryProcessingQueueTests : ProcessingQueueContract
 {
     private readonly FakeClock clock = new();

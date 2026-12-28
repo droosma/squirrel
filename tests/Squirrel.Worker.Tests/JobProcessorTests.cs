@@ -725,6 +725,19 @@ public class SweeperTests
     private Sweeper Sweeper(string lanes = "default,media") => new(store, research, queue, time, new WorkerOptions { StuckAfter = TimeSpan.FromMinutes(10), Lanes = lanes }, NullLogger<Sweeper>.Instance);
 
     [Fact]
+    public async Task A_waiting_vault_sync_job_does_not_stop_the_sweep()
+    {
+        await store.CreateIfAbsentAsync(new CaptureItem("stuck", 2, "https://example.com/stuck", null, null, null, "web", CaptureStatus.Captured,
+            "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z", "web", null, [], [], null, "2026-01-01T00:00:00.000Z"), CancellationToken.None);
+        await queue.EnqueueAsync(JobKinds.VaultSyncMessage(new ItemOwner("github", "1")), CancellationToken.None);
+        var options = new WorkerOptions { Lanes = "default,knowledge" };
+
+        var swept = await new Sweeper(store, research, queue, time, options, NullLogger<Sweeper>.Instance, queue).SweepAsync(CancellationToken.None);
+
+        Assert.Equal(1, swept);
+    }
+
+    [Fact]
     public async Task Queues_only_items_in_captured_received_before_the_cutoff_archived_ones_too()
     {
         await store.CreateIfAbsentAsync(Items.New("old", receivedAt: "2026-11-29T11:49:59.000Z"), CancellationToken.None);

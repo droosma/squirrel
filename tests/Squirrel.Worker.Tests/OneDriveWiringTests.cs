@@ -26,4 +26,39 @@ public class OneDriveWiringTests
         Assert.False(handler.AllowAutoRedirect);
         Assert.False(handler.UseProxy);
     }
+
+    [Fact]
+    public async Task The_worker_queues_the_notes_of_each_connected_user_once_and_runs_the_job()
+    {
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        var key = Path.Combine(Directory.CreateTempSubdirectory().FullName, "settings.key");
+        await File.WriteAllBytesAsync(key, new byte[32]);
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Store:Provider"] = "InMemory", ["Queue:Provider"] = "InMemory", ["Settings:KeyFile"] = key,
+        });
+        builder.Services.AddLogging();
+        builder.Services.AddSquirrelStorage(builder.Configuration);
+        builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
+        await using var services = builder.Services.BuildServiceProvider();
+        var store = services.GetRequiredService<IVaultStore>();
+        var ct = CancellationToken.None;
+        var ok = new ItemOwner("github", "1");
+        var refused = new ItemOwner("github", "2");
+        foreach (var owner in new[] { ok, refused })
+        {
+            Assert.True(await store.SignInAsync(owner, "account", "", "token", DateTimeOffset.UtcNow, ct));
+        }
+
+        await store.SaveRunAsync((await store.GetConnectionAsync(refused, ct))!,
+            new VaultRunResult(VaultTrouble.Refused, null, null, null, null, 0), ct);
+        var schedule = Assert.Single(services.GetServices<IHostedService>().OfType<VaultSyncSchedule>());
+
+        await schedule.CheckAsync(ct);
+        await schedule.CheckAsync(ct);
+
+        var queue = services.GetRequiredService<InMemoryProcessingQueue>();
+        Assert.Equal(JobKinds.VaultSyncMessage(ok), Assert.Single(queue.Messages));
+        Assert.Contains(services.GetServices<IKindJob>(), j => j is VaultSyncJob);
+    }
 }

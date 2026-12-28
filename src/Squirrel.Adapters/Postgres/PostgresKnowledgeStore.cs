@@ -454,6 +454,22 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
         return result.OrderBy(n => n.Depth).ThenBy(n => n.Type, StringComparer.Ordinal).ThenBy(n => n.Id, StringComparer.Ordinal).ToList();
     }
 
+    public async Task<KnowledgeGraph> ReadGraphAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var rows = await Entities(db, owner).AsNoTracking().Where(e => e.MergedInto == null).ToListAsync(cancellationToken);
+        var entities = new List<VaultEntity>();
+        foreach (var e in rows)
+        {
+            entities.Add(new VaultEntity(new KnowledgeEntity(e.Id, e.Type, e.Name, [], e.Url, e.Status,
+                e.CheckedAt is { } at ? CaptureValidator.FormatTimestamp(at) : null), e.CreatedAt));
+        }
+
+        var links = await db.Links.AsNoTracking().Where(l => l.Provider == owner.Provider && l.UserId == owner.UserId).ToListAsync(cancellationToken);
+        return new KnowledgeGraph(entities,
+            [.. links.Select(l => new KnowledgeLink(l.Kind, l.FromId, l.ToId, l.Origin, l.SourceItemId, l.Confidence))]);
+    }
+
     public async Task<KnowledgeClaim?> AddClaimAsync(KnowledgeOwner owner, string itemId, string text, string? quote, string? subjectEntityId, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(text))

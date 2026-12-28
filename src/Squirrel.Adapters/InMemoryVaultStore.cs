@@ -99,6 +99,35 @@ public sealed class InMemoryVaultStore(Func<CancellationToken, Task<SettingsCiph
         }
     }
 
+    private readonly HashSet<ItemOwner> running = [];
+
+    public Task<IAsyncDisposable?> TryLockRunAsync(ItemOwner owner, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            return Task.FromResult<IAsyncDisposable?>(running.Add(owner) ? new RunLock(this, owner) : null);
+        }
+    }
+
+    private sealed class RunLock(InMemoryVaultStore store, ItemOwner owner) : IAsyncDisposable
+    {
+        private bool released;
+
+        public ValueTask DisposeAsync()
+        {
+            lock (store.gate)
+            {
+                if (!released)
+                {
+                    released = true;
+                    store.running.Remove(owner);
+                }
+            }
+
+            return ValueTask.CompletedTask;
+        }
+    }
+
     public Task DisconnectAsync(ItemOwner owner, CancellationToken ct)
     {
         lock (gate)
