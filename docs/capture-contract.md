@@ -131,8 +131,8 @@ A learning belongs to one user. Each route shows and changes only the learnings 
 | `text` | The idea, at most 120 characters. A longer text of the model, also of `why` and `how`, ends after a whole word with `…`. |
 | `why` | The reason, at most 200 characters. |
 | `how` | How to do it, at most 300 characters, or null. |
-| `links` | The number of items behind the learning. |
-| `sources` | The number of real sources: an item that mentions another item of the same learning does not count. At least 1. |
+| `links` | The number of items behind the learning. 0 for a ticked learning that no link says any more: a new read of its links gave other learnings. |
+| `sources` | The number of real sources: an item that mentions another item of the same learning does not count. At least 1, or 0 when `links` is 0. |
 | `done` | The user does this already. |
 
 `text`, `why` and `how` are those of the leading link, the one with `original` `true`.
@@ -181,7 +181,7 @@ The learning shape, but `sources` is the array of its links in place of the numb
 | `sources[].creator` | The name of the creator of the item, or null. |
 | `sources[].text` | The sentence of this link, at most 90 characters. |
 | `sources[].quote` | The words of the page, at most 200 characters, or null. |
-| `sources[].about` | The `itemId` of the source that this item mentions, or null. The number of real sources is the number of entries with `about` null, at least 1. |
+| `sources[].about` | The `itemId` of the source that this item mentions, or null. The number of real sources is the number of entries with `about` null, at least 1. The array is empty for a ticked learning that no link says any more. |
 | `asks[]` | Open questions "is this the same?", at most 5. `id` is the other learning. |
 | `asks[].differs` | One sentence of the model that says what differs between the two, at most 200 characters, or null. Show it as text, never as HTML. |
 

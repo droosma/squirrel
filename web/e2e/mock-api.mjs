@@ -359,7 +359,7 @@ export function createMockApi() {
   }
 
   // Contract v23 learnings. A topic has a learning when one of its `itemIds` is a source.
-  const realSources = (l) => Math.max(1, l.sources.filter((s) => s.about === null).length);
+  const realSources = (l) => (l.sources.length ? Math.max(1, l.sources.filter((s) => s.about === null).length) : 0);
   const learningShape = ({ id, text, why, how, done, createdAt, sources }) => ({ id, text, why, how, links: sources.length, sources: realSources({ sources }), done, createdAt });
   const dropAsks = (a, b) => {
     for (const l of state.learnings) l.asks = l.asks.filter((q) => !(l.id === a && q.id === b) && !(l.id === b && q.id === a));

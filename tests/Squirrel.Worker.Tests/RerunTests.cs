@@ -1,0 +1,545 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Squirrel.Adapters;
+using Squirrel.Core;
+using Squirrel.Pipeline;
+using Squirrel.Worker;
+
+namespace Squirrel.Tests;
+
+/// <summary>
+/// A new version of every step with a prompt keeps each choice of the user: the real web host and worker on one Postgres database, version 1 of
+/// the answers, the choice, then a run from <c>summarise</c> with other answers. Claude Code, the page fetch and the network steps are fakes.
+/// </summary>
+[Trait("Backend", "Postgres")]
+public partial class RerunTests : IAsyncLifetime
+{
+    private const string Me = "github:42";
+    private const string ReelOne = "https://www.instagram.com/reel/one1/";
+    private const string ReelTwo = "https://www.instagram.com/reel/two2/";
+    private const string ArticleUrl = "https://example.com/gates";
+    private const string Rules = "Put rules in code";
+    private const string Reviews = "Let a fresh reader review each change";
+    private static readonly KnowledgeOwner Owner = new("github", "42");
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(60);
+
+    private readonly FakeClaude claude = new();
+    private string connectionString = null!;
+    private WebHostFactory factory = null!;
+    private HttpClient client = null!;
+    private IHost worker = null!;
+
+    public async Task InitializeAsync()
+    {
+        connectionString = await TestServers.NewPostgresDatabaseAsync();
+        await using (var db = await TestServers.Contexts(connectionString).CreateDbContextAsync())
+        {
+            await db.Database.MigrateAsync();
+        }
+
+        factory = new WebHostFactory("Development", true,
+            ("Store:Provider", "Postgres"), ("Queue:Provider", "Postgres"), ("Postgres:ConnectionString", connectionString), ("Auth:AllowedUsers", Me));
+        client = factory.Client();
+        worker = await StartWorkerAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        await worker.StopAsync();
+        worker.Dispose();
+        factory.Dispose();
+    }
+
+    private sealed partial class FakeClaude : IClaudeCli
+    {
+        public string Summary { get; set; } = "Summary of version 1.";
+
+        public string[] Tags { get; set; } = ["ai"];
+
+        public string[] Topics { get; set; } = [];
+
+        public string[] Tools { get; set; } = [];
+
+        public string[] Articles { get; set; } = [];
+
+        public string Finding { get; set; } = "Finding of version 1";
+
+        public string ModelQuestion { get; set; } = "Question of version 1?";
+
+        public ConcurrentDictionary<string, string[]> Learnings { get; } = new();
+
+        public ConcurrentDictionary<string, string> Same { get; } = new();
+
+        public Func<Task>? DuringSummary { get; set; }
+
+        public async Task<ClaudeCliResult> RunAsync(IReadOnlyList<string> arguments, string stdin, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            var schema = arguments[arguments.ToList().IndexOf("--json-schema") + 1];
+            var ids = SourceId().Matches(stdin).Select(m => m.Groups[1].Value).ToArray();
+            object output;
+            if (schema.Contains("\"openQuestions\""))
+            {
+                output = new
+                {
+                    answer = "Gates work [1].",
+                    citations = ids.Take(1),
+                    findings = new[] { new { text = $"{Finding} [1].", citations = ids.Take(1), kind = "one-source" } },
+                    openQuestions = new[] { ModelQuestion },
+                    answeredQuestions = Array.Empty<string>(),
+                };
+            }
+            else if (schema.Contains("\"answered\""))
+            {
+                output = new { answer = "Keep the gate small [1].", citations = ids.Take(1), answered = true, kind = "one-source" };
+            }
+            else if (schema.Contains("\"pairs\""))
+            {
+                var lists = stdin.Split('\n').Where(l => l.StartsWith('[')).Select(l => JsonSerializer.Deserialize<List<ComparedLearning>>(l, SquirrelJson.Options)!).ToList();
+                output = new
+                {
+                    pairs = lists[0].Select(n =>
+                    {
+                        var known = lists[1].FirstOrDefault(k => k.Text == Same.GetValueOrDefault(n.Text, n.Text));
+                        return new Dictionary<string, object?> { ["new"] = n.Id, ["known"] = known?.Id, ["verdict"] = known is null ? "none" : "same", ["doubt"] = false, ["reason"] = "" };
+                    }),
+                };
+            }
+            else if (schema.Contains("\"learnings\""))
+            {
+                var found = Learnings.FirstOrDefault(p => stdin.Contains(p.Key, StringComparison.Ordinal)).Value ?? [];
+                output = new { learnings = found.Select(text => new { text, why = "Because.", how = "", quote = "" }), facts = Array.Empty<object>() };
+            }
+            else if (schema.Contains("\"resolutions\""))
+            {
+                output = new { resolutions = Array.Empty<object>() };
+            }
+            else if (schema.Contains("\"topics\""))
+            {
+                output = new
+                {
+                    topics = Topics.Select(name => new { name, fromNote = false }),
+                    entities = Array.Empty<object>(),
+                    tools = Tools.Select(name => new { name, hint = (string?)null }),
+                    claims = Array.Empty<object>(),
+                    questions = Array.Empty<string>(),
+                };
+            }
+            else if (schema.Contains("\"searches\""))
+            {
+                output = new { searches = Array.Empty<string>() };
+            }
+            else
+            {
+                if (DuringSummary is { } during)
+                {
+                    DuringSummary = null;
+                    await during();
+                }
+
+                output = new { summary = Summary, title = "Gates", tags = Tags };
+            }
+
+            return LearningCli.Success(output);
+        }
+
+        [GeneratedRegex("\\{\"id\":\"([^\"]+)\",\"title\":")]
+        private static partial Regex SourceId();
+    }
+
+    private static FetchedPage Page(CaptureItem item)
+    {
+        var html = item.Url switch
+        {
+            ReelOne => Reel("sam_tools", "REEL-ONE: important rules should be hard gates in the code of each project that you keep."),
+            ReelTwo => Reel("kim_codes", "REEL-TWO: never trust a prompt with a rule, let the code of your project enforce it for you."),
+            _ => ReadabilityExtractTests.Article(ReadabilityExtractTests.ArticleText),
+        };
+        return new FetchedPage(new Uri(item.Url), "text/html", html);
+    }
+
+    private static string Reel(string account, string caption) =>
+        $"<html><head><meta property=\"og:title\" content=\"{account} on Instagram: &quot;{caption}&quot;\"></head><body></body></html>";
+
+    private static string Repository(string tool) => $"https://github.com/acme/{tool.ToLowerInvariant()}";
+
+    private async Task<IHost> StartWorkerAsync()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Store:Provider"] = "Postgres",
+            ["Queue:Provider"] = "Postgres",
+            ["Postgres:ConnectionString"] = connectionString,
+            ["Worker:PollInterval"] = "00:00:00.050",
+            ["Media:Enabled"] = "false",
+            ["Auth:Owner"] = Me,
+            ["Knowledge:Owner"] = Me,
+        });
+        builder.Services.AddSquirrelStorage(builder.Configuration);
+        builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
+        builder.Services.Replace(ServiceDescriptor.Singleton<IClaudeCli>(claude));
+        var fakes = new[]
+        {
+            Fake(PipelineSteps.Fetch, c =>
+            {
+                c.Page = Page(c.Item);
+                return StepOutcome.Done([]);
+            }),
+            ServiceDescriptor.Singleton<IHandler>(sp => sp.GetRequiredService<InstagramCaptionExtract>()),
+            Fake(PipelineSteps.Links, _ => StepOutcome.Done([])),
+            Fake(PipelineSteps.Follow, _ => StepOutcome.Done([])),
+            Fake(PipelineSteps.Repos, c => StepOutcome.Done(new JsonObject
+            {
+                ["tools"] = new JsonArray([.. (c.Item.SourceType == SourceTypes.Instagram ? claude.Tools : [])
+                    .Select(t => new JsonObject { ["name"] = t, ["status"] = ToolStatus.Confirmed, ["url"] = Repository(t) })]),
+            })),
+            Fake(PipelineSteps.Confirm, _ => StepOutcome.Done([])),
+            Fake(PipelineSteps.Articles, c => StepOutcome.Done(new JsonObject
+            {
+                ["articles"] = new JsonArray([.. claude.Articles.Select(url => new JsonObject { ["url"] = url, ["status"] = ToolStatus.Confirmed })]),
+            })),
+        };
+        foreach (var fake in fakes.Reverse())
+        {
+            builder.Services.Insert(0, fake);
+        }
+
+        var host = builder.Build();
+        await host.StartAsync();
+        return host;
+
+        static ServiceDescriptor Fake(string step, Func<PipelineContext, StepOutcome> run) =>
+            ServiceDescriptor.Singleton<IHandler>(new FakeHandler(step, "Fake" + step, run));
+    }
+
+    private async Task<(HttpStatusCode Status, JsonElement Body)> SendAsync(HttpMethod method, string path, object? body = null)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        request.Headers.Add(WebHostFactory.TestUserHeader, Me);
+        if (body is not null)
+        {
+            request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+        }
+
+        using var response = await client.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        return (response.StatusCode, text.StartsWith('{') ? JsonDocument.Parse(text).RootElement.Clone() : default);
+    }
+
+    private async Task<JsonElement> ChangeAsync(HttpMethod method, string path, object? body = null)
+    {
+        var (status, answer) = await SendAsync(method, path, body);
+        Assert.True((int)status < 300, $"{method} {path}: {status} {answer}");
+        return answer;
+    }
+
+    private async Task<JsonElement> GetAsync(string path)
+    {
+        var (status, body) = await SendAsync(HttpMethod.Get, path);
+        Assert.Equal(HttpStatusCode.OK, status);
+        return body;
+    }
+
+    private async Task<JsonElement> UntilAsync(string path, Func<JsonElement, bool> done)
+    {
+        var end = DateTime.UtcNow + Limit;
+        while (true)
+        {
+            var body = await GetAsync(path);
+            if (done(body))
+            {
+                return body;
+            }
+
+            Assert.True(DateTime.UtcNow < end, $"{path} did not reach the expected state: {body}");
+            await Task.Delay(50);
+        }
+    }
+
+    private static string? Text(JsonElement value, string name) => value.GetProperty(name).GetString();
+
+    private static int Number(JsonElement value, string name) => value.GetProperty(name).GetInt32();
+
+    private static JsonElement[] All(JsonElement value, string name) => [.. value.GetProperty(name).EnumerateArray()];
+
+    private static string[] Strings(JsonElement value, string name) => [.. All(value, name).Select(v => v.GetString()!)];
+
+    private async Task<int> LearningRunsAsync(string itemId) =>
+        (await worker.Services.GetRequiredService<IStepStore>().ListAsync(itemId, CancellationToken.None))
+            .Count(s => s.Step == PipelineSteps.Learnings && s.Status == StepStatus.Done);
+
+    private async Task UntilRunAsync(string itemId, int runs)
+    {
+        var queue = worker.Services.GetRequiredService<IProcessingQueue>();
+        var end = DateTime.UtcNow + Limit;
+        while (await LearningRunsAsync(itemId) < runs || !await queue.IsEmptyAsync([null, QueueLanes.Media, QueueLanes.Knowledge], CancellationToken.None))
+        {
+            Assert.True(DateTime.UtcNow < end, $"{itemId} did not finish run {runs}.");
+            await Task.Delay(50);
+        }
+    }
+
+    private async Task<string> SaveAsync(string url)
+    {
+        var id = Guid.NewGuid().ToString();
+        await ChangeAsync(HttpMethod.Post, "/api/captures", new { schemaVersion = 2, id, url, capturedAt = "2026-12-20T10:00:00.000Z", client = "test/1" });
+        await UntilRunAsync(id, 1);
+        return id;
+    }
+
+    private async Task RunVersionTwoAsync(params string[] itemIds)
+    {
+        claude.Summary = "Summary of version 2.";
+        foreach (var id in itemIds)
+        {
+            var runs = await LearningRunsAsync(id);
+            await ChangeAsync(HttpMethod.Post, $"/api/captures/{id}/reprocess", new { fromStep = PipelineSteps.Summarise });
+            await UntilRunAsync(id, runs + 1);
+            Assert.Equal("Summary of version 2.", Text(await GetAsync($"/api/captures/{id}"), "summary"));
+        }
+    }
+
+    private async Task<JsonElement[]> LearningsAsync() => All(await GetAsync("/api/learnings"), "learnings");
+
+    private async Task<string> LearningIdAsync(string text) => Text(Assert.Single(await LearningsAsync(), l => Text(l, "text") == text), "id")!;
+
+    private async Task<string[]> SourcesAsync(string learningId) =>
+        [.. All(await GetAsync($"/api/learnings/{learningId}"), "sources").Select(s => Text(s, "itemId")!).Order()];
+
+    private async Task<string[]> ItemLearningIdsAsync(string itemId) =>
+        [.. All(await GetAsync($"/api/captures/{itemId}"), "learnings").Select(l => Text(l, "id")!)];
+
+    private async Task<JsonElement[]> ItemsAsync(string query = "") => All(await GetAsync($"/api/captures{query}"), "items");
+
+    private async Task<string> FoundAsync(string url) => Text(Assert.Single(await ItemsAsync(), i => Text(i, "url") == url), "id")!;
+
+    [Fact]
+    public async Task A_tick_stays_on_a_learning_that_version_2_words_in_another_way()
+    {
+        claude.Learnings["REEL-ONE"] = [Rules];
+        var reel = await SaveAsync(ReelOne);
+        var id = await LearningIdAsync(Rules);
+        await ChangeAsync(HttpMethod.Patch, $"/api/learnings/{id}", new { done = true });
+
+        claude.Learnings["REEL-ONE"] = ["Let code enforce the rules"];
+        claude.Same["Let code enforce the rules"] = Rules;
+        await RunVersionTwoAsync(reel);
+
+        var learning = Assert.Single(await LearningsAsync());
+        Assert.Equal((id, "Let code enforce the rules", true), (Text(learning, "id"), Text(learning, "text"), learning.GetProperty("done").GetBoolean()));
+    }
+
+    [Fact]
+    public async Task Version_2_that_gives_nothing_takes_the_open_learnings_and_keeps_the_ticked_one_without_a_link()
+    {
+        claude.Learnings["REEL-ONE"] = [Rules, Reviews];
+        var reel = await SaveAsync(ReelOne);
+        var id = await LearningIdAsync(Rules);
+        await ChangeAsync(HttpMethod.Patch, $"/api/learnings/{id}", new { done = true });
+
+        claude.Learnings["REEL-ONE"] = [];
+        await RunVersionTwoAsync(reel);
+
+        var learning = Assert.Single(await LearningsAsync());
+        Assert.Equal((id, Rules, true, 0, 0),
+            (Text(learning, "id"), Text(learning, "text"), learning.GetProperty("done").GetBoolean(), Number(learning, "links"), Number(learning, "sources")));
+        Assert.Empty(await SourcesAsync(id));
+        Assert.Empty(await ItemLearningIdsAsync(reel));
+    }
+
+    [Fact]
+    public async Task A_split_stays_split_when_version_2_says_that_the_two_are_the_same()
+    {
+        claude.Learnings["REEL-ONE"] = [Rules];
+        claude.Learnings["REEL-TWO"] = ["Put your rules in code"];
+        claude.Same["Put your rules in code"] = Rules;
+        var one = await SaveAsync(ReelOne);
+        var two = await SaveAsync(ReelTwo);
+        var id = await LearningIdAsync(Rules);
+        Assert.Equal(new[] { one, two }.Order(), await SourcesAsync(id));
+        var apart = Text(await ChangeAsync(HttpMethod.Post, $"/api/learnings/{id}/split", new { itemId = two }), "id")!;
+
+        claude.Learnings["REEL-TWO"] = ["Rules belong in code"];
+        claude.Same["Rules belong in code"] = Rules;
+        await RunVersionTwoAsync(one, two);
+
+        Assert.Equal([one], await SourcesAsync(id));
+        Assert.Equal([two], await SourcesAsync(apart));
+    }
+
+    [Fact]
+    public async Task A_different_pair_stays_apart_when_version_2_says_that_the_two_are_the_same()
+    {
+        claude.Learnings["REEL-ONE"] = [Rules];
+        claude.Learnings["REEL-TWO"] = [Reviews];
+        var one = await SaveAsync(ReelOne);
+        var two = await SaveAsync(ReelTwo);
+        var rules = await LearningIdAsync(Rules);
+        var reviews = await LearningIdAsync(Reviews);
+        await ChangeAsync(HttpMethod.Post, $"/api/learnings/{rules}/answer", new { otherId = reviews, same = false });
+
+        claude.Learnings["REEL-TWO"] = ["Enforce rules with code"];
+        claude.Same["Enforce rules with code"] = Rules;
+        await RunVersionTwoAsync(two);
+
+        Assert.Equal([one], await SourcesAsync(rules));
+        Assert.Equal([two], await SourcesAsync(reviews));
+    }
+
+    [Fact]
+    public async Task Own_tags_stay_when_version_2_is_the_first_to_add_tags()
+    {
+        var reel = await SaveAsync(ReelOne);
+        await ChangeAsync(HttpMethod.Patch, $"/api/captures/{reel}", new { tags = new[] { "mine" } });
+
+        claude.Tools = ["Gatekeeper"];
+        await RunVersionTwoAsync(reel);
+
+        Assert.Equal(["mine", "gatekeeper", "ai"], Strings(await GetAsync($"/api/captures/{reel}"), "tags"));
+    }
+
+    [Fact]
+    public async Task A_removed_tag_stays_removed()
+    {
+        claude.Tools = ["Gatekeeper"];
+        var reel = await SaveAsync(ReelOne);
+        Assert.Equal(["gatekeeper", "ai"], Strings(await GetAsync($"/api/captures/{reel}"), "tags"));
+        await ChangeAsync(HttpMethod.Patch, $"/api/captures/{reel}", new { tags = new[] { "ai" } });
+
+        claude.Tags = ["ai", "gates"];
+        await RunVersionTwoAsync(reel);
+
+        Assert.Equal(["ai"], Strings(await GetAsync($"/api/captures/{reel}"), "tags"));
+    }
+
+    [Fact]
+    public async Task A_note_that_the_user_writes_while_version_2_runs_stays()
+    {
+        var reel = await SaveAsync(ReelOne);
+        await ChangeAsync(HttpMethod.Patch, $"/api/captures/{reel}", new { note = "Before the run." });
+
+        claude.DuringSummary = () => ChangeAsync(HttpMethod.Patch, $"/api/captures/{reel}", new { note = "Written during the run." });
+        await RunVersionTwoAsync(reel);
+
+        Assert.Equal("Written during the run.", Text(await GetAsync($"/api/captures/{reel}"), "note"));
+    }
+
+    [Fact]
+    public async Task A_deleted_found_item_is_not_made_again()
+    {
+        claude.Tools = ["Gatekeeper"];
+        claude.Articles = [ArticleUrl];
+        var reel = await SaveAsync(ReelOne);
+        foreach (var url in new[] { Repository("Gatekeeper"), ArticleUrl })
+        {
+            await ChangeAsync(HttpMethod.Delete, $"/api/captures/{await FoundAsync(url)}");
+        }
+
+        await RunVersionTwoAsync(reel);
+
+        Assert.Equal([reel], (await ItemsAsync()).Select(i => Text(i, "id")));
+    }
+
+    [Fact]
+    public async Task Archived_items_stay_archived_and_version_2_makes_no_second_one()
+    {
+        var reel = await SaveAsync(ReelOne);
+        var article = await SaveAsync(ArticleUrl);
+        foreach (var id in new[] { reel, article })
+        {
+            await ChangeAsync(HttpMethod.Patch, $"/api/captures/{id}", new { archived = true });
+        }
+
+        claude.Articles = [ArticleUrl];
+        await RunVersionTwoAsync(reel, article);
+
+        Assert.Empty(await ItemsAsync());
+        Assert.Equal(new[] { reel, article }.Order(), (await ItemsAsync("?archived=true")).Select(i => Text(i, "id")!).Order());
+    }
+
+    [Fact]
+    public async Task The_reading_queue_keeps_what_is_queued_and_what_is_done()
+    {
+        claude.Tools = ["Gatekeeper"];
+        var done = await SaveAsync(ReelOne);
+        var queued = await SaveAsync(ReelTwo);
+        await ChangeAsync(HttpMethod.Post, $"/api/captures/{done}/done");
+
+        claude.Articles = [ArticleUrl];
+        await RunVersionTwoAsync(done, queued);
+
+        Assert.Equal([queued], All(await GetAsync("/api/queue"), "items").Select(i => Text(i, "id")));
+    }
+
+    [Fact]
+    public async Task Active_and_archived_topics_stay_as_they_are()
+    {
+        claude.Topics = ["agent gate", "release"];
+        var reel = await SaveAsync(ReelOne);
+        var knowledge = worker.Services.GetRequiredService<IKnowledgeStore>();
+        var topics = await knowledge.ListTopicsAsync(Owner, null, CancellationToken.None);
+        await knowledge.SetTopicStateAsync(Owner, topics.Single(t => t.Topic.Name == "agent-gate").Topic.Id, "active", CancellationToken.None);
+        await knowledge.SetTopicStateAsync(Owner, topics.Single(t => t.Topic.Name == "release").Topic.Id, "archived", CancellationToken.None);
+
+        claude.Topics = ["Agent Gates", "Releases"];
+        await RunVersionTwoAsync(reel);
+
+        var after = await knowledge.ListTopicsAsync(Owner, null, CancellationToken.None);
+        Assert.Equal([("agent-gate", "active"), ("release", "archived")], after.Select(t => (t.Topic.Name, t.Topic.State)));
+    }
+
+    private async Task<(string Reel, string Path)> ResearchAsync()
+    {
+        claude.Topics = ["gates"];
+        var reel = await SaveAsync(ReelOne);
+        var topic = Text(Assert.Single(All(await GetAsync("/api/topics"), "topics")), "id");
+        var created = await ChangeAsync(HttpMethod.Post, "/api/research", new { question = "How do gates work?", topicId = topic });
+        var path = $"/api/research/{Text(created, "id")}";
+        await UntilAsync(path, b => Text(b, "status") == "ready");
+        return (reel, path);
+    }
+
+    private async Task<JsonElement> RenewedAsync(string reel, string path)
+    {
+        claude.Finding = "Finding of version 2";
+        claude.ModelQuestion = "Question of version 2?";
+        await RunVersionTwoAsync(reel);
+        return await UntilAsync(path, b => All(b, "findings").Any(f => Text(f, "text")!.StartsWith("Finding of version 2", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_kept_finding_stays_when_the_research_runs_again()
+    {
+        var (reel, path) = await ResearchAsync();
+        await ChangeAsync(HttpMethod.Post, $"{path}/messages", new { question = "What do I do first?" });
+        var messages = await UntilAsync($"{path}/messages", b => All(b, "messages").Any(m => Text(m, "status") == "answered"));
+        await ChangeAsync(HttpMethod.Post, $"{path}/messages/{Text(Assert.Single(All(messages, "messages")), "id")}/keep");
+
+        var research = await RenewedAsync(reel, path);
+
+        var findings = All(research, "findings").Select(f => Text(f, "text")!).ToArray();
+        Assert.Contains(findings, f => f.StartsWith("Keep the gate small", StringComparison.Ordinal));
+        Assert.DoesNotContain(findings, f => f.StartsWith("Finding of version 1", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_question_of_the_user_stays_when_the_research_runs_again()
+    {
+        var (reel, path) = await ResearchAsync();
+        await ChangeAsync(HttpMethod.Post, $"{path}/questions", new { text = "Does it work for a small team?" });
+
+        var research = await RenewedAsync(reel, path);
+
+        Assert.Equal(["Does it work for a small team?", "Question of version 2?"],
+            All(research, "questions").Select(q => Text(q, "text")).Order());
+    }
+}

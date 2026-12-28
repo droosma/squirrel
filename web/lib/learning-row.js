@@ -1,15 +1,17 @@
+import { sayingWords } from './learnings.js';
 import { anchor, el } from './page.js';
 
 const ACORNS_SHOWN = 4;
 
 export function learningRow(learning, { number = null, fresh = false } = {}) {
-  const count = Number(learning.links) || 1;
+  const count = learning.links === 0 ? 0 : Number(learning.links) || 1;
   const words = learning.done ? '✓' : number;
   const mark = words === null ? null : el('span', 'n', String(words));
   if (learning.done) mark.append(el('span', 'visually-hidden', 'You do this.'));
   const badges = el('span', 'badges');
   if (fresh) badges.append(el('span', 'new', 'New'));
-  if (!fresh || count > 1) badges.append(acorns(count));
+  if (count === 0) badges.append(el('span', 'gone', sayingWords(0)));
+  else if (!fresh || count > 1) badges.append(acorns(count));
   const row = anchor(`/learning.html?id=${encodeURIComponent(learning.id)}`, 'learn-row',
     mark, el('b', '', String(learning.text)), badges, el('span', 'why', String(learning.why ?? '')));
   return el('li', [learning.done ? 'done' : '', mark ? '' : 'flat'].join(' ').trim(), row);

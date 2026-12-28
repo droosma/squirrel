@@ -4,6 +4,8 @@ namespace Squirrel.Adapters;
 
 public sealed class InMemoryLearningStore : ILearningStore
 {
+    private const string NoSource = "";
+
     private sealed record Source(string ItemId, string Text, string Why, string? How, string? Quote, int Position, DateTimeOffset AddedAt);
 
     private sealed class Data
@@ -14,7 +16,7 @@ public sealed class InMemoryLearningStore : ILearningStore
         public string Text = "";
         public string Why = "";
         public string? How;
-        public string TextItemId = "";
+        public string TextItemId = NoSource;
         public bool Done;
         public Dictionary<string, Source> Sources = new(StringComparer.Ordinal);
     }
@@ -98,6 +100,11 @@ public sealed class InMemoryLearningStore : ILearningStore
             for (var i = 0; i < entries.Count; i++)
             {
                 Ask(owner, targets[i].Id, entries[i], itemId);
+            }
+
+            foreach (var learning in had.Where(l => l.Done && l.Sources.Count == 0))
+            {
+                learning.TextItemId = NoSource;
             }
 
             DeleteWithoutSource(had);
@@ -395,7 +402,7 @@ public sealed class InMemoryLearningStore : ILearningStore
 
     private void DeleteWithoutSource(IEnumerable<Data> touched)
     {
-        foreach (var learning in touched.Where(l => l.Sources.Count == 0).ToList())
+        foreach (var learning in touched.Where(l => l.Sources.Count == 0 && l.TextItemId != NoSource).ToList())
         {
             Delete(learning.Id);
         }
@@ -433,7 +440,7 @@ public sealed class InMemoryLearningStore : ILearningStore
         found.OrderByDescending(l => RealSources(l, mentions)).ThenByDescending(l => l.CreatedAt, StringComparer.Ordinal).ThenBy(l => l.Id, StringComparer.Ordinal);
 
     private static int RealSources(Data learning, HashSet<(string From, string To)> mentions) =>
-        Math.Max(1, learning.Sources.Keys.Count(item => !learning.Sources.Keys.Any(other => mentions.Contains((item, other)))));
+        learning.Sources.Count == 0 ? 0 : Math.Max(1, learning.Sources.Keys.Count(item => !learning.Sources.Keys.Any(other => mentions.Contains((item, other)))));
 
     private static Learning ToLearning(Data l, HashSet<(string From, string To)> mentions) =>
         new(l.Id, l.Text, l.Why, l.How, l.Sources.Count, RealSources(l, mentions), l.Done, l.CreatedAt);

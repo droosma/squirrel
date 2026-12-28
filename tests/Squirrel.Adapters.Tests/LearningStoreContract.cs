@@ -150,6 +150,41 @@ public abstract class LearningStoreContract
     }
 
     [Fact]
+    public async Task A_ticked_learning_that_a_run_leaves_without_a_source_stays_and_can_get_one_again()
+    {
+        await StartAsync();
+        var ticked = await LearnAsync("a", "one");
+        var other = await LearnAsync("b", "two");
+        await Store.SetDoneAsync(Me, ticked, true, Ct);
+
+        await ReplaceAsync("a");
+
+        var detail = await DetailAsync(ticked);
+        Assert.Equal(("one", true, 0, 0), (detail.Learning.Text, detail.Learning.Done, detail.Learning.Links, detail.Learning.Sources));
+        Assert.Empty(detail.Sources);
+        var page = await ListAsync();
+        Assert.Equal((2, 1, 1), (page.Total, page.Done, page.Links));
+        Assert.Equal([other, ticked], page.Learnings.Select(l => l.Id));
+        Assert.Contains(await Store.CandidatesAsync(Me, "a", ["one"], 80, Ct), l => l.Id == ticked);
+
+        Assert.Equal([ticked], await ReplaceAsync("a", Entry("one again", join: ticked)));
+        detail = await DetailAsync(ticked);
+        Assert.Equal(("one again", true, 1), (detail.Learning.Text, detail.Learning.Done, detail.Learning.Links));
+    }
+
+    [Fact]
+    public async Task A_delete_of_an_item_takes_a_ticked_learning_that_only_it_had()
+    {
+        await StartAsync();
+        var id = await LearnAsync("a", "one");
+        await Store.SetDoneAsync(Me, id, true, Ct);
+
+        await DeleteItemAsync("a");
+
+        Assert.Null(await Store.GetAsync(Me, id, Ct));
+    }
+
+    [Fact]
     public async Task Two_entries_never_go_to_one_learning()
     {
         await StartAsync();
