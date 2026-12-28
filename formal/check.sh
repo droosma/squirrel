@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Checks the models in formal/ with TLC. Usage: formal/check.sh [name]
+# <name>.<case>.cfg must pass. <name>.planted-<Rule>[-<what>].cfg must break the invariant <Rule>.
+set -euo pipefail
+
+version=1.8.0
+sha=660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8
+url=https://github.com/tlaplus/tlaplus/releases/download/v$version/tla2tools.jar
+image=eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
+
+die() { echo "formal/check.sh: $*" >&2; exit 1; }
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cache=${TLA_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/squirrel-tla}
+jar=$cache/tla2tools-$version.jar
+
+checksum() {
+  if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+}
+
+meta=$(mktemp -d)
+trap 'rm -rf "$meta"' EXIT
+
+if [ ! -f "$jar" ]; then
+  mkdir -p "$cache"
+  curl -fsSL --retry 3 -o "$meta/jar" "$url" || die "cannot download $url"
+  mv "$meta/jar" "$jar"
+fi
+found=$(checksum "$jar")
+[ "$found" = "$sha" ] || die "$jar is not tla2tools.jar $version: its SHA-256 is $found, expected $sha. Delete the file and run again. If a new download differs too, the release changed: check it before you change the pin."
+
+java_major() { java -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -n1; }
+
+major=
+if command -v java >/dev/null; then major=$(java_major) || major=; fi
+if [ "${major:-0}" -ge 17 ]; then
+  tlc() { (cd "$dir" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -metadir "$meta/states" -noGenerateSpecTE -config "$1" "$2"); }
+elif command -v docker >/dev/null; then
+  tlc() {
+    docker run --rm --network none --user "$(id -u):$(id -g)" -w /formal \
+      -v "$dir:/formal:ro" -v "$jar:/tla2tools.jar:ro" "$image" \
+      java -XX:+UseParallelGC -cp /tla2tools.jar tlc2.TLC -metadir /tmp/states -noGenerateSpecTE -config "$1" "$2"
+  }
+else
+  die "needs Java 17 or later, or Docker"
+fi
+
+# The words of an action are in the comment "\* step: ..." above it in the model.
+steps() {
+  awk '
+    FNR == NR {
+      if (sub(/^\\\* step: /, "")) { words = $0; next }
+      if (words != "" && match($0, /^[A-Za-z0-9_]+/)) said[substr($0, 1, RLENGTH)] = words
+      words = ""
+      next
+    }
+    /^State [0-9]+: <[A-Za-z0-9_]+ line / {
+      action = $3
+      sub(/^</, "", action)
+      printf "    %d. %s\n", ++n, (action in said ? said[action] : action)
+    }
+  ' "$1" "$2"
+}
+
+shopt -s nullglob
+models=("$dir"/*.tla)
+if [ $# -gt 0 ]; then models=("$dir/$1.tla"); fi
+if [ ${#models[@]} -eq 0 ] || [ ! -f "${models[0]}" ]; then die "no model ${1:-in $dir}"; fi
+
+faults=0
+for model in "${models[@]}"; do
+  name=$(basename "$model" .tla)
+  cfgs=("$dir/$name".*.cfg)
+  [ ${#cfgs[@]} -gt 0 ] || die "$name has no setting ($name.<case>.cfg)"
+  for cfg in "${cfgs[@]}"; do
+    case_name=$(basename "$cfg" .cfg)
+    case_name=${case_name#"$name".}
+    started=$SECONDS
+    status=0
+    tlc "$(basename "$cfg")" "$name.tla" >"$meta/out" 2>&1 || status=$?
+    seconds=$((SECONDS - started))
+    situations=$(sed -n 's/.* \([0-9][0-9,]*\) distinct states found.*/\1/p' "$meta/out" | tail -n1)
+    broken=$(sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated.*/\1/p' "$meta/out" | head -n1)
+    passed=false
+    if [ "$status" -eq 0 ] && grep -q 'No error has been found' "$meta/out"; then passed=true; fi
+
+    fault=
+    if [[ $case_name == planted-* ]]; then
+      rule=${case_name#planted-}
+      rule=${rule%%-*}
+      if [ "$broken" = "$rule" ]; then
+        result="found as expected"
+      elif $passed; then
+        fault="the planted fault was not found: $rule held"
+      else
+        fault="expected $rule to break, but ${broken:+$broken broke}${broken:-TLC stopped (exit $status)}"
+      fi
+    elif $passed; then
+      result=ok
+    elif [ -n "$broken" ]; then
+      fault="$broken is broken"
+    else
+      fault="TLC stopped (exit $status)"
+    fi
+    [ -z "$fault" ] || result="FAULT: $fault"
+
+    echo "$name.$case_name: ${situations:-0} situations, $seconds s, $result"
+    if [ -n "$broken" ]; then
+      steps "$model" "$meta/out"
+    fi
+    if [ -n "$fault" ]; then
+      faults=$((faults + 1))
+      if [ -z "$broken" ] && ! $passed; then tail -n 20 "$meta/out"; fi
+    fi
+  done
+done
+
+[ "$faults" -eq 0 ] || die "$faults fault(s)"

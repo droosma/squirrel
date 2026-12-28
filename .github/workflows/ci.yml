@@ -26,6 +26,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      formal: ${{ steps.diff.outputs.formal }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,6 +40,10 @@ jobs:
           if [ "$EVENT" = pull_request ] && ! git diff --name-only "$BASE...HEAD" | grep -qv -E '\.md$|^docs/|^\.factory/'; then code=false; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "code=$code"
+          formal=true
+          if [ "$EVENT" = pull_request ] && ! git diff --name-only "$BASE...HEAD" | grep -q -E '^formal/|^docs/[^/]*-contract\.md$|^\.github/workflows/ci\.yml$'; then formal=false; fi
+          echo "formal=$formal" >> "$GITHUB_OUTPUT"
+          echo "formal=$formal"
 
   changelog:
     # #792, #802: outside the `changes` filter, because an entry or a decision in the old place can come with a docs-only pull request.
@@ -52,6 +57,24 @@ jobs:
           node-version: 24
       - name: Check
         run: node --test web/tests/changelog.test.js web/tests/decisions.test.js
+
+  formal:
+    needs: changes
+    if: needs.changes.outputs.formal == 'true'
+    # #1082: TLC checks the models of formal/. The runner image has Java 17.
+    name: model check (formal/)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/squirrel-tla
+          key: tla2tools-${{ hashFiles('formal/check.sh') }}
+      - name: shellcheck
+        run: shellcheck formal/check.sh
+      - name: Check the models
+        run: formal/check.sh
 
   build-test:
     needs: changes
