@@ -30,7 +30,7 @@ public abstract class VaultStoreContract
         return store;
     }
 
-    internal static VaultNote Note(VaultNode node, string name) =>
+    internal static WrittenVaultNote Note(VaultNode node, string name) =>
         new(node, "Links", name, null, null, 1, VaultNoteStates.Synced, null, null, new VaultHashes("part", "content"), false, false);
 
     private static VaultNode Link(string id) => new(VaultNodeTypes.Link, id);
@@ -189,7 +189,7 @@ public abstract class VaultStoreContract
     {
         var store = await ConnectedAsync();
         var pending = Note(Link("b"), "B");
-        var written = new VaultNote(new VaultNode(VaultNodeTypes.Entity, "a"), "People", "Ada", "item-id", "etag", 2, VaultNoteStates.Yours,
+        var written = new WrittenVaultNote(new VaultNode(VaultNodeTypes.Entity, "a"), "People", "Ada", "item-id", "etag", 2, VaultNoteStates.Yours,
             new VaultHashes("p", "c"), Now, null, true, true);
         Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", [], [pending, written], Ct));
         Assert.Equal([written, pending], await store.ListNotesAsync(Me, "tid:oid", Ct));

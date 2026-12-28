@@ -37,7 +37,7 @@ public sealed record VaultHashes(string Part, string Content);
 /// One note in the list of a user and an account. <paramref name="ItemId"/> is the OneDrive id, null until a write is confirmed.
 /// <paramref name="Sending"/> is the pending write.
 /// </summary>
-public sealed record VaultNote(
+public sealed record WrittenVaultNote(
     VaultNode Node,
     string Folder,
     string Name,
@@ -112,13 +112,13 @@ public interface IVaultStore
     Task DisconnectAsync(ItemOwner owner, CancellationToken ct);
 
     /// <summary>The list of one account, by node type, then node id (ordinal).</summary>
-    Task<IReadOnlyList<VaultNote>> ListNotesAsync(ItemOwner owner, string accountId, CancellationToken ct);
+    Task<IReadOnlyList<WrittenVaultNote>> ListNotesAsync(ItemOwner owner, string accountId, CancellationToken ct);
 
     /// <summary>
     /// Removes the notes of <paramref name="remove"/> and then stores <paramref name="save"/>, one note for each node, in one step.
     /// False, with no change, when two notes of the list would have one name (without regard to case) or the user has no
     /// connection to that account.
     /// </summary>
-    Task<bool> ChangeNotesAsync(ItemOwner owner, string accountId, IReadOnlyList<VaultNode> remove, IReadOnlyList<VaultNote> save,
+    Task<bool> ChangeNotesAsync(ItemOwner owner, string accountId, IReadOnlyList<VaultNode> remove, IReadOnlyList<WrittenVaultNote> save,
         CancellationToken ct);
 }
