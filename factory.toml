@@ -8,22 +8,15 @@ main_branch = "main"
 [update]
 # Factory updates come from the factory repo, not this project repo.
 source = "https://github.com/xebia/xms-factory"
-# Follow xms-factory main: release builds cannot open the newer state database.
-channel = "main"
+channel = "release"
 
 [labels]
-claimed = "factory:claimed"
-blocked = "factory:blocked"
-suggestion = "factory:suggestion"
-change = "factory:pr"
-needs_human = "factory:needs-human"
 goal = "type:epic"
 slice = "type:feature"
 task = "type:task"
 priority_prefix = "priority:"
 
 [select]
-claimable_kinds = ["task"]
 unlabeled_is_task = false
 
 [worktrees]
@@ -35,11 +28,11 @@ harness = "claude"
 model = "sonnet"
 
 [agent.worker]
-implement_prompt = ".factory/prompts/implement.md"
-fix_prompt = ".factory/prompts/fix.md"
+# The default is 1 hour. A repair round here can run the long install test, so it gets 2.5 hours.
+fix_timeout = "150m"
 
 [agent.reviewer]
-timeout_seconds = 600
+timeout = "10m"
 
 [runtime]
 launcher = "herdr"
@@ -67,11 +60,9 @@ steps = [
   { name = "test-extension", run = ["npm", "test", "--prefix", "extension"] },
 ]
 
-[submit]
+[changes]
 template = ".factory/templates/pull_request.md"
 title_template = "{item.title} (#{item.number})"
-
-[shepherd]
 merge_method = "rebase"
 # "required": a human approval is needed. "bypass_when_green": merge without
 # approval when CI is green and no review feedback is open.
