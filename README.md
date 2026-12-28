@@ -591,6 +591,16 @@ The command stores the token in the Claude Code config (scope `local` by default
 - Do not connect powerful tools (shell, file write, email, cloud) to the same Claude Code session without a confirmation step for each call. Use a separate session for Squirrel.
 - A token is a static secret. Keep it out of git, shell history shared with others and chat logs. If it leaks, revoke it.
 
+## Models of the rules
+
+`formal/` holds TLA+ models of rules of the contracts. `formal/check.sh` checks all of them, `formal/check.sh VaultWrite` one. It needs Java 17 or later, or else Docker. The first run downloads TLC (a fixed version with a fixed SHA-256) to `~/.cache/squirrel-tla`.
+
+- `formal/<name>.tla`: the model. It names the section of the contract that it is about. A comment `\* step: ...` above an action gives the words for that step.
+- `formal/<name>.<case>.cfg`: a setting that must pass.
+- `formal/<name>.planted-<Rule>[-<what>].cfg`: a setting with a planted fault. It must break the invariant `<Rule>`, else the check fails.
+
+CI runs the check when `formal/`, `docs/*-contract.md` or `.github/workflows/ci.yml` changes.
+
 ## Releases
 
 A tag `v<version>` (for example `v0.18.0`) runs the `release` workflow. It publishes one GitHub Release with the server tarball,
