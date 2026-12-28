@@ -56,7 +56,7 @@ public sealed class LearningsBackfillStarter(LearningsBackfillJob job, IProcessi
         if (await job.HasWorkAsync(cancellationToken))
         {
             await queue.EnqueueAsync(Message, cancellationToken);
-            logger.LogInformation("Older items have no learnings; queued one learnings-backfill job.");
+            logger.LogInformation("Older items have no current learnings; queued one learnings-backfill job.");
         }
 
         done = today;
