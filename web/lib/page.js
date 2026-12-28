@@ -119,6 +119,16 @@ export function signInRefusal(search) {
     + 'or on the setup page (run squirrel-setup on the server).';
 }
 
+function refusalNote() {
+  const refusal = signInRefusal(location.search);
+  if (!refusal) return null;
+  const note = document.createElement('p');
+  note.className = 'error';
+  note.setAttribute('role', 'alert');
+  note.textContent = refusal;
+  return note;
+}
+
 /**
  * Shows the sign-in problem after a 401/403. /.auth/me tells the two cases apart: a logged-in user who is not on
  * the API allow-list gets 403. With `welcome`, a signed-out user gets the welcome page and the function returns true;
@@ -139,15 +149,10 @@ export async function showAuthProblem(banner, welcome) {
   }
   const query = new URLSearchParams(location.search);
   query.delete('signin');
-  const buttons = signInButtons(await getProviders(), location.pathname + (query.size ? `?${query}` : ''));
-  const refusal = signInRefusal(location.search);
-  if (refusal) {
-    const note = document.createElement('p');
-    note.className = 'error';
-    note.setAttribute('role', 'alert');
-    note.textContent = refusal;
-    buttons.prepend(note);
-  }
+  const rest = query.toString();
+  const buttons = signInButtons(await getProviders(), location.pathname + (rest ? `?${rest}` : ''));
+  const note = refusalNote();
+  if (note) buttons.prepend(note);
   if (welcome) {
     welcome.querySelector('.oauth-slot').replaceChildren(buttons);
     welcome.hidden = false;
@@ -164,11 +169,13 @@ const CHEVRON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" str
 
 /**
  * Fills the header account menu (avatar button, name, log-out form) and adds the Settings link of an admin. A signed-out
- * user has the welcome page or the banner instead.
+ * user has the welcome page or the banner instead. A signed-in user sees a refused sign-in at the top of the page.
  */
 export async function renderAuthLink(el) {
   const principal = await getPrincipal();
   if (!principal) return el.replaceChildren();
+  const note = refusalNote();
+  if (note) document.querySelector('main')?.prepend(note);
   const menu = document.createElement('details');
   menu.className = 'account-menu';
   const summary = document.createElement('summary');

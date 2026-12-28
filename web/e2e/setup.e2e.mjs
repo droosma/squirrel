@@ -281,6 +281,29 @@ test('a secret that the provider refuses is said at the field, and is saved only
   assert.deepEqual(writes(), [['PUT', '/setup/settings', { settings: { ...pair.settings, 'github.clientSecret': `${SECRET}x` } }]]);
 });
 
+test('the Microsoft accounts are sent with the check and the save, and a refused choice is said at the select', async () => {
+  mock.state.setup.checks = { microsoft: 'wrong-accounts' };
+  await open();
+  await enterKey();
+  await fresh();
+  await next('address');
+  await on('signin');
+  await p.type('#f-microsoft-clientId', 'demo-client');
+  await p.type('#f-microsoft-clientSecret', SECRET);
+  await p.evaluate(`document.getElementById('f-microsoft-accounts').value = 'personal'`);
+  mock.state.requests.length = 0;
+  await next('signin');
+  await says(`document.getElementById('f-microsoft-accounts-wrong')`, 'Check the client id');
+  assert.equal(await p.evaluate(`document.activeElement.id`), 'f-microsoft-accounts');
+  assert.equal(await p.evaluate(`document.getElementById('f-microsoft-accounts').getAttribute('aria-invalid')`), 'true');
+  const settings = { 'microsoft.clientId': 'demo-client', 'microsoft.clientSecret': SECRET, 'microsoft.accounts': 'personal' };
+  assert.deepEqual(writes(), [['POST', '/setup/check', { settings }]]);
+  mock.state.requests.length = 0;
+  await p.evaluate(`document.getElementById('go-on').click()`);
+  await on('claude');
+  assert.deepEqual(writes(), [['PUT', '/setup/settings', { settings }]]);
+});
+
 for (const [status, step] of [[504, 'claude'], [400, 'signin']]) {
   test(`a check of the sign-in secrets that answers ${status} leaves the page at the step ${step}`, async () => {
     mock.state.setup.checkStatus = status;

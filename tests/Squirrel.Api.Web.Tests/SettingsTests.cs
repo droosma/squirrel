@@ -434,6 +434,7 @@ public sealed class SettingsTests : IDisposable
     [InlineData(false, "common", """{"error":"invalid_request","error_description":"AADSTS9002346: for Microsoft Account users only."}""", CheckOutcome.WrongAccounts)]
     [InlineData(true, "consumers", """{"error":"invalid_request","error_description":"AADSTS9002332: for Azure Active Directory users only."}""", CheckOutcome.WrongAccounts)]
     [InlineData(true, "consumers", """{"error":"unauthorized_client","error_description":"The client is not enabled for consumers."}""", CheckOutcome.WrongAccounts)]
+    [InlineData(true, "consumers", """{"error":"unauthorized_client","error_description":"The client does not exist or is not enabled for consumers."}""", CheckOutcome.WrongAccounts)]
     [InlineData(true, "consumers", """{"error":"invalid_grant","error_codes":[70000]}""", CheckOutcome.Valid)]
     public async Task The_check_of_a_Microsoft_app_asks_at_the_address_of_the_accounts(bool personalOnly, string segment, string answer,
         CheckOutcome expected)

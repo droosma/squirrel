@@ -34,6 +34,7 @@ test('only a login that the check calls wrong holds the step', () => {
   assert.deepEqual(wrongLogins({ github: 'valid' }), []);
   assert.deepEqual(wrongLogins({ microsoft: 'wrong' }).map((l) => [l.provider, l.field]), [['aad', 'microsoft.clientSecret']]);
   assert.deepEqual(wrongLogins({ microsoft: 'wrong-accounts' }).map((l) => [l.provider, l.field]), [['aad', 'microsoft.accounts']]);
+  assert.match(wrongLogins({ microsoft: 'wrong-accounts' })[0].text, /Check the client id, and choose the same as/);
 });
 
 test('the nginx block names this server and the host of the public address', () => {
