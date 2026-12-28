@@ -78,7 +78,12 @@ async function adminOnly() {
   $('settings-status').textContent = '';
   if (drive) renderOneDrive();
   await driveLoaded;
-  if (drive ? drive.state !== 'not-available' : !$('onedrive').hidden) return setRequestCount(0);
+  if (!$('onedrive').hidden) return setRequestCount(0);
+  sayNothingForUser();
+}
+
+function sayNothingForUser() {
+  if (admin || !$('onedrive').hidden) return;
   $('settings-status').textContent = ADMIN_ONLY;
   $('settings-link')?.remove();
 }
@@ -469,11 +474,17 @@ function setUpOneDrive() {
   $('onedrive-write').addEventListener('click', () => changeOneDrive(writeNotes, 'Squirrel writes your notes now.'));
   $('onedrive-disconnect').addEventListener('click', confirmDisconnect);
   $('onedrive-retry').addEventListener('click', () => changeOneDrive(readOneDrive));
-  $('onedrive-copy').addEventListener('click', () => navigator.clipboard.writeText($('onedrive-code').textContent).then(
-    () => { $('onedrive-copy').textContent = 'Copied'; },
-    () => { $('onedrive-copy').textContent = 'Select and copy it'; },
-  ));
+  $('onedrive-copy').addEventListener('click', copyCode);
   driveLoaded = loadOneDrive();
+}
+
+async function copyCode() {
+  try {
+    await navigator.clipboard.writeText($('onedrive-code').textContent);
+    $('onedrive-copy').textContent = 'Copied';
+  } catch {
+    $('onedrive-copy').textContent = 'Select and copy it';
+  }
 }
 
 /** The same words again would be announced again. */
@@ -483,14 +494,21 @@ function say(id, words) {
 
 async function loadOneDrive(read = readOneDrive) {
   const run = ++driveRun;
-  const { status, body } = await read();
-  if (run !== driveRun) return;
-  if (status === 401) return showAuthProblem($('banner'));
-  if (status === 404) return void ($('onedrive').hidden = true); // a host without OneDrive (D47)
-  if (status !== 200 || !body?.state) return oneDriveFailed(status);
+  const response = await read();
+  if (run === driveRun) showOneDrive(response);
+}
+
+function showOneDrive({ status, body }) {
+  if (status === 401) return void showAuthProblem($('banner'));
+  if (status === 404) { // a host without OneDrive (D47)
+    $('onedrive').hidden = true;
+    return sayNothingForUser();
+  }
+  if (!body?.state) return oneDriveFailed(status);
   drive = body;
   say('onedrive-result', '');
   renderOneDrive();
+  return true;
 }
 
 /** The server did not answer: what it showed last stays, and the page asks again while something runs. */
@@ -514,6 +532,7 @@ function renderOneDrive() {
   const card = $('onedrive');
   const focused = card.contains(document.activeElement) ? document.activeElement : null;
   card.hidden = !available && !admin;
+  sayNothingForUser();
   $('onedrive-unavailable').hidden = available;
   $('onedrive-intro').hidden = state !== 'not-connected';
   $('onedrive-signin').hidden = state !== 'signing-in';
@@ -556,13 +575,12 @@ async function changeOneDrive(send, done = '') {
   if (run !== driveRun) return;
   if (response.status === 401) return showAuthProblem($('banner'));
   const refused = response.status !== 204 && (response.status < 200 || response.status >= 300);
-  if (response.body?.state) {
-    drive = response.body;
-    renderOneDrive();
-  } else {
-    await loadOneDrive();
+  let answer = response;
+  if (!response.body?.state && send !== readOneDrive) {
+    answer = await readOneDrive();
+    if (run !== driveRun) return;
   }
-  say('onedrive-result', refused ? failureText(response) : done);
+  if (showOneDrive(answer)) say('onedrive-result', refused ? failureText(response) : done);
   if (pressed?.checkVisibility()) pressed.focus();
   else $('onedrive-heading').focus();
 }

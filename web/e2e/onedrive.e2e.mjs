@@ -40,7 +40,7 @@ before(async () => {
 
 beforeEach(async () => {
   Object.assign(mock.state, { admin: false, offline: false, requests: [], users: [], settings: {} });
-  Object.assign(mock.state.oneDrive, { available: true, connection: null, signIn: null, answer: 'waiting', failure: null, unreachable: false, syncs: 0, failWith: null });
+  Object.assign(mock.state.oneDrive, { available: true, connection: null, signIn: null, answer: 'waiting', failure: null, unreachable: false, syncs: 0, failWith: null, failReads: 0 });
   await width(390);
 });
 
@@ -96,6 +96,70 @@ test('a user without the admin role connects with the keyboard, sees the state a
   assert.deepEqual(await buttons(), ['Connect OneDrive']);
   assert.equal(await focused(), 'onedrive-heading');
   assert.deepEqual(calls(), ['POST /connect', 'POST /sync', 'DELETE ']);
+});
+
+test('a click on the code selects the code only, so a copy by hand is right', async () => {
+  await open();
+  await click('onedrive-connect');
+  await says('onedrive-waiting', 'Waiting');
+  const { x, y } = await p.evaluate(`(() => { const e = document.getElementById('onedrive-code'); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) await browser.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, p.sessionId);
+  assert.equal(await p.evaluate(`getSelection().toString()`), 'ABCD-EFGH');
+});
+
+test('without a clipboard, as over plain http, Copy says to select the code', async () => {
+  await open();
+  await click('onedrive-connect');
+  await says('onedrive-waiting', 'Waiting');
+  await p.evaluate(`Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })`);
+  await click('onedrive-copy');
+  await says('onedrive-copy', 'Select and copy it');
+});
+
+test('Try again reads once and keeps its failure, and a failed read after Disconnect is not hidden', async () => {
+  mock.state.admin = true;
+  mock.state.oneDrive.failReads = 1;
+  await open();
+  await says('onedrive-result', 'Could not load the state of OneDrive.');
+  mock.state.oneDrive.failReads = 1;
+  mock.state.requests = [];
+  await enter('onedrive-retry');
+  await shows(`!document.getElementById('onedrive-retry').disabled && document.getElementById('onedrive-result').textContent !== ''`, 'answer');
+  assert.match(await text('onedrive-result'), /Could not load/);
+  assert.equal(await visible('onedrive-connect'), false);
+  assert.equal(await focused(), 'onedrive-retry');
+  assert.equal(mock.state.requests.filter((r) => r.path === '/api/settings/onedrive').length, 1);
+
+  await enter('onedrive-retry');
+  await shows(`document.getElementById('onedrive-connect').checkVisibility()`, 'loaded');
+  assert.equal(await text('onedrive-result'), '');
+
+  mock.state.oneDrive.connection = connection();
+  await open();
+  await shows(`document.getElementById('onedrive-disconnect').checkVisibility()`, 'connected');
+  mock.state.oneDrive.failReads = 1;
+  await click('onedrive-disconnect');
+  await p.evaluate(`document.querySelector('#disconnect-dialog button[value="disconnect"]').click()`);
+  await says('onedrive-result', 'Could not load the state of OneDrive.');
+  assert.equal(await visible('onedrive-retry'), true);
+});
+
+test('a user whose second try shows there is no OneDrive is told only an admin can open this', async () => {
+  for (const gone of [{ available: false }, { failWith: 404 }]) {
+    Object.assign(mock.state.oneDrive, { available: true, failWith: null });
+    await open();
+    await shows(`document.getElementById('settings-link') !== null && document.getElementById('onedrive-connect').checkVisibility()`, 'loaded');
+    mock.state.offline = true;
+    await click('onedrive-connect');
+    await says('onedrive-result', 'You are offline.');
+    assert.equal(await text('settings-status'), '');
+    mock.state.offline = false;
+    Object.assign(mock.state.oneDrive, gone);
+    await click('onedrive-retry');
+    await says('settings-status', 'Only an admin can open this');
+    assert.equal(await visible('onedrive'), false);
+    assert.equal(await p.evaluate(`document.getElementById('settings-link')`), null);
+  }
 });
 
 test('a code that ran out says to connect again, and a refused sign-in too', async () => {
