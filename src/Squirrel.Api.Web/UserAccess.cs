@@ -3,33 +3,73 @@ using Squirrel.Core;
 namespace Squirrel.Api.Web;
 
 /// <summary>
-/// Who may use the self-hosted host: the active users of the user table (D113, capture contract v14, "Who has access").
-/// They are kept in memory and read again every <see cref="Interval"/> (<see cref="UserAccessRefresh"/>). Code that changes a user
+/// Who may use the self-hosted host: the active users of the user table (D113, capture contract v14, "Who has access"), with a session
+/// whose login is not removed (capture contract v29, "Sign-in"). Users and logins are kept in memory and read again every <see cref="Interval"/> (<see cref="UserAccessRefresh"/>). Code that changes a user
 /// calls <see cref="ReloadAsync"/>, so the change counts at once. The first good read fills an empty table from Auth:AllowedUsers (D115).
 /// </summary>
-public sealed class UserAccess(IUserStore store, AllowList setting, OwnerPolicy owner, TimeProvider time, ILogger<UserAccess> logger) : IAccessPolicy
+public sealed class UserAccess(IUserStore store, IUserLogins logins, ProvidersOn providersOn, AllowList setting, OwnerPolicy owner, TimeProvider time, ILogger<UserAccess> logger) : IAccessPolicy
 {
     /// <summary>The time between two reads, and the longest time that one read may take.</summary>
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
 
-    private static readonly Dictionary<(string Provider, string UserId), bool> Nobody = [];
+    private sealed record Snapshot(bool Ok, Dictionary<ItemOwner, AppUser> Users, Dictionary<ItemOwner, UserLogin> Logins);
+
+    private static readonly Snapshot Nobody = new(false, [], []);
 
     private readonly SemaphoreSlim gate = new(1, 1);
 
-    /// <summary>The active users; the value says whether the user is an admin. Replaced as a whole, never changed.</summary>
-    private volatile Dictionary<(string Provider, string UserId), bool> active = Nobody;
+    /// <summary>The last read. Replaced as a whole, never changed.</summary>
+    private volatile Snapshot read = Nobody;
 
     private bool filled;
     private bool failing;
 
-    public Access Check(CallerIdentity? caller) =>
-        caller is null ? Access.Unauthenticated
-        : active.ContainsKey((caller.Provider, caller.UserId)) ? Access.Allowed
-        : Access.Forbidden;
+    public Access Check(CallerIdentity? caller)
+    {
+        if (caller is null)
+        {
+            return Access.Unauthenticated;
+        }
 
-    public bool IsAdmin(CallerIdentity? caller) => caller is not null && active.GetValueOrDefault((caller.Provider, caller.UserId));
+        var now = read;
+        return Active(now, caller) is not null ? Access.Allowed : Access.Forbidden;
+    }
 
-    /// <summary>Reads the users. A failed read: nobody may enter until a read succeeds. Throws only when <paramref name="ct"/> is cancelled.</summary>
+    public bool IsAdmin(CallerIdentity? caller) => caller is not null && Active(read, caller) is { IsAdmin: true };
+
+    /// <summary>True for a session whose login is removed, also when it was added again after the sign-in.</summary>
+    public bool IsRemoved(CallerIdentity caller) => caller is SessionCaller session && IsRemoved(read, session);
+
+    /// <summary>The stored display name of the user, or null.</summary>
+    public string? StoredLogin(CallerIdentity caller) =>
+        read.Users.GetValueOrDefault(new ItemOwner(caller.Provider, caller.UserId))?.Login is { Length: > 0 } login ? login : null;
+
+    /// <summary>
+    /// The user of the session: the one that its login points to now. A session without access, and an account that is no login, is
+    /// its own account. Null when the last read failed.
+    /// </summary>
+    public ItemOwner? UserOf(SessionCaller session) => read is { Ok: true } now ? UserOf(now, session) : null;
+
+    private static AppUser? Active(Snapshot now, CallerIdentity caller)
+    {
+        var key = new ItemOwner(caller.Provider, caller.UserId);
+        // A live socket keeps its caller, so the login is judged at each call, not only when the session is read.
+        if (caller is SessionCaller session && (IsRemoved(now, session) || UserOf(now, session) != key))
+        {
+            return null;
+        }
+
+        return now.Users.GetValueOrDefault(key) is { Status: UserStatus.Active } user ? user : null;
+    }
+
+    private static bool IsRemoved(Snapshot now, SessionCaller session) =>
+        now.Logins.GetValueOrDefault(session.Login) is { } login
+        && (login.Removed || (login.SessionsEndedAt is { } ended && (session.SignedInAt ?? DateTimeOffset.MinValue) < ended));
+
+    private static ItemOwner UserOf(Snapshot now, SessionCaller session) =>
+        !IsRemoved(now, session) && now.Logins.GetValueOrDefault(session.Login) is { } login ? login.User : session.Login;
+
+    /// <summary>Reads the users and their logins. A failed read: nobody may enter until a read succeeds. Throws only when <paramref name="ct"/> is cancelled.</summary>
     public async Task ReloadAsync(CancellationToken ct)
     {
         // One read at a time: an older read must not replace the result of a newer one, or a blocked user gets back in.
@@ -39,15 +79,17 @@ public sealed class UserAccess(IUserStore store, AllowList setting, OwnerPolicy 
             using var timeout = new CancellationTokenSource(Interval, time);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
             var users = await ReadAsync(linked.Token);
-            active = users.Where(u => u.Status == UserStatus.Active).ToDictionary(u => (u.Provider, u.UserId), u => u.IsAdmin);
+            var all = await logins.AllAsync(await providersOn(), linked.Token);
+            read = new Snapshot(true, users.ToDictionary(u => new ItemOwner(u.Provider, u.UserId)),
+                all.ToDictionary(l => new ItemOwner(l.Provider, l.LoginId)));
             failing = false;
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            active = Nobody;
+            read = Nobody;
             if (!failing)
             {
-                logger.LogError(e, "Reading the users failed, so every request is denied until a read succeeds.");
+                logger.LogError(e, "Reading the users failed (the users or their logins), so every request is denied until a read succeeds.");
             }
 
             failing = true;

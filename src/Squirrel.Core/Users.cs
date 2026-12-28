@@ -119,6 +119,12 @@ public interface IUserLogins
     /// <summary>The login of this account, also a removed one. Null for an account that is no login and has no user.</summary>
     Task<UserLogin?> FindAsync(string provider, string loginId, IReadOnlySet<string> on, CancellationToken ct);
 
+    /// <summary>What <see cref="FindAsync"/> gives for every account for which it gives a login.</summary>
+    Task<IReadOnlyList<UserLogin>> AllAsync(IReadOnlySet<string> on, CancellationToken ct);
+
+    /// <summary>Stores the name that the provider gave with a stored login. Changes nothing for an account that is not stored.</summary>
+    Task SetNameAsync(string provider, string loginId, string name, CancellationToken ct);
+
     /// <summary>The logins of the user, the removed ones too, by <c>AddedAt</c>, then provider (ordinal).</summary>
     Task<IReadOnlyList<UserLogin>> ListAsync(ItemOwner user, IReadOnlySet<string> on, CancellationToken ct);
 

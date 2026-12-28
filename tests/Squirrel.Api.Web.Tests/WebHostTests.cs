@@ -129,7 +129,7 @@ public class ApiTests : IClassFixture<ApiTests.Host>
         var response = await Send(HttpMethod.Get, "/.auth/me", "github:43");
 
         Assert.Equal(
-            """{"clientPrincipal":{"identityProvider":"github","userId":"43","userDetails":"test user","userRoles":["anonymous","authenticated"]}}""",
+            """{"clientPrincipal":{"identityProvider":"github","userId":"43","userDetails":"test user","userRoles":["anonymous","authenticated"],"login":{"provider":"github","name":"test user","removed":false}}}""",
             await response.Content.ReadAsStringAsync());
     }
 

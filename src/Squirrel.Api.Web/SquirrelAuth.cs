@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
@@ -22,6 +23,9 @@ public static class SquirrelAuth
     private const string ProviderClaim = "squirrel/provider";
     private const string UserIdClaim = "squirrel/uid";
     private const string NameClaim = "squirrel/name";
+    private const string LoginProviderClaim = "squirrel/login-provider";
+    private const string LoginIdClaim = "squirrel/login-uid";
+    private const string SignedInClaim = "squirrel/signed-in";
     private const string MicrosoftAuthority = "https://login.microsoftonline.com/common/v2.0";
     private static readonly string[] Providers = [MicrosoftProvider, GitHubProvider];
 
@@ -51,7 +55,11 @@ public static class SquirrelAuth
                 // There is no login page: a challenge is 401 and a forbid is 403 on every path, never a redirect (D11).
                 options.Events.OnRedirectToLogin = context => SetStatus(context.Response, StatusCodes.Status401Unauthorized);
                 options.Events.OnRedirectToAccessDenied = context => SetStatus(context.Response, StatusCodes.Status403Forbidden);
+                options.Events.OnValidatePrincipal = FollowLogin;
             });
+
+        builder.Services.AddSingleton<ProvidersOn>(sp => () =>
+            ProvidersOnAsync(sp.GetRequiredService<IAuthenticationSchemeProvider>(), FakeLoginEnabled(sp.GetRequiredService<IConfiguration>())));
 
         // A provider is enabled only when its client id and secret are set.
         if (Credentials(config, "Microsoft") is (var microsoftId, var microsoftSecret))
@@ -107,7 +115,7 @@ public static class SquirrelAuth
             {
                 // Development only (checked at startup), and not in a Release build: sign in as any user, like the SWA CLI emulator.
                 var query = context.Request.Query;
-                var principal = Principal(provider, query["userId"].FirstOrDefault() ?? "dev-user", query["userDetails"].FirstOrDefault() ?? "dev@localhost");
+                var principal = await SessionAsync(context, provider, query["userId"].FirstOrDefault() ?? "dev-user", query["userDetails"].FirstOrDefault() ?? "dev@localhost");
                 await context.SignInAsync(principal, new AuthenticationProperties { IsPersistent = true });
                 return Results.Redirect(target);
             }
@@ -160,42 +168,59 @@ public static class SquirrelAuth
             return Results.Redirect(target);
         });
 
-        app.MapGet("/.auth/providers", async (HttpContext context, IAuthenticationSchemeProvider schemes) =>
+        app.MapGet("/.auth/providers", async (HttpContext context, ProvidersOn providersOn) =>
         {
             context.Response.Headers.CacheControl = "no-store";
-            var enabled = new List<string>();
-            foreach (var provider in Providers)
-            {
-                if (fakeLogin || await schemes.GetSchemeAsync(provider) is not null)
-                {
-                    enabled.Add(provider);
-                }
-            }
-
-            return Results.Json(new { providers = enabled });
+            return Results.Json(new { providers = await providersOn() });
         });
 
         app.MapGet("/.auth/me", (HttpContext context, IAccessPolicy policy) =>
         {
             context.Response.Headers.CacheControl = "no-store";
             var caller = Caller(context.User);
+            if (caller is null)
+            {
+                return Results.Json(new { clientPrincipal = (object?)null });
+            }
+
+            var access = context.RequestServices.GetService<UserAccess>();
+            var removed = access?.IsRemoved(caller) is true;
+            var login = caller is SessionCaller session ? session.Login.Provider : caller.Provider;
             return Results.Json(new
             {
-                clientPrincipal = caller is null ? null : new
+                clientPrincipal = new
                 {
                     identityProvider = caller.Provider,
                     userId = caller.UserId,
-                    userDetails = caller.DisplayName,
+                    userDetails = (removed ? null : access?.StoredLogin(caller)) ?? caller.DisplayName,
                     userRoles = policy.IsAdmin(caller) ? new[] { "anonymous", "authenticated", "admin" } : ["anonymous", "authenticated"],
+                    login = new { provider = login, name = caller.DisplayName, removed },
                 },
             });
         });
     }
 
+    private static async Task<IReadOnlySet<string>> ProvidersOnAsync(IAuthenticationSchemeProvider schemes, bool fakeLogin)
+    {
+        var on = new List<string>();
+        foreach (var provider in Providers)
+        {
+            if (fakeLogin || await schemes.GetSchemeAsync(provider) is not null)
+            {
+                on.Add(provider);
+            }
+        }
+
+        return on.ToHashSet();
+    }
+
     /// <summary>The identity from the login cookie, or null. Request headers such as x-ms-client-principal are never read (D25).</summary>
     public static CallerIdentity? Caller(ClaimsPrincipal user) =>
         user.FindFirst(ProviderClaim)?.Value is { Length: > 0 } provider && user.FindFirst(UserIdClaim)?.Value is { Length: > 0 } userId
-            ? new CallerIdentity(provider, userId, user.FindFirst(NameClaim)?.Value)
+            ? user.FindFirst(LoginProviderClaim)?.Value is { Length: > 0 } loginProvider && user.FindFirst(LoginIdClaim)?.Value is { Length: > 0 } loginId
+                ? new SessionCaller(provider, userId, user.FindFirst(NameClaim)?.Value, new ItemOwner(loginProvider, loginId),
+                    long.TryParse(user.FindFirst(SignedInClaim)?.Value, CultureInfo.InvariantCulture, out var ticks) ? new DateTimeOffset(ticks, TimeSpan.Zero) : null)
+                : new CallerIdentity(provider, userId, user.FindFirst(NameClaim)?.Value)
             : null;
 
     /// <summary>
@@ -254,7 +279,7 @@ public static class SquirrelAuth
             ? (id, secret)
             : null;
 
-    /// <summary>The cookie principal: provider, immutable user id, display name.</summary>
+    /// <summary>The principal of a user: provider, immutable user id, display name.</summary>
     public static ClaimsPrincipal Principal(string provider, string userId, string? name) =>
         new(new ClaimsIdentity(
             name is null
@@ -262,7 +287,74 @@ public static class SquirrelAuth
                 : [new Claim(ProviderClaim, provider), new Claim(UserIdClaim, userId), new Claim(NameClaim, name)],
             CookieAuthenticationDefaults.AuthenticationScheme));
 
-    /// <summary>Replaces the provider's claims with the immutable id and a display name, and makes the cookie persistent.</summary>
+    /// <summary>The cookie principal: the user, the login that signed in and the time of the sign-in (null: from before v29).</summary>
+    private static ClaimsPrincipal SessionPrincipal(ItemOwner user, ItemOwner login, string? name, DateTimeOffset? signedInAt)
+    {
+        var principal = Principal(user.Provider, user.UserId, name);
+        var identity = (ClaimsIdentity)principal.Identity!;
+        identity.AddClaim(new Claim(LoginProviderClaim, login.Provider));
+        identity.AddClaim(new Claim(LoginIdClaim, login.UserId));
+        if (signedInAt is { } at)
+        {
+            identity.AddClaim(new Claim(SignedInClaim, at.UtcTicks.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        return principal;
+    }
+
+    /// <summary>The check of the cookie: the user of a session is the one that its login points to now, not at the time of the sign-in.</summary>
+    private static Task FollowLogin(CookieValidatePrincipalContext context)
+    {
+        if (context.HttpContext.RequestServices.GetService<UserAccess>() is { } access && Caller(context.Principal!) is { } caller)
+        {
+            // A cookie from before v29 has its user as its login.
+            var session = caller as SessionCaller
+                ?? new SessionCaller(caller.Provider, caller.UserId, caller.DisplayName, new ItemOwner(caller.Provider, caller.UserId), null);
+            if (access.UserOf(session) is { } user)
+            {
+                context.ReplacePrincipal(SessionPrincipal(user, session.Login, session.DisplayName, session.SignedInAt));
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// The session of an account that signed in (capture contract "Sign-in"). A failed lookup gives the session of the account itself:
+    /// <see cref="FollowLogin"/> looks the login up at each request, so it gives no access that the lookup would not give.
+    /// </summary>
+    private static async Task<ClaimsPrincipal> SessionAsync(HttpContext context, string provider, string userId, string? name)
+    {
+        var account = new ItemOwner(provider, userId);
+        var user = account;
+        // Before the lookup: a removal at the same moment ends this session.
+        var signedInAt = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+        if (context.RequestServices.GetService<IUserLogins>() is { } logins)
+        {
+            try
+            {
+                var on = await context.RequestServices.GetRequiredService<ProvidersOn>()();
+                if (await logins.FindAsync(provider, userId, on, context.RequestAborted) is { Removed: false } login)
+                {
+                    user = login.User;
+                }
+
+                if (!string.IsNullOrEmpty(name))
+                {
+                    await logins.SetNameAsync(provider, userId, name, context.RequestAborted);
+                }
+            }
+            catch (Exception e) when (!context.RequestAborted.IsCancellationRequested)
+            {
+                context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SquirrelAuth))
+                    .LogWarning(e, "Reading the login of {Provider}:{UserId} failed.", provider, userId);
+            }
+        }
+
+        return SessionPrincipal(user, account, name, signedInAt);
+    }
+
+    /// <summary>Replaces the provider's claims with the user, the login and a display name, and makes the cookie persistent.</summary>
     private static async Task SignInAs(TicketReceivedContext context, string provider, string? userId, string? name)
     {
         if (string.IsNullOrEmpty(userId))
@@ -271,7 +363,6 @@ public static class SquirrelAuth
             return;
         }
 
-        context.Principal = Principal(provider, userId, name);
         context.Properties!.IsPersistent = true;
 
         // A host that cannot run setup has no SetupClaim.
@@ -283,8 +374,14 @@ public static class SquirrelAuth
             await claim.RedeemAsync(ticket, new CallerIdentity(provider, userId, name), context.HttpContext.RequestAborted);
         }
 
-        // After the claim, which can store the user.
-        await FillLoginAsync(context.HttpContext, provider, userId, name);
+        // After the claim, which can store the user and restore the login.
+        context.Principal = await SessionAsync(context.HttpContext, provider, userId, name);
+
+        // Only the first login of a user names it.
+        if (Caller(context.Principal) is { } user && user.Provider == provider && user.UserId == userId)
+        {
+            await FillLoginAsync(context.HttpContext, provider, userId, name);
+        }
     }
 
     /// <summary>A user from the first fill has no login (D115). The list of users needs one to tell the users apart.</summary>

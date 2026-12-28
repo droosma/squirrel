@@ -56,7 +56,8 @@ public sealed class PostgresSetupStore(IDbContextFactory<SquirrelDbContext> fact
             """, ct);
     }
 
-    public async Task<bool> ClaimAsync(string epoch, AppUser admin, Func<StoredSetting?, StoredSetting?> instanceOwner, CancellationToken ct)
+    public async Task<ItemOwner?> ClaimAsync(string epoch, AppUser account, IReadOnlySet<string> on,
+        Func<ItemOwner, StoredSetting?, StoredSetting?> instanceOwner, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -65,9 +66,13 @@ public sealed class PostgresSetupStore(IDbContextFactory<SquirrelDbContext> fact
         if (row?.Epoch != epoch
             || (!row.Reopened && await db.Users.AnyAsync(u => u.Role == UserRole.Admin && u.Status == UserStatus.Active, ct)))
         {
-            return false;
+            return null;
         }
 
+        var user = await PostgresUserLogins.ApplyAsync(db,
+            rules => rules.Restore(account.Provider, account.UserId, on, time.GetUtcNow().ToUniversalTime())?.User, ct)
+            ?? new ItemOwner(account.Provider, account.UserId);
+        var admin = account with { Provider = user.Provider, UserId = user.UserId };
         await db.Database.ExecuteSqlAsync($"""
             INSERT INTO users (provider, user_id, login, name, role, status, created_at)
             VALUES ({admin.Provider}, {admin.UserId}, {admin.Login}, {admin.Name}, {PostgresUserStore.Text(UserRole.Admin)},
@@ -77,7 +82,7 @@ public sealed class PostgresSetupStore(IDbContextFactory<SquirrelDbContext> fact
 
         await PostgresSettingsStore.LockVersionAsync(db, ct);
         var stored = await db.InstanceSettings.AsNoTracking().SingleOrDefaultAsync(r => r.Name == SettingsCatalogue.InstanceOwner, ct);
-        if (instanceOwner(stored is null ? null : new StoredSetting(stored.Name, stored.Data, stored.Last4, stored.UpdatedAt)) is { } setting)
+        if (instanceOwner(user, stored is null ? null : new StoredSetting(stored.Name, stored.Data, stored.Last4, stored.UpdatedAt)) is { } setting)
         {
             await PostgresSettingsStore.NextVersionAsync(db, ct);
             await PostgresSettingsStore.UpsertAsync(db, SettingsCatalogue.InstanceOwner, setting, ct);
@@ -87,6 +92,6 @@ public sealed class PostgresSetupStore(IDbContextFactory<SquirrelDbContext> fact
         var next = Guid.NewGuid().ToString("N");
         await db.Database.ExecuteSqlAsync($"UPDATE setup_state SET key_hash = NULL, key_expires_at = NULL, epoch = {next}, reopened = FALSE, completed_at = {now} WHERE id = 1", ct);
         await transaction.CommitAsync(ct);
-        return true;
+        return user;
     }
 }

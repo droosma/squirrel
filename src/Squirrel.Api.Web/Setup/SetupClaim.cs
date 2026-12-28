@@ -9,11 +9,11 @@ namespace Squirrel.Api.Web;
 
 /// <summary>
 /// The first admin (capture contract v16, DESIGN.md D127). <c>POST /setup/claim</c> gives a sign-in address with a ticket; the
-/// sign-in with a valid ticket makes its user an admin and completes setup. The ticket is protected, holds the epoch of the key and
+/// sign-in with a valid ticket makes the user of its login an admin and completes setup. The ticket is protected, holds the epoch of the key and
 /// its own end, and travels in the protected login state. A claim starts a new epoch, so it uses up every ticket of the old one.
 /// </summary>
 public sealed class SetupClaim(ISetupStore setup, IDataProtectionProvider protection, OwnerPolicy owners, UserAccess access,
-    RestartHold restart, IConfiguration config, TimeProvider time, ILogger<SetupClaim> logger,
+    RestartHold restart, ProvidersOn providersOn, IConfiguration config, TimeProvider time, ILogger<SetupClaim> logger,
     ISettingsStore? settingsStore = null, SettingsBaseline? baseline = null)
 {
     /// <summary>The query parameter of the login route and the name of the ticket in the login state.</summary>
@@ -70,19 +70,25 @@ public sealed class SetupClaim(ISetupStore setup, IDataProtectionProvider protec
         }
 
         var cipher = await StoredSettings.ReadCipherAsync(config, ct);
-        var owner = $"{caller.Provider}:{caller.UserId}";
-        var admin = new AppUser(caller.Provider, caller.UserId, caller.DisplayName, null, UserRole.Admin, UserStatus.Active, time.GetUtcNow());
-        Task<bool> Claim() => setup.ClaimAsync(epoch, admin, stored => InstanceOwner(stored, owner, cipher), ct);
+        var account = new AppUser(caller.Provider, caller.UserId, caller.DisplayName, null, UserRole.Admin, UserStatus.Active, time.GetUtcNow());
+        var on = await providersOn();
+        ItemOwner? user = null;
+        async Task<bool> Claim()
+        {
+            user = await setup.ClaimAsync(epoch, account, on, (admin, stored) => InstanceOwner(stored, $"{admin.Provider}:{admin.UserId}", cipher), ct);
+            return user is not null;
+        }
+
         // The stored instance owner counts at once: the browser is on its way to the app, so the host must stay up.
         var claimed = settingsStore is not null && baseline is not null
-            ? baseline.WriteAndApplyAsync(settingsStore, Claim, () => owners.Claim(new ItemOwner(caller.Provider, caller.UserId)), ct)
+            ? baseline.WriteAndApplyAsync(settingsStore, Claim, () => owners.Claim(user!.Value), ct)
             : Claim();
         if (!await claimed)
         {
             return;
         }
 
-        logger.LogInformation("{Provider}:{UserId} became an admin through setup.", caller.Provider, caller.UserId);
+        logger.LogInformation("{Provider}:{UserId} became an admin through setup.", user!.Value.Provider, user.Value.UserId);
         // Setup is over, so nobody can apply a held restart any more.
         restart.Release();
         RootRequest.Leave(config, "close-setup", logger);

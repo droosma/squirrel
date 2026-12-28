@@ -196,6 +196,23 @@ public sealed class SetupClaimTests : IDisposable
     }
 
     [Fact]
+    public async Task A_claim_with_an_added_login_makes_its_user_the_admin_and_the_instance_owner()
+    {
+        var host = Host();
+        await host.Services.GetRequiredService<IUserStore>().AddAsync(
+            new AppUser("aad", "tid:oid", "me", null, UserRole.User, UserStatus.Active, clock.GetUtcNow()), default);
+        await host.Services.GetRequiredService<IUserLogins>().AddAsync(
+            new UserLogin("github", "7", new ItemOwner("aad", "tid:oid"), null, clock.GetUtcNow(), false), default);
+
+        var client = await SignIn(host, await Claim(host), "7");
+
+        Assert.Equal(["tid:oid"], await AdminIds(host));
+        Assert.Single(await Users(host));
+        Assert.Equal("aad:tid:oid", await StoredOwner(host));
+        Assert.Contains("\"admin\"", await client.GetStringAsync("/.auth/me"));
+    }
+
+    [Fact]
     public async Task A_sign_in_of_a_user_from_the_first_fill_stores_the_login()
     {
         var host = Host(("Auth:AllowedUsers", "github:42,github:43"));
@@ -217,6 +234,7 @@ public sealed class SetupClaimTests : IDisposable
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton<IUserStore>(store);
+                services.AddSingleton<IUserLogins>(store);
                 // The in-memory setup store needs the in-memory user store itself; this sign-in does not use setup.
                 services.AddSingleton<ISetupStore>(new InMemorySetupStore(clock, new InMemoryUserStore(), new InMemorySettingsStore()));
             }));

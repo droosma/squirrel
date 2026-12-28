@@ -16,6 +16,11 @@ public sealed class AccessRequests(IUserStore store, UserAccess access, TimeProv
 
     public async Task<IResult> GetAsync(CallerIdentity caller, CancellationToken ct)
     {
+        if (access.IsRemoved(caller))
+        {
+            return Results.Json(new { status = "removed" }, SquirrelJson.Options);
+        }
+
         var row = Row(await store.ListAsync(ct), caller);
         if (await HasAccessAsync(caller, row, ct))
         {
@@ -33,6 +38,11 @@ public sealed class AccessRequests(IUserStore store, UserAccess access, TimeProv
 
     public async Task<IResult> PostAsync(CallerIdentity caller, CancellationToken ct)
     {
+        if (access.IsRemoved(caller))
+        {
+            return Error(StatusCodes.Status409Conflict, "login-removed", "This account was removed as a login.");
+        }
+
         await gate.WaitAsync(ct);
         try
         {

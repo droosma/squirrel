@@ -21,7 +21,7 @@ public sealed class UserAccessTests
     private readonly LogList log = new();
 
     private UserAccess NewAccess(string? setting, string? instanceOwner = null) =>
-        new(store, AllowList.Parse(setting), OwnerPolicy.FromConfiguration(instanceOwner, null), time, log);
+        new(store, store, () => Task.FromResult<IReadOnlySet<string>>(new HashSet<string> { "github", "aad" }), AllowList.Parse(setting), OwnerPolicy.FromConfiguration(instanceOwner, null), time, log);
 
     private static CallerIdentity Caller(string id) => new("github", id, null);
 
@@ -107,6 +107,23 @@ public sealed class UserAccessTests
         Assert.Single(log.Messages, m => m.Contains("Reading the users failed"));
 
         store.Fail = false;
+        await access.ReloadAsync(default);
+        Assert.Equal(Access.Allowed, access.Check(Caller("1")));
+    }
+
+    [Fact]
+    public async Task A_failing_read_of_the_logins_denies_everyone_until_it_succeeds_and_says_so_once()
+    {
+        var access = NewAccess("github:1");
+        await access.ReloadAsync(default);
+
+        store.FailLogins = true;
+        await access.ReloadAsync(default);
+        await access.ReloadAsync(default);
+        Assert.Equal(Access.Forbidden, access.Check(Caller("1")));
+        Assert.Single(log.Messages, m => m.Contains("Reading the users failed"));
+
+        store.FailLogins = false;
         await access.ReloadAsync(default);
         Assert.Equal(Access.Allowed, access.Check(Caller("1")));
     }
@@ -207,13 +224,15 @@ public sealed class UserAccessTests
     }
 
     /// <summary>The in-memory user store, with switches that make the list read throw or hang, or the login write throw.</summary>
-    internal sealed class SwitchStore : IUserStore
+    internal sealed class SwitchStore(TimeProvider? time = null) : IUserStore, IUserLogins
     {
-        private readonly InMemoryUserStore inner = new();
+        private readonly InMemoryUserStore inner = new(time ?? TimeProvider.System);
 
         public bool Fail { get; set; }
 
         public bool Hang { get; set; }
+
+        public bool FailLogins { get; set; }
 
         public bool FailLogin { get; set; }
 
@@ -227,6 +246,16 @@ public sealed class UserAccessTests
             return Fail ? throw new InvalidOperationException("user store down") : await inner.ListAsync(ct);
         }
 
+        private InMemoryUserStore Logins => FailLogins ? throw new InvalidOperationException("login store down") : inner;
+
+        public Task<UserLogin?> FindAsync(string provider, string loginId, IReadOnlySet<string> on, CancellationToken ct) =>
+            Logins.FindAsync(provider, loginId, on, ct);
+        public Task<IReadOnlyList<UserLogin>> AllAsync(IReadOnlySet<string> on, CancellationToken ct) => Logins.AllAsync(on, ct);
+        public Task SetNameAsync(string provider, string loginId, string name, CancellationToken ct) => Logins.SetNameAsync(provider, loginId, name, ct);
+        public Task<IReadOnlyList<UserLogin>> ListAsync(ItemOwner user, IReadOnlySet<string> on, CancellationToken ct) => Logins.ListAsync(user, on, ct);
+        public Task<LoginChange> AddAsync(UserLogin login, CancellationToken ct) => Logins.AddAsync(login, ct);
+        public Task<LoginChange> RemoveAsync(ItemOwner user, string provider, IReadOnlySet<string> on, CancellationToken ct) =>
+            Logins.RemoveAsync(user, provider, on, ct);
         public Task<int> SeedAsync(IReadOnlyList<AppUser> users, CancellationToken ct) => inner.SeedAsync(users, ct);
         public Task<bool> AddAsync(AppUser user, CancellationToken ct) => inner.AddAsync(user, ct);
         public Task FillLoginAsync(string provider, string userId, string login, CancellationToken ct) =>
