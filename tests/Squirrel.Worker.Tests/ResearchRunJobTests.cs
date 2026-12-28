@@ -173,7 +173,7 @@ public class ResearchRunJobTests
         Assert.Equal(["a", "b"], finding.Citations);
         Assert.Equal(["Is it loud?", "How long does it last?"], (await research.ListQuestionsAsync(Owner, started.Id, Ct))!.Select(q => q.Text));
         var (arguments, stdin) = Assert.Single(cli.Calls);
-        Assert.Equal(SummaryPrompt.Arguments("", ResearchPrompt.Request, ResearchPrompt.Schema, ResearchPrompt.SystemPrompt), arguments);
+        Assert.Equal(ResearchPrompt.Run.Arguments(""), arguments);
         Assert.Contains("Which laptop has the best keyboard?", stdin);
         Assert.Contains("Is it loud?", stdin);
         var a = Sources()[0];
@@ -694,7 +694,7 @@ public class ResearchRunJobTests
             cli.Calls[0].Stdin.Replace(nonces[0], nonces[1])
                 + ResearchPrompt.Block("EARLIERANSWER", """{"answer":"The list is (1) x [1].","citations":["a"]}""", nonces[1]),
             cli.Calls[1].Stdin);
-        Assert.Equal(SummaryPrompt.Arguments("", ResearchPrompt.FindingsRequest, ResearchPrompt.FindingsSchema, ResearchPrompt.SystemPrompt), cli.Calls[1].Arguments);
+        Assert.Equal(ResearchPrompt.Findings.Arguments(""), cli.Calls[1].Arguments);
     }
 
     [Theory]

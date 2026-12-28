@@ -160,7 +160,7 @@ public class AskAnswerJobTests
         Assert.Equal(2, evidence.RootElement.GetProperty("items").GetArrayLength());
         Assert.Empty(queue.Messages);
         var (arguments, stdin) = Assert.Single(cli.Calls);
-        Assert.Equal(SummaryPrompt.Arguments("", AskPrompt.Request, AskPrompt.Schema, AskPrompt.SystemPrompt), arguments);
+        Assert.Equal(AskPrompt.File.Arguments(""), arguments);
         Assert.DoesNotContain(arguments, a => a.Contains("distributed log", StringComparison.Ordinal) || a.Contains("about Kafka", StringComparison.Ordinal));
         Assert.Contains("What do I know about Kafka?", stdin);
         Assert.Contains("Kafka is a distributed log.", stdin);

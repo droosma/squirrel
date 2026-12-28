@@ -67,7 +67,7 @@ public sealed class ResearchChatJob(IResearchStore research, ResearchEvidence ev
             .TakeLast(ResearchChatPrompt.MaxTurns)
             .ToList();
         var output = await cli.RunAsync(
-            SummaryPrompt.Arguments(claude.Model, ResearchChatPrompt.Request, ResearchChatPrompt.Schema, ResearchChatPrompt.SystemPrompt),
+            ResearchChatPrompt.File.Arguments(claude.Model),
             ResearchChatPrompt.Input(turn.Question, current.Answer, current.Citations, findings, earlier, sources, SummaryPrompt.NewNonce()),
             claude.Timeout, ct);
         var envelope = ClaudeOutput.ParseEnvelope(output);

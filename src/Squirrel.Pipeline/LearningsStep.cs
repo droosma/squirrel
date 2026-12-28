@@ -10,7 +10,7 @@ namespace Squirrel.Pipeline;
 public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKnowledgeStore knowledge, IContentStore content, IStepStore steps,
     KnowledgeOwner instanceOwner, ClaudeOptions options, ILogger<ItemLearnings> log) : IHandler
 {
-    public const string CurrentVersion = "2";
+    public static readonly string CurrentVersion = PromptFile.HandlerVersion(LearningPrompt.Extract, LearningPrompt.Compare, LearningPrompt.Confirm);
 
     public const int MaxCreatorLength = 200;
 
@@ -26,9 +26,10 @@ public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKno
 
     public string Configuration =>
         $"model={options.Model}\nmaxTextChars={LearningPrompt.MaxTextChars}\nmaxKnown={LearningPrompt.MaxKnown}\n"
-        + $"extractPrompt={LearningPrompt.ExtractSystemPrompt(SourceTypes.Web)}\nextractSchema={LearningPrompt.ExtractSchema}\n"
-        + $"comparePrompt={LearningPrompt.CompareSystemPrompt}\ncompareSchema={LearningPrompt.CompareSchema}\n"
-        + $"confirmPrompt={LearningPrompt.ConfirmSystemPrompt}\nconfirmSchema={LearningPrompt.ConfirmSchema}";
+        + $"extractPrompt={LearningPrompt.ExtractSystemPrompt(SourceTypes.Web)}\nextractSchema={LearningPrompt.Extract.Schema}\n"
+        + $"comparePrompt={LearningPrompt.Compare.SystemText()}\ncompareSchema={LearningPrompt.Compare.Schema}\n"
+        + $"confirmPrompt={LearningPrompt.Confirm.SystemText()}\nconfirmSchema={LearningPrompt.Confirm.Schema}"
+        + PromptFile.ModelOverrides(LearningPrompt.Extract, LearningPrompt.Compare, LearningPrompt.Confirm);
 
     public IReadOnlyList<string> Inputs => [Artifacts.Text, Artifacts.Title];
 
@@ -92,7 +93,7 @@ public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKno
         var item = context.Item;
         var text = context.Text ?? throw new InvalidOperationException("The learnings step needs extracted text.");
         var extracted = LearningPrompt.Learnings(
-            await CallAsync(LearningPrompt.ExtractSystemPrompt(item.SourceType), LearningPrompt.ExtractSchema, LearningPrompt.ExtractRequest,
+            await CallAsync(LearningPrompt.Extract.Arguments(options.Model, LearningPrompt.ExtractLimit(item.SourceType)),
                 LearningPrompt.ExtractInput(context.Title, item.SourceType, text), tally, cancellationToken),
             item.SourceType, text);
         var entries = await CompareAsync(owner, item.Id, extracted, tally, cancellationToken);
@@ -138,11 +139,11 @@ public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKno
         IReadOnlyList<LearningDecision> decisions = fresh.Select(f => new LearningDecision(f.Id, LearningAction.New, null)).ToList();
         if (known.Count > 0)
         {
-            decisions = LearningPrompt.Decisions(await CallCompareAsync(LearningPrompt.CompareSystemPrompt, LearningPrompt.CompareSchema,
+            decisions = LearningPrompt.Decisions(await CallAsync(LearningPrompt.Compare.Arguments(options.Model),
                 LearningPrompt.CompareInput(fresh, known), tally, cancellationToken), fresh, known);
             if (LearningPrompt.ConfirmInput(decisions, fresh, known) is { } doubtful)
             {
-                decisions = LearningPrompt.Confirmed(await CallCompareAsync(LearningPrompt.ConfirmSystemPrompt, LearningPrompt.ConfirmSchema,
+                decisions = LearningPrompt.Confirmed(await CallAsync(LearningPrompt.Confirm.Arguments(options.Model),
                     doubtful, tally, cancellationToken), decisions);
             }
         }
@@ -155,12 +156,8 @@ public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKno
             .ToList();
     }
 
-    private Task<string> CallCompareAsync(string system, string schema, string stdin, Tally tally, CancellationToken cancellationToken) =>
-        CallAsync(system, schema, LearningPrompt.CompareRequest, stdin, tally, cancellationToken);
-
-    private async Task<string> CallAsync(string system, string schema, string request, string stdin, Tally tally, CancellationToken cancellationToken)
+    private async Task<string> CallAsync(IReadOnlyList<string> arguments, string stdin, Tally tally, CancellationToken cancellationToken)
     {
-        var arguments = SummaryPrompt.Arguments(options.Model, request, schema, system);
         tally.Calls++;
         tally.CharsIn += arguments.Sum(a => a.Length) + stdin.Length;
         var output = await cli.RunAsync(arguments, stdin, options.Timeout, cancellationToken);

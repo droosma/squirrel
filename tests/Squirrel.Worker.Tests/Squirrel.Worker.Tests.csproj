@@ -12,6 +12,7 @@
   <ItemGroup>
     <!-- The fixtures of the end-to-end tests (no real account data). -->
     <None Include="..\fixtures\**" Link="fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\Squirrel.Pipeline\Prompts\versions.json" Link="prompts\versions.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- The shared Postgres test server (Testcontainers) of the adapter tests. -->
     <Compile Include="..\Squirrel.Adapters.Tests\TestServers.cs" Link="TestServers.cs" />
     <!-- The web host of the tests of the API, for the end-to-end test of research. -->

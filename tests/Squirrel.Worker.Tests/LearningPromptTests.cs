@@ -77,7 +77,7 @@ public class LearningPromptTests
     [Fact]
     public void The_compare_prompt_sends_a_hesitation_to_the_second_call()
     {
-        Assert.Contains("answer same with that known learning and set doubt to true", LearningPrompt.CompareSystemPrompt);
+        Assert.Contains("answer same with that known learning and set doubt to true", LearningPrompt.Compare.SystemText());
     }
 
     [Theory]
@@ -134,10 +134,10 @@ public class LearningPromptTests
     [Fact]
     public void Only_the_second_call_asks_for_a_reason()
     {
-        Assert.DoesNotContain("reason", LearningPrompt.CompareSchema);
-        Assert.Contains("\"doubt\",\"reason\"", LearningPrompt.ConfirmSchema);
-        Assert.StartsWith(LearningPrompt.CompareSystemPrompt, LearningPrompt.ConfirmSystemPrompt);
-        Assert.Contains("what differs", LearningPrompt.ConfirmSystemPrompt);
+        Assert.DoesNotContain("reason", LearningPrompt.Compare.Schema);
+        Assert.Contains("\"doubt\",\"reason\"", LearningPrompt.Confirm.Schema);
+        Assert.StartsWith(LearningPrompt.Compare.SystemText(), LearningPrompt.Confirm.SystemText());
+        Assert.Contains("what differs", LearningPrompt.Confirm.SystemText());
     }
 
     [Fact]

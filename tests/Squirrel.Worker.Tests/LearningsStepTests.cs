@@ -217,7 +217,7 @@ public class LearningsStepTests(ITestOutputHelper log)
         var result = await rig.ResultAsync("reel");
         Assert.Equal((3, asked), (Number(result, "calls"), Number(result, "asked")));
         Assert.Equal(learnings, (await rig.AllAsync()).Count);
-        Assert.Equal([LearningPrompt.CompareSchema, LearningPrompt.ConfirmSchema], rig.Cli.Schemas.TakeLast(2));
+        Assert.Equal([LearningPrompt.Compare.Schema, LearningPrompt.Confirm.Schema], rig.Cli.Schemas.TakeLast(2));
         var asks = new List<LearningAsk>();
         foreach (var learning in await rig.AllAsync())
         {

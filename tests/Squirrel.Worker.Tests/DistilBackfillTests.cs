@@ -110,6 +110,42 @@ public class DistilBackfillTests
     }
 
     [Fact]
+    public async Task DistilBackfill_queues_nothing_when_no_older_item_gets_the_version()
+    {
+        await AddAsync("a", 1);
+        var job = new DistilBackfillJob(store, store, queue, options, new BackfillBudget(options, time), time) { Older = OlderItems.None };
+
+        Assert.Equal(KindJobStatus.Done, (await job.RunAsync(Message, false, Ct)).Status);
+        Assert.Empty(Pending);
+    }
+
+    [Fact]
+    public async Task DistilBackfill_stops_at_the_newest_items_of_each_owner()
+    {
+        options.BackfillBatch = options.BackfillPerDay = 500;
+        foreach (var n in Enumerable.Range(0, 205))
+        {
+            var minute = $"2026-11-01T{n / 60:00}:{n % 60:00}:00.000Z";
+            await store.CreateIfAbsentAsync(Items.New($"a{n}", "summarised", minute) with { Summary = "s", Owner = new ItemOwner("github", "1") }, Ct);
+            await store.CreateIfAbsentAsync(Items.New($"b{n}", "summarised", minute) with { Summary = "s", Owner = new ItemOwner("github", "2") }, Ct);
+        }
+
+        var job = new DistilBackfillJob(store, store, queue, options, new BackfillBudget(options, time), time) { Older = new OlderItems(200) };
+        await job.RunAsync(Message, false, Ct);
+        await job.RunAsync(Message, false, Ct);
+
+        Assert.Equal(400, Pending.Count());
+        Assert.DoesNotContain("a4", Pending);
+        Assert.DoesNotContain("b4", Pending);
+        Assert.Contains("a5", Pending);
+        Assert.Contains("b5", Pending);
+    }
+
+    [Fact]
+    public void DistilBackfill_takes_the_older_items_of_the_prompt_files() =>
+        Assert.Equal(PromptFile.Load("distil.extract").Older, NewJob().Older);
+
+    [Fact]
     public async Task DistilBackfill_completes_when_no_item_is_left()
     {
         await AddAsync("a", 1, KnowledgeDistil.CurrentVersion);
