@@ -60,10 +60,11 @@ Starts a sign-in with a device code. One sign-in runs at a time for each user: w
 |---|---|---|
 | 200 | A sign-in runs | the OneDrive shape with `state` `signing-in` |
 | 502 | Microsoft cannot be reached or refuses to start | `onedrive-unreachable` |
+| 503 | The server cannot store a sign-in: no usable settings key | `no-settings-key` |
 
 ### GET /api/settings/onedrive/connect (v28)
 
-The page calls this while a sign-in runs. The host asks Microsoft no more often than Microsoft allows; a call in between answers from memory. 200 with the OneDrive shape: `signing-in` while the user is not done, `connected` when the sign-in is done, else the state from before with `sign-in-refused` or `sign-in-expired`. Without a sign-in it answers as `GET /api/settings/onedrive`. When the sign-in is done, a run is queued.
+The page calls this while a sign-in runs. The host asks Microsoft no more often than Microsoft allows; a call in between answers from memory. 200 with the OneDrive shape: `signing-in` while the user is not done, `connected` when the sign-in is done, else the state from before with `sign-in-refused` or `sign-in-expired`. Without a sign-in it answers as `GET /api/settings/onedrive`. When the sign-in is done, a run is queued. When the server cannot store the finished sign-in, the sign-in ends and the answer is 503 `no-settings-key`.
 
 Each Microsoft account of the user has its own list of written notes (vault contract, "Accounts"). A sign-in goes on with the list of its account. An account that is new to the user starts with an empty list, so all notes are written to that OneDrive. `notes` counts the list of the connected account.
 

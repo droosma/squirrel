@@ -1,7 +1,9 @@
 using Microsoft.Extensions.FileProviders;
 using Squirrel.Adapters;
+using Squirrel.Adapters.OneDrive;
 using Squirrel.Api.Web;
 using Squirrel.Core;
+using Squirrel.Pipeline;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
@@ -129,6 +131,15 @@ var hasResearch = builder.Services.Any(d => d.ServiceType == typeof(IResearchSto
 if (hasResearch)
 {
     builder.Services.AddSingleton<ResearchEndpoints>();
+}
+
+var hasOneDrive = builder.Services.Any(d => d.ServiceType == typeof(IVaultStore))
+    && builder.Services.Any(d => d.ServiceType == typeof(IJobQueries));
+if (hasOneDrive)
+{
+    var fetch = config.GetSection("Fetch").Get<FetchOptions>() ?? new FetchOptions();
+    builder.Services.AddOneDrive(config, () => GenericHttpFetch.CreateHttpHandler(fetch));
+    builder.Services.AddSingleton<OneDriveEndpoints>();
 }
 
 var app = builder.Build();
@@ -264,6 +275,11 @@ if (hasSettings)
         settings.MapPost("/public-check", (HttpContext context, SettingsEndpoints endpoints, SetupTickets tickets) =>
             SetupEndpoints.StartPublicCheckAsync(endpoints, tickets, admin: true, context.RequestAborted));
     }
+}
+
+if (hasOneDrive)
+{
+    app.MapSquirrelOneDrive();
 }
 
 if (hasReadingQueue)
