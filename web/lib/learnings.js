@@ -63,12 +63,26 @@ export function hintWords(item) {
     : 'The acorns show how many of your links say it.';
 }
 
-const card = ({ id, title, url, sourceType, creator }, reason = null) => ({
+/** "16 Dec", or null for no time. */
+export function dayOf(time) {
+  const when = Date.parse(time);
+  return Number.isNaN(when) ? null : new Date(when).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
+const card = ({ id, title, url, sourceType, creator, capturedAt }, reason = null) => ({
   href: linkHref(id),
   title: titleOf(title, url),
-  about: [sourceType && kindOf(sourceType, url), textOr(creator, hostOf(url))].filter(Boolean).join(' · '),
+  about: [sourceType && kindOf(sourceType, url), textOr(creator, hostOf(url)), dayOf(capturedAt)].filter(Boolean).join(' · '),
   reason,
 });
+
+/** The card of an article or paper of this link: who it is from, and why Squirrel says that the link is about it. */
+function subjectCard(subject) {
+  const facts = subject.confirmedFacts;
+  if (!(Number.isInteger(facts) && facts > 0)) return card(subject);
+  const why = `found by Squirrel, confirmed on ${facts} ${facts === 1 ? 'fact' : 'facts'}`;
+  return { ...card(subject), about: [textOr(subject.creator, hostOf(subject.url)), why].filter(Boolean).join(' · ') };
+}
 
 /** "an article", "another paper", "2 articles and a paper": the number and the kinds of the subjects. */
 function subjectWords(subjects, own) {
@@ -86,7 +100,7 @@ export function subjectsOf(item) {
   const subjects = list(item?.related).filter((r) => r.id && r.relation === 'mentions' && ARTICLES.has(r.sourceType));
   if (!subjects.length) return null;
   const own = kindOf(item.sourceType, item.url);
-  return { heading: `This ${own} is about ${subjectWords(subjects, own)}`, cards: subjects.map((r) => card(r)) };
+  return { heading: `This ${own} is about ${subjectWords(subjects, own)}`, cards: subjects.map(subjectCard) };
 }
 
 /** The links that talk about this one, and the link that Squirrel found it in. */

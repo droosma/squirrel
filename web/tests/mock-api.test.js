@@ -101,7 +101,7 @@ test('items: learnings, knownLearnings, learningCount and creator answer as cont
   const reel = (await get('/api/captures/i2')).body;
   assert.deepEqual(reel.learnings, [{ id: 'l1', text: 'Turn hard rules into hooks', why: 'An instruction can be forgotten.', how: 'Add a deny rule or a CI check.', links: 3, isNew: true, done: false }]);
   assert.equal(reel.knownLearnings, 0);
-  assert.deepEqual(reel.creator, { name: 'Ada', items: [{ id: 'i1', title: null, sourceType: 'web' }] });
+  assert.deepEqual(reel.creator, { name: 'Ada', items: [{ id: 'i1', title: null, sourceType: 'web', creator: 'Ada', capturedAt: '2026-10-01T00:00:00.000Z' }] });
   assert.equal((await get('/api/captures/i4')).body.knownLearnings, 1);
   assert.deepEqual([(await get('/api/captures/i5')).body.learnings, (await get('/api/captures/i5')).body.creator], [[], null]);
   assert.equal((await get('/api/captures/a')).body.learnings, null);

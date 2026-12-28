@@ -1,0 +1,1 @@
+- The cards on the page of a link now say who a link is from and when you saved it, and the card of an article that a reel is about says on how many facts Squirrel confirmed it. (#987)

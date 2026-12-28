@@ -403,9 +403,9 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
                 && made.Any(l => l.ToId == creator.ToId && l.FromId == c.Id))
             .OrderByDescending(c => c.CapturedAt).ThenBy(c => EF.Functions.Collate(c.Id, "C"))
             .Take(ItemCreator.MaxItems)
-            .Select(c => new { c.Id, c.DisplayTitle, c.Title, c.Url, c.SourceType })
+            .Select(c => new { c.Id, c.DisplayTitle, c.Title, c.Url, c.SourceType, c.CapturedAt })
             .ToListAsync(cancellationToken);
-        return new ItemCreator(creator.Name, others.Select(c => new CreatorItem(c.Id, c.DisplayTitle ?? c.Title, c.Url, c.SourceType)).ToList());
+        return new ItemCreator(creator.Name, others.Select(c => new CreatorItem(c.Id, c.DisplayTitle ?? c.Title, c.Url, c.SourceType, creator.Name, c.CapturedAt)).ToList());
     }
 
     public async Task<IReadOnlyList<KnowledgeNeighbour>> NeighboursAsync(KnowledgeOwner owner, string nodeType, string nodeId, int depth, CancellationToken cancellationToken)

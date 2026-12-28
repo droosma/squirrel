@@ -324,7 +324,7 @@ export function createMockApi() {
     if (!creatorName) return null;
     const items = [...state.items.values()].filter((i) => i.id !== id && i.creatorName === creatorName)
       .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt) || a.id.localeCompare(b.id)).slice(0, 10)
-      .map((i) => ({ id: i.id, title: i.displayTitle ?? i.title, url: i.url, sourceType: i.sourceType }));
+      .map((i) => ({ id: i.id, title: i.displayTitle ?? i.title, url: i.url, sourceType: i.sourceType, creator: creatorName, capturedAt: i.capturedAt }));
     return { name: creatorName, items };
   }
 

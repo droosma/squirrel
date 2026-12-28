@@ -201,8 +201,8 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         return result;
     }
 
-    /// <summary><c>foundVia</c> and <c>related</c> (contract v17) of one item. Only items in <paramref name="scope"/> are named.</summary>
-    private async Task<(FoundVia? FoundVia, IReadOnlyList<RelatedItem>? Related)> ConnectionsAsync(OwnerScope scope, CaptureItem item, CancellationToken cancellationToken)
+    /// <summary><c>foundVia</c> and <c>related</c> (contract v17, v25) of one item. Only items in <paramref name="scope"/> are named.</summary>
+    private async Task<(FoundVia? FoundVia, IReadOnlyList<RelatedItem>? Related)> ConnectionsAsync(OwnerScope scope, CaptureItem item, CaptureStep? articles, CancellationToken cancellationToken)
     {
         if (knowledge is null)
         {
@@ -211,6 +211,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
 
         FoundVia? foundVia = null;
         var related = new List<RelatedItem>();
+        var facts = ConfirmedFacts(articles);
         foreach (var edge in await knowledge.ListItemEdgesAsync(KnowledgeOwnerOf(scope), [item.Id], cancellationToken))
         {
             var mentions = edge.FromId == item.Id;
@@ -232,11 +233,41 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
 
             if (related.Count < ItemRelation.MaxRelated)
             {
-                related.Add(new RelatedItem(other.Id, Heading(other), other.Url, other.SourceType, mentions ? ItemRelation.Mentions : ItemRelation.MentionedBy));
+                related.Add(new RelatedItem(other.Id, Heading(other), other.Url, other.SourceType, mentions ? ItemRelation.Mentions : ItemRelation.MentionedBy,
+                    null, other.CapturedAt, mentions && PageAddress.Page(other.Url) is { } address && facts.TryGetValue(address.Key, out var count) ? count : null));
             }
         }
 
-        return (foundVia, related.Count == 0 ? null : related);
+        if (related.Count == 0)
+        {
+            return (foundVia, null);
+        }
+
+        var names = await knowledge.ListCreatorNamesAsync(KnowledgeOwnerOf(scope), [.. related.Select(r => r.Id)], cancellationToken);
+        return (foundVia, related.Select(r => r with { Creator = names.GetValueOrDefault(r.Id) }).ToList());
+    }
+
+    /// <summary>The facts of each confirmed article of an articles result, by the address of its page. Stored data is checked again.</summary>
+    private static Dictionary<string, int> ConfirmedFacts(CaptureStep? articles)
+    {
+        var facts = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (articles is not { Status: StepStatus.Done, Result: { ValueKind: JsonValueKind.Object } root }
+            || !root.TryGetProperty("articles", out var array) || array.ValueKind != JsonValueKind.Array)
+        {
+            return facts;
+        }
+
+        foreach (var article in array.EnumerateArray().Where(a => a.ValueKind == JsonValueKind.Object))
+        {
+            if (article.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String && status.GetString() == ToolStatus.Confirmed
+                && article.TryGetProperty("url", out var url) && url.ValueKind == JsonValueKind.String && PageAddress.Page(url.GetString()) is { } address
+                && article.TryGetProperty("facts", out var found) && found.ValueKind == JsonValueKind.Number && found.TryGetInt32(out var count) && count > 0)
+            {
+                facts[address.Key] = Math.Max(count, facts.GetValueOrDefault(address.Key));
+            }
+        }
+
+        return facts;
     }
 
     private static KnowledgeOwner KnowledgeOwnerOf(OwnerScope scope) => new(scope.Owner.Provider, scope.Owner.UserId);
@@ -304,8 +335,8 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         var history = steps is null ? item.Steps : await steps.ListAsync(id, cancellationToken);
         var problem = steps is not null && ProblemInfo.IsProblemStatus(item.Status)
             && (await steps.LatestProblemStepsAsync([id], cancellationToken)).TryGetValue(id, out var s) ? ProblemInfo.From(s) : null;
-        var (foundVia, related) = await ConnectionsAsync(scope, item, cancellationToken);
         var latest = CaptureStep.LatestPerStep(history);
+        var (foundVia, related) = await ConnectionsAsync(scope, item, latest.FirstOrDefault(x => x.Step == PipelineSteps.Articles), cancellationToken);
         var tools = steps is null ? null : ToolsOf(latest.FirstOrDefault(x => x.Step == PipelineSteps.Repos));
         var learned = await LearningsOfAsync(scope, item, latest.FirstOrDefault(x => x.Step == PipelineSteps.Learnings), cancellationToken);
         var creator = knowledge is null ? null : await knowledge.GetCreatorAsync(scope, id, cancellationToken);

@@ -67,6 +67,8 @@ public static partial class UntrustedContent
                         "claims" when name == "text" => ModelGenerated,
                         // Contract v17: the repository name of a tool, and the heading of a connected item.
                         "tools" or "foundVia" or "related" when name == "title" && forced is null => "fetched-web-page",
+                        // Contract v25: the creator of a connected item is a name from its page.
+                        "related" or "items" when name == "creator" && forced is null => "fetched-web-page",
                         "problem" when name == "message" => "pipeline-error",
                         _ => Sources.GetValueOrDefault(name) ?? forced,
                     };
