@@ -28,8 +28,8 @@ public abstract class KnowledgeStoreContract
         var (items, k) = await EmptyStoresAsync();
         await items.CreateIfAbsentAsync(Item("a"), Ct);
         var before = DateTimeOffset.UtcNow.AddMinutes(-1);
-        var kept = await k.UpsertEntityAsync(Me, "project", "Kept", [], Ct);
-        var merged = await k.UpsertEntityAsync(Me, "project", "Merged", [], Ct);
+        var kept = await k.UpsertEntityAsync(Me, "project", "Kept", ["Zed"], Ct);
+        var merged = await k.UpsertEntityAsync(Me, "project", "Merged", ["Also"], Ct);
         var theirs = await k.UpsertEntityAsync(Other, "project", "Theirs", [], Ct);
         Assert.True(await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "a", merged.Id, "model", "a"), Ct));
         Assert.True(await k.AddLinkAsync(Other, new KnowledgeLink("item-entity", "a", theirs.Id, "model", "a"), Ct));
@@ -39,6 +39,7 @@ public abstract class KnowledgeStoreContract
 
         var entity = Assert.Single(graph.Entities);
         Assert.Equal((kept.Id, "project", "Kept"), (entity.Entity.Id, entity.Entity.Type, entity.Entity.Name));
+        Assert.Equal(["Also", "Merged", "Zed"], entity.Entity.Aliases);
         Assert.InRange(entity.CreatedAt, before, DateTimeOffset.UtcNow.AddMinutes(1));
         Assert.Equal(new KnowledgeLink("item-entity", "a", kept.Id, "model", "a"), Assert.Single(graph.Links));
     }

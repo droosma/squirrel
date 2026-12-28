@@ -119,7 +119,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             await job.Store.SaveRunAsync(connection, new VaultRunResult(trouble, retryAfter, appFolder?.Path ?? connection.Folder,
                 appFolder?.Id ?? connection.FolderItemId,
                 waiting == 0 && trouble is null ? job.Time.GetUtcNow() : connection.LastSyncedAt, waiting), ct);
-            if (!working || trouble is not null)
+            if (!working || (trouble is not null && !capped))
             {
                 return false;
             }
@@ -448,6 +448,11 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 catch (OneDriveException e) when (e.Failure == OneDriveFailure.Changed)
                 {
                 }
+                catch (OneDriveException e) when (e.Failure == OneDriveFailure.Missing)
+                {
+                    await WriteNoteAsync(note, hashes, row with { NotThere = true });
+                    return;
+                }
             }
 
             left++;
@@ -541,6 +546,11 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 }
                 catch (OneDriveException e) when (e.Failure == OneDriveFailure.Changed)
                 {
+                }
+                catch (OneDriveException e) when (e.Failure == OneDriveFailure.Missing)
+                {
+                    await ChangeAsync([row.Node], []);
+                    return;
                 }
             }
 

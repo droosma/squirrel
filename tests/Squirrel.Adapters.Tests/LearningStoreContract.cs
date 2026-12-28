@@ -86,6 +86,31 @@ public abstract class LearningStoreContract
     }
 
     [Fact]
+    public async Task The_details_of_all_learnings_are_the_same_as_each_one()
+    {
+        await StartAsync();
+        var first = await LearnAsync("a", "one");
+        var second = await LearnAsync("b", "two", ask: first);
+        await LearnAsync("c", "one", join: first);
+        await MentionAsync("c", "a");
+        await stores.Learnings.ReplaceForItemAsync(Other, await ItemAsync("d", owner: Other), [Entry("theirs")], Ct);
+
+        var all = await Store.ListDetailsAsync(Me, Ct);
+
+        Assert.Equal([second, first], all.Select(d => d.Learning.Id));
+        foreach (var detail in all)
+        {
+            var one = await DetailAsync(detail.Learning.Id);
+            Assert.Equal(one.Learning, detail.Learning);
+            Assert.Equal(one.Sources, detail.Sources);
+            Assert.Equal(one.Asks, detail.Asks);
+        }
+
+        Assert.Equal(["c", "a"], all[1].Sources.Select(s => s.ItemId).Order(StringComparer.Ordinal).Reverse());
+        Assert.Equal(first, Assert.Single(all[0].Asks).Id);
+    }
+
+    [Fact]
     public async Task A_second_run_keeps_the_ids_the_tick_and_the_other_sources()
     {
         await StartAsync();

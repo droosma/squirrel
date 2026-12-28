@@ -899,7 +899,7 @@ public sealed class InMemoryProcessingQueue(TimeProvider time) : IProcessingQueu
     {
         lock (gate)
         {
-            return Task.FromResult(jobs.Any(j => j.Message.Kind == kind && j.Message.ItemId == itemId && j.LeaseToken is null));
+            return Task.FromResult(jobs.Any(j => j.Message.Kind == kind && j.Message.ItemId == itemId && (j.LeaseToken is null || j.VisibleAt <= time.GetUtcNow())));
         }
     }
 

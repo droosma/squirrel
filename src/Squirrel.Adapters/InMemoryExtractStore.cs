@@ -35,6 +35,18 @@ public sealed class InMemoryExtractStore : IExtractStore
         }
     }
 
+    public Task<IReadOnlyDictionary<string, IReadOnlyList<StoredExtract>>> ListManyAsync(IReadOnlyCollection<string> itemIds, CancellationToken ct)
+    {
+        var ids = itemIds.ToHashSet(StringComparer.Ordinal);
+        lock (gate)
+        {
+            return Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<StoredExtract>>>(entries.Where(e => ids.Contains(e.Key.ItemId) && e.Value.Count > 0)
+                .GroupBy(e => e.Key.ItemId, StringComparer.Ordinal).ToDictionary(g => g.Key,
+                    g => (IReadOnlyList<StoredExtract>)[.. g.OrderBy(e => e.Key.Kind, StringComparer.Ordinal).SelectMany(e => e.Value)],
+                    StringComparer.Ordinal));
+        }
+    }
+
     private void Remove(string itemId)
     {
         lock (gate)

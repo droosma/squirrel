@@ -25,31 +25,8 @@ public sealed class VaultGraphReader(ICaptureStore captures, IKnowledgeStore kno
         }
         while (query.ContinuationToken is not null);
 
-        var details = new List<LearningDetail>();
-        var wanted = new LearningQuery(LearningSorts.Newest, false, null, null);
-        do
-        {
-            var page = await learnings.ListAsync(graphOwner, wanted, ct);
-            foreach (var learning in page.Learnings)
-            {
-                if (await learnings.GetAsync(graphOwner, learning.Id, ct) is { } detail)
-                {
-                    details.Add(detail);
-                }
-            }
-
-            wanted = wanted with { ContinuationToken = page.ContinuationToken };
-        }
-        while (wanted.ContinuationToken is not null);
-
-        var found = new Dictionary<string, IReadOnlyList<StoredExtract>>();
-        foreach (var id in items.Keys)
-        {
-            if (await extracts.ListAsync(id, ct) is { Count: > 0 } entries)
-            {
-                found[id] = entries;
-            }
-        }
+        var details = await learnings.ListDetailsAsync(graphOwner, ct);
+        var found = await extracts.ListManyAsync(items.Keys, ct);
 
         var links = await knowledge.ReadGraphAsync(graphOwner, ct);
         var topics = (await knowledge.ListTopicsAsync(graphOwner, null, ct)).Select(t => t.Topic).ToList();
