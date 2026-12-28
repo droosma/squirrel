@@ -1,1 +1,0 @@
-- An item of the API now says what it teaches, which of those ideas you already saved, and who made it, with your other links by the same creator. The list gives the two learning numbers for each item. (#935)

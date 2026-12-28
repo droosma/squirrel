@@ -11,6 +11,31 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.26.0] - 2026-12-28
+
+Every link now shows what you can learn from it, and links that say the same are behind one learning. The nginx address is set in the browser.
+
+### Added
+
+- The links that you saved before now get their learnings without a tap, newest first and at most 50 a day, so a new link is compared with them too. New links always go first. (#933)
+- An item of the API now says what it teaches, which of those ideas you already saved, and who made it, with your other links by the same creator. The list gives the two learning numbers for each item. (#935)
+- Each saved link has a page with what there is to learn from it, the new ideas first, with the links that say the same, the article that a reel is about and other links by the same creator. A row of the list opens it with a line such as "4 things to learn, 1 new". (#936)
+- A learning has a page with the sentence of each link that says it, the original first. You can take a link out with "Not the same" (and undo that), answer "Same" or "Different" when Squirrel is not sure, and tick off what you do now. (#937)
+- "Learnings" next to "Topics" lists everything you have learned: most heard, newest, or not doing yet. The page of a topic shows what that topic taught you. (#938)
+
+### Changed
+
+- The README and the website describe learnings: what they are, what goes to Claude, what they cost of the Claude limit, and how older links get them. (#940)
+- You set and change the nginx address in the browser, in setup and in Settings. An install no longer asks for it in the terminal. A wrong address in Settings puts the old one back after 10 minutes, the public check names the address that a request came from, and `squirrel-setup --reopen` works without a question. (#945)
+- The website looks like the app: the forest, the squirrel, wooden buttons and paper cards, by day and by night. It loads much less, and the privacy statement and the terms of service are also under "Read more". (#978)
+- On the page of a link, a long summary is folded to 4 lines with "Read more", so that what there is to learn comes sooner. (#990)
+
+### Fixed
+
+- The page of a link names its site when it has no creator, the cards of "More from" name the creator, and each sentence of a learning stands between quotation marks. (#941)
+- A learning is no longer cut in the middle of a word: a text that is too long ends after a whole word with "…". Your older links are read again by themselves, a few each day, so that a learning that was cut before gets its whole text. Papers from arXiv now have learnings too, also the ones that you saved before. (#980)
+- The first screen of the website shows the face of the large squirrel: the title, the phone and the dark layer no longer cover it, and the small squirrel is gone. (#983)
+
 ## [0.25.1] - 2026-12-27
 
 Finding the article of a reel and listing what you can learn from it now work every time in our tests.

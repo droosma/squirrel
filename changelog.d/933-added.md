@@ -1,1 +1,0 @@
-- The links that you saved before now get their learnings without a tap, newest first and at most 50 a day, so a new link is compared with them too. New links always go first. (#933)
