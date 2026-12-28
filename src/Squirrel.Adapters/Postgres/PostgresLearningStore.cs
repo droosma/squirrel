@@ -120,8 +120,8 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
         await using var db = await OpenAsync(owner, ct);
         var (filtered, topicId) = (query.TopicId is not null, query.TopicId ?? "");
         var counts = await db.Database.SqlQueryRaw<CountRow>(
-            "SELECT count(*)::int AS total, count(l.done_at)::int AS done FROM learnings l WHERE " + Mine
-            + " AND EXISTS (SELECT 1 FROM learning_sources s WHERE s.learning_id = l.id)" + InTopic,
+            "SELECT count(DISTINCT l.id)::int AS total, count(DISTINCT l.id) FILTER (WHERE l.done_at IS NOT NULL)::int AS done, "
+            + "count(DISTINCT s.item_id)::int AS links FROM learnings l JOIN learning_sources s ON s.learning_id = l.id WHERE " + Mine + InTopic,
             owner.Provider, owner.UserId, topicId, filtered).SingleAsync(ct);
         var found = (await ReadAsync(db, "SELECT * FROM (" + Shape + InTopic + """
              GROUP BY l.id) v
@@ -136,7 +136,7 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
 
         var page = found.Take(LearningPage.Size).ToList();
         var next = found.Count > page.Count ? KeysetToken.Encode(query, page[^1].Sources, page[^1].Links, page[^1].CreatedAt, page[^1].Id) : null;
-        return new LearningPage(page, counts.Total, counts.Done, next);
+        return new LearningPage(page, counts.Total, counts.Done, counts.Links, next);
     }
 
     public async Task<LearningDetail?> GetAsync(KnowledgeOwner owner, string id, CancellationToken ct)
@@ -592,7 +592,7 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
 
     private sealed record ItemOwnerRow(string? OwnerProvider, string? OwnerUserId);
 
-    private sealed record CountRow(int Total, int Done);
+    private sealed record CountRow(int Total, int Done, int Links);
 
     private sealed record SourceViewRow(string ItemId, string Text, string? Quote, bool Original, string? About);
 

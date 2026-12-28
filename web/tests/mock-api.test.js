@@ -123,7 +123,7 @@ test('learnings: the five routes answer as contract v23 says', async () => {
 
   const list = (await send('GET', '')).body;
   assert.deepEqual(list.learnings.map((l) => [l.id, l.links, l.sources]), [['l1', 2, 1], ['l2', 1, 1]]);
-  assert.deepEqual([list.total, list.done, list.continuationToken], [2, 0, null]);
+  assert.deepEqual([list.total, list.done, list.links, list.continuationToken], [2, 0, 3, null]);
   assert.deepEqual((await send('GET', '?sort=newest')).body.learnings.map((l) => l.id), ['l2', 'l1']);
   assert.deepEqual((await send('GET', '?topicId=t')).body.learnings.map((l) => l.id), ['l2']);
   assert.equal((await send('GET', '?topicId=none')).body.total, 0);

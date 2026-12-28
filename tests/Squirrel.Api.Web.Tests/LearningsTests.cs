@@ -76,6 +76,7 @@ public sealed class LearningsTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal([two, linked, newest, older], Ids(heard));
         Assert.Equal((4, 1), (heard.GetProperty("total").GetInt32(), heard.GetProperty("done").GetInt32()));
+        Assert.Equal(6, heard.GetProperty("links").GetInt32());
         Assert.Equal(JsonValueKind.Null, heard.GetProperty("continuationToken").ValueKind);
         Assert.Equal(["createdAt", "done", "how", "id", "links", "sources", "text", "why"],
             heard.GetProperty("learnings")[1].EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));

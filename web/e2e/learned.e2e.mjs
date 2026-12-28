@@ -78,7 +78,7 @@ after(async () => {
 test('the three filters, each in the address, with the number of links and the ticks', async () => {
   mock.state.learnings.find((l) => l.id === 'own').done = true;
   await open();
-  assert.equal(await text('#count'), '9 learnings. You do 1 of them.');
+  assert.equal(await text('#count'), '9 learnings from 4 links. You do 1 of them.');
   assert.deepEqual(await texts('#learned-filters button'), ['Most heard', 'Newest', 'Not doing yet']);
   assert.deepEqual(await pressed(), ['Most heard']);
   assert.deepEqual((await titles()).slice(0, 2), [SAMPLE[0][1], SAMPLE[1][1]]);
@@ -98,7 +98,7 @@ test('the three filters, each in the address, with the number of links and the t
   await rowCount(8);
   assert.equal(await search(), '?filter=todo');
   assert.ok(!(await titles()).includes(SAMPLE[8][1]));
-  assert.equal(await text('#count'), '9 learnings. You do 1 of them.');
+  assert.equal(await text('#count'), '9 learnings from 4 links. You do 1 of them.');
   await p.goto(`${base}/learned.html?filter=todo`);
   await rowCount(8);
   assert.deepEqual(await pressed(), ['Not doing yet']);
@@ -111,7 +111,7 @@ test('the three filters, each in the address, with the number of links and the t
 test('one topic: only its learnings, its name, the way back, and the filters keep it', async () => {
   await open('?topicId=t1');
   await rowCount(3);
-  await settled(`document.querySelector('#count').textContent === '3 learnings in “agentic-os”.'`, 'the name of the topic');
+  await settled(`document.querySelector('#count').textContent === '3 learnings in “agentic-os” from 2 links.'`, 'the name of the topic');
   assert.equal(await p.evaluate(`document.querySelector('#to-topic').getAttribute('href')`), '/topics.html?id=t1');
   await click('[data-filter="todo"]');
   await rowCount(3);
@@ -139,7 +139,7 @@ test('50 at a time with "Show more", and an empty list and all ticked say so', a
   mock.state.learnings = many(70);
   await open();
   await rowCount(50);
-  assert.equal(await text('#count'), '70 learnings.');
+  assert.equal(await text('#count'), '70 learnings from 1 link.');
   await click('#more');
   await rowCount(70);
   assert.equal(await visible('#more'), false);

@@ -164,10 +164,11 @@ export function learnedPath(filter, topicId, token) {
   return query.size ? `/api/learnings?${query}` : '/api/learnings';
 }
 
-export function countWords(total, done, topic) {
+export function countWords(total, done, topic, links) {
   const where = topic === null ? '' : ` in ${topic ? `“${topic}”` : 'this topic'}`;
   const ticked = done > 0 ? ` You do ${done} of them.` : '';
-  return `${total} ${total === 1 ? 'learning' : 'learnings'}${where}.${ticked}`;
+  const from = links > 0 ? ` from ${links} ${links === 1 ? 'link' : 'links'}` : '';
+  return `${total} ${total === 1 ? 'learning' : 'learnings'}${where}${from}.${ticked}`;
 }
 
 export function emptyWords(total) {
