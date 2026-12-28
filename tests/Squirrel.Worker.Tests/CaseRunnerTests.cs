@@ -263,6 +263,13 @@ public sealed class CaseRunnerTests : IDisposable
         Assert.Contains($"not expected: {Deny} (1 of 1 run(s))", output, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("/srv/cases", "/srv/cases")]
+    [InlineData(null, "/var/lib/squirrel/cases")]
+    public void The_texts_are_kept_in_the_folder_that_the_script_names(string? named, string folder) =>
+        Assert.Equal(folder, new CaseSettings(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["SQUIRREL_CASES_DIR"] = named }).Build(), new Environment()).Cache);
+
     [Fact]
     public void The_percent_is_not_rounded_down_by_floating_point() =>
         Assert.StartsWith("58% found", new ScoreRow("a", 1, 29, 50, 0, 1, 1).Text, StringComparison.Ordinal);

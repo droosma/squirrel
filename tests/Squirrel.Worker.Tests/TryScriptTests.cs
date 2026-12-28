@@ -40,6 +40,7 @@ public class TryScriptTests
             chown() { echo "chown ${@: -1}"; }
             runuser() {
                 echo "as $2 in $PWD with $Knowledge__Owner: ${*:4}"
+                echo "cases in $(printenv SQUIRREL_CASES_DIR)"
                 while [ $# -gt 0 ]; do
                     case "$1" in
                         --prompt) cat "$2" ;;
@@ -129,6 +130,7 @@ public class TryScriptTests
         Assert.True(exit == 7, errors + output);
         Assert.Contains($"chown {folder}/cases", output, StringComparison.Ordinal);
         Assert.Contains("dotnet Squirrel.Worker.dll try --cases --yes", output, StringComparison.Ordinal);
+        Assert.Contains($"cases in {folder}/cases", output, StringComparison.Ordinal);
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(Path.Combine(folder, "cases")));
         Directory.Delete(folder, true);
     }

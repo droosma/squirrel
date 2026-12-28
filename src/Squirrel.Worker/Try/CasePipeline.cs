@@ -16,7 +16,7 @@ public sealed record CaseSettings(IConfiguration Config, IHostEnvironment Host)
 {
     public string Folder { get; init; } = Path.Combine(AppContext.BaseDirectory, "cases");
 
-    public string Cache { get; init; } = "/var/lib/squirrel/cases";
+    public string Cache { get; init; } = Config["SQUIRREL_CASES_DIR"] ?? "/var/lib/squirrel/cases";
 
     public string Scores { get; init; } = Path.Combine(AppContext.BaseDirectory, "extraction-scores.md");
 
