@@ -70,8 +70,14 @@ public interface IUserStore
 }
 
 /// <summary>
-/// Outbound port: everything that a user owns (D116, docs/pipeline-contract.md "Delete a user"). The user row is not part of it
-/// (<see cref="IUserStore"/>). The Azure target has none (D47).
+/// What a merge of one user into another moves (docs/pipeline-contract.md "Merge two users"). <see cref="SameAddress"/> counts the
+/// items of the first user whose url is that of an item of the second one.
+/// </summary>
+public sealed record MergeCounts(int Items, int Learnings, int SameAddress);
+
+/// <summary>
+/// Outbound port: everything that a user owns (D116, docs/pipeline-contract.md "Delete a user" and "Merge two users"). A delete leaves
+/// the user row to the caller (<see cref="IUserStore"/>); a merge takes it with it. The Azure target has none (D47).
 /// </summary>
 public interface IUserDataStore
 {
@@ -80,6 +86,17 @@ public interface IUserDataStore
     /// OneDrive connection, lists of written notes and the jobs of all of these, in one step: it does all of it or nothing. Items with no owner and the data of other users stay.
     /// </summary>
     Task DeleteAllAsync(ItemOwner owner, CancellationToken ct);
+
+    /// <summary>What <see cref="MergeAsync"/> moves. Changes nothing.</summary>
+    Task<MergeCounts> CountAsync(ItemOwner from, ItemOwner into, CancellationToken ct);
+
+    /// <summary>
+    /// Brings everything of <paramref name="from"/> to <paramref name="into"/>, in one step: it does all of it or nothing. No item,
+    /// learning or research is thrown away, and the data of other users stays. The logins of <paramref name="from"/> point to
+    /// <paramref name="into"/>, which is an admin when one of the two is, and the user row of <paramref name="from"/> goes.
+    /// </summary>
+    /// <exception cref="ArgumentException">The two are one user.</exception>
+    Task MergeAsync(ItemOwner from, ItemOwner into, CancellationToken ct);
 }
 
 /// <summary>

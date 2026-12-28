@@ -173,7 +173,10 @@ public sealed class InMemoryUserDataStoreTests : UserDataStoreContract, IDisposa
             provider.GetRequiredService<IContentStore>(), provider.GetRequiredService<IStepStore>(), provider.GetRequiredService<IKnowledgeStore>(),
             provider.GetRequiredService<IReadingQueueStore>(), provider.GetRequiredService<IAskStore>(), provider.GetRequiredService<IResearchStore>(),
             provider.GetRequiredService<IAccessTokenStore>(), provider.GetRequiredService<IVaultStore>(), provider.GetRequiredService<IProcessingQueue>())
-        { Learnings = provider.GetRequiredService<ILearningStore>(), Extracts = provider.GetRequiredService<IExtractStore>() });
+        {
+            Learnings = provider.GetRequiredService<ILearningStore>(), Extracts = provider.GetRequiredService<IExtractStore>(),
+            Users = provider.GetRequiredService<IUserStore>(), Logins = provider.GetRequiredService<IUserLogins>(),
+        });
     }
 }
 

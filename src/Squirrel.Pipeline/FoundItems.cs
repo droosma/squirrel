@@ -59,10 +59,6 @@ public sealed class FoundItems(
         var results = new JsonArray();
         var finds = options.Enabled && source.SourceType is SourceTypes.Instagram or SourceTypes.YouTube;
         var addresses = finds ? await AddressesAsync(context, cancellationToken) : [];
-        var knowledgeOwner = instanceOwner.For(source);
-        var owner = new ItemOwner(knowledgeOwner.Provider, knowledgeOwner.UserId);
-        // D98: the items with no owner belong to the instance owner.
-        var scope = new OwnerScope(owner, IncludeUnowned: knowledgeOwner == instanceOwner);
         var earlier = await EarlierAsync(source.Id, cancellationToken);
         var made = earlier.Made;
         var tagsApplied = earlier.TagsApplied;
@@ -78,6 +74,9 @@ public sealed class FoundItems(
                 {
                     break;
                 }
+
+                // A merge of users can have moved the source item: write for the owner that it has now.
+                var (knowledgeOwner, owner, scope) = OwnersOf(hold.Owner);
 
                 var created = false;
                 string? skipped = null;
@@ -123,7 +122,12 @@ public sealed class FoundItems(
             }
 
             // Last, so a run that stops before this leaves the tags to the retry.
-            tagsApplied = tagsApplied || await automaticTags.ApplyAsync(source, knowledgeOwner, scope, cancellationToken);
+            if (!tagsApplied)
+            {
+                var stored = await items.GetAsync(source.Id, cancellationToken) ?? source;
+                var (knowledgeOwner, _, scope) = OwnersOf(stored.Owner);
+                tagsApplied = await automaticTags.ApplyAsync(stored, knowledgeOwner, scope, cancellationToken);
+            }
         }
         catch (Exception ex)
         {
@@ -132,6 +136,14 @@ public sealed class FoundItems(
         }
 
         return StepOutcome.Done(Result(results, tagsApplied));
+    }
+
+    /// <summary>The owners for an item with this stored owner. D98: the items with no owner belong to the instance owner.</summary>
+    private (KnowledgeOwner Knowledge, ItemOwner Items, OwnerScope Scope) OwnersOf(ItemOwner? stored)
+    {
+        var knowledgeOwner = instanceOwner.For(stored);
+        var owner = new ItemOwner(knowledgeOwner.Provider, knowledgeOwner.UserId);
+        return (knowledgeOwner, owner, new OwnerScope(owner, IncludeUnowned: knowledgeOwner == instanceOwner));
     }
 
     private static JsonObject Result(JsonArray found, bool tagsApplied)

@@ -41,7 +41,7 @@ public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude,
         TopicDigestResult result;
         try
         {
-            result = await RunAsync(owner, cancellationToken);
+            result = await FoldAsync(owner, run.Id, cancellationToken);
         }
         catch (Exception) when (finalAttempt && !cancellationToken.IsCancellationRequested)
         {
@@ -59,7 +59,9 @@ public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude,
         return KindJobResult.Done;
     }
 
-    public async Task<TopicDigestResult> RunAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
+    public Task<TopicDigestResult> RunAsync(KnowledgeOwner owner, CancellationToken cancellationToken) => FoldAsync(owner, null, cancellationToken);
+
+    private async Task<TopicDigestResult> FoldAsync(KnowledgeOwner owner, string? runId, CancellationToken cancellationToken)
     {
         var updated = 0;
         var folded = 0;
@@ -98,7 +100,22 @@ public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude,
                 throw new InvalidOperationException("Claude Code gave no digest.");
             }
 
-            await knowledge.SetDigestAsync(owner, topic.Id, digest.Length > MaxDigestChars ? digest[..MaxDigestChars] : digest, added[^1].Id, (topic.BuiltFromItemCount ?? 0) + added.Count, cancellationToken);
+            var text = digest.Length > MaxDigestChars ? digest[..MaxDigestChars] : digest;
+            var count = (topic.BuiltFromItemCount ?? 0) + added.Count;
+            var written = runId is null
+                ? await knowledge.SetDigestAsync(owner, topic.Id, text, added[^1].Id, count, cancellationToken)
+                : await knowledge.SetDigestAsync(owner, topic.Id, text, added[^1].Id, count, runId, cancellationToken);
+            if (!written)
+            {
+                // A run that was ended from outside, by a merge of users, asks the model nothing more.
+                if (runId is not null && await knowledge.GetDigestRunAsync(owner, runId, cancellationToken) is not { Status: DigestRunStatus.Running })
+                {
+                    break;
+                }
+
+                continue;
+            }
+
             updated++;
             folded += added.Count;
         }

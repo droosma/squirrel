@@ -269,15 +269,8 @@ public static class SummaryPrompt
     internal static Func<string, string?> ExistingTagMatcher(IReadOnlyList<string> existingTags)
     {
         var existing = existingTags.ToHashSet(StringComparer.Ordinal);
-        var byKey = existingTags.GroupBy(VariantKey).ToDictionary(g => g.Key, g => g.First());
-        return tag => existing.Contains(tag) ? tag : byKey.GetValueOrDefault(VariantKey(tag));
-    }
-
-    /// <summary>shortcut: plural is only a final "s" (no "ies"), upgrade when real near-duplicates show up.</summary>
-    internal static string VariantKey(string tag)
-    {
-        var key = tag.Replace("-", "");
-        return key.Length > 3 && key.EndsWith('s') ? key[..^1] : key;
+        var byKey = existingTags.GroupBy(TagRules.VariantKey).ToDictionary(g => g.Key, g => g.First());
+        return tag => existing.Contains(tag) ? tag : byKey.GetValueOrDefault(TagRules.VariantKey(tag));
     }
 }
 

@@ -171,11 +171,11 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
                     new HttpClient(web()) { Timeout = environment.Fetch.Timeout }, environment.Fetch, environment.Time),
                     web, environment.Fetch, content, environment.Claude, environment.Time, NullLoggerFactory.Instance);
             case PipelineSteps.Distil:
-                return new KnowledgeDistil(claude, Knowledge(recorded), owner, environment.Claude,
+                return new KnowledgeDistil(claude, Knowledge(recorded, item.Owner), owner, environment.Claude,
                     ReadOnlyStore.Over(sources.Research, (nameof(IResearchStore.RequestRunAsync), _ => Task.FromResult(false))),
                     ReadOnlyStore.Over(sources.Queue), NullLogger<KnowledgeDistil>.Instance);
             default:
-                return new ItemLearnings(claude, await LearningsAsync(item, recorded, ct), Knowledge([]), content,
+                return new ItemLearnings(claude, await LearningsAsync(item, recorded, ct), Knowledge([], item.Owner), content,
                     ReadOnlyStore.Over(sources.Steps), owner, environment.Claude, Extracts(recorded), kinds, NullLogger<ItemLearnings>.Instance);
         }
     }
@@ -187,8 +187,8 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
             return Task.FromResult(true);
         }));
 
-    private IKnowledgeStore Knowledge(List<TryLine> recorded) => ReadOnlyStore.Over(sources.Knowledge,
-        (nameof(IKnowledgeStore.HoldItemAsync), _ => Task.FromResult<IAsyncDisposable?>(new NoHold())),
+    private IKnowledgeStore Knowledge(List<TryLine> recorded, ItemOwner? stored) => ReadOnlyStore.Over(sources.Knowledge,
+        (nameof(IKnowledgeStore.HoldItemAsync), _ => Task.FromResult<IItemHold?>(new NoHold(stored))),
         (nameof(IKnowledgeStore.CreateTopicAsync), a => Task.FromResult<KnowledgeTopic?>(
             new KnowledgeTopic(NewId(), (string)a[1]!, (string)a[2]!, (string)a[3]!, null, null, null, "", ""))),
         (nameof(IKnowledgeStore.UpsertEntityAsync), a => Task.FromResult(new KnowledgeEntity(NewId(), (string)a[1]!, (string)a[2]!, []))),
@@ -243,8 +243,10 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
 
     private static string NewId() => Guid.NewGuid().ToString();
 
-    private sealed class NoHold : IAsyncDisposable
+    private sealed class NoHold(ItemOwner? owner) : IItemHold
     {
+        public ItemOwner? Owner => owner;
+
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 

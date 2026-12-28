@@ -177,12 +177,18 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
             return StepOutcome.Done(new JsonObject());
         }
 
+        // A merge of users can have moved the item: write for the owner that it has now, with the topics of that one.
+        if (instanceOwner.For(hold.Owner) is var held && held != owner)
+        {
+            (owner, topics) = (held, await knowledge.ListTopicsAsync(held, null, cancellationToken));
+        }
+
         // Backstop: a project entity the owner names in the note is a project topic, even when the model gave no topic for it.
         var squashedNote = Squash(item.Note ?? "");
         foreach (var entity in entities.Where(e => e.Type == "project" && Squash(e.Name).Length > 0 && squashedNote.Contains(Squash(e.Name), StringComparison.Ordinal)))
         {
             var name = TagRules.Normalize(entity.Name);
-            var at = picked.FindIndex(t => SummaryPrompt.VariantKey(t.Name) == SummaryPrompt.VariantKey(name));
+            var at = picked.FindIndex(t => TagRules.VariantKey(t.Name) == TagRules.VariantKey(name));
             if (at >= 0)
             {
                 picked[at] = picked[at] with { FromNote = true, Kind = "project" };
@@ -200,7 +206,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
             if (await LinkTopicAsync(owner, item.Id, topic, topics, cancellationToken) is { } written)
             {
                 topicResults.Add(written.Result);
-                topicIds[SummaryPrompt.VariantKey(topic.Name)] = written.TopicId;
+                topicIds[TagRules.VariantKey(topic.Name)] = written.TopicId;
             }
         }
 
@@ -213,7 +219,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
             ids[KnowledgeModel.Key(entity.Name)] = stored.Id;
             storedIds[entity] = stored.Id;
             entityResults.Add(new JsonObject { ["name"] = stored.Name, ["type"] = stored.Type, ["resolution"] = resolution });
-            if (entity.Type == "project" && topicIds.TryGetValue(SummaryPrompt.VariantKey(TagRules.Normalize(entity.Name)), out var topicId) && picked.Any(t => t.Kind == "project" && t.FromNote && SummaryPrompt.VariantKey(t.Name) == SummaryPrompt.VariantKey(TagRules.Normalize(entity.Name))))
+            if (entity.Type == "project" && topicIds.TryGetValue(TagRules.VariantKey(TagRules.Normalize(entity.Name)), out var topicId) && picked.Any(t => t.Kind == "project" && t.FromNote && TagRules.VariantKey(t.Name) == TagRules.VariantKey(TagRules.Normalize(entity.Name))))
             {
                 await knowledge.AddLinkAsync(owner, new KnowledgeLink("entity-topic", stored.Id, topicId, "owner", item.Id), cancellationToken);
             }
@@ -292,8 +298,8 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
     /// <summary>Links the item to the topic: an existing one (case, hyphen, plural) or a new topic in state proposed. Null when the topic cannot be stored.</summary>
     private async Task<(JsonObject Result, string TopicId)?> LinkTopicAsync(KnowledgeOwner owner, string itemId, Topic topic, IReadOnlyList<KnowledgeTopicSummary> existing, CancellationToken cancellationToken)
     {
-        var key = SummaryPrompt.VariantKey(topic.Name);
-        var match = existing.Select(t => t.Topic).FirstOrDefault(t => SummaryPrompt.VariantKey(TagRules.Normalize(t.Name)) == key);
+        var key = TagRules.VariantKey(topic.Name);
+        var match = existing.Select(t => t.Topic).FirstOrDefault(t => TagRules.VariantKey(TagRules.Normalize(t.Name)) == key);
         var created = match is null;
         match ??= await knowledge.CreateTopicAsync(owner, topic.Name, topic.Kind, "proposed", null, null, cancellationToken)
             ?? (await knowledge.ListTopicsAsync(owner, null, cancellationToken)).Select(t => t.Topic).FirstOrDefault(t => KnowledgeModel.Key(t.Name) == KnowledgeModel.Key(topic.Name));
@@ -342,7 +348,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
         foreach (var o in Objects(root, "topics"))
         {
             var name = TagRules.Normalize(Clean(Text(o, "name")));
-            if (name.Length > 0 && topics.All(t => SummaryPrompt.VariantKey(t.Name) != SummaryPrompt.VariantKey(name)))
+            if (name.Length > 0 && topics.All(t => TagRules.VariantKey(t.Name) != TagRules.VariantKey(name)))
             {
                 // The model says the owner named it; the note must hold the name.
                 var fromNote = o.TryGetProperty("fromNote", out var f) && f.ValueKind == JsonValueKind.True && squashedNote.Contains(Squash(name), StringComparison.Ordinal);

@@ -108,6 +108,9 @@ public sealed class ItemLearnings(IClaudeCli cli, ILearningStore learnings, IKno
             return;
         }
 
+        // A merge of users can have moved the item: write for the owner that it has now.
+        owner = instanceOwner.For(hold.Owner);
+
         var ids = (await learnings.ReplaceForItemAsync(owner, item.Id, entries, cancellationToken)).Ids;
         await extracts.ReplaceAsync(item.Id, ExtractKinds.Facts, facts, LearningPrompt.Extract.Version, cancellationToken);
         tally.Learnings = ids.Count;

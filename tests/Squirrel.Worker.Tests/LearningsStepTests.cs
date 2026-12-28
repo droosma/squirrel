@@ -351,6 +351,21 @@ public partial class LearningsStepTests(ITestOutputHelper log)
         Assert.Empty(await rig.Knowledge.FindEntityCandidatesAsync(Me, "Sam", 5, Ct));
     }
 
+    [Fact]
+    public async Task A_run_for_an_item_of_a_merged_user_writes_for_the_user_that_it_went_to()
+    {
+        using var rig = new Rig();
+        var from = new ItemOwner("github", "1");
+        var into = new ItemOwner("github", "2");
+        var article = Tests.Items.New("article", url: ArticleUrl) with { Summary = "A summary.", Status = CaptureStatus.Summarised, Owner = from };
+        await rig.Items.CreateIfAbsentAsync(article, Ct);
+        await rig.Get<IUserDataStore>().MergeAsync(from, into, Ct);
+
+        await rig.Step.RunAsync(new PipelineContext(article) { Text = "ARTICLE" }, Ct);
+
+        Assert.Single(await rig.Learnings.ListForItemAsync(new KnowledgeOwner("github", "2"), "article", Ct));
+    }
+
     private sealed class DeletesAfterRead(IContentStore inner, Func<Task> delete) : IContentStore
     {
         public Task<bool> SaveAsync(string itemId, string name, string text, CancellationToken cancellationToken) =>

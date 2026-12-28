@@ -210,6 +210,26 @@ public abstract class KnowledgeStoreContract
         Assert.NotEqual(first.Id, next.Id);
     }
 
+    /// <summary>A merge of users ends a run from outside: what its job still writes changes nothing.</summary>
+    [Fact]
+    public async Task A_digest_of_a_run_is_written_only_while_the_run_is_running()
+    {
+        var k = await StoreWithItemsAsync();
+        var owner = new KnowledgeOwner("github", "digest-run");
+        var topic = (await k.CreateTopicAsync(owner, "rust", "topic", "active", null, null, Ct))!;
+        var (run, _) = await k.RequestDigestRunAsync(owner, Ct);
+
+        Assert.False(await k.SetDigestAsync(owner, topic.Id, "early", null, 1, run.Id, Ct));
+        Assert.True(await k.StartDigestRunAsync(owner, run.Id, Ct));
+        Assert.True(await k.SetDigestAsync(owner, topic.Id, "running", null, 1, run.Id, Ct));
+        Assert.True(await k.FinishDigestRunAsync(owner, run.Id, DigestRunStatus.Failed, 0, 0, 0, Ct));
+        Assert.False(await k.SetDigestAsync(owner, topic.Id, "late", null, 1, run.Id, Ct));
+        Assert.False(await k.FinishDigestRunAsync(owner, run.Id, DigestRunStatus.Done, 1, 1, 0, Ct));
+
+        Assert.Equal("running", (await k.GetTopicAsync(owner, topic.Id, Ct))!.Digest);
+        Assert.Equal(DigestRunStatus.Failed, (await k.GetDigestRunAsync(owner, run.Id, Ct))!.Status);
+    }
+
     [Fact]
     public async Task The_latest_digest_run_is_the_newest_run_of_the_owner()
     {

@@ -4,7 +4,10 @@ namespace Squirrel.Core;
 public readonly record struct KnowledgeOwner(string Provider, string UserId)
 {
     /// <summary>The owner of the knowledge of an item: the item's owner, else this instance owner (docs/pipeline-contract.md "Knowledge owner").</summary>
-    public KnowledgeOwner For(CaptureItem item) => item.Owner is { } owner ? new KnowledgeOwner(owner.Provider, owner.UserId) : this;
+    public KnowledgeOwner For(CaptureItem item) => For(item.Owner);
+
+    /// <summary>The owner of the knowledge of an item with this stored owner.</summary>
+    public KnowledgeOwner For(ItemOwner? stored) => stored is { } owner ? new KnowledgeOwner(owner.Provider, owner.UserId) : this;
 
     /// <summary>Reads <c>provider:userId</c> (the user id is the text after the first colon). Null when either part is missing.</summary>
     public static KnowledgeOwner? Parse(string? setting) =>
@@ -55,6 +58,9 @@ public static class KnowledgeModel
             throw new ArgumentException($"{what} '{value}' is not one of: {string.Join(", ", allowed)}.", what);
         }
     }
+
+    /// <summary>The key by which two users have the same topic: case, hyphen, space and a final plural <c>s</c> do not count.</summary>
+    public static string TopicKey(string name) => TagRules.VariantKey(Key(name).Replace(" ", ""));
 
     public static string RequireName(string name)
     {
@@ -122,6 +128,12 @@ public sealed record KnowledgeNeighbour(string Type, string Id, int Depth);
 /// <summary>One statement from one item, with an optional quote and subject entity.</summary>
 public sealed record KnowledgeClaim(string Id, string ItemId, string Text, string? Quote, string? SubjectEntityId);
 
+/// <summary>A hold on an item. <see cref="Owner"/> is the stored owner of the item under the hold: a merge of users can have changed it.</summary>
+public interface IItemHold : IAsyncDisposable
+{
+    ItemOwner? Owner { get; }
+}
+
 /// <summary>
 /// Outbound port: topics, entities, claims and links (D80, D81, docs/pipeline-contract.md "Knowledge store"). Every operation is scoped to the owner.
 /// Self-hosted targets only (D47): the Azure target has none. Invalid states, types and kinds throw <see cref="ArgumentException"/>.
@@ -129,10 +141,11 @@ public sealed record KnowledgeClaim(string Id, string ItemId, string Text, strin
 public interface IKnowledgeStore
 {
     /// <summary>
-    /// Holds the item so that <see cref="IUserDataStore.DeleteAllAsync"/> of its owner waits until the hold is disposed (D116).
+    /// Holds the item so that <see cref="IUserDataStore.DeleteAllAsync"/> and <see cref="IUserDataStore.MergeAsync"/> of its owner
+    /// wait until the hold is disposed (D116).
     /// Null when the item is gone. Hold it around writes that hang on no item (topics, entities). Do not take a second hold inside one.
     /// </summary>
-    Task<IAsyncDisposable?> HoldItemAsync(string itemId, CancellationToken cancellationToken);
+    Task<IItemHold?> HoldItemAsync(string itemId, CancellationToken cancellationToken);
 
     /// <summary>Creates a topic, state <c>proposed</c> unless given. Null when the owner has a topic with this name (case-insensitive).</summary>
     Task<KnowledgeTopic?> CreateTopicAsync(KnowledgeOwner owner, string name, string kind, string state, string? description, string? tag, CancellationToken cancellationToken);
@@ -151,6 +164,12 @@ public interface IKnowledgeStore
     /// </summary>
     Task<bool> SetDigestAsync(KnowledgeOwner owner, string topicId, string digest, string? lastItemId, int? builtFromItemCount, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// <see cref="SetDigestAsync(KnowledgeOwner, string, string, string?, int?, CancellationToken)"/> for a digest run: false, with no
+    /// change, when the run is not <c>running</c>. The check and the write are one step.
+    /// </summary>
+    Task<bool> SetDigestAsync(KnowledgeOwner owner, string topicId, string digest, string? lastItemId, int? builtFromItemCount, string runId, CancellationToken cancellationToken);
+
     /// <summary>The owner's run in status requested or running (<c>Created</c> false), else a new run in status requested (<c>Created</c> true) (D93).</summary>
     Task<(DigestRun Run, bool Created)> RequestDigestRunAsync(KnowledgeOwner owner, CancellationToken cancellationToken);
 
@@ -165,7 +184,7 @@ public interface IKnowledgeStore
     /// <summary>Sets the run to running (started_at is set once). False when the owner has no such run or it is finished.</summary>
     Task<bool> StartDigestRunAsync(KnowledgeOwner owner, string runId, CancellationToken cancellationToken);
 
-    /// <summary>Sets the status (<see cref="DigestRunStatus.Done"/> or <see cref="DigestRunStatus.Failed"/>), the counts and finished_at. False when the owner has no such run.</summary>
+    /// <summary>Sets the status (<see cref="DigestRunStatus.Done"/> or <see cref="DigestRunStatus.Failed"/>), the counts and finished_at. False when the owner has no such run or it is finished.</summary>
     Task<bool> FinishDigestRunAsync(KnowledgeOwner owner, string runId, string status, int topicsUpdated, int itemsFolded, int skipped, CancellationToken cancellationToken);
 
     /// <summary>The items linked to the topic (<c>item-topic</c>) after the item <paramref name="afterItemId"/>, in the order they joined the topic. All of them when it is null or no longer linked.</summary>

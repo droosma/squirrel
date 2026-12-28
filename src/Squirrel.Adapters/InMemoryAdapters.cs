@@ -138,6 +138,27 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         }
     }
 
+    internal (int Items, int SameAddress) CountOwner(ItemOwner from, ItemOwner into)
+    {
+        lock (gate)
+        {
+            var urls = items.Values.Where(i => i.Owner == into).Select(i => i.Url).ToHashSet(StringComparer.Ordinal);
+            var theirs = items.Values.Where(i => i.Owner == from).ToList();
+            return (theirs.Count, theirs.Count(i => urls.Contains(i.Url)));
+        }
+    }
+
+    internal void MoveOwner(ItemOwner from, ItemOwner into)
+    {
+        lock (gate)
+        {
+            foreach (var item in items.Values.Where(i => i.Owner == from).ToList())
+            {
+                items[item.Id] = item with { Owner = into };
+            }
+        }
+    }
+
     /// <summary>Deletes one item and what hangs on it. The caller holds the lock.</summary>
     private bool Remove(string id)
     {
@@ -414,6 +435,23 @@ public sealed class InMemoryReadingQueueStore : IReadingQueueStore
         }
     }
 
+    /// <summary>An entry keeps its time. An item that both have stays once, unread when one of the two entries is.</summary>
+    internal void MoveOwner(ItemOwner from, ItemOwner into)
+    {
+        lock (gate)
+        {
+            foreach (var key in entries.Keys.Where(k => k.Owner == from).ToList())
+            {
+                var entry = entries[key];
+                entries.Remove(key);
+                if (!entries.TryAdd((into, key.ItemId), entry) && !entry.Done)
+                {
+                    entries[(into, key.ItemId)] = entries[(into, key.ItemId)] with { Done = false };
+                }
+            }
+        }
+    }
+
     private void Remove(string itemId)
     {
         lock (gate)
@@ -499,6 +537,17 @@ public sealed class InMemoryAskStore(TimeProvider time) : IAskStore
         }
     }
 
+    internal void MoveOwner(ItemOwner from, ItemOwner into)
+    {
+        lock (gate)
+        {
+            foreach (var ask in asks.Values.Where(a => a.Owner == from).ToList())
+            {
+                asks[ask.Id] = ask with { Owner = into };
+            }
+        }
+    }
+
     public Task<bool> SetStatusAsync(string id, string status, string? error, CancellationToken ct) =>
         Task.FromResult(Update(id, ask => ask with { Status = status, Error = error }));
 
@@ -572,6 +621,20 @@ public sealed class InMemoryAccessTokenStore : IAccessTokenStore
         lock (gate)
         {
             tokens.RemoveAll(t => t.Provider == owner.Provider && t.UserId == owner.UserId);
+        }
+    }
+
+    internal void MoveOwner(ItemOwner from, ItemOwner into)
+    {
+        lock (gate)
+        {
+            for (var i = 0; i < tokens.Count; i++)
+            {
+                if (tokens[i].Provider == from.Provider && tokens[i].UserId == from.UserId)
+                {
+                    tokens[i] = tokens[i] with { Provider = into.Provider, UserId = into.UserId };
+                }
+            }
         }
     }
 
@@ -654,6 +717,20 @@ public sealed class InMemoryUserStore(TimeProvider time) : IUserStore, IUserLogi
         lock (gate)
         {
             return Task.FromResult(operation(Rules()));
+        }
+    }
+
+    /// <summary>The logins and the user rows of a merge of two users.</summary>
+    internal void Merge(ItemOwner from, ItemOwner into, DateTimeOffset now)
+    {
+        lock (gate)
+        {
+            Rules().Merge(from, into, now);
+            if (users.Remove((from.Provider, from.UserId), out var old) && old.Role == UserRole.Admin
+                && users.TryGetValue((into.Provider, into.UserId), out var kept))
+            {
+                users[(into.Provider, into.UserId)] = kept with { Role = UserRole.Admin };
+            }
         }
     }
 

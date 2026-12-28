@@ -76,7 +76,8 @@ public static class AdapterServices
                     (InMemoryAskStore)sp.GetRequiredService<IAskStore>(),
                     (InMemoryResearchStore)sp.GetRequiredService<IResearchStore>(), (InMemoryAccessTokenStore)sp.GetRequiredService<IAccessTokenStore>(),
                     (InMemoryLearningStore)sp.GetRequiredService<ILearningStore>(), (InMemoryVaultStore)sp.GetRequiredService<IVaultStore>(),
-                    sp.GetService<IProcessingQueue>() as InMemoryProcessingQueue));
+                    sp.GetService<IProcessingQueue>() as InMemoryProcessingQueue,
+                    sp.GetService<IUserStore>() as InMemoryUserStore, sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 break;
             case "Cosmos":
                 services.AddSingleton(_ => AdapterConfiguration.CosmosContainer(config));
@@ -106,7 +107,8 @@ public static class AdapterServices
                 services.AddSingleton<ISetupStore>(sp => new PostgresSetupStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
                     sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IVaultStore>(sp => new PostgresVaultStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(), cipher));
-                services.AddSingleton<IUserDataStore, PostgresUserDataStore>();
+                services.AddSingleton<IUserDataStore>(sp => new PostgresUserDataStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
+                    sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 break;
             default:
                 throw new InvalidOperationException($"Store:Provider '{config["Store:Provider"]}' is not supported. Use InMemory, Cosmos or Postgres.");

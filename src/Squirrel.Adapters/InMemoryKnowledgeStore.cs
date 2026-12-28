@@ -25,9 +25,11 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
     /// <summary>Taken by a hold on an item and by the delete of a user. One for all items: they run one at a time.</summary>
     internal SemaphoreSlim HoldGate { get; } = new(1, 1);
 
-    private sealed class Hold(SemaphoreSlim gate) : IAsyncDisposable
+    private sealed class Hold(SemaphoreSlim gate, ItemOwner? owner) : IItemHold
     {
         private SemaphoreSlim? held = gate;
+
+        public ItemOwner? Owner => owner;
 
         public ValueTask DisposeAsync()
         {
@@ -36,24 +38,23 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         }
     }
 
-    public async Task<IAsyncDisposable?> HoldItemAsync(string itemId, CancellationToken cancellationToken)
+    public async Task<IItemHold?> HoldItemAsync(string itemId, CancellationToken cancellationToken)
     {
         await HoldGate.WaitAsync(cancellationToken);
-        var hold = new Hold(HoldGate);
         try
         {
-            if (await items.GetAsync(itemId, cancellationToken) is not null)
+            if (await items.GetAsync(itemId, cancellationToken) is { } item)
             {
-                return hold;
+                return new Hold(HoldGate, item.Owner);
             }
         }
         catch
         {
-            await hold.DisposeAsync();
+            HoldGate.Release();
             throw;
         }
 
-        await hold.DisposeAsync();
+        HoldGate.Release();
         return null;
     }
 
@@ -102,6 +103,126 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         }
     }
 
+    /// <summary>
+    /// Brings the graph and the digest runs of <paramref name="from"/> to <paramref name="into"/>. Returns which topic went into which,
+    /// and the runs that it ended.
+    /// </summary>
+    internal (IReadOnlyDictionary<string, string> Topics, HashSet<string> EndedRuns) MoveOwner(KnowledgeOwner from, KnowledgeOwner into)
+    {
+        lock (gate)
+        {
+            var ended = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < runs.Count; i++)
+            {
+                var (owner, run) = runs[i];
+                if (owner != from && owner != into)
+                {
+                    continue;
+                }
+
+                if (!DigestRunStatus.Finished.Contains(run.Status))
+                {
+                    ended.Add(run.Id);
+                    run = run with { Status = DigestRunStatus.Failed, FinishedAt = Now() };
+                }
+
+                runs[i] = (into, run);
+            }
+
+            var topicMap = MoveTopics(from, into);
+            var entityMap = MoveEntities(from, into);
+            MoveLinks(from, into, topicMap, entityMap);
+            for (var i = 0; i < claims.Count; i++)
+            {
+                var (owner, claim) = claims[i];
+                if (owner == from)
+                {
+                    var subject = claim.SubjectEntityId is { } id ? entityMap.GetValueOrDefault(id) ?? id : null;
+                    claims[i] = (into, claim with { SubjectEntityId = subject });
+                }
+            }
+
+            return (topicMap, ended);
+        }
+    }
+
+    private Dictionary<string, string> MoveTopics(KnowledgeOwner from, KnowledgeOwner into)
+    {
+        static MergeTopicNode Node(TopicData t) => new(t.Topic.Id, t.Topic.Name, CaptureValidator.ParseTimestamp(t.Topic.CreatedAt)!.Value);
+        var theirs = topics.Values.Where(t => t.Owner == from).OrderBy(t => t.Topic.CreatedAt, StringComparer.Ordinal).ThenBy(t => t.Topic.Id, StringComparer.Ordinal).ToList();
+        var map = MergeRules.Topics(theirs.Select(Node).ToList(), topics.Values.Where(t => t.Owner == into).Select(Node).ToList());
+        foreach (var topic in theirs)
+        {
+            if (map.TryGetValue(topic.Topic.Id, out var target))
+            {
+                topics[target].Topic = MergeRules.Join(topics[target].Topic, topic.Topic) with { UpdatedAt = Now() };
+                topics.Remove(topic.Topic.Id);
+            }
+            else
+            {
+                topic.Owner = into;
+            }
+        }
+
+        return map;
+    }
+
+    private Dictionary<string, string> MoveEntities(KnowledgeOwner from, KnowledgeOwner into)
+    {
+        static MergeEntityNode Node(EntityData e) => new(e.Id, e.Type, KnowledgeModel.Key(e.Name), e.MergedInto);
+        var theirs = entities.Values.Where(e => e.Owner == from).ToList();
+        var (targets, removed) = MergeRules.Entities(theirs.Select(Node).ToList(), entities.Values.Where(e => e.Owner == into).Select(Node).ToList());
+        foreach (var entity in theirs.OrderByDescending(e => e.MergedInto is null))
+        {
+            entity.Owner = into;
+            if (!targets.TryGetValue(entity.Id, out var id))
+            {
+                continue;
+            }
+
+            var target = entities[id];
+            foreach (var name in Names(entity).ToList())
+            {
+                if (!Keys(target).Contains(KnowledgeModel.Key(name)))
+                {
+                    target.Aliases.Add(name);
+                }
+            }
+
+            if (target.Status is null)
+            {
+                (target.Url, target.Status, target.CheckedAt) = (entity.Url, entity.Status, entity.CheckedAt);
+            }
+
+            entity.Aliases = [];
+            entity.MergedInto = id;
+            if (removed.Contains(entity.Id))
+            {
+                entities.Remove(entity.Id);
+            }
+        }
+
+        return targets;
+    }
+
+    private void MoveLinks(KnowledgeOwner from, KnowledgeOwner into, Dictionary<string, string> topicMap, Dictionary<string, string> entityMap)
+    {
+        var moved = links.Select((l, i) =>
+        {
+            if (l.Owner != from && l.Owner != into)
+            {
+                return (Data: l, Candidate: (MergeLink<int>?)null);
+            }
+
+            var (start, end) = MergeRules.Ends(l.Link.Kind, l.Link.FromId, l.Link.ToId, topicMap, entityMap);
+            var data = l with { Owner = into, Link = l.Link with { FromId = start, ToId = end } };
+            return (Data: data, Candidate: new MergeLink<int>(i, l.Owner == from, l.Link.Kind, start, end, l.Link.Origin));
+        }).ToList();
+        var dropped = MergeRules.Dropped(moved.Select(m => m.Candidate).OfType<MergeLink<int>>());
+        links.Clear();
+        links.AddRange(moved.Where((_, i) => !dropped.Contains(i)).Select(m => m.Data));
+    }
+
     private static string Now() => CaptureValidator.FormatTimestamp(DateTimeOffset.UtcNow);
 
     public Task<KnowledgeTopic?> CreateTopicAsync(KnowledgeOwner owner, string name, string kind, string state, string? description, string? tag, CancellationToken cancellationToken)
@@ -131,6 +252,16 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
 
     public Task<bool> SetDigestAsync(KnowledgeOwner owner, string topicId, string digest, string? lastItemId, int? builtFromItemCount, CancellationToken cancellationToken) =>
         Task.FromResult(Update(owner, topicId, t => t with { Digest = digest, DigestLastItemId = lastItemId, BuiltFromItemCount = builtFromItemCount, DigestVersion = (t.DigestVersion ?? 0) + 1 }));
+
+    public Task<bool> SetDigestAsync(KnowledgeOwner owner, string topicId, string digest, string? lastItemId, int? builtFromItemCount, string runId, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return runs.Any(r => r.Owner == owner && r.Run.Id == runId && r.Run.Status == DigestRunStatus.Running)
+                ? SetDigestAsync(owner, topicId, digest, lastItemId, builtFromItemCount, cancellationToken)
+                : Task.FromResult(false);
+        }
+    }
 
     public Task<(DigestRun Run, bool Created)> RequestDigestRunAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
     {
@@ -178,7 +309,7 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
     public Task<bool> FinishDigestRunAsync(KnowledgeOwner owner, string runId, string status, int topicsUpdated, int itemsFolded, int skipped, CancellationToken cancellationToken)
     {
         KnowledgeModel.Require(DigestRunStatus.Finished, status, nameof(status));
-        return Task.FromResult(UpdateRun(owner, runId, r => r with { Status = status, FinishedAt = Now(), TopicsUpdated = topicsUpdated, ItemsFolded = itemsFolded, Skipped = skipped }));
+        return Task.FromResult(UpdateRun(owner, runId, r => DigestRunStatus.Finished.Contains(r.Status) ? null : r with { Status = status, FinishedAt = Now(), TopicsUpdated = topicsUpdated, ItemsFolded = itemsFolded, Skipped = skipped }));
     }
 
     private bool UpdateRun(KnowledgeOwner owner, string runId, Func<DigestRun, DigestRun?> change)
