@@ -30,6 +30,16 @@ public abstract class JobQueriesContract
     }
 
     [Fact]
+    public async Task A_job_whose_lease_ended_waits()
+    {
+        var (queue, jobs) = await EmptyAsync();
+        await queue.EnqueueAsync(Sync("a"), Ct);
+        Assert.NotNull(await queue.ClaimAsync(TimeSpan.Zero, "knowledge", Ct));
+
+        Assert.True(await jobs.HasWaitingAsync("vault-sync", "a", Ct));
+    }
+
+    [Fact]
     public async Task A_poisoned_job_does_not_wait()
     {
         var (queue, jobs) = await EmptyAsync();

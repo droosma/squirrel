@@ -64,7 +64,7 @@ If the worker does nothing (for example, it crashed), the job is visible again w
 
 The lease is lost when a later claim or an abandon, release or poison has the job, or when the job is gone.
 
-**Questions about jobs** (`IJobQueries`). The PostgreSQL and in-memory queues answer them; the Storage Queue cannot (D47). `HasWaiting(kind, itemId)` is true when a job of this kind and item id is visible or delayed, not leased and not poisoned. `IsEmptyExcept(lanes, kind)` is `IsEmpty(lanes)` without the jobs of that kind.
+**Questions about jobs** (`IJobQueries`). The PostgreSQL and in-memory queues answer them; the Storage Queue cannot (D47). `HasWaiting(kind, itemId)` is true when a job of this kind and item id is visible or delayed and not poisoned. A leased job does not count; a job whose lease time has ended is visible again and counts. `IsEmptyExcept(lanes, kind)` is `IsEmpty(lanes)` without the jobs of that kind.
 
 ### Adapters
 
@@ -652,6 +652,7 @@ New tables only (expand/contract; the previous release ignores them):
 | `CountForItemsAsync(owner, itemIds)` | For each of the items that has learnings: their number and the number that are known ("Known"), in one read for all items |
 | `ListAsync(owner, query)` | One page of at most 50, with `total` and `done` (capture contract "GET /api/learnings") |
 | `GetAsync(owner, id)` | The learning with its sources and open questions, or null |
+| `ListDetailsAsync(owner)` | What `GetAsync` gives for each learning of the owner, newest first, in one read |
 | `SetDoneAsync(owner, id, done)` | `true` sets `done_at` when it is null; `false` clears it |
 | `SplitAsync(owner, id, itemId)` | See "Split, same and different" |
 | `AnswerAsync(owner, id, otherId, same)` | See "Split, same and different" |
@@ -776,6 +777,7 @@ One new table (expand/contract; the previous release ignores it):
 |---|---|
 | `ReplaceAsync(itemId, kind, entries, version)` | One step: it replaces the entries of the item of this kind with `entries`, at positions from 0. Entries of other kinds stay. False, and nothing is written, when the item is gone |
 | `ListAsync(itemId)` | The entries of the item of every kind, by kind (ordinal) and position |
+| `ListManyAsync(itemIds)` | By item id, what `ListAsync` gives for each of these items, in one read. An item without an entry is not in the result |
 
 So the delete of an item or of a user removes its entries, also in the previous release. The export of the database holds the table. An entry of a kind that the running release does not have in its list is kept and not returned.
 
@@ -807,7 +809,7 @@ It is a kind job: it has no item, no step history and no follow-up. It makes no 
 
 - **Present names.** The run lists the folder of Squirrel and every folder under it, and asks by OneDrive id for each stored note that it did not see there. A request for one stored note by its id that answers 403 or 404 means "not there", for that note only. A note that was moved out of the folder of Squirrel is not there, also when such a request finds it. It stores each new name before it makes the notes again, all of them together. A new name that would give two notes of the list one name (the user gave two files in different folders one name) is not stored, and that note keeps its stored name. So each note that links to a renamed note has other bytes than at its last write, and is due. A rename alone queues no run: Squirrel sees it in the next run that has a due note.
 
-- A run writes at most 200 notes, then queues the next run. So a long first fill lets other jobs pass, and a restart goes on where it was. No note is made twice.
+- A run writes at most 200 notes, then queues the next run, also when single notes were `out-of-reach`. So a long first fill lets other jobs pass, and a restart goes on where it was. No note is made twice.
 - The first fill writes links and their learnings first, newest first.
 - A new link waits until the step `learnings` has a result for it or it has a status after which that step does not come (`processed`, `needs-extractor`, `failed`, `blocked-auth`; `summarised` is not one of these), and at most 15 minutes after `receivedAt`. While it waits, the graph of the run is without it: no note links to it, a new learning that only it says has no note yet, and it counts in `notes.waiting`.
 - Each write has two hashes. The **part hash** is of the part above the line. The **content hash** is of the same part as `VaultWriter` makes it with the node id in place of the name of each note, its own too, so a new name does not change it.
@@ -816,7 +818,7 @@ It is a kind job: it has no item, no step history and no follow-up. It makes no 
 - Before an upload it stores the hashes as pending. When OneDrive confirms the write, they become the confirmed ones, with the OneDrive id, and no write is pending. A write that failed, or a worker that stopped, leaves them pending, so each later run does this note again until OneDrive confirms it. An upload replaces the whole file or nothing.
 - A new note never replaces a file: OneDrive must refuse the upload when a file with its name is there.
 - A pending new note has no OneDrive id, and the answer of its upload can be lost. So, before it names the new notes, the run reads the file with its name in its stored folder. When the part hash of that file is the pending one, the file is this note: the write is confirmed, whatever stands below the line. Another file, also one without the line, is one that Squirrel did not write, and the pending note takes the next number. Without a file the note is written, or leaves the list when its node is gone.
-- Every write and delete of an existing note has the steps of "Each write of an existing note" (vault contract, "The line").
+- Every write and delete of an existing note has the steps of "Each write of an existing note" (vault contract, "The line"). When the upload or delete answers `missing`, the note is not there.
 - When an existing note is not there (the user deleted it) and its node is there, it has no pending write after this run, unless the run writes it again. When its format version differs from the present one, do not write it again in this run, also when its content changed: its present part hash, content hash and version become the confirmed ones. From then on only a change of the content hash counts. With the same format version, write it again, as a new note, only when its content hash differs from the confirmed one; else its present part hash becomes the confirmed one.
 - For a node that is gone, a note with the line is deleted when the user did not write in it, else written as `gone`. `VaultWriter` makes no note without its node, so a `gone` write takes the part above the line from the file. It adds the line of "States" only when that part does not hold it yet. When the part holds it, or the pending write is a `gone` write and the part equals its pending part, there is nothing to upload and the write is confirmed. The content hash of a `gone` note is that of its last content: the pending one, else the confirmed one. A note that Squirrel deleted, or that is not there, leaves the list of written notes.
 - A note that is `yours`, or that the user deleted and Squirrel does not write again, has no pending write. It is not something left of a run and does not count in `notes.waiting`.

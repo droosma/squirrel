@@ -169,6 +169,34 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
             asks.Select(a => new LearningAsk(a.Id, a.Text, a.Why, a.Differs)).ToList());
     }
 
+    public async Task<IReadOnlyList<LearningDetail>> ListDetailsAsync(KnowledgeOwner owner, CancellationToken ct)
+    {
+        await using var db = await OpenAsync(owner, ct);
+        var found = await ReadAsync(db, "SELECT * FROM (" + Shape + """
+             GROUP BY l.id) v
+            ORDER BY v.created_at DESC, v.id COLLATE "C"
+            """, ct, owner.Provider, owner.UserId);
+        var sources = (await db.Database.SqlQuery<SourceOfRow>($"""
+            SELECT l.id AS learning_id, s.item_id AS item_id, s.text AS text, s.quote AS quote, s.item_id = l.text_item_id AS original,
+                   (SELECT k.to_id FROM links k JOIN learning_sources o ON o.learning_id = l.id AND o.item_id = k.to_id
+                    WHERE k.provider = {owner.Provider} AND k.user_id = {owner.UserId} AND k.kind = 'mentions' AND k.from_id = s.item_id
+                    ORDER BY k.to_id COLLATE "C" LIMIT 1) AS about
+            FROM learning_sources s JOIN learnings l ON l.id = s.learning_id
+            WHERE l.owner_provider = {owner.Provider} AND l.owner_user_id = {owner.UserId}
+            ORDER BY s.item_id <> l.text_item_id, s.added_at DESC, s.item_id COLLATE "C"
+            """).ToListAsync(ct)).ToLookup(s => s.LearningId, StringComparer.Ordinal);
+        var asks = (await db.Database.SqlQuery<AskOfRow>($"""
+            SELECT m.id AS learning_id, l.id AS id, l.text AS text, l.why AS why, p.differs AS differs
+            FROM learning_pairs p JOIN learnings m ON m.id = p.a_id OR m.id = p.b_id
+            JOIN learnings l ON l.id = CASE WHEN p.a_id = m.id THEN p.b_id ELSE p.a_id END
+            WHERE m.owner_provider = {owner.Provider} AND m.owner_user_id = {owner.UserId} AND p.state = 'asked'
+            ORDER BY l.id COLLATE "C"
+            """).ToListAsync(ct)).ToLookup(a => a.LearningId, StringComparer.Ordinal);
+        return [.. found.Select(ToLearning).Select(l => new LearningDetail(l,
+            [.. sources[l.Id].Select(s => new LearningSource(s.ItemId, s.Text, s.Quote, s.Original, s.About))],
+            [.. asks[l.Id].Select(a => new LearningAsk(a.Id, a.Text, a.Why, a.Differs))]))];
+    }
+
     public async Task<Learning?> SetDoneAsync(KnowledgeOwner owner, string id, bool done, CancellationToken ct)
     {
         await using var db = await OpenAsync(owner, ct);
@@ -608,4 +636,8 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
     private sealed record SourceViewRow(string ItemId, string Text, string? Quote, bool Original, string? About);
 
     private sealed record AskViewRow(string Id, string Text, string Why, string? Differs);
+
+    private sealed record SourceOfRow(string LearningId, string ItemId, string Text, string? Quote, bool Original, string? About);
+
+    private sealed record AskOfRow(string LearningId, string Id, string Text, string Why, string? Differs);
 }

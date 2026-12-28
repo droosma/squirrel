@@ -584,7 +584,7 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         {
             return new KnowledgeGraph(
                 [.. entities.Values.Where(e => e.Owner == owner && e.MergedInto is null)
-                    .Select(e => new VaultEntity(new KnowledgeEntity(e.Id, e.Type, e.Name, [.. e.Aliases], e.Url, e.Status, e.CheckedAt), e.CreatedAt))],
+                    .Select(e => new VaultEntity(new KnowledgeEntity(e.Id, e.Type, e.Name, [.. e.Aliases.Order(StringComparer.Ordinal)], e.Url, e.Status, e.CheckedAt), e.CreatedAt))],
                 [.. links.Where(l => l.Owner == owner).Select(l => l.Link)]);
         }
     }

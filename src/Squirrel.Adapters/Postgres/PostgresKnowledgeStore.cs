@@ -457,11 +457,14 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
     public async Task<KnowledgeGraph> ReadGraphAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        var rows = await Entities(db, owner).AsNoTracking().Where(e => e.MergedInto == null).ToListAsync(cancellationToken);
+        var current = Entities(db, owner).AsNoTracking().Where(e => e.MergedInto == null);
+        var rows = await current.ToListAsync(cancellationToken);
+        var aliases = (await db.EntityAliases.AsNoTracking().Where(a => current.Any(e => e.Id == a.EntityId)).ToListAsync(cancellationToken))
+            .ToLookup(a => a.EntityId, a => a.Alias);
         var entities = new List<VaultEntity>();
         foreach (var e in rows)
         {
-            entities.Add(new VaultEntity(new KnowledgeEntity(e.Id, e.Type, e.Name, [], e.Url, e.Status,
+            entities.Add(new VaultEntity(new KnowledgeEntity(e.Id, e.Type, e.Name, [.. aliases[e.Id].Order(StringComparer.Ordinal)], e.Url, e.Status,
                 e.CheckedAt is { } at ? CaptureValidator.FormatTimestamp(at) : null), e.CreatedAt));
         }
 

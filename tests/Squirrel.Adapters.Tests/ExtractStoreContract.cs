@@ -68,6 +68,20 @@ public abstract class ExtractStoreContract
     }
 
     [Fact]
+    public async Task The_entries_of_many_items_come_in_one_read_by_item()
+    {
+        await StartAsync();
+        await ReplaceAsync("a", "zebra", 1, Entry("z"));
+        await ReplaceAsync("a", "facts", 1, Entry("one"), Entry("two"));
+        await ReplaceAsync("b", "facts", 1, Entry("of b"));
+
+        var found = await Store.ListManyAsync(["a", "missing"], Ct);
+
+        Assert.Equal("a", Assert.Single(found).Key);
+        Assert.Equal(await Store.ListAsync("a", Ct), found["a"]);
+    }
+
+    [Fact]
     public async Task A_deleted_item_takes_its_entries_and_gets_no_new_ones()
     {
         await StartAsync();

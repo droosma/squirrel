@@ -36,4 +36,6 @@ public interface IExtractStore
 
     /// <summary>The entries of every kind of the item, by kind and position.</summary>
     Task<IReadOnlyList<StoredExtract>> ListAsync(string itemId, CancellationToken ct);
+
+    Task<IReadOnlyDictionary<string, IReadOnlyList<StoredExtract>>> ListManyAsync(IReadOnlyCollection<string> itemIds, CancellationToken ct);
 }

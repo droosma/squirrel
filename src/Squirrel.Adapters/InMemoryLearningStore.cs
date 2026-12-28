@@ -176,24 +176,14 @@ public sealed class InMemoryLearningStore : ILearningStore
         });
 
     public Task<LearningDetail?> GetAsync(KnowledgeOwner owner, string id, CancellationToken ct) =>
-        Locked<LearningDetail?>(_ =>
-        {
-            if (Find(owner, id) is not { } learning)
-            {
-                return null;
-            }
+        Locked<LearningDetail?>(_ => Find(owner, id) is { } learning ? ToDetail(learning, Mentions(owner)) : null);
 
+    public Task<IReadOnlyList<LearningDetail>> ListDetailsAsync(KnowledgeOwner owner, CancellationToken ct) =>
+        Locked<IReadOnlyList<LearningDetail>>(_ =>
+        {
             var mentions = Mentions(owner);
-            var sources = learning.Sources.Values
-                .OrderBy(s => s.ItemId != learning.TextItemId).ThenByDescending(s => s.AddedAt).ThenBy(s => s.ItemId, StringComparer.Ordinal)
-                .Select(s => new LearningSource(s.ItemId, s.Text, s.Quote, s.ItemId == learning.TextItemId,
-                    learning.Sources.Keys.Where(other => mentions.Contains((s.ItemId, other))).Order(StringComparer.Ordinal).FirstOrDefault()))
-                .ToList();
-            var asks = pairs.Where(p => !p.Value.Different && p.Key.Has(id))
-                .Select(p => (Other: p.Key.Other(id), p.Value.Differs)).OrderBy(p => p.Other, StringComparer.Ordinal)
-                .Select(p => new LearningAsk(p.Other, learnings[p.Other].Text, learnings[p.Other].Why, p.Differs))
-                .ToList();
-            return new LearningDetail(ToLearning(learning, mentions), sources, asks);
+            return Owned(owner).OrderByDescending(l => l.CreatedAt, StringComparer.Ordinal).ThenBy(l => l.Id, StringComparer.Ordinal)
+                .Select(l => ToDetail(l, mentions)).ToList();
         });
 
     public Task<Learning?> SetDoneAsync(KnowledgeOwner owner, string id, bool done, CancellationToken ct) =>
@@ -430,6 +420,20 @@ public sealed class InMemoryLearningStore : ILearningStore
     private bool IsDifferent(string a, string b) => pairs.TryGetValue(Pair.Of(a, b), out var pair) && pair.Different;
 
     private IEnumerable<Data> Owned(KnowledgeOwner owner) => learnings.Values.Where(l => l.Owner == owner);
+
+    private LearningDetail ToDetail(Data learning, HashSet<(string From, string To)> mentions)
+    {
+        var sources = learning.Sources.Values
+            .OrderBy(s => s.ItemId != learning.TextItemId).ThenByDescending(s => s.AddedAt).ThenBy(s => s.ItemId, StringComparer.Ordinal)
+            .Select(s => new LearningSource(s.ItemId, s.Text, s.Quote, s.ItemId == learning.TextItemId,
+                learning.Sources.Keys.Where(other => mentions.Contains((s.ItemId, other))).Order(StringComparer.Ordinal).FirstOrDefault()))
+            .ToList();
+        var asks = pairs.Where(p => !p.Value.Different && p.Key.Has(learning.Id))
+            .Select(p => (Other: p.Key.Other(learning.Id), p.Value.Differs)).OrderBy(p => p.Other, StringComparer.Ordinal)
+            .Select(p => new LearningAsk(p.Other, learnings[p.Other].Text, learnings[p.Other].Why, p.Differs))
+            .ToList();
+        return new LearningDetail(ToLearning(learning, mentions), sources, asks);
+    }
 
     private Data? Find(KnowledgeOwner owner, string id) => learnings.TryGetValue(id, out var data) && data.Owner == owner ? data : null;
 

@@ -60,7 +60,7 @@ public sealed class PostgresProcessingQueue(IDbContextFactory<SquirrelDbContext>
     public async Task<bool> HasWaitingAsync(string kind, string itemId, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        return await db.QueueJobs.AnyAsync(j => j.PoisonedAt == null && j.LeaseToken == null && j.Kind == kind && j.ItemId == itemId, cancellationToken);
+        return await db.QueueJobs.AnyAsync(j => j.PoisonedAt == null && (j.LeaseToken == null || j.VisibleAt <= DateTimeOffset.UtcNow) && j.Kind == kind && j.ItemId == itemId, cancellationToken);
     }
 
     public async Task<bool> IsEmptyExceptAsync(IReadOnlyList<string?> lanes, string exceptKind, CancellationToken cancellationToken)

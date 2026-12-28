@@ -481,6 +481,101 @@ public class VaultSyncJobTests(ITestOutputHelper output)
         Assert.Equal(["A link", "Squirrel"], w.Names());
     }
 
+    private static void FailUploads(World w, params string[] names) =>
+        w.Cloud.Instead = call => call.Method == HttpMethod.Put
+            && names.Any(n => Uri.UnescapeDataString(call.Address.AbsolutePath).Contains($"/{n}.md", StringComparison.Ordinal))
+                ? FakeMicrosoft.Error(System.Net.HttpStatusCode.InternalServerError, "x")
+                : null;
+
+    private static async Task<World> LinksAsync(int count)
+    {
+        var w = await WorldAsync();
+        for (var i = 0; i < count; i++)
+        {
+            await w.ItemAsync($"item-{i:000}", $"Link {i:000}", minute: i);
+        }
+
+        return w;
+    }
+
+    [Theory]
+    [InlineData(new[] { 7, 6, 4, 3 }, new[] { 0, 1, 2, 5 }, true)]
+    [InlineData(new[] { 6, 5, 4 }, new[] { 7 }, false)]
+    public async Task A_note_out_of_reach_is_left_and_3_in_a_row_stop_the_run(int[] failing, int[] written, bool home)
+    {
+        var w = await LinksAsync(8);
+        FailUploads(w, [.. failing.Select(i => $"Link {i:000}")]);
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal([.. written.Select(i => $"Link {i:000}"), .. home ? ["Squirrel"] : Array.Empty<string>()], w.Names());
+        Assert.Equal((VaultTrouble.OutOfReach, 9 - w.Names().Length), (connection.Trouble, connection.Waiting));
+    }
+
+    [Fact]
+    public async Task A_note_out_of_reach_does_not_stop_the_next_run_of_a_full_one()
+    {
+        var w = await LinksAsync(VaultSyncJob.MaxWrites + 5);
+        FailUploads(w, $"Link {VaultSyncJob.MaxWrites + 4:000}");
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal(VaultTrouble.OutOfReach, connection.Trouble);
+        Assert.Equal(VaultSyncJob.MaxWrites, w.Names().Length);
+        Assert.True(await w.Queue.HasWaitingAsync(JobKinds.VaultSync, JobKinds.VaultSyncItemId(Me), Ct));
+    }
+
+    [Fact]
+    public async Task A_note_that_goes_between_the_read_and_the_replace_is_not_there()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "A link");
+        await w.RunAsync();
+        await w.NoteAsync("a", "new note");
+        var id = w.File("A link")!.Id;
+        w.Cloud.Instead = call =>
+        {
+            if (call.Method == HttpMethod.Put && call.IfMatch is not null && call.Address.AbsolutePath.Contains(Uri.EscapeDataString(id))
+                && w.Cloud.Entries.Any(e => e.Id == id))
+            {
+                w.Cloud.Remove(id);
+                return FakeMicrosoft.Error(System.Net.HttpStatusCode.NotFound, "itemNotFound");
+            }
+
+            return null;
+        };
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal((null, 0), (connection.Trouble, connection.Waiting));
+        Assert.Contains("> new note", w.Text("A link"));
+    }
+
+    [Fact]
+    public async Task A_note_that_goes_between_the_read_and_the_delete_leaves_the_list()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "A link");
+        await w.RunAsync();
+        await w.DeleteItemAsync("a");
+        var id = w.File("A link")!.Id;
+        w.Cloud.Instead = call =>
+        {
+            if (call.Method == HttpMethod.Delete)
+            {
+                w.Cloud.Remove(id);
+                return FakeMicrosoft.Error(System.Net.HttpStatusCode.NotFound, "itemNotFound");
+            }
+
+            return null;
+        };
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal((null, 0), (connection.Trouble, connection.Waiting));
+        Assert.DoesNotContain(await w.Vault.ListNotesAsync(Me, "tenant:1", Ct), r => r.Name == "A link");
+    }
+
     [Fact]
     public async Task One_user_who_is_signed_out_does_not_stop_another_user()
     {

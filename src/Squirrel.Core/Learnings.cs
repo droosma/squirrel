@@ -59,6 +59,8 @@ public interface ILearningStore
 
     Task<LearningDetail?> GetAsync(KnowledgeOwner owner, string id, CancellationToken ct);
 
+    Task<IReadOnlyList<LearningDetail>> ListDetailsAsync(KnowledgeOwner owner, CancellationToken ct);
+
     Task<Learning?> SetDoneAsync(KnowledgeOwner owner, string id, bool done, CancellationToken ct);
 
     Task<SplitResult> SplitAsync(KnowledgeOwner owner, string id, string itemId, CancellationToken ct);

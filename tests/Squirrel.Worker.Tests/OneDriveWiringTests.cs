@@ -27,6 +27,21 @@ public class OneDriveWiringTests
         Assert.False(handler.UseProxy);
     }
 
+    [Theory]
+    [InlineData("InMemory", true)]
+    [InlineData("StorageQueue", false)]
+    public void The_notes_are_synced_only_with_a_queue_that_answers_questions_about_jobs(string queue, bool synced)
+    {
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Store:Provider"] = "InMemory", ["Queue:Provider"] = queue });
+        builder.Services.AddLogging();
+        builder.Services.AddSquirrelStorage(builder.Configuration);
+        builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
+
+        Assert.Equal(synced, builder.Services.Any(s => s.ImplementationType == typeof(VaultSyncSchedule)));
+        Assert.Equal(synced, builder.Services.Any(s => s.ImplementationType == typeof(VaultSyncJob)));
+    }
+
     [Fact]
     public async Task The_worker_queues_the_notes_of_each_connected_user_once_and_runs_the_job()
     {
