@@ -238,6 +238,9 @@ public sealed class UserAccessTests
 
         public bool FailLogin { get; set; }
 
+        /// <summary>Answers in place of the store when a login is added.</summary>
+        public Func<Task<LoginChange>>? OnAddLogin { get; set; }
+
         public async Task<IReadOnlyList<AppUser>> ListAsync(CancellationToken ct)
         {
             if (Hang)
@@ -256,7 +259,7 @@ public sealed class UserAccessTests
         public Task<IReadOnlyList<UserLogin>> AllAsync(IReadOnlySet<string> on, CancellationToken ct) => Logins.AllAsync(on, ct);
         public Task SetNameAsync(string provider, string loginId, string name, CancellationToken ct) => Logins.SetNameAsync(provider, loginId, name, ct);
         public Task<IReadOnlyList<UserLogin>> ListAsync(ItemOwner user, IReadOnlySet<string> on, CancellationToken ct) => Logins.ListAsync(user, on, ct);
-        public Task<LoginChange> AddAsync(UserLogin login, CancellationToken ct) => Logins.AddAsync(login, ct);
+        public Task<LoginChange> AddAsync(UserLogin login, CancellationToken ct) => OnAddLogin?.Invoke() ?? Logins.AddAsync(login, ct);
         public Task<LoginChange> RemoveAsync(ItemOwner user, string provider, IReadOnlySet<string> on, CancellationToken ct) =>
             Logins.RemoveAsync(user, provider, on, ct);
         public Task<int> SeedAsync(IReadOnlyList<AppUser> users, CancellationToken ct) => inner.SeedAsync(users, ct);

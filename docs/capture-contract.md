@@ -1461,7 +1461,7 @@ In the table below, an account that signs in as its own user by rule 4 of "Sign-
 
 | `result` | When | What happens |
 |---|---|---|
-| `added` | The account is no login and has no user; or it is a removed login of the caller; or a removed login of another user that is not its first one and is not held; or it has a user with status `requested` that owns no data | The login points to the caller. The request row, when there is one, goes. |
+| `added` | The account is no login and has no user; or it is a removed login of the caller; or a removed login of another user that is not its first one and is not held; or it has a user with status `requested` that owns no data | The login points to the caller. The request row, when there is one, goes. When the login cannot be stored, the request row stays. |
 | `unchanged` | The account is a login of the caller already | Nothing |
 | `offer` | The account is a login of another user, also the key of another user without a stored login | No login moves. The server makes an offer to merge. |
 | `not-allowed` | That other user is `blocked` or `declined`; or the account is a removed first login of another user; or it is a held login of another user, also when it has its own user | No login moves and there is no offer. |
@@ -1494,7 +1494,7 @@ An offer to merge says that the caller signed in with an account of another user
 
 Brings the other user into the caller. It cannot be undone. What moves: `docs/pipeline-contract.md`, "Merge two users". It moves everything or nothing. The role of the caller becomes `admin` when one of the two is admin. So when the admin is the one that is merged, the caller becomes admin, and also the instance owner when the other user was that. The user row of the other user goes, and its logins point to the caller. For a provider of which the caller has a login, the login of the other user is stored as removed. A session of a login that moved is a session of the caller from the next request.
 
-The host refuses the requests of the other user from the start of the merge, and lets the ones that run end first. So nothing is written for that user after the merge.
+The host refuses the requests of the other user from the start of the merge, and lets the ones that run end first. So nothing is written for that user after the merge. When they have ended, the host checks the offer again, and answers as in the table when it can no longer be merged.
 
 | Status | When | Body |
 |---|---|---|

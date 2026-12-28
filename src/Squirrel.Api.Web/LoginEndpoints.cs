@@ -152,6 +152,13 @@ public sealed class LoginEndpoints(IUserLogins logins, IUserStore store, IUserDa
             }
 
             using var closed = await requests.CloseAsync(offer.Other, ct);
+            // The wait can be long: the offer can be replaced, and the other user blocked or changed.
+            var (current, changed) = await ReadOfferAsync(session, ct);
+            if (current?.Other != offer.Other)
+            {
+                return changed ?? Error(404, "no-offer", "There is no offer to merge.");
+            }
+
             var counts = await data.CountAsync(offer.Other, session.User, ct);
             try
             {
@@ -274,6 +281,7 @@ public sealed class LoginEndpoints(IUserLogins logins, IUserStore store, IUserDa
                 return NotAllowed(session);
             }
 
+            AppUser? request = null;
             if (found is not null && found.User != session.User)
             {
                 if (await HasLoginOfAsync(session.User, account.Provider, on, ct))
@@ -304,10 +312,25 @@ public sealed class LoginEndpoints(IUserLogins logins, IUserStore store, IUserDa
                     }
 
                     await store.DeleteAsync(other.Provider, other.UserId, ct);
+                    request = other;
                 }
             }
 
-            switch (await logins.AddAsync(new UserLogin(account.Provider, account.UserId, session.User, name, time.GetUtcNow(), false), ct))
+            var change = LoginChange.NotFound;
+            try
+            {
+                change = await logins.AddAsync(new UserLogin(account.Provider, account.UserId, session.User, name, time.GetUtcNow(), false), ct);
+            }
+            finally
+            {
+                if (change != LoginChange.Done && request is not null)
+                {
+                    await store.AddAsync(request, ct);
+                    await access.ReloadAsync(ct);
+                }
+            }
+
+            switch (change)
             {
                 case LoginChange.Done:
                     await access.ReloadAsync(ct);

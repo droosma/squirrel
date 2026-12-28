@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -123,6 +124,24 @@ public sealed class LoginRouteTests : LoginHost
     }
 
     [Fact]
+    public async Task A_login_that_is_stored_for_another_user_cannot_be_removed()
+    {
+        var host = Host();
+        await Reload(host);
+        await AddLogin(host, "github", "88");
+        await AddUser(host, Other);
+        var second = new ItemOwner("aad", "their");
+        Assert.Equal(LoginChange.Done, await store.AddAsync(new UserLogin(second.Provider, second.UserId, Other, null, time.GetUtcNow(), false), default));
+        await Reload(host);
+        var them = SignedInNow(host, Other, second);
+
+        var listed = JsonDocument.Parse(await them.GetStringAsync("/api/logins")).RootElement.GetProperty("logins").EnumerateArray();
+
+        Assert.False(listed.Single(l => l.GetProperty("provider").GetString() == "github").GetProperty("removable").GetBoolean());
+        await AssertError(them.DeleteAsync("/api/logins/github"), HttpStatusCode.Conflict, "not-allowed");
+    }
+
+    [Fact]
     public async Task Removing_the_login_of_the_session_refuses_its_next_request()
     {
         var host = Host();
@@ -228,13 +247,15 @@ public sealed class LoginRouteTests : LoginHost
     }
 
     /// <summary>Another session of the own login of the user, with the time of its sign-in.</summary>
-    private HttpClient SignedInNow(WebApplicationFactory<Program> host)
+    private HttpClient SignedInNow(WebApplicationFactory<Program> host) => SignedInNow(host, Me, Me);
+
+    private HttpClient SignedInNow(WebApplicationFactory<Program> host, ItemOwner user, ItemOwner login)
     {
-        var principal = SquirrelAuth.Principal(Me.Provider, Me.UserId, "new");
+        var principal = SquirrelAuth.Principal(user.Provider, user.UserId, "new");
         ((ClaimsIdentity)principal.Identity!).AddClaims(
         [
-            new Claim("squirrel/login-provider", Me.Provider),
-            new Claim("squirrel/login-uid", Me.UserId),
+            new Claim("squirrel/login-provider", login.Provider),
+            new Claim("squirrel/login-uid", login.UserId),
             new Claim("squirrel/signed-in", time.GetUtcNow().UtcTicks.ToString(CultureInfo.InvariantCulture)),
         ]);
         var options = CookieOptions(host);
@@ -303,6 +324,46 @@ public sealed class LoginRouteTests : LoginHost
 
         Assert.Equal([Me.UserId], (await store.ListAsync(default)).Select(u => u.UserId));
         Assert.True(await IsLoginOf("88", Me));
+    }
+
+    [Fact]
+    public async Task The_account_of_an_access_request_with_data_is_offered_and_the_request_stays()
+    {
+        var host = Merging();
+        await Reload(host);
+        await AddUser(host, Other);
+        var (other, _) = await SignInWithCookie(host, "88");
+        Assert.Equal(HttpStatusCode.Created, (await Capture(other, "a2b3c4d5-0000-4000-8000-000000000004", "https://example.com/a")).StatusCode);
+        Assert.Equal(UserChange.Done, await store.SetStatusAsync("github", "88", UserStatus.Requested, default));
+        await Reload(host);
+
+        Assert.Equal(Landing("offer"), await Add(Own(host), "88"));
+
+        Assert.Contains(await store.ListAsync(default), u => u.UserId == "88" && u.Status == UserStatus.Requested);
+        Assert.Equal(1, (await host.Services.GetRequiredService<IUserDataStore>().CountAsync(Other, Me, default)).Items);
+    }
+
+    [Theory]
+    [InlineData(true, "failed")]
+    [InlineData(false, "has-provider")]
+    public async Task An_access_request_comes_back_when_its_login_cannot_be_added(bool throws, string result)
+    {
+        var host = Host();
+        await Reload(host);
+        await AddUser(host, Other, status: UserStatus.Requested);
+        var me = Own(host);
+        var state = await Challenge(me, await Ticket(me));
+        store.OnAddLogin = async () =>
+        {
+            // A refresh that runs between the delete of the request and the add.
+            await Reload(host);
+            return throws ? throw new InvalidOperationException("login store down") : LoginChange.HasProvider;
+        };
+
+        Assert.Equal(Landing(result), await Return(me, state, "88"));
+
+        Assert.Contains(await store.ListAsync(default), u => u.UserId == "88" && u.Status == UserStatus.Requested);
+        Assert.Equal("user-88", host.Services.GetRequiredService<UserAccess>().StoredLogin(new CallerIdentity("github", "88", null)));
     }
 
     [Theory]
@@ -415,6 +476,44 @@ public sealed class LoginRouteTests : LoginHost
         Assert.Equal(HttpStatusCode.Created, (await running).StatusCode);
         Assert.Equal((HttpStatusCode.OK, """{"items":1}"""), await Answer(merge));
         Assert.Contains("example.com/slow", await me.GetStringAsync("/api/captures"));
+    }
+
+    [Theory]
+    [InlineData(true, HttpStatusCode.Conflict, "not-allowed")]
+    [InlineData(false, HttpStatusCode.NotFound, "no-offer")]
+    public async Task A_merge_checks_the_offer_again_after_the_wait(bool block, HttpStatusCode status, string error)
+    {
+        var host = Merging();
+        await Reload(host);
+        await AddUser(host, Other);
+        await AddUser(host, new ItemOwner("github", "89"));
+        var me = Own(host);
+        var (other, _) = await SignInWithCookie(host, "88");
+        Assert.Equal(Landing("offer"), await Add(me, "88"));
+        var body = new SlowContent("""{"schemaVersion":2,"id":"a2b3c4d5-0000-4000-8000-000000000005","url":"https://example.com/slow","capturedAt":"2026-12-28T11:00:00.000Z","client":"pwa/1"}""");
+        var running = other.PostAsync("/api/captures", body);
+        await body.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var merge = me.PostAsync("/api/logins/merge", null);
+        using var limit = new CancellationTokenSource(10000);
+        while ((await other.GetAsync("/api/tags", limit.Token)).StatusCode != HttpStatusCode.Forbidden)
+        {
+            await Task.Delay(20, limit.Token);
+        }
+
+        if (block)
+        {
+            Assert.Equal(UserChange.Done, await store.SetStatusAsync("github", "88", UserStatus.Blocked, default));
+        }
+        else
+        {
+            Assert.Equal(Landing("offer"), await Add(me, "89"));
+        }
+
+        body.Finish.SetResult();
+        Assert.Equal(HttpStatusCode.Created, (await running).StatusCode);
+
+        await AssertError(merge, status, error);
+        Assert.Equal(3, (await store.ListAsync(default)).Count);
     }
 
     [Fact]
