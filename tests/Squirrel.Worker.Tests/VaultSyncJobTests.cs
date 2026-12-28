@@ -330,6 +330,44 @@ public class VaultSyncJobTests(ITestOutputHelper output)
         Assert.Equal("only my text\n", w.Text("Mine now"));
     }
 
+    [Theory]
+    [InlineData("First link>Same", "First learning>Same")]
+    [InlineData("First link>First learning")]
+    [InlineData("First link>Second link", "Second link>First learning")]
+    public async Task A_new_name_that_two_notes_would_share_is_not_stored(params string[] renames)
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "First link", minute: 1);
+        await w.ItemAsync("b", "Second link", minute: 2);
+        await w.LearnAsync("a", "First learning");
+        await w.RunAsync();
+        string[] stored = ["First link", "First learning", "Second link"];
+        var ids = stored.ToDictionary(n => n, n => w.File(n)!.Id);
+        foreach (var name in stored)
+        {
+            w.Write(name, $"Own words of {name}.");
+        }
+
+        foreach (var rename in renames.Select(r => r.Split('>')))
+        {
+            var file = w.Cloud.Entries.Single(e => e.Id == ids[rename[0]]);
+            w.Cloud.Entries[w.Cloud.Entries.IndexOf(file)] = file with { Name = $"{rename[1]}.md" };
+        }
+
+        await w.ItemAsync("c", "Third link", minute: 3);
+        var connection = await w.RunAsync();
+
+        Assert.Equal((null, 0), (connection.Trouble, connection.Waiting));
+        Assert.NotNull(w.File("Third link"));
+        var rows = await w.Vault.ListNotesAsync(Me, "tenant:1", Ct);
+        foreach (var name in stored)
+        {
+            Assert.Equal(name, rows.Single(r => r.ItemId == ids[name]).Name);
+            Assert.Contains(VaultNote.Line, Encoding.UTF8.GetString(w.Cloud.Entries.Single(e => e.Id == ids[name]).Content));
+            Assert.Contains($"Own words of {name}.", Encoding.UTF8.GetString(w.Cloud.Entries.Single(e => e.Id == ids[name]).Content));
+        }
+    }
+
     [Fact]
     public async Task A_new_format_renews_all_notes_and_keeps_all_own_text()
     {
