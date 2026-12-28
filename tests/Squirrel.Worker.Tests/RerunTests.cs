@@ -526,7 +526,7 @@ public partial class RerunTests : IAsyncLifetime
         var connection = (await vault.GetConnectionAsync(owner, CancellationToken.None))!;
         Assert.Equal((null, 0), (connection.Trouble, connection.Waiting));
         var rows = await vault.ListNotesAsync(owner, connection.AccountId, CancellationToken.None);
-        return rows.Where(r => r.Node.Type is VaultNodeTypes.Link or VaultNodeTypes.Learning or VaultNodeTypes.Topic)
+        return rows.Where(r => r.Node.Type is VaultNodes.Link or VaultNodes.Learning or VaultNodes.Topic)
             .ToDictionary(r => r.Node.Type, r =>
             {
                 var file = Assert.Single(cloud.Entries, e => e.Id == r.ItemId);
@@ -546,7 +546,7 @@ public partial class RerunTests : IAsyncLifetime
         await SaveAsync(ReelOne);
         var before = await NotesAsync();
         Assert.Equal(("Gates", Rules, "agent-gate"),
-            (before[VaultNodeTypes.Link].Name, before[VaultNodeTypes.Learning].Name, before[VaultNodeTypes.Topic].Name));
+            (before[VaultNodes.Link].Name, before[VaultNodes.Learning].Name, before[VaultNodes.Topic].Name));
 
         claude.Title = "Code holds the gate";
         claude.Learnings["REEL-ONE"] = [NewRules];
@@ -556,10 +556,10 @@ public partial class RerunTests : IAsyncLifetime
         var after = await NotesAsync();
 
         Assert.Equal(before.ToDictionary(n => n.Key, n => (n.Value.Name, n.Value.Id)), after.ToDictionary(n => n.Key, n => (n.Value.Name, n.Value.Id)));
-        Assert.Contains($"[[{Rules}]]", after[VaultNodeTypes.Link].Text);
-        Assert.Contains("\naliases: [\"Code holds the gate\"]\n", after[VaultNodeTypes.Link].Text);
-        Assert.Contains($"\naliases: [\"{NewRules}\"]\n", after[VaultNodeTypes.Learning].Text);
-        Assert.Contains("\naliases: []\n", after[VaultNodeTypes.Topic].Text);
+        Assert.Contains($"[[{Rules}]]", after[VaultNodes.Link].Text);
+        Assert.Contains("\naliases: [\"Code holds the gate\"]\n", after[VaultNodes.Link].Text);
+        Assert.Contains($"\naliases: [\"{NewRules}\"]\n", after[VaultNodes.Learning].Text);
+        Assert.Contains("\naliases: []\n", after[VaultNodes.Topic].Text);
     }
 
     private async Task<(string Reel, string Path)> ResearchAsync()
