@@ -292,7 +292,7 @@ public abstract class UserDataStoreContract
     }
 
     [Fact]
-    public async Task A_merge_clears_the_format_of_a_note_that_is_not_there()
+    public async Task A_merge_clears_the_format_of_each_moved_note()
     {
         var stores = await EmptyStoresAsync();
         await ConnectAsync(stores, Gone, "account", Written(VaultNodes.Link, "a", "Alpha") with { NotThere = true },
@@ -300,7 +300,26 @@ public abstract class UserDataStoreContract
 
         await stores.UserData.MergeAsync(Gone, Stays, Ct);
 
-        Assert.Equal([0, 1], (await stores.Vault.ListNotesAsync(Stays, "account", Ct)).Select(n => n.Format));
+        Assert.Equal([0, 0], (await stores.Vault.ListNotesAsync(Stays, "account", Ct)).Select(n => n.Format));
+    }
+
+    [Fact]
+    public async Task A_merge_gives_a_moved_note_the_next_free_id()
+    {
+        var stores = await EmptyStoresAsync();
+        await ConnectAsync(stores, Stays, "account", Written(VaultNodes.Home, VaultNodes.Home, "Squirrel"),
+            Written(VaultNodes.Home, "home@github:1", "Old"), Written(VaultNodes.Home, "home@github:1:2", "Older"));
+        await ConnectAsync(stores, Gone, "account", Written(VaultNodes.Home, VaultNodes.Home, "Newest"));
+
+        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+
+        Assert.Equal(new (string, string, string, string?)[]
+        {
+            (VaultNodes.Home, VaultNodes.Home, "Squirrel", null),
+            (VaultNodes.Home, "home@github:1", "Old", null),
+            (VaultNodes.Home, "home@github:1:2", "Older", null),
+            (VaultNodes.Home, "home@github:1:3", "Newest", null),
+        }.Order(), await ListAsync(stores, Stays, "account"));
     }
 
     [Fact]

@@ -611,7 +611,12 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             var changed = rows.Values
                 .Where(r => !IsDue(plan, r.Node, r)
                     && (r.Format != VaultWriter.FormatVersion || (r.LookedSinceGone && plan.Notes.ContainsKey(r.Node))))
-                .Select(r => r with { Format = VaultWriter.FormatVersion, LookedSinceGone = r.LookedSinceGone && !plan.Notes.ContainsKey(r.Node) })
+                .Select(r => r with
+                {
+                    Written = r.Format != VaultWriter.FormatVersion && r.Written is not null ? plan.Hashes.GetValueOrDefault(r.Node) ?? r.Written : r.Written,
+                    Format = VaultWriter.FormatVersion,
+                    LookedSinceGone = r.LookedSinceGone && !plan.Notes.ContainsKey(r.Node),
+                })
                 .ToList();
             var lost = rows.Values.Where(r => r.NotThere && r.Sending is null && !plan.Notes.ContainsKey(r.Node)).Select(r => r.Node).ToList();
             changed.RemoveAll(r => lost.Contains(r.Node));
