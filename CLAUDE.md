@@ -2,6 +2,8 @@
 
 Read `HANDOFF.md` (if present), then `DESIGN.md`, `PROGRESS.md`, `docs/capture-contract.md` (client API) and `docs/pipeline-contract.md` (queue, steps, artifacts) before you change code.
 
+Before you change a prompt or add a kind of extract, read `docs/extraction.md`.
+
 ## Architecture rules
 
 - Business logic (Core, pipeline handlers, contract, PWA) must not depend on a deployment target. Target differences live only in hosts, adapters selected by configuration, and infrastructure code (DESIGN.md D24–D28).
