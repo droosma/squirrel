@@ -102,11 +102,11 @@ internal static partial class VaultText
     {
         var result = new StringBuilder();
         var gap = false;
-        foreach (var rune in tag.Normalize(NormalizationForm.FormC).EnumerateRunes())
+        foreach (var rune in string.Concat(VaultNames.Runes(tag)).Normalize(NormalizationForm.FormC).EnumerateRunes())
         {
             var category = Rune.GetUnicodeCategory(rune);
-            if (Rune.IsLetter(rune) || Rune.IsNumber(rune) || rune.Value is '_' or '/'
-                || category is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark)
+            var mark = category is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
+            if (Rune.IsLetter(rune) || Rune.IsNumber(rune) || rune.Value is '_' or '/' || (mark && result.Length > 0 && !gap))
             {
                 if (gap && result.Length > 0)
                 {

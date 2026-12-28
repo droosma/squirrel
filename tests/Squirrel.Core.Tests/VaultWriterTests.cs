@@ -199,11 +199,70 @@ public sealed partial class VaultWriterTests
     [InlineData("null", "\"null\"")]
     [InlineData("e\u0301te\u0301", "été")]
     [InlineData("!!", "")]
+    [InlineData("travel \u2708\uFE0F", "travel")]
+    [InlineData("\u2764\uFE0F recipes", "recipes")]
+    [InlineData("\u2764\uFE0F", "")]
     public void Tags_are_as_Obsidian_accepts_them(string tag, string expected)
     {
         var part = Note(VaultWriter.Write(Graph([Item("a", "A", tags: [tag, tag])]), NoNames), "a").OwnPart;
 
         Assert.Contains($"\ntags: [{expected}]\n", part);
+    }
+
+    [Fact]
+    public void A_lone_surrogate_in_a_tag_is_removed()
+    {
+        var part = Note(VaultWriter.Write(Graph([Item("a", "A", tags: ["tra\uD800vel", "\uDC00"])]), NoNames), "a").OwnPart;
+
+        Assert.Contains("\ntags: [travel]\n", part);
+    }
+
+    [Fact]
+    public void The_start_page_does_not_take_a_reserved_name()
+    {
+        var kept = new Dictionary<string, string> { ["foreign/1"] = "squirrel" };
+
+        var notes = VaultWriter.Write(Graph([Item("a", "Squirrel")]), kept);
+
+        Assert.Equal("Squirrel (2)", notes.Single(n => n.NodeType == VaultNodes.Home).Name);
+        Assert.Equal("Squirrel (3)", Note(notes, "a").Name);
+    }
+
+    [Fact]
+    public void White_space_around_a_title_gives_no_alias()
+    {
+        var part = Note(VaultWriter.Write(Graph([Item("a", "\n Foo \n")]), NoNames), "a").OwnPart;
+
+        Assert.Contains("title: \"Foo\"\n", part);
+        Assert.Contains("aliases: []", part);
+    }
+
+    [Fact]
+    public void A_link_without_a_title_is_named_by_its_url()
+    {
+        var item = Item("a", " ", url: "https://a.test/x");
+
+        var note = Note(VaultWriter.Write(Graph([item]), NoNames), "a");
+
+        Assert.Equal("https---a.test-x", note.Name);
+        Assert.Contains("title: \"https://a.test/x\"\n", note.OwnPart);
+        Assert.Contains("aliases: [\"https://a.test/x\"]", note.OwnPart);
+    }
+
+    [Fact]
+    public void Of_two_creators_the_first_by_name_is_the_creator_and_the_other_is_a_name()
+    {
+        var graph = Graph(
+            [Item("a", "A")],
+            entities: [Entity("z", "person", "Zed", createdAt: "2026-12-01T00:00:00Z"), Entity("b", "person", "Bea", createdAt: "2026-12-02T00:00:00Z")],
+            links: [Link("created-by", "a", "z"), Link("created-by", "a", "b")]);
+
+        var part = Note(VaultWriter.Write(graph, NoNames), "a").OwnPart;
+
+        Assert.Contains("creator: \"[[Bea]]\"\n", part);
+        Assert.Contains("names: [\"[[Zed]]\"]", part);
+        Assert.Contains("**Creator:** [[Bea]]", part);
+        Assert.Contains("**Names:** [[Zed]]", part);
     }
 
     private static VaultNote Note(IEnumerable<VaultNote> notes, string id) => notes.Single(n => n.NodeId == id);

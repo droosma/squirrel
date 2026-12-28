@@ -52,7 +52,7 @@ The name is made from the title of a link (`displayTitle`, else `title`, else `u
 7. An empty name is `Untitled`.
 8. When the part before the first dot is `CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9` or `LPT0` to `LPT9`, in any case, a `-` follows that part.
 
-Two names are equal when they are equal without regard to case (`StringComparer.OrdinalIgnoreCase`). A name that is taken gets ` (2)`, then ` (3)`, and so on. `Squirrel` is taken by the start page. Names that notes have already are taken first. New notes then get names folder by folder (`Links`, `Learnings`, `Topics`, `People`, `Names`), and in a folder the oldest node first (`capturedAt` of a link, else `created_at`), then by id. A new note also takes the next number while any folder of the vault (the folder of Squirrel and every folder under it) has a file of this name that Squirrel did not write, without regard to case.
+Two names are equal when they are equal without regard to case (`StringComparer.OrdinalIgnoreCase`). A name that is taken gets ` (2)`, then ` (3)`, and so on. `Squirrel` is taken by the start page; the start page is a note too, so it gets `Squirrel (2)` when the name is taken before it has one. Names that notes have already are taken first. New notes then get names folder by folder (`Links`, `Learnings`, `Topics`, `People`, `Names`), and in a folder the oldest node first (`capturedAt` of a link, else `created_at`), then by id. A new note also takes the next number while any folder of the vault (the folder of Squirrel and every folder under it) has a file of this name that Squirrel did not write, without regard to case.
 
 **The first name stays.** When the title, text or name of a node changes, its note keeps its name, so that links and the text of the user stay in place. `aliases` holds the present title, text or name (step 1 applied) when it differs from the name of the note without its number, also when only steps 2 to 8 made the difference. So a text that is cut or changed in the name is whole in the note. Else `aliases` is `[]`.
 
@@ -75,7 +75,7 @@ The text follows the properties without an empty line. Its blocks have one empty
 
 | Kind | Blocks, in order |
 |---|---|
-| `link` | The note of the user on the item as a quote (`> `); the summary, else `Not read yet.`; `## It talks about` (the items that this one mentions); `## Found through` (the items that mention this one); `## What you can learn` (`- [[learning]]: why`); the extract kinds; `**Creator:**`; `**Topics:**`; `**Names:**` (the entities with a note, without the creator of this item) |
+| `link` | The note of the user on the item as a quote (`> `); the summary, else `Not read yet.`; `## It talks about` (the items that this one mentions); `## Found through` (the items that mention this one); `## What you can learn` (`- [[learning]]: why`); the extract kinds; `**Creator:**`; `**Topics:**`; `**Names:**` (the entities with a note, without the creator of this item; of more than one creator, `**Creator:**` holds the first by name and the others are here) |
 | `learning` | `why`; `## How`; `## Who says it` (the original first, then by name; under a link its quote as `  > `, when there is one) |
 | `topic` | The digest; `## Links`; `## What they teach` (the learnings with a link in the topic, `- [[learning]] (n)`) |
 | `creator`, `name` | `## In your links` (the links that it made or that name it) |

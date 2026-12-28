@@ -104,7 +104,7 @@ public static class VaultWriter
         {
             var taken = new HashSet<string>(keptNames.Values, VaultNames.Comparer);
             var home = VaultNames.Key(VaultNodes.Home, VaultNodes.Home);
-            _names[home] = keptNames.GetValueOrDefault(home, VaultNames.Home);
+            _names[home] = keptNames.GetValueOrDefault(home) ?? VaultNames.Take(VaultNames.Home, taken);
             taken.Add(VaultNames.Home);
             var oldestFirst = _nodes.OrderBy(n => n.Rank).ThenBy(n => n.CreatedAt).ThenBy(n => n.Id, StringComparer.Ordinal).ToList();
             _nodes.Clear();
@@ -157,7 +157,7 @@ public static class VaultWriter
             List<INoteSection> sections =
             [
                 new PropertySection(
-                    Text("title", VaultNames.OneLine(Heading(item))),
+                    Text("title", VaultNames.OneLine(Heading(item)).Trim()),
                     Text("url", item.Url),
                     new NoteProperty("kind", item.SourceType),
                     new NoteProperty("saved", Time(item.CapturedAt).UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
@@ -271,7 +271,7 @@ public static class VaultWriter
         private VaultNote Note(Node node, string squirrel, string title, IReadOnlyList<INoteSection> sections, string[]? order = null)
         {
             var name = NameOf(node.Type, node.Id);
-            var present = VaultNames.OneLine(title);
+            var present = VaultNames.OneLine(title).Trim();
             var differs = present.Length > 0 && present != name && present != VaultNames.WithoutNumber(name);
             var identity = new PropertySection(
                 new NoteProperty("aliases", VaultText.List(differs ? [VaultText.Quoted(present)] : [])),
