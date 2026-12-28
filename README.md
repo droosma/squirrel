@@ -417,6 +417,40 @@ Links that you saved before get their learnings by themselves, newest first, and
 
 The full rules are in [docs/pipeline-contract.md](docs/pipeline-contract.md), "Learnings", and the routes in [docs/capture-contract.md](docs/capture-contract.md).
 
+## Obsidian in OneDrive
+
+Squirrel can write what you saved as linked notes to your OneDrive, to open in Obsidian (self-hosted target with PostgreSQL only). Each user connects their own personal Microsoft account: open **Settings**, then **Connect** under **Obsidian in OneDrive**, and enter the code at Microsoft. The server needs a client id of a Microsoft app: a release carries one, and [deploy/proxmox/README.md](deploy/proxmox/README.md#onedrive) says how to use your own. The worker needs to serve the lane `knowledge` (`Worker:Lanes`).
+
+### What it writes
+
+| Folder | One note for |
+|---|---|
+| (top) `Squirrel.md` | The start page: what you hear most, the newest links, the topics |
+| `Links` | Each link, archived ones too: its address, title, tags, your note, the summary, facts and quotes, and links to the related notes |
+| `Learnings` | Each learning: why, how and who says it |
+| `Topics` | Each topic with a link in it |
+| `People` | Each creator |
+| `Names` | Each other person, project or thing that joins two links |
+
+Research and asks are not written. Only your own items are in your notes.
+
+A change in Squirrel reaches the notes within about five minutes, and **Write now** starts at once. A new link can wait up to 15 minutes for its learnings. The first write of a large collection takes longer.
+
+### Where
+
+The notes are in the folder of Squirrel in your OneDrive, under `Apps`. Settings shows its name. Open that folder as a vault in Obsidian, or move it into your vault. Squirrel asks only for access to its own folder (`Files.ReadWrite.AppFolder`), so it cannot reach the rest of your OneDrive. A note that you move out of the folder is no longer updated.
+
+### What stays yours
+
+- Each note has a line. What you write **below** it stays. What Squirrel writes above it is replaced at the next write, also your changes there. A tick in Obsidian does not reach Squirrel.
+- Remove the line, and the note is yours: Squirrel does not change or delete it.
+- You can rename a note, or move it inside the folder. Squirrel follows it.
+- Your own files in the folder are not changed. A new note takes another name.
+- When you delete a link, its note goes to the recycle bin of OneDrive. A note that you wrote in stays, with a line that says that Squirrel no longer has the link.
+- **Disconnect** removes the key from the server and stops the writes. The notes stay.
+
+Squirrel never reads a note to change its own data. The full rules are in [docs/vault-contract.md](docs/vault-contract.md).
+
 ## Reading queue
 
 The reading queue holds your new items until you mark them done (self-hosted target only). Each user has their own queue.
