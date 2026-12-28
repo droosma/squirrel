@@ -561,7 +561,9 @@ a.chip { display: inline-flex; align-items: center; min-height: 0; padding: 0.1r
 .settings #move .error:empty { margin: 0; }
 .settings #onedrive { overflow-wrap: anywhere; }
 .settings #onedrive p:empty { margin: 0; }
-.settings #onedrive .code { font: 600 2.25rem/1.3 ui-monospace, monospace; letter-spacing: 0.08em; user-select: all; }
+.settings #onedrive .code { font: 600 2.25rem/1.3 ui-monospace, monospace; letter-spacing: 0.08em; }
+.settings #onedrive-code { user-select: all; }
+.settings #onedrive-code-spelled { user-select: none; }
 .settings #onedrive summary, .settings #onedrive-open, .settings #onedrive-guide { display: inline-flex; align-items: center; min-height: 44px; }
 .settings #onedrive summary { display: list-item; line-height: 44px; cursor: pointer; }
 .settings #onedrive .actions button { min-height: 44px; }
