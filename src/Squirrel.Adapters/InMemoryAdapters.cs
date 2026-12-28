@@ -699,6 +699,9 @@ public sealed class InMemoryUserStore(TimeProvider time) : IUserStore, IUserLogi
     public Task<UserLogin?> FindAsync(string provider, string loginId, IReadOnlySet<string> on, CancellationToken ct) =>
         Logins(rules => rules.Find(provider, loginId, on));
 
+    public Task<UserLogin?> StoredAsync(string provider, string loginId, CancellationToken ct) =>
+        Logins(rules => rules.Stored(provider, loginId));
+
     public Task<IReadOnlyList<UserLogin>> AllAsync(IReadOnlySet<string> on, CancellationToken ct) => Logins(rules => rules.All(on));
 
     public Task SetNameAsync(string provider, string loginId, string name, CancellationToken ct) =>
