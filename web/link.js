@@ -69,6 +69,8 @@ async function show(item) {
     shared,
     creator && part(creator.heading, creator.cards),
   ].filter(Boolean));
+  const summary = $('link').querySelector('.summary');
+  if (summary && learningsOf(item)?.length) foldSummary(summary);
   heading.focus();
 
   const several = (learningsOf(item) ?? []).filter((l) => l.links > 1);
@@ -123,6 +125,29 @@ function summarySheet(item) {
   }
   actions.append(anchor(`/index.html?item=${encodeURIComponent(item.id)}&menu=1`, 'key quiet', 'More'));
   return el('section', 'item', summary ? el('p', 'summary', summary) : null, actions);
+}
+
+/** A summary of more than 5 lines is folded to 4 (learnings.css), so the learnings come sooner. The whole text stays in the page. */
+function foldSummary(summary) {
+  const more = el('button', 'link read-more');
+  more.type = 'button';
+  let open = false;
+  const measure = () => {
+    summary.classList.remove('folded');
+    const long = Math.round(summary.getBoundingClientRect().height / parseFloat(getComputedStyle(summary).lineHeight)) > 5;
+    summary.classList.toggle('folded', long && !open);
+    more.textContent = open ? 'Read less' : 'Read more';
+    more.setAttribute('aria-expanded', String(open));
+    if (!long) more.remove();
+    else if (!more.isConnected) summary.after(more);
+  };
+  more.addEventListener('click', () => {
+    open = !open;
+    measure();
+  });
+  addEventListener('resize', measure);
+  measure();
+  document.fonts.ready.then(measure);
 }
 
 function learningParts(item, scored) {

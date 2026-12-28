@@ -278,3 +278,105 @@ test('by day and by night, at 390 and 1280 px, the pages stay inside the window'
     }
   }
 });
+
+const sentence = 'Best practices moved from the prompt to your setup, because models now run for hours without you. ';
+const LONG = sentence.repeat(8).trim();
+const folding = () => p.evaluate(`(() => {
+  const s = document.querySelector('#link .summary');
+  const b = document.querySelector('#link .read-more');
+  return { lines: Math.round(s.getBoundingClientRect().height / parseFloat(getComputedStyle(s).lineHeight)), button: b && b.textContent, expanded: b && b.getAttribute('aria-expanded'), height: b && b.getBoundingClientRect().height };
+})()`);
+const whole = async () => {
+  const { lines, button } = await folding();
+  assert.equal(button, null);
+  assert.equal(await p.evaluate(`document.querySelector('#link .summary').matches('.folded')`), false);
+  return lines;
+};
+const settled = (button) => p.waitFor(`(document.querySelector('#link .read-more')?.textContent ?? null) === ${JSON.stringify(button)}`, { what: `the button ${button}` });
+const press = () => p.evaluate(`document.querySelector('#link .read-more').click()`);
+const summarise = (id, summary) => { mock.state.items.get(id).summary = summary; };
+
+test('a long summary is folded to 4 lines, opens and closes, and the learnings are on the first screen', async () => {
+  for (const id of ['blog', 'reel', 'fresh']) {
+    summarise(id, LONG);
+    await open(id);
+    await settled('Read more');
+    const folded = await folding();
+    assert.deepEqual([folded.lines, folded.expanded], [4, 'false'], id);
+    assert.ok(folded.height >= 44, `${folded.height}`);
+    const bottom = await p.evaluate(`document.querySelector('#link h2').getBoundingClientRect().bottom`);
+    assert.ok(bottom <= 844, `${id}: the heading of the learnings ends at ${bottom}`);
+  }
+  assert.equal(await text('#link .summary'), LONG);
+  await press();
+  const opened = await folding();
+  assert.ok(opened.lines > 5, `${opened.lines}`);
+  assert.deepEqual([opened.button, opened.expanded], ['Read less', 'true']);
+  await press();
+  assert.equal((await folding()).lines, 4);
+  await open('fresh');
+  assert.equal((await folding()).expanded, 'false', 'the choice is not kept');
+});
+
+test('a short summary and one of 5 lines have no button; 6 lines have one', async () => {
+  const numbered = (count) => Array.from({ length: count }, (_, i) => `Line ${i + 1}.`).join('\n');
+  for (const count of [3, 5]) {
+    summarise('blog', numbered(count));
+    await open('blog');
+    assert.equal(await whole(), count);
+  }
+  summarise('blog', numbered(6));
+  await open('blog');
+  assert.equal((await folding()).lines, 4);
+});
+
+test('without learnings, and while Squirrel still reads, a long summary is whole', async () => {
+  mock.seed([{ id: 'unread', url: 'https://example.com/unread', status: 'processing', summary: LONG }, { id: 'none', url: 'https://example.com/none', status: 'summarised', summary: LONG, learnings: [] }]);
+  for (const id of ['unread', 'none']) {
+    await open(id);
+    assert.ok(await whole() > 5, id);
+  }
+});
+
+test('a turn of the phone measures again, and the loaded fonts too', async () => {
+  summarise('blog', sentence.repeat(3).trim());
+  await open('blog');
+  await settled('Read more');
+  await view(1280);
+  await settled(null);
+  await whole();
+  await view(390);
+  await settled('Read more');
+  await press();
+  await view(1280);
+  await settled(null);
+  await view(390);
+  await settled('Read less');
+});
+
+test('the summary is measured again when the fonts are loaded', async () => {
+  summarise('blog', 'Models now run for hours without you.');
+  const { identifier } = await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(document.fonts, 'ready', { get: () => new Promise((resolve) => { window.fontsLoaded = resolve; }) });` }, p.sessionId);
+  try {
+    await open('blog');
+    await whole();
+    await p.evaluate(`(() => { document.querySelector('#link .summary').style.fontSize = '6rem'; window.fontsLoaded(); })()`);
+    await settled('Read more');
+  } finally {
+    await browser.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }, p.sessionId);
+  }
+});
+
+test('the keyboard opens and closes a long summary, and 360 px has no sideways scrolling', async () => {
+  summarise('blog', `${LONG} ${'Unbroken'.repeat(30)}`);
+  await view(360);
+  await open('blog');
+  await p.evaluate(`document.querySelector('#link .read-more').focus()`);
+  for (const [name, code, char, expanded] of [['Enter', 13, '\r', 'true'], [' ', 32, ' ', 'false']]) {
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, windowsVirtualKeyCode: code, text: char }, p.sessionId);
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, windowsVirtualKeyCode: code }, p.sessionId);
+    assert.equal((await folding()).expanded, expanded);
+    assert.equal(await p.evaluate(`document.activeElement.matches('.read-more')`), true);
+    assert.equal(await noSideways(), true);
+  }
+});

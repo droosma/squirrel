@@ -6,6 +6,10 @@
 #link .meta { margin: 0; padding: 0; }
 #link p { margin: 0; }
 #link .item { gap: 10px; }
+/* A long summary (link.js): 4 lines, and "Read more" under it. */
+#link .summary { line-height: 1.5; }
+#link .summary.folded { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
+#link .read-more { align-self: flex-start; min-height: 44px; font-weight: 600; }
 .link-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
 .link-part:empty { display: none; }
 .eyebrow { font-weight: 600; color: var(--leaf); }
