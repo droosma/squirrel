@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.DependencyInjection;
+using Squirrel.Adapters;
 using Squirrel.Adapters.Postgres;
 using Squirrel.Core;
 using Xunit.Abstractions;
@@ -42,7 +43,7 @@ public sealed class PostgresDatabase : IAsyncLifetime
     public async Task TruncateAsync()
     {
         await using var db = await owner.CreateDbContextAsync();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, researches, research_findings, research_questions, research_messages, research_suggestions, research_looks, learnings, learning_sources, learning_pairs, item_extracts, onedrive_connections, vault_notes, users, instance_settings, instance_settings_version, setup_state");
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE captures, queue_jobs, capture_contents, capture_steps, worker_heartbeats, access_tokens, topics, entities, entity_aliases, claims, links, reading_queue, asks, digest_runs, researches, research_findings, research_questions, research_messages, research_suggestions, research_looks, learnings, learning_sources, learning_pairs, item_extracts, onedrive_connections, vault_notes, users, user_logins, instance_settings, instance_settings_version, setup_state");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -131,6 +132,8 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
         foreach (var owner in new[] { Gone, Stays })
         {
             await users.AddAsync(new AppUser(owner.Provider, owner.UserId, null, null, UserRole.User, UserStatus.Active, DateTimeOffset.UnixEpoch), default);
+            await new PostgresUserLogins(database.Contexts, TimeProvider.System).AddAsync(
+                new UserLogin("microsoft-" + owner.Provider, "1", owner, null, DateTimeOffset.UnixEpoch, false), default);
             var filled = await FillAsync(stores, owner);
             var graph = new KnowledgeOwner(owner.Provider, owner.UserId);
             var ids = (await stores.Learnings!.ReplaceForItemAsync(graph, filled.ItemId,
@@ -149,7 +152,7 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
             output.WriteLine($"{table}: {count.Gone} -> {after[table].Gone}, {count.Stays} -> {after[table].Stays}");
         }
 
-        Assert.Equal(["access_tokens", "asks", "captures", "claims", "digest_runs", "entities", "learning_pairs", "learnings", "links", "onedrive_connections", "reading_queue", "research_looks", "researches", "topics", "users", "vault_notes"], before.Keys);
+        Assert.Equal(["access_tokens", "asks", "captures", "claims", "digest_runs", "entities", "learning_pairs", "learnings", "links", "onedrive_connections", "reading_queue", "research_looks", "researches", "topics", "user_logins", "users", "vault_notes"], before.Keys);
         Assert.All(before.Values, count => Assert.True(count.Gone > 0 && count.Stays > 0));
         Assert.All(after, table => Assert.Equal((0L, before[table.Key].Stays), table.Value));
     }
@@ -188,7 +191,7 @@ public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHe
         var counts = new SortedDictionary<string, (long, long)>(StringComparer.Ordinal);
         foreach (var type in db.Model.GetEntityTypes())
         {
-            var provider = type.FindProperty("OwnerProvider") ?? type.FindProperty("Provider");
+            var provider = type.FindProperty("OwnerProvider") ?? type.FindProperty("UserProvider") ?? type.FindProperty("Provider");
             var userId = type.FindProperty("OwnerUserId") ?? type.FindProperty("UserId");
             if (provider is null || userId is null)
             {
@@ -752,7 +755,7 @@ public class PostgresSchemaTests(ITestOutputHelper output)
         added.Remove("worker_heartbeats.media_enabled_set"); // added by HeartbeatServerSettings, a later migration (nullable)
         added.Remove("worker_heartbeats.speech_endpoint_set"); // added by HeartbeatServerSettings, a later migration (nullable)
         added.Remove("worker_heartbeats.speech_key_set"); // added by HeartbeatServerSettings, a later migration (nullable)
-        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version", "setup_state", "researches", "research_findings", "research_questions", "research_messages", "research_suggestions", "research_looks", "learnings", "learning_sources", "learning_pairs", "item_extracts", "onedrive_connections", "vault_notes" }));
+        Assert.All(added, c => Assert.Contains(c.Split('.')[0], new[] { "topics", "entities", "entity_aliases", "claims", "links", "digest_runs", "reading_queue", "asks", "users", "instance_settings", "instance_settings_version", "setup_state", "researches", "research_findings", "research_questions", "research_messages", "research_suggestions", "research_looks", "learnings", "learning_sources", "learning_pairs", "item_extracts", "onedrive_connections", "vault_notes", "user_logins" }));
         var store = new PostgresKnowledgeStore(TestServers.Contexts(db.Database.GetConnectionString()!));
         await store.AddClaimAsync(new KnowledgeOwner("github", "1"), "a", "x", null, null, CancellationToken.None);
         // The previous release deletes an item with a plain DELETE.
@@ -1283,6 +1286,85 @@ public class PostgresUserStoreTests(PostgresDatabase database) : UserStoreContra
             Assert.Equal(1, stored.Sum());
             Assert.Single(await store.ListAsync(CancellationToken.None));
         }
+    }
+}
+
+[Trait("Backend", "Postgres")]
+public class PostgresUserLoginsTests(PostgresDatabase database) : UserLoginsContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<(IUserStore Users, IUserLogins Logins)> EmptyStoresAsync(TimeProvider time)
+    {
+        await database.TruncateAsync();
+        return (new PostgresUserStore(database.Contexts), new PostgresUserLogins(database.Contexts, time));
+    }
+
+    /// <summary>A release before the logins deletes the user row only.</summary>
+    [Fact]
+    public async Task The_logins_of_a_user_that_a_previous_release_deleted_are_deleted_when_they_are_read()
+    {
+        var (users, logins) = await EmptyStoresAsync(TimeProvider.System);
+        var owner = new ItemOwner("github", "1");
+        await users.AddAsync(new AppUser("github", "1", null, null, UserRole.User, UserStatus.Active, DateTimeOffset.UnixEpoch), default);
+        await logins.AddAsync(new UserLogin("aad", "a", owner, null, DateTimeOffset.UnixEpoch, false), default);
+        await using var db = await database.Contexts.CreateDbContextAsync();
+        await db.Database.ExecuteSqlRawAsync("DELETE FROM users");
+
+        Assert.Null(await logins.FindAsync("aad", "a", new HashSet<string> { "aad" }, default));
+        Assert.Empty(await db.UserLogins.ToListAsync());
+    }
+
+    [Fact]
+    public async Task A_delete_of_a_user_waits_for_a_change_of_the_logins()
+    {
+        var (users, _) = await EmptyStoresAsync(TimeProvider.System);
+        await users.AddAsync(new AppUser("github", "1", null, null, UserRole.User, UserStatus.Active, DateTimeOffset.UnixEpoch), default);
+        await using var db = await database.Contexts.CreateDbContextAsync();
+        Task<UserChange> delete;
+        await using (var change = await db.Database.BeginTransactionAsync())
+        {
+            await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtext('squirrel.users'))");
+            delete = Task.Run(() => users.DeleteAsync("github", "1", default));
+            Assert.NotSame(delete, await Task.WhenAny(delete, Task.Delay(TimeSpan.FromMilliseconds(500))));
+            await change.CommitAsync();
+        }
+
+        Assert.Equal(UserChange.Done, await delete);
+    }
+
+    [Fact]
+    public async Task The_migration_gives_each_user_a_login_row_with_its_key()
+    {
+        await using var db = await TestServers.Contexts(await TestServers.NewPostgresDatabaseAsync()).CreateDbContextAsync();
+        await db.GetService<IMigrator>().MigrateAsync("20261228142703_VaultStore");
+        await db.Database.ExecuteSqlRawAsync("""
+            INSERT INTO users (provider, user_id, login, name, role, status, created_at)
+            VALUES ('github', '1', 'octocat', 'The Octocat', 'admin', 'active', '2026-12-01T10:00:00Z'),
+                ('aad', 't:o', NULL, NULL, 'user', 'blocked', '2026-12-02T10:00:00Z')
+            """);
+
+        await db.Database.MigrateAsync();
+
+        var rows = await db.UserLogins.AsNoTracking().OrderBy(l => l.AddedAt).ToListAsync();
+        Assert.Equal(
+            [
+                new UserLoginRow("github", "1", "github", "1", "octocat", new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero), null, null),
+                new UserLoginRow("aad", "t:o", "aad", "t:o", null, new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.Zero), null, null),
+            ],
+            rows);
+    }
+
+    /// <summary>CLAUDE.md, expand/contract: the previous release does not know the table, so the migration may only add it.</summary>
+    [Fact]
+    public void The_user_logins_migration_adds_a_table_its_index_and_its_rows_only()
+    {
+        var operations = new Squirrel.Adapters.Postgres.Migrations.UserLogins().UpOperations;
+
+        Assert.Equal("user_logins", Assert.Single(operations.OfType<CreateTableOperation>()).Name);
+        Assert.All(operations, op => Assert.True(
+            op is CreateTableOperation
+                || op is CreateIndexOperation { Table: "user_logins" }
+                || op is SqlOperation sql && sql.Sql.StartsWith("INSERT INTO user_logins ", StringComparison.Ordinal),
+            $"The UserLogins migration holds {op.GetType().Name}; it may add the table only."));
     }
 }
 

@@ -15,7 +15,7 @@ namespace Squirrel.Adapters.Postgres;
 /// <summary>
 /// The Postgres schema (EF Core migrations, D30). Tables: captures (one row per item, the old steps jsonb column is dropped, #23),
 /// queue_jobs (the lease queue, D29), capture_contents (artifacts of an item, D45, D51), capture_steps (step history, D51),
-/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80), reading_queue (D104), asks (D108), researches with research_findings, research_questions and research_messages (D809), research_suggestions and research_looks (D824), learnings with learning_sources and learning_pairs (D928), item_extracts (the entries of the extract kinds), onedrive_connections and vault_notes (vault sync), users (D113), instance_settings with instance_settings_version (D118), setup_state (D124) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
+/// worker_heartbeats (D37), access_tokens (D68), the knowledge tables topics, entities, entity_aliases, claims and links (D80), reading_queue (D104), asks (D108), researches with research_findings, research_questions and research_messages (D809), research_suggestions and research_looks (D824), learnings with learning_sources and learning_pairs (D928), item_extracts (the entries of the extract kinds), onedrive_connections and vault_notes (vault sync), users (D113), user_logins (D1030), instance_settings with instance_settings_version (D118), setup_state (D124) and data_protection_keys (cookie keys, D26). Change it only by expand/contract (CLAUDE.md).
 /// The recall search columns (D102): captures, capture_contents, claims, entities, entity_aliases, topics and learnings carry a
 /// generated <c>search</c> tsvector column with a GIN index (migration RecallSearch). The columns are not mapped
 /// here; the recall adapter reads and writes them with raw SQL, so the previous release never sees them.
@@ -35,6 +35,8 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
     public DbSet<AccessToken> AccessTokens => Set<AccessToken>();
 
     public DbSet<AppUser> Users => Set<AppUser>();
+
+    public DbSet<UserLoginRow> UserLogins => Set<UserLoginRow>();
 
     public DbSet<InstanceSettingRow> InstanceSettings => Set<InstanceSettingRow>();
 
@@ -174,6 +176,14 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             row.HasKey(u => new { u.Provider, u.UserId });
             row.Property(u => u.Role).HasConversion(v => PostgresUserStore.Text(v), v => Enum.Parse<UserRole>(v, true));
             row.Property(u => u.Status).HasConversion(v => PostgresUserStore.Text(v), v => Enum.Parse<UserStatus>(v, true));
+        });
+
+        // The logins (D1030). No foreign key to users: a previous release deletes a user and keeps its logins.
+        modelBuilder.Entity<UserLoginRow>(row =>
+        {
+            row.ToTable("user_logins");
+            row.HasKey(l => new { l.Provider, l.LoginId });
+            row.HasIndex(l => new { l.UserProvider, l.UserId, l.Provider }).IsUnique().HasFilter("removed_at IS NULL");
         });
 
         // The stored settings (D118): the data is encrypted before it gets here (D119). The version is one row with id 1.

@@ -50,16 +50,17 @@ public class AdapterConfigurationTests
     }
 
     [Theory]
-    [InlineData("InMemory", typeof(InMemoryUserStore))]
-    [InlineData("Postgres", typeof(PostgresUserStore))]
-    [InlineData("Cosmos", null)]
-    public void The_user_store_follows_the_store_provider(string provider, Type? expected)
+    [InlineData("InMemory", typeof(InMemoryUserStore), typeof(InMemoryUserStore))]
+    [InlineData("Postgres", typeof(PostgresUserStore), typeof(PostgresUserLogins))]
+    [InlineData("Cosmos", null, null)]
+    public void The_user_store_and_the_logins_follow_the_store_provider(string provider, Type? store, Type? logins)
     {
         var services = new ServiceCollection();
-
         services.AddSquirrelStorage(Config(("Store:Provider", provider), ("Queue:Provider", "InMemory"), ("Postgres:ConnectionString", "Host=localhost;Database=squirrel")));
+        using var built = services.BuildServiceProvider();
 
-        Assert.Equal(expected, services.SingleOrDefault(s => s.ServiceType == typeof(IUserStore))?.ImplementationType);
+        Assert.Equal(store, built.GetService<IUserStore>()?.GetType());
+        Assert.Equal(logins, built.GetService<IUserLogins>()?.GetType());
     }
 
     [Theory]

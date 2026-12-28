@@ -24,7 +24,7 @@ public static class AdapterServices
     /// InMemory and Postgres also register IResearchStore (D809).
     /// InMemory and Postgres also register ILearningStore (D928) and IExtractStore.
     /// Every provider registers the default ExtractKinds, unless the host registered a list before.
-    /// InMemory and Postgres also register IUserStore (D113) and IUserDataStore (D116).
+    /// InMemory and Postgres also register IUserStore (D113), IUserLogins (D1030) and IUserDataStore (D116).
     /// InMemory and Postgres also register ISettingsStore (D118).
     /// InMemory and Postgres also register IVaultStore.
     /// InMemory and Postgres also register ISetupStore (D124).
@@ -65,7 +65,8 @@ public static class AdapterServices
                 services.AddSingleton<IResearchStore>(sp => new InMemoryResearchStore(sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IHeartbeatStore, InMemoryHeartbeatStore>();
                 services.AddSingleton<IAccessTokenStore, InMemoryAccessTokenStore>();
-                services.AddSingleton<IUserStore, InMemoryUserStore>();
+                services.AddSingleton<IUserStore>(sp => new InMemoryUserStore(sp.GetService<TimeProvider>() ?? TimeProvider.System));
+                services.AddSingleton<IUserLogins>(sp => (InMemoryUserStore)sp.GetRequiredService<IUserStore>());
                 services.AddSingleton<ISettingsStore, InMemorySettingsStore>();
                 services.AddSingleton<ISetupStore>(sp => new InMemorySetupStore(sp.GetService<TimeProvider>() ?? TimeProvider.System,
                     (InMemoryUserStore)sp.GetRequiredService<IUserStore>(), (InMemorySettingsStore)sp.GetRequiredService<ISettingsStore>()));
@@ -99,6 +100,8 @@ public static class AdapterServices
                 services.AddSingleton<IHeartbeatStore, PostgresHeartbeatStore>();
                 services.AddSingleton<IAccessTokenStore, PostgresAccessTokenStore>();
                 services.AddSingleton<IUserStore, PostgresUserStore>();
+                services.AddSingleton<IUserLogins>(sp => new PostgresUserLogins(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
+                    sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<ISettingsStore, PostgresSettingsStore>();
                 services.AddSingleton<ISetupStore>(sp => new PostgresSetupStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
                     sp.GetService<TimeProvider>() ?? TimeProvider.System));

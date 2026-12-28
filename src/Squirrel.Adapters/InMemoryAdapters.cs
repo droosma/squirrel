@@ -622,10 +622,36 @@ public sealed class InMemoryAccessTokenStore : IAccessTokenStore
 }
 
 /// <summary>UserStore adapter in process memory, for development and tests. Thread-safe. Data is lost on restart.</summary>
-public sealed class InMemoryUserStore : IUserStore
+public sealed class InMemoryUserStore(TimeProvider time) : IUserStore, IUserLogins
 {
     private readonly Lock gate = new();
     private readonly Dictionary<(string Provider, string UserId), AppUser> users = [];
+    private readonly Dictionary<ItemOwner, UserLoginRow> logins = [];
+
+    public InMemoryUserStore()
+        : this(TimeProvider.System)
+    {
+    }
+
+    public Task<UserLogin?> FindAsync(string provider, string loginId, IReadOnlySet<string> on, CancellationToken ct) =>
+        Logins(rules => rules.Find(provider, loginId, on));
+
+    public Task<IReadOnlyList<UserLogin>> ListAsync(ItemOwner user, IReadOnlySet<string> on, CancellationToken ct) =>
+        Logins(rules => rules.List(user, on));
+
+    public Task<LoginChange> AddAsync(UserLogin login, CancellationToken ct) => Logins(rules => rules.Add(login));
+
+    public Task<LoginChange> RemoveAsync(ItemOwner user, string provider, IReadOnlySet<string> on, CancellationToken ct) =>
+        Logins(rules => rules.Remove(user, provider, on, time.GetUtcNow()));
+
+    private Task<T> Logins<T>(Func<LoginRules, T> operation)
+    {
+        lock (gate)
+        {
+            var byKey = users.Values.ToDictionary(u => new ItemOwner(u.Provider, u.UserId));
+            return Task.FromResult(operation(new LoginRules(byKey, logins)));
+        }
+    }
 
     public Task<IReadOnlyList<AppUser>> ListAsync(CancellationToken cancellationToken)
     {
@@ -735,6 +761,10 @@ public sealed class InMemoryUserStore : IUserStore
             if (changed is null)
             {
                 users.Remove((provider, userId));
+                foreach (var login in logins.Values.Where(l => l.User == new ItemOwner(provider, userId)).ToList())
+                {
+                    logins.Remove(login.Key);
+                }
             }
             else
             {

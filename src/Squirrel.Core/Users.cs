@@ -81,3 +81,56 @@ public interface IUserDataStore
     /// </summary>
     Task DeleteAllAsync(ItemOwner owner, CancellationToken ct);
 }
+
+/// <summary>
+/// An account at a provider with which someone signs in, and the user that it points to (D1030). The first login of a user is the
+/// one that equals its key. <see cref="SessionsEndedAt"/> is the time of the last removal: a session that was signed in before it
+/// has no access, also when the login is added again.
+/// </summary>
+public sealed record UserLogin(string Provider, string LoginId, ItemOwner User, string? Name, DateTimeOffset AddedAt, bool Removed,
+    DateTimeOffset? SessionsEndedAt = null);
+
+/// <summary>The result of a change to the logins of a user.</summary>
+public enum LoginChange
+{
+    Done,
+
+    /// <summary>The account is a login of another user. Nothing changed.</summary>
+    OfOtherUser,
+
+    /// <summary>The user has another login of this provider. Nothing changed.</summary>
+    HasProvider,
+
+    /// <summary>The user, or its login of this provider, is not there.</summary>
+    NotFound,
+
+    /// <summary>No other login of the user has a provider that is on. Nothing changed.</summary>
+    LastLogin,
+}
+
+/// <summary>
+/// Outbound port: the logins of the users (D1030, capture contract "Sign-in"). A user without a stored login has its key as its
+/// login, and the operations answer as if it is stored. The check and the write of a change are one atomic step.
+/// <c>on</c> is the set of providers that are on: an account that also has its own user still opens the user that its login points
+/// to when that user has no other login with a provider that is on. <see cref="IUserStore.DeleteAsync"/> deletes the logins of the user.
+/// </summary>
+public interface IUserLogins
+{
+    /// <summary>The login of this account, also a removed one. Null for an account that is no login and has no user.</summary>
+    Task<UserLogin?> FindAsync(string provider, string loginId, IReadOnlySet<string> on, CancellationToken ct);
+
+    /// <summary>The logins of the user, the removed ones too, by <c>AddedAt</c>, then provider (ordinal).</summary>
+    Task<IReadOnlyList<UserLogin>> ListAsync(ItemOwner user, IReadOnlySet<string> on, CancellationToken ct);
+
+    /// <summary>
+    /// Makes the account a login of <see cref="UserLogin.User"/>. It takes a removed login of the user, and a removed login of another
+    /// user that is not its first one. <see cref="UserLogin.Removed"/> and <see cref="UserLogin.SessionsEndedAt"/> do not count.
+    /// </summary>
+    Task<LoginChange> AddAsync(UserLogin login, CancellationToken ct);
+
+    /// <summary>
+    /// Removes the login of the user of this provider. <see cref="LoginChange.OfOtherUser"/> for the key of a user whose stored login
+    /// points to another user.
+    /// </summary>
+    Task<LoginChange> RemoveAsync(ItemOwner user, string provider, IReadOnlySet<string> on, CancellationToken ct);
+}
