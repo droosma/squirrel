@@ -367,7 +367,7 @@ public sealed class OneDriveTests : IDisposable
         Assert.Equal(0, (await ConnectNow()).GetProperty("notes").GetProperty("written").GetInt32());
 
         static WrittenVaultNote Note(string id, string? item, bool notThere) =>
-            new(new VaultNode(VaultNodeTypes.Link, id), "Links", "Note " + id, item, null, 1, VaultNoteStates.Synced, null, null, null, false, notThere);
+            new(new VaultNode(VaultNodes.Link, id), "Links", "Note " + id, item, null, 1, VaultNoteStates.Synced, null, null, null, false, notThere);
     }
 
     [Fact]

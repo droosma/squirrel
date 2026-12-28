@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Squirrel.Core.Tests;
 
 public sealed class VaultNoteTests
@@ -7,10 +9,7 @@ public sealed class VaultNoteTests
     [Fact]
     public void A_new_note_has_the_own_part_the_line_and_an_empty_My_notes()
     {
-        var result = VaultNote.Merge(null, Own);
-
-        Assert.False(result.Yours);
-        Assert.Equal(Own + VaultNote.Line + "\n\n## My notes\n\n", result.Content);
+        Assert.Equal(Own + VaultNote.Line + "\n\n## My notes\n\n", VaultNote.New(Own));
     }
 
     [Theory]
@@ -21,9 +20,9 @@ public sealed class VaultNoteTests
     [InlineData(VaultNote.Line + "\nfirst\n" + VaultNote.Line + "\nsecond")]
     public void Everything_from_the_first_line_on_stays_byte_for_byte_and_all_above_it_is_replaced(string below)
     {
-        var result = VaultNote.Merge("old\r\nthe user changed this\n" + below, Own);
+        var result = VaultNote.Merge(Encoding.UTF8.GetBytes("old\r\nthe user changed this\n" + below), Own);
 
-        Assert.Equal(Own + below, result.Content);
+        Assert.Equal(Encoding.UTF8.GetBytes(Own + below), result);
     }
 
     [Theory]
@@ -32,9 +31,14 @@ public sealed class VaultNoteTests
     [InlineData("quoting " + VaultNote.Line + "\n")]
     public void A_file_without_the_line_is_yours_and_nothing_is_written(string current)
     {
-        var result = VaultNote.Merge(current, Own);
+        Assert.Null(VaultNote.Merge(Encoding.UTF8.GetBytes(current), Own));
+    }
 
-        Assert.True(result.Yours);
-        Assert.Null(result.Content);
+    [Fact]
+    public void Bytes_below_the_line_that_are_no_UTF8_stay_as_they_are()
+    {
+        byte[] below = [.. Encoding.UTF8.GetBytes(VaultNote.Line + "\n"), 0xE9, 0xFF, 0x0D];
+
+        Assert.Equal([.. Encoding.UTF8.GetBytes(Own), .. below], VaultNote.Merge([.. "old\n"u8, .. below], Own)!);
     }
 }

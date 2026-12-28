@@ -81,7 +81,7 @@ public abstract class UserDataStoreContract
         await stores.Queue.EnqueueAsync(ResearchJobs.Look(started.Id) with { Lane = null }, Ct);
         await stores.Queue.EnqueueAsync(ResearchJobs.LookQuestion(question.Id) with { Lane = null }, Ct);
         Assert.True(await stores.Vault.SignInAsync(owner, "account", "name@example.com", "refresh-token", Now, Ct));
-        Assert.True(await stores.Vault.ChangeNotesAsync(owner, "account", [], [VaultStoreContract.Note(new VaultNode(VaultNodeTypes.Link, id), "A note")], Ct));
+        Assert.True(await stores.Vault.ChangeNotesAsync(owner, "account", [], [VaultStoreContract.Note(new VaultNode(VaultNodes.Link, id), "A note")], Ct));
         var vaultJobId = JobKinds.VaultSyncItemId(owner);
         await stores.Queue.EnqueueAsync(new ProcessingMessage(vaultJobId, ProcessingReason.VaultSync, Kind: JobKinds.VaultSync), Ct);
         return new Filled(id, topic.Id, entity.Id, ask.Id, run.Id, started.Id, message.Id, question.Id) { VaultJobId = vaultJobId };

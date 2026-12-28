@@ -6,11 +6,14 @@ namespace Squirrel.Core.Tests;
 
 public sealed partial class VaultWriterTests
 {
+    private static string Merged(string current, string ownPart) =>
+        System.Text.Encoding.UTF8.GetString(VaultNote.Merge(System.Text.Encoding.UTF8.GetBytes(current), ownPart)!);
+
     [Fact]
     public void The_sample_graph_gives_the_golden_notes_of_the_contract_byte_for_byte()
     {
         var golden = Golden();
-        var written = VaultWriter.Write(Contract(), NoNames).ToDictionary(Path, n => VaultNote.Merge(null, n.OwnPart).Content!);
+        var written = VaultWriter.Write(Contract(), NoNames).ToDictionary(Path, n => VaultNote.New(n.OwnPart));
 
         Assert.Equal(golden.Keys.Order(StringComparer.Ordinal), written.Keys.Order(StringComparer.Ordinal));
         Assert.All(golden, g => Assert.Equal(Encoding.UTF8.GetBytes(g.Value), Encoding.UTF8.GetBytes(written[g.Key])));
@@ -20,11 +23,11 @@ public sealed partial class VaultWriterTests
     public void The_note_of_a_gone_node_is_the_golden_note_of_the_contract()
     {
         var note = Note(VaultWriter.Write(Contract(), NoNames), Article);
-        var current = VaultNote.Merge(null, note.OwnPart).Content + "This changed how I set up my repository.\n";
+        var current = VaultNote.New(note.OwnPart) + "This changed how I set up my repository.\n";
 
         var part = VaultNote.MarkGone(current[..current.IndexOf(VaultNote.Line, StringComparison.Ordinal)], note.NodeType);
 
-        Assert.Equal(Block("### A `gone` note"), VaultNote.Merge(current, part).Content);
+        Assert.Equal(Block("### A `gone` note"), Merged(current, part));
         Assert.Equal(part, VaultNote.MarkGone(part, note.NodeType));
     }
 
@@ -162,8 +165,8 @@ public sealed partial class VaultWriterTests
             Assert.DoesNotContain("\r", note.OwnPart);
             var body = note.OwnPart[note.OwnPart.IndexOf("\n---\n", StringComparison.Ordinal)..];
             Assert.All(WikiLink().Matches(body), m => Assert.Contains(notes, n => n.Name == m.Groups[1].Value));
-            var merged = VaultNote.Merge(null, note.OwnPart).Content!;
-            Assert.Equal(merged, VaultNote.Merge(merged, note.OwnPart).Content);
+            var merged = VaultNote.New(note.OwnPart);
+            Assert.Equal(merged, Merged(merged, note.OwnPart));
         }
 
         var link = Note(notes, "a").OwnPart;
