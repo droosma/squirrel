@@ -1955,9 +1955,10 @@ cmd_try() {
                 shift 2
                 ;;
             --cases)
-                mkdir -p /var/lib/squirrel/cases
-                chmod 0700 /var/lib/squirrel/cases
-                chown -R squirrel-worker:squirrel-worker /var/lib/squirrel/cases
+                export SQUIRREL_CASES_DIR="${SQUIRREL_CASES_DIR:-/var/lib/squirrel/cases}"
+                mkdir -p "$SQUIRREL_CASES_DIR"
+                chmod 0700 "$SQUIRREL_CASES_DIR"
+                chown -R squirrel-worker:squirrel-worker "$SQUIRREL_CASES_DIR"
                 args+=("$1")
                 shift
                 ;;
