@@ -6,6 +6,12 @@ The database is the source. Squirrel reads a note only to keep the text of the u
 
 The format version is `1`. A change of the bytes that the same graph gives raises it, and each note is then written again.
 
+## Accounts
+
+The list of written notes belongs to the pair of a user and a Microsoft account. The account is known by the immutable id that Microsoft gives, `<tid>:<oid>` from the ID token of the sign-in, never by the email address or the name. So a user has one list for each account that they signed in to, and each rule about the notes of a user is about the list of the connected account.
+
+A sign-in to another account hides the list of the first one and does not delete it. A sign-in to the first account again goes on with its list, as after `DELETE /api/settings/onedrive` and a new sign-in. Only deleting the user deletes the lists.
+
 ## Folder and notes
 
 The notes are in the folder of Squirrel in the OneDrive of the user (`Apps/Squirrel`). Each user gets only their own graph.
@@ -20,7 +26,7 @@ The notes are in the folder of Squirrel in the OneDrive of the user (`Apps/Squir
 | `Names` | Each other entity | `name` | `entity`, the entity id |
 
 - An entity gets a note only when it joins two links or made one.
-- Two entities with one name (names compared as "Names of notes" says) are one note, with the links of both. It is a creator when one of the two made a link. Its node is that of the creator, else of the oldest entity (`created_at`, then id). An entity that was merged into another one counts as that one.
+- Entities with one name (names compared as "Names of notes" says) are one note, with the links of all of them. These links count together, also for the rule above. The note is a creator when one of the entities made a link. Its node is the oldest creator, else the oldest entity (`created_at`, then id). An entity that was merged into another one counts as that one.
 - When the node of such a note changes (another entity of the name makes a link, or the entity of the node is deleted or merged), the note goes over to the new node. It keeps its folder, name, OneDrive id and the text of the user: it is not `gone`, and no second note is made. When the new node has a note already, that note stays and the other one is a note whose node is gone. When more than one note can go over, the note of the oldest entity does.
 - Notes for research and asks are not written.
 - A note never moves: its folder and name are those of its first write, also when an entity of `Names` becomes a creator. Its properties and text follow the graph.

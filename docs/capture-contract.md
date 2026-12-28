@@ -61,11 +61,11 @@ Starts a sign-in with a device code. One sign-in runs at a time for each user: w
 
 The page calls this while a sign-in runs. The host asks Microsoft no more often than Microsoft allows; a call in between answers from memory. 200 with the OneDrive shape: `signing-in` while the user is not done, `connected` when the sign-in is done, else the state from before with `sign-in-refused` or `sign-in-expired`. Without a sign-in it answers as `GET /api/settings/onedrive`. When the sign-in is done, a run is queued.
 
-A sign-in to the account of before goes on with its notes. A sign-in to another account forgets the list of written notes and writes all notes to that OneDrive.
+Each Microsoft account of the user has its own list of written notes (vault contract, "Accounts"). A sign-in goes on with the list of its account. An account that is new to the user starts with an empty list, so all notes are written to that OneDrive. `notes` counts the list of the connected account.
 
 ### DELETE /api/settings/onedrive (v28)
 
-Forgets the token, ends a sign-in and stops the runs. The notes stay in the OneDrive, and Squirrel keeps their list for a new sign-in to the same account. 204, also when there was no connection.
+Forgets the token, ends a sign-in and stops the runs. The notes stay in the OneDrive, and Squirrel keeps their lists (vault contract, "Accounts"). 204, also when there was no connection.
 
 ### POST /api/settings/onedrive/sync (v28)
 
