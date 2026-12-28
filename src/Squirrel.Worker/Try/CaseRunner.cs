@@ -1,0 +1,351 @@
+using System.Globalization;
+using Squirrel.Core;
+using Squirrel.Pipeline;
+
+namespace Squirrel.Worker;
+
+public sealed record CaseScore(string Case, string Step, int Run, int Expected, int Found, IReadOnlyList<string> Missing,
+    IReadOnlyList<string> Unexpected, CaseCost Cost);
+
+public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment, IProcessingQueue queue)
+{
+    private const string Learnings = "learnings";
+    private const string Together = "together";
+    private const string Apart = "apart";
+    private const string Articles = "articles";
+    private const string Tools = "tools";
+    private const string Repositories = "repositories";
+
+    private readonly CasePipeline pipeline = new(settings, environment);
+    private readonly TextWriter output = environment.Output;
+    private CaseCost judged = new(0, 0);
+
+    public async Task<int> RunAsync(int runs, bool fetch, string? json, bool yes, CancellationToken ct)
+    {
+        var cases = ExtractionCase.Load(settings.Folder);
+        var claude = new TryClaude(environment.Cli, ReadOnlyStore.Over(queue), QueueLanes.Parse(environment.Lanes), environment.Poll, output);
+        var texts = new Dictionary<string, CaseText>(StringComparer.Ordinal);
+        var errors = new List<string>();
+        foreach (var url in cases.SelectMany(c => (c.Together ?? []).Select(t => t[0]).Prepend(c.Url)).Distinct())
+        {
+            if (await TextAsync(url, fetch, claude, ct) is { } text)
+            {
+                texts[url] = text;
+            }
+            else
+            {
+                errors.Add(url);
+            }
+        }
+
+        var most = runs * (texts.Values.Sum(MaxCalls) + cases.Sum(c => 1 + 3 * (c.Together?.Count ?? 0) + 2 * (c.Apart?.Count ?? 0)));
+        await output.WriteLineAsync($"cases: {cases.Count} case(s) x {runs} run(s), at most {most} calls to Claude.");
+        if (most > TryCommand.MaxCalls)
+        {
+            throw new TryCommand.Refused($"That is above the limit of {TryCommand.MaxCalls} calls. Take fewer runs.");
+        }
+
+        if (!yes && !await TryCommand.GoOnAsync(environment, ct))
+        {
+            return 1;
+        }
+
+        var scores = new List<CaseScore>();
+        var failed = errors.Count > 0;
+        string? stopped = null;
+        for (var run = 1; run <= runs && stopped is null; run++)
+        {
+            var outcomes = new Dictionary<string, CaseOutcome>(StringComparer.Ordinal);
+            var matches = new Dictionary<string, IReadOnlyDictionary<string, int>>(StringComparer.Ordinal);
+            try
+            {
+                foreach (var one in cases)
+                {
+                    scores.AddRange(await ScoreAsync(one, run, cases, texts, outcomes, matches, claude, ct));
+                }
+            }
+            catch (CaseStopped stop)
+            {
+                stopped = $"Stopped at run {run}: {stop.Message}";
+            }
+            catch (Exception) when (ct.IsCancellationRequested)
+            {
+                stopped = $"Stopped by Ctrl-C at run {run}.";
+            }
+
+            foreach (var (url, outcome) in outcomes)
+            {
+                foreach (var error in outcome.Errors)
+                {
+                    failed = true;
+                    await output.WriteLineAsync(TryCommand.Plain($"error at run {run}, {url}: {error}"));
+                }
+            }
+        }
+
+        await PrintAsync(scores, runs, claude, !failed && stopped is null);
+        if (stopped is not null)
+        {
+            await output.WriteLineAsync(TryCommand.Plain(stopped));
+        }
+
+        if (json is not null)
+        {
+            await TryCommand.WriteJsonAsync(json, new { scores, stopped });
+        }
+
+        return ct.IsCancellationRequested ? 130 : failed || stopped is not null ? 1 : 0;
+    }
+
+    private int MaxCalls(CaseText text) =>
+        (text.Artifacts[Artifacts.Text].Length > environment.Claude.MaxInputChars ? ClaudeCodeHeadless.MaxParts + 1 : 1) + 2 + 1 + 4 + 3;
+
+    private async Task<CaseText?> TextAsync(string url, bool fetch, IClaudeCli claude, CancellationToken ct)
+    {
+        var kept = pipeline.Read(url);
+        if (kept is not null && !fetch)
+        {
+            return kept;
+        }
+
+        await output.WriteLineAsync(TryCommand.Plain($"Reading {url}"));
+        var (text, error) = await pipeline.FetchAsync(url, claude, ct);
+        if (text is not null)
+        {
+            await pipeline.KeepAsync(text);
+            return text;
+        }
+
+        await output.WriteLineAsync(TryCommand.Plain(kept is null
+            ? $"error: {url} could not be read: {error}"
+            : $"{url} could not be read ({error}). The kept text of {kept.FetchedAt} is used."));
+        return kept;
+    }
+
+    private async Task<IReadOnlyList<CaseScore>> ScoreAsync(ExtractionCase one, int run, IReadOnlyList<ExtractionCase> cases,
+        IReadOnlyDictionary<string, CaseText> texts, Dictionary<string, CaseOutcome> outcomes,
+        Dictionary<string, IReadOnlyDictionary<string, int>> matches, TryClaude claude, CancellationToken ct)
+    {
+        var scores = new List<CaseScore>();
+        var outcome = await OutcomeAsync(one.Url);
+        if (outcome is null)
+        {
+            Unread(Articles, one.Article is null ? [] : [one.Article]);
+            Unread(Tools, one.Tools);
+            Unread(Repositories, one.Repositories);
+            Unread(Learnings, one.Learnings);
+            Unread(Together, one.Together?.Select(p => p[1]).ToList());
+            Unread(Apart, one.Apart?.Select(p => $"{p[0]} + {p[1]}").ToList());
+            return scores;
+        }
+
+        if (one.Article is not null)
+        {
+            Add(Articles, Compare([one.Article], outcome.Articles, a => PageAddress.Of(a).Key), Cost(PipelineSteps.Articles));
+        }
+
+        if (one.Tools is not null)
+        {
+            Add(Tools, Compare(one.Tools, outcome.Tools, t => new string(t.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray())),
+                Cost(PipelineSteps.Distil));
+        }
+
+        if (one.Repositories is not null)
+        {
+            Add(Repositories, Compare(one.Repositories, outcome.Repositories, r => PageAddress.Of(r).Key.ToLowerInvariant()),
+                Cost(PipelineSteps.Repos) + Cost(PipelineSteps.Found));
+        }
+
+        if (one.Learnings is not null)
+        {
+            var before = judged;
+            var match = await MatchAsync(one.Url);
+            var cost = Cost(PipelineSteps.Learnings) + Since(before);
+            Add(Learnings, (one.Learnings.Count, one.Learnings.Count(match.ContainsKey), one.Learnings.Where(e => !match.ContainsKey(e)).ToList(),
+                outcome.Learnings.Where((_, i) => !match.Values.Contains(i)).Select(l => l.Text).ToList()), cost);
+        }
+
+        if (one.Together is { Count: > 0 } together)
+        {
+            var before = judged;
+            var missing = new List<string>();
+            foreach (var pair in together)
+            {
+                var other = await OutcomeAsync(pair[0]);
+                var mine = await FoundAsync(one.Url, pair[1]);
+                var theirs = await MatchAsync(pair[0]);
+                if (mine is null || other is null || !theirs.TryGetValue(pair[1], out var index))
+                {
+                    missing.Add($"{pair[1]} (not in the learnings of {(mine is null ? one.Url : pair[0])})");
+                }
+                else if (await JoinsAsync(mine, other.Learnings, claude, ct) != index)
+                {
+                    missing.Add($"{pair[1]} (not joined with {pair[0]})");
+                }
+            }
+
+            Add(Together, (together.Count, together.Count - missing.Count, missing, []), Since(before));
+        }
+
+        if (one.Apart is { Count: > 0 } apart)
+        {
+            var before = judged;
+            var joined = new List<string>();
+            foreach (var pair in apart)
+            {
+                var first = await FoundAsync(one.Url, pair[0]) ?? new CaseLearning(pair[0], "", null);
+                var second = await FoundAsync(one.Url, pair[1]);
+                foreach (var link in one.Together ?? [])
+                {
+                    second ??= await FoundAsync(link[0], pair[1]);
+                }
+
+                if (await JoinsAsync(first, [second ?? new CaseLearning(pair[1], "", null)], claude, ct) is not null)
+                {
+                    joined.Add($"joined: {pair[0]} + {pair[1]}");
+                }
+            }
+
+            Add(Apart, (apart.Count, apart.Count - joined.Count, [], joined), Since(before));
+        }
+
+        return scores;
+
+        void Unread(string step, IReadOnlyList<string>? expected)
+        {
+            if (expected is { Count: > 0 })
+            {
+                Add(step, (expected.Count, 0, expected, []), new CaseCost(0, 0));
+            }
+        }
+
+        void Add(string step, (int Expected, int Found, IReadOnlyList<string> Missing, IReadOnlyList<string> Unexpected) score, CaseCost cost) =>
+            scores.Add(new CaseScore(one.Name, step, run, score.Expected, score.Found, score.Missing, score.Unexpected, cost));
+
+        CaseCost Cost(string step) => outcome!.Costs.GetValueOrDefault(step) ?? new CaseCost(0, 0);
+
+        CaseCost Since(CaseCost before) => new(judged.Calls - before.Calls, judged.Characters - before.Characters);
+
+        async Task<CaseOutcome?> OutcomeAsync(string url)
+        {
+            if (!outcomes.TryGetValue(url, out var known) && texts.TryGetValue(url, out var text))
+            {
+                outcomes[url] = known = await pipeline.RunAsync(text, claude, ct);
+            }
+
+            return known;
+        }
+
+        async Task<IReadOnlyDictionary<string, int>> MatchAsync(string url)
+        {
+            if (matches.TryGetValue(url, out var known))
+            {
+                return known;
+            }
+
+            var expected = cases.Where(c => c.Url == url).SelectMany(c => (c.Learnings ?? []).Concat((c.Apart ?? []).SelectMany(p => p)))
+                .Concat(cases.SelectMany(c => (c.Together ?? []).Where(t => c.Url == url || t[0] == url).Select(t => t[1])))
+                .Distinct().ToList();
+            var found = (await OutcomeAsync(url))?.Learnings ?? [];
+            return matches[url] = await SameAsync(found, expected, claude, ct);
+        }
+
+        async Task<CaseLearning?> FoundAsync(string url, string text) =>
+            (await MatchAsync(url)).TryGetValue(text, out var index) ? outcomes[url].Learnings[index] : null;
+    }
+
+    private static (int, int, IReadOnlyList<string>, IReadOnlyList<string>) Compare(IReadOnlyList<string> expected, IReadOnlyList<string> found,
+        Func<string, string> key)
+    {
+        var wanted = expected.Select(key).ToHashSet(StringComparer.Ordinal);
+        var given = found.Select(key).ToHashSet(StringComparer.Ordinal);
+        var missing = expected.Where(e => !given.Contains(key(e))).ToList();
+        return (expected.Count, expected.Count - missing.Count, missing, found.Where(f => !wanted.Contains(key(f))).ToList());
+    }
+
+    private async Task<IReadOnlyDictionary<string, int>> SameAsync(IReadOnlyList<CaseLearning> found, IReadOnlyList<string> expected, TryClaude claude,
+        CancellationToken ct)
+    {
+        var same = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (found.Count == 0 || expected.Count == 0)
+        {
+            return same;
+        }
+
+        var fresh = Compared("n", found);
+        var known = expected.Select((text, i) => new ComparedLearning($"e{i + 1}", text, "", null)).ToList();
+        var stdout = await CallAsync(LearningPrompt.Compare, LearningPrompt.CompareInput(fresh, known), claude, ct);
+        foreach (var decision in LearningPrompt.Decisions(stdout, fresh, known).Where(d => d.KnownId is not null))
+        {
+            same[expected[known.FindIndex(k => k.Id == decision.KnownId)]] = fresh.FindIndex(f => f.Id == decision.NewId);
+        }
+
+        return same;
+    }
+
+    private async Task<int?> JoinsAsync(CaseLearning learning, IReadOnlyList<CaseLearning> others, TryClaude claude, CancellationToken ct)
+    {
+        var fresh = Compared("n", [learning]);
+        var known = Compared("k", others);
+        var decisions = LearningPrompt.Decisions(await CallAsync(LearningPrompt.Compare, LearningPrompt.CompareInput(fresh, known), claude, ct), fresh, known);
+        if (LearningPrompt.ConfirmInput(decisions, fresh, known) is { } doubtful)
+        {
+            decisions = LearningPrompt.Confirmed(await CallAsync(LearningPrompt.Confirm, doubtful, claude, ct), decisions);
+        }
+
+        return decisions[0].Action == LearningAction.Join ? known.FindIndex(k => k.Id == decisions[0].KnownId) : null;
+    }
+
+    private static List<ComparedLearning> Compared(string prefix, IReadOnlyList<CaseLearning> learnings) =>
+        learnings.Select((l, i) => new ComparedLearning($"{prefix}{i + 1}", l.Text, l.Why, l.How)).ToList();
+
+    private async Task<string> CallAsync(PromptFile prompt, string stdin, TryClaude claude, CancellationToken ct)
+    {
+        var (calls, characters) = (claude.Calls, claude.CharsIn + claude.CharsOut);
+        var result = await claude.RunAsync(prompt.Arguments(environment.Claude.Model), stdin, environment.Claude.Timeout, ct);
+        judged += new CaseCost(claude.Calls - calls, claude.CharsIn + claude.CharsOut - characters);
+        var envelope = ClaudeOutput.ParseEnvelope(result);
+        return envelope.Kind == ClaudeOutputKind.Success ? result.Stdout : throw new CaseStopped(envelope.Error!);
+    }
+
+    private async Task PrintAsync(IReadOnlyList<CaseScore> scores, int runs, TryClaude claude, bool complete)
+    {
+        await output.WriteLineAsync();
+        var width = scores.Select(s => s.Case.Length).Append(4).Max();
+        await output.WriteLineAsync($"{"case".PadRight(width)}  step          found      missing  not expected  calls  characters");
+        foreach (var row in scores.GroupBy(s => (s.Case, s.Step)))
+        {
+            var found = $"{row.Sum(s => s.Found)} of {row.Sum(s => s.Expected)}";
+            await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
+                $"{row.Key.Case.PadRight(width)}  {row.Key.Step,-12}  {found,-9}  {row.Sum(s => s.Missing.Count),7}  {row.Sum(s => s.Unexpected.Count),12}  {row.Sum(s => s.Cost.Calls),5}  {row.Sum(s => s.Cost.Characters),10}"));
+            foreach (var (label, values) in new[] { ("missing", row.SelectMany(s => s.Missing)), ("not expected", row.SelectMany(s => s.Unexpected)) })
+            {
+                foreach (var value in values.GroupBy(v => v))
+                {
+                    await output.WriteLineAsync(TryCommand.Plain($"    {label}: {value.Key} ({value.Count()} of {runs} run(s))"));
+                }
+            }
+        }
+
+        var now = new ScoreRow(Version(), runs, scores.Sum(s => s.Found), scores.Sum(s => s.Expected), scores.Sum(s => s.Unexpected.Count),
+            claude.Calls, claude.CharsIn + claude.CharsOut);
+        await output.WriteLineAsync();
+        await output.WriteLineAsync($"total: {now.Text}, {now.Calls} calls, {now.Characters} characters.");
+        if (!complete || now.Expected == 0)
+        {
+            await output.WriteLineAsync("This score is not complete: it is not compared and there is no row to keep.");
+            return;
+        }
+
+        await output.WriteLineAsync(ScoreRow.Last(settings.Scores) is { } last
+            ? $"last score ({last.Version}): {last.Text}. Now it is {now.Against(last)}."
+            : "There is no earlier score in docs/extraction-scores.md.");
+        await output.WriteLineAsync($"row for docs/extraction-scores.md: {now.Line}");
+    }
+
+    private static string Version()
+    {
+        var file = Path.Combine(AppContext.BaseDirectory, "..", "VERSION");
+        return File.Exists(file) ? File.ReadAllText(file).Trim() : "dev";
+    }
+}

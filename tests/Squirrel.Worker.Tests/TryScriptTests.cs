@@ -34,9 +34,10 @@ public class TryScriptTests
             ROOT='{{folder}}'
             WORKER_ENV='{{folder}}/worker.env'
             SQUIRREL_TRY_TMP='{{folder}}/tmp'
+            SQUIRREL_CASES_DIR='{{folder}}/cases'
             die() { echo "error: $*" >&2; exit 1; }
             id() { echo {{user}}; }
-            chown() { echo "chown $2"; }
+            chown() { echo "chown ${@: -1}"; }
             runuser() {
                 echo "as $2 in $PWD with $Knowledge__Owner: ${*:4}"
                 while [ $# -gt 0 ]; do
@@ -111,6 +112,24 @@ public class TryScriptTests
             Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(folder, "tmp")));
         }
 
+        Directory.Delete(folder, true);
+    }
+
+    [Fact]
+    public async Task The_cases_get_a_folder_of_the_worker_for_their_texts()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var folder = Folder();
+        var (exit, output, errors) = await BashAsync(folder, 0, "cmd_try --cases --yes");
+
+        Assert.True(exit == 7, errors + output);
+        Assert.Contains($"chown {folder}/cases", output, StringComparison.Ordinal);
+        Assert.Contains("dotnet Squirrel.Worker.dll try --cases --yes", output, StringComparison.Ordinal);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(Path.Combine(folder, "cases")));
         Directory.Delete(folder, true);
     }
 }

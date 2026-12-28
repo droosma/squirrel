@@ -488,6 +488,17 @@ squirrel-try learnings --items topic:agentic-os --against stored
 - The step reads what is stored for the link, so nothing is fetched. The step `articles` is different: it reads the pages of the sites again.
 - It prints texts of your saved links on the terminal and writes them to no log. Delete the JSON file when you do not need it.
 
+### Score the extraction
+
+`squirrel-try --cases` runs the pipeline on a set of links with known answers and shows a score for each link and step. It changes nothing on the server.
+
+```sh
+squirrel-try --cases
+squirrel-try --cases --runs 3 --prompt /root/learnings.extract.md
+```
+
+The first run reads the texts of the links and keeps them in `/var/lib/squirrel/cases/`. Later runs use them again; `--fetch` reads them again. The last lines compare the score with the last score of `docs/extraction-scores.md` and give the row to add there. The fields of a case file and the rules of the score are in `docs/pipeline-contract.md` ("Score the extraction").
+
 ## Change the config
 
 Run the installer again in the container with the changed values. Values you do not give stay as they are, and so does the database password.

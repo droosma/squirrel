@@ -1,0 +1,6 @@
+{
+  "url": "https://claude.dev/blog/rethinking-claude-code-best-practices/",
+  "why": "The article of the third reel (#919)",
+  "learnings": ["Enforce hard rules with mechanisms, not with text", "Keep prompts and memory files short"],
+  "apart": [["Set deny rules for actions you cannot undo", "Enforce hard rules with mechanisms, not with text"]]
+}

@@ -13,7 +13,8 @@ public static class WorkerSetup
     /// Sections Worker, Fetch, Extract and Claude. Handlers register specific first, generic last (<see cref="HandlerRegistry"/>).
     /// The store, queue and content store come from <c>AddSquirrelStorage</c>. Fetch:AllowPrivateAddresses works only in Development (SEC-1).
     /// </summary>
-    public static void AddSquirrelWorker(this IServiceCollection services, IConfiguration config, IHostEnvironment environment)
+    public static void AddSquirrelWorker(this IServiceCollection services, IConfiguration config, IHostEnvironment environment,
+        Func<HttpMessageHandler>? web = null)
     {
         if (config["Store:Provider"] == "Cosmos")
         {
@@ -38,6 +39,7 @@ public static class WorkerSetup
         services.AddSingleton(github);
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IClaudeCli>(new ProcessClaudeCli(claude.Path));
+        HttpMessageHandler Web() => web?.Invoke() ?? GenericHttpFetch.CreateHttpHandler(fetch);
 
         // D84: the old YouTube:* media keys are read first, then Media:* overrides them (one release of compatibility).
         var media = new MediaOptions();
@@ -82,7 +84,7 @@ public static class WorkerSetup
         }
 
         services.AddSingleton(sp =>
-            new GenericHttpFetch(new HttpClient(GenericHttpFetch.CreateHttpHandler(fetch)) { Timeout = fetch.Timeout }, fetch, sp.GetRequiredService<TimeProvider>()));
+            new GenericHttpFetch(new HttpClient(Web()) { Timeout = fetch.Timeout }, fetch, sp.GetRequiredService<TimeProvider>()));
         var browser = config.GetSection("Browser").Get<BrowserOptions>() ?? new BrowserOptions();
         if (browser.Enabled)
         {
@@ -98,7 +100,7 @@ public static class WorkerSetup
         services.AddSingleton<IHandler>(sp => sp.GetRequiredService<InstagramCaptionExtract>());
         services.AddSingleton<IHandler, ReadabilityExtract>();
         services.AddSingleton<IHandler, ClaudeCodeHeadless>();
-        services.AddSingleton<IGitHubClient>(sp => new GitHubClient(CreateGitHubHttp(), github, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<IGitHubClient>(sp => new GitHubClient(CreateGitHubHttp(web?.Invoke()), github, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IHandler, GitHubLinks>();
         services.AddSingleton<IHandler>(sp => new LinkFollow(sp.GetRequiredService<GenericHttpFetch>(), config.GetSection("Follow").Get<FollowOptions>() ?? new FollowOptions()));
         // D99: one instance owner rule (Auth:Owner, falling back to Knowledge:Owner) for the backfill and for the knowledge of items with no owner.
@@ -125,7 +127,7 @@ public static class WorkerSetup
             services.AddSingleton<IHandler>(sp =>
             {
                 return CreateArticleFind(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<GenericHttpFetch>(),
-                    () => GenericHttpFetch.CreateHttpHandler(fetch), fetch, sp.GetRequiredService<IContentStore>(),
+                    Web, fetch, sp.GetRequiredService<IContentStore>(),
                     sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILoggerFactory>());
             });
             var found = config.GetSection("Found").Get<FoundOptions>() ?? new FoundOptions();
@@ -221,9 +223,9 @@ public static class WorkerSetup
         }
     }
 
-    private static HttpClient CreateGitHubHttp()
+    private static HttpClient CreateGitHubHttp(HttpMessageHandler? handler)
     {
-        var http = new HttpClient { BaseAddress = new Uri("https://api.github.com/"), Timeout = TimeSpan.FromSeconds(20) };
+        var http = new HttpClient(handler ?? new HttpClientHandler()) { BaseAddress = new Uri("https://api.github.com/"), Timeout = TimeSpan.FromSeconds(20) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd(GenericHttpFetch.UserAgent);
         http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return http;
