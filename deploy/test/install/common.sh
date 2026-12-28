@@ -179,7 +179,7 @@ install_v1() {
     echo "== Installing $V1 (unattended)"
 # The test tarballs are built here, so they have no attestation: --skip-provenance (the checks above cover cosign).
 # The first install downloads the .NET runtime, PostgreSQL and Claude Code: allow 15 minutes.
-install_output="$(installer "--from $V1_FILE --skip-provenance")" || fail "install exits 0"
+install_output="$(installer "--from $(V1_FILE) --skip-provenance")" || fail "install exits 0"
 printf '%s\n' "$install_output"
 }
 # install_server [<more settings>]: the start of a part, a server with V1, a login and an allowed user.
