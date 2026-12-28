@@ -20,11 +20,26 @@ namespace Squirrel.Tests;
 
 /// <summary>
 /// A new version of every step with a prompt keeps each choice of the user: the real web host and worker on one Postgres database, version 1 of
-/// the answers, the choice, then a run from <c>summarise</c> with other answers. Claude Code, the page fetch and the network steps are fakes.
+/// the answers, the choice, then a run from <c>summarise</c>, and from each step that the backfill goes back to, with other answers. Claude Code, the page fetch and the network steps are fakes.
 /// </summary>
 [Trait("Backend", "Postgres")]
+[Collection("Rerun")]
 public partial class RerunTests : IAsyncLifetime
 {
+    /// <summary>The step that version 2 runs from.</summary>
+    protected virtual string FromStep => PipelineSteps.Summarise;
+
+    protected virtual void Configure(IServiceCollection services)
+    {
+    }
+
+    /// <summary>True when the run from <see cref="FromStep"/> reaches <c>distil</c>, which also renews research and applies the automatic tags.</summary>
+    private bool ReachesDistil => FromStep is PipelineSteps.Summarise or PipelineSteps.Distil;
+
+    private bool RunsLearnings => FromStep != PipelineSteps.Extracts;
+
+    private string CountedStep => FromStep == PipelineSteps.Extracts ? PipelineSteps.Extracts : PipelineSteps.Learnings;
+
     private const string Me = "github:42";
     private const string ReelOne = "https://www.instagram.com/reel/one1/";
     private const string ReelTwo = "https://www.instagram.com/reel/two2/";
@@ -60,6 +75,8 @@ public partial class RerunTests : IAsyncLifetime
         await worker.StopAsync();
         worker.Dispose();
         factory.Dispose();
+        await using var connection = new Npgsql.NpgsqlConnection(connectionString);
+        Npgsql.NpgsqlConnection.ClearPool(connection);
     }
 
     private sealed partial class FakeClaude : IClaudeCli
@@ -84,10 +101,16 @@ public partial class RerunTests : IAsyncLifetime
 
         public ConcurrentDictionary<string, string> Same { get; } = new();
 
-        public Func<Task>? DuringSummary { get; set; }
+        public Func<Task>? DuringRun { get; set; }
 
         public async Task<ClaudeCliResult> RunAsync(IReadOnlyList<string> arguments, string stdin, TimeSpan timeout, CancellationToken cancellationToken)
         {
+            if (DuringRun is { } during)
+            {
+                DuringRun = null;
+                await during();
+            }
+
             var schema = arguments[arguments.ToList().IndexOf("--json-schema") + 1];
             var ids = SourceId().Matches(stdin).Select(m => m.Groups[1].Value).ToArray();
             object output;
@@ -138,18 +161,16 @@ public partial class RerunTests : IAsyncLifetime
                     questions = Array.Empty<string>(),
                 };
             }
+            else if (schema.Contains("\"entries\""))
+            {
+                output = new { entries = new[] { new { text = "Take care.", detail = "", quote = "" } } };
+            }
             else if (schema.Contains("\"searches\""))
             {
                 output = new { searches = Array.Empty<string>() };
             }
             else
             {
-                if (DuringSummary is { } during)
-                {
-                    DuringSummary = null;
-                    await during();
-                }
-
                 output = new { summary = Summary, title = Title, tags = Tags };
             }
 
@@ -223,6 +244,7 @@ public partial class RerunTests : IAsyncLifetime
             builder.Services.Insert(0, fake);
         }
 
+        Configure(builder.Services);
         var host = builder.Build();
         await host.StartAsync();
         return host;
@@ -285,7 +307,7 @@ public partial class RerunTests : IAsyncLifetime
 
     private async Task<int> LearningRunsAsync(string itemId) =>
         (await worker.Services.GetRequiredService<IStepStore>().ListAsync(itemId, CancellationToken.None))
-            .Count(s => s.Step == PipelineSteps.Learnings && s.Status == StepStatus.Done);
+            .Count(s => s.Step == CountedStep && s.Status == StepStatus.Done);
 
     private async Task UntilRunAsync(string itemId, int runs)
     {
@@ -312,9 +334,20 @@ public partial class RerunTests : IAsyncLifetime
         foreach (var id in itemIds)
         {
             var runs = await LearningRunsAsync(id);
-            await ChangeAsync(HttpMethod.Post, $"/api/captures/{id}/reprocess", new { fromStep = PipelineSteps.Summarise });
+            if (FromStep == PipelineSteps.Extracts)
+            {
+                // The API takes no `extracts`: only the backfill starts a run there, with this message.
+                await worker.Services.GetRequiredService<IProcessingQueue>().EnqueueAsync(
+                    new ProcessingMessage(id, ProcessingReason.Reprocess, FromStep, Lane: QueueLanes.Knowledge), CancellationToken.None);
+            }
+            else
+            {
+                await ChangeAsync(HttpMethod.Post, $"/api/captures/{id}/reprocess", new { fromStep = FromStep });
+            }
+
             await UntilRunAsync(id, runs + 1);
-            Assert.Equal("Summary of version 2.", Text(await GetAsync($"/api/captures/{id}"), "summary"));
+            Assert.Equal(FromStep == PipelineSteps.Summarise ? "Summary of version 2." : "Summary of version 1.",
+                Text(await GetAsync($"/api/captures/{id}"), "summary"));
         }
     }
 
@@ -345,7 +378,7 @@ public partial class RerunTests : IAsyncLifetime
         await RunVersionTwoAsync(reel);
 
         var learning = Assert.Single(await LearningsAsync());
-        Assert.Equal((id, "Let code enforce the rules", true), (Text(learning, "id"), Text(learning, "text"), learning.GetProperty("done").GetBoolean()));
+        Assert.Equal((id, RunsLearnings ? "Let code enforce the rules" : Rules, true), (Text(learning, "id"), Text(learning, "text"), learning.GetProperty("done").GetBoolean()));
     }
 
     [Fact]
@@ -358,6 +391,13 @@ public partial class RerunTests : IAsyncLifetime
 
         claude.Learnings["REEL-ONE"] = [];
         await RunVersionTwoAsync(reel);
+
+        if (!RunsLearnings)
+        {
+            Assert.Equal(2, (await LearningsAsync()).Length);
+            Assert.Equal([reel], await SourcesAsync(id));
+            return;
+        }
 
         var learning = Assert.Single(await LearningsAsync());
         Assert.Equal((id, Rules, true, 0, 0),
@@ -417,7 +457,14 @@ public partial class RerunTests : IAsyncLifetime
         claude.Tools = ["Gatekeeper"];
         await RunVersionTwoAsync(reel);
 
-        Assert.Equal(["mine", "gatekeeper", "ai"], Strings(await GetAsync($"/api/captures/{reel}"), "tags"));
+        // Only a new summary brings new subject tags; the tool tags come from a run that reaches found.
+        string[] expected = FromStep switch
+        {
+            PipelineSteps.Summarise => ["mine", "gatekeeper", "ai"],
+            PipelineSteps.Distil => ["mine", "gatekeeper"],
+            _ => ["mine"],
+        };
+        Assert.Equal(expected, Strings(await GetAsync($"/api/captures/{reel}"), "tags"));
     }
 
     [Fact]
@@ -440,7 +487,7 @@ public partial class RerunTests : IAsyncLifetime
         var reel = await SaveAsync(ReelOne);
         await ChangeAsync(HttpMethod.Patch, $"/api/captures/{reel}", new { note = "Before the run." });
 
-        claude.DuringSummary = () => ChangeAsync(HttpMethod.Patch, $"/api/captures/{reel}", new { note = "Written during the run." });
+        claude.DuringRun = () => ChangeAsync(HttpMethod.Patch, $"/api/captures/{reel}", new { note = "Written during the run." });
         await RunVersionTwoAsync(reel);
 
         Assert.Equal("Written during the run.", Text(await GetAsync($"/api/captures/{reel}"), "note"));
@@ -557,8 +604,9 @@ public partial class RerunTests : IAsyncLifetime
 
         Assert.Equal(before.ToDictionary(n => n.Key, n => (n.Value.Name, n.Value.Id)), after.ToDictionary(n => n.Key, n => (n.Value.Name, n.Value.Id)));
         Assert.Contains($"[[{Rules}]]", after[VaultNodes.Link].Text);
-        Assert.Contains("\naliases: [\"Code holds the gate\"]\n", after[VaultNodes.Link].Text);
-        Assert.Contains($"\naliases: [\"{NewRules}\"]\n", after[VaultNodes.Learning].Text);
+        // Only a new summary words the title in another way, and only a run that reaches learnings words the learning.
+        Assert.Contains(FromStep == PipelineSteps.Summarise ? "\naliases: [\"Code holds the gate\"]\n" : "\naliases: []\n", after[VaultNodes.Link].Text);
+        Assert.Contains(RunsLearnings ? $"\naliases: [\"{NewRules}\"]\n" : "\naliases: []\n", after[VaultNodes.Learning].Text);
         Assert.Contains("\naliases: []\n", after[VaultNodes.Topic].Text);
     }
 
@@ -578,6 +626,11 @@ public partial class RerunTests : IAsyncLifetime
         claude.Finding = "Finding of version 2";
         claude.ModelQuestion = "Question of version 2?";
         await RunVersionTwoAsync(reel);
+        if (!ReachesDistil)
+        {
+            return await GetAsync(path);
+        }
+
         return await UntilAsync(path, b => All(b, "findings").Any(f => Text(f, "text")!.StartsWith("Finding of version 2", StringComparison.Ordinal)));
     }
 
@@ -593,7 +646,7 @@ public partial class RerunTests : IAsyncLifetime
 
         var findings = All(research, "findings").Select(f => Text(f, "text")!).ToArray();
         Assert.Contains(findings, f => f.StartsWith("Keep the gate small", StringComparison.Ordinal));
-        Assert.DoesNotContain(findings, f => f.StartsWith("Finding of version 1", StringComparison.Ordinal));
+        Assert.Equal(ReachesDistil, !findings.Any(f => f.StartsWith("Finding of version 1", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -604,7 +657,37 @@ public partial class RerunTests : IAsyncLifetime
 
         var research = await RenewedAsync(reel, path);
 
-        Assert.Equal(["Does it work for a small team?", "Question of version 2?"],
+        Assert.Equal(["Does it work for a small team?", ReachesDistil ? "Question of version 2?" : "Question of version 1?"],
             All(research, "questions").Select(q => Text(q, "text")).Order());
+    }
+}
+
+/// <summary>The same choices stay when the backfill runs an item from <c>distil</c>.</summary>
+[Trait("Backend", "Postgres")]
+[Collection("Rerun")]
+public sealed class RerunFromDistilTests : RerunTests
+{
+    protected override string FromStep => PipelineSteps.Distil;
+}
+
+/// <summary>The same choices stay when the backfill runs an item from <c>learnings</c>.</summary>
+[Trait("Backend", "Postgres")]
+[Collection("Rerun")]
+public sealed class RerunFromLearningsTests : RerunTests
+{
+    protected override string FromStep => PipelineSteps.Learnings;
+}
+
+/// <summary>The same choices stay when the backfill runs an item from <c>extracts</c>, which a kind with its own prompt file has.</summary>
+[Trait("Backend", "Postgres")]
+[Collection("Rerun")]
+public sealed class RerunFromExtractsTests : RerunTests
+{
+    protected override string FromStep => PipelineSteps.Extracts;
+
+    protected override void Configure(IServiceCollection services)
+    {
+        services.Replace(ServiceDescriptor.Singleton(Warnings.Kinds()));
+        services.Replace(ServiceDescriptor.Singleton(Warnings.Prompts()));
     }
 }

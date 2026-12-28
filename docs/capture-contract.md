@@ -1,10 +1,14 @@
-# Capture contract v30
+# Capture contract v31
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v31
+
+v31 adds the field `backfill` to `GET /api/settings`: how many older items still get a new version of a pipeline step ("GET /api/settings"). It is additive: no field or route of v30 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only (D47).
 
 ## What is new in v30
 
@@ -1642,6 +1646,8 @@ The answer holds every name of the table except `instanceOwner`, and `Cache-Cont
 ```
 
 `state` is `pending`, `kept` or `reverted`.
+
+**(v31)** The answer also has `backfill`: `{ "left": 120 }` while older items wait for a new version of a step (docs/pipeline-contract.md "Backfill"), with `left` the number of these items of all users. It is `null` when none wait, when there is no heartbeat of at most 2 minutes old, or when the worker did not count them. The settings page then shows no line; else it shows "Older links get the new version: 120 left".
 
 ### PUT /api/settings (v15)
 

@@ -23,7 +23,8 @@ public sealed class ItemExtracts(IClaudeCli cli, IExtractStore extracts, Extract
 
     public string Name => "ItemExtracts";
 
-    public string Version => PromptFile.HandlerVersion([.. own.Select(k => k.Prompt)]);
+    /// <summary>The sum of the versions of the files, so a new file raises it and older items get the new kind.</summary>
+    public string Version => Math.Max(1, own.Sum(k => k.Prompt.Version)).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     public string Configuration =>
         $"model={options.Model}\nmaxTextChars={LearningPrompt.MaxTextChars}"

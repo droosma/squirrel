@@ -62,6 +62,7 @@ beforeEach(async () => {
   mock.state.settings = SETTINGS();
   mock.state.settingsFailure = null;
   mock.state.proxyChange = null;
+  mock.state.backfill = null;
   mock.state.proxyWrong = false;
   mock.state.downFrom = 0;
   mock.state.downUntil = 0;
@@ -223,6 +224,18 @@ async function shot(name, w) {
   const { data } = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true }, p.sessionId);
   await writeFile(`${process.env.SHOT}-${name}-${w}.png`, Buffer.from(data, 'base64'));
 }
+
+test('one line says how many older links still get the new version, and only then', async () => {
+  mock.state.backfill = { left: 120 };
+  await openConfig();
+  assert.equal(await text('backfill'), 'Older links get the new version: 120 left');
+  assert.equal(await p.evaluate(`document.getElementById('backfill').hidden`), false);
+  assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 390`), true);
+  await shot('backfill', 390);
+  mock.state.backfill = null;
+  await openConfig();
+  assert.equal(await p.evaluate(`document.getElementById('backfill').hidden`), true);
+});
 
 test('the sections show where each value comes from and no secret', async () => {
   await openConfig();

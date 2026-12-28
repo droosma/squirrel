@@ -452,6 +452,8 @@ public sealed class WorkerHeartbeatRow
     public bool? SpeechEndpointSet { get; set; }
 
     public bool? SpeechKeySet { get; set; }
+
+    public int? BackfillLeft { get; set; }
 }
 
 /// <summary>The connection of a user to OneDrive (VaultStore).</summary>

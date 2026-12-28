@@ -38,10 +38,22 @@ public static class JobKinds
         new(VaultSyncItemId(owner), ProcessingReason.VaultSync, Kind: VaultSync, Lane: QueueLanes.Knowledge);
 }
 
+/// <summary>How many older items the backfill has left, for the worker heartbeat. Null: not counted yet.</summary>
+public sealed class BackfillProgress
+{
+    private volatile int left = -1;
+
+    public int? Left
+    {
+        get => left < 0 ? null : left;
+        set => left = value ?? -1;
+    }
+}
+
 /// <summary>Settings of the knowledge jobs (configuration section Knowledge).</summary>
 public sealed class KnowledgeOptions
 {
-    /// <summary>The most items that all backfill jobs together queue in one UTC day (Knowledge:BackfillPerDay).</summary>
+    /// <summary>The most items that the backfill of all steps together queues in one UTC day (Knowledge:BackfillPerDay).</summary>
     public int BackfillPerDay { get; set; } = 50;
 
     /// <summary>The items queued by one backfill batch.</summary>

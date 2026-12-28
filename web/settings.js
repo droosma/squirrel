@@ -73,6 +73,7 @@ async function adminOnly() {
   $('config').hidden = true;
   $('move').hidden = true;
   $('version').hidden = true;
+  $('backfill').hidden = true;
   exportRun++;
   updateRun++;
   $('settings-status').textContent = '';
@@ -228,6 +229,8 @@ async function loadSettings(filled = forms()) {
   }
   settings = body.settings;
   proxyChange = body.proxyChange ?? null;
+  $('backfill').textContent = body.backfill ? `Older links get the new version: ${body.backfill.left} left` : '';
+  $('backfill').hidden = !body.backfill;
   for (const input of filled.flatMap(inputs)) input.value = fieldValue(input.dataset.setting, settings[input.dataset.setting]);
   for (const line of document.querySelectorAll('[data-state]')) line.textContent = stateText(line.dataset.state, settings[line.dataset.state]);
   const warning = tokenWarning(settings['claude.token']);

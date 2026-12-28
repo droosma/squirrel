@@ -4,11 +4,11 @@ using Squirrel.Pipeline;
 namespace Squirrel.Worker;
 
 /// <summary>
-/// Queues one <c>learnings-backfill</c> job at start and once per UTC day, while an item is left (docs/pipeline-contract.md "Learnings", "Backfill").
+/// Queues one <c>learnings-backfill</c> job at start and once per UTC day, while an item is left (docs/pipeline-contract.md "Backfill").
 /// The queue port cannot look up a job (D50), so it queues only while lane <c>knowledge</c> is empty: a job that still waits is not queued twice.
 /// </summary>
-public sealed class LearningsBackfillStarter(LearningsBackfillJob job, IProcessingQueue queue, WorkerOptions options, KnowledgeOptions knowledge, TimeProvider time,
-    ILogger<LearningsBackfillStarter> logger, IJobQueries? jobs = null) : BackgroundService
+public sealed class BackfillStarter(BackfillJob job, IProcessingQueue queue, WorkerOptions options, KnowledgeOptions knowledge, TimeProvider time,
+    ILogger<BackfillStarter> logger, IJobQueries? jobs = null) : BackgroundService
 {
     private static readonly ProcessingMessage Message =
         new(JobKinds.LearningsBackfill, ProcessingReason.Sweep, Kind: JobKinds.LearningsBackfill, Lane: QueueLanes.Knowledge);
@@ -33,7 +33,7 @@ public sealed class LearningsBackfillStarter(LearningsBackfillJob job, IProcessi
                 }
                 catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                 {
-                    logger.LogWarning(ex, "The learnings backfill could not be queued; the next check tries again.");
+                    logger.LogWarning(ex, "The backfill could not be queued; the next check tries again.");
                 }
             }
             while (await timer.WaitForNextTickAsync(stoppingToken));
@@ -56,7 +56,7 @@ public sealed class LearningsBackfillStarter(LearningsBackfillJob job, IProcessi
         if (await job.HasWorkAsync(cancellationToken))
         {
             await queue.EnqueueAsync(Message, cancellationToken);
-            logger.LogInformation("Older items have no current learnings; queued one learnings-backfill job.");
+            logger.LogInformation("Older items wait for a new version of a step; queued one backfill job.");
         }
 
         done = today;

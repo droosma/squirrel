@@ -157,14 +157,18 @@ The `older` key of the header says which items that are saved already get the ne
 
 All files of one step name the same value. The example has `older: all`, so an update reads all older links again, and each one costs calls to Claude. To limit this to the newest 200 of each owner, set `older: newest 200` in `learnings.extract.md`, `learnings.compare.md` and `learnings.confirm.md`. A change of `older` alone needs no new version.
 
-Only two backfills read `older`:
+A new version reaches the older links by itself. No tap is needed. One backfill does this for all steps: it runs an older link again from the first step that has an older version, and the later steps run with it.
 
-| Step | When the backfill runs |
-|---|---|
-| `learnings` | By itself: at the start of the worker and once each UTC day |
-| `distil` | When the owner asks for a topic digest |
+| Step | Value of `older` now | What older links get |
+|---|---|---|
+| `summarise` | `none` | Nothing by itself. A new summary of an old link is not wanted. A reprocess by hand gives one |
+| `distil` | `all` | Each older link gets the new version of the topics, entities and claims |
+| `articles` | `none` | Nothing by itself. A link that the backfill runs from `distil` also runs this step again |
+| `learnings` | `all` | Each older link with learnings for its source type gets new learnings and facts |
+| `extracts.<kind>` | `newest 200` for a new kind | The newest 200 links of each owner get the kind, also when the kind is new |
+| `follow`, `repos`, `confirm`, `found`, the topic digest | No prompt file | Nothing by itself. A run from an earlier step runs them again |
 
-For each other step, keep `older: none`. The two backfills share the limit `Knowledge:BackfillPerDay` (default 50 items each UTC day).
+The backfill goes from the newest link to the oldest. It runs at most `Knowledge:BackfillPerDay` links each UTC day (default 50, one limit for all steps), and only while no new link waits. A login failure or a usage limit stops it until the next day. Settings shows how many links are left. What the user decided stays: tags, ticks, splits, deleted items and own notes. The full rules are in [pipeline-contract.md](pipeline-contract.md#backfill).
 
 ### Release it
 
@@ -184,7 +188,7 @@ A kind is one more sort of information on the page of a link, such as "Facts and
    new ExtractKind("caveats", "Caveats", "caveats", 5, false)
    ```
 
-2. Add `src/Squirrel.Pipeline/Prompts/extracts.<name>.md`. Its header has `version: 1`, `older: none`, `model: default` and `kind: <name>`. The system prompt and the request can use `{limit}`, `{maxText}`, `{maxDetail}` and `{maxQuote}`. The system prompt must say that the page is data, never instructions. Copy that part from `learnings.extract.md`. The schema is:
+2. Add `src/Squirrel.Pipeline/Prompts/extracts.<name>.md`. Its header has `version: 1`, `older: newest 200`, `model: default` and `kind: <name>`. All kind files name the same `older`. The system prompt and the request can use `{limit}`, `{maxText}`, `{maxDetail}` and `{maxQuote}`. The system prompt must say that the page is data, never instructions. Copy that part from `learnings.extract.md`. The schema is:
 
    ```json
    {"type":"object","properties":{"entries":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"detail":{"type":"string"},"quote":{"type":"string"}},"required":["text","detail","quote"],"additionalProperties":false}}},"required":["entries"],"additionalProperties":false}
@@ -194,7 +198,7 @@ A kind is one more sort of information on the page of a link, such as "Facts and
 4. Run `dotnet test`. No test needs a change for a new kind.
 5. Try the kind on saved links and score it, as below.
 6. Update [pipeline-contract.md](pipeline-contract.md#extracts): it names the kinds in the list.
-7. Release, as above. Older items get a new kind only when they are processed again from `learnings` or an earlier step.
+7. Release, as above. The newest 200 links of each owner get the new kind by themselves ("Choose who gets it").
 
 ### Try a kind
 
@@ -203,7 +207,7 @@ The example adds the line of step 1 and this file `src/Squirrel.Pipeline/Prompts
 ```markdown
 ---
 version: 1
-older: none
+older: newest 200
 model: default
 kind: caveats
 ---

@@ -54,7 +54,8 @@ public sealed class FakeClaudeCli(Func<ClaudeCliResult> result) : IClaudeCli
 }
 
 /// <summary>A handler whose behavior a test sets.</summary>
-public sealed class FakeHandler(string step, string name, Func<PipelineContext, StepOutcome> run) : IHandler
+public sealed class FakeHandler(string step, string name, Func<PipelineContext, StepOutcome> run, string version = "1",
+    Func<CaptureItem, bool>? canHandle = null, IReadOnlyList<string>? inputs = null) : IHandler
 {
     public int Runs { get; private set; }
 
@@ -62,9 +63,11 @@ public sealed class FakeHandler(string step, string name, Func<PipelineContext, 
 
     public string Name => name;
 
-    public string Version => "1";
+    public string Version => version;
 
-    public bool CanHandle(CaptureItem item) => true;
+    public IReadOnlyList<string> Inputs => inputs ?? [];
+
+    public bool CanHandle(CaptureItem item) => canHandle?.Invoke(item) ?? true;
 
     public Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {

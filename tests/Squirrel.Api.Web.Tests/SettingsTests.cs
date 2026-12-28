@@ -209,6 +209,22 @@ public sealed class SettingsTests : IDisposable
         Assert.Equal([true, true, false, true], await IsSet());
     }
 
+    [Theory]
+    [InlineData(0, 120, 120)]
+    [InlineData(0, 0, null)]
+    [InlineData(0, null, null)]
+    [InlineData(5, 120, null)]
+    public async Task The_backfill_says_how_many_older_items_a_fresh_heartbeat_counts(int ageMinutes, int? counted, int? left)
+    {
+        var (host, client) = Start();
+        await host.Services.GetRequiredService<IHeartbeatStore>().BeatAsync(WorkerHeartbeat.Pipeline,
+            new Heartbeat(DateTimeOffset.UtcNow.AddMinutes(-ageMinutes), BackfillLeft: counted), CancellationToken.None);
+
+        var backfill = Json((await Send(client, "GET", "/api/settings", Admin)).Body).GetProperty("backfill");
+
+        Assert.Equal(left, backfill.ValueKind == JsonValueKind.Null ? null : backfill.GetProperty("left").GetInt32());
+    }
+
     [Fact]
     public async Task A_save_ends_the_wait_of_a_setup_step()
     {

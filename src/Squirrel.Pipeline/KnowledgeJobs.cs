@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Squirrel.Core;
@@ -148,280 +149,274 @@ public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude,
 }
 
 /// <summary>
-/// The items that the backfill jobs queued. <see cref="KnowledgeOptions.BackfillPerDay"/> is one limit per UTC day for all of them.
+/// The items that the backfill queued. <see cref="KnowledgeOptions.BackfillPerDay"/> is one limit per UTC day for all steps together.
 /// Shortcut: the list is in memory, so a worker restart resets it and can queue a day's quota twice; move it to the knowledge store if that matters.
 /// </summary>
 public sealed class BackfillBudget(KnowledgeOptions options, TimeProvider time)
 {
     private readonly Lock gate = new();
-    private readonly Dictionary<(string Kind, string ItemId), (DateOnly Day, int Runs)> queued = [];
+    private readonly Dictionary<string, BackfillRun> queued = [];
+    private DateOnly? stopped;
 
     /// <summary>
-    /// The items that <paramref name="kind"/> queued today, those of earlier days that it did not <see cref="Forget"/>, each with the number of
-    /// results that it had when it was queued, and the number of items that its next batch can queue.
+    /// The items that were queued today, those of earlier days that are not <see cref="Forget"/>ten, and the number of items that the next
+    /// batch can queue. <c>Stopped</c>: <see cref="Stop"/> was called today.
     /// </summary>
-    public (HashSet<string> Queued, Dictionary<string, int> Earlier, int Room) Today(string kind)
+    public (HashSet<string> Queued, Dictionary<string, BackfillRun> All, int Room, bool Stopped) Today()
     {
         lock (gate)
         {
             var today = Day();
-            var mine = queued.Where(q => q.Key.Kind == kind).ToList();
-            return (mine.Where(q => q.Value.Day == today).Select(q => q.Key.ItemId).ToHashSet(),
-                mine.Where(q => q.Value.Day != today).ToDictionary(q => q.Key.ItemId, q => q.Value.Runs),
-                Math.Max(0, Math.Min(options.BackfillBatch, options.BackfillPerDay - queued.Values.Count(v => v.Day == today))));
+            var mine = queued.Where(q => q.Value.Day == today).Select(q => q.Key).ToHashSet(StringComparer.Ordinal);
+            var room = stopped == today ? 0 : Math.Max(0, Math.Min(options.BackfillBatch, options.BackfillPerDay - mine.Count));
+            return (mine, new Dictionary<string, BackfillRun>(queued, StringComparer.Ordinal), room, stopped == today);
         }
     }
 
-    public void Add(string kind, string itemId, int runs = 0)
+    /// <summary>Records a queued item with its first step and the number of results that the step had then.</summary>
+    public void Add(string itemId, string step, int runs)
     {
         lock (gate)
         {
-            queued[(kind, itemId)] = (Day(), runs);
+            queued[itemId] = new BackfillRun(Day(), step, runs);
         }
     }
 
-    public void Forget(string kind, string itemId)
+    public void Forget(string itemId)
     {
         lock (gate)
         {
-            queued.Remove((kind, itemId));
+            queued.Remove(itemId);
+        }
+    }
+
+    /// <summary>Queues nothing more until the next UTC day.</summary>
+    public void Stop()
+    {
+        lock (gate)
+        {
+            stopped = Day();
         }
     }
 
     private DateOnly Day() => DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
 }
 
+public sealed record BackfillRun(DateOnly Day, string Step, int Runs);
+
 /// <summary>
 /// The older items that get a version of a step (<c>older</c> of its prompt files). Give it the items newest first: it takes all, none,
 /// or the first <c>n</c> of each owner.
 /// </summary>
-internal sealed class OlderWindow(OlderItems older, ICaptureStore captures, KnowledgeOwner? instanceOwner)
+internal sealed class OlderWindow(OlderItems older, KnowledgeOwner? instanceOwner)
 {
     private readonly Dictionary<KnowledgeOwner, int> seen = [];
 
-    public async Task<IReadOnlyList<CaptureListItem>> TakeAsync(IEnumerable<CaptureListItem> items, CancellationToken cancellationToken)
+    public bool Takes(CaptureItem item)
     {
         if (older.Newest is not { } newest)
         {
-            return [.. items];
+            return true;
         }
 
-        var taken = new List<CaptureListItem>();
-        foreach (var item in items)
-        {
-            // A list item has no owner, so the item is read.
-            if (await captures.GetAsync(item.Id, cancellationToken) is not { } stored)
-            {
-                continue;
-            }
-
-            var owner = instanceOwner?.For(stored) ?? new KnowledgeOwner(stored.Owner?.Provider ?? "", stored.Owner?.UserId ?? "");
-            var before = seen.GetValueOrDefault(owner);
-            seen[owner] = before + 1;
-            if (before < newest)
-            {
-                taken.Add(item);
-            }
-        }
-
-        return taken;
+        var owner = instanceOwner?.For(item) ?? new KnowledgeOwner(item.Owner?.Provider ?? "", item.Owner?.UserId ?? "");
+        var before = seen.GetValueOrDefault(owner);
+        seen[owner] = before + 1;
+        return before < newest;
     }
 }
 
 /// <summary>
-/// The backfill pass (D94; docs/design/knowledge-graph.md 6). Queues items that have a summary and no current <c>distil</c> result, newest first, in batches,
-/// into lane knowledge. It waits while the lanes default and media have jobs, and stops queuing at the daily limit of <see cref="BackfillBudget"/>.
+/// The backfill of every step (docs/pipeline-contract.md "Backfill"). Queues, newest first, a run from the first step of an older item whose
+/// latest result is older than its prompt files. It waits while the lanes default and media have jobs. It completes at the daily limit of
+/// <see cref="BackfillBudget"/>, after a login or limit failure, or when no item is left: the worker queues the next one.
 /// </summary>
-public sealed class DistilBackfillJob(ICaptureStore captures, IStepStore steps, IProcessingQueue queue, KnowledgeOptions options, BackfillBudget budget,
-    TimeProvider time, FallbackOwner? instanceOwner = null) : IKindJob
-{
-    /// <summary>Which older items are queued. Tests set it; the program reads it from the prompt files.</summary>
-    public OlderItems Older { get; init; } = PromptFile.Load("distil.extract").Older;
-
-    public string Kind => JobKinds.DistilBackfill;
-
-    public async Task<KindJobResult> RunAsync(ProcessingMessage message, bool finalAttempt, CancellationToken cancellationToken)
-    {
-        if (!await queue.IsEmptyAsync([null, QueueLanes.Media], cancellationToken))
-        {
-            return KindJobResult.Later(options.BackfillPause);
-        }
-
-        var (skip, _, room) = budget.Today(Kind);
-        if (room <= 0)
-        {
-            var now = time.GetUtcNow().UtcDateTime;
-            return KindJobResult.Later(now.Date.AddDays(1) - now);
-        }
-
-        var chosen = await NextAsync(skip, room, cancellationToken);
-        foreach (var id in chosen)
-        {
-            await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Reprocess, PipelineSteps.Distil, Lane: QueueLanes.Knowledge), cancellationToken);
-            budget.Add(Kind, id);
-        }
-
-        return chosen.Count == 0 ? KindJobResult.Done : KindJobResult.Later(options.BackfillPause);
-    }
-
-    /// <summary>Newest first: the ids of items with a summary whose latest distil result is not a done result of the current version.</summary>
-    private async Task<List<string>> NextAsync(HashSet<string> skip, int count, CancellationToken cancellationToken)
-    {
-        var chosen = new List<string>();
-        if (Older == OlderItems.None)
-        {
-            return chosen;
-        }
-
-        var window = new OlderWindow(Older, captures, instanceOwner?.Current);
-        var query = new CaptureQuery([CaptureStatus.Summarised, CaptureStatus.Processed], [], null, CaptureQuery.MaxPageSize);
-        do
-        {
-            // Items of every owner: distil writes each into its owner's graph (docs/pipeline-contract.md "Knowledge owner").
-            var page = await captures.ListAsync(query, cancellationToken);
-            var newest = await window.TakeAsync(page.Items.Where(i => i.Summary is not null), cancellationToken);
-            var ids = newest.Select(i => i.Id).Where(id => !skip.Contains(id)).ToList();
-            var latest = await steps.LatestStepsAsync(ids, PipelineSteps.Distil, cancellationToken);
-            chosen.AddRange(ids.Where(id => !(latest.TryGetValue(id, out var step) && step.Status == StepStatus.Done && step.Version == KnowledgeDistil.CurrentVersion)).Take(count - chosen.Count));
-            query = query with { ContinuationToken = page.ContinuationToken };
-        }
-        while (chosen.Count < count && query.ContinuationToken is not null);
-        return chosen;
-    }
-}
-
-/// <summary>
-/// The learnings backfill (D928; docs/pipeline-contract.md "Learnings", "Backfill"). Queues <c>learnings</c> for older items, newest first, in batches.
-/// It completes at the daily limit or when no item is left: the worker queues the next one.
-/// </summary>
-public sealed class LearningsBackfillJob(ICaptureStore captures, IStepStore steps, IContentStore content, IKnowledgeStore knowledge, IProcessingQueue queue,
-    FallbackOwner instanceOwner, KnowledgeOptions options, BackfillBudget budget) : IKindJob
+public sealed class BackfillJob(ICaptureStore captures, IStepStore steps, IKnowledgeStore knowledge, IProcessingQueue queue, HandlerRegistry registry,
+    PipelineRunner runner, IReadOnlyDictionary<string, PromptFile> prompts, FallbackOwner instanceOwner, KnowledgeOptions options, BackfillBudget budget,
+    BackfillProgress progress)
 {
     public const int MaxFailedRuns = 3;
 
-    /// <summary>Which older items are queued. Tests set it; the program reads it from the prompt files.</summary>
-    public OlderItems Older { get; init; } = LearningPrompt.Extract.Older;
+    private readonly HashSet<(string ItemId, string Step)> resumable = [];
 
-    public string Kind => JobKinds.LearningsBackfill;
+    /// <summary>Which older items get the version of a step. Tests set it; the program reads it from the prompt files.</summary>
+    public IReadOnlyDictionary<string, OlderItems> Older { get; init; } =
+        prompts.Values.GroupBy(f => f.Name[..f.Name.IndexOf('.')]).ToDictionary(g => g.Key, g => g.First().Older);
 
-    public async Task<KindJobResult> RunAsync(ProcessingMessage message, bool finalAttempt, CancellationToken cancellationToken)
+    public async Task<KindJobResult> RunAsync(CancellationToken cancellationToken)
     {
         if (!await queue.IsEmptyAsync([null, QueueLanes.Media], cancellationToken))
         {
             return KindJobResult.Later(options.BackfillPause);
         }
 
-        var (skip, earlier, room) = budget.Today(Kind);
-        var latest = await steps.LatestStepsAsync([.. skip, .. earlier.Keys], PipelineSteps.Learnings, cancellationToken);
-        foreach (var (id, runsWhenQueued) in earlier)
+        var (queuedToday, all, _, _) = budget.Today();
+        var skip = new HashSet<string>(queuedToday, StringComparer.Ordinal);
+        var waiting = false;
+        foreach (var (id, run) in all)
         {
-            if (latest.GetValueOrDefault(id)?.Status == StepStatus.BlockedQuota || await RunsAsync(id, cancellationToken) == runsWhenQueued)
+            var results = (await steps.ListAsync(id, cancellationToken)).Where(s => s.Step == run.Step).ToList();
+            var status = (await captures.GetAsync(id, cancellationToken))?.Status;
+            var quota = status == CaptureStatus.BlockedQuota || results.LastOrDefault()?.Status == StepStatus.BlockedQuota;
+            var login = status == CaptureStatus.BlockedAuth || results.LastOrDefault()?.Status == StepStatus.BlockedAuth;
+            waiting |= quota;
+            if (queuedToday.Contains(id))
+            {
+                if (quota || login)
+                {
+                    budget.Stop();
+                }
+            }
+            else if (quota || results.Count == run.Runs)
             {
                 skip.Add(id);
             }
             else
             {
-                budget.Forget(Kind, id);
+                budget.Forget(id);
             }
         }
 
-        if (skip.Any(id => latest.GetValueOrDefault(id)?.Status == StepStatus.BlockedQuota))
-        {
-            return KindJobResult.Later(options.BackfillPause);
-        }
-
-        if (room <= 0)
+        var found = await FindAsync(cancellationToken);
+        progress.Left = options.BackfillPerDay > 0 ? found.Count : 0;
+        var (_, _, room, stopped) = budget.Today();
+        if (stopped)
         {
             return KindJobResult.Done;
         }
 
-        var chosen = await ArticlesFirstAsync(await NextAsync(skip, room, cancellationToken), cancellationToken);
-        foreach (var id in chosen)
+        if (waiting)
         {
-            var runs = await RunsAsync(id, cancellationToken);
-            await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Reprocess, PipelineSteps.Learnings, Lane: QueueLanes.Knowledge), cancellationToken);
-            budget.Add(Kind, id, runs);
+            return KindJobResult.Later(options.BackfillPause);
+        }
+
+        var chosen = await ArticlesFirstAsync([.. found.Where(f => !skip.Contains(f.Item.Id)).Take(room)], cancellationToken);
+        foreach (var (item, step) in chosen)
+        {
+            var runs = (await steps.ListAsync(item.Id, cancellationToken)).Count(s => s.Step == step);
+            await queue.EnqueueAsync(new ProcessingMessage(item.Id, ProcessingReason.Reprocess, step, Lane: QueueLanes.Knowledge), cancellationToken);
+            budget.Add(item.Id, step, runs);
         }
 
         return chosen.Count == 0 ? KindJobResult.Done : KindJobResult.Later(options.BackfillPause);
     }
 
-    /// <summary>True when an item is left for the backfill.</summary>
-    public async Task<bool> HasWorkAsync(CancellationToken cancellationToken) => (await NextAsync([], 1, cancellationToken)).Count > 0;
-
-    private async Task<List<string>> NextAsync(HashSet<string> skip, int count, CancellationToken cancellationToken)
+    /// <summary>True when an item is left for the backfill. It also counts them.</summary>
+    public async Task<bool> HasWorkAsync(CancellationToken cancellationToken)
     {
-        var chosen = new List<string>();
-        if (Older == OlderItems.None)
+        var left = options.BackfillPerDay > 0 ? (await FindAsync(cancellationToken)).Count : 0;
+        progress.Left = left;
+        return left > 0;
+    }
+
+    /// <summary>Newest first: each item that needs a step, with its first such step.</summary>
+    private async Task<List<(CaptureItem Item, string Step)>> FindAsync(CancellationToken cancellationToken)
+    {
+        var found = new List<(CaptureItem, string)>();
+        var windows = Older.Where(o => o.Value != OlderItems.None)
+            .ToDictionary(o => o.Key, o => new OlderWindow(o.Value, instanceOwner.Current));
+        if (windows.Count == 0)
         {
-            return chosen;
+            return found;
         }
 
-        var window = new OlderWindow(Older, captures, instanceOwner.Current);
         var query = new CaptureQuery([CaptureStatus.Summarised, CaptureStatus.Processed], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
         do
         {
             var page = await captures.ListAsync(query, cancellationToken);
-            var newest = await window.TakeAsync(page.Items.Where(i => i.Summary is not null && LearningPrompt.Limit(i.SourceType) > 0), cancellationToken);
-            var items = newest.Where(i => !skip.Contains(i.Id)).ToList();
-            var latest = await steps.LatestStepsAsync(items.Select(i => i.Id).ToList(), PipelineSteps.Learnings, cancellationToken);
-            foreach (var item in items)
+            var wanted = new List<(CaptureItem Item, List<PlannedStep> Steps)>();
+            foreach (var listed in page.Items.Where(i => i.Summary is not null))
             {
-                if (chosen.Count < count
-                    && !await IsSettledAsync(item.Id, latest.GetValueOrDefault(item.Id), cancellationToken)
-                    && await content.ReadAsync(item.Id, Artifacts.Text, cancellationToken) is not null)
+                // A list item has no owner, so the item is read.
+                if (await captures.GetAsync(listed.Id, cancellationToken) is not { } item)
                 {
-                    chosen.Add(item.Id);
+                    continue;
+                }
+
+                // Each window counts the item, so this list is made in full before the next item.
+                var planned = registry.Plan(item).Where(p => p.Handler is not null && windows.TryGetValue(p.Step, out var window) && window.Takes(item)).ToList();
+                wanted.Add((item, planned));
+            }
+
+            var latest = new Dictionary<string, IReadOnlyDictionary<string, CaptureStep>>();
+            foreach (var step in windows.Keys)
+            {
+                var ids = wanted.Where(w => w.Steps.Any(p => p.Step == step)).Select(w => w.Item.Id).ToList();
+                latest[step] = await steps.LatestStepsAsync(ids, step, cancellationToken);
+            }
+
+            foreach (var (item, planned) in wanted)
+            {
+                foreach (var (step, handler) in planned)
+                {
+                    if (await IsSettledAsync(item.Id, handler!, latest[step].GetValueOrDefault(item.Id), cancellationToken))
+                    {
+                        continue;
+                    }
+
+                    // Without the stored artifacts the run starts at the first step and makes a new summary.
+                    if (await CanResumeAsync(item, step, cancellationToken))
+                    {
+                        found.Add((item, step));
+                    }
+
+                    break;
                 }
             }
 
             query = query with { ContinuationToken = page.ContinuationToken };
         }
-        while (chosen.Count < count && query.ContinuationToken is not null);
-        return chosen;
+        while (query.ContinuationToken is not null);
+        return found;
     }
 
-    private async Task<int> RunsAsync(string itemId, CancellationToken cancellationToken) =>
-        (await steps.ListAsync(itemId, cancellationToken)).Count(s => s.Step == PipelineSteps.Learnings);
+    private async Task<bool> CanResumeAsync(CaptureItem item, string step, CancellationToken cancellationToken)
+    {
+        if (resumable.Contains((item.Id, step)))
+        {
+            return true;
+        }
 
-    /// <summary>True when the current version gave the item learnings, or failed <see cref="MaxFailedRuns"/> times.</summary>
-    private async Task<bool> IsSettledAsync(string itemId, CaptureStep? latest, CancellationToken cancellationToken)
+        var can = await runner.CanResumeAsync(item, step, cancellationToken);
+        if (can)
+        {
+            resumable.Add((item.Id, step));
+        }
+
+        return can;
+    }
+
+    /// <summary>True when this version of the step or a newer one gave the item its result, or failed <see cref="MaxFailedRuns"/> times.</summary>
+    private async Task<bool> IsSettledAsync(string itemId, IHandler handler, CaptureStep? latest, CancellationToken cancellationToken)
     {
         if (latest is null)
         {
             return false;
         }
 
-        if (Succeeded(latest))
+        if (Succeeded(latest, handler.Version))
         {
             return true;
         }
 
-        var runs = (await steps.ListAsync(itemId, cancellationToken)).Where(s => s.Step == PipelineSteps.Learnings && IsCurrentDone(s)).ToList();
-        return runs.Any(Succeeded) || runs.Count >= MaxFailedRuns;
+        var runs = (await steps.ListAsync(itemId, cancellationToken)).Where(s => s.Step == handler.Step && IsDone(s, handler.Version)).ToList();
+        return runs.Any(s => Succeeded(s, handler.Version)) || runs.Count >= MaxFailedRuns;
     }
 
-    private static bool IsCurrentDone(CaptureStep step) => step.Status == StepStatus.Done && step.Version == ItemLearnings.CurrentVersion;
+    private static bool IsDone(CaptureStep step, string version) => step.Status == StepStatus.Done && Number(step.Version) >= Number(version);
 
-    private static bool Succeeded(CaptureStep step) =>
-        IsCurrentDone(step) && !(step.Result is { ValueKind: JsonValueKind.Object } result && result.TryGetProperty("error", out _));
+    private static int Number(string version) => int.TryParse(version, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : 0;
+
+    private static bool Succeeded(CaptureStep step, string version) =>
+        IsDone(step, version) && !(step.Result is { ValueKind: JsonValueKind.Object } result && result.TryGetProperty("error", out _));
 
     /// <summary>The batch with each mentioned item before the item of the same batch that mentions it.</summary>
-    private async Task<List<string>> ArticlesFirstAsync(List<string> batch, CancellationToken cancellationToken)
+    private async Task<List<(CaptureItem Item, string Step)>> ArticlesFirstAsync(List<(CaptureItem Item, string Step)> batch, CancellationToken cancellationToken)
     {
-        var items = new List<CaptureItem>(batch.Count);
-        foreach (var id in batch)
-        {
-            if (await captures.GetAsync(id, cancellationToken) is { } item)
-            {
-                items.Add(item);
-            }
-        }
-
         var mentioned = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var owned in items.GroupBy(instanceOwner.Current.For))
+        foreach (var owned in batch.GroupBy(b => instanceOwner.Current.For(b.Item)))
         {
-            foreach (var edge in await knowledge.ListItemEdgesAsync(owned.Key, owned.Select(i => i.Id).ToList(), cancellationToken))
+            foreach (var edge in await knowledge.ListItemEdgesAsync(owned.Key, owned.Select(b => b.Item.Id).ToList(), cancellationToken))
             {
                 if (!mentioned.TryGetValue(edge.FromId, out var targets))
                 {
@@ -432,8 +427,8 @@ public sealed class LearningsBackfillJob(ICaptureStore captures, IStepStore step
             }
         }
 
-        var inBatch = batch.ToHashSet(StringComparer.Ordinal);
-        var ordered = new List<string>(batch.Count);
+        var inBatch = batch.ToDictionary(b => b.Item.Id, StringComparer.Ordinal);
+        var ordered = new List<(CaptureItem, string)>(batch.Count);
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
         void Place(string id)
@@ -445,16 +440,27 @@ public sealed class LearningsBackfillJob(ICaptureStore captures, IStepStore step
 
             foreach (var target in mentioned.GetValueOrDefault(id) ?? [])
             {
-                if (inBatch.Contains(target))
+                if (inBatch.ContainsKey(target))
                 {
                     Place(target);
                 }
             }
 
-            ordered.Add(id);
+            ordered.Add(inBatch[id]);
         }
 
-        batch.ForEach(Place);
+        batch.ForEach(b => Place(b.Item.Id));
         return ordered;
     }
+}
+
+/// <summary>
+/// One job kind that runs the backfill: <see cref="JobKinds.LearningsBackfill"/> from the worker, and <see cref="JobKinds.DistilBackfill"/> from
+/// the digest button. Both names are those of earlier releases, so a waiting job runs after an update and after a roll-back.
+/// </summary>
+public sealed class BackfillKindJob(string kind, BackfillJob backfill) : IKindJob
+{
+    public string Kind => kind;
+
+    public Task<KindJobResult> RunAsync(ProcessingMessage message, bool finalAttempt, CancellationToken cancellationToken) => backfill.RunAsync(cancellationToken);
 }
