@@ -57,6 +57,19 @@
         </div>
       </form>
     </section>
+    <section id="logins" aria-labelledby="logins-heading" hidden>
+      <h2 id="logins-heading" tabindex="-1">How you sign in</h2>
+      <p id="logins-result" class="status" role="status"></p>
+      <div id="login-offer" tabindex="-1" role="group" aria-labelledby="login-offer-text" hidden>
+        <p id="login-offer-text"></p>
+        <div class="actions">
+          <button type="button" id="login-merge">Bring together</button>
+          <button type="button" id="login-leave" class="secondary">Leave it</button>
+        </div>
+      </div>
+      <ul id="login-list" class="items" aria-label="Your logins"></ul>
+      <div id="login-add" class="actions"></div>
+    </section>
     <section id="onedrive" aria-labelledby="onedrive-heading" hidden>
       <h2 id="onedrive-heading" tabindex="-1">Obsidian in OneDrive</h2>
       <p id="onedrive-unavailable" hidden>This server has no OneDrive yet. <a id="onedrive-guide">How to set it up</a></p>
@@ -123,7 +136,7 @@
         </form>
       </section>
       <section aria-labelledby="signin-heading">
-        <h2 id="signin-heading">Sign-in</h2>
+        <h2 id="signin-heading" tabindex="-1">Sign-in</h2>
         <form data-section="signin" novalidate>
           <div id="callbacks">
             <p>Register these callback addresses with the login providers:</p>
@@ -246,6 +259,13 @@
       <form method="dialog" class="actions">
         <button value="cancel" class="secondary" autofocus>Cancel</button>
         <button value="disconnect">Disconnect</button>
+      </form>
+    </dialog>
+    <dialog id="remove-login-dialog" class="token-dialog" aria-labelledby="remove-login-question">
+      <p id="remove-login-question"></p>
+      <form method="dialog" class="actions">
+        <button value="cancel" class="secondary" autofocus>Cancel</button>
+        <button value="remove">Remove</button>
       </form>
     </dialog>
     <dialog id="delete-dialog" class="token-dialog" aria-labelledby="delete-question">

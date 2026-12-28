@@ -2,9 +2,10 @@
 // Section "Version" (capture contract v20): the release that runs, and the update to a newer one, followed over the restart.
 // Section Users (capture contract v14): requests on top, the list, add by GitHub name, role, block and
 // delete. After every change the list is read again, so it shows what the server has. Text is set with textContent (D21).
+// Section "How you sign in" (capture contract v29): for every user. Add, merge and remove a login.
 // Card "Obsidian in OneDrive" (capture contract v28): for every user. An admin also sees that the server has no OneDrive.
 // Section "Move or keep a copy" (capture contract v21): one export of the whole server, followed until it is gone.
-import { getPrincipal, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
+import { getPrincipal, logoutForm, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { mountAir } from './lib/scene.js';
 import {
   addUser, changeUser, deleteUser, displayName, failureText, isAdmin, isLastAdmin, LAST_ADMIN_REASON, listUsers,
@@ -19,6 +20,10 @@ import {
   canWrite, connectOneDrive, disconnectOneDrive, GUIDE_URL, needsSignIn, notesText, pollDelay, pollSignIn, readOneDrive,
   spelled, troubleAdvice, writeNotes,
 } from './lib/onedrive.js';
+import {
+  acceptOffer, leaveOffer, markUsed, mergeFailure, offerText, PROVIDER_NAMES, readLogins, readOffer, removeBlock,
+  removeLogin, removeQuestion, returnText, startLogin,
+} from './lib/logins.js';
 
 const $ = (id) => document.getElementById(id);
 const PROVIDERS = { github: 'GitHub', aad: 'Microsoft' };
@@ -36,6 +41,9 @@ let drive = null; // the last shape of GET /api/settings/onedrive
 let driveLoaded; // the first read of OneDrive
 let driveRun = 0; // only the newest answer about OneDrive is shown
 let driveTimer;
+let logins = null; // the last answer of GET /api/logins
+let loginsRead; // its first read
+let loginsLoaded; // and what the return from a provider says after it
 
 const el = (tag, className, value) => {
   const node = document.createElement(tag);
@@ -54,6 +62,7 @@ async function start() {
   if (!principal) return showAuthProblem($('banner'));
   admin = isAdmin(principal);
   setUpOneDrive();
+  setUpLogins();
   if (!admin) return adminOnly();
   await header; // its request count must not overwrite a newer one
   $('users').hidden = false;
@@ -77,13 +86,15 @@ async function adminOnly() {
   updateRun++;
   $('settings-status').textContent = '';
   if (drive) renderOneDrive();
-  await driveLoaded;
-  if (!$('onedrive').hidden) return setRequestCount(0);
+  if (logins) renderLogins();
+  await Promise.all([driveLoaded, loginsLoaded]);
+  if (!$('onedrive').hidden || !$('logins').hidden) return setRequestCount(0);
   sayNothingForUser();
 }
 
-function sayNothingForUser() {
-  if (admin || !$('onedrive').hidden) return;
+async function sayNothingForUser() {
+  await loginsRead; // until then nobody knows whether this user has something here
+  if (admin || !$('onedrive').hidden || !$('logins').hidden) return;
   $('settings-status').textContent = ADMIN_ONLY;
   $('settings-link')?.remove();
 }
@@ -591,4 +602,192 @@ function confirmDisconnect() {
     if (event.submitter.value === 'disconnect') changeOneDrive(disconnectOneDrive, 'OneDrive is disconnected. The notes stay there.');
   };
   dialog.showModal();
+}
+
+function setUpLogins() {
+  $('login-merge').addEventListener('click', merge);
+  $('login-leave').addEventListener('click', leave);
+  loginsRead = loadLogins();
+  loginsLoaded = loginsRead.then(afterReturn);
+}
+
+async function loadLogins() {
+  const { status, body } = await readLogins();
+  if (status === 401) return void showAuthProblem($('banner'));
+  if (status === 403 || status === 404) return; // no access, or a host without logins (D47)
+  $('logins').hidden = false;
+  if (status !== 200 || !body?.logins) {
+    say('logins-result', 'Could not load your logins. Load this page again.');
+    return;
+  }
+  logins = body;
+  for (const login of logins.logins) if (login.current) markUsed(login);
+  renderLogins();
+  return true;
+}
+
+function loginRow(login) {
+  const provider = PROVIDER_NAMES[login.provider] ?? login.provider;
+  const li = el('li', 'item');
+  li.dataset.provider = login.provider;
+  li.append(el('h3', '', provider));
+  const facts = [login.name, login.current ? 'this session' : null].filter(Boolean);
+  if (facts.length) li.append(el('p', 'meta', facts.join(' \u00b7 ')));
+  const actions = el('div', 'actions');
+  const remove = el('button', 'secondary danger', 'Remove');
+  remove.type = 'button';
+  remove.setAttribute('aria-label', `Remove ${provider}`);
+  remove.addEventListener('click', () => confirmRemove(login));
+  actions.append(remove);
+  li.append(actions);
+  const reason = removeBlock(login, logins.logins);
+  if (reason) {
+    const line = el('p', 'meta reason', reason);
+    line.id = `login-reason-${login.provider}`;
+    remove.disabled = true;
+    remove.setAttribute('aria-describedby', line.id);
+    li.append(line);
+  }
+  return li;
+}
+
+/** A button to add each provider that is on and missing. An admin also sees the providers that have no app yet. */
+function addControls() {
+  const have = new Set(logins.logins.map((l) => l.provider));
+  return Object.entries(PROVIDER_NAMES).filter(([id]) => !have.has(id)).map(([id, provider]) => {
+    if (logins.available.includes(id)) {
+      const add = el('button', '', `Add ${provider}`);
+      add.type = 'button';
+      add.addEventListener('click', () => addLogin(id, add));
+      return add;
+    }
+    if (!admin) return null;
+    const line = el('p', 'meta', `${provider}: `);
+    const link = el('a', '', 'Set it up under Sign-in');
+    link.href = '#signin-heading';
+    link.setAttribute('aria-label', `Set it up under Sign-in: ${provider}`);
+    line.append(link);
+    return line;
+  }).filter(Boolean);
+}
+
+function renderLogins() {
+  $('login-list').replaceChildren(...logins.logins.map(loginRow));
+  $('login-add').replaceChildren(...addControls());
+}
+
+/** The return from the provider (`?login=`): says what happened, or asks about the merge. */
+async function afterReturn(loaded) {
+  const result = new URLSearchParams(location.search).get('login');
+  if (!loaded || !result) return;
+  if (result === 'offer') return showOffer();
+  const added = logins.logins.find((l) => !l.current);
+  if (result === 'added' && added) {
+    markUsed(added);
+    renderLogins();
+  }
+  forgetReturn();
+  say('logins-result', returnText(result, added) ?? '');
+  $('logins-heading').focus();
+}
+
+/** A reload must not say it again. */
+function forgetReturn() {
+  history.replaceState(null, '', `${location.pathname}${location.hash}`);
+}
+
+async function showOffer() {
+  const response = await readOffer();
+  if (response.status !== 200) {
+    forgetReturn();
+    say('logins-result', mergeFailure(response));
+    $('logins-heading').focus();
+    return;
+  }
+  $('login-offer-text').textContent = offerText(response.body);
+  $('login-offer').dataset.provider = response.body.provider;
+  $('login-offer').hidden = false;
+  $('login-offer').focus();
+}
+
+function offerBusy(value) {
+  $('login-merge').disabled = value;
+  $('login-leave').disabled = value;
+}
+
+function endOffer(words) {
+  $('login-offer').hidden = true;
+  forgetReturn();
+  say('logins-result', words);
+  $('logins-heading').focus();
+}
+
+async function merge() {
+  offerBusy(true);
+  say('logins-result', 'Bringing together\u2026');
+  const response = await acceptOffer();
+  offerBusy(false);
+  if (response.status !== 200) {
+    if (['no-offer', 'not-allowed'].includes(response.body?.error)) return endOffer(mergeFailure(response));
+    say('logins-result', mergeFailure(response));
+    $('login-merge').focus();
+    return;
+  }
+  const provider = $('login-offer').dataset.provider;
+  await loadLogins();
+  const added = logins.logins.find((l) => l.provider === provider);
+  if (added) markUsed(added);
+  renderLogins();
+  const { items } = response.body ?? {};
+  endOffer(`Brought together. ${items} ${items === 1 ? 'link' : 'links'} came to yours. You can sign in with both.`);
+}
+
+async function leave() {
+  offerBusy(true);
+  const response = await leaveOffer();
+  offerBusy(false);
+  if (response.status !== 204) {
+    say('logins-result', failureText(response));
+    return;
+  }
+  endOffer('Left as it is. Nothing was moved.');
+}
+
+async function addLogin(provider, button) {
+  button.disabled = true;
+  say('logins-result', '');
+  const response = await startLogin(provider);
+  if (response.status === 200 && response.body?.url) return location.assign(response.body.url);
+  button.disabled = false;
+  say('logins-result', failureText(response));
+  if (response.body?.error === 'has-provider') await loadLogins();
+}
+
+function confirmRemove(login) {
+  const dialog = $('remove-login-dialog');
+  $('remove-login-question').textContent = removeQuestion(login, logins.logins);
+  dialog.querySelector('form').onsubmit = (event) => {
+    if (event.submitter.value === 'remove') remove(login);
+  };
+  dialog.showModal();
+}
+
+async function remove(login) {
+  say('logins-result', '');
+  const response = await removeLogin(login.provider);
+  if (response.status !== 204) {
+    if (response.status) await loadLogins(); // offline, what the page shows stays
+    say('logins-result', failureText(response));
+    return;
+  }
+  if (login.current) { // this session has no access now: sign out, to the page with the sign-in buttons
+    const form = logoutForm('Log out');
+    form.hidden = true;
+    document.body.append(form);
+    form.requestSubmit();
+    return;
+  }
+  await loadLogins();
+  say('logins-result', `${PROVIDER_NAMES[login.provider] ?? login.provider} removed. Your links stay.`);
+  $('logins-heading').focus();
 }

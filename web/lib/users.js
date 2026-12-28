@@ -3,6 +3,7 @@
 
 export const USERS_URL = '/api/users';
 export const ONEDRIVE_URL = '/api/settings/onedrive';
+export const LOGINS_URL = '/api/logins';
 
 /** Why the controls of the last admin are off. A 409 last-admin shows the same text. */
 export const LAST_ADMIN_REASON = 'The last admin cannot be changed.';
@@ -57,13 +58,13 @@ export function setRequestCount(count) {
 }
 
 /**
- * The Settings link of an admin, in the header of `authLink`: in the page navigation, or before the account menu on a
- * page without one. Resolves after the number of open requests is on it. Without the admin role there is no link.
+ * The Settings link of an admin, and of each user on a host with logins, in the header of `authLink`: in the page navigation, or before the account menu on a
+ * page without one. Resolves after the number of open requests is on it. A user without access has none.
  */
 export async function renderSettingsLink(principal, authLink) {
   if (!isAdmin(principal)) {
-    const { status, body } = await call(ONEDRIVE_URL);
-    if (status !== 200 || !body?.state || body.state === 'not-available') return document.getElementById('settings-link')?.remove();
+    const { status, body } = await call(LOGINS_URL);
+    if (status !== 200 || !body?.logins) return document.getElementById('settings-link')?.remove();
   }
   document.getElementById('settings-link')?.remove();
   const link = document.createElement('a');
