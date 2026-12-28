@@ -1,11 +1,14 @@
+using System.Data.Common;
 using System.Reflection;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Squirrel.Adapters;
 using Squirrel.Adapters.Postgres;
 using Squirrel.Core;
@@ -24,6 +27,11 @@ public sealed class PostgresDatabase : IAsyncLifetime
 
     private IDbContextFactory<SquirrelDbContext> owner = null!;
 
+    private string appConnectionString = null!;
+
+    /// <summary>The services' role, with an interceptor that sees what a store sends.</summary>
+    public IDbContextFactory<SquirrelDbContext> ContextsWith(IInterceptor interceptor) => TestServers.Contexts(appConnectionString, interceptor);
+
     /// <summary>The database owner's role, for a test that changes the schema.</summary>
     public IDbContextFactory<SquirrelDbContext> Owner => owner;
 
@@ -37,7 +45,8 @@ public sealed class PostgresDatabase : IAsyncLifetime
         }
 
         await database.GrantAppRoleAsync();
-        Contexts = TestServers.Contexts(database.AppConnectionString);
+        appConnectionString = database.AppConnectionString;
+        Contexts = TestServers.Contexts(appConnectionString);
     }
 
     public async Task TruncateAsync()
@@ -437,7 +446,7 @@ public class PostgresLearningStoreTests(PostgresDatabase database, ITestOutputHe
     }
 
     [Fact]
-    public async Task A_page_and_the_candidates_of_2000_learnings_each_take_under_100_ms()
+    public async Task A_page_and_the_candidates_of_2000_learnings_each_use_the_index_and_take_under_100_ms()
     {
         var stores = await EmptyStoresAsync(TimeProvider.System);
         await ItemAsync(stores.Items, "new");
@@ -454,28 +463,92 @@ public class PostgresLearningStoreTests(PostgresDatabase database, ITestOutputHe
                    'i' || (1 + n % 400), now() - n * interval '1 second' FROM generate_series(1, 2000) n;
             INSERT INTO learning_sources (learning_id, item_id, text, why, position, added_at)
             SELECT 'l' || n, 'i' || (1 + (n + m) % 400), 'Guard the hooks', 'Why.', 0, now() FROM generate_series(1, 2000) n, generate_series(0, 1) m;
+            INSERT INTO learnings (id, owner_provider, owner_user_id, text, why, how, text_item_id, created_at)
+            SELECT 'x' || n, 'github', '2', 'Water the plants of bed ' || n, 'Because they are dry.', 'Each morning.', 'new', now() FROM generate_series(1, 2000) n;
             """);
         await using (var owner = await database.Owner.CreateDbContextAsync())
         {
             await owner.Database.ExecuteSqlRawAsync("ANALYZE");
         }
 
-        var store = stores.Learnings;
+        var statements = new StatementRecorder();
+        var store = new PostgresLearningStore(database.ContextsWith(statements), TimeProvider.System);
         var query = new LearningQuery(LearningSorts.Heard, false, null, null);
-        var first = await store.ListAsync(Me, query, Ct);
-        await store.CandidatesAsync(Me, "new", ["hooks"], 80, Ct);
+        var next = query with { ContinuationToken = (await store.ListAsync(Me, query, Ct)).ContinuationToken };
 
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        var second = await store.ListAsync(Me, query with { ContinuationToken = first.ContinuationToken }, Ct);
-        var list = watch.ElapsedMilliseconds;
-        watch.Restart();
-        var candidates = await store.CandidatesAsync(Me, "new", ["How to guard the hooks of a rule before a commit"], 80, Ct);
-        var found = watch.ElapsedMilliseconds;
+        statements.Clear();
+        var (second, list) = await FastestAsync(() => store.ListAsync(Me, next, Ct));
+        var listPlans = await PlansAsync(statements);
+        statements.Clear();
+        var (candidates, found) = await FastestAsync(() => store.CandidatesAsync(Me, "new", ["How to guard the hooks of a rule before a commit"], 80, Ct));
+        var candidatePlans = await PlansAsync(statements);
 
-        output.WriteLine($"2000 learnings: page of the list {list} ms, candidates {found} ms");
+        output.WriteLine($"2000 learnings: page of the list {list.TotalMilliseconds:F0} ms, candidates {found.TotalMilliseconds:F0} ms (fastest of 5)");
+        output.WriteLine(listPlans);
+        output.WriteLine(candidatePlans);
         Assert.Equal((2000, 50, 80), (second.Total, second.Learnings.Count, candidates.Count));
-        Assert.True(list < 100, $"The page took {list} ms.");
-        Assert.True(found < 100, $"The candidates took {found} ms.");
+        foreach (var plans in new[] { listPlans, candidatePlans })
+        {
+            Assert.Contains("ix_learnings_owner_provider_owner_user_id", plans);
+            Assert.DoesNotMatch(@"Seq Scan on (learnings|learning_sources|links)\b", plans);
+        }
+
+        Assert.True(list < TimeSpan.FromMilliseconds(100), $"The page took {list.TotalMilliseconds} ms.");
+        Assert.True(found < TimeSpan.FromMilliseconds(100), $"The candidates took {found.TotalMilliseconds} ms.");
+    }
+
+    // A busy computer makes some runs slow, not all of them; a slow read is slow in every run.
+    private static async Task<(T Result, TimeSpan Fastest)> FastestAsync<T>(Func<Task<T>> read)
+    {
+        var result = await read();
+        var fastest = TimeSpan.MaxValue;
+        for (var run = 0; run < 5; run++)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            result = await read();
+            fastest = watch.Elapsed < fastest ? watch.Elapsed : fastest;
+        }
+
+        return (result, fastest);
+    }
+
+    private async Task<string> PlansAsync(StatementRecorder statements)
+    {
+        var recorded = statements.Take();
+        await using var db = await database.Contexts.CreateDbContextAsync();
+        await db.Database.OpenConnectionAsync(Ct);
+        // The planner reads a small table whole when it likes; with this, it does so only when no index serves the read.
+        await db.Database.ExecuteSqlRawAsync("SET enable_seqscan = off", Ct);
+        var lines = new List<string>();
+        foreach (var (sql, parameters) in recorded)
+        {
+            await using var explain = new NpgsqlCommand("EXPLAIN " + sql, (NpgsqlConnection)db.Database.GetDbConnection());
+            explain.Parameters.AddRange(parameters.Select(p => p.Clone()).ToArray());
+            await using var reader = await explain.ExecuteReaderAsync(Ct);
+            while (await reader.ReadAsync(Ct))
+            {
+                lines.Add(reader.GetString(0));
+            }
+        }
+
+        await db.Database.ExecuteSqlRawAsync("RESET enable_seqscan", Ct);
+        return string.Join('\n', lines);
+    }
+
+    private sealed class StatementRecorder : DbCommandInterceptor
+    {
+        private readonly Dictionary<string, NpgsqlParameter[]> statements = new(StringComparer.Ordinal);
+
+        public void Clear() => statements.Clear();
+
+        public IReadOnlyList<(string Sql, NpgsqlParameter[] Parameters)> Take() => statements.Select(s => (s.Key, s.Value)).ToList();
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            statements[command.CommandText] = command.Parameters.Cast<NpgsqlParameter>().Select(p => p.Clone()).ToArray();
+            return ValueTask.FromResult(result);
+        }
     }
 }
 
