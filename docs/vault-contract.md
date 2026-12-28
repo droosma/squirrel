@@ -56,7 +56,7 @@ Two names are equal when they are equal without regard to case (`StringComparer.
 
 **The first name stays.** When the title, text or name of a node changes, its note keeps its name, so that links and the text of the user stay in place. `aliases` holds the present title, text or name (step 1 applied) when it differs from the name of the note without its number, also when only steps 2 to 8 made the difference. So a text that is cut or changed in the name is whole in the note. Else `aliases` is `[]`.
 
-A note that the user moves or renames is found by its id in OneDrive. Its new name is stored as it is. When step 3 or step 6 would change that name, Squirrel does not link to the note: where a link would be, it writes the name as plain text, escaped as other text, until the user gives the note a name that can be linked. For example, when the user renames `CLAUDE-md` to `CLAUDE.md`, the other notes hold `CLAUDE.md` where they held `[[CLAUDE-md]]`. A rename alone starts no write: Squirrel reads the present names when it next has a note to write, and then also writes each note that links to the renamed one, with the new name (pipeline contract, "Vault sync").
+A note that the user renames, or moves inside the folder of Squirrel, is found by its id in OneDrive. Its new name is stored as it is. A note that was moved out of that folder counts as deleted by the user: Squirrel leaves that file alone, does not write the note again until its own content changes, and links to its name stay as they are. When step 3 or step 6 would change that name, Squirrel does not link to the note: where a link would be, it writes the name as plain text, escaped as other text, until the user gives the note a name that can be linked. For example, when the user renames `CLAUDE-md` to `CLAUDE.md`, the other notes hold `CLAUDE.md` where they held `[[CLAUDE-md]]`. A rename alone starts no write: Squirrel reads the present names when it next has a note to write, and then also writes each note that links to the renamed one, with the new name (pipeline contract, "Vault sync").
 
 ## Properties
 
@@ -115,10 +115,10 @@ When OneDrive refuses step 4 because the file changed, start again at step 1, at
 | State | When | What Squirrel does |
 |---|---|---|
 | `synced` | The note has the line | It keeps the part above the line up to date |
-| `yours` | The line is gone | It writes nothing and does not delete the note. It looks again when it next has something to write: with the line back, the note is `synced` |
+| `yours` | The line is gone | It writes nothing and does not delete the note. While the node is there, it looks again when it next has something to write: with the line back, the note is `synced` |
 | `gone` | The node is gone (a deleted link or topic, a learning that joined another one, an entity that no longer gets a note) and the user wrote in the note | It adds one line, as the first line of the text, and does not write the note again |
 
-A note without the line is `yours`, also when its node is gone: Squirrel looks for the line first, and leaves such a note alone. When the node is gone, the note has the line and the user did not write in it, Squirrel deletes the note (OneDrive keeps it in its recycle bin). When the user deletes a note, Squirrel writes it again only after its own content changes; a new name of a linked note is not such a change (pipeline contract, "Vault sync"). A node that comes back makes its `gone` note `synced`.
+A note without the line is `yours`, also when its node is gone: Squirrel looks for the line first, and leaves such a note alone. A `yours` note whose node goes is looked at once more: with the line back it is treated as every note whose node is gone, without the line it stays as it is. After that it is not due again. When the node is gone, the note has the line and the user did not write in it, Squirrel deletes the note (OneDrive keeps it in its recycle bin). When the user deletes a note, Squirrel writes it again only after its own content changes; a new name of a linked note is not such a change (pipeline contract, "Vault sync"). A node that comes back makes its `gone` note `synced`.
 
 The added line of a `gone` note has its own empty line after it. `<word>` is `link`, `learning`, `topic` or `name` (also for a creator):
 
