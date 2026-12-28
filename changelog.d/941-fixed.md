@@ -1,0 +1,1 @@
+- The page of a link names its site when it has no creator, the cards of "More from" name the creator, and each sentence of a learning stands between quotation marks. (#941)
