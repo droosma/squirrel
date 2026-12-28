@@ -111,7 +111,8 @@ test('the three filters, each in the address, with the number of links and the t
 test('a ticked learning that no link says has these words and no acorns', async () => {
   Object.assign(mock.state.learnings.find((l) => l.id === 'own'), { done: true, sources: [] });
   await open();
-  assert.equal(await text('#list li.done .badges'), 'No link says this any more');
+  assert.equal(await text('#list li.done .gone'), 'No link says this any more');
+  assert.equal(await p.evaluate(`document.querySelector('#list li.done b').getBoundingClientRect().width > 200`), true);
   assert.equal(await p.evaluate(`document.querySelector('#list li.done .acorns')`), null);
 });
 
