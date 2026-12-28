@@ -174,7 +174,7 @@ public sealed class ItemLearningsTests(ITestOutputHelper log) : IDisposable
         var items = item.GetProperty("creator").GetProperty("items").EnumerateArray().ToList();
 
         Assert.Equal([first], items.Select(i => i.GetProperty("id").GetString()));
-        Assert.Equal(["id", "title", "url", "sourceType"], items[0].EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["id", "title", "url", "sourceType", "creator", "capturedAt"], items[0].EnumerateObject().Select(p => p.Name));
         Assert.Equal((1, 0), ((await Get(first)).GetProperty("learnings").EnumerateArray().Count(), (await Get(first)).GetProperty("knownLearnings").GetInt32()));
         var theirItem = await Send(HttpMethod.Get, "/api/captures/" + other, user: "github:43");
         Assert.Equal("""{"name":"Ada","items":[]}""", Raw(theirItem, "creator"));
