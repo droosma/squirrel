@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Squirrel.Adapters;
+using Squirrel.Adapters.OneDrive;
 using Squirrel.Core;
 using Squirrel.Pipeline;
 
@@ -40,6 +41,8 @@ public static class WorkerSetup
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IClaudeCli>(new ProcessClaudeCli(claude.Path));
         HttpMessageHandler Web() => web?.Invoke() ?? GenericHttpFetch.CreateHttpHandler(fetch);
+        // The notes in OneDrive: the requests to Microsoft have the egress rules of the other fetches (D66).
+        services.AddOneDrive(config, () => GenericHttpFetch.CreateHttpHandler(fetch));
 
         // D84: the old YouTube:* media keys are read first, then Media:* overrides them (one release of compatibility).
         var media = new MediaOptions();

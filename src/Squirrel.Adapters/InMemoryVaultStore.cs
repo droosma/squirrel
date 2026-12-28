@@ -8,7 +8,7 @@ public sealed class InMemoryVaultStore(Func<CancellationToken, Task<SettingsCiph
     private readonly VaultTokens tokens = new(cipher);
     private readonly Lock gate = new();
     private readonly Dictionary<ItemOwner, OneDriveConnection> connections = [];
-    private readonly Dictionary<(ItemOwner Owner, string AccountId), Dictionary<VaultNode, VaultNote>> lists = [];
+    private readonly Dictionary<(ItemOwner Owner, string AccountId), Dictionary<VaultNode, WrittenVaultNote>> lists = [];
 
     public async Task<OneDriveConnection?> GetConnectionAsync(ItemOwner owner, CancellationToken ct)
     {
@@ -109,17 +109,17 @@ public sealed class InMemoryVaultStore(Func<CancellationToken, Task<SettingsCiph
         return Task.CompletedTask;
     }
 
-    public Task<IReadOnlyList<VaultNote>> ListNotesAsync(ItemOwner owner, string accountId, CancellationToken ct)
+    public Task<IReadOnlyList<WrittenVaultNote>> ListNotesAsync(ItemOwner owner, string accountId, CancellationToken ct)
     {
         lock (gate)
         {
-            IReadOnlyList<VaultNote> notes = lists.GetValueOrDefault((owner, accountId))?.Values
+            IReadOnlyList<WrittenVaultNote> notes = lists.GetValueOrDefault((owner, accountId))?.Values
                 .OrderBy(n => n.Node.Type, StringComparer.Ordinal).ThenBy(n => n.Node.Id, StringComparer.Ordinal).ToList() ?? [];
             return Task.FromResult(notes);
         }
     }
 
-    public Task<bool> ChangeNotesAsync(ItemOwner owner, string accountId, IReadOnlyList<VaultNode> remove, IReadOnlyList<VaultNote> save,
+    public Task<bool> ChangeNotesAsync(ItemOwner owner, string accountId, IReadOnlyList<VaultNode> remove, IReadOnlyList<WrittenVaultNote> save,
         CancellationToken ct)
     {
         lock (gate)
@@ -129,7 +129,7 @@ public sealed class InMemoryVaultStore(Func<CancellationToken, Task<SettingsCiph
                 return Task.FromResult(false);
             }
 
-            var changed = new Dictionary<VaultNode, VaultNote>(lists.GetValueOrDefault((owner, accountId)) ?? []);
+            var changed = new Dictionary<VaultNode, WrittenVaultNote>(lists.GetValueOrDefault((owner, accountId)) ?? []);
             foreach (var node in remove.Concat(save.Select(n => n.Node)))
             {
                 changed.Remove(node);

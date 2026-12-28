@@ -94,7 +94,7 @@ public sealed class PostgresVaultStore(IDbContextFactory<SquirrelDbContext> fact
         await db.OneDriveConnections.Where(c => c.OwnerProvider == provider && c.OwnerUserId == userId).ExecuteDeleteAsync(ct);
     }
 
-    public async Task<IReadOnlyList<VaultNote>> ListNotesAsync(ItemOwner owner, string accountId, CancellationToken ct)
+    public async Task<IReadOnlyList<WrittenVaultNote>> ListNotesAsync(ItemOwner owner, string accountId, CancellationToken ct)
     {
         var (provider, userId) = owner;
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -104,7 +104,7 @@ public sealed class PostgresVaultStore(IDbContextFactory<SquirrelDbContext> fact
         return rows.OrderBy(r => r.NodeType, StringComparer.Ordinal).ThenBy(r => r.NodeId, StringComparer.Ordinal).Select(Note).ToList();
     }
 
-    public async Task<bool> ChangeNotesAsync(ItemOwner owner, string accountId, IReadOnlyList<VaultNode> remove, IReadOnlyList<VaultNote> save,
+    public async Task<bool> ChangeNotesAsync(ItemOwner owner, string accountId, IReadOnlyList<VaultNode> remove, IReadOnlyList<WrittenVaultNote> save,
         CancellationToken ct)
     {
         var (provider, userId) = owner;
@@ -156,7 +156,7 @@ public sealed class PostgresVaultStore(IDbContextFactory<SquirrelDbContext> fact
         row.AccountId, row.AccountName, null, row.Token, row.SavedAt, row.Trouble, row.RetryAfter, row.Folder, row.FolderItemId,
         row.LastRunAt, row.Waiting);
 
-    private static VaultNote Note(VaultNoteRow row) => new(new VaultNode(row.NodeType, row.NodeId), row.Folder, row.Name, row.ItemId,
+    private static WrittenVaultNote Note(VaultNoteRow row) => new(new VaultNode(row.NodeType, row.NodeId), row.Folder, row.Name, row.ItemId,
         row.Etag, row.Format, row.State, Hashes(row.OwnHash, row.ContentHash), row.WrittenAt,
         Hashes(row.SendingHash, row.SendingContentHash), row.LookedSinceGone, row.NotThere);
 
