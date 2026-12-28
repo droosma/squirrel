@@ -53,6 +53,7 @@ before(async () => {
 
 beforeEach(async () => {
   mock.state.admin = true;
+  mock.state.oneDrive.available = true;
   mock.state.users = USERS();
   mock.state.userFailures = 0;
   mock.state.githubLogins = { octocat: '583231' };
@@ -79,6 +80,7 @@ test('the header of the pages has a Settings link with the open requests, for an
     assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 390`), true, page);
   }
   mock.state.admin = false;
+  mock.state.oneDrive.available = false;
   mock.state.requests.length = 0;
   await p.goto(`${base}/topics.html`);
   await shows(`document.querySelector('.account-menu') !== null`, 'account menu');
@@ -86,8 +88,9 @@ test('the header of the pages has a Settings link with the open requests, for an
   assert.ok(!mock.state.requests.some((r) => r.path === '/api/users'));
 });
 
-test('a user without the admin role gets "Only an admin can open this"', async () => {
+test('a user without the admin role gets "Only an admin can open this" on a server without OneDrive', async () => {
   mock.state.admin = false;
+  mock.state.oneDrive.available = false;
   await p.goto(`${base}/settings.html`);
   await shows(`document.getElementById('settings-status').textContent === 'Only an admin can open this'`, 'refusal');
   assert.equal(await p.evaluate(`document.getElementById('users').hidden`), true);

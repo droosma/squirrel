@@ -57,8 +57,9 @@ export function createMockApi() {
   Object.assign(state, {
     // Contract v28. `available: false`: no client id. `connection`: null or { account, folder, written, waiting, lastSyncedAt, trouble }.
     // `signIn`: the running sign-in. `answer`: what Microsoft says to the next GET of it: waiting, done, refused or expired.
-    // `failure`: the code of a failed sign-in. `unreachable`: Microsoft does not start a sign-in. `syncs`: the queued runs.
-    oneDrive: { available: true, connection: null, signIn: null, answer: 'waiting', failure: null, unreachable: false, syncs: 0 },
+    // `failWith`: the status of every answer, like 404 of a host
+    // without the routes. `failure`: the code of a failed sign-in. `unreachable`: Microsoft does not start a sign-in. `syncs`: the queued runs.
+    oneDrive: { available: true, connection: null, signIn: null, answer: 'waiting', failure: null, unreachable: false, syncs: 0, failWith: null },
     // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
     // `restartDelayMs` for `restartMs`, like the host that stops and starts again.
     settings: {}, settingsFailure: null, restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0,
@@ -174,6 +175,7 @@ export function createMockApi() {
       return { ...empty, state: 'connected', account, folder, notes: { written, waiting }, lastSyncedAt, trouble };
     };
     const route = `${req.method} ${url.pathname.slice('/api/settings/onedrive'.length)}`;
+    if (drive.failWith) return error(drive.failWith, 'test-failure', 'Test failure.');
     if (route === 'GET ') return reply(200, shape());
     if (!['POST /connect', 'GET /connect', 'DELETE ', 'POST /sync'].includes(route) || !drive.available) return error(404, 'not-found', 'No route.');
     if (route === 'POST /connect') {

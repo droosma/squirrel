@@ -103,6 +103,7 @@ test('a server without the route, or not installed from a release, and a user wh
     assert.equal(await visible('version'), false);
   }
   Object.assign(mock.state, { update: update(), admin: false, requests: [] });
+  mock.state.oneDrive.available = false;
   await p.goto(`${base}/settings.html`);
   await p.waitFor(`document.getElementById('settings-status').textContent === 'Only an admin can open this'`);
   assert.equal(await visible('version'), false);
@@ -232,6 +233,7 @@ test('after 5 minutes without an answer the page stops asking and says so', asyn
 });
 
 test('an admin who loses the role during the update gets the refusal', async () => {
+  mock.state.oneDrive.available = false;
   mock.state.updateMs = 60000;
   await open();
   await says('Version 0.24.0 is ready');

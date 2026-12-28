@@ -2,6 +2,7 @@
 // Section "Version" (capture contract v20): the release that runs, and the update to a newer one, followed over the restart.
 // Section Users (capture contract v14): requests on top, the list, add by GitHub name, role, block and
 // delete. After every change the list is read again, so it shows what the server has. Text is set with textContent (D21).
+// Card "Obsidian in OneDrive" (capture contract v28): for every user. An admin also sees that the server has no OneDrive.
 // Section "Move or keep a copy" (capture contract v21): one export of the whole server, followed until it is gone.
 import { getPrincipal, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { mountAir } from './lib/scene.js';
@@ -14,6 +15,10 @@ import {
   stateText, tokenWarning, waitForRestart, EXPORT_FILE_URL, passwordProblem, readExport, sentence, sizeText, startExport,
   followUpdate, readUpdate, startUpdate, versionView, followProxy,
 } from './lib/settings.js';
+import {
+  canWrite, connectOneDrive, disconnectOneDrive, GUIDE_URL, needsSignIn, notesText, pollDelay, pollSignIn, readOneDrive,
+  spelled, troubleAdvice, writeNotes,
+} from './lib/onedrive.js';
 
 const $ = (id) => document.getElementById(id);
 const PROVIDERS = { github: 'GitHub', aad: 'Microsoft' };
@@ -26,6 +31,11 @@ let proxyChange = null; // its last trial of the nginx address
 let exportState = 'none';
 let exportRun = 0; // only the newest watch of the export goes on
 let updateRun = 0; // only the newest watch of the update goes on
+let admin = false;
+let drive = null; // the last shape of GET /api/settings/onedrive
+let driveLoaded; // the first read of OneDrive
+let driveRun = 0; // only the newest answer about OneDrive is shown
+let driveTimer;
 
 const el = (tag, className, value) => {
   const node = document.createElement(tag);
@@ -42,7 +52,9 @@ async function start() {
   const header = renderAuthLink($('auth-link'));
   const principal = await getPrincipal();
   if (!principal) return showAuthProblem($('banner'));
-  if (!isAdmin(principal)) return adminOnly();
+  admin = isAdmin(principal);
+  setUpOneDrive();
+  if (!admin) return adminOnly();
   await header; // its request count must not overwrite a newer one
   $('users').hidden = false;
   $('add-user').addEventListener('submit', add);
@@ -55,13 +67,18 @@ async function start() {
   await Promise.all([load(), loadSettings()]);
 }
 
-function adminOnly() {
+async function adminOnly() {
+  admin = false;
   $('users').hidden = true;
   $('config').hidden = true;
   $('move').hidden = true;
   $('version').hidden = true;
   exportRun++;
   updateRun++;
+  $('settings-status').textContent = '';
+  if (drive) renderOneDrive();
+  await driveLoaded;
+  if (drive ? drive.state !== 'not-available' : !$('onedrive').hidden) return setRequestCount(0);
   $('settings-status').textContent = ADMIN_ONLY;
   $('settings-link')?.remove();
 }
@@ -444,4 +461,116 @@ async function makeExport(event) {
       ? 'This server cannot make the file from the app. On the server, run: squirrel-export.'
       : failureText(response);
   }
+}
+
+function setUpOneDrive() {
+  $('onedrive-guide').href = GUIDE_URL;
+  $('onedrive-connect').addEventListener('click', () => changeOneDrive(connectOneDrive));
+  $('onedrive-write').addEventListener('click', () => changeOneDrive(writeNotes, 'Squirrel writes your notes now.'));
+  $('onedrive-disconnect').addEventListener('click', confirmDisconnect);
+  $('onedrive-retry').addEventListener('click', () => changeOneDrive(readOneDrive));
+  $('onedrive-copy').addEventListener('click', () => navigator.clipboard.writeText($('onedrive-code').textContent).then(
+    () => { $('onedrive-copy').textContent = 'Copied'; },
+    () => { $('onedrive-copy').textContent = 'Select and copy it'; },
+  ));
+  driveLoaded = loadOneDrive();
+}
+
+/** The same words again would be announced again. */
+function say(id, words) {
+  if ($(id).textContent !== words) $(id).textContent = words;
+}
+
+async function loadOneDrive(read = readOneDrive) {
+  const run = ++driveRun;
+  const { status, body } = await read();
+  if (run !== driveRun) return;
+  if (status === 401) return showAuthProblem($('banner'));
+  if (status === 404) return void ($('onedrive').hidden = true); // a host without OneDrive (D47)
+  if (status !== 200 || !body?.state) return oneDriveFailed(status);
+  drive = body;
+  say('onedrive-result', '');
+  renderOneDrive();
+}
+
+/** The server did not answer: what it showed last stays, and the page asks again while something runs. */
+function oneDriveFailed(status) {
+  $('onedrive').hidden = false;
+  say('onedrive-result', status === 0 ? 'You are offline. Squirrel cannot ask for the state of OneDrive.' : 'Could not load the state of OneDrive. Try again later.');
+  $('onedrive-retry').hidden = false;
+  waitForOneDrive();
+}
+
+function waitForOneDrive() {
+  clearTimeout(driveTimer);
+  const delay = drive && pollDelay(drive);
+  if (delay) driveTimer = setTimeout(() => loadOneDrive(drive.state === 'signing-in' ? pollSignIn : readOneDrive), delay);
+}
+
+function renderOneDrive() {
+  const { state, signIn, account, folder, trouble } = drive;
+  const available = state !== 'not-available';
+  const connected = state === 'connected';
+  const card = $('onedrive');
+  const focused = card.contains(document.activeElement) ? document.activeElement : null;
+  card.hidden = !available && !admin;
+  $('onedrive-unavailable').hidden = available;
+  $('onedrive-intro').hidden = state !== 'not-connected';
+  $('onedrive-signin').hidden = state !== 'signing-in';
+  if (signIn && $('onedrive-code').textContent !== signIn.userCode) {
+    $('onedrive-code').textContent = signIn.userCode;
+    $('onedrive-code-spelled').textContent = `Code: ${spelled(signIn.userCode)}`;
+    $('onedrive-copy').textContent = 'Copy';
+  }
+  if (signIn?.address.startsWith('https://')) $('onedrive-open').href = signIn.address;
+  else $('onedrive-open').removeAttribute('href');
+  $('onedrive-connected').hidden = !connected;
+  if (connected) {
+    say('onedrive-account', account || 'your Microsoft account');
+    $('onedrive-folder-line').hidden = !folder;
+    say('onedrive-folder', folder ?? '');
+    say('onedrive-notes', notesText(drive));
+  }
+  say('onedrive-waiting', state === 'signing-in' ? 'Waiting for Microsoft...' : '');
+  say('onedrive-trouble', trouble?.message ?? '');
+  say('onedrive-advice', trouble ? troubleAdvice(trouble.code) : '');
+  $('onedrive-connect').hidden = !(state === 'not-connected' || (connected && needsSignIn(trouble?.code)));
+  $('onedrive-connect').textContent = connected ? 'Connect again' : 'Connect OneDrive';
+  $('onedrive-write').hidden = !(connected && canWrite(trouble?.code));
+  $('onedrive-disconnect').hidden = !connected;
+  $('onedrive-retry').hidden = true;
+  $('onedrive-help').hidden = !available;
+  if (focused && focused.closest('[hidden]')) $('onedrive-heading').focus();
+  waitForOneDrive();
+}
+
+async function changeOneDrive(send, done = '') {
+  const run = ++driveRun;
+  clearTimeout(driveTimer);
+  const buttons = [...$('onedrive').querySelectorAll('button')];
+  const pressed = $('onedrive').contains(document.activeElement) ? document.activeElement : null;
+  say('onedrive-result', '');
+  for (const button of buttons) button.disabled = true;
+  const response = await send();
+  for (const button of buttons) button.disabled = false;
+  if (run !== driveRun) return;
+  if (response.status === 401) return showAuthProblem($('banner'));
+  const refused = response.status !== 204 && (response.status < 200 || response.status >= 300);
+  if (response.body?.state) {
+    drive = response.body;
+    renderOneDrive();
+  } else {
+    await loadOneDrive();
+  }
+  say('onedrive-result', refused ? failureText(response) : done);
+  if (pressed?.checkVisibility()) pressed.focus();
+  else $('onedrive-heading').focus();
+}
+
+function confirmDisconnect() {
+  const dialog = $('disconnect-dialog');
+  dialog.querySelector('form').onsubmit = (event) => {
+    if (event.submitter.value === 'disconnect') changeOneDrive(disconnectOneDrive, 'OneDrive is disconnected. The notes stay there.');
+  };
+  dialog.showModal();
 }

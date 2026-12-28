@@ -248,6 +248,8 @@ A user has the role `user` or `admin`. A role gives no access to the items of an
 At the first start, the host copies `Auth:AllowedUsers` into the empty user table. The instance owner (`Auth:Owner`, else `Knowledge:Owner`)
 becomes `admin` when the list holds it, else the first entry does. All other entries become `user`.
 
+When the server has OneDrive, every user opens **Settings** in the header (`/settings.html`) and connects under **Obsidian in OneDrive**. A user without the admin role sees only that card.
+
 An admin opens **Settings** in the header (`/settings.html`). The link shows the number of open access requests. There the admin can:
 
 - Accept or decline an access request.

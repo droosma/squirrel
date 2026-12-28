@@ -117,8 +117,11 @@ test('390 px: more signs than fit wrap beside the squirrel and make the scene hi
 });
 
 test('390 px: the signs of the three pages stand on one row', async () => {
+  mock.state.admin = false;
+  mock.state.oneDrive.available = false;
   await open(0);
   assert.equal(new Set((await boxes('.scene .tabs a')).map((a) => a.top)).size, 1);
+  mock.state.oneDrive.available = true;
 });
 
 test('the lights rise and fade', async () => {

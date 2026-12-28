@@ -57,6 +57,41 @@
         </div>
       </form>
     </section>
+    <section id="onedrive" aria-labelledby="onedrive-heading" hidden>
+      <h2 id="onedrive-heading" tabindex="-1">Obsidian in OneDrive</h2>
+      <p id="onedrive-unavailable" hidden>This server has no OneDrive yet. <a id="onedrive-guide">How to set it up</a></p>
+      <p id="onedrive-intro" hidden>Squirrel writes your links and what you learned as notes to your OneDrive, to open in Obsidian. It can see only its own folder there.</p>
+      <div id="onedrive-signin" hidden>
+        <p>Open Microsoft and enter this code:</p>
+        <p class="code"><span id="onedrive-code" aria-hidden="true"></span><span id="onedrive-code-spelled" class="visually-hidden"></span></p>
+        <div class="actions">
+          <button type="button" id="onedrive-copy" class="secondary">Copy</button>
+          <a id="onedrive-open" class="oauth" target="_blank" rel="noopener noreferrer">Open Microsoft</a>
+        </div>
+      </div>
+      <div id="onedrive-connected" hidden>
+        <p>Account: <span id="onedrive-account"></span></p>
+        <p id="onedrive-folder-line">Folder: <span id="onedrive-folder"></span></p>
+        <p id="onedrive-notes"></p>
+      </div>
+      <div role="status">
+        <p id="onedrive-waiting"></p>
+        <p id="onedrive-trouble" class="warning"></p>
+        <p id="onedrive-advice"></p>
+        <p id="onedrive-result" class="status"></p>
+      </div>
+      <div class="actions">
+        <button type="button" id="onedrive-connect" hidden></button>
+        <button type="button" id="onedrive-write" hidden>Write now</button>
+        <button type="button" id="onedrive-disconnect" class="secondary" hidden>Disconnect</button>
+        <button type="button" id="onedrive-retry" class="secondary" hidden>Try again</button>
+      </div>
+      <details id="onedrive-help" hidden>
+        <summary>How to open it in Obsidian</summary>
+        <p>On a computer with OneDrive, open the folder of Squirrel as a vault, or move it into your vault.</p>
+        <p>On Android, Obsidian cannot open a folder of the OneDrive app. A sync app is needed. Squirrel has not tested one.</p>
+      </details>
+    </section>
     <div id="config" hidden>
       <section aria-labelledby="address-heading">
         <h2 id="address-heading">Public address</h2>
@@ -195,6 +230,13 @@
       <form method="dialog" class="actions">
         <button value="cancel" class="secondary" autofocus>Cancel</button>
         <button value="update">Update now</button>
+      </form>
+    </dialog>
+    <dialog id="disconnect-dialog" class="token-dialog" aria-labelledby="disconnect-question">
+      <p id="disconnect-question">Disconnect OneDrive? The notes stay in your OneDrive. Squirrel writes no more.</p>
+      <form method="dialog" class="actions">
+        <button value="cancel" class="secondary" autofocus>Cancel</button>
+        <button value="disconnect">Disconnect</button>
       </form>
     </dialog>
     <dialog id="delete-dialog" class="token-dialog" aria-labelledby="delete-question">
