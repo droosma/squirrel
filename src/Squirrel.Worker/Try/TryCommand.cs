@@ -19,6 +19,8 @@ public sealed record TryEnvironment(ClaudeOptions Claude, FetchOptions Fetch, Ow
     public Func<HttpMessageHandler>? Web { get; init; }
 
     public CaseSettings? Cases { get; init; }
+
+    public IReadOnlyDictionary<string, PromptFile> Prompts { get; init; } = PromptFile.LoadAll();
 }
 
 public static class TryCommand
@@ -28,7 +30,7 @@ public static class TryCommand
     public const string Usage = """
         usage: squirrel-try <step> (--item <id or address> | --items newest:<n> | --items topic:<name>)
                [--runs <n>] [--prompt <file>] [--against stored] [--owner <provider:userId>] [--json <file>] [--yes]
-        steps: summarise, distil, articles, learnings
+        steps: summarise, distil, articles, learnings, and extracts.<name> for a kind with a prompt file
            or: squirrel-try --cases [--runs <n>] [--prompt <file>] [--fetch] [--json <file>] [--yes]
         """;
 
@@ -84,11 +86,13 @@ public static class TryCommand
         var output = environment.Output;
         try
         {
-            var arguments = Parse(args);
-            using var prompt = ReplacePrompt(arguments);
+            var kinds = storage.GetRequiredService<ExtractKinds>();
+            var arguments = Parse(args, kinds, environment.Prompts);
+            (var replaced, environment) = ReplacePrompt(arguments, environment);
+            using var prompt = replaced;
             if (arguments.Cases)
             {
-                return await new CaseRunner(environment.Cases ?? throw new Refused("The cases are not set up."), environment,
+                return await new CaseRunner(environment.Cases ?? throw new Refused("The cases are not set up."), environment, kinds,
                     storage.GetRequiredService<IProcessingQueue>()).RunAsync(arguments.Runs, arguments.Fetch, arguments.Json, arguments.Yes, arguments.Prompt is not null, ct);
             }
 
@@ -96,7 +100,7 @@ public static class TryCommand
                 storage.GetRequiredService<IStepStore>(), storage.GetRequiredService<IKnowledgeStore>(), storage.GetRequiredService<ILearningStore>(),
                 storage.GetRequiredService<IResearchStore>(), storage.GetRequiredService<IProcessingQueue>(), storage.GetRequiredService<IExtractStore>());
             var owner = OwnerOf(arguments, environment.Owners);
-            var steps = new TrySteps(sources, environment, new KnowledgeOwner(owner.Provider, owner.UserId), storage.GetRequiredService<ExtractKinds>());
+            var steps = new TrySteps(sources, environment, new KnowledgeOwner(owner.Provider, owner.UserId), kinds);
             var items = await SelectAsync(arguments, sources, steps, environment.Owners.ScopeFor(new CallerIdentity(owner.Provider, owner.UserId, null)), output, ct);
 
             var most = 0;
@@ -286,7 +290,7 @@ public static class TryCommand
 
     internal static string Plain(string text) => new(text.Select(c => char.IsControl(c) ? ' ' : c).ToArray());
 
-    private static Arguments Parse(string[] args)
+    private static Arguments Parse(string[] args, ExtractKinds kinds, IReadOnlyDictionary<string, PromptFile> prompts)
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         var yes = false;
@@ -342,7 +346,7 @@ public static class TryCommand
 
         if (!cases && !TrySteps.All.Contains(step!))
         {
-            throw new Refused($"Unknown step '{step}'. squirrel-try runs: {string.Join(", ", TrySteps.All)}.");
+            RequireKindStep(step!, kinds, prompts);
         }
 
         if (!cases && values.ContainsKey("--item") == values.ContainsKey("--items"))
@@ -365,11 +369,27 @@ public static class TryCommand
             against is not null, values.GetValueOrDefault("--owner"), values.GetValueOrDefault("--json"), yes, cases, fetch);
     }
 
-    private static IDisposable? ReplacePrompt(Arguments arguments)
+    private static void RequireKindStep(string step, ExtractKinds kinds, IReadOnlyDictionary<string, PromptFile> prompts)
+    {
+        var own = ItemExtracts.OwnKinds(kinds, prompts).Select(k => TrySteps.KindPrefix + k.Kind.Name).ToList();
+        if (own.Contains(step))
+        {
+            return;
+        }
+
+        var name = step.StartsWith(TrySteps.KindPrefix, StringComparison.Ordinal) ? step[TrySteps.KindPrefix.Length..] : null;
+        var why = name is null ? $"Unknown step '{step}'."
+            : kinds.Find(name) is null ? $"Unknown step '{step}': there is no kind '{name}'."
+            : $"The kind '{name}' has no prompt file {step}.md, so it has no call of its own.";
+        var more = own.Count == 0 ? "" : $" And for a kind: {string.Join(", ", own)}.";
+        throw new Refused($"{why} squirrel-try runs: {string.Join(", ", TrySteps.All)}.{more}");
+    }
+
+    private static (IDisposable?, TryEnvironment) ReplacePrompt(Arguments arguments, TryEnvironment environment)
     {
         if (arguments.Prompt is not { } path)
         {
-            return null;
+            return (null, environment);
         }
 
         if (!File.Exists(path))
@@ -378,7 +398,7 @@ public static class TryCommand
         }
 
         var name = Path.GetFileNameWithoutExtension(path);
-        var names = PromptFile.LoadAll().Keys.Where(n => arguments.Cases || n.Split('.')[0] == arguments.Step)
+        var names = environment.Prompts.Keys.Where(n => arguments.Cases || n == arguments.Step || n.Split('.')[0] == arguments.Step)
             .Order(StringComparer.Ordinal).ToList();
         if (Path.GetExtension(path) != ".md" || !names.Contains(name))
         {
@@ -387,7 +407,14 @@ public static class TryCommand
 
         try
         {
-            return PromptFile.Replace(name, File.ReadAllText(path));
+            var content = File.ReadAllText(path);
+            if (environment.Prompts[name].Kind is null)
+            {
+                return (PromptFile.Replace(name, content), environment);
+            }
+
+            var prompts = new Dictionary<string, PromptFile>(environment.Prompts) { [name] = PromptFile.ParseKind(name, content) };
+            return (null, environment with { Prompts = prompts });
         }
         catch (InvalidOperationException ex)
         {

@@ -7,7 +7,7 @@ namespace Squirrel.Worker;
 public sealed record CaseScore(string Case, string Step, int Run, int Expected, int Found, IReadOnlyList<string> Missing,
     IReadOnlyList<string> Unexpected, CaseCost Cost);
 
-public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment, IProcessingQueue queue)
+public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment, ExtractKinds kinds, IProcessingQueue queue)
 {
     private const string Learnings = "learnings";
     private const string Together = "together";
@@ -23,6 +23,14 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
     public async Task<int> RunAsync(int runs, bool fetch, string? json, bool yes, bool replaced, CancellationToken ct)
     {
         var cases = ExtractionCase.Load(settings.Folder);
+        var own = ItemExtracts.OwnKinds(kinds, environment.Prompts).Select(k => k.Kind).ToList();
+        foreach (var one in cases)
+        {
+            if (one.Extracts?.Keys.FirstOrDefault(n => own.All(k => k.Name != n)) is { } unknown)
+            {
+                throw new TryCommand.Refused($"The case file {one.Name}.json is not right: there is no kind '{unknown}' with a prompt file {TrySteps.KindPrefix}{unknown}.md.");
+            }
+        }
         var claude = new TryClaude(environment.Cli, ReadOnlyStore.Over(queue), QueueLanes.Parse(environment.Lanes), environment.Poll, output);
         var texts = new Dictionary<string, CaseText>(StringComparer.Ordinal);
         var errors = new List<string>();
@@ -38,8 +46,13 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
             }
         }
 
-        var most = runs * (texts.Values.Sum(MaxCalls) + cases.Sum(c => 1 + 3 * (c.Together?.Count ?? 0) + 2 * (c.Apart?.Count ?? 0)));
+        var most = runs * (texts.Values.Sum(MaxCalls) + cases.Sum(c => 1 + 3 * (c.Together?.Count ?? 0) + 2 * (c.Apart?.Count ?? 0) + 2 * (c.Extracts?.Count ?? 0)));
         await output.WriteLineAsync($"cases: {cases.Count} case(s) x {runs} run(s), at most {most} calls to Claude.");
+        foreach (var kind in own.Where(k => cases.All(c => c.Extracts?.ContainsKey(k.Name) != true)))
+        {
+            await output.WriteLineAsync($"{TrySteps.KindPrefix}{kind.Name}: no expected entries");
+        }
+
         if (most > TryCommand.MaxCalls)
         {
             throw new TryCommand.Refused($"That is above the limit of {TryCommand.MaxCalls} calls. Take fewer runs.");
@@ -61,7 +74,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
             {
                 foreach (var one in cases)
                 {
-                    scores.AddRange(await ScoreAsync(one, run, cases, texts, outcomes, matches, claude, ct));
+                    scores.AddRange(await ScoreAsync(one, run, cases, own, texts, outcomes, matches, claude, ct));
                 }
             }
             catch (Exception stop) when (stop is CaseStopped or InvalidOperationException && !ct.IsCancellationRequested)
@@ -123,7 +136,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
     }
 
     private async Task<IReadOnlyList<CaseScore>> ScoreAsync(ExtractionCase one, int run, IReadOnlyList<ExtractionCase> cases,
-        IReadOnlyDictionary<string, CaseText> texts, Dictionary<string, CaseOutcome> outcomes,
+        IReadOnlyList<ExtractKind> own, IReadOnlyDictionary<string, CaseText> texts, Dictionary<string, CaseOutcome> outcomes,
         Dictionary<string, IReadOnlyDictionary<string, int>> matches, TryClaude claude, CancellationToken ct)
     {
         var scores = new List<CaseScore>();
@@ -136,6 +149,11 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
             Unread(Learnings, one.Learnings);
             Unread(Together, one.Together?.Select(p => p[1]).ToList());
             Unread(Apart, one.Apart?.Select(p => $"{p[0]} + {p[1]}").ToList());
+            foreach (var (name, expected) in one.Extracts ?? new Dictionary<string, IReadOnlyList<string>>())
+            {
+                Unread(TrySteps.KindPrefix + name, expected);
+            }
+
             return scores;
         }
 
@@ -164,6 +182,17 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
             var used = one.Learnings.Where(match.ContainsKey).Select(e => match[e]).ToHashSet();
             Add(Learnings, (one.Learnings.Count, one.Learnings.Count(match.ContainsKey), one.Learnings.Where(e => !match.ContainsKey(e)).ToList(),
                 outcome.Learnings.Where((_, i) => !used.Contains(i)).Select(l => l.Text).ToList()), cost);
+        }
+
+        foreach (var (name, expected) in one.Extracts ?? new Dictionary<string, IReadOnlyList<string>>())
+        {
+            var before = judged;
+            var found = outcome.Extracts[name];
+            var match = await SameAsync(found.Select(t => new CaseLearning(t, "", null)).ToList(), expected, claude, ct);
+            var used = match.Values.ToHashSet();
+            var step = TrySteps.KindPrefix + name;
+            Add(step, (expected.Count, expected.Count(match.ContainsKey), expected.Where(e => !match.ContainsKey(e)).ToList(),
+                found.Where((_, i) => !used.Contains(i)).ToList()), Cost(step) + Since(before));
         }
 
         if (one.Together is { Count: > 0 } together)
@@ -231,7 +260,8 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
         {
             if (!outcomes.TryGetValue(url, out var known) && texts.TryGetValue(url, out var text))
             {
-                outcomes[url] = known = await pipeline.RunAsync(text, claude, ct);
+                var wanted = own.Where(k => cases.Any(c => c.Url == url && c.Extracts?.ContainsKey(k.Name) == true)).ToList();
+                outcomes[url] = known = await pipeline.RunAsync(text, wanted, claude, ct);
             }
 
             return known;
@@ -313,12 +343,13 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
     {
         await output.WriteLineAsync();
         var width = scores.Select(s => s.Case.Length).Append(4).Max();
-        await output.WriteLineAsync($"{"case".PadRight(width)}  step          found      missing  not expected  calls  characters");
+        var steps = scores.Select(s => s.Step.Length).Append(12).Max();
+        await output.WriteLineAsync($"{"case".PadRight(width)}  {"step".PadRight(steps)}  found      missing  not expected  calls  characters");
         foreach (var row in scores.GroupBy(s => (s.Case, s.Step)))
         {
             var found = $"{row.Sum(s => s.Found)} of {row.Sum(s => s.Expected)}";
             await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
-                $"{row.Key.Case.PadRight(width)}  {row.Key.Step,-12}  {found,-9}  {row.Sum(s => s.Missing.Count),7}  {row.Sum(s => s.Unexpected.Count),12}  {row.Sum(s => s.Cost.Calls),5}  {row.Sum(s => s.Cost.Characters),10}"));
+                $"{row.Key.Case.PadRight(width)}  {row.Key.Step.PadRight(steps)}  {found,-9}  {row.Sum(s => s.Missing.Count),7}  {row.Sum(s => s.Unexpected.Count),12}  {row.Sum(s => s.Cost.Calls),5}  {row.Sum(s => s.Cost.Characters),10}"));
             foreach (var (label, values) in new[] { ("missing", row.SelectMany(s => s.Missing)), ("not expected", row.SelectMany(s => s.Unexpected)) })
             {
                 foreach (var value in values.GroupBy(v => v))

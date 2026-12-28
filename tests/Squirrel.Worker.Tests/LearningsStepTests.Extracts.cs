@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -15,30 +14,11 @@ public partial class LearningsStepTests
 
     private static object Fact(string text, string detail = "", string quote = "") => new { text, detail, quote };
 
-    private static string KindPrompt(int version) =>
-        """
-        ---
-        version: VERSION
-        older: none
-        model: default
-        kind: warnings
-        ---
-        # System
-        List at most {limit} warnings of the page.
-        # Request
-        List them.
-        # Schema
-        {"type":"object","properties":{"entries":{"type":"array"}},"required":["entries"]}
-        """.Replace("VERSION", version.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-
     /// <summary>What a new kind takes: one prompt file and one line in the list.</summary>
     private static Rig WithWarnings(int version = 1) => new(services: services =>
     {
-        var contents = PromptFileTests.Contents();
-        contents["extracts.warnings"] = KindPrompt(version);
-        services.Replace(ServiceDescriptor.Singleton(PromptFile.Read(contents)));
-        services.Replace(ServiceDescriptor.Singleton(new ExtractKinds(
-            [.. ExtractKinds.Default.All, new ExtractKind("warnings", "Warnings", "warnings", 2, false)])));
+        services.Replace(ServiceDescriptor.Singleton(Warnings.Prompts(version)));
+        services.Replace(ServiceDescriptor.Singleton(Warnings.Kinds()));
     });
 
     private static Task<CaptureItem?> ApiAsync(Rig rig, string id) =>
@@ -157,7 +137,7 @@ public partial class LearningsStepTests
         await rig.Get<IExtractStore>().ReplaceAsync("article", "warnings", [new ExtractEntry("In research.", null, null)], 1, Ct);
         var topic = (await rig.Knowledge.CreateTopicAsync(Me, "gates", "topic", "active", null, null, Ct))!;
         await rig.Knowledge.AddLinkAsync(Me, new KnowledgeLink("item-topic", "article", topic.Id, "model", "article"), Ct);
-        var kinds = new ExtractKinds([.. ExtractKinds.Default.All, new ExtractKind("warnings", "Warnings", "warnings", 2, true)]);
+        var kinds = Warnings.Kinds(inResearch: true);
         var evidence = new ResearchEvidence(rig.Knowledge, rig.Get<IRecallStore>(), rig.Items, rig.Get<IContentStore>(), new OwnerPolicy(new ItemOwner("github", "1")), rig.Learnings,
             rig.Get<IExtractStore>(), kinds);
         var research = new Research("r", Me, topic.Id, "gates?", ResearchStatus.Running, false, null, [], "2026-12-27T10:00:00.000Z", null, null, false, null, 0);

@@ -67,9 +67,14 @@ public class TryCommandTests : IAsyncLifetime
     private static CaptureStep Step(string step, object result) =>
         new(step, "Handler", "1", StepStatus.Done, "2026-11-29T10:00:00.000Z", "2026-11-29T10:00:00.000Z", JsonSerializer.SerializeToElement(result), null, "run");
 
-    private ServiceProvider Storage(bool readOnly)
+    private ServiceProvider Storage(bool readOnly, ExtractKinds? kinds = null)
     {
         var services = new ServiceCollection();
+        if (kinds is not null)
+        {
+            services.AddSingleton(kinds);
+        }
+
         services.AddSquirrelStorage(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Store:Provider"] = "Postgres",
@@ -157,15 +162,16 @@ public class TryCommandTests : IAsyncLifetime
     });
 
     private async Task<(int Exit, string Output)> TryAsync(Claude claude, string command, string input = "y", bool readOnly = false,
-        TextReader? reader = null, TextWriter? writer = null, CancellationToken ct = default)
+        TextReader? reader = null, TextWriter? writer = null, CancellationToken ct = default, bool warnings = false)
     {
-        await using var storage = Storage(readOnly);
+        await using var storage = Storage(readOnly, warnings ? Warnings.Kinds() : null);
         var output = writer ?? new StringWriter();
         var environment = new TryEnvironment(new ClaudeOptions(), new FetchOptions { MinInterval = TimeSpan.Zero }, OwnerPolicy.FromConfiguration(Me, null),
             new WorkerOptions().Lanes, claude, reader ?? new StringReader(input), output)
         {
             Poll = TimeSpan.FromMilliseconds(20),
             Web = Web,
+            Prompts = warnings ? Warnings.Prompts() : PromptFile.LoadAll(),
         };
         var exit = await TryCommand.RunAsync(command.Split(' '), storage, environment, ct);
         return (exit, output.ToString()!);
@@ -355,6 +361,59 @@ public class TryCommandTests : IAsyncLifetime
         Assert.Contains("gone     fact: An old fact", output, StringComparison.Ordinal);
         Assert.Contains("new      fact: 90% of rules hold | in code", output, StringComparison.Ordinal);
         Assert.Equal(before, await DatabaseAsync());
+    }
+
+    private static ClaudeCliResult Entries(params string[] texts) =>
+        LearningCli.Success(new { entries = texts.Select(text => new { text, detail = "It deletes.", quote = "" }) });
+
+    [Fact]
+    public async Task A_kind_with_its_own_file_is_tried_and_nothing_is_stored()
+    {
+        await seed.GetRequiredService<IExtractStore>().ReplaceAsync("page", "warnings", [new ExtractEntry("An old warning", null, null)], 1, Ct);
+        var claude = new Claude { Answer = (_, _) => Entries("Never as root.") };
+        var before = await DatabaseAsync();
+
+        var (exit, output) = await TryAsync(claude, $"{Warnings.Step} --item page --against stored", readOnly: true, warnings: true);
+
+        Assert.True(exit == 0, output);
+        Assert.Contains($"{Warnings.Step}: 1 item(s) x 1 run(s), at most 1 calls to Claude.", output, StringComparison.Ordinal);
+        Assert.Contains("gone     warnings: An old warning", output, StringComparison.Ordinal);
+        Assert.Contains("new      warnings: Never as root. | It deletes.", output, StringComparison.Ordinal);
+        Assert.Contains("List at most 2 warnings of the page.", Assert.Single(claude.Calls).Arguments);
+        Assert.Equal(before, await DatabaseAsync());
+    }
+
+    [Fact]
+    public async Task A_changed_file_of_a_kind_is_used_for_that_run_only()
+    {
+        var folder = Directory.CreateTempSubdirectory("squirrel-try-");
+        var path = Path.Combine(folder.FullName, Warnings.Step + ".md");
+        File.WriteAllText(path, Warnings.Prompt().Replace("List at most", "MY OWN: at most", StringComparison.Ordinal));
+        var (changed, after) = (new Claude { Answer = (_, _) => Entries() }, new Claude { Answer = (_, _) => Entries() });
+
+        var (exit, output) = await TryAsync(changed, $"{Warnings.Step} --item page --prompt {path}", warnings: true);
+        await TryAsync(after, $"{Warnings.Step} --item page", warnings: true);
+        folder.Delete(true);
+
+        Assert.True(exit == 0, output);
+        Assert.Contains("MY OWN: at most 2 warnings of the page.", changed.Calls[0].Arguments);
+        Assert.Contains("List at most 2 warnings of the page.", after.Calls[0].Arguments);
+    }
+
+    [Theory]
+    [InlineData("extracts.nothing --item page", "Unknown step 'extracts.nothing': there is no kind 'nothing'.")]
+    [InlineData("extracts.facts --item page", "The kind 'facts' has no prompt file extracts.facts.md, so it has no call of its own.")]
+    [InlineData("extracts --item page", "Unknown step 'extracts'.")]
+    [InlineData("repos --item page", "And for a kind: extracts.warnings.")]
+    public async Task A_name_that_is_no_kind_with_a_file_gives_a_clear_text(string command, string text)
+    {
+        var claude = new Claude();
+
+        var (exit, output) = await TryAsync(claude, command, warnings: true);
+
+        Assert.Equal(2, exit);
+        Assert.Contains(text, output, StringComparison.Ordinal);
+        Assert.Empty(claude.Calls);
     }
 
     [Fact]

@@ -1,0 +1,1 @@
+- `squirrel-try extracts.<name>` tries a kind of information with its own prompt file on saved links, and `squirrel-try --cases` scores it when a case lists the expected entries. (#1043)

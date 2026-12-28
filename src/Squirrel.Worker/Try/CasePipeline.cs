@@ -33,7 +33,10 @@ public sealed record CaseCost(int Calls, int Characters)
 }
 
 public sealed record CaseOutcome(IReadOnlyList<CaseLearning> Learnings, IReadOnlyList<string> Tools, IReadOnlyList<string> Repositories,
-    IReadOnlyList<string> Articles, IReadOnlyDictionary<string, CaseCost> Costs, IReadOnlyList<string> Errors);
+    IReadOnlyList<string> Articles, IReadOnlyDictionary<string, CaseCost> Costs, IReadOnlyList<string> Errors)
+{
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> Extracts { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
+}
 
 public sealed class CaseStopped(string message) : Exception(message);
 
@@ -90,7 +93,7 @@ public sealed class CasePipeline(CaseSettings settings, TryEnvironment environme
 
     private string PathOf(string url) => Path.Combine(settings.Cache, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(url)))[..16] + ".json");
 
-    public async Task<CaseOutcome> RunAsync(CaseText text, TryClaude claude, CancellationToken ct)
+    public async Task<CaseOutcome> RunAsync(CaseText text, IReadOnlyList<ExtractKind> expected, TryClaude claude, CancellationToken ct)
     {
         await using var services = Services(claude);
         var item = NewItem(text.Url);
@@ -116,6 +119,12 @@ public sealed class CasePipeline(CaseSettings settings, TryEnvironment environme
             errors.Add(error);
         }
 
+        var entries = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        foreach (var kind in expected)
+        {
+            entries[kind.Name] = await KindAsync(services, item, kind, claude, costs, errors, ct);
+        }
+
         var learnings = (await services.GetRequiredService<ILearningStore>().ListForItemAsync(Owner, item.Id, ct))
             .Select(l => new CaseLearning(l.Item!.Text, l.Item.Why, l.Item.How)).ToList();
         var tools = await content.ReadAsync(item.Id, Artifacts.Tools, ct) is { } json
@@ -126,7 +135,33 @@ public sealed class CasePipeline(CaseSettings settings, TryEnvironment environme
         return new CaseOutcome(learnings, tools,
             found.Select(f => Text(f, "url")).OfType<string>().Where(u => PageAddress.RepositoryOf(u) is not null).ToList(),
             articles.Where(a => Text(a, "status") == ToolStatus.Confirmed).Select(a => Text(a, "url")).OfType<string>().ToList(),
-            costs, errors);
+            costs, errors)
+        { Extracts = entries };
+    }
+
+    /// <summary>The call of one kind, alone, so that its cost is known.</summary>
+    private async Task<IReadOnlyList<string>> KindAsync(IServiceProvider services, CaptureItem item, ExtractKind kind, TryClaude claude,
+        Dictionary<string, CaseCost> costs, List<string> errors, CancellationToken ct)
+    {
+        var store = services.GetRequiredService<IExtractStore>();
+        var content = services.GetRequiredService<IContentStore>();
+        var context = new PipelineContext((await services.GetRequiredService<ICaptureStore>().GetAsync(item.Id, ct))!)
+        {
+            Text = await content.ReadAsync(item.Id, Artifacts.Text, ct),
+            Title = await content.ReadAsync(item.Id, Artifacts.Title, ct),
+        };
+        var step = new CountedStep(new ItemExtracts(claude, store, new ExtractKinds(kind), environment.Prompts, environment.Claude,
+            services.GetRequiredService<ILogger<ItemExtracts>>()), claude, costs, errors, TrySteps.KindPrefix + kind.Name);
+        if (context.Text is not null && step.CanHandle(context.Item))
+        {
+            var outcome = await step.RunAsync(context, ct);
+            if (outcome.Status is StepStatus.BlockedQuota or StepStatus.BlockedAuth)
+            {
+                throw new CaseStopped($"{outcome.Status}: {outcome.Error}");
+            }
+        }
+
+        return (await store.ListAsync(item.Id, ct)).Where(e => e.Kind == kind.Name).Select(e => e.Text).ToList();
     }
 
     private static async Task<IReadOnlyList<JsonElement>> ResultAsync(IStepStore steps, string itemId, string step, string name, CancellationToken ct) =>
@@ -192,7 +227,7 @@ public sealed class CasePipeline(CaseSettings settings, TryEnvironment environme
         }
     }
 
-    private sealed class CountedStep(IHandler inner, TryClaude claude, Dictionary<string, CaseCost> costs, List<string> errors) : IHandler
+    private sealed class CountedStep(IHandler inner, TryClaude claude, Dictionary<string, CaseCost> costs, List<string> errors, string? label = null) : IHandler
     {
         public string Step => inner.Step;
 
@@ -216,14 +251,14 @@ public sealed class CasePipeline(CaseSettings settings, TryEnvironment environme
                 var outcome = await inner.RunAsync(context, cancellationToken);
                 if ((outcome.Error ?? outcome.Result?["error"]?.GetValue<string>()) is { } error)
                 {
-                    errors.Add($"{Step}: {error}");
+                    errors.Add($"{label ?? Step}: {error}");
                 }
 
                 return outcome;
             }
             finally
             {
-                costs[Step] = new CaseCost(claude.Calls - calls, claude.CharsIn + claude.CharsOut - characters);
+                costs[label ?? Step] = new CaseCost(claude.Calls - calls, claude.CharsIn + claude.CharsOut - characters);
             }
         }
     }

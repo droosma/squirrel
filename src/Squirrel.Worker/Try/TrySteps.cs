@@ -24,11 +24,18 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
 {
     public static readonly IReadOnlyList<string> All = [PipelineSteps.Summarise, PipelineSteps.Distil, PipelineSteps.Articles, PipelineSteps.Learnings];
 
+    public const string KindPrefix = PipelineSteps.Extracts + ".";
+
     public async Task<string?> UnusableAsync(string step, CaptureItem item, CancellationToken ct)
     {
         if (step == PipelineSteps.Learnings && LearningPrompt.Limit(item.SourceType) == 0)
         {
             return $"the step learnings does not run for source type {item.SourceType}";
+        }
+
+        if (KindName(step) is not null && !SourceTypes.HasLearnings(item.SourceType))
+        {
+            return $"the step {step} does not run for source type {item.SourceType}";
         }
 
         if (step == PipelineSteps.Articles && item.SourceType is not (SourceTypes.Instagram or SourceTypes.YouTube))
@@ -52,8 +59,11 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
         PipelineSteps.Summarise => (await sources.Content.ReadAsync(item.Id, Artifacts.Text, ct))!.Length > environment.Claude.MaxInputChars ? ClaudeCodeHeadless.MaxParts + 1 : 1,
         PipelineSteps.Distil => 2,
         PipelineSteps.Articles => 4,
+        _ when KindName(step) is not null => 1,
         _ => 3,
     };
+
+    private static string? KindName(string step) => step.StartsWith(KindPrefix, StringComparison.Ordinal) ? step[KindPrefix.Length..] : null;
 
     private static IReadOnlyList<string> Inputs(string step) => step switch
     {
@@ -122,6 +132,9 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
                 return [.. DistilLines(last), .. claims, .. ToolLines(await sources.Content.ReadAsync(item.Id, Artifacts.Tools, ct))];
             case PipelineSteps.Articles:
                 return ArticleLines(last);
+            case var _ when KindName(step) is { } kind:
+                return (await sources.Extracts.ListAsync(item.Id, ct)).Where(e => e.Kind == kind)
+                    .Select(e => EntryLine(kind, e.Text, e.Detail, e.Quote)).ToList();
             default:
                 var facts = (await sources.Extracts.ListAsync(item.Id, ct)).Where(f => f.Kind == ExtractKinds.Facts)
                     .Select(f => FactLine(f.Text, f.Detail, f.Quote));
@@ -154,8 +167,10 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
         new("learning", string.IsNullOrEmpty(quote) ? text : quote,
             string.Join(" | ", new[] { text, why, how }.Where(part => !string.IsNullOrEmpty(part))));
 
-    private static TryLine FactLine(string text, string? detail, string? quote) =>
-        new("fact", string.IsNullOrEmpty(quote) ? text : quote, string.Join(" | ", new[] { text, detail }.Where(part => !string.IsNullOrEmpty(part))));
+    private static TryLine FactLine(string text, string? detail, string? quote) => EntryLine("fact", text, detail, quote);
+
+    private static TryLine EntryLine(string kind, string text, string? detail, string? quote) =>
+        new(kind, string.IsNullOrEmpty(quote) ? text : quote, string.Join(" | ", new[] { text, detail }.Where(part => !string.IsNullOrEmpty(part))));
 
     private async Task<IHandler> HandlerAsync(string step, CaptureItem item, TryClaude claude, List<TryLine> recorded, CancellationToken ct)
     {
@@ -174,16 +189,19 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
                 return new KnowledgeDistil(claude, Knowledge(recorded, item.Owner), owner, environment.Claude,
                     ReadOnlyStore.Over(sources.Research, (nameof(IResearchStore.RequestRunAsync), _ => Task.FromResult(false))),
                     ReadOnlyStore.Over(sources.Queue), NullLogger<KnowledgeDistil>.Instance);
+            case var _ when KindName(step) is { } name:
+                return new ItemExtracts(claude, Extracts(recorded, (text, detail, quote) => EntryLine(name, text, detail, quote)),
+                    new ExtractKinds(kinds.Find(name)!), environment.Prompts, environment.Claude, NullLogger<ItemExtracts>.Instance);
             default:
                 return new ItemLearnings(claude, await LearningsAsync(item, recorded, ct), Knowledge([], item.Owner), content,
-                    ReadOnlyStore.Over(sources.Steps), owner, environment.Claude, Extracts(recorded), kinds, NullLogger<ItemLearnings>.Instance);
+                    ReadOnlyStore.Over(sources.Steps), owner, environment.Claude, Extracts(recorded, FactLine), kinds, NullLogger<ItemLearnings>.Instance);
         }
     }
 
-    private IExtractStore Extracts(List<TryLine> recorded) => ReadOnlyStore.Over(sources.Extracts,
+    private IExtractStore Extracts(List<TryLine> recorded, Func<string, string?, string?, TryLine> line) => ReadOnlyStore.Over(sources.Extracts,
         (nameof(IExtractStore.ReplaceAsync), a =>
         {
-            recorded.AddRange(((IReadOnlyList<ExtractEntry>)a[2]!).Select(f => FactLine(f.Text, f.Detail, f.Quote)));
+            recorded.AddRange(((IReadOnlyList<ExtractEntry>)a[2]!).Select(f => line(f.Text, f.Detail, f.Quote)));
             return Task.FromResult(true);
         }));
 

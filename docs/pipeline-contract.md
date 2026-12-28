@@ -411,10 +411,10 @@ The **handler version** of a step with prompt files is 1, plus one for each time
 
 ### Try a prompt (`squirrel-try`)
 
-`Squirrel.Worker try` runs `summarise`, `distil`, `articles` or `learnings` with the real handler on saved items (deploy/proxmox/README.md "Try a prompt"). It changes nothing:
+`Squirrel.Worker try` runs `summarise`, `distil`, `articles`, `learnings` or `extracts.<name>` with the real handler on saved items (deploy/proxmox/README.md "Try a prompt"). `extracts.<name>` is there for each kind of the list that has a file `extracts.<name>.md` ("Extracts"). It runs that one kind, with one call for each item and run, for the source types of `learnings`; `--prompt` takes the file `extracts.<name>.md`. Another name after `extracts.` is a wrong argument (exit code 2). It changes nothing:
 
 - It sets `Postgres:ReadOnly` = `true`. The PostgreSQL adapter then opens each connection with `default_transaction_read_only`, so the database refuses every write. The learning store then does not repair ("Learnings").
-- The handler gets stores that pass on a read, keep the writes of the step in memory, and throw for every other write. The facts of `learnings` ("Extracts") are part of its result and of `--against stored`.
+- The handler gets stores that pass on a read, keep the writes of the step in memory, and throw for every other write. The facts of `learnings` ("Extracts") are part of its result and of `--against stored`, as are the entries of `extracts.<name>`.
 - It starts no host: no job, no heartbeat, no migration and no log.
 - Before each call to Claude Code it waits until the lanes of the worker are empty. It makes one call at a time and at most 200 calls in one command.
 - SIGINT stops it with exit code 130, also at its question. It first shows the finished runs and writes the `--json` file.
@@ -434,12 +434,14 @@ The **handler version** of a step with prompt files is 1, plus one for each time
 | `apart` | Pairs `[text, text]`: two learnings that must not join |
 | `tools` | The names of the tools of step `distil` |
 | `repositories` | The repositories that step `found` gets |
+| `extracts` | An object: for a kind with a file `extracts.<name>.md`, by its name, the texts of its entries. Another name is a wrong case file |
 
 A field that a case does not have is not scored. A list is the complete answer: each other result is "not expected". `[]` means that there must be none.
 
 - **Texts.** The first run reads each link with the steps `fetch` and `extract`, and keeps `text`, `title`, `video.json`, `episode.json` and the `extract` result in `/var/lib/squirrel/cases/` (`SQUIRREL_CASES_DIR` changes the folder, for `squirrel-try` and for the worker). Later runs use the kept text. `--fetch` reads again. When a link cannot be read then, the command says so and uses the kept text. A reel whose audio could not be read is not kept. No page text is in git.
 - **Run.** Each run of a case uses the pipeline of the worker (`summarise`, `links`, `follow`, `distil`, `repos`, `articles`, `found`, `learnings`) with stores in memory. So no data of the server changes a score. The command reads the database only to wait until the lanes of the worker are empty.
 - **Learnings.** A learning counts as found when the compare call (`learnings.compare`) says `same` for it and a text of the case. Each learning counts for one text only. A learning that is the same as none of the `learnings` of the case is "not expected", also when it is the same as a text of `apart` or `together`.
+- **Kinds.** A run of a case makes the call of a kind only when a case of the link has `extracts.<name>`. An entry counts as found as a learning does, with the compare call of its own for each case and kind. The table has the step `extracts.<name>`. For a kind with a file and no case with entries, the command says `extracts.<name>: no expected entries`.
 - **Together and apart.** These use the compare call and, with doubt, the second compare call. A pair is joined when the decision is "join".
 - **Output.** For each case and step: found of expected (the sum of all runs), missing, not expected, calls and characters. Then the total, the comparison with the last row of `docs/extraction-scores.md`, and the row of this run. The command does not write that file. A run with an error or a stop gives no comparison and no row. A run with `--prompt` gives the comparison but no row, because its score is not the score of the version.
 - **Limits.** At most 200 calls to Claude Code in one command, as for one step. A usage limit or a login failure stops the command. The exit code is 0, 1 (an error), 2 (a wrong argument or case file) or 130 (SIGINT).
@@ -783,7 +785,7 @@ So the delete of an item or of a user removes its entries, also in the previous 
 
 ### Step `extracts`
 
-**`extracts`** (handler `ItemExtracts`) is an optional step, the last one, after `learnings`, in lane `knowledge`. It runs the kinds that have their own prompt file `extracts.<kind>.md` with `kind: <name>` in the header and are in the list, for the source types of `learnings` and an item with a `text` artifact. With no such file it is not in the plan. One handler does every such kind, one call each, without tools (D21), with the input of the extract call of `learnings`. So a new kind is one prompt file and one line in the list: no migration and no new page.
+**`extracts`** (handler `ItemExtracts`) is an optional step, the last one, after `learnings`, in lane `knowledge`. It runs the kinds that have their own prompt file `extracts.<kind>.md` with `kind: <name>` in the header and are in the list, for the source types of `learnings` and an item with a `text` artifact. With no such file it is not in the plan. One handler does every such kind, one call each, without tools (D21), with the input of the extract call of `learnings`. So a new kind is one prompt file and one line in the list: no migration and no new page. The file has its line in `Prompts/versions.json` ("Prompt files"), as each prompt file.
 
 The file has `older: none`: no backfill queues this step. Older items get a kind when they are processed again from `learnings` or an earlier step. The system prompt and the request can use `{limit}` (the maximum of the kind), `{maxText}`, `{maxDetail}` and `{maxQuote}`. The schema gives `{ "entries": [{ "text": string, "detail": string, "quote": string }] }`.
 

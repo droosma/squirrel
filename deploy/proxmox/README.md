@@ -471,7 +471,7 @@ squirrel-try learnings --items topic:agentic-os --against stored
 
 | Part | Meaning |
 |---|---|
-| step | `summarise`, `distil`, `articles` or `learnings` |
+| step | `summarise`, `distil`, `articles`, `learnings`, or `extracts.<name>` for a kind with a prompt file |
 | `--item <id or address>` | One link |
 | `--items newest:<n>` or `--items topic:<name>` | The newest links, or the links of a topic. A link that the step cannot run is skipped |
 | `--runs <n>` | Runs for each link (default 1) |
@@ -486,6 +486,7 @@ squirrel-try learnings --items topic:agentic-os --against stored
 - It makes one call at a time, and only when the worker has no job. It waits while the queue has a job, also a job that is delayed.
 - A usage limit, a refused login or Ctrl-C stops it. It shows the runs that were done, and writes the JSON file.
 - The step `learnings` also shows the facts that it finds on the link.
+- The step `extracts.<name>` runs one kind (`docs/extraction.md`, "Add a kind").
 - The step reads what is stored for the link, so nothing is fetched. The step `articles` is different: it reads the pages of the sites again.
 - It prints texts of your saved links on the terminal and writes them to no log. Delete the JSON file when you do not need it.
 
