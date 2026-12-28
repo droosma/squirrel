@@ -99,8 +99,16 @@ export function hasLogin(settings, fields) {
 /** The providers that have a client id and a secret on the server, stored or not. */
 export const readyLogins = (settings) => LOGINS.filter(({ id, secret }) => settings[id]?.isSet && settings[secret]?.isSet);
 
-/** The logins that a check calls wrong. `unreachable` is only a warning of the Settings page: it does not hold a step. */
-export const wrongLogins = (checks) => LOGINS.filter(({ id }) => checks?.[id.split('.')[0]] === 'wrong');
+/**
+ * The logins that a check calls wrong, each with the setting to change (`field`) and the reason. `unreachable` is only a
+ * warning of the Settings page: it does not hold a step.
+ */
+export const wrongLogins = (checks) => LOGINS.flatMap((login) => {
+  const verdict = checks?.[login.id.split('.')[0]];
+  if (verdict === 'wrong') return [{ ...login, field: login.secret, text: `${login.label} does not accept this client id and secret.` }];
+  if (verdict !== 'wrong-accounts') return [];
+  return [{ ...login, field: 'microsoft.accounts', text: 'Microsoft does not accept this choice for the app. Choose the same as \u201cSupported account types\u201d.' }];
+});
 
 /**
  * The first step that is not done. Done: passed in this tab (`passed`), or its values are saved. So a reload keeps the

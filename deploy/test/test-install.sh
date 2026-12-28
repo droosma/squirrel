@@ -554,10 +554,11 @@ lxc "squirrel-rollback" >/dev/null || fail "squirrel-rollback exits 0"
 echo "== Second install run: config change only, with the kept installer (idempotent)"
 connection() { lxc "grep ^Postgres__ConnectionString= /etc/squirrel/squirrel.env"; }
 before="$(connection)"
-timeout 600 docker exec "$LXC" sh -c "env SQUIRREL_ALLOWED_USERS=github:42,github:43 bash /usr/local/lib/squirrel/squirrel-install.sh </dev/null" >/dev/null || fail "second install exits 0"
+timeout 600 docker exec "$LXC" sh -c "env SQUIRREL_ALLOWED_USERS=github:42,github:43 SQUIRREL_MS_ACCOUNTS=personal bash /usr/local/lib/squirrel/squirrel-install.sh </dev/null" >/dev/null || fail "second install exits 0"
 check "claude-code pinned: the second run keeps the SHA-256 of /usr/local/bin/claude" sh -c "[ \"\$(timeout 30 docker exec $LXC sha256sum /usr/local/bin/claude)\" = \"\$1\" ]" _ "$claude_sha_first"
 check "second run keeps the DB password" sh -c "[ \"\$(timeout 30 docker exec $LXC grep ^Postgres__ConnectionString= /etc/squirrel/squirrel.env)\" = \"\$1\" ]" _ "$before"
 check "second run applies the new allow-list" lxc "grep -qx \"Auth__AllowedUsers='github:42,github:43'\" /etc/squirrel/squirrel.env"
+check "second run writes the Microsoft accounts" lxc "grep -qx \"Auth__Microsoft__Accounts='personal'\" /etc/squirrel/squirrel.env"
 check "second run keeps the other values" lxc "grep -qx \"SQUIRREL_GH_CLIENT_ID='test-client-id'\" /etc/squirrel/squirrel.env"
 check "the worker env has the Media yt-dlp path, no YouTube__ line and no Media__Enabled (D84)" lxc "grep -qx \"Media__YtDlpPath='/usr/local/lib/squirrel/ytdlp/yt-dlp'\" /etc/squirrel/worker.env && ! grep -q YouTube__ /etc/squirrel/worker.env && ! grep -q Media__Enabled /etc/squirrel/worker.env"
 check "the worker env polls lane knowledge and names the owner (D83)" lxc "grep -qx \"Worker__Lanes='default,media,knowledge'\" /etc/squirrel/worker.env && grep -qx \"Knowledge__Owner='github:42'\" /etc/squirrel/worker.env"
@@ -615,6 +616,7 @@ reinstall "SQUIRREL_MEDIA=on SQUIRREL_WHISPER_MODEL_URL=file:///root/fake-model.
 check "SQUIRREL_MEDIA=on writes the three Media lines" lxc "grep -qx \"Media__Enabled='true'\" /etc/squirrel/worker.env && grep -qx \"Media__WhisperPath='/opt/squirrel/current/whisper/whisper-cli'\" /etc/squirrel/worker.env && grep -qx \"Media__WhisperModelPath='/var/lib/squirrel-models/ggml-small.bin'\" /etc/squirrel/worker.env"
 check "SQUIRREL_MEDIA=on installs the model" lxc "cmp /root/fake-model.bin /var/lib/squirrel-models/ggml-small.bin"
 reinstall "SQUIRREL_ALLOWED_USERS=github:42" || fail "re-run without SQUIRREL_MEDIA exits 0"
+check "a re-run without the variable keeps the Microsoft accounts" lxc "grep -qx \"Auth__Microsoft__Accounts='personal'\" /etc/squirrel/squirrel.env"
 check "a re-run without the variable keeps the Media lines" lxc "grep -qx \"Media__Enabled='true'\" /etc/squirrel/worker.env && grep -q '^Media__WhisperModelPath=' /etc/squirrel/worker.env"
 reinstall "SQUIRREL_MEDIA=off" || fail "SQUIRREL_MEDIA=off exits 0"
 check "SQUIRREL_MEDIA=off writes no Media__Enabled" lxc "! grep -q Media__Enabled /etc/squirrel/worker.env"
@@ -1047,6 +1049,7 @@ check "export: the dump is a custom format dump with the saved setting" lxc "pg_
 check "export: the dump keeps the written notes" lxc "pg_restore --data-only --table=vault_notes -f - /root/opened/database.dump | grep -q 'note-880'"
 check "export: the dump has no OneDrive connection and no token" lxc "! pg_restore --data-only --table=onedrive_connections -f - /root/opened/database.dump | grep -q 'tid:oid'"
 expected_values="SQUIRREL_HOSTNAME='$HOST'
+Auth__Microsoft__Accounts='personal'
 Auth__GitHub__ClientId='test-client-id'
 Auth__GitHub__ClientSecret='test-client-secret'
 Auth__AllowedUsers='github:42'
@@ -1524,6 +1527,7 @@ import_output="$(import "$password" /root/a.squirrel)" && import_rc=0 || import_
 lxc "rm /usr/local/sbin/systemctl"
 echo "--- squirrel-import (exit $import_rc)"; printf '%s\n' "$import_output"; echo "---"
 check "import: exit 0" [ "$import_rc" = 0 ]
+check "import: the Microsoft accounts come along" lxc "grep -qx \"Auth__Microsoft__Accounts='personal'\" /etc/squirrel/squirrel.env"
 check "import: shows the export and this server" grep -qE '^Items +2 +0$' <<< "$import_output"
 check "import: B has the items, topics, users, research, tokens and learnings of A ($a_numbers)" [ "$(numbers)" = "$a_numbers" ]
 check "import: a finding keeps its reason" [ "$(pg "SELECT why FROM research_findings WHERE id = 'finding-881'")" = 'The export holds it' ]

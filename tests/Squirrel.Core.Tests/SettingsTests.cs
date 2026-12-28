@@ -16,6 +16,7 @@ public class SettingsCatalogueTests
                 "publicAddress PublicAddress False",
                 "microsoft.clientId Auth:Microsoft:ClientId False",
                 "microsoft.clientSecret Auth:Microsoft:ClientSecret True",
+                "microsoft.accounts Auth:Microsoft:Accounts False",
                 "github.clientId Auth:GitHub:ClientId False",
                 "github.clientSecret Auth:GitHub:ClientSecret True",
                 "claude.token CLAUDE_CODE_OAUTH_TOKEN True",
@@ -35,6 +36,8 @@ public class SettingsCatalogueTests
     [InlineData("publicAddress", "https://[::1]:8443")]
     [InlineData("microsoft.clientId", "0f8fad5b-d9cb-469f-a165-70867728950e")]
     [InlineData("microsoft.clientSecret", "x")]
+    [InlineData("microsoft.accounts", "all")]
+    [InlineData("microsoft.accounts", "personal")]
     [InlineData("github.clientId", "Iv1.a_b-9")]
     [InlineData("github.clientSecret", "abc~123")]
     [InlineData("claude.token", "sk-ant-0123456789abc")]
@@ -67,6 +70,9 @@ public class SettingsCatalogueTests
     [InlineData("microsoft.clientId", "not-a-guid")]
     [InlineData("microsoft.clientId", "{0f8fad5b-d9cb-469f-a165-70867728950e}")]
     [InlineData("microsoft.clientSecret", "")]
+    [InlineData("microsoft.accounts", "")]
+    [InlineData("microsoft.accounts", "Personal")]
+    [InlineData("microsoft.accounts", "work")]
     [InlineData("microsoft.clientSecret", "a b")]
     [InlineData("github.clientId", "")]
     [InlineData("github.clientId", "a/b")]

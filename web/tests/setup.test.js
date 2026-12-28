@@ -32,7 +32,8 @@ test('a login needs a client id and a secret, typed or on the server', () => {
 test('only a login that the check calls wrong holds the step', () => {
   assert.deepEqual(wrongLogins({ github: 'wrong', microsoft: 'unreachable' }).map((l) => l.provider), ['github']);
   assert.deepEqual(wrongLogins({ github: 'valid' }), []);
-  assert.deepEqual(wrongLogins({ microsoft: 'wrong' }).map((l) => l.provider), ['aad']);
+  assert.deepEqual(wrongLogins({ microsoft: 'wrong' }).map((l) => [l.provider, l.field]), [['aad', 'microsoft.clientSecret']]);
+  assert.deepEqual(wrongLogins({ microsoft: 'wrong-accounts' }).map((l) => [l.provider, l.field]), [['aad', 'microsoft.accounts']]);
 });
 
 test('the nginx block names this server and the host of the public address', () => {

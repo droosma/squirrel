@@ -288,13 +288,13 @@ function clearWrong() {
 
 /** Says at the secret field which provider refuses its pair, and offers to go on with it. */
 function showWrong(logins) {
-  for (const { secret, label } of logins) {
-    const input = document.querySelector(`[data-setting="${secret}"]`);
+  for (const { field, text } of logins) {
+    const input = document.querySelector(`[data-setting="${field}"]`);
     input.setAttribute('aria-invalid', 'true');
-    document.querySelector(`[data-wrong="${secret}"]`).textContent = `${label} does not accept this client id and secret.`;
+    document.querySelector(`[data-wrong="${field}"]`).textContent = text;
   }
   $('go-on').hidden = false;
-  document.querySelector(`[data-setting="${logins[0].secret}"]`).focus();
+  document.querySelector(`[data-setting="${logins[0].field}"]`).focus();
 }
 
 async function proxyApplied(address, step) {

@@ -106,6 +106,19 @@ export function signInButtons(providers, returnTo = location.pathname + location
   return box;
 }
 
+const REFUSALS = {
+  'microsoft-personal': 'Only personal accounts',
+  'microsoft-all': 'Personal and work accounts',
+};
+
+/** What to say after a sign-in that Microsoft refused for the accounts setting (`?signin=`), or null. */
+export function signInRefusal(search) {
+  const value = new URLSearchParams(search).get('signin');
+  if (!Object.hasOwn(REFUSALS, value)) return null;
+  return `Microsoft refused the sign-in. An admin must choose \u201c${REFUSALS[value]}\u201d under Sign-in on the Settings page, `
+    + 'or on the setup page (run squirrel-setup on the server).';
+}
+
 /**
  * Shows the sign-in problem after a 401/403. /.auth/me tells the two cases apart: a logged-in user who is not on
  * the API allow-list gets 403. With `welcome`, a signed-out user gets the welcome page and the function returns true;
@@ -124,7 +137,17 @@ export async function showAuthProblem(banner, welcome) {
     if (welcome) welcome.hidden = true;
     return false;
   }
-  const buttons = signInButtons(await getProviders());
+  const query = new URLSearchParams(location.search);
+  query.delete('signin');
+  const buttons = signInButtons(await getProviders(), location.pathname + (query.size ? `?${query}` : ''));
+  const refusal = signInRefusal(location.search);
+  if (refusal) {
+    const note = document.createElement('p');
+    note.className = 'error';
+    note.setAttribute('role', 'alert');
+    note.textContent = refusal;
+    buttons.prepend(note);
+  }
   if (welcome) {
     welcome.querySelector('.oauth-slot').replaceChildren(buttons);
     welcome.hidden = false;

@@ -147,7 +147,8 @@ public sealed class SettingsTests : IDisposable
 
         var settings = Json(body).GetProperty("settings");
         Assert.Equal(
-            ["claude.token", "github.clientId", "github.clientSecret", "media.enabled", "microsoft.clientId", "microsoft.clientSecret",
+            ["claude.token", "github.clientId", "github.clientSecret", "media.enabled", "microsoft.accounts", "microsoft.clientId",
+                "microsoft.clientSecret",
                 "proxyAddress", "publicAddress", "speech.endpoint", "speech.key"],
             settings.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         var secretView = settings.GetProperty("github.clientSecret");
@@ -429,6 +430,58 @@ public sealed class SettingsTests : IDisposable
         Assert.Empty(await Stored(host));
     }
 
+    [Theory]
+    [InlineData(false, "common", """{"error":"invalid_request","error_description":"AADSTS9002346: for Microsoft Account users only."}""", CheckOutcome.WrongAccounts)]
+    [InlineData(true, "consumers", """{"error":"invalid_request","error_description":"AADSTS9002332: for Azure Active Directory users only."}""", CheckOutcome.WrongAccounts)]
+    [InlineData(true, "consumers", """{"error":"unauthorized_client","error_description":"The client is not enabled for consumers."}""", CheckOutcome.WrongAccounts)]
+    [InlineData(true, "consumers", """{"error":"invalid_grant","error_codes":[70000]}""", CheckOutcome.Valid)]
+    public async Task The_check_of_a_Microsoft_app_asks_at_the_address_of_the_accounts(bool personalOnly, string segment, string answer,
+        CheckOutcome expected)
+    {
+        var handler = new Answering(() => new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent(answer) });
+        using var http = new HttpClient(handler);
+
+        Assert.Equal(expected, await new LoginAppCheck(http).CheckAsync("aad", "id", "secret", personalOnly, default));
+
+        Assert.Equal($"https://login.microsoftonline.com/{segment}/oauth2/v2.0/token", handler.Url!.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task A_change_of_the_accounts_alone_is_checked_and_a_wrong_choice_is_named()
+    {
+        var (_, client) = Start(("Auth:Microsoft:ClientId", "11111111-1111-1111-1111-111111111111"), ("Auth:Microsoft:ClientSecret", "m"));
+        loginApps.Outcome = CheckOutcome.WrongAccounts;
+
+        var (status, body) = await Send(client, "POST", "/api/settings/check", Admin, """{"settings":{"microsoft.accounts":"personal"}}""");
+
+        Assert.Equal((HttpStatusCode.OK, """{"checks":{"microsoft":"wrong-accounts"}}"""), (status, body));
+        Assert.Equal([true], loginApps.PersonalOnly);
+    }
+
+    [Fact]
+    public async Task Accounts_that_Microsoft_does_not_accept_for_the_only_login_are_409()
+    {
+        var (host, client) = Start(("Auth:GitHub:ClientId", ""), ("Auth:GitHub:ClientSecret", ""),
+            ("Auth:Microsoft:ClientId", "11111111-1111-1111-1111-111111111111"), ("Auth:Microsoft:ClientSecret", "m"));
+        loginApps.Outcome = CheckOutcome.WrongAccounts;
+
+        var (status, _) = await Put(client, """{"settings":{"microsoft.accounts":"personal"}}""");
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Empty(await Stored(host));
+    }
+
+    [Theory]
+    [InlineData("aad:72f988bf-86f1-41af-91ab-2d7cd011db47:o", HttpStatusCode.Conflict)]
+    [InlineData("aad:9188040d-6c67-4c5b-b112-36a304b66dad:o", HttpStatusCode.Accepted)]
+    public async Task Only_personal_accounts_does_not_end_the_login_of_a_work_account_that_saves_it(string admin, HttpStatusCode expected)
+    {
+        var (_, client) = Start(("Auth:AllowedUsers", admin), ("Auth:Microsoft:ClientId", "11111111-1111-1111-1111-111111111111"),
+            ("Auth:Microsoft:ClientSecret", "m"));
+
+        Assert.Equal(expected, (await Put(client, """{"settings":{"microsoft.accounts":"personal"}}""", admin)).Status);
+    }
+
     [Fact]
     public async Task With_the_provider_down_the_check_warns_and_saving_is_possible()
     {
@@ -457,7 +510,7 @@ public sealed class SettingsTests : IDisposable
         var handler = new Answering(() => new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(answer) });
         using var http = new HttpClient(handler);
 
-        Assert.Equal(expected, await new LoginAppCheck(http).CheckAsync(provider, "id", "secret", default));
+        Assert.Equal(expected, await new LoginAppCheck(http).CheckAsync(provider, "id", "secret", false, default));
 
         Assert.Equal(provider == "github" ? "github.com" : "login.microsoftonline.com", handler.Url!.Host);
         Assert.Contains("client_id=id&client_secret=secret&code=", handler.Sent);
@@ -468,7 +521,7 @@ public sealed class SettingsTests : IDisposable
     {
         using var http = new HttpClient(new Answering(() => throw new HttpRequestException("no route")));
 
-        Assert.Equal(CheckOutcome.Unreachable, await new LoginAppCheck(http).CheckAsync("github", "id", "secret", default));
+        Assert.Equal(CheckOutcome.Unreachable, await new LoginAppCheck(http).CheckAsync("github", "id", "secret", false, default));
     }
 
     private sealed class Answering(Func<HttpResponseMessage> answer) : HttpMessageHandler
@@ -494,8 +547,12 @@ public sealed class SettingsTests : IDisposable
 
         public List<(string, string, string)> Asked { get; } = [];
 
-        public Task<CheckOutcome> CheckAsync(string provider, string clientId, string clientSecret, CancellationToken ct)
+        /// <summary>The value of the accounts setting of each question.</summary>
+        public List<bool> PersonalOnly { get; } = [];
+
+        public Task<CheckOutcome> CheckAsync(string provider, string clientId, string clientSecret, bool personalOnly, CancellationToken ct)
         {
+            PersonalOnly.Add(personalOnly);
             Asked.Add((provider, clientId, clientSecret));
             return Task.FromResult(WrongProviders.Contains(provider) ? CheckOutcome.Wrong : Outcome);
         }

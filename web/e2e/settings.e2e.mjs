@@ -20,6 +20,7 @@ const SETTINGS = () => ({
   publicAddress: { source: 'server', isSet: true, value: 'https://squirrel.example.com' },
   'microsoft.clientId': { source: 'server', isSet: false },
   'microsoft.clientSecret': { source: 'server', isSet: false },
+  'microsoft.accounts': { source: 'server', isSet: false },
   'github.clientId': { source: 'server', isSet: true, value: 'Iv1.demo' },
   'github.clientSecret': { source: 'server', isSet: true },
   'claude.token': { source: 'stored', isSet: true, last4: '9f3a', updatedAt: '2026-12-23T12:00:00.000Z' },
@@ -261,6 +262,16 @@ test('Check sends the changed names and stores nothing', async () => {
   assert.deepEqual(writes(), [['POST', '/api/settings/check', { settings: { 'claude.token': TOKEN } }]]);
 });
 
+test('the Microsoft accounts are one choice under the client id and a change is saved', async () => {
+  await openConfig();
+  assert.equal(await value('f-microsoft-accounts'), 'all');
+  await p.evaluate(`document.getElementById('f-microsoft-accounts').value = 'personal'`);
+  await save('signin');
+  await says('signin', 'Saved and restarted', { timeout: 20000 });
+  assert.deepEqual(writes(), [['PUT', '/api/settings', { settings: { 'microsoft.accounts': 'personal' } }]]);
+  assert.equal(await value('f-microsoft-accounts'), 'personal');
+});
+
 test('409 no-login-left shows the reason and keeps the input', async () => {
   await openConfig();
   mock.state.settingsFailure = [409, { error: 'no-login-left', message: 'No login would work after this change.' }];
@@ -333,6 +344,23 @@ test('proof shots of the nginx card, by day and by night', async () => {
     for (const scheme of ['light', 'dark']) {
       await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
       await shot(`nginx-settings-${scheme}`, w);
+    }
+  }
+  await browser.send('Emulation.setEmulatedMedia', { features: [] }, p.sessionId);
+});
+
+test('proof shots of the sign-in section, by day and by night; nothing scrolls sideways', async () => {
+  for (const w of [390, 1280]) {
+    await width(w);
+    await openConfig();
+    assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= ${w}`), true, `${w}`);
+    for (const scheme of ['light', 'dark']) {
+      await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+      if (!process.env.SHOT) continue;
+      const clip = await p.evaluate(`(() => { const r = document.getElementById('signin-heading').parentElement.getBoundingClientRect();
+        return { x: r.x, y: r.y + scrollY, width: r.width, height: r.height, scale: 1 }; })()`);
+      const { data } = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip }, p.sessionId);
+      await writeFile(`${process.env.SHOT}-signin-${scheme}-${w}.png`, Buffer.from(data, 'base64'));
     }
   }
   await browser.send('Emulation.setEmulatedMedia', { features: [] }, p.sessionId);

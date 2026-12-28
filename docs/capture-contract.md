@@ -1,10 +1,14 @@
-# Capture contract v29
+# Capture contract v30
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v30
+
+v30 lets the self-hosted host use a Microsoft app for personal accounts only: the setting `microsoft.accounts` ("Setting names", "Microsoft accounts"), the check outcome `wrong-accounts` of `POST /api/settings/check` and `POST /setup/check`, and the query parameter `signin` of the redirect after a sign-in that Microsoft refuses. No field or route of v29 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only (D47).
 
 ## What is new in v29
 
@@ -1551,6 +1555,7 @@ A setting has a **stored** value, which an admin saved in the app, or only the *
 | `publicAddress` | `PublicAddress` | string | An absolute `https` URL with a host and an optional port: no user part, path (a single `/` at the end is allowed), query or fragment | no |
 | `microsoft.clientId` | `Auth:Microsoft:ClientId` | string | A GUID | no |
 | `microsoft.clientSecret` | `Auth:Microsoft:ClientSecret` | string | 1 to 500 characters, no white space or control character | yes |
+| `microsoft.accounts` **(v30)** | `Auth:Microsoft:Accounts` | string | `all` or `personal` (see "Microsoft accounts") | no |
 | `github.clientId` | `Auth:GitHub:ClientId` | string | 1 to 100 characters of `A-Z a-z 0-9 . _ -` | no |
 | `github.clientSecret` | `Auth:GitHub:ClientSecret` | string | 1 to 500 characters, no white space or control character | yes |
 | `claude.token` | `CLAUDE_CODE_OAUTH_TOKEN` | string | Starts with `sk-ant-`, 20 to 500 characters, no white space or control character | yes |
@@ -1562,6 +1567,26 @@ A setting has a **stored** value, which an admin saved in the app, or only the *
 - `instanceOwner` is internal: the server writes it. `GET` does not return it, and `PUT` and the check refuse it as an unknown name.
 - A stored `publicAddress` also sets `AllowedHosts` to its host name, `localhost` and `127.0.0.1`. **(v16)** While setup is open, the host also accepts its own IP addresses as host names. Without a `PublicAddress` key, the server value of `publicAddress` is `https://` and the first name in `AllowedHosts` that is not `localhost`, `127.0.0.1` or `*`.
 - `speech.endpoint` and `speech.key` are stored both or neither. When both are stored, `Media:Transcriber` is `azure-speech`.
+
+### Microsoft accounts (v30)
+
+`microsoft.accounts` says which accounts can sign in with Microsoft. It must be the same as "Supported account types" of the app at Microsoft.
+
+| Value | Address | Accepted issuer of the ID token |
+|---|---|---|
+| `all` (also no value and an empty value) | `https://login.microsoftonline.com/common/v2.0` | The issuer of the tenant of the account |
+| `personal` | `https://login.microsoftonline.com/consumers/v2.0` | Only `https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0`, the tenant of personal accounts |
+
+The user id stays `tid:oid`, so a later change of the setting or of the app keeps the same user. Another value of `Auth:Microsoft:Accounts`, from the server files or the stored settings, stops the start of the host with a message that names `Auth:Microsoft:Accounts`.
+
+When Microsoft answers a sign-in with an error that shows that the value does not match the app, the host redirects to `/?signin=microsoft-personal` or `/?signin=microsoft-all`: the value to choose. The page shows it with the sign-in buttons. The log holds the code of Microsoft and no token.
+
+| Value | Answer of Microsoft | Value to choose |
+|---|---|---|
+| `all` | `AADSTS9002346` or `AADSTS9002331` | `personal` |
+| `personal` | `AADSTS9002332`, or "not enabled for consumers" | `all` |
+
+A save of `personal` by an admin who signed in with a work or school account is a change that ends the login of the caller (see "PUT /api/settings").
 
 ### The nginx address (v24)
 
@@ -1620,7 +1645,7 @@ The answer holds every name of the table except `instanceOwner`, and `Cache-Cont
 
 Body: `{ "settings": { "<name>": <value or null>, ... } }` with only the names to change. A value replaces the stored value. `null` removes it, so the server value counts again. The server applies all changes or none. It does not call Anthropic here, it calls Microsoft or GitHub only for the rule below, and it writes the names, never the values, to the log.
 
-The server refuses a change that would leave no working login. A login is complete when its client id and client secret both have a value (stored, else server). When the change alters the client id or the client secret that counts for a complete login, the server checks the new pair as `POST /api/settings/check` does, before it stores anything. When the change removes a login that was complete before, or its new pair is `wrong`, the server also checks the pair of each other complete login, although the change does not alter it. A login works when it is complete and no check of its pair answered `wrong`: `unreachable` does not stop a save. A change that does not alter a login pair needs no check. After the change at least one login works. The change also does not end the login that the caller uses, unless another admin uses a login that still works.
+The server refuses a change that would leave no working login. A login is complete when its client id and client secret both have a value (stored, else server). When the change alters the client id, the client secret or **(v30)** the value of `microsoft.accounts` that counts for a complete login, the server checks the new pair as `POST /api/settings/check` does, before it stores anything. When the change removes a login that was complete before, or its new pair is `wrong`, the server also checks the pair of each other complete login, although the change does not alter it. A login works when it is complete and no check of its pair answered `wrong` or **(v30)** `wrong-accounts`: `unreachable` does not stop a save. A change that does not alter a login pair needs no check. After the change at least one login works. The change also does not end the login that the caller uses, unless another admin uses a login that still works.
 
 The server checks the caller first: 401, then 403 (no access, or not an admin), then the write checks of "Request checks".
 
@@ -1652,10 +1677,10 @@ Response 200: `{ "checks": { "github": "valid" } }`, one entry for each of these
 
 | Entry | How it is checked |
 |---|---|
-| `github`, `microsoft` | The server asks the provider with the client id and secret and a dummy code. No entry when the id or the secret has no value. |
+| `github`, `microsoft` | The server asks the provider with the client id and secret and a dummy code. **(v30)** For Microsoft it asks at the address of `microsoft.accounts`, also when the body names only `microsoft.accounts`. No entry when the id or the secret has no value. |
 | `claude` | Only the format of the token. No entry for `null`. |
 
-Each entry is `valid`, `wrong` or `unreachable`. `unreachable` (the provider gives no usable answer) is a warning: it does not stop a save.
+Each entry is `valid`, `wrong`, **(v30)** `wrong-accounts` (only `microsoft`: the value of `microsoft.accounts` does not match the app) or `unreachable`. `unreachable` (the provider gives no usable answer) is a warning: it does not stop a save.
 
 ## Setup (self-hosted host only)
 

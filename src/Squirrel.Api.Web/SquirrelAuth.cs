@@ -26,7 +26,6 @@ public static class SquirrelAuth
     private const string LoginProviderClaim = "squirrel/login-provider";
     private const string LoginIdClaim = "squirrel/login-uid";
     private const string SignedInClaim = "squirrel/signed-in";
-    private const string MicrosoftAuthority = "https://login.microsoftonline.com/common/v2.0";
     private static readonly string[] Providers = [MicrosoftProvider, GitHubProvider];
 
     public static void AddSquirrelAuth(this WebApplicationBuilder builder)
@@ -60,23 +59,27 @@ public static class SquirrelAuth
 
         builder.Services.AddSingleton<ProvidersOn>(sp => () =>
             ProvidersOnAsync(sp.GetRequiredService<IAuthenticationSchemeProvider>(), FakeLoginEnabled(sp.GetRequiredService<IConfiguration>())));
+        var personalOnly = MicrosoftAccounts.PersonalOnly(config);
 
         // A provider is enabled only when its client id and secret are set.
         if (Credentials(config, "Microsoft") is (var microsoftId, var microsoftSecret))
         {
             auth.AddOpenIdConnect(MicrosoftProvider, "Microsoft", options =>
             {
-                // /common: personal Microsoft accounts and work or school accounts. The access policy decides who gets in.
-                options.Authority = MicrosoftAuthority;
+                // The access policy decides who gets in.
+                var authority = MicrosoftAccounts.Authority(personalOnly);
+                options.Authority = authority;
                 options.ClientId = microsoftId;
                 options.ClientSecret = microsoftSecret;
                 options.ResponseType = OpenIdConnectResponseType.Code;
                 options.MapInboundClaims = false;
-                options.TokenValidationParameters.IssuerValidator = AadIssuerValidator.GetAadIssuerValidator(MicrosoftAuthority).Validate;
+                options.TokenValidationParameters.IssuerValidator = personalOnly
+                    ? MicrosoftAccounts.ValidatePersonalIssuer
+                    : AadIssuerValidator.GetAadIssuerValidator(authority).Validate;
                 options.TokenValidationParameters.EnableAadSigningKeyIssuerValidation();
                 options.Events.OnTicketReceived = context => SignInAs(context, MicrosoftProvider, MicrosoftUserId(context.Principal),
                     context.Principal?.FindFirst("preferred_username")?.Value ?? context.Principal?.FindFirst("name")?.Value);
-                options.Events.OnRemoteFailure = LoginFailed;
+                options.Events.OnRemoteFailure = context => MicrosoftLoginFailed(context, personalOnly);
                 // The default answer of Microsoft is a POST from their site, which does not carry the login cookie. Adding a login needs it.
                 options.Events.OnRedirectToIdentityProvider = context =>
                 {
@@ -458,6 +461,22 @@ public static class SquirrelAuth
             context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SquirrelAuth))
                 .LogWarning(e, "Storing the login of {Provider}:{UserId} failed.", provider, userId);
         }
+    }
+
+    private static Task MicrosoftLoginFailed(RemoteFailureContext context, bool personalOnly)
+    {
+        var (code, choose) = MicrosoftAccounts.Refusal(context.Failure, personalOnly);
+        if (choose is null)
+        {
+            return LoginFailed(context);
+        }
+
+        // Only the code: the answer of Microsoft stays out of the log.
+        context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SquirrelAuth))
+            .LogWarning("Microsoft refused the sign-in with {Code}. Set Auth:Microsoft:Accounts to {Accounts}.", code, choose);
+        context.Response.Redirect($"/?signin=microsoft-{choose}");
+        context.HandleResponse();
+        return Task.CompletedTask;
     }
 
     private static Task LoginFailed(RemoteFailureContext context)

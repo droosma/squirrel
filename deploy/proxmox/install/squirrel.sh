@@ -1470,6 +1470,7 @@ export_values() {
 SQUIRREL_HOSTNAME $ENV_FILE
 Auth__Microsoft__ClientId $ENV_FILE
 Auth__Microsoft__ClientSecret $ENV_FILE
+Auth__Microsoft__Accounts $ENV_FILE
 Auth__GitHub__ClientId $ENV_FILE
 Auth__GitHub__ClientSecret $ENV_FILE
 Auth__AllowedUsers $ENV_FILE
@@ -1597,7 +1598,7 @@ IMPORT_SAVE_DIR=/var/backups/squirrel-import
 KEEP_IMPORT_SAVES=5
 IMPORT_PARTS="database.dump files.env manifest.json settings.key"
 # The names of files.env (D880), by the env file that holds them on this server.
-IMPORT_WEB_NAMES="SQUIRREL_HOSTNAME|Auth__Microsoft__ClientId|Auth__Microsoft__ClientSecret|Auth__GitHub__ClientId|Auth__GitHub__ClientSecret|Auth__AllowedUsers|Auth__ExtensionOrigins"
+IMPORT_WEB_NAMES="SQUIRREL_HOSTNAME|Auth__Microsoft__ClientId|Auth__Microsoft__ClientSecret|Auth__Microsoft__Accounts|Auth__GitHub__ClientId|Auth__GitHub__ClientSecret|Auth__AllowedUsers|Auth__ExtensionOrigins"
 IMPORT_WORKER_NAMES="Knowledge__Owner|Media__Enabled|Media__Transcriber|Media__AzureSpeech__Endpoint|Media__AzureSpeech__Key"
 IMPORT_CLAUDE_NAMES="CLAUDE_CODE_OAUTH_TOKEN"
 # Goes to both env files. An export without it leaves the own id of this server.
@@ -1674,6 +1675,7 @@ check_export() {
         case "$name" in
             SQUIRREL_HOSTNAME) [[ "$value" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "SQUIRREL_HOSTNAME of the export is not a host name. Nothing was changed" ;;
             OneDrive__ClientId) [[ "$value" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] || die "OneDrive__ClientId of the export is not a GUID. Nothing was changed" ;;
+            Auth__Microsoft__Accounts) [[ "$value" =~ ^(all|personal)$ ]] || die "Auth__Microsoft__Accounts of the export must be all or personal. Nothing was changed" ;;
             Media__Enabled) [[ "$value" =~ ^(true|false)$ ]] || die "Media__Enabled of the export must be true or false. Nothing was changed" ;;
         esac
     done < "$parts/files.env"
@@ -1748,13 +1750,13 @@ stage_files() {
     {
         take "$values" SQUIRREL_HOSTNAME
         if [ -n "$host" ]; then echo "AllowedHosts='$host;localhost;127.0.0.1'"; else echo "AllowedHosts='*'"; fi
-        for name in Microsoft__ClientId:MS_CLIENT_ID Microsoft__ClientSecret:MS_CLIENT_SECRET GitHub__ClientId:GH_CLIENT_ID \
+        for name in Microsoft__ClientId:MS_CLIENT_ID Microsoft__ClientSecret:MS_CLIENT_SECRET Microsoft__Accounts:MS_ACCOUNTS GitHub__ClientId:GH_CLIENT_ID \
             GitHub__ClientSecret:GH_CLIENT_SECRET AllowedUsers:ALLOWED_USERS ExtensionOrigins:EXTENSION_ORIGINS; do
             take "$values" "Auth__${name%:*}" "SQUIRREL_${name#*:}"
             take "$values" "Auth__${name%:*}"
         done
         take "$values" OneDrive__ClientId
-    } | stage_env "$ENV_FILE" "$IMPORT_WEB_NAMES$shared|AllowedHosts|SQUIRREL_(MS_CLIENT_ID|MS_CLIENT_SECRET|GH_CLIENT_ID|GH_CLIENT_SECRET|ALLOWED_USERS|EXTENSION_ORIGINS)"
+    } | stage_env "$ENV_FILE" "$IMPORT_WEB_NAMES$shared|AllowedHosts|SQUIRREL_(MS_CLIENT_ID|MS_CLIENT_SECRET|MS_ACCOUNTS|GH_CLIENT_ID|GH_CLIENT_SECRET|ALLOWED_USERS|EXTENSION_ORIGINS)"
     {
         for name in ${IMPORT_WORKER_NAMES//|/ } OneDrive__ClientId; do take "$values" "$name"; done
         # As the installer: whisper needs its paths when media is on without Azure Speech.
