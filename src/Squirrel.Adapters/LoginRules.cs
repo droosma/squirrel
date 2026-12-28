@@ -47,6 +47,36 @@ internal sealed class LoginRules
         return users.TryGetValue(key, out var user) ? Own(user, row) : null;
     }
 
+    public IReadOnlyList<UserLogin> All(IReadOnlySet<string> on) =>
+        rows.Keys.Union(users.Keys).Select(k => Find(k.Provider, k.UserId, on)).OfType<UserLogin>().ToList();
+
+    public bool SetName(string provider, string loginId, string name)
+    {
+        if (rows.TryGetValue(new ItemOwner(provider, loginId), out var row) && row.Name != name)
+        {
+            Write(row with { Name = name });
+        }
+
+        return true;
+    }
+
+    /// <summary>The sign-in of the setup claim with a removed login: it is a login again, and it takes the place of another one of its provider.</summary>
+    public UserLogin? Restore(string provider, string loginId, IReadOnlySet<string> on, DateTimeOffset now)
+    {
+        if (Find(provider, loginId, on) is not { Removed: true } login)
+        {
+            return Find(provider, loginId, on);
+        }
+
+        foreach (var other in List(login.User, null).Where(l => l.Provider == provider && l.LoginId != loginId && !l.Removed))
+        {
+            Write(new UserLoginRow(other.Provider, other.LoginId, login.User.Provider, login.User.UserId, other.Name, other.AddedAt, now, now));
+        }
+
+        Write(rows[new ItemOwner(provider, loginId)] with { RemovedAt = null });
+        return Find(provider, loginId, on);
+    }
+
     public IReadOnlyList<UserLogin> List(ItemOwner user, IReadOnlySet<string>? on)
     {
         var logins = rows.Values.Where(r => r.User == user && !Ignored(r, on)).Select(Login).ToList();

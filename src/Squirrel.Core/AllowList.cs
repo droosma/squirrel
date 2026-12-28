@@ -6,7 +6,7 @@ namespace Squirrel.Core;
 /// The logged-in user as the host gives it to the endpoint code (docs/capture-contract.md, "Identity").
 /// <paramref name="UserId"/> is the immutable id. <paramref name="DisplayName"/> is for display only.
 /// </summary>
-public sealed record CallerIdentity(string Provider, string UserId, string? DisplayName);
+public record CallerIdentity(string Provider, string UserId, string? DisplayName);
 
 public enum Access
 {

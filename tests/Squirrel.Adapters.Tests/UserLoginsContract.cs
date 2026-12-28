@@ -78,6 +78,36 @@ public abstract class UserLoginsContract
     }
 
     [Fact]
+    public async Task All_gives_what_find_gives_for_every_account()
+    {
+        var (_, logins) = await StoresWithAsync(Me, Other);
+        await logins.AddAsync(Aad("a", Me), Ct);
+        await logins.AddAsync(Aad("b", Other), Ct);
+        await RemoveAsync(logins, Other, "aad");
+
+        var all = await logins.AllAsync(Both, Ct);
+
+        Assert.Equal(["aad:a", "aad:b", "github:1", "github:2"], all.Select(l => $"{l.Provider}:{l.LoginId}").Order(StringComparer.Ordinal));
+        foreach (var login in all)
+        {
+            Assert.Equal(await FindAsync(logins, login.Provider, login.LoginId), login);
+        }
+    }
+
+    [Fact]
+    public async Task A_name_is_stored_with_a_stored_login_only()
+    {
+        var (_, logins) = await StoresWithAsync(Me);
+        await logins.AddAsync(Aad("a", Me), Ct);
+
+        await logins.SetNameAsync("aad", "a", "new", Ct);
+        await logins.SetNameAsync("aad", "stranger", "new", Ct);
+
+        Assert.Equal([First(Me), Aad("a", Me) with { Name = "new" }], await ListAsync(logins, Me));
+        Assert.Null(await FindAsync(logins, "aad", "stranger"));
+    }
+
+    [Fact]
     public async Task Adding_a_login_that_the_user_has_changes_nothing()
     {
         var (_, logins) = await StoresWithAsync(Me);

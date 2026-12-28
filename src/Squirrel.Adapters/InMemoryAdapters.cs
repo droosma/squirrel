@@ -636,6 +636,11 @@ public sealed class InMemoryUserStore(TimeProvider time) : IUserStore, IUserLogi
     public Task<UserLogin?> FindAsync(string provider, string loginId, IReadOnlySet<string> on, CancellationToken ct) =>
         Logins(rules => rules.Find(provider, loginId, on));
 
+    public Task<IReadOnlyList<UserLogin>> AllAsync(IReadOnlySet<string> on, CancellationToken ct) => Logins(rules => rules.All(on));
+
+    public Task SetNameAsync(string provider, string loginId, string name, CancellationToken ct) =>
+        Logins(rules => rules.SetName(provider, loginId, name));
+
     public Task<IReadOnlyList<UserLogin>> ListAsync(ItemOwner user, IReadOnlySet<string> on, CancellationToken ct) =>
         Logins(rules => rules.List(user, on));
 
@@ -648,10 +653,11 @@ public sealed class InMemoryUserStore(TimeProvider time) : IUserStore, IUserLogi
     {
         lock (gate)
         {
-            var byKey = users.Values.ToDictionary(u => new ItemOwner(u.Provider, u.UserId));
-            return Task.FromResult(operation(new LoginRules(byKey, logins)));
+            return Task.FromResult(operation(Rules()));
         }
     }
+
+    private LoginRules Rules() => new(users.Values.ToDictionary(u => new ItemOwner(u.Provider, u.UserId)), logins);
 
     public Task<IReadOnlyList<AppUser>> ListAsync(CancellationToken cancellationToken)
     {
@@ -723,13 +729,22 @@ public sealed class InMemoryUserStore(TimeProvider time) : IUserStore, IUserLogi
         }
     }
 
-    /// <summary>Adds <paramref name="admin"/>, or makes the stored user with that key an active admin.</summary>
-    internal void MakeAdmin(AppUser admin)
+    /// <summary>
+    /// The users part of <see cref="ISetupStore.ClaimAsync"/>. <paramref name="first"/> gets the user before anything changes, and
+    /// stops the claim when it throws.
+    /// </summary>
+    internal ItemOwner ClaimAdmin(AppUser account, IReadOnlySet<string> on, DateTimeOffset now, Action<ItemOwner> first)
     {
         lock (gate)
         {
-            var key = (admin.Provider, admin.UserId);
-            users[key] = users.GetValueOrDefault(key, admin) with { Role = UserRole.Admin, Status = UserStatus.Active };
+            var rules = Rules();
+            var user = rules.Find(account.Provider, account.UserId, on)?.User ?? new ItemOwner(account.Provider, account.UserId);
+            first(user);
+            rules.Restore(account.Provider, account.UserId, on, now);
+            var key = (user.Provider, user.UserId);
+            var admin = users.GetValueOrDefault(key, account with { Provider = user.Provider, UserId = user.UserId });
+            users[key] = admin with { Role = UserRole.Admin, Status = UserStatus.Active };
+            return user;
         }
     }
 
@@ -1024,21 +1039,22 @@ public sealed class InMemorySetupStore(TimeProvider time, InMemoryUserStore user
     }
 
     // The lock of this store, then that of the users or the settings; those stores take no other lock.
-    public Task<bool> ClaimAsync(string epoch, AppUser admin, Func<StoredSetting?, StoredSetting?> instanceOwner, CancellationToken ct)
+    public Task<ItemOwner?> ClaimAsync(string epoch, AppUser account, IReadOnlySet<string> on,
+        Func<ItemOwner, StoredSetting?, StoredSetting?> instanceOwner, CancellationToken ct)
     {
         lock (gate)
         {
             if (state.Epoch != epoch || (!state.Reopened && users.HasAdmin()))
             {
-                return Task.FromResult(false);
+                return Task.FromResult<ItemOwner?>(null);
             }
 
-            // First: it is the only step that can throw, and then nothing has changed.
-            settings.Change(SettingsCatalogue.InstanceOwner, instanceOwner);
-            users.MakeAdmin(admin);
+            // The setting first: it is the only step that can throw, and then nothing has changed.
+            var user = users.ClaimAdmin(account, on, time.GetUtcNow(),
+                owner => settings.Change(SettingsCatalogue.InstanceOwner, stored => instanceOwner(owner, stored)));
             Complete();
             state = state with { Epoch = Guid.NewGuid().ToString("N") };
-            return Task.FromResult(true);
+            return Task.FromResult<ItemOwner?>(user);
         }
     }
 

@@ -9,6 +9,12 @@ public sealed class PostgresUserLogins(IDbContextFactory<SquirrelDbContext> fact
     public Task<UserLogin?> FindAsync(string provider, string loginId, IReadOnlySet<string> on, CancellationToken ct) =>
         RunAsync(rules => rules.Find(provider, loginId, on), ct);
 
+    public Task<IReadOnlyList<UserLogin>> AllAsync(IReadOnlySet<string> on, CancellationToken ct) =>
+        RunAsync(rules => rules.All(on), ct);
+
+    public Task SetNameAsync(string provider, string loginId, string name, CancellationToken ct) =>
+        RunAsync(rules => rules.SetName(provider, loginId, name), ct);
+
     public Task<IReadOnlyList<UserLogin>> ListAsync(ItemOwner user, IReadOnlySet<string> on, CancellationToken ct) =>
         RunAsync(rules => rules.List(user, on), ct);
 
@@ -27,6 +33,14 @@ public sealed class PostgresUserLogins(IDbContextFactory<SquirrelDbContext> fact
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var result = await ApplyAsync(db, operation, ct);
+        await transaction.CommitAsync(ct);
+        return result;
+    }
+
+    /// <summary>Runs <paramref name="operation"/> and stores its changes, in the transaction of <paramref name="db"/>.</summary>
+    internal static async Task<T> ApplyAsync<T>(SquirrelDbContext db, Func<LoginRules, T> operation, CancellationToken ct)
+    {
         await LockUsersAsync(db, ct);
         var rows = (await db.UserLogins.AsNoTracking().ToListAsync(ct)).ToDictionary(r => r.Key);
         var users = (await db.Users.AsNoTracking().ToListAsync(ct)).ToDictionary(u => new ItemOwner(u.Provider, u.UserId));
@@ -45,7 +59,6 @@ public sealed class PostgresUserLogins(IDbContextFactory<SquirrelDbContext> fact
             await db.SaveChangesAsync(ct);
         }
 
-        await transaction.CommitAsync(ct);
         return result;
     }
 }

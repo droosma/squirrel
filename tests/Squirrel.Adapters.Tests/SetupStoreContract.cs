@@ -8,7 +8,12 @@ public abstract class SetupStoreContract
     private static readonly TimeSpan Day = TimeSpan.FromHours(24);
     private static readonly CancellationToken Ct = CancellationToken.None;
 
+    private static readonly IReadOnlySet<string> On = new HashSet<string> { "github", "aad" };
+
     private readonly FakeClock clock = new();
+
+    /// <summary>The logins of the given user store.</summary>
+    protected abstract IUserLogins LoginsOf(IUserStore users, TimeProvider time);
 
     /// <summary>An empty setup store that reads the given clock, with the empty user and settings stores that its claim writes.</summary>
     protected abstract Task<(ISetupStore Setup, IUserStore Users, ISettingsStore Settings)> EmptyStoresAsync(TimeProvider time);
@@ -32,7 +37,7 @@ public abstract class SetupStoreContract
         var epoch = await OpenAsync(setup);
         StoredSetting? seen = Owner("not called");
 
-        Assert.True(await setup.ClaimAsync(epoch, Person("1"), stored =>
+        Assert.NotNull(await setup.ClaimAsync(epoch, Person("1"), On, (_, stored) =>
         {
             seen = stored;
             return Owner("github:1");
@@ -58,9 +63,64 @@ public abstract class SetupStoreContract
         var stored = new AppUser("github", "1", "octocat", "The Octocat", role, status, DateTimeOffset.UnixEpoch);
         await users.AddAsync(stored, Ct);
 
-        Assert.True(await setup.ClaimAsync(await OpenAsync(setup), Person("1"), _ => null, Ct));
+        Assert.NotNull(await setup.ClaimAsync(await OpenAsync(setup), Person("1"), On, (_, _) => null, Ct));
 
         Assert.Equal([stored with { Role = UserRole.Admin, Status = UserStatus.Active }], await users.ListAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_claim_with_an_added_login_makes_its_user_the_admin()
+    {
+        var (setup, users, _) = await EmptyStoresAsync(clock);
+        var stored = new AppUser("github", "1", "octocat", null, UserRole.User, UserStatus.Active, DateTimeOffset.UnixEpoch);
+        await users.AddAsync(stored, Ct);
+        await LoginsOf(users, clock).AddAsync(new UserLogin("aad", "a", new ItemOwner("github", "1"), "me", clock.Now, false), Ct);
+        ItemOwner? owner = null;
+
+        var claimed = await setup.ClaimAsync(await OpenAsync(setup), Person("1") with { Provider = "aad", UserId = "a" }, On, (user, _) =>
+        {
+            owner = user;
+            return null;
+        }, Ct);
+
+        Assert.Equal(new ItemOwner("github", "1"), claimed);
+        Assert.Equal(claimed, owner);
+        Assert.Equal([stored with { Role = UserRole.Admin }], await users.ListAsync(Ct));
+    }
+
+    [Theory]
+    [InlineData("1")] // the first login of the user
+    [InlineData("2")] // an added login
+    public async Task A_claim_restores_a_removed_login_in_the_place_of_the_other_one(string removed)
+    {
+        var (setup, users, _) = await EmptyStoresAsync(clock);
+        var me = new ItemOwner("github", "1");
+        await users.AddAsync(Person("1"), Ct);
+        var logins = LoginsOf(users, clock);
+        await logins.AddAsync(new UserLogin("aad", "a", me, null, clock.Now, false), Ct);
+        await logins.RemoveAsync(me, "github", On, Ct);
+        if (removed == "2")
+        {
+            // github:2 takes the place of the removed first login, is removed, and the first one comes back.
+            await logins.AddAsync(new UserLogin("github", "2", me, null, clock.Now, false), Ct);
+            await logins.RemoveAsync(me, "github", On, Ct);
+            await logins.AddAsync(new UserLogin("github", "1", me, null, clock.Now, false), Ct);
+        }
+
+        var other = removed == "1" ? "2" : "1";
+        if (removed == "1")
+        {
+            await logins.AddAsync(new UserLogin("github", other, me, null, clock.Now, false), Ct);
+        }
+
+        clock.Now += TimeSpan.FromHours(1);
+
+        Assert.Equal(me, await setup.ClaimAsync(await OpenAsync(setup), Person(removed), On, (_, _) => null, Ct));
+
+        Assert.False((await logins.FindAsync("github", removed, On, Ct))!.Removed);
+        var replaced = (await logins.FindAsync("github", other, On, Ct))!;
+        Assert.Equal((true, (DateTimeOffset?)clock.Now), (replaced.Removed, replaced.SessionsEndedAt));
+        Assert.Single(await users.ListAsync(Ct));
     }
 
     [Fact]
@@ -68,9 +128,9 @@ public abstract class SetupStoreContract
     {
         var (setup, users, settings) = await EmptyStoresAsync(clock);
         var epoch = await OpenAsync(setup);
-        await setup.ClaimAsync(epoch, Person("1"), _ => Owner("github:1"), Ct);
+        await setup.ClaimAsync(epoch, Person("1"), On, (_, _) => Owner("github:1"), Ct);
 
-        Assert.False(await setup.ClaimAsync(epoch, Person("2"), _ => Owner("github:2"), Ct));
+        Assert.Null(await setup.ClaimAsync(epoch, Person("2"), On, (_, _) => Owner("github:2"), Ct));
 
         Assert.Equal([Person("1")], await users.ListAsync(Ct));
         Assert.Equal(1L, (await settings.ReadAsync(Ct)).Version);
@@ -83,7 +143,7 @@ public abstract class SetupStoreContract
         var epoch = await OpenAsync(setup);
         Task? write = null;
 
-        Assert.True(await setup.ClaimAsync(epoch, Person("1"), _ =>
+        Assert.NotNull(await setup.ClaimAsync(epoch, Person("1"), On, (_, _) =>
         {
             write = Task.Run(() => settings.WriteAsync(
                 new Dictionary<string, StoredSetting?> { [SettingsCatalogue.InstanceOwner] = Owner("github:2") }, Ct));
@@ -106,9 +166,9 @@ public abstract class SetupStoreContract
             var before = (await users.ListAsync(Ct)).Count;
 
             var results = await Task.WhenAll(new[] { "a", "b" }.Select(id =>
-                Task.Run(() => setup.ClaimAsync(epoch, Person($"{id}{round}"), _ => null, Ct))));
+                Task.Run(() => setup.ClaimAsync(epoch, Person($"{id}{round}"), On, (_, _) => null, Ct))));
 
-            Assert.Equal([false, true], results.Order());
+            Assert.Single(results, user => user is not null);
             Assert.Equal(before + 1, (await users.ListAsync(Ct)).Count);
         }
     }
@@ -117,15 +177,15 @@ public abstract class SetupStoreContract
     public async Task A_claim_needs_the_epoch_of_the_current_key()
     {
         var (setup, users, _) = await EmptyStoresAsync(clock);
-        Assert.False(await setup.ClaimAsync("", Person("1"), _ => null, Ct));
+        Assert.Null(await setup.ClaimAsync("", Person("1"), On, (_, _) => null, Ct));
         var old = await OpenAsync(setup);
         var epoch = await OpenAsync(setup);
 
-        Assert.False(await setup.ClaimAsync(old, Person("1"), _ => null, Ct));
+        Assert.Null(await setup.ClaimAsync(old, Person("1"), On, (_, _) => null, Ct));
 
         Assert.Empty(await users.ListAsync(Ct));
         Assert.True((await setup.GetAsync(Ct)).Reopened);
-        Assert.True(await setup.ClaimAsync(epoch, Person("1"), _ => null, Ct));
+        Assert.NotNull(await setup.ClaimAsync(epoch, Person("1"), On, (_, _) => null, Ct));
     }
 
     [Fact]
@@ -134,8 +194,8 @@ public abstract class SetupStoreContract
         var (setup, users, _) = await EmptyStoresAsync(clock);
         var epoch = await OpenAsync(setup);
         await setup.CompleteAsync(Ct);
-        Assert.True(await setup.ClaimAsync(epoch, Person("1"), _ => null, Ct));
-        Assert.False(await setup.ClaimAsync(epoch, Person("2"), _ => null, Ct));
+        Assert.NotNull(await setup.ClaimAsync(epoch, Person("1"), On, (_, _) => null, Ct));
+        Assert.Null(await setup.ClaimAsync(epoch, Person("2"), On, (_, _) => null, Ct));
         Assert.Single(await users.ListAsync(Ct));
     }
 
@@ -146,7 +206,7 @@ public abstract class SetupStoreContract
         var epoch = await OpenAsync(setup);
 
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => setup.ClaimAsync(epoch, Person("1"), _ => throw new InvalidOperationException("stop"), Ct));
+            () => setup.ClaimAsync(epoch, Person("1"), On, (_, _) => throw new InvalidOperationException("stop"), Ct));
 
         Assert.Empty(await users.ListAsync(Ct));
         Assert.Equal(0L, (await settings.ReadAsync(Ct)).Version);

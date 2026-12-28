@@ -175,6 +175,8 @@ public class InMemorySettingsStoreTests : SettingsStoreContract
 
 public class InMemorySetupStoreTests : SetupStoreContract
 {
+    protected override IUserLogins LoginsOf(IUserStore users, TimeProvider time) => (IUserLogins)users;
+
     protected override Task<(ISetupStore Setup, IUserStore Users, ISettingsStore Settings)> EmptyStoresAsync(TimeProvider time)
     {
         var users = new InMemoryUserStore();

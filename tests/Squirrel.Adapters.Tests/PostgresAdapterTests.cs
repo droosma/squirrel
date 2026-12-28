@@ -410,6 +410,8 @@ public class PostgresSetupStoreTests(PostgresDatabase database) : SetupStoreCont
         return (new PostgresSetupStore(database.Contexts, time), new PostgresUserStore(database.Contexts), new PostgresSettingsStore(database.Contexts));
     }
 
+    protected override IUserLogins LoginsOf(IUserStore users, TimeProvider time) => new PostgresUserLogins(database.Contexts, time);
+
     // The user store keeps one admin (D114), so only a change in the database leaves the server without one.
     [Fact]
     public async Task A_used_epoch_claims_nothing_when_the_admin_is_gone()
@@ -418,13 +420,13 @@ public class PostgresSetupStoreTests(PostgresDatabase database) : SetupStoreCont
         await setup.NewKeyAsync(TimeSpan.FromHours(24), CancellationToken.None);
         var epoch = (await setup.GetAsync(CancellationToken.None)).Epoch!;
         var admin = new AppUser("github", "1", null, null, UserRole.Admin, UserStatus.Active, DateTimeOffset.UnixEpoch);
-        Assert.True(await setup.ClaimAsync(epoch, admin, _ => null, CancellationToken.None));
+        Assert.NotNull(await setup.ClaimAsync(epoch, admin, new HashSet<string>(), (_, _) => null, CancellationToken.None));
         await using (var db = await database.Contexts.CreateDbContextAsync())
         {
             await db.Database.ExecuteSqlRawAsync("DELETE FROM users");
         }
 
-        Assert.False(await setup.ClaimAsync(epoch, admin with { UserId = "2" }, _ => null, CancellationToken.None));
+        Assert.Null(await setup.ClaimAsync(epoch, admin with { UserId = "2" }, new HashSet<string>(), (_, _) => null, CancellationToken.None));
 
         Assert.Empty(await users.ListAsync(CancellationToken.None));
     }
