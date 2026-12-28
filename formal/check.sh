@@ -3,8 +3,8 @@
 # <name>.<case>.cfg must pass. <name>.planted-<Rule>[-<what>].cfg must break the invariant <Rule>.
 set -euo pipefail
 
-version=1.8.0
-sha=660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8
+version=1.7.4
+sha=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 url=https://github.com/tlaplus/tlaplus/releases/download/v$version/tla2tools.jar
 image=eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
 
@@ -34,12 +34,12 @@ java_major() { java -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | he
 major=
 if command -v java >/dev/null; then major=$(java_major) || major=; fi
 if [ "${major:-0}" -ge 17 ]; then
-  tlc() { (cd "$dir" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -metadir "$meta/states" -noGenerateSpecTE -config "$1" "$2"); }
+  tlc() { (cd "$dir" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -metadir "$meta/states" -config "$1" "$2"); }
 elif command -v docker >/dev/null; then
   tlc() {
     docker run --rm --network none --user "$(id -u):$(id -g)" -w /formal \
       -v "$dir:/formal:ro" -v "$jar:/tla2tools.jar:ro" "$image" \
-      java -XX:+UseParallelGC -cp /tla2tools.jar tlc2.TLC -metadir /tmp/states -noGenerateSpecTE -config "$1" "$2"
+      java -XX:+UseParallelGC -cp /tla2tools.jar tlc2.TLC -metadir /tmp/states -config "$1" "$2"
   }
 else
   die "needs Java 17 or later, or Docker"
@@ -93,7 +93,9 @@ for model in "${models[@]}"; do
       elif $passed; then
         fault="the planted fault was not found: $rule held"
       else
-        fault="expected $rule to break, but ${broken:+$broken broke}${broken:-TLC stopped (exit $status)}"
+        other="TLC stopped (exit $status)"
+        [ -z "$broken" ] || other="$broken broke"
+        fault="expected $rule to break, but $other"
       fi
     elif $passed; then
       result=ok
