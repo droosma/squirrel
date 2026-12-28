@@ -24,6 +24,8 @@ public sealed class PostgresUserDataStore(IDbContextFactory<SquirrelDbContext> f
 
         await db.Database.ExecuteSqlAsync($"""SELECT id FROM learnings WHERE owner_provider = {provider} AND owner_user_id = {userId} ORDER BY id COLLATE "C" FOR UPDATE""", ct);
 
+        var vaultJobId = JobKinds.VaultSyncItemId(owner);
+
         // The jobs first: they name their item, ask, research, message or digest run, and the queue has no owner column.
         await db.QueueJobs.Where(j =>
                 (j.Kind == null && captures.Any(c => c.Id == j.ItemId))
@@ -31,7 +33,8 @@ public sealed class PostgresUserDataStore(IDbContextFactory<SquirrelDbContext> f
                 || (j.Kind == JobKinds.TopicDigest && runs.Any(r => r.Id == j.ItemId))
                 || (j.Kind == JobKinds.ResearchRun && researches.Any(r => r.Id == j.ItemId))
                 || (j.Kind == JobKinds.ResearchChat && messages.Any(m => m.Id == j.ItemId))
-                || (j.Kind == JobKinds.ResearchLook && (researches.Any(r => r.Id == j.ItemId) || questions.Any(q => q.Id == j.ItemId))))
+                || (j.Kind == JobKinds.ResearchLook && (researches.Any(r => r.Id == j.ItemId) || questions.Any(q => q.Id == j.ItemId)))
+                || (j.Kind == JobKinds.VaultSync && j.ItemId == vaultJobId))
             .ExecuteDeleteAsync(ct);
 
         await db.Learnings.Where(l => l.OwnerProvider == provider && l.OwnerUserId == userId).ExecuteDeleteAsync(ct);
@@ -48,6 +51,9 @@ public sealed class PostgresUserDataStore(IDbContextFactory<SquirrelDbContext> f
         await db.ReadingQueue.Where(q => q.OwnerProvider == provider && q.OwnerUserId == userId).ExecuteDeleteAsync(ct);
         await asks.ExecuteDeleteAsync(ct);
         await db.AccessTokens.Where(t => t.Provider == provider && t.UserId == userId).ExecuteDeleteAsync(ct);
+        // The connection before the notes: its row lock waits for a change of the notes (PostgresVaultStore.ChangeNotesAsync).
+        await db.OneDriveConnections.Where(c => c.OwnerProvider == provider && c.OwnerUserId == userId).ExecuteDeleteAsync(ct);
+        await db.VaultNotes.Where(n => n.OwnerProvider == provider && n.OwnerUserId == userId).ExecuteDeleteAsync(ct);
         // Contents and steps go with their capture (foreign keys).
         await captures.ExecuteDeleteAsync(ct);
 

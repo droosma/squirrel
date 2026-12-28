@@ -76,6 +76,19 @@ public class AdapterConfigurationTests
     }
 
     [Theory]
+    [InlineData("InMemory", typeof(InMemoryVaultStore))]
+    [InlineData("Postgres", typeof(PostgresVaultStore))]
+    [InlineData("Cosmos", null)]
+    public void The_vault_store_follows_the_store_provider(string provider, Type? expected)
+    {
+        var services = new ServiceCollection();
+        services.AddSquirrelStorage(Config(("Store:Provider", provider), ("Queue:Provider", "InMemory"), ("Postgres:ConnectionString", "Host=localhost;Database=squirrel")));
+        using var built = services.BuildServiceProvider();
+
+        Assert.Equal(expected, built.GetService<IVaultStore>()?.GetType());
+    }
+
+    [Theory]
     [InlineData("InMemory", true)]
     [InlineData("Postgres", true)]
     [InlineData("Cosmos", false)]

@@ -942,6 +942,8 @@ pg_sql "INSERT INTO users (provider, user_id, role, status, created_at) VALUES (
 pg_sql "INSERT INTO topics (id, provider, user_id, name, name_key, kind, state, created_at, updated_at) VALUES ('topic-880', 'github', '42', 'Export', 'export-880', 'topic', 'active', now(), now())" squirrel
 pg_sql "INSERT INTO researches (id, owner_provider, owner_user_id, topic_id, question, status, stopped, citations, run_queued, run_again, created_at) VALUES ('research-880', 'github', '42', 'topic-880', 'Does it move?', 'done', false, '[]', false, false, now())" squirrel
 pg_sql "INSERT INTO instance_settings (name, data, updated_at) VALUES ('test.export', '\\x0880', now())" squirrel
+pg_sql "INSERT INTO onedrive_connections (owner_provider, owner_user_id, account_id, account_name, token, saved_at, waiting) VALUES ('github', '42', 'tid:oid', 'export', '\\x0880', now(), 0)" squirrel
+pg_sql "INSERT INTO vault_notes (owner_provider, owner_user_id, account_id, node_type, node_id, folder, name, name_key, format, state, looked_since_gone, not_there) VALUES ('github', '42', 'tid:oid', 'link', 'note-880', 'Links', 'Moves', 'MOVES', 1, 'synced', false, false)" squirrel
 rows() { pg_sql "SELECT count(*) FROM $1" squirrel; }
 # export_run <password> <command>: as pct exec without a terminal, the password on standard input.
 export_run() { printf '%s\n' "$1" | timeout 300 docker exec -i "$LXC" env PATH=$CT_PATH sh -c "$2" 2>&1; }
@@ -996,6 +998,8 @@ check "export: the manifest numbers are those of the database ($numbers)" [ "$(m
 check "export: the printed numbers are those of the manifest" [ "$(sed -n 's/^\(Items\|Topics\|Users\|Research\): *//p' <<< "$export_output" | tr '\n' ' ')" = "$numbers " ]
 check "export: the settings key is the key of the server" lxc "cmp /root/opened/settings.key /etc/squirrel/settings.key"
 check "export: the dump is a custom format dump with the saved setting" lxc "pg_restore --data-only --table=instance_settings -f - /root/opened/database.dump | grep -q '^test.export'"
+check "export: the dump keeps the written notes" lxc "pg_restore --data-only --table=vault_notes -f - /root/opened/database.dump | grep -q 'note-880'"
+check "export: the dump has no OneDrive connection and no token" lxc "! pg_restore --data-only --table=onedrive_connections -f - /root/opened/database.dump | grep -q 'tid:oid'"
 expected_values="SQUIRREL_HOSTNAME='$HOST'
 Auth__GitHub__ClientId='test-client-id'
 Auth__GitHub__ClientSecret='test-client-secret'

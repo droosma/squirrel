@@ -28,6 +28,11 @@ public static class JobKinds
 
     /// <summary><c>ItemId</c> is the research id (weekly look) or the question id ("Look"). It runs in lane <c>knowledge</c> (docs/pipeline-contract.md "New sources").</summary>
     public const string ResearchLook = "research-look";
+
+    /// <summary><c>ItemId</c> is <see cref="VaultSyncItemId"/>. It runs in lane <c>knowledge</c> (docs/pipeline-contract.md "Vault sync").</summary>
+    public const string VaultSync = "vault-sync";
+
+    public static string VaultSyncItemId(ItemOwner owner) => $"{owner.Provider}:{owner.UserId}";
 }
 
 /// <summary>Settings of the knowledge jobs (configuration section Knowledge).</summary>

@@ -8,7 +8,7 @@ namespace Squirrel.Adapters;
 /// </summary>
 public sealed class InMemoryUserDataStore(InMemoryCaptureStore captures, InMemoryKnowledgeStore knowledge, InMemoryReadingQueueStore readingQueue,
     InMemoryAskStore asks, InMemoryResearchStore research,
-    InMemoryAccessTokenStore tokens, InMemoryLearningStore learnings, InMemoryProcessingQueue? queue) : IUserDataStore
+    InMemoryAccessTokenStore tokens, InMemoryLearningStore learnings, InMemoryVaultStore vault, InMemoryProcessingQueue? queue) : IUserDataStore
 {
     public async Task DeleteAllAsync(ItemOwner owner, CancellationToken ct)
     {
@@ -33,6 +33,8 @@ public sealed class InMemoryUserDataStore(InMemoryCaptureStore captures, InMemor
         readingQueue.DeleteOwner(owner);
         tokens.DeleteOwner(owner);
         learnings.DeleteOwner(graph);
+        vault.DeleteOwner(owner);
+        var vaultJobId = JobKinds.VaultSyncItemId(owner);
         queue?.Remove(message => message.Kind switch
         {
             null => itemIds.Contains(message.ItemId),
@@ -41,6 +43,7 @@ public sealed class InMemoryUserDataStore(InMemoryCaptureStore captures, InMemor
             JobKinds.ResearchRun => researchIds.Contains(message.ItemId),
             JobKinds.ResearchChat => messageIds.Contains(message.ItemId),
             JobKinds.ResearchLook => researchIds.Contains(message.ItemId) || questionIds.Contains(message.ItemId),
+            JobKinds.VaultSync => message.ItemId == vaultJobId,
             _ => false,
         });
     }

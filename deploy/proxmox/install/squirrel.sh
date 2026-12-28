@@ -1550,7 +1550,9 @@ cmd_export() {
     mkdir "$parts" "$EXPORT_WORK/gnupg"
 
     log "Dumping the database"
-    dump_in_unit "pg_dump --format=custom squirrel" > "$parts/database.dump" || die "the database dump failed"
+    # The OneDrive connections stay behind: the new server asks for a new sign-in (docs/pipeline-contract.md "Vault sync").
+    dump_in_unit "pg_dump --format=custom --exclude-table-data=public.onedrive_connections squirrel" > "$parts/database.dump" \
+        || die "the database dump failed"
     cp "$SETTINGS_KEY" "$parts/settings.key"
     export_values > "$parts/files.env"
     items="$(dump_data "$parts/database.dump" captures | wc -l)"

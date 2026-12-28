@@ -9,7 +9,7 @@ public abstract class UserDataStoreContract
     protected abstract Task<UserDataStores> EmptyStoresAsync();
 
     protected sealed record UserDataStores(IUserDataStore UserData, ICaptureStore Items, IContentStore Content, IStepStore Steps, IKnowledgeStore Knowledge,
-        IReadingQueueStore ReadingQueue, IAskStore Asks, IResearchStore Research, IAccessTokenStore Tokens, IProcessingQueue Queue)
+        IReadingQueueStore ReadingQueue, IAskStore Asks, IResearchStore Research, IAccessTokenStore Tokens, IVaultStore Vault, IProcessingQueue Queue)
     {
         public ILearningStore? Learnings { get; init; }
 
@@ -29,7 +29,9 @@ public abstract class UserDataStoreContract
     protected sealed record Filled(string ItemId, string TopicId, string EntityId, string AskId, string RunId, string ResearchId, string MessageId, string QuestionId)
     {
         /// <summary>The queued job ids, in the order of their enqueue.</summary>
-        public IReadOnlyList<string> JobIds => [ItemId, AskId, RunId, ResearchId, MessageId, ResearchId, QuestionId];
+        public IReadOnlyList<string> JobIds => [ItemId, AskId, RunId, ResearchId, MessageId, ResearchId, QuestionId, VaultJobId];
+
+        public required string VaultJobId { get; init; }
     }
 
     /// <summary>Gives the user one row of every kind.</summary>
@@ -74,7 +76,11 @@ public abstract class UserDataStoreContract
         await stores.Queue.EnqueueAsync(new ProcessingMessage(message.Id, ProcessingReason.ResearchChat, Kind: JobKinds.ResearchChat), Ct);
         await stores.Queue.EnqueueAsync(ResearchJobs.Look(started.Id) with { Lane = null }, Ct);
         await stores.Queue.EnqueueAsync(ResearchJobs.LookQuestion(question.Id) with { Lane = null }, Ct);
-        return new Filled(id, topic.Id, entity.Id, ask.Id, run.Id, started.Id, message.Id, question.Id);
+        Assert.True(await stores.Vault.SignInAsync(owner, "account", "name@example.com", "refresh-token", Now, Ct));
+        Assert.True(await stores.Vault.ChangeNotesAsync(owner, "account", [], [VaultStoreContract.Note(new VaultNode(VaultNodeTypes.Link, id), "A note")], Ct));
+        var vaultJobId = JobKinds.VaultSyncItemId(owner);
+        await stores.Queue.EnqueueAsync(new ProcessingMessage(vaultJobId, ProcessingReason.VaultSync, Kind: JobKinds.VaultSync), Ct);
+        return new Filled(id, topic.Id, entity.Id, ask.Id, run.Id, started.Id, message.Id, question.Id) { VaultJobId = vaultJobId };
     }
 
     private static async Task<List<string>> ClaimAllAsync(IProcessingQueue queue)
@@ -114,6 +120,8 @@ public abstract class UserDataStoreContract
         Assert.Single(await stores.Tokens.ListAsync(owner.Provider, owner.UserId, Ct));
         Assert.NotNull(await stores.Research.GetAsync(graph, filled.ResearchId, Ct));
         Assert.NotNull(await stores.Research.GetMessageForWorkerAsync(filled.MessageId, Ct));
+        Assert.NotNull(await stores.Vault.GetConnectionAsync(owner, Ct));
+        Assert.Single(await stores.Vault.ListNotesAsync(owner, "account", Ct));
     }
 
     [Fact]
@@ -144,6 +152,9 @@ public abstract class UserDataStoreContract
         Assert.Empty(await stores.Tokens.ListAsync(Gone.Provider, Gone.UserId, Ct));
         Assert.Null(await stores.Research.GetForWorkerAsync(gone.ResearchId, Ct));
         Assert.Null(await stores.Research.GetMessageForWorkerAsync(gone.MessageId, Ct));
+
+        Assert.Null(await stores.Vault.GetConnectionAsync(Gone, Ct));
+        Assert.Empty(await stores.Vault.ListNotesAsync(Gone, "account", Ct));
 
         await AssertKeptAsync(stores, Stays, stays);
         Assert.Equal(stays.JobIds, await ClaimAllAsync(stores.Queue));

@@ -577,7 +577,7 @@ A wrong password changes nothing: type it again. The setup page takes a file onl
 
 ### In a shell
 
-`squirrel-export` makes one file that holds the whole Squirrel, protected with a password (D880). The file also works on a server with another CPU type, for example from arm64 to x64. The server keeps running during the export.
+`squirrel-export` makes one file that holds the whole Squirrel, protected with a password (D880). The file also works on a server with another CPU type, for example from arm64 to x64. The server keeps running during the export. The export has no OneDrive sign-in: on the new server, each user connects OneDrive again.
 
 1. On the Proxmox host, enter the container: `pct enter <ctid>`.
 2. Run `squirrel-export`. Type a password of at least 12 characters two times. The file is `/root/squirrel-<yyyymmdd-hhmmss>.squirrel`, or the path that you give as `squirrel-export <file>`. The command never overwrites a file.

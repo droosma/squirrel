@@ -138,18 +138,23 @@ public class InMemoryUserStoreTests : UserStoreContract
     protected override Task<IUserStore> EmptyStoreAsync() => Task.FromResult<IUserStore>(new InMemoryUserStore());
 }
 
-public class InMemoryUserDataStoreTests : UserDataStoreContract
+public sealed class InMemoryUserDataStoreTests : UserDataStoreContract, IDisposable
 {
+    private readonly string keyFile = Path.GetTempFileName();
+
+    public void Dispose() => File.Delete(keyFile);
+
     protected override Task<UserDataStores> EmptyStoresAsync()
     {
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Store:Provider"] = "InMemory", ["Queue:Provider"] = "InMemory" }).Build();
+        File.WriteAllBytes(keyFile, new byte[32]);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Store:Provider"] = "InMemory", ["Queue:Provider"] = "InMemory", ["Settings:KeyFile"] = keyFile }).Build();
         var services = new ServiceCollection();
         services.AddSquirrelStorage(config);
         var provider = services.BuildServiceProvider();
         return Task.FromResult(new UserDataStores(provider.GetRequiredService<IUserDataStore>(), provider.GetRequiredService<ICaptureStore>(),
             provider.GetRequiredService<IContentStore>(), provider.GetRequiredService<IStepStore>(), provider.GetRequiredService<IKnowledgeStore>(),
             provider.GetRequiredService<IReadingQueueStore>(), provider.GetRequiredService<IAskStore>(), provider.GetRequiredService<IResearchStore>(),
-            provider.GetRequiredService<IAccessTokenStore>(), provider.GetRequiredService<IProcessingQueue>())
+            provider.GetRequiredService<IAccessTokenStore>(), provider.GetRequiredService<IVaultStore>(), provider.GetRequiredService<IProcessingQueue>())
         { Learnings = provider.GetRequiredService<ILearningStore>(), Extracts = provider.GetRequiredService<IExtractStore>() });
     }
 }
@@ -176,4 +181,10 @@ public class InMemoryExtractStoreTests : ExtractStoreContract
         var items = new InMemoryCaptureStore();
         return Task.FromResult(new ExtractStores(items, new InMemoryExtractStore(items)));
     }
+}
+
+public class InMemoryVaultStoreTests : VaultStoreContract
+{
+    protected override Task<IVaultStore> EmptyStoreAsync(Func<CancellationToken, Task<SettingsCipher?>> cipher) =>
+        Task.FromResult<IVaultStore>(new InMemoryVaultStore(cipher));
 }
