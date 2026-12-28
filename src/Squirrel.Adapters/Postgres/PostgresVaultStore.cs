@@ -145,16 +145,17 @@ public sealed class PostgresVaultStore(IDbContextFactory<SquirrelDbContext> fact
         return rows.OrderBy(r => r.NodeType, StringComparer.Ordinal).ThenBy(r => r.NodeId, StringComparer.Ordinal).Select(Note).ToList();
     }
 
-    public async Task<bool> ChangeNotesAsync(ItemOwner owner, string accountId, IReadOnlyList<VaultNode> remove, IReadOnlyList<WrittenVaultNote> save,
+    public async Task<bool> ChangeNotesAsync(ItemOwner owner, string accountId, DateTimeOffset savedAt, IReadOnlyList<VaultNode> remove, IReadOnlyList<WrittenVaultNote> save,
         CancellationToken ct)
     {
         var (provider, userId) = owner;
+        var signedInAt = savedAt.ToUniversalTime();
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         // The lock of the connection: a delete of the user waits for this change, or this change finds no connection.
         var connected = await db.OneDriveConnections.FromSql($"""
             SELECT * FROM onedrive_connections
-            WHERE owner_provider = {provider} AND owner_user_id = {userId} AND account_id = {accountId} FOR UPDATE
+            WHERE owner_provider = {provider} AND owner_user_id = {userId} AND account_id = {accountId} AND saved_at = {signedInAt} FOR UPDATE
             """).AsNoTracking().ToListAsync(ct);
         if (connected.Count == 0)
         {

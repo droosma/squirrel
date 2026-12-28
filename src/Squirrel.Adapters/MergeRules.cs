@@ -143,7 +143,8 @@ internal static class MergeRules
                 nodes.Add(node);
             }
 
-            var next = row with { Node = node, LookedSinceGone = false };
+            // Format 0 makes the next run confirm the hashes of a deleted note under the joined ids, without a write.
+            var next = row with { Node = node, LookedSinceGone = false, Format = row.NotThere ? 0 : row.Format };
             if (theirs.Contains(row.Name))
             {
                 next = next with { Name = VaultNames.Take(VaultNames.WithoutNumber(row.Name), taken), FileName = row.FileName ?? row.Name };

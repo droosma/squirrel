@@ -111,8 +111,8 @@ public interface IVaultStore
     /// <summary>
     /// Removes the notes of <paramref name="remove"/> and then stores <paramref name="save"/>, one note for each node, in one step.
     /// False, with no change, when two notes of the list would have one name (without regard to case) or the user has no
-    /// connection to that account.
+    /// connection to that account with the sign-in time <paramref name="savedAt"/>.
     /// </summary>
-    Task<bool> ChangeNotesAsync(ItemOwner owner, string accountId, IReadOnlyList<VaultNode> remove, IReadOnlyList<WrittenVaultNote> save,
+    Task<bool> ChangeNotesAsync(ItemOwner owner, string accountId, DateTimeOffset savedAt, IReadOnlyList<VaultNode> remove, IReadOnlyList<WrittenVaultNote> save,
         CancellationToken ct);
 }

@@ -29,7 +29,7 @@ The notes are in the folder of Squirrel in the OneDrive of the user (`Apps/Squir
 - Entities whose names are equal after step 1 of "Names of notes", without regard to case, are one note, with the links of all of them. These links count together, also for the rule above. The note is a creator when one of the entities made a link. Its node is the oldest creator, else the oldest entity (`created_at`, then id). An entity that was merged into another one counts as that one. So `C#` and `C` are two notes: `C` and `C (2)`.
 - When the node of such a note changes (another entity of the name makes a link, or the entity of the node is deleted or merged), the note goes over to the new node. It keeps its folder, name, OneDrive id and the text of the user: it is not `gone`, and no second note is made. When the new node has a note already, that note stays and the other one is a note whose node is gone. When more than one note can go over, the note of the oldest entity does.
 - Notes for research and asks are not written.
-- A note never moves: its folder and name are those of its first write (a merge of two users can add a number to a name that both have, pipeline contract "Merge two users"), also when an entity of `Names` becomes a creator. Its properties and text follow the graph.
+- A note never moves: its folder and name are those of its first write (a merge of two users can add a number to a name that both have, also of a `yours` or `gone` note, whose file Squirrel then renames; pipeline contract "Merge two users"), also when an entity of `Names` becomes a creator. Its properties and text follow the graph.
 
 ## Bytes
 

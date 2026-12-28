@@ -162,6 +162,8 @@ public sealed class InMemoryUserDataStoreTests : UserDataStoreContract, IDisposa
 
     public void Dispose() => File.Delete(keyFile);
 
+    protected override void ChangeSettingsKey(byte[] key) => File.WriteAllBytes(keyFile, key);
+
     protected override Task<UserDataStores> EmptyStoresAsync()
     {
         File.WriteAllBytes(keyFile, new byte[32]);

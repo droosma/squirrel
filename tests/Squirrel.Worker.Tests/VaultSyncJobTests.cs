@@ -413,7 +413,7 @@ public class VaultSyncJobTests(ITestOutputHelper output)
         w.Cloud.Remove(w.File("Deleted")!.Id);
         var earlier = (await w.Vault.ListNotesAsync(Me, "tenant:1", Ct))
             .Select(r => r with { Format = 0, Written = new VaultHashes("old", "old") }).ToList();
-        Assert.True(await w.Vault.ChangeNotesAsync(Me, "tenant:1", [], earlier, Ct));
+        Assert.True(await w.Vault.ChangeNotesAsync(Me, "tenant:1", (await w.Vault.GetConnectionAsync(Me, Ct))!.SavedAt, [], earlier, Ct));
 
         await w.RunAsync();
 
@@ -933,6 +933,82 @@ public class VaultSyncJobTests(ITestOutputHelper output)
         await w.RunAsync();
         KeptOwnWords(before, w.Cloud);
         await NoSecondNoteForANodeAsync(w, 1);
+    }
+
+    [Theory]
+    [InlineData(VaultNoteStates.Yours)]
+    [InlineData(VaultNoteStates.Gone)]
+    public async Task A_note_that_is_not_synced_at_a_merge_is_renamed_too(string state)
+    {
+        var w = await SameNameAsync();
+        var file = w.File("Same")!.Id;
+        if (state == VaultNoteStates.Yours)
+        {
+            w.Cloud.Edit(file, "Only mine.\n");
+            await w.Captures.UpdateAsync(new OwnerScope(Other, false), "b", i => i with { Note = "changed" }, Ct);
+        }
+        else
+        {
+            await w.Captures.DeleteAsync(new OwnerScope(Other, false), "b", Ct);
+        }
+
+        await w.RunAsync(Other);
+        Assert.Equal(state, (await w.Vault.ListNotesAsync(Other, "tenant:1", Ct)).Single(r => r.ItemId == file).State);
+        var text = w.Text("Same");
+
+        await w.MergeAsync();
+        await w.NoteAsync("a", "write it again");
+        await w.RunAsync();
+        var connection = await w.RunAsync();
+
+        Assert.Equal((null, 0), (connection.Trouble, connection.Waiting));
+        Assert.Equal(file, w.File("Same (2)")!.Id);
+        Assert.Equal(text, w.Text("Same (2)"));
+        Assert.Contains("> write it again", w.Text("Same"));
+        var row = await w.RowAsync("Same (2)");
+        Assert.Equal((state, (string?)null), (row.State, row.FileName));
+    }
+
+    [Fact]
+    public async Task A_deleted_note_that_names_a_joined_topic_stays_deleted_after_a_merge()
+    {
+        var w = await TwoUsersAsync(1, 1);
+        w.Cloud.Remove(w.File("Their link")!.Id);
+        await w.ItemAsync("d", "Later", Other, minute: 4);
+        await w.RunAsync(Other);
+
+        await w.MergeAsync();
+        await w.RunAsync();
+        await w.RunAsync();
+
+        Assert.Null(w.File("Their link"));
+        await w.Captures.UpdateAsync(new OwnerScope(Me, false), "b", i => i with { Note = "my own change" }, Ct);
+        await w.RunAsync();
+        Assert.Contains("> my own change", w.Text("Their link"));
+    }
+
+    [Fact]
+    public async Task A_new_sign_in_during_a_run_stores_no_pending_note_of_the_old_one()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "One");
+        w.Cloud.Lost = call =>
+        {
+            if (call.Method == HttpMethod.Post && call.Address.AbsolutePath.EndsWith("/children", StringComparison.Ordinal))
+            {
+                w.Cloud.Lost = null;
+                w.Clock.Now += TimeSpan.FromSeconds(1);
+                w.SignInAsync(Me, int.Parse(Me.UserId), w.Cloud).Wait();
+            }
+
+            return false;
+        };
+
+        await w.RunAsync();
+
+        Assert.Null(w.Cloud.Lost);
+        Assert.Empty(await w.Vault.ListNotesAsync(Me, $"tenant:{Me.UserId}", Ct));
+        Assert.Equal(0, w.Writes);
     }
 
     private void Dump(string title, World w)

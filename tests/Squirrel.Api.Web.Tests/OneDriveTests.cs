@@ -351,8 +351,9 @@ public sealed class OneDriveTests : IDisposable
     {
         Assert.Equal(HttpStatusCode.NoContent, await Disconnect());
         await ConnectNow();
-        var account = (await Store.GetConnectionAsync(AnnOwner, default))!.AccountId;
-        Assert.True(await Store.ChangeNotesAsync(AnnOwner, account, [],
+        var connection = (await Store.GetConnectionAsync(AnnOwner, default))!;
+        var account = connection.AccountId;
+        Assert.True(await Store.ChangeNotesAsync(AnnOwner, account, connection.SavedAt, [],
             [Note("1", "item-1", notThere: false), Note("2", null, notThere: false), Note("3", "item-3", notThere: true)], default));
         Assert.Equal(1, (await Get()).GetProperty("notes").GetProperty("written").GetInt32());
 

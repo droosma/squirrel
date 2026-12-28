@@ -121,14 +121,19 @@ public class PostgresCaptureStoreTests(PostgresDatabase database) : CaptureStore
 [Trait("Backend", "Postgres")]
 public class PostgresUserDataStoreTests(PostgresDatabase database, ITestOutputHelper output) : UserDataStoreContract, IClassFixture<PostgresDatabase>
 {
+    private byte[] settingsKey = new byte[32];
+
+    protected override void ChangeSettingsKey(byte[] key) => settingsKey = key;
+
     protected override async Task<UserDataStores> EmptyStoresAsync()
     {
         await database.TruncateAsync();
         var contexts = database.Contexts;
-        return new UserDataStores(new PostgresUserDataStore(contexts, TimeProvider.System, _ => Task.FromResult<SettingsCipher?>(new SettingsCipher(new byte[32]))), new PostgresCaptureStore(contexts), new PostgresContentStore(contexts),
+        Func<CancellationToken, Task<SettingsCipher?>> cipher = _ => Task.FromResult<SettingsCipher?>(new SettingsCipher(settingsKey));
+        return new UserDataStores(new PostgresUserDataStore(contexts, TimeProvider.System, cipher), new PostgresCaptureStore(contexts), new PostgresContentStore(contexts),
             new PostgresStepStore(contexts), new PostgresKnowledgeStore(contexts), new PostgresReadingQueueStore(contexts, TimeProvider.System),
             new PostgresAskStore(contexts, TimeProvider.System), new PostgresResearchStore(contexts, TimeProvider.System), new PostgresAccessTokenStore(contexts),
-            new PostgresVaultStore(contexts, _ => Task.FromResult<SettingsCipher?>(new SettingsCipher(new byte[32]))), new PostgresProcessingQueue(contexts))
+            new PostgresVaultStore(contexts, cipher), new PostgresProcessingQueue(contexts))
         {
             Learnings = new PostgresLearningStore(contexts, TimeProvider.System), Extracts = new PostgresExtractStore(contexts),
             Users = new PostgresUserStore(contexts), Logins = new PostgresUserLogins(contexts, TimeProvider.System),
