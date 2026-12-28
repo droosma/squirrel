@@ -10,6 +10,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Squirrel.Adapters;
+using Squirrel.Adapters.OneDrive;
+using Squirrel.Adapters.Tests;
 using Squirrel.Core;
 using Squirrel.Pipeline;
 using Squirrel.Worker;
@@ -33,6 +35,7 @@ public partial class RerunTests : IAsyncLifetime
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(60);
 
     private readonly FakeClaude claude = new();
+    private readonly FakeMicrosoft cloud = new();
     private string connectionString = null!;
     private WebHostFactory factory = null!;
     private HttpClient client = null!;
@@ -62,6 +65,8 @@ public partial class RerunTests : IAsyncLifetime
     private sealed partial class FakeClaude : IClaudeCli
     {
         public string Summary { get; set; } = "Summary of version 1.";
+
+        public string Title { get; set; } = "Gates";
 
         public string[] Tags { get; set; } = ["ai"];
 
@@ -145,7 +150,7 @@ public partial class RerunTests : IAsyncLifetime
                     await during();
                 }
 
-                output = new { summary = Summary, title = "Gates", tags = Tags };
+                output = new { summary = Summary, title = Title, tags = Tags };
             }
 
             return LearningCli.Success(output);
@@ -174,6 +179,8 @@ public partial class RerunTests : IAsyncLifetime
     private async Task<IHost> StartWorkerAsync()
     {
         var builder = Host.CreateApplicationBuilder();
+        var settingsKey = Path.Combine(Directory.CreateTempSubdirectory().FullName, "settings.key");
+        await File.WriteAllBytesAsync(settingsKey, new byte[32]);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Store:Provider"] = "Postgres",
@@ -183,10 +190,13 @@ public partial class RerunTests : IAsyncLifetime
             ["Media:Enabled"] = "false",
             ["Auth:Owner"] = Me,
             ["Knowledge:Owner"] = Me,
+            ["Settings:KeyFile"] = settingsKey,
+            ["OneDrive:ClientId"] = "client",
         });
         builder.Services.AddSquirrelStorage(builder.Configuration);
         builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
         builder.Services.Replace(ServiceDescriptor.Singleton<IClaudeCli>(claude));
+        builder.Services.AddKeyedSingleton<HttpMessageHandler>(OneDriveClientExtensions.HttpHandlerKey, cloud);
         var fakes = new[]
         {
             Fake(PipelineSteps.Fetch, c =>
@@ -498,6 +508,58 @@ public partial class RerunTests : IAsyncLifetime
 
         var after = await knowledge.ListTopicsAsync(Owner, null, CancellationToken.None);
         Assert.Equal([("agent-gate", "active"), ("release", "archived")], after.Select(t => (t.Topic.Name, t.Topic.State)));
+    }
+
+    private async Task<Dictionary<string, (string Name, string Id, string Text)>> NotesAsync()
+    {
+        var owner = new ItemOwner(Owner.Provider, Owner.UserId);
+        var vault = worker.Services.GetRequiredService<IVaultStore>();
+        var queue = worker.Services.GetRequiredService<IProcessingQueue>();
+        await queue.EnqueueAsync(JobKinds.VaultSyncMessage(owner), CancellationToken.None);
+        var end = DateTime.UtcNow + Limit;
+        while (!await queue.IsEmptyAsync([QueueLanes.Knowledge], CancellationToken.None))
+        {
+            Assert.True(DateTime.UtcNow < end, "The notes were not written.");
+            await Task.Delay(50);
+        }
+
+        var connection = (await vault.GetConnectionAsync(owner, CancellationToken.None))!;
+        Assert.Equal((null, 0), (connection.Trouble, connection.Waiting));
+        var rows = await vault.ListNotesAsync(owner, connection.AccountId, CancellationToken.None);
+        return rows.Where(r => r.Node.Type is VaultNodeTypes.Link or VaultNodeTypes.Learning or VaultNodeTypes.Topic)
+            .ToDictionary(r => r.Node.Type, r =>
+            {
+                var file = Assert.Single(cloud.Entries, e => e.Id == r.ItemId);
+                Assert.Equal($"{r.Name}.md", file.Name);
+                return (r.Name, file.Id, Encoding.UTF8.GetString(file.Content));
+            });
+    }
+
+    [Fact]
+    public async Task Notes_keep_their_name_and_id_when_version_2_words_the_title_the_learning_and_the_topic_in_another_way()
+    {
+        const string NewRules = "Let code enforce the rules";
+        Assert.True(await worker.Services.GetRequiredService<IVaultStore>().SignInAsync(new ItemOwner(Owner.Provider, Owner.UserId),
+            "tenant:42", "name", cloud.NewRefreshToken(), DateTimeOffset.UtcNow, CancellationToken.None));
+        claude.Learnings["REEL-ONE"] = [Rules];
+        claude.Topics = ["agent gate"];
+        await SaveAsync(ReelOne);
+        var before = await NotesAsync();
+        Assert.Equal(("Gates", Rules, "agent-gate"),
+            (before[VaultNodeTypes.Link].Name, before[VaultNodeTypes.Learning].Name, before[VaultNodeTypes.Topic].Name));
+
+        claude.Title = "Code holds the gate";
+        claude.Learnings["REEL-ONE"] = [NewRules];
+        claude.Same[NewRules] = Rules;
+        claude.Topics = ["Agent Gates"];
+        await RunVersionTwoAsync((await ItemsAsync()).Select(i => Text(i, "id")!).ToArray());
+        var after = await NotesAsync();
+
+        Assert.Equal(before.ToDictionary(n => n.Key, n => (n.Value.Name, n.Value.Id)), after.ToDictionary(n => n.Key, n => (n.Value.Name, n.Value.Id)));
+        Assert.Contains($"[[{Rules}]]", after[VaultNodeTypes.Link].Text);
+        Assert.Contains("\naliases: [\"Code holds the gate\"]\n", after[VaultNodeTypes.Link].Text);
+        Assert.Contains($"\naliases: [\"{NewRules}\"]\n", after[VaultNodeTypes.Learning].Text);
+        Assert.Contains("\naliases: []\n", after[VaultNodeTypes.Topic].Text);
     }
 
     private async Task<(string Reel, string Path)> ResearchAsync()
