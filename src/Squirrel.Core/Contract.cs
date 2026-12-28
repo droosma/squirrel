@@ -136,8 +136,8 @@ public sealed record ToolInfo(string Name, string Status, string? Url, string? T
 /// <summary>The item that a found item was found via (capture contract "`foundVia` (v17)").</summary>
 public sealed record FoundVia(string Id, string? Title);
 
-/// <summary>An item that an item mentions or that mentions it (capture contract "`related` (v17)"). Relation is a <see cref="ItemRelation"/>.</summary>
-public sealed record RelatedItem(string Id, string? Title, string Url, string SourceType, string Relation);
+/// <summary>An item that an item mentions or that mentions it (capture contract "`related` (v17)", v25). Relation is a <see cref="ItemRelation"/>.</summary>
+public sealed record RelatedItem(string Id, string? Title, string Url, string SourceType, string Relation, string? Creator, string CapturedAt, int? ConfirmedFacts);
 
 public static class ItemRelation
 {

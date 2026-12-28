@@ -63,6 +63,18 @@ test('a paper is a subject, a repository is not; the link that Squirrel found it
   assert.equal(foundThroughOf({ foundVia: { id: 'r' }, related: [{ id: 'r', relation: 'mentioned-by', sourceType: 'instagram' }] }).length, 1);
 });
 
+test('a card says who and when; a confirmed subject says why', () => {
+  const day = new Date('2026-12-16T12:00:00.000Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  const other = { id: 'b', url: 'https://www.claude.dev/x', sourceType: 'web', capturedAt: '2026-12-16T12:00:00.000Z', creator: null };
+  const about = (extra) => subjectsOf({ sourceType: 'instagram', related: [{ ...other, relation: 'mentions', ...extra }] }).cards[0].about;
+  assert.equal(about({ confirmedFacts: null }), `article · claude.dev · ${day}`);
+  assert.equal(about({ confirmedFacts: 0 }), `article · claude.dev · ${day}`);
+  assert.equal(about({ confirmedFacts: 1 }), 'claude.dev · found by Squirrel, confirmed on 1 fact');
+  assert.equal(about({ confirmedFacts: 3, creator: 'Ada' }), 'Ada · found by Squirrel, confirmed on 3 facts');
+  assert.equal(foundThroughOf({ related: [{ ...other, relation: 'mentioned-by', creator: 'Ada' }] })[0].about, `article · Ada · ${day}`);
+  assert.equal(creatorOf({ creator: { name: 'Ada', items: [{ ...other, creator: 'Ada' }] } }).cards[0].about, `article · Ada · ${day}`);
+});
+
 test('a link that talks about this one, or that this one presents, does not say the same', () => {
   const source = (itemId, about = null) => ({ itemId, about, title: itemId });
   const details = [{ text: 'One', sources: [source('me', 'article'), source('article'), source('reel', 'me'), source('other')] }, null];

@@ -42,7 +42,8 @@ const sample = () => LEARNINGS.map(([id, text, why, links]) => ({
   id, text, why, how: null, done: false, createdAt: '2026-12-22T10:00:00.000Z', asks: [], sources: links.map((l, i) => source(l, text, i)),
 }));
 
-const related = (id, relation) => ({ id, title: LINKS[id].title, url: LINKS[id].url, sourceType: LINKS[id].sourceType, relation });
+const related = (id, relation, confirmedFacts = null) => ({ id, title: LINKS[id].title, url: LINKS[id].url, sourceType: LINKS[id].sourceType, relation, creator: LINKS[id].creatorName ?? null, capturedAt: LINKS[id].capturedAt, confirmedFacts });
+const day = (id) => p.evaluate(`new Date(${JSON.stringify(LINKS[id].capturedAt)}).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })`);
 
 const view = (width, height = 844) => browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 700 }, p.sessionId);
 const emulate = (scheme) => browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: 'reduce' }] }, p.sessionId);
@@ -81,7 +82,7 @@ beforeEach(async () => {
   mock.state.items.clear();
   mock.state.topics = [];
   mock.seed(Object.entries(LINKS).map(([id, link]) => ({ id, ...link, status: 'summarised', tags: [], capturedAt: link.capturedAt ?? new Date().toISOString() })));
-  mock.state.items.get('reel').related = [related('blog', 'mentions')];
+  mock.state.items.get('reel').related = [related('blog', 'mentions', 3)];
   mock.state.items.get('blog').related = [related('reel', 'mentioned-by')];
   mock.state.learnings = sample();
   await view(390);
@@ -107,6 +108,7 @@ test('the article: title, status, summary, learnings with their links, and the l
   assert.equal(await text('#link > .quiet-text'), '6 of them you also heard somewhere else.');
   assert.deepEqual(await texts('.link-part b'), [LINKS.reel.title, LINKS.fresh.title, LINKS.guard.title]);
   assert.deepEqual(await texts('.link-part .reason'), ['This reel talks about it', '3 of the same learnings', '3 of the same learnings']);
+  assert.equal((await texts('.link-part small'))[0], `reel · Aiden Johnston · ${await day('reel')}`);
   assert.equal(await p.evaluate(`document.querySelector('#link a.key').href`), LINKS.blog.url);
 });
 
@@ -122,7 +124,9 @@ test('the reel is about the article, which is not a second voice, and has more f
   await shared();
   assert.equal(await text('#link .eyebrow'), 'This reel is about an article');
   assert.equal(await p.evaluate(`document.querySelector('#link .eyebrow + ul a').getAttribute('href')`), '/link.html?id=blog');
+  assert.equal(await text('#link .eyebrow + ul small'), 'claude.dev · found by Squirrel, confirmed on 3 facts');
   assert.deepEqual(await headings(), ['3 things to learn from it', 'Says the same', 'More from Aiden Johnston']);
+  assert.equal(await text('.link-part:last-child small'), `reel · Aiden Johnston · ${await day('dorm')}`);
   assert.deepEqual(await texts('.link-part:nth-of-type(1) b, .link-part b'), [LINKS.fresh.title, LINKS.dorm.title]);
   assert.deepEqual(await texts('.link-part .reason'), ['2 of the same learnings']);
 });

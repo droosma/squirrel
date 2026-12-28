@@ -145,6 +145,38 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
     }
 
     [Fact]
+    public async Task Related_has_the_creator_the_date_and_the_facts_of_a_confirmed_article()
+    {
+        var reel = await Reel();
+        var slug = Guid.NewGuid().ToString("N");
+        var article = await Create($"https://www.claude.dev/{slug}/", "An article");
+        var guessed = await Create($"https://claude.dev/guess-{slug}", "A guess");
+        await Mention(reel, article);
+        await Mention(reel, guessed);
+        var maker = await Service<IKnowledgeStore>().UpsertEntityAsync(Mine, "person", "Ada " + slug, [], default);
+        Assert.True(await Service<IKnowledgeStore>().AddLinkAsync(Mine, new KnowledgeLink(KnowledgeModel.CreatedBy, article, maker.Id, "model", article), default));
+        var result = JsonSerializer.SerializeToElement(new
+        {
+            articles = new object[]
+            {
+                new { status = "confirmed", url = $"https://claude.dev/{slug}?utm_source=x", facts = 3 },
+                new { status = "guess", url = $"https://claude.dev/guess-{slug}", facts = 2 },
+                new { status = "confirmed", url = (string?)null, facts = "many" },
+            },
+        });
+        await Service<IStepStore>().AddAsync(reel, new CaptureStep(PipelineSteps.Articles, "ArticleFind", "1", StepStatus.Done, null, null, result, null), default);
+
+        var related = (await Get(reel)).GetProperty("related");
+
+        Assert.Equal("Ada " + slug, related[0].GetProperty("creator").GetString());
+        Assert.Equal("2026-12-20T10:00:00.000Z", related[0].GetProperty("capturedAt").GetString());
+        Assert.Equal(3, related[0].GetProperty("confirmedFacts").GetInt32());
+        Assert.Equal("null", Raw(related[1], "creator"));
+        Assert.Equal("null", Raw(related[1], "confirmedFacts"));
+        Assert.Equal("null", Raw((await Get(article)).GetProperty("related")[0], "confirmedFacts"));
+    }
+
+    [Fact]
     public async Task Related_has_at_most_20_items_oldest_first()
     {
         var reel = await Reel();

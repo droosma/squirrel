@@ -114,7 +114,7 @@ public sealed record ItemCreator(string Name, IReadOnlyList<CreatorItem> Items)
     public const int MaxItems = 10;
 }
 
-public sealed record CreatorItem(string Id, string? Title, string Url, string SourceType);
+public sealed record CreatorItem(string Id, string? Title, string Url, string SourceType, string Creator, string CapturedAt);
 
 /// <summary>A node reached by <see cref="IKnowledgeStore.NeighboursAsync"/>, with the number of links from the start.</summary>
 public sealed record KnowledgeNeighbour(string Type, string Id, int Depth);

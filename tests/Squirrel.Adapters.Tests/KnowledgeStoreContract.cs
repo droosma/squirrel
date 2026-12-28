@@ -606,7 +606,7 @@ public abstract class KnowledgeStoreContract
 
         Assert.Equal("Maker", creator.Name);
         Assert.Equal(["i12", "i10", "i09", "i08", "i07", "i06", "i05", "i04", "i03", "i02"], creator.Items.Select(i => i.Id));
-        Assert.Equal(new CreatorItem("i12", "shown", "https://example.com/i12", "web"), creator.Items[0]);
+        Assert.Equal(new CreatorItem("i12", "shown", "https://example.com/i12", "web", "Maker", "2026-11-12T00:00:00.000Z"), creator.Items[0]);
         Assert.Equal("title i10", creator.Items[1].Title);
         Assert.Null(await k.GetCreatorAsync(scope, "none", Ct));
         Assert.Null(await k.GetCreatorAsync(scope, "theirs", Ct));

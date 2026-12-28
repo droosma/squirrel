@@ -1,10 +1,14 @@
-# Capture contract v24
+# Capture contract v25
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v25
+
+v25 says who a connected item is from, when it was saved and why it is the article of a post: the fields `creator`, `capturedAt` and `confirmedFacts` in `related[]`, and `creator` and `capturedAt` in `creator.items[]`. It is additive: a response only gets new fields, no route or request body changes, and the `schemaVersion` of capture bodies stays 2. A client that does not know the fields ignores them. Self-hosted host only: the Azure host returns `null` for `related` and `creator` (D47).
 
 ## What is new in v24
 
@@ -131,7 +135,8 @@ Says whether two learnings are one. Body: `{ "otherId": "<learning id>", "same":
 ```json
 { "learnings": [ { "id": "…", "text": "…", "why": "…", "how": null, "links": 2, "isNew": false, "done": false } ],
   "knownLearnings": 1,
-  "creator": { "name": "…", "items": [ { "id": "…", "title": "…", "url": "https://…", "sourceType": "instagram" } ] } }
+  "creator": { "name": "…", "items": [ { "id": "…", "title": "…", "url": "https://…", "sourceType": "instagram",
+      "creator": "…", "capturedAt": "2026-12-27T10:00:00.000Z" } ] } }
 ```
 
 | Field | Meaning |
@@ -139,7 +144,7 @@ Says whether two learnings are one. Body: `{ "otherId": "<learning id>", "same":
 | `learnings` | The learnings of the item, the new ones first, then in the order of the item. At most 12 for `web`, `arxiv`, `youtube` and `podcast`, 5 for `instagram`. `[]` when there is nothing to learn, and for every other source type. `null` when the worker has not read the item for learnings. A read that ended with an error does not count: the item keeps the learnings of an earlier read, and with none the value is `null`. |
 | `learnings[].isNew` | No link that joined the learning before the link of this item, other than one that mentions this item or that it mentions, says it. The order is that in which the links joined, not that in which the user saved them: the worker reads older items newest first, so an older item can get `false` because of a link that the user saved later. |
 | `knownLearnings` | The number of `learnings` with `isNew` `false`, or null when `learnings` is null. |
-| `creator` | Who made the item, with at most 10 other items of the caller by the same creator, newest first by `capturedAt`. `null` when there is none. |
+| `creator` | Who made the item, with at most 10 other items of the caller by the same creator, newest first by `capturedAt`. **(v25)** Each of these items has `capturedAt` and `creator` (the same name as `creator.name`). `null` when there is none. |
 
 `CaptureListItem` (`GET /api/captures` and `PATCH`) adds `learningCount` (the number of `learnings`) and `knownLearnings`. Both are null when `learnings` is null.
 
@@ -585,7 +590,9 @@ The server reads the field from the latest `repos` step result of the item and c
 
 ### `related` (v17)
 
-In `CaptureItem` only. The items that this item mentions or that mention it: `[{ "id", "title", "url", "sourceType", "relation" }]`, at most 20, oldest connection first, or `null` when there is none. `relation` is `mentions` (this item mentions the other) or `mentioned-by` (the other mentions this item). `url` and `sourceType` are those of the other item.
+In `CaptureItem` only. The items that this item mentions or that mention it: `[{ "id", "title", "url", "sourceType", "relation", "creator", "capturedAt", "confirmedFacts" }]`, at most 20, oldest connection first, or `null` when there is none. `relation` is `mentions` (this item mentions the other) or `mentioned-by` (the other mentions this item). `url`, `sourceType` and `capturedAt` are those of the other item.
+
+**(v25)** `creator` is the name of the creator of the other item (a string, see "Item fields (v23)"), or `null`. `confirmedFacts` says why the other item is the article of this one: the number of facts from the post that were found in that page, from the latest `articles` step result of this item (`docs/pipeline-contract.md`, "Articles"). It is set only on a `mentions` entry whose `url` is the address of a `confirmed` article with at least one fact (the same address as in "Found items": host without `www.`, path without a final `/`, no fragment and no `utm_*` parameter). Else it is `null`.
 
 In `foundVia` and `related`, `title` is the heading of the other item: its `displayTitle`, else its `title`, else `null`. Both fields show only items of the caller. A deleted item is in neither.
 
@@ -599,7 +606,7 @@ Before v17 the worker applies no tag: a suggested tag is added only by a tap. v1
 
 ### MCP (v17)
 
-`get_item` returns `tools`, `foundVia` and `related`; `search_items` returns `tools` and `foundVia`. `tools[].name` (`source="model-generated"`), `tools[].title`, `foundVia.title` and `related[].title` (`source="fetched-web-page"`) are wrapped in the untrusted-content envelope; the `item` of a value is the id of the item that holds it (`tools`) or that it names (`foundVia`, `related`). The other new values stay outside.
+`get_item` returns `tools`, `foundVia` and `related`; `search_items` returns `tools` and `foundVia`. `tools[].name` (`source="model-generated"`), `tools[].title`, `foundVia.title` and `related[].title` and **(v25)** `related[].creator` (`source="fetched-web-page"`) are wrapped in the untrusted-content envelope; the `item` of a value is the id of the item that holds it (`tools`) or that it names (`foundVia`, `related`). The other new values stay outside.
 
 ## What is new in v16
 

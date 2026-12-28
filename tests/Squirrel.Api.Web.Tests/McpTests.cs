@@ -357,6 +357,9 @@ public class McpTests : IClassFixture<McpTests.Host>
         }
 
         Wrapped(one.GetProperty("related")[0], "title", found, "fetched-web-page");
+        var maker = await k.UpsertEntityAsync(me, "person", "Ada of " + found, [], default);
+        Assert.True(await k.AddLinkAsync(me, new KnowledgeLink(KnowledgeModel.CreatedBy, found, maker.Id, "model", found), default));
+        Wrapped(Body((await Call(token, "get_item", new { id = reel })).Text).GetProperty("related")[0], "creator", found, "fetched-web-page");
 
         // A found item: client squirrel/found, which only the worker writes.
         var child = Guid.NewGuid().ToString();

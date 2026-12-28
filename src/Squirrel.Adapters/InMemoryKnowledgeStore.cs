@@ -533,7 +533,7 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         }
 
         return new ItemCreator(name, others.OrderByDescending(i => i.CapturedAt, StringComparer.Ordinal).ThenBy(i => i.Id, StringComparer.Ordinal)
-            .Take(ItemCreator.MaxItems).Select(i => new CreatorItem(i.Id, i.DisplayTitle ?? i.Title, i.Url, i.SourceType)).ToList());
+            .Take(ItemCreator.MaxItems).Select(i => new CreatorItem(i.Id, i.DisplayTitle ?? i.Title, i.Url, i.SourceType, name, i.CapturedAt)).ToList());
     }
 
     public async Task<IReadOnlyList<KnowledgeNeighbour>> NeighboursAsync(KnowledgeOwner owner, string nodeType, string nodeId, int depth, CancellationToken cancellationToken)
