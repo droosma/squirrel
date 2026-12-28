@@ -611,7 +611,7 @@ Before v17 the worker applies no tag: a suggested tag is added only by a tap. v1
 
 ### MCP (v17)
 
-`get_item` returns `tools`, `foundVia` and `related`; `search_items` returns `tools` and `foundVia`. `tools[].name` (`source="model-generated"`), `tools[].title`, `foundVia.title` and `related[].title` and **(v25)** `related[].creator` (`source="fetched-web-page"`) are wrapped in the untrusted-content envelope; the `item` of a value is the id of the item that holds it (`tools`) or that it names (`foundVia`, `related`). The other new values stay outside.
+`get_item` returns `tools`, `foundVia` and `related`; `search_items` returns `tools` and `foundVia`. `tools[].name` (`source="model-generated"`), `tools[].title`, `foundVia.title` and `related[].title` and **(v25)** `related[].creator` and `creator.items[].creator` (`source="fetched-web-page"`) are wrapped in the untrusted-content envelope; the `item` of a value is the id of the item that holds it (`tools`) or that it names (`foundVia`, `related`, `creator.items`). The other new values stay outside.
 
 ## What is new in v16
 
