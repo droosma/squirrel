@@ -38,7 +38,12 @@ public sealed record VaultNote(string NodeType, string NodeId, string Folder, st
 
     public static string MarkGone(string ownPart, string nodeType)
     {
-        var word = nodeType == VaultNodes.Entity ? "name" : nodeType;
+        var word = nodeType switch
+        {
+            VaultNodes.Entity => "name",
+            VaultNodes.Home => "start page",
+            _ => nodeType,
+        };
         var sentence = $"> Squirrel no longer has this {word}. It keeps this note because you wrote in it.\n";
         var part = ownPart.Replace("\r\n", "\n");
         var close = part.StartsWith("---\n", StringComparison.Ordinal) ? part.IndexOf("\n---\n", 3, StringComparison.Ordinal) : -1;

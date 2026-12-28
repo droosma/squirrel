@@ -259,6 +259,93 @@ public abstract class UserDataStoreContract
         }
     }
 
+    private static async Task ConnectAsync(UserDataStores stores, ItemOwner owner, string account, params WrittenVaultNote[] notes)
+    {
+        Assert.True(await stores.Vault.SignInAsync(owner, account, "name", "token-of-" + owner.Provider, Now, Ct));
+        Assert.True(await stores.Vault.ChangeNotesAsync(owner, account, [], notes, Ct));
+    }
+
+    private static WrittenVaultNote Written(string type, string id, string name) =>
+        VaultStoreContract.Note(new VaultNode(type, id), name) with { ItemId = "file-of-" + name, LookedSinceGone = true };
+
+    private static async Task<IEnumerable<(string, string, string, string?)>> ListAsync(UserDataStores stores, ItemOwner owner, string account) =>
+        (await stores.Vault.ListNotesAsync(owner, account, Ct)).Select(n => (n.Node.Type, n.Node.Id, n.Name, n.FileName)).Order();
+
+    [Fact]
+    public async Task A_merge_with_one_account_keeps_one_list_with_one_row_for_each_node()
+    {
+        var stores = await EmptyStoresAsync();
+        var mine = (await stores.Knowledge.CreateTopicAsync(Graph(Stays), "rust", "topic", "active", null, null, Ct))!;
+        var theirs = (await stores.Knowledge.CreateTopicAsync(Graph(Gone), "Rust", "topic", "active", null, null, Ct))!;
+        var other = (await stores.Knowledge.CreateTopicAsync(Graph(Gone), "go", "topic", "active", null, null, Ct))!;
+        var person = await stores.Knowledge.UpsertEntityAsync(Graph(Stays), "person", "Ada", [], Ct);
+        var same = await stores.Knowledge.UpsertEntityAsync(Graph(Gone), "person", "Ada", [], Ct);
+        await ConnectAsync(stores, Stays, "account", Written(VaultNodes.Home, VaultNodes.Home, "Squirrel"),
+            Written(VaultNodes.Topic, mine.Id, "rust"), Written(VaultNodes.Link, "b", "Beta"));
+        await ConnectAsync(stores, Gone, "account", Written(VaultNodes.Home, VaultNodes.Home, "Squirrel (2)"),
+            Written(VaultNodes.Topic, theirs.Id, "Rust (2)"), Written(VaultNodes.Topic, other.Id, "go"),
+            Written(VaultNodes.Entity, same.Id, "Ada"), Written(VaultNodes.Link, "a", "beta"), Written(VaultNodes.Link, "b", "Beta (2)"));
+
+        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+
+        Assert.Equal(new (string, string, string, string?)[]
+        {
+            (VaultNodes.Home, VaultNodes.Home, "Squirrel", null),
+            (VaultNodes.Home, "home@github:1", "Squirrel (2)", null),
+            (VaultNodes.Topic, mine.Id, "rust", null),
+            (VaultNodes.Topic, theirs.Id, "Rust (2)", null),
+            (VaultNodes.Topic, other.Id, "go", null),
+            (VaultNodes.Entity, person.Id, "Ada", null),
+            (VaultNodes.Link, "a", "beta (3)", "beta"),
+            (VaultNodes.Link, "b", "Beta", null),
+            (VaultNodes.Link, "b@github:1", "Beta (2)", null),
+        }.Order(), await ListAsync(stores, Stays, "account"));
+        Assert.All((await stores.Vault.ListNotesAsync(Stays, "account", Ct)).Where(n => n.ItemId is "file-of-Ada" or "file-of-go"),
+            n => Assert.False(n.LookedSinceGone));
+        Assert.Empty(await stores.Vault.ListNotesAsync(Gone, "account", Ct));
+        var connection = (await stores.Vault.GetConnectionAsync(Stays, Ct))!;
+        Assert.Equal("token-of-aad", connection.Token);
+        Assert.True(connection.SavedAt > Now);
+    }
+
+    [Fact]
+    public async Task A_merge_with_two_accounts_keeps_the_connection_and_the_other_list_waits()
+    {
+        var stores = await EmptyStoresAsync();
+        await ConnectAsync(stores, Stays, "account", Written(VaultNodes.Link, "b", "Same"));
+        await ConnectAsync(stores, Gone, "other", Written(VaultNodes.Link, "a", "Same"));
+
+        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+
+        var connection = (await stores.Vault.GetConnectionAsync(Stays, Ct))!;
+        Assert.Equal(("account", "token-of-aad"), (connection.AccountId, connection.Token));
+        Assert.Null(await stores.Vault.GetConnectionAsync(Gone, Ct));
+        Assert.Equal([(VaultNodes.Link, "b", "Same", (string?)null)], await ListAsync(stores, Stays, "account"));
+        Assert.Equal([(VaultNodes.Link, "a", "Same", (string?)null)], await ListAsync(stores, Stays, "other"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_merge_with_one_connected_user_gives_that_connection_to_the_user_that_stays(bool otherConnected)
+    {
+        var stores = await EmptyStoresAsync();
+        var owner = otherConnected ? Gone : Stays;
+        await ConnectAsync(stores, owner, "account", Written(VaultNodes.Link, "a", "Alpha"));
+        Assert.True(await stores.Vault.SaveRunAsync((await stores.Vault.GetConnectionAsync(owner, Ct))!,
+            new VaultRunResult(VaultTrouble.Full, null, "Apps/Squirrel", "folder", Now, 3), Ct));
+
+        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+
+        var connection = (await stores.Vault.GetConnectionAsync(Stays, Ct))!;
+        Assert.Equal(("account", "name", "token-of-" + owner.Provider, Now, VaultTrouble.Full, "Apps/Squirrel", "folder", 3),
+            (connection.AccountId, connection.AccountName, connection.Token, connection.SavedAt, connection.Trouble, connection.Folder,
+                connection.FolderItemId, connection.Waiting));
+        Assert.Equal(Now, connection.LastSyncedAt);
+        Assert.Null(await stores.Vault.GetConnectionAsync(Gone, Ct));
+        Assert.Equal([(VaultNodes.Link, "a", "Alpha", (string?)null)], await ListAsync(stores, Stays, "account"));
+    }
+
     [Fact]
     public async Task A_merge_brings_everything_to_one_user_and_loses_nothing()
     {
@@ -315,7 +402,7 @@ public abstract class UserDataStoreContract
         Assert.Null(await stores.Vault.GetConnectionAsync(Gone, Ct));
         Assert.Empty(await stores.Vault.ListNotesAsync(Gone, "account", Ct));
         Assert.NotNull(await stores.Vault.GetConnectionAsync(Stays, Ct));
-        Assert.Single(await stores.Vault.ListNotesAsync(Stays, "account", Ct));
+        Assert.Equal(["A note", "A note (2)"], (await stores.Vault.ListNotesAsync(Stays, "account", Ct)).Select(n => n.Name).Order(StringComparer.Ordinal));
 
         await AssertKeptAsync(stores, Third, third);
         string[] ended = [from.RunId, into.RunId, from.VaultJobId];

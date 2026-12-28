@@ -107,7 +107,7 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
     /// Brings the graph and the digest runs of <paramref name="from"/> to <paramref name="into"/>. Returns which topic went into which,
     /// and the runs that it ended.
     /// </summary>
-    internal (IReadOnlyDictionary<string, string> Topics, HashSet<string> EndedRuns) MoveOwner(KnowledgeOwner from, KnowledgeOwner into)
+    internal (IReadOnlyDictionary<string, string> Topics, IReadOnlyDictionary<string, string> Entities, HashSet<string> EndedRuns) MoveOwner(KnowledgeOwner from, KnowledgeOwner into)
     {
         lock (gate)
         {
@@ -142,7 +142,7 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
                 }
             }
 
-            return (topicMap, ended);
+            return (topicMap, entityMap, ended);
         }
     }
 

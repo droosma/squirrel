@@ -121,6 +121,40 @@ internal static class MergeRules
             .SelectMany(g => g.OrderByDescending(r => r.CreatedAt, StringComparer.Ordinal).ThenByDescending(r => r.Id, StringComparer.Ordinal).Skip(1))
             .Select(r => r.Id);
 
+    /// <summary>
+    /// The rows of one list of <paramref name="from"/> as they go into the list of the same account of the user that stays, which
+    /// holds <paramref name="staying"/>.
+    /// </summary>
+    public static List<WrittenVaultNote> Notes(ItemOwner from, IReadOnlyCollection<WrittenVaultNote> moving,
+        IReadOnlyCollection<WrittenVaultNote> staying, IReadOnlyDictionary<string, string> topics, IReadOnlyDictionary<string, string> entities)
+    {
+        var nodes = staying.Select(n => n.Node).ToHashSet();
+        var theirs = staying.Select(n => n.Name).ToHashSet(VaultNames.Comparer);
+        var taken = new HashSet<string>(staying.Concat(moving).Select(n => n.Name), VaultNames.Comparer);
+        var moved = new List<WrittenVaultNote>();
+        foreach (var row in moving.OrderBy(n => n.State == VaultNoteStates.Gone)
+            .ThenBy(n => n.Node.Type, StringComparer.Ordinal).ThenBy(n => n.Node.Id, StringComparer.Ordinal))
+        {
+            var map = row.Node.Type == VaultNodes.Topic ? topics : row.Node.Type == VaultNodes.Entity ? entities : null;
+            var node = row.Node with { Id = map?.GetValueOrDefault(row.Node.Id) ?? row.Node.Id };
+            if (!nodes.Add(node))
+            {
+                node = nodes.Add(row.Node) ? row.Node : row.Node with { Id = $"{row.Node.Id}@{from.Provider}:{from.UserId}" };
+                nodes.Add(node);
+            }
+
+            var next = row with { Node = node, LookedSinceGone = false };
+            if (theirs.Contains(row.Name))
+            {
+                next = next with { Name = VaultNames.Take(VaultNames.WithoutNumber(row.Name), taken), FileName = row.FileName ?? row.Name };
+            }
+
+            moved.Add(next);
+        }
+
+        return moved;
+    }
+
     public static void RequireTwoUsers(ItemOwner from, ItemOwner into)
     {
         if (from == into)

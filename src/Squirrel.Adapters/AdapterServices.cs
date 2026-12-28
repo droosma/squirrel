@@ -108,7 +108,7 @@ public static class AdapterServices
                     sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IVaultStore>(sp => new PostgresVaultStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(), cipher));
                 services.AddSingleton<IUserDataStore>(sp => new PostgresUserDataStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
-                    sp.GetService<TimeProvider>() ?? TimeProvider.System));
+                    sp.GetService<TimeProvider>() ?? TimeProvider.System, cipher));
                 break;
             default:
                 throw new InvalidOperationException($"Store:Provider '{config["Store:Provider"]}' is not supported. Use InMemory, Cosmos or Postgres.");

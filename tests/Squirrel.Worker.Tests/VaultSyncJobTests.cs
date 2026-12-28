@@ -78,6 +78,32 @@ public class VaultSyncJobTests(ITestOutputHelper output)
             drive = new OneDriveClient(new HttpClient(new Router([Cloud, OtherCloud])), Vault, "client", Clock, NullLogger<OneDriveClient>.Instance);
         }
 
+        public Task MergeAsync() => new InMemoryUserDataStore(Captures, Knowledge, new InMemoryReadingQueueStore(Captures, Knowledge, Clock),
+            new InMemoryAskStore(Clock), new InMemoryResearchStore(Clock), new InMemoryAccessTokenStore(), Learnings, Vault, Queue,
+            time: Clock).MergeAsync(Other, Me, Ct);
+
+        public Task SignInAsync(ItemOwner owner, int account, FakeMicrosoft cloud) =>
+            Vault.SignInAsync(owner, $"tenant:{account}", "name", cloud.NewRefreshToken(), Clock.Now, Ct);
+
+        public async Task TopicAsync(string itemId, string name, ItemOwner owner)
+        {
+            var graph = new KnowledgeOwner(owner.Provider, owner.UserId);
+            var topic = await Knowledge.CreateTopicAsync(graph, name, "topic", "active", null, null, Ct)
+                ?? (await Knowledge.ListTopicsAsync(graph, null, Ct)).Single(t => t.Topic.Name == name).Topic;
+            await Knowledge.AddLinkAsync(graph, new KnowledgeLink("item-topic", itemId, topic.Id, "model", itemId), Ct);
+        }
+
+        public void WriteAll(FakeMicrosoft cloud)
+        {
+            foreach (var file in cloud.Entries.Where(e => !e.IsFolder && !Encoding.UTF8.GetString(e.Content).Contains("Words in ")).ToList())
+            {
+                cloud.Edit(file.Id, Encoding.UTF8.GetString(file.Content) + $"Words in {file.Id}.\n");
+            }
+        }
+
+        public static Dictionary<string, string> Files(FakeMicrosoft cloud) =>
+            cloud.Entries.Where(e => !e.IsFolder).ToDictionary(e => e.Id, e => Encoding.UTF8.GetString(e.Content));
+
         public VaultSyncJob Job() => new(Vault, drive,
             new VaultGraphReader(Captures, Knowledge, Learnings, Extracts, ExtractKinds.Default, new OwnerPolicy(null)),
             Captures, Queue, Queue, Clock, NullLogger<VaultSyncJob>.Instance);
@@ -686,6 +712,227 @@ public class VaultSyncJobTests(ITestOutputHelper output)
 
         Assert.Equal(2, await w.RunAllAsync());
         Assert.Equal(["Meanwhile", "One", "Squirrel"], w.Names());
+    }
+
+    private static async Task<World> TwoUsersAsync(int? mine, int? theirs, FakeMicrosoft? theirCloud = null, World? world = null)
+    {
+        var w = world ?? new World();
+        await w.ItemAsync("a", "My link", minute: 1);
+        await w.ItemAsync("b", "Their link", Other, minute: 2);
+        await w.TopicAsync("a", "rust", Me);
+        await w.TopicAsync("b", "rust", Other);
+        if (mine is { } account)
+        {
+            await w.SignInAsync(Me, account, w.Cloud);
+            await w.RunAsync(Me);
+        }
+
+        if (theirs is { } second)
+        {
+            await w.SignInAsync(Other, second, theirCloud ?? w.Cloud);
+            await w.RunAsync(Other);
+        }
+
+        w.WriteAll(w.Cloud);
+        w.WriteAll(w.OtherCloud);
+        return w;
+    }
+
+    private static void KeptOwnWords(Dictionary<string, string> before, FakeMicrosoft cloud)
+    {
+        var after = World.Files(cloud);
+        foreach (var (id, text) in before)
+        {
+            Assert.Contains($"Words in {id}.", text);
+            Assert.Contains($"Words in {id}.", after[id]);
+        }
+    }
+
+    private static async Task NoSecondNoteForANodeAsync(World w, int account)
+    {
+        var rows = await w.Vault.ListNotesAsync(Me, $"tenant:{account}", Ct);
+        Assert.Equal(rows.Count, rows.Select(r => r.Node).Distinct().Count());
+        Assert.Equal(rows.Count, rows.Select(r => r.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+    }
+
+    [Fact]
+    public async Task After_a_merge_with_one_account_no_note_is_written_twice_and_the_own_words_stay()
+    {
+        var w = await TwoUsersAsync(1, 1);
+        var before = World.Files(w.Cloud);
+        Assert.Equal(["My link", "Squirrel", "Squirrel (2)", "Their link", "rust", "rust (2)"], w.Names());
+        Dump("Before the merge", w);
+
+        await w.MergeAsync();
+        await w.RunAsync();
+
+        Dump("After the merge and a run", w);
+        Assert.Equal(before.Keys.Order(), World.Files(w.Cloud).Keys.Order());
+        KeptOwnWords(before, w.Cloud);
+        await NoSecondNoteForANodeAsync(w, 1);
+        Assert.Contains("> Squirrel no longer has this topic.", w.Text("rust (2)"));
+        Assert.Contains("> Squirrel no longer has this start page.", w.Text("Squirrel (2)"));
+        Assert.Contains("[[Their link]]", w.Text("Squirrel"));
+        Assert.Contains("[[Their link]]", w.Text("rust"));
+        Assert.Contains("[[rust]]", w.Text("Their link"));
+        var writes = w.Writes;
+        await w.RunAsync();
+        Assert.Equal(writes, w.Writes);
+    }
+
+    [Fact]
+    public async Task After_a_merge_a_second_note_without_own_words_is_deleted()
+    {
+        var w = new World();
+        await w.ItemAsync("a", "My link", minute: 1);
+        await w.ItemAsync("b", "Their link", Other, minute: 2);
+        await w.TopicAsync("a", "rust", Me);
+        await w.TopicAsync("b", "rust", Other);
+        await w.SignInAsync(Me, 1, w.Cloud);
+        await w.RunAsync(Me);
+        await w.SignInAsync(Other, 1, w.Cloud);
+        await w.RunAsync(Other);
+
+        await w.MergeAsync();
+        await w.RunAsync();
+
+        Assert.Equal(["My link", "Squirrel", "Their link", "rust"], w.Names());
+    }
+
+    [Fact]
+    public async Task After_a_merge_with_two_accounts_the_other_list_waits_and_no_note_of_it_is_written_twice()
+    {
+        var cloud = new World();
+        var w = await TwoUsersAsync(1, 2, cloud.OtherCloud, cloud);
+        var mine = World.Files(w.Cloud);
+        var theirs = World.Files(w.OtherCloud);
+
+        await w.MergeAsync();
+        await w.RunAsync();
+
+        KeptOwnWords(mine, w.Cloud);
+        Assert.Equal(theirs, World.Files(w.OtherCloud));
+        Assert.Equal(["My link", "Squirrel", "Their link", "rust"], w.Names());
+        await NoSecondNoteForANodeAsync(w, 1);
+
+        await w.SignInAsync(Me, 2, w.OtherCloud);
+        await w.RunAsync();
+
+        KeptOwnWords(theirs, w.OtherCloud);
+        Assert.Equal(["My link", "Squirrel", "Their link", "rust"], w.Names(w.OtherCloud));
+        Assert.All(theirs.Keys, id => Assert.Contains(w.OtherCloud.Entries, e => e.Id == id));
+        await NoSecondNoteForANodeAsync(w, 2);
+    }
+
+    [Theory]
+    [InlineData(1, null)]
+    [InlineData(null, 1)]
+    public async Task After_a_merge_with_one_connected_user_the_notes_go_on(int? mine, int? theirs)
+    {
+        var w = await TwoUsersAsync(mine, theirs);
+        var before = World.Files(w.Cloud);
+
+        await w.MergeAsync();
+        await w.RunAsync();
+
+        KeptOwnWords(before, w.Cloud);
+        Assert.Equal(["My link", "Squirrel", "Their link", "rust"], w.Names());
+        Assert.All(before.Keys, id => Assert.Contains(w.Cloud.Entries, e => e.Id == id));
+        await NoSecondNoteForANodeAsync(w, 1);
+    }
+
+    /// <summary>The user that stays has a note "Same" whose file is deleted, so the other user writes a file with that name.</summary>
+    private static async Task<World> SameNameAsync(bool answerLost = false)
+    {
+        var w = new World();
+        await w.ItemAsync("a", "Same", minute: 1);
+        await w.SignInAsync(Me, 1, w.Cloud);
+        await w.RunAsync(Me);
+        w.Cloud.Remove(w.File("Same")!.Id);
+        await w.ItemAsync("c", "Another", minute: 2);
+        await w.RunAsync(Me);
+        await w.ItemAsync("b", "Same", Other, minute: 3);
+        await w.SignInAsync(Other, 1, w.Cloud);
+        if (answerLost)
+        {
+            w.Cloud.Lost = call => call.Method == HttpMethod.Put && call.Address.AbsolutePath.Contains("Same.md");
+        }
+
+        await w.RunAsync(Other);
+        w.Cloud.Lost = null;
+        w.Write("Same");
+        return w;
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task A_note_with_a_name_of_another_note_is_renamed_with_its_next_write(bool answerLost, bool gone)
+    {
+        var w = await SameNameAsync(answerLost);
+        var file = w.File("Same")!.Id;
+        var count = w.Names().Length;
+
+        await w.MergeAsync();
+        if (gone)
+        {
+            await w.DeleteItemAsync("b");
+        }
+
+        await w.RunAsync();
+        await w.RunAsync();
+
+        Assert.Null(w.File("Same"));
+        Assert.Equal(file, w.File("Same (2)")!.Id);
+        Assert.Contains(Below, w.Text("Same (2)"));
+        Assert.Equal(gone, w.Text("Same (2)").Contains("Squirrel no longer has this link."));
+        var row = await w.RowAsync("Same (2)");
+        Assert.Equal((file, null, null), (row.ItemId, row.FileName, row.Sending));
+        Assert.True(w.Names().Length <= count);
+        await NoSecondNoteForANodeAsync(w, 1);
+    }
+
+    [Fact]
+    public async Task A_new_name_that_a_file_of_the_user_has_gives_the_next_number()
+    {
+        var w = await SameNameAsync();
+        var file = w.File("Same")!;
+        await w.MergeAsync();
+        w.Cloud.Add("Same (2).md", "not of Squirrel\n", file.ParentId);
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal((null, 0), (connection.Trouble, connection.Waiting));
+        Assert.Equal(file.Id, w.File("Same (3)")!.Id);
+        Assert.Equal("not of Squirrel\n", w.Text("Same (2)"));
+    }
+
+    [Fact]
+    public async Task A_merge_during_a_run_stops_it_and_the_next_run_writes_each_note_once()
+    {
+        var w = await TwoUsersAsync(null, 1);
+        await w.SignInAsync(Me, 1, w.Cloud);
+        var before = World.Files(w.Cloud);
+        await w.ItemAsync("c", "Newer", minute: 3);
+        var writes = w.Writes;
+        w.Cloud.Lost = call =>
+        {
+            if (call.Method == HttpMethod.Put)
+            {
+                w.Cloud.Lost = null;
+                w.MergeAsync().Wait();
+            }
+
+            return false;
+        };
+
+        await w.RunAsync();
+
+        Assert.Equal(writes + 1, w.Writes);
+        await w.RunAsync();
+        KeptOwnWords(before, w.Cloud);
+        await NoSecondNoteForANodeAsync(w, 1);
     }
 
     private void Dump(string title, World w)

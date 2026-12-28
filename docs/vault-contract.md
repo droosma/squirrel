@@ -29,7 +29,7 @@ The notes are in the folder of Squirrel in the OneDrive of the user (`Apps/Squir
 - Entities whose names are equal after step 1 of "Names of notes", without regard to case, are one note, with the links of all of them. These links count together, also for the rule above. The note is a creator when one of the entities made a link. Its node is the oldest creator, else the oldest entity (`created_at`, then id). An entity that was merged into another one counts as that one. So `C#` and `C` are two notes: `C` and `C (2)`.
 - When the node of such a note changes (another entity of the name makes a link, or the entity of the node is deleted or merged), the note goes over to the new node. It keeps its folder, name, OneDrive id and the text of the user: it is not `gone`, and no second note is made. When the new node has a note already, that note stays and the other one is a note whose node is gone. When more than one note can go over, the note of the oldest entity does.
 - Notes for research and asks are not written.
-- A note never moves: its folder and name are those of its first write, also when an entity of `Names` becomes a creator. Its properties and text follow the graph.
+- A note never moves: its folder and name are those of its first write (a merge of two users can add a number to a name that both have, pipeline contract "Merge two users"), also when an entity of `Names` becomes a creator. Its properties and text follow the graph.
 
 ## Bytes
 
@@ -120,7 +120,7 @@ When OneDrive refuses step 4 because the file changed, start again at step 1, at
 
 A note without the line is `yours`, also when its node is gone: Squirrel looks for the line first, and leaves such a note alone. A `yours` note whose node goes is looked at once more: with the line back it is treated as every note whose node is gone, without the line it stays as it is. After that it is not due again. When the node is gone, the note has the line and the user did not write in it, Squirrel deletes the note (OneDrive keeps it in its recycle bin). When the user deletes a note, Squirrel writes it again only after its own content changes; a new name of a linked note is not such a change (pipeline contract, "Vault sync"). A node that comes back makes its `gone` note `synced`.
 
-The added line of a `gone` note has its own empty line after it. `<word>` is `link`, `learning`, `topic` or `name` (also for a creator):
+The added line of a `gone` note has its own empty line after it. `<word>` is `link`, `learning`, `topic`, `name` (also for a creator) or `start page` (the start page of a user that was merged into another one):
 
 ```text
 > Squirrel no longer has this <word>. It keeps this note because you wrote in it.

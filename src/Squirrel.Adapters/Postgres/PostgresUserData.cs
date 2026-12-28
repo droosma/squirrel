@@ -4,8 +4,11 @@ using Squirrel.Core;
 namespace Squirrel.Adapters.Postgres;
 
 /// <summary>UserDataStore adapter (D116): one transaction over every table with rows of a user.</summary>
-public sealed class PostgresUserDataStore(IDbContextFactory<SquirrelDbContext> factory, TimeProvider time) : IUserDataStore
+public sealed class PostgresUserDataStore(
+    IDbContextFactory<SquirrelDbContext> factory, TimeProvider time, Func<CancellationToken, Task<SettingsCipher?>> cipher) : IUserDataStore
 {
+    private readonly VaultTokens tokens = new(cipher);
+
     public async Task<MergeCounts> CountAsync(ItemOwner from, ItemOwner into, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -38,6 +41,7 @@ public sealed class PostgresUserDataStore(IDbContextFactory<SquirrelDbContext> f
         var gone = topics.Keys.ToList();
         await db.Topics.Where(t => gone.Contains(t.Id)).ExecuteDeleteAsync(ct);
         await MoveRowsAsync(db, from, into, ct);
+        await MergeVaultRowsAsync(db, from, into, topics, entities.Targets, ct);
         await MergeUserRowsAsync(db, from, into, ct);
 
         await transaction.CommitAsync(ct);
@@ -176,7 +180,7 @@ public sealed class PostgresUserDataStore(IDbContextFactory<SquirrelDbContext> f
         await db.SaveChangesAsync(ct);
     }
 
-    /// <summary>Every row that only changes its owner, and the OneDrive connection and lists of <paramref name="from"/>, which go.</summary>
+    /// <summary>Every row that only changes its owner.</summary>
     private static async Task MoveRowsAsync(SquirrelDbContext db, ItemOwner from, ItemOwner into, CancellationToken ct)
     {
         var (provider, userId) = from;
@@ -212,10 +216,51 @@ public sealed class PostgresUserDataStore(IDbContextFactory<SquirrelDbContext> f
             .ExecuteUpdateAsync(s => s.SetProperty(c => c.Provider, toProvider).SetProperty(c => c.UserId, toUserId), ct);
         await db.AccessTokens.Where(t => t.Provider == provider && t.UserId == userId)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.Provider, toProvider).SetProperty(t => t.UserId, toUserId), ct);
+    }
 
-        // The connection before the notes, as in DeleteAllAsync.
-        await db.OneDriveConnections.Where(c => c.OwnerProvider == provider && c.OwnerUserId == userId).ExecuteDeleteAsync(ct);
+    private async Task MergeVaultRowsAsync(SquirrelDbContext db, ItemOwner from, ItemOwner into,
+        Dictionary<string, string> topics, Dictionary<string, string> entities, CancellationToken ct)
+    {
+        var (provider, userId) = from;
+        var (toProvider, toUserId) = into;
+
+        // The connections before the notes, as in DeleteAllAsync: their row locks wait for a change of the notes.
+        var connections = await db.OneDriveConnections.FromSql($"""
+            SELECT * FROM onedrive_connections
+            WHERE (owner_provider = {provider} AND owner_user_id = {userId}) OR (owner_provider = {toProvider} AND owner_user_id = {toUserId})
+            FOR UPDATE
+            """).AsNoTracking().ToListAsync(ct);
+        var rows = await db.VaultNotes.AsNoTracking()
+            .Where(n => (n.OwnerProvider == provider && n.OwnerUserId == userId) || (n.OwnerProvider == toProvider && n.OwnerUserId == toUserId))
+            .ToListAsync(ct);
+        var lists = rows.ToLookup(n => (Moving: n.OwnerProvider == provider && n.OwnerUserId == userId, n.AccountId), PostgresVaultStore.Note);
+        var moved = lists.Where(l => l.Key.Moving)
+            .SelectMany(l => MergeRules.Notes(from, l.ToList(), lists[(false, l.Key.AccountId)].ToList(), topics, entities)
+                .Select(note => PostgresVaultStore.Row(into, l.Key.AccountId, note)))
+            .ToList();
         await db.VaultNotes.Where(n => n.OwnerProvider == provider && n.OwnerUserId == userId).ExecuteDeleteAsync(ct);
+        db.VaultNotes.AddRange(moved);
+        await db.SaveChangesAsync(ct);
+
+        var coming = connections.SingleOrDefault(c => c.OwnerProvider == provider && c.OwnerUserId == userId);
+        var kept = db.OneDriveConnections.Where(c => c.OwnerProvider == toProvider && c.OwnerUserId == toUserId);
+        await db.OneDriveConnections.Where(c => c.OwnerProvider == provider && c.OwnerUserId == userId).ExecuteDeleteAsync(ct);
+        if (await kept.AnyAsync(ct))
+        {
+            if (moved.Count > 0)
+            {
+                var now = time.GetUtcNow().ToUniversalTime();
+                await kept.ExecuteUpdateAsync(s => s.SetProperty(c => c.SavedAt, now), ct);
+            }
+        }
+        else if (coming is not null)
+        {
+            (coming.OwnerProvider, coming.OwnerUserId) = (toProvider, toUserId);
+            coming.Token = await tokens.MoveAsync(from, into, coming.Token, ct);
+            db.OneDriveConnections.Add(coming);
+            await db.SaveChangesAsync(ct);
+        }
+
         var vaultJobId = JobKinds.VaultSyncItemId(from);
         await db.QueueJobs.Where(j => j.Kind == JobKinds.VaultSync && j.ItemId == vaultJobId).ExecuteDeleteAsync(ct);
     }
