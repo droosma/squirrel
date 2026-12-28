@@ -152,3 +152,44 @@ test('learnings: the five routes answer as contract v23 says', async () => {
   assert.equal((await send('POST', '/l1/answer', { otherId: 'l2', same: false })).status, 200);
   assert.deepEqual((await send('GET', '/l1')).body.asks, []);
 });
+
+const oneDrive = async (method, route = '') => {
+  const res = await fetch(`${base}/api/settings/onedrive${route}`, { method });
+  assert.equal(res.headers.get('cache-control'), 'no-store', `${method} ${route}`);
+  return { status: res.status, body: res.status === 204 ? null : await res.json() };
+};
+
+test('OneDrive: each state of the v28 shape, a sign-in that goes and one that fails, sync and disconnect', async () => {
+  const drive = mock.state.oneDrive;
+  assert.deepEqual((await oneDrive('GET')).body,
+    { state: 'not-connected', account: null, folder: null, notes: null, lastSyncedAt: null, trouble: null, signIn: null });
+  assert.equal((await oneDrive('POST', '/sync')).body.error, 'not-connected');
+
+  const signingIn = (await oneDrive('POST', '/connect')).body;
+  assert.equal(signingIn.state, 'signing-in');
+  assert.deepEqual(Object.keys(signingIn.signIn), ['userCode', 'address', 'expiresAt']);
+  assert.equal((await oneDrive('GET', '/connect')).body.state, 'signing-in');
+  drive.answer = 'refused';
+  assert.equal((await oneDrive('GET', '/connect')).body.trouble.code, 'sign-in-refused');
+
+  await oneDrive('POST', '/connect');
+  drive.answer = 'done';
+  const connected = (await oneDrive('GET', '/connect')).body;
+  assert.equal(connected.state, 'connected');
+  assert.deepEqual(connected.notes, { written: 0, waiting: 0 });
+  assert.equal(connected.trouble, null);
+  assert.equal((await oneDrive('POST', '/sync')).status, 202);
+  drive.connection.trouble = 'signed-out';
+  assert.equal((await oneDrive('POST', '/sync')).body.error, 'sign-in-needed');
+
+  assert.equal((await oneDrive('DELETE')).status, 204);
+  assert.equal((await oneDrive('GET')).body.state, 'not-connected');
+
+  drive.unreachable = true;
+  assert.equal((await oneDrive('POST', '/connect')).body.error, 'onedrive-unreachable');
+  drive.available = false;
+  assert.equal((await oneDrive('GET')).body.state, 'not-available');
+  for (const [method, route] of [['POST', '/connect'], ['GET', '/connect'], ['DELETE', ''], ['POST', '/sync']]) {
+    assert.equal((await oneDrive(method, route)).status, 404, `${method} ${route}`);
+  }
+});

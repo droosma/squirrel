@@ -55,6 +55,10 @@ export function createMockApi() {
   const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, webServed: true, researchFailures: 0, sourceFailures: 0, lookRefusal: null, itemFailures: 0, messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0, learnings: [], learningFailures: 0 };
   const now = () => new Date(state.clock += 1000).toISOString();
   Object.assign(state, {
+    // Contract v28. `available: false`: no client id. `connection`: null or { account, folder, written, waiting, lastSyncedAt, trouble }.
+    // `signIn`: the running sign-in. `answer`: what Microsoft says to the next GET of it: waiting, done, refused or expired.
+    // `failure`: the code of a failed sign-in. `unreachable`: Microsoft does not start a sign-in. `syncs`: the queued runs.
+    oneDrive: { available: true, connection: null, signIn: null, answer: 'waiting', failure: null, unreachable: false, syncs: 0 },
     // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
     // `restartDelayMs` for `restartMs`, like the host that stops and starts again.
     settings: {}, settingsFailure: null, restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0,
@@ -142,6 +146,64 @@ export function createMockApi() {
     if (Date.now() < setup.imports.endsAt) return send(res, 200, { state: 'running', items: null, users: null, message: null });
     setup.sessionEnded ||= setup.imports.result.state === 'done';
     return send(res, 200, setup.imports.result);
+  }
+
+  const ONEDRIVE_TROUBLE = {
+    'signed-out': 'Microsoft ended the sign-in. Connect OneDrive again.',
+    refused: 'Microsoft refuses the request. Connect OneDrive again.',
+    full: 'Your OneDrive is full. Make room; Squirrel tries again.',
+    busy: 'Microsoft asks to wait. Squirrel tries again.',
+    'out-of-reach': 'Microsoft cannot be reached. Squirrel tries again.',
+    'sign-in-refused': 'The sign-in was refused at Microsoft. Connect again.',
+    'sign-in-expired': 'The code ran out. Connect again.',
+  };
+
+  function oneDriveApi(req, res, url) {
+    const drive = state.oneDrive;
+    const reply = (status, body) => send(res, status, body, 'application/json', { 'cache-control': 'no-store' });
+    const error = (status, code, message) => reply(status, { error: code, message });
+    const shape = () => {
+      const empty = { state: 'not-available', account: null, folder: null, notes: null, lastSyncedAt: null, trouble: null, signIn: null };
+      if (!drive.available) return empty;
+      if (drive.signIn) return { ...empty, state: 'signing-in', signIn: drive.signIn };
+      const code = drive.failure ?? drive.connection?.trouble;
+      const trouble = code ? { code, message: ONEDRIVE_TROUBLE[code] } : null;
+      const connection = drive.connection;
+      if (!connection) return { ...empty, state: 'not-connected', trouble };
+      const { account, folder, written, waiting, lastSyncedAt } = connection;
+      return { ...empty, state: 'connected', account, folder, notes: { written, waiting }, lastSyncedAt, trouble };
+    };
+    const route = `${req.method} ${url.pathname.slice('/api/settings/onedrive'.length)}`;
+    if (route === 'GET ') return reply(200, shape());
+    if (!['POST /connect', 'GET /connect', 'DELETE ', 'POST /sync'].includes(route) || !drive.available) return error(404, 'not-found', 'No route.');
+    if (route === 'POST /connect') {
+      if (!drive.signIn) {
+        if (drive.unreachable) return error(502, 'onedrive-unreachable', 'Microsoft cannot be reached. Try again later.');
+        drive.failure = null;
+        drive.signIn = { userCode: 'ABCD-EFGH', address: 'https://www.microsoft.com/link', expiresAt: new Date(state.clock + 900_000).toISOString() };
+      }
+      return reply(200, shape());
+    }
+    if (route === 'GET /connect') {
+      if (drive.signIn && drive.answer !== 'waiting') {
+        drive.signIn = null;
+        if (drive.answer === 'done') {
+          drive.connection = { account: 'name@example.com', folder: null, written: 0, waiting: 0, lastSyncedAt: null, trouble: null };
+          drive.syncs += 1;
+        } else {
+          drive.failure = `sign-in-${drive.answer}`;
+        }
+      }
+      return reply(200, shape());
+    }
+    if (route === 'DELETE ') {
+      Object.assign(drive, { connection: null, signIn: null, failure: null });
+      return reply(204);
+    }
+    if (!drive.connection) return error(409, 'not-connected', 'OneDrive is not connected.');
+    if (['signed-out', 'refused'].includes(drive.connection.trouble)) return error(409, 'sign-in-needed', 'Connect OneDrive again first.');
+    drive.syncs += 1;
+    return reply(202, shape());
   }
 
   function settingsApi(req, res, url, body) {
@@ -500,6 +562,7 @@ export function createMockApi() {
     const id = decodeURIComponent(url.pathname.split('/')[3] ?? '');
     if (url.pathname === '/api/users' || url.pathname.startsWith('/api/users/')) return usersApi(req, res, url, body);
     if (['/api/settings', '/api/settings/check', '/api/settings/public-check'].includes(url.pathname)) return settingsApi(req, res, url, body);
+    if (url.pathname === '/api/settings/onedrive' || url.pathname.startsWith('/api/settings/onedrive/')) return oneDriveApi(req, res, url);
     if (url.pathname === '/api/update') return updateApi(req, res);
     if (url.pathname === '/api/export' || url.pathname === '/api/export/file') return exportApi(req, res, url, body);
     if (!state.tokensServed && url.pathname.startsWith('/api/tokens')) return send(res, 404, { error: 'not-found', message: 'No route.' }); // Cosmos/Functions host (D47)
