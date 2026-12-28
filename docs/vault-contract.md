@@ -1,0 +1,360 @@
+# Vault contract
+
+This is the contract for the notes that Squirrel writes to the OneDrive of a user, to open in Obsidian. Change it first, then the code. Self-hosted targets only (DESIGN.md D47). The routes are in `docs/capture-contract.md` ("What is new in v28"), the job is in `docs/pipeline-contract.md` ("Vault sync").
+
+The database is the source. Squirrel reads a note only to keep the text of the user. It never reads a note to change its own data: a change in Obsidian above the line is replaced at the next write.
+
+The format version is `1`. A change of the bytes that the same graph gives raises it, and each note is then written again.
+
+## Folder and notes
+
+The notes are in the folder of Squirrel in the OneDrive of the user (`Apps/Squirrel`). Each user gets only their own graph.
+
+| Folder | One note for | `squirrel` | Node |
+|---|---|---|---|
+| (top) `Squirrel.md` | The start page | `home` | `home` |
+| `Links` | Each item of the user, archived ones too | `link` | `link`, the item id |
+| `Learnings` | Each learning | `learning` | `learning`, the learning id |
+| `Topics` | Each topic with at least one link, in each state | `topic` | `topic`, the topic id |
+| `People` | Each creator | `creator` | `entity`, the entity id |
+| `Names` | Each other entity | `name` | `entity`, the entity id |
+
+- An entity gets a note only when it joins two links or made one.
+- Two entities with one name (names compared as "Names of notes" says) are one note, with the links of both. It is a creator when one of the two made a link. Its node is that of the creator, else of the oldest entity (`created_at`, then id). An entity that was merged into another one counts as that one.
+- Notes for research and asks are not written.
+- A note never moves: its folder and name are those of its first write, also when an entity of `Names` becomes a creator. Its properties and text follow the graph.
+
+## Bytes
+
+- UTF-8 without a byte order mark. Line ends are LF. The file ends with a line end.
+- The same graph gives the same bytes, in whatever order the store gives it. Each list has a defined order. "Ordinal" is `StringComparer.Ordinal`.
+- A note has no time of writing and no other value that changes without a change of the graph.
+
+## Names of notes
+
+The name of a note is its file name without `.md`. A link to it is `[[name]]`, never with a path and never with `|`. So one name exists once in the whole vault, not once in a folder.
+
+The name is made from the title of a link (`displayTitle`, else `title`, else `url`), the text of a learning, or the name of a topic or entity, in this order:
+
+1. Unicode form NFC. Each run of white space and line ends becomes one space. Control characters and lone surrogates are removed.
+2. `_vti_`, in any case, becomes `-vti-`.
+3. Each of `" * : < > ? / \ |` (OneDrive refuses them), each of `# ^ [ ]` and the backtick (they break a link in Obsidian), and each `%` that is next to another `%` becomes `-`.
+4. Spaces and dots at both ends and `~` at the start are removed.
+5. The name is cut to at most 110 UTF-16 code units and at most 200 bytes of UTF-8, never inside a character. Then spaces, dots and `-` at the end are removed.
+6. An empty name is `Untitled`.
+7. When the part before the first dot is `CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9` or `LPT0` to `LPT9`, in any case, a `-` follows that part.
+
+Two names are equal when they are equal without regard to case (`StringComparer.OrdinalIgnoreCase`). A name that is taken gets ` (2)`, then ` (3)`, and so on. `Squirrel` is taken by the start page. Names that notes have already are taken first. New notes then get names folder by folder (`Links`, `Learnings`, `Topics`, `People`, `Names`), and in a folder the oldest node first (`capturedAt` of a link, else `created_at`), then by id. When the folder has a file of this name that Squirrel did not write, the note takes the next number.
+
+**The first name stays.** When the title, text or name of a node changes, its note keeps its name, so that links and the text of the user stay in place. `aliases` then holds the present title, text or name (step 1 applied), when the name that it gives (steps 1 to 7, without a number) differs from the name of the note without its number. Else `aliases` is `[]`.
+
+A note that the user moves or renames is found by its id in OneDrive. Its new name is kept, and the other notes link to that name.
+
+## Properties
+
+- The properties are YAML between two lines `---`, at the start of the file, in the order of the examples.
+- Each property of the kind is written. A list with no entry is `[]`. A single value with nothing (`creator`, `url` of an entity, `original`) is left out.
+- A text value, and each link, is a double-quoted YAML scalar on one line: `\` and `"` get a `\` in front, and a character that YAML does not allow is `\uXXXX`. Obsidian asks for quotes around a link in a property.
+- `squirrel`, `kind`, `saved`, `doing` and numbers have no quotes. `saved` is the UTC date of `capturedAt`. `doing` is `true` when the user ticked the learning, else `false`; a tick in Obsidian does not reach Squirrel.
+- A list of links is sorted by name, ordinal.
+- **Tags** are as Obsidian accepts them: letters (with their marks), numbers, `_` and `/` stay; each run of other characters becomes one `-`, none at the start or end; a tag of numbers only gets `_` in front; an empty tag is left out. Each tag is written once, sorted ordinal. A tag has quotes only when YAML would not read it as text (it starts with a digit, or it is `true`, `false` or `null` in any case).
+
+**Each relation is also a link in the text.** It is not certain that the graph view draws a link that is only in a property.
+
+## Text
+
+The text follows the properties without an empty line. Its blocks have one empty line between them. A block with no entry is left out.
+
+| Kind | Blocks, in order |
+|---|---|
+| `link` | The note of the user on the item as a quote (`> `); the summary, else `Not read yet.`; `## It talks about` (the items that this one mentions); `## Found through` (the items that mention this one); `## What you can learn` (`- [[learning]]: why`); the extract kinds; `**Creator:**`; `**Topics:**`; `**Names:**` (the entities with a note, without the creator of this item) |
+| `learning` | `why`; `## How`; `## Who says it` (the original first, then by name; under a link its quote as `  > `, when there is one) |
+| `topic` | The digest; `## Links`; `## What they teach` (the learnings with a link in the topic, `- [[learning]] (n)`) |
+| `creator`, `name` | `## In your links` (the links that it made or that name it) |
+| `home` | `## What you hear most` (at most 10, `- [[learning]] (n)`); `## Newest links` (at most 10, by `capturedAt`, newest first, then by name); `## Topics` |
+
+- Lists of links are sorted by name, ordinal, unless the table says another order.
+- Lists of learnings in `## What you hear most` and `## What they teach` have the most heard first: by the number of real sources (`n`, capture contract v23 `sources`), then by the number of links, then by name.
+- `**Topics:**` and `**Names:**` hold their links with `, ` between them.
+
+**Extract kinds** (`ExtractKinds`) become a property and a section by their entry in the list. The property (`NoteProperty`) holds the texts of the entries as quoted values, after `names`; the section is `## <Label>` with `- text` (`- text: detail` with a detail) and the quote as `  > `. Kinds are in the order of the list, entries in the order of their `position`. A kind with no entry has no property and no section.
+
+**Text from pages, models and users** (the note, summary, `why`, `how`, quote, digest and extract entries) must break no link, no property and not the line. CR and CRLF become LF, a tab becomes a space, and other control characters are removed. Lines are trimmed at the end, and more than one empty line becomes one. Only the note and the summary keep their line ends; the others are one line. Then each `\`, backtick, `[`, `]`, `#`, `<`, `$` and `~`, and each `%` that is next to another `%`, gets a `\` in front. A line of only `-`, `=`, `*`, `_` and spaces gets a `\` in front.
+
+## The line
+
+```text
+%% Squirrel writes everything above this line. What you write below it stays. %%
+```
+
+A new note is its own part (properties and text, then one empty line), the line, an empty line, `## My notes` and an empty line.
+
+A write keeps everything from the start of the line to the end of the file, byte for byte, and replaces everything above it. The line is the first line of the file that equals the line above after spaces, tabs and CR are removed at both ends. So a text that the user adds above the line is lost, and a second copy of the line is text of the user.
+
+**The user wrote in a note** when, after the line, a line is neither empty nor `## My notes`.
+
+## States
+
+| State | When | What Squirrel does |
+|---|---|---|
+| `synced` | The note has the line | It keeps the part above the line up to date |
+| `yours` | The line is gone | It writes nothing and does not delete the note. It looks again when it next has something to write: with the line back, the note is `synced` |
+| `gone` | The node is gone (a deleted link or topic, a learning that joined another one, an entity that no longer gets a note) and the user wrote in the note | It adds one line, as the first line of the text, and does not write the note again |
+
+When the node is gone and the user did not write in the note, Squirrel deletes the note (OneDrive keeps it in its recycle bin). When the user deletes a note, Squirrel writes it again only after its node changes. A node that comes back makes its `gone` note `synced`.
+
+The added line of a `gone` note has its own empty line after it. `<word>` is `link`, `learning`, `topic` or `name` (also for a creator):
+
+```text
+> Squirrel no longer has this <word>. It keeps this note because you wrote in it.
+```
+
+## Examples
+
+One graph and each note that it gives. Tests use these blocks as golden files: a file is the lines in its block, each with LF.
+
+The graph, of one user:
+
+| Node | Values |
+|---|---|
+| Item `10000000-0000-4000-8000-000000000001` | `instagram`, `https://www.instagram.com/reel/EXAMPLE1/`, title `Aiden Johnston on rules that Claude cannot skip`, `capturedAt` `2026-12-19T10:00:00.000Z`, note `Try the hook idea.`, summary `A reel about an article on hooks in Claude Code.`, tags `ai-coding`, `claude code` |
+| Item `10000000-0000-4000-8000-000000000002` | `web`, `https://example.com/rethinking-claude-code`, title `Rethinking Claude Code best practices`, `capturedAt` `2026-12-19T09:00:00.000Z`, no note, summary `The author moves rules from the instructions into hooks.`, tags `ai-coding` |
+| Edge `mentions` | Item 1 to item 2 |
+| Learning `20000000-0000-4000-8000-000000000001` | `Enforce hard rules with deterministic mechanisms`; why `A written instruction can be forgotten; a hook cannot.`; how `Add a deny rule or a Stop hook that runs the check.`; not ticked; sources: item 2 (original, quote `If a rule must always hold, make it a hook.`) and item 1 (no quote) |
+| Topic `30000000-0000-4000-8000-000000000001` | `agentic-os`, digest `How to set up the place that an agent works in.`, items 1 and 2 |
+| Entity `40000000-0000-4000-8000-000000000001` | `person`, `Aiden Johnston`, no URL, `created-by` of item 1 |
+| Entity `40000000-0000-4000-8000-000000000002` | `project`, `Claude Code`, `https://github.com/anthropics/claude-code`, named by items 1 and 2 |
+
+### `Links/Aiden Johnston on rules that Claude cannot skip.md`
+
+```markdown
+---
+squirrel: link
+title: "Aiden Johnston on rules that Claude cannot skip"
+url: "https://www.instagram.com/reel/EXAMPLE1/"
+kind: instagram
+creator: "[[Aiden Johnston]]"
+talks_about: ["[[Rethinking Claude Code best practices]]"]
+found_through: []
+topics: ["[[agentic-os]]"]
+learnings: ["[[Enforce hard rules with deterministic mechanisms]]"]
+names: ["[[Claude Code]]"]
+saved: 2026-12-19
+tags: [ai-coding, claude-code]
+aliases: []
+squirrel_id: "10000000-0000-4000-8000-000000000001"
+---
+> Try the hook idea.
+
+A reel about an article on hooks in Claude Code.
+
+## It talks about
+- [[Rethinking Claude Code best practices]]
+
+## What you can learn
+- [[Enforce hard rules with deterministic mechanisms]]: A written instruction can be forgotten; a hook cannot.
+
+**Creator:** [[Aiden Johnston]]
+
+**Topics:** [[agentic-os]]
+
+**Names:** [[Claude Code]]
+
+%% Squirrel writes everything above this line. What you write below it stays. %%
+
+## My notes
+
+```
+
+### `Links/Rethinking Claude Code best practices.md`
+
+```markdown
+---
+squirrel: link
+title: "Rethinking Claude Code best practices"
+url: "https://example.com/rethinking-claude-code"
+kind: web
+talks_about: []
+found_through: ["[[Aiden Johnston on rules that Claude cannot skip]]"]
+topics: ["[[agentic-os]]"]
+learnings: ["[[Enforce hard rules with deterministic mechanisms]]"]
+names: ["[[Claude Code]]"]
+saved: 2026-12-19
+tags: [ai-coding]
+aliases: []
+squirrel_id: "10000000-0000-4000-8000-000000000002"
+---
+The author moves rules from the instructions into hooks.
+
+## Found through
+- [[Aiden Johnston on rules that Claude cannot skip]]
+
+## What you can learn
+- [[Enforce hard rules with deterministic mechanisms]]: A written instruction can be forgotten; a hook cannot.
+
+**Topics:** [[agentic-os]]
+
+**Names:** [[Claude Code]]
+
+%% Squirrel writes everything above this line. What you write below it stays. %%
+
+## My notes
+
+```
+
+### `Learnings/Enforce hard rules with deterministic mechanisms.md`
+
+```markdown
+---
+squirrel: learning
+original: "[[Rethinking Claude Code best practices]]"
+said_by: ["[[Aiden Johnston on rules that Claude cannot skip]]", "[[Rethinking Claude Code best practices]]"]
+links: 2
+doing: false
+aliases: []
+squirrel_id: "20000000-0000-4000-8000-000000000001"
+---
+A written instruction can be forgotten; a hook cannot.
+
+## How
+Add a deny rule or a Stop hook that runs the check.
+
+## Who says it
+- [[Rethinking Claude Code best practices]]
+  > If a rule must always hold, make it a hook.
+- [[Aiden Johnston on rules that Claude cannot skip]]
+
+%% Squirrel writes everything above this line. What you write below it stays. %%
+
+## My notes
+
+```
+
+### `Topics/agentic-os.md`
+
+```markdown
+---
+squirrel: topic
+links: 2
+aliases: []
+squirrel_id: "30000000-0000-4000-8000-000000000001"
+---
+How to set up the place that an agent works in.
+
+## Links
+- [[Aiden Johnston on rules that Claude cannot skip]]
+- [[Rethinking Claude Code best practices]]
+
+## What they teach
+- [[Enforce hard rules with deterministic mechanisms]] (1)
+
+%% Squirrel writes everything above this line. What you write below it stays. %%
+
+## My notes
+
+```
+
+### `People/Aiden Johnston.md`
+
+```markdown
+---
+squirrel: creator
+kind: person
+in_links: ["[[Aiden Johnston on rules that Claude cannot skip]]"]
+aliases: []
+squirrel_id: "40000000-0000-4000-8000-000000000001"
+---
+## In your links
+- [[Aiden Johnston on rules that Claude cannot skip]]
+
+%% Squirrel writes everything above this line. What you write below it stays. %%
+
+## My notes
+
+```
+
+### `Names/Claude Code.md`
+
+```markdown
+---
+squirrel: name
+kind: project
+in_links: ["[[Aiden Johnston on rules that Claude cannot skip]]", "[[Rethinking Claude Code best practices]]"]
+url: "https://github.com/anthropics/claude-code"
+aliases: []
+squirrel_id: "40000000-0000-4000-8000-000000000002"
+---
+## In your links
+- [[Aiden Johnston on rules that Claude cannot skip]]
+- [[Rethinking Claude Code best practices]]
+
+%% Squirrel writes everything above this line. What you write below it stays. %%
+
+## My notes
+
+```
+
+### `Squirrel.md`
+
+```markdown
+---
+squirrel: home
+links: 2
+learnings: 1
+---
+## What you hear most
+- [[Enforce hard rules with deterministic mechanisms]] (1)
+
+## Newest links
+- [[Aiden Johnston on rules that Claude cannot skip]]
+- [[Rethinking Claude Code best practices]]
+
+## Topics
+- [[agentic-os]]
+
+%% Squirrel writes everything above this line. What you write below it stays. %%
+
+## My notes
+
+```
+
+### A `gone` note
+
+The user wrote `This changed how I set up my repository.` in the note of item 2, and then deleted the item in Squirrel. Only the line after the properties is new:
+
+```markdown
+---
+squirrel: link
+title: "Rethinking Claude Code best practices"
+url: "https://example.com/rethinking-claude-code"
+kind: web
+talks_about: []
+found_through: ["[[Aiden Johnston on rules that Claude cannot skip]]"]
+topics: ["[[agentic-os]]"]
+learnings: ["[[Enforce hard rules with deterministic mechanisms]]"]
+names: ["[[Claude Code]]"]
+saved: 2026-12-19
+tags: [ai-coding]
+aliases: []
+squirrel_id: "10000000-0000-4000-8000-000000000002"
+---
+> Squirrel no longer has this link. It keeps this note because you wrote in it.
+
+The author moves rules from the instructions into hooks.
+
+## Found through
+- [[Aiden Johnston on rules that Claude cannot skip]]
+
+## What you can learn
+- [[Enforce hard rules with deterministic mechanisms]]: A written instruction can be forgotten; a hook cannot.
+
+**Topics:** [[agentic-os]]
+
+**Names:** [[Claude Code]]
+
+%% Squirrel writes everything above this line. What you write below it stays. %%
+
+## My notes
+
+This changed how I set up my repository.
+```

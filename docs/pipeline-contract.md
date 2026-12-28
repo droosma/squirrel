@@ -750,6 +750,32 @@ Checks in code, for every kind, also `facts`: `text`, `detail` and `quote` are c
 
 **Failure.** A usage limit and a login failure give `blocked-quota` and `blocked-auth`. Another error of one call keeps the earlier entries of that kind, the other kinds still run, and the step ends `done` with `error`. The step result has `entries`, `calls` and, on an error, `error`.
 
+## Vault sync
+
+The job kind `vault-sync` keeps the notes of `docs/vault-contract.md` in the OneDrive of a connected user up to date. Self-hosted targets only (D47). The connection and its routes: capture contract v28. It is one job per user:
+
+```json
+{ "itemId": "<provider>:<userId>", "reason": "vault-sync", "kind": "vault-sync", "lane": "knowledge" }
+```
+
+It is a kind job: it has no item, no step history and no follow-up. It makes no model call.
+
+**When.** A worker that serves lane `knowledge` queues it every 5 minutes for each connected user whose graph or format version changed since the last run that ended with nothing left to write, and for a user whose last run left something: a link that is held back, a note that changed twice, or `full`, `busy` or `out-of-reach`. A finished sign-in and `POST /api/settings/onedrive/sync` queue it too. A user has at most one waiting job.
+
+**Run.** Without a connection, or with `signed-out` or `refused`, complete the job and do no work. Else read the graph of the user (only that user's), make the notes (`VaultWriter`), and write each note whose part above the line differs from the one that was written last. A run with no note to write makes no request to Microsoft.
+
+- A run writes at most 200 notes, then queues the next run. So a long first fill lets other jobs pass, and a restart goes on where it was. No note is made twice.
+- The first fill writes links and their learnings first, newest first.
+- A new link waits until the step `learnings` is done for it or its status is final, and at most 15 minutes after `receivedAt`.
+- For each note Squirrel stores its node, name, OneDrive id, ETag, the hash of the written part, the format version and the state. It stores the hash before the upload, so a write whose answer is lost is recognised later and not repeated as a new note.
+- An existing note is written with `If-Match`. When OneDrive says that it changed: read it, merge as the vault contract says, and write with the new ETag. When it changed again, the next run does this note.
+- When the note is not there (the user deleted it), write it again only when its node changed since the last write.
+- For a node that is gone, read the note: delete it (with `If-Match`) when the user did not write in it, else write it as `gone`.
+
+**Failure.** `signed-out` and `refused` stop the runs of the user until a new sign-in. `full`, `busy` (not before the time that Microsoft gave) and `out-of-reach` are tried again by a later run. Each of these completes the job, stores the trouble and counts no attempt. A run that ends without one clears the trouble. Another error follows "Worker rules": retry with back-off, then poison. No failure changes an item or stops another job. No token, code or download address is in a log, a trace, an error or a note.
+
+**Delete a user** also deletes the connection, the list of written notes and the `vault-sync` job of the user. The notes stay in their OneDrive. An export holds the list of written notes and never the connection.
+
 ## Delete a user (D116)
 
 Port `IUserDataStore` in Core: one operation, `DeleteAll(owner)`. Self-hosted targets only (D47). Every adapter passes the shared suite `UserDataStoreContract`.

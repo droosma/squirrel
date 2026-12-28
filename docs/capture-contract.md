@@ -1,10 +1,79 @@
-# Capture contract v27
+# Capture contract v28
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v28
+
+v28 adds the connection to the OneDrive of a user, for the notes of `docs/vault-contract.md`: the routes under `/api/settings/onedrive`. It is additive: no field, status or route of v27 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only: the Azure host maps none of these routes (D47).
+
+These routes are for each user with access, not only for an admin, and each one reads and changes only the connection of the caller. "Authentication and authorization" applies, with its request checks. No route takes a body. No answer holds a token. Each answer has `Cache-Control: no-store`.
+
+The configuration key `OneDrive:ClientId` names the app at Microsoft. Without it, `GET /api/settings/onedrive` answers `not-available`, and the other routes answer 404 `not-found`.
+
+### The OneDrive shape (v28)
+
+```json
+{ "state": "connected", "account": "name@example.com", "folder": "Apps/Squirrel",
+  "notes": { "written": 318, "waiting": 0 }, "lastSyncedAt": "2026-12-27T14:05:00.000Z",
+  "trouble": null, "signIn": null }
+```
+
+| Field | Meaning |
+|---|---|
+| `state` | `not-available` (no client id), `not-connected`, `signing-in` or `connected`. |
+| `account` | The name of the Microsoft account, or `""` when Microsoft gives none. Null unless `connected`. |
+| `folder` | The folder of Squirrel in that OneDrive, as Microsoft names it. Null when it is not known. |
+| `notes` | `written`: the notes that Squirrel wrote and that it still keeps. `waiting`: the notes that the last run found to write and did not write yet. Null unless `connected`. |
+| `lastSyncedAt` | When the last run ended with nothing left to write. Null before that. |
+| `trouble` | Null, or `{ "code": "<code>", "message": "<words>" }`. Clients show `message` as text. |
+| `signIn` | Null unless `signing-in`: `{ "userCode": "ABCD-EFGH", "address": "https://…", "expiresAt": "…" }`. The user enters `userCode` at `address`. The device code itself is never returned. |
+
+| `trouble.code` | `state` | Meaning | What helps |
+|---|---|---|---|
+| `signed-out` | `connected` | Microsoft ended the sign-in, or the stored token cannot be read | Connect again |
+| `refused` | `connected` | Microsoft refuses the request | Connect again |
+| `full` | `connected` | The OneDrive is full | Make room; Squirrel tries again |
+| `busy` | `connected` | Microsoft asks to wait | Nothing; Squirrel tries again |
+| `out-of-reach` | `connected` | Microsoft cannot be reached | Nothing; Squirrel tries again |
+| `sign-in-refused` | `not-connected` or `connected` | The user refused at Microsoft | Connect again |
+| `sign-in-expired` | `not-connected` or `connected` | The code ran out | Connect again |
+
+### GET /api/settings/onedrive (v28)
+
+200 with the OneDrive shape. It makes no call to Microsoft.
+
+### POST /api/settings/onedrive/connect (v28)
+
+Starts a sign-in with a device code. One sign-in runs at a time for each user: while one runs, the answer holds its code. A connected user can sign in again; the present connection stays until the new sign-in is done. The host keeps a sign-in in memory, so a restart ends it.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | A sign-in runs | the OneDrive shape with `state` `signing-in` |
+| 502 | Microsoft cannot be reached or refuses to start | `onedrive-unreachable` |
+
+### GET /api/settings/onedrive/connect (v28)
+
+The page calls this while a sign-in runs. The host asks Microsoft no more often than Microsoft allows; a call in between answers from memory. 200 with the OneDrive shape: `signing-in` while the user is not done, `connected` when the sign-in is done, else the state from before with `sign-in-refused` or `sign-in-expired`. Without a sign-in it answers as `GET /api/settings/onedrive`. When the sign-in is done, a run is queued.
+
+A sign-in to the account of before goes on with its notes. A sign-in to another account forgets the list of written notes and writes all notes to that OneDrive.
+
+### DELETE /api/settings/onedrive (v28)
+
+Forgets the token, ends a sign-in and stops the runs. The notes stay in the OneDrive, and Squirrel keeps their list for a new sign-in to the same account. 204, also when there was no connection.
+
+### POST /api/settings/onedrive/sync (v28)
+
+"Write now": queues a run.
+
+| Status | When | Body |
+|---|---|---|
+| 202 | A run is queued or waits already | the OneDrive shape |
+| 409 | No connection | `not-connected` |
+| 409 | `trouble` is `signed-out` or `refused` | `sign-in-needed` |
 
 ## What is new in v27
 
