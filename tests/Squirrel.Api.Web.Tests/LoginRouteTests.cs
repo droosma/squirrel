@@ -294,6 +294,24 @@ public sealed class LoginRouteTests : LoginHost
         Assert.Null(await store.FindAsync("github", "80", Both, default));
     }
 
+    [Fact]
+    public async Task A_refusal_for_the_accounts_while_Microsoft_is_added_goes_back_with_the_value_to_choose()
+    {
+        var host = Host(configure: services => services.Configure<OpenIdConnectOptions>("aad", options =>
+            options.Configuration = new OpenIdConnectConfiguration { AuthorizationEndpoint = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize" }));
+        await Reload(host);
+        await AddLogin(host, "github", "77");
+        var me = await SignInAtGitHub(host);
+        Assert.Equal(HttpStatusCode.NoContent, (await me.DeleteAsync("/api/logins/aad")).StatusCode);
+        var challenge = await me.GetAsync(await Ticket(me, "aad"));
+        var state = QueryHelpers.ParseQuery(challenge.Headers.Location!.Query)["state"].ToString();
+
+        var refused = await me.GetAsync(
+            $"/signin-oidc?error=unauthorized_client&error_description=AADSTS9002346%3A+refused&state={Uri.EscapeDataString(state)}");
+
+        Assert.Equal("/settings.html?login=failed&signin=microsoft-personal#logins", refused.Headers.Location!.OriginalString);
+    }
+
     [Theory]
     [InlineData(UserStatus.Blocked)]
     [InlineData(UserStatus.Declined)]
