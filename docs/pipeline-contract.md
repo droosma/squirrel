@@ -407,6 +407,17 @@ The **handler version** of a step with prompt files is 1, plus one for each time
 
 `Prompts/versions.json` holds the version and a hash of each file. A test fails when a prompt changed and its version did not go up.
 
+### Try a prompt (`squirrel-try`)
+
+`Squirrel.Worker try` runs `summarise`, `distil`, `articles` or `learnings` with the real handler on saved items (deploy/proxmox/README.md "Try a prompt"). It changes nothing:
+
+- It sets `Postgres:ReadOnly` = `true`. The PostgreSQL adapter then opens each connection with `default_transaction_read_only`, so the database refuses every write. The learning store then does not repair ("Learnings").
+- The handler gets stores that pass on a read, keep the writes of the step in memory, and throw for every other write. The facts of `learnings` ("Extracts") are part of its result and of `--against stored`.
+- It starts no host: no job, no heartbeat, no migration and no log.
+- Before each call to Claude Code it waits until the lanes of the worker are empty. It makes one call at a time and at most 200 calls in one command.
+- SIGINT stops it with exit code 130, also at its question. It first shows the finished runs and writes the `--json` file.
+- A replaced prompt file applies only to this process.
+
 ## Step results and history (D51)
 
 Each step result has the fields in the client contract ("Step results"), including `runId` and `configHash`.
@@ -630,7 +641,7 @@ Each operation answers null (a list: empty) for an id of another owner.
 - Two entries of one call never go to one learning: the first keeps it, the second makes a new one.
 - The `asked` pairs with this `reason_item_id` are removed first. An entry with an `AskId` then stores an `asked` pair of its learning and `AskId`, with `AskReason` as `differs`. No pair is stored when the two are one learning, when `AskId` is gone or of another owner, when the pair exists, or when one of the two has 5 open questions.
 
-**Delete.** A deleted item takes its sources with it, in the same transaction its learnings get new words, and a learning with no source is deleted, with its pairs. The `asked` pairs with that `reason_item_id` are removed. "Delete a user" deletes all three tables of the user. The previous release does not know these tables: a delete there removes only the sources of the item. So each call of the PostgreSQL adapter first repairs the learnings of the owner: it removes the `asked` pairs of items that are gone, sets the words again of each learning whose `text_item_id` is no longer a source, and deletes each learning with no source.
+**Delete.** A deleted item takes its sources with it, in the same transaction its learnings get new words, and a learning with no source is deleted, with its pairs. The `asked` pairs with that `reason_item_id` are removed. "Delete a user" deletes all three tables of the user. The previous release does not know these tables: a delete there removes only the sources of the item. So each call of the PostgreSQL adapter first repairs the learnings of the owner: it removes the `asked` pairs of items that are gone, sets the words again of each learning whose `text_item_id` is no longer a source, and deletes each learning with no source. With `Postgres:ReadOnly` = `true` ("Try a prompt") a call only reads and does not repair.
 
 ### Whose words, links and known
 

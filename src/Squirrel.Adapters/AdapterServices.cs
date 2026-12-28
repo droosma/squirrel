@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
 using Squirrel.Adapters.Postgres;
 using Squirrel.Core;
 
@@ -12,6 +13,8 @@ namespace Squirrel.Adapters;
 /// <summary>The configuration-selected adapters (D28). The web host and the worker use the same keys.</summary>
 public static class AdapterServices
 {
+    private static bool IsReadOnly(IConfiguration config) => config["Postgres:ReadOnly"] == "true";
+
     /// <summary>
     /// Store:Provider = InMemory | Cosmos | Postgres; Queue:Provider = InMemory | StorageQueue | Postgres. Postgres uses Postgres:ConnectionString.
     /// Registers ICaptureStore, IProcessingQueue and, for InMemory and Postgres, IContentStore, IStepStore, IKnowledgeStore, IHeartbeatStore and IAccessTokenStore.
@@ -31,6 +34,10 @@ public static class AdapterServices
         if (config["Store:Provider"] == "Postgres" || config["Queue:Provider"] == "Postgres")
         {
             var connectionString = AdapterConfiguration.Required(config, "Postgres:ConnectionString");
+            if (IsReadOnly(config))
+            {
+                connectionString = new NpgsqlConnectionStringBuilder(connectionString) { Options = "-c default_transaction_read_only=on" }.ConnectionString;
+            }
             services.AddDbContextFactory<SquirrelDbContext>(options => SquirrelDbContext.Configure(options, connectionString));
         }
 
@@ -79,7 +86,7 @@ public static class AdapterServices
                 services.AddSingleton<IRecallStore, PostgresRecallStore>();
                 services.AddSingleton<IExtractStore, PostgresExtractStore>();
                 services.AddSingleton<ILearningStore>(sp => new PostgresLearningStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
-                    sp.GetService<TimeProvider>() ?? TimeProvider.System));
+                    sp.GetService<TimeProvider>() ?? TimeProvider.System, IsReadOnly(config)));
                 services.AddSingleton<IReadingQueueStore>(sp => new PostgresReadingQueueStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
                     sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<IAskStore>(sp => new PostgresAskStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),

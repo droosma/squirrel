@@ -53,6 +53,8 @@ public sealed partial class PromptFile
 
     private static readonly Lazy<IReadOnlyDictionary<string, PromptFile>> Embedded = new(() => Read(EmbeddedFiles()));
 
+    private static readonly AsyncLocal<PromptFile?> Replaced = new();
+
     private readonly string system;
     private readonly string request;
 
@@ -86,7 +88,25 @@ public sealed partial class PromptFile
     public static IReadOnlyDictionary<string, PromptFile> LoadAll() => Embedded.Value;
 
     public static PromptFile Load(string name) =>
-        LoadAll().TryGetValue(name, out var file) ? file : throw Fault(name, "there is no such prompt file");
+        Replaced.Value is { } other && other.Name == name ? other
+        : LoadAll().TryGetValue(name, out var file) ? file : throw Fault(name, "there is no such prompt file");
+
+    public static IDisposable Replace(string name, string content)
+    {
+        var call = Array.Find(Calls, c => c.Name == name);
+        if (call.Name is null)
+        {
+            throw Fault(name, "there is no such prompt file");
+        }
+
+        Replaced.Value = Parse(name, content, call.Values.ToDictionary(v => v.Item1, v => v.Item2.ToString(CultureInfo.InvariantCulture)), call.PerCall);
+        return new Restore();
+    }
+
+    private sealed class Restore : IDisposable
+    {
+        public void Dispose() => Replaced.Value = null;
+    }
 
     /// <summary>The version of a step: 1, plus one for each time the version of one of its files went up.</summary>
     public static string HandlerVersion(params PromptFile[] files) => (1 + files.Sum(f => f.Version - 1)).ToString(CultureInfo.InvariantCulture);

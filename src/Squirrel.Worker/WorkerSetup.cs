@@ -124,12 +124,9 @@ public static class WorkerSetup
             });
             services.AddSingleton<IHandler>(sp =>
             {
-                var time = sp.GetRequiredService<TimeProvider>();
-                var search = new HttpClient(GenericHttpFetch.CreateHttpHandler(fetch)) { Timeout = Timeout.InfiniteTimeSpan };
-                return new ArticleFind(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<GenericHttpFetch>(),
-                    new PodcastHttp(new HttpClient(GenericHttpFetch.CreateHttpHandler(fetch)) { Timeout = Timeout.InfiniteTimeSpan }, fetch),
-                    new HackerNewsSearch(search, time, sp.GetRequiredService<ILogger<HackerNewsSearch>>(), newestFirst: true),
-                    sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<ClaudeOptions>(), time, sp.GetRequiredService<ILogger<ArticleFind>>());
+                return CreateArticleFind(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<GenericHttpFetch>(),
+                    () => GenericHttpFetch.CreateHttpHandler(fetch), fetch, sp.GetRequiredService<IContentStore>(),
+                    sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILoggerFactory>());
             });
             var found = config.GetSection("Found").Get<FoundOptions>() ?? new FoundOptions();
             services.AddSingleton<IHandler>(sp => new FoundItems(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
@@ -191,6 +188,13 @@ public static class WorkerSetup
             config, ChildUser.Claude, ChildUser.ClaudeRunner, sp.GetRequiredService<ILogger<ServerSettingsReport>>()));
         services.AddHostedService<HeartbeatWriter>();
     }
+
+    internal static ArticleFind CreateArticleFind(IClaudeCli cli, GenericHttpFetch pages, Func<HttpMessageHandler> web, FetchOptions fetch, IContentStore content,
+        ClaudeOptions claude, TimeProvider time, ILoggerFactory loggers) =>
+        new(cli, pages, new PodcastHttp(new HttpClient(web()) { Timeout = Timeout.InfiniteTimeSpan }, fetch),
+            new HackerNewsSearch(new HttpClient(web()) { Timeout = Timeout.InfiniteTimeSpan }, time,
+                loggers.CreateLogger<HackerNewsSearch>(), newestFirst: true),
+            content, claude, time, loggers.CreateLogger<ArticleFind>());
 
     /// <summary>The <c>YouTube:*</c> keys that are now <c>Media:*</c> keys and are set in the configuration.</summary>
     private static List<string> LegacyMediaKeys(IConfiguration config)
