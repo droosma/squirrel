@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-
 namespace Squirrel.Core;
 
 /// <summary>
@@ -34,17 +32,43 @@ public sealed record OwnerScope(ItemOwner Owner, bool IncludeUnowned);
 /// <summary>
 /// Who the instance owner is (D99): the setting Auth:Owner ("provider:userId"), falling back to
 /// Knowledge:Owner. One rule for the web host, the Functions host and the worker; the store does not decide.
+/// The setting names a login, and the instance owner is the user that it stands for (capture contract v29,
+/// "The instance owner"). A host with user logins keeps that user current with <see cref="FollowAsync"/>.
 /// </summary>
 public sealed class OwnerPolicy(ItemOwner? instanceOwner)
 {
-    // A reference, so a read never sees a half-written owner.
-    private volatile StrongBox<ItemOwner?> current = new(instanceOwner);
+    /// <summary>The time between two reads of the user that the setting stands for.</summary>
+    public static readonly TimeSpan FollowInterval = TimeSpan.FromSeconds(5);
+
+    private sealed record State(ItemOwner? Setting, ItemOwner? User);
+
+    private volatile State current = new(instanceOwner, instanceOwner);
+
+    /// <summary>The login that the setting names.</summary>
+    public ItemOwner? Setting => current.Setting;
 
     /// <summary>The instance owner, or null when neither setting is set: then items with no owner are visible to nobody (D98).</summary>
-    public ItemOwner? InstanceOwner => current.Value;
+    public ItemOwner? InstanceOwner => current.User;
 
     /// <summary>The first admin of this server became the instance owner (D127): counts at once, without a restart.</summary>
-    public void Claim(ItemOwner owner) => current = new(owner);
+    public void Claim(ItemOwner owner) => current = new(owner, owner);
+
+    /// <summary>
+    /// Reads the user that the login of the setting points to, removed or not. A login that is not stored stands for itself.
+    /// A failed read throws and keeps the last known owner.
+    /// </summary>
+    public async Task FollowAsync(IUserLogins logins, CancellationToken cancellationToken)
+    {
+        var before = current;
+        if (before.Setting is not { } setting)
+        {
+            return;
+        }
+
+        var login = await logins.StoredAsync(setting.Provider, setting.UserId, cancellationToken);
+        // A claim during the read wins.
+        Interlocked.CompareExchange(ref current, new State(setting, login?.User ?? setting), before);
+    }
 
     /// <summary>Auth:Owner wins when it parses; else Knowledge:Owner. Null when neither setting parses.</summary>
     public static OwnerPolicy FromConfiguration(string? authOwner, string? knowledgeOwner) =>

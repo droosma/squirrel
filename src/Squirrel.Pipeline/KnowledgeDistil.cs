@@ -13,7 +13,7 @@ namespace Squirrel.Pipeline;
 /// and a second small call only when known entities are candidates for an extracted one. Every model string is validated before it is stored.
 /// An auth failure gives blocked-auth, a usage limit gives blocked-quota; both come before any write. Any other CLI failure throws, so the worker retries.
 /// </summary>
-public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore knowledge, KnowledgeOwner instanceOwner, ClaudeOptions options,
+public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore knowledge, FallbackOwner instanceOwner, ClaudeOptions options,
     IResearchStore research, IProcessingQueue queue, ILogger<KnowledgeDistil> log) : IHandler
 {
     /// <summary>The page text goes to the model cut to this many characters.</summary>
@@ -106,7 +106,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
         var item = context.Item;
-        var owner = instanceOwner.For(item);
+        var owner = instanceOwner.Current.For(item);
         var text = context.Text ?? throw new InvalidOperationException("The distil step needs extracted text.");
         var summary = context.Summary ?? item.Summary ?? throw new InvalidOperationException("The distil step needs a summary.");
         var topics = await knowledge.ListTopicsAsync(owner, null, cancellationToken);
@@ -178,7 +178,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
         }
 
         // A merge of users can have moved the item: write for the owner that it has now, with the topics of that one.
-        if (instanceOwner.For(hold.Owner) is var held && held != owner)
+        if (instanceOwner.Current.For(hold.Owner) is var held && held != owner)
         {
             (owner, topics) = (held, await knowledge.ListTopicsAsync(held, null, cancellationToken));
         }

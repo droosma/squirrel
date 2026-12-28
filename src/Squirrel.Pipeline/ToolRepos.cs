@@ -12,7 +12,7 @@ namespace Squirrel.Pipeline;
 /// uncertain one is a <c>guess</c> and is never stored as confirmed. A GitHub error ends the step as done with <c>error</c>; an auth failure gives
 /// blocked-auth and a usage limit gives blocked-quota, both before any write.
 /// </summary>
-public sealed class ToolRepos(IClaudeCli cli, IGitHubClient github, RepoCandidates candidates, IKnowledgeStore knowledge, KnowledgeOwner instanceOwner, ClaudeOptions options) : IHandler
+public sealed class ToolRepos(IClaudeCli cli, IGitHubClient github, RepoCandidates candidates, IKnowledgeStore knowledge, FallbackOwner instanceOwner, ClaudeOptions options) : IHandler
 {
     /// <summary>A choice at or above this confidence is <c>confirmed</c>.</summary>
     public const double ConfirmThreshold = 0.8;
@@ -103,7 +103,7 @@ public sealed class ToolRepos(IClaudeCli cli, IGitHubClient github, RepoCandidat
 
         // Held over the writes: a merge of users can have moved the item, and the writes are for the owner that it has now.
         await using var hold = await knowledge.HoldItemAsync(item.Id, cancellationToken);
-        var owner = instanceOwner.For(hold is null ? item.Owner : hold.Owner);
+        var owner = instanceOwner.Current.For(hold is null ? item.Owner : hold.Owner);
         var results = new JsonArray();
         for (var i = 0; i < tools.Count; i++)
         {

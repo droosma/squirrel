@@ -322,6 +322,140 @@ public sealed class UsersTests : IDisposable
         Assert.Equal(2, (await Stored()).Count);
     }
 
+    private static readonly ItemOwner Account = new("github", "583231");
+    private static readonly ItemOwner Person = new("aad", "tid:oid");
+    private static readonly IReadOnlySet<string> Providers = new HashSet<string> { "github", "aad" };
+
+    private IUserLogins Logins => host.Services.GetRequiredService<IUserLogins>();
+
+    /// <summary>A Microsoft user who added the GitHub account as a second login.</summary>
+    private async Task AddPersonAsync(UserStatus status = UserStatus.Active)
+    {
+        await host.Services.GetRequiredService<IUserStore>().AddAsync(
+            new AppUser(Person.Provider, Person.UserId, "person", null, UserRole.User, status, DateTimeOffset.UtcNow), default);
+        Assert.Equal(LoginChange.Done, await Logins.AddAsync(
+            new UserLogin(Account.Provider, Account.UserId, Person, "octocat", DateTimeOffset.UtcNow, false), default));
+    }
+
+    [Theory]
+    [InlineData(UserStatus.Active, "active")]
+    [InlineData(UserStatus.Declined, "active")]
+    [InlineData(UserStatus.Blocked, "blocked")]
+    public async Task An_added_login_of_a_user_is_that_user(UserStatus status, string after)
+    {
+        await AddPersonAsync(status);
+
+        var (code, body) = await Send("POST", "/api/users", Admin, """{"login":"octocat"}""");
+
+        Assert.Equal(HttpStatusCode.OK, code);
+        var user = JsonDocument.Parse(body).RootElement;
+        Assert.Equal(("aad", "tid:oid", after), (user.GetProperty("provider").GetString(), user.GetProperty("userId").GetString(),
+            user.GetProperty("status").GetString()));
+        Assert.Equal(3, (await Stored()).Count);
+    }
+
+    [Fact]
+    public async Task A_removed_first_login_is_not_added_again()
+    {
+        await Send("POST", "/api/users", Admin, """{"login":"octocat"}""");
+        await Logins.AddAsync(new UserLogin("aad", "tid:oid", Account, null, DateTimeOffset.UtcNow, false), default);
+        Assert.Equal(LoginChange.Done, await Logins.RemoveAsync(Account, "github", Providers, default));
+        await host.Services.GetRequiredService<IUserStore>().SetStatusAsync("github", "583231", UserStatus.Declined, default);
+
+        var (code, body) = await Send("POST", "/api/users", Admin, """{"login":"octocat"}""");
+
+        Assert.Equal(HttpStatusCode.Conflict, code);
+        Assert.Equal("login-removed", Error(body));
+        Assert.Equal(UserStatus.Declined, (await Stored()).Single(u => u.UserId == "583231").Status);
+        Assert.True((await Logins.StoredAsync("github", "583231", default))!.Removed);
+    }
+
+    [Fact]
+    public async Task A_removed_second_login_becomes_a_new_user()
+    {
+        await AddPersonAsync();
+        Assert.Equal(LoginChange.Done, await Logins.RemoveAsync(Person, "github", Providers, default));
+
+        var (code, _) = await Send("POST", "/api/users", Admin, """{"login":"octocat"}""");
+
+        Assert.Equal(HttpStatusCode.Created, code);
+        var login = (await Logins.StoredAsync("github", "583231", default))!;
+        Assert.Equal((Account, false), (login.User, login.Removed));
+        Assert.NotNull(login.SessionsEndedAt);
+        Assert.Equal(HttpStatusCode.OK, (await Send("GET", "/api/captures", "github:583231")).Status);
+    }
+
+    [Fact]
+    public async Task A_held_login_of_the_instance_owner_is_not_added()
+    {
+        using var held = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Auth:Owner", "github:583231");
+            builder.ConfigureTestServices(services => services.AddSingleton<IGitHubUsers>(gitHub));
+        });
+        using var caller = held.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        var users = held.Services.GetRequiredService<IUserStore>();
+        var logins = held.Services.GetRequiredService<IUserLogins>();
+        await users.AddAsync(new AppUser(Person.Provider, Person.UserId, null, null, UserRole.User, UserStatus.Active, DateTimeOffset.UtcNow), default);
+        await logins.AddAsync(new UserLogin("github", "583231", Person, null, DateTimeOffset.UtcNow, false), default);
+        Assert.Equal(LoginChange.Done, await logins.RemoveAsync(Person, "github", Providers, default));
+        await held.Services.GetRequiredService<UserAccess>().ReloadAsync(default);
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/users")
+        {
+            Content = new StringContent("""{"login":"octocat"}""", Encoding.UTF8, "application/json"),
+            Headers = { { WebHostFactory.TestUserHeader, Admin } },
+        };
+
+        var response = await caller.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("login-removed", Error(await response.Content.ReadAsStringAsync()));
+        Assert.DoesNotContain(await users.ListAsync(default), u => u.UserId == "583231");
+    }
+
+    [Fact]
+    public async Task The_items_without_an_owner_follow_the_login_of_the_instance_owner()
+    {
+        using var owned = new WebHostFactory("Development", true, ("Auth:AllowedUsers", $"{Admin},{Plain}"), ("Auth:Owner", Plain));
+        using var caller = owned.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        var access = owned.Services.GetRequiredService<UserAccess>();
+        var logins = owned.Services.GetRequiredService<IUserLogins>();
+        var id = Guid.NewGuid().ToString();
+        await owned.Services.GetRequiredService<ICaptureStore>().CreateIfAbsentAsync(new CaptureItem(id, 2, "https://example.com/" + id, null, null, null,
+            "web", CaptureStatus.Summarised, "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z", "pwa/1", null, [], [], null,
+            "2026-12-01T00:00:00.000Z"), default);
+
+        async Task<bool> Sees(string user) => (await caller.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/captures/" + id)
+        {
+            Headers = { { WebHostFactory.TestUserHeader, user } },
+        })).StatusCode == HttpStatusCode.OK;
+
+        Assert.Equal((false, true), (await Sees(Admin), await Sees(Plain)));
+
+        await owned.Services.GetRequiredService<IUserDataStore>().MergeAsync(new ItemOwner("github", "43"), new ItemOwner("github", "42"), default);
+        await access.ReloadAsync(default);
+
+        // The merged account is a second login of the same provider, so it is removed: it gets nothing.
+        Assert.Equal((true, false), (await Sees(Admin), await Sees(Plain)));
+    }
+
+    [Fact]
+    public async Task Removing_the_first_login_of_the_instance_owner_changes_nothing_for_the_owner()
+    {
+        using var owned = new WebHostFactory("Development", true, ("Auth:AllowedUsers", Admin), ("Auth:Owner", Admin));
+        var access = owned.Services.GetRequiredService<UserAccess>();
+        var logins = owned.Services.GetRequiredService<IUserLogins>();
+        var me = new ItemOwner("github", "42");
+        await logins.AddAsync(new UserLogin("aad", "tid:oid", me, null, DateTimeOffset.UtcNow, false), default);
+        Assert.Equal(LoginChange.Done, await logins.RemoveAsync(me, "github", Providers, default));
+
+        await access.ReloadAsync(default);
+
+        Assert.Equal(me, owned.Services.GetRequiredService<OwnerPolicy>().InstanceOwner);
+        Assert.Equal(Access.Forbidden, access.Check(new SessionCaller("github", "42", null, me, DateTimeOffset.UtcNow)));
+        Assert.Equal(Access.Allowed, access.Check(new SessionCaller("github", "42", null, Person, DateTimeOffset.UtcNow)));
+    }
+
     private sealed class FakeGitHub : IGitHubUsers
     {
         public bool Down { get; set; }

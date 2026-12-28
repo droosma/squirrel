@@ -103,7 +103,8 @@ internal sealed class LoginRules
 
         if (Find(login.Provider, login.LoginId, null) is { } found)
         {
-            if (found.User == user && !found.Removed)
+            // A stored row that points elsewhere, passed over because the account has its own user, is still to be taken over.
+            if (found.User == user && !found.Removed && (!rows.TryGetValue(key, out var stored) || stored.User == user))
             {
                 return LoginChange.Done;
             }
@@ -115,7 +116,7 @@ internal sealed class LoginRules
             }
         }
 
-        if (List(user, null).Any(l => l.Provider == login.Provider && !l.Removed))
+        if (List(user, null).Any(l => l.Provider == login.Provider && l.LoginId != login.LoginId && !l.Removed))
         {
             return LoginChange.HasProvider;
         }

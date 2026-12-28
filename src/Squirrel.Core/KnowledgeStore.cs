@@ -14,6 +14,20 @@ public readonly record struct KnowledgeOwner(string Provider, string UserId)
         setting?.Split(':', 2, StringSplitOptions.TrimEntries) is [{ Length: > 0 } provider, { Length: > 0 } userId] ? new KnowledgeOwner(provider, userId) : null;
 }
 
+/// <summary>
+/// The knowledge owner of the items without an owner, for a step or job of the worker: the instance owner at the time of each use,
+/// which changes when its login goes to another user (capture contract v29, "The instance owner").
+/// </summary>
+public sealed class FallbackOwner(OwnerPolicy owners)
+{
+    public KnowledgeOwner Current => owners.InstanceOwner is { } owner
+        ? new KnowledgeOwner(owner.Provider, owner.UserId)
+        : throw new InvalidOperationException("No instance owner is set.");
+
+    /// <summary>A fallback that never changes.</summary>
+    public static implicit operator FallbackOwner(KnowledgeOwner owner) => new(new OwnerPolicy(new ItemOwner(owner.Provider, owner.UserId)));
+}
+
 /// <summary>The fixed vocabularies of the knowledge model (D80, docs/pipeline-contract.md "Knowledge store").</summary>
 public static class KnowledgeModel
 {

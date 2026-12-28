@@ -132,6 +132,24 @@ public abstract class UserLoginsContract
     }
 
     [Fact]
+    public async Task A_removed_login_becomes_the_first_login_of_the_user_made_for_its_account()
+    {
+        var (users, logins) = await StoresWithAsync(Me);
+        var account = new ItemOwner("aad", "a");
+        await logins.AddAsync(Aad("a", Me), Ct);
+        await RemoveAsync(logins, Me, "aad");
+        var ended = (await logins.StoredAsync("aad", "a", Ct))!.SessionsEndedAt;
+        await users.AddAsync(User(account), Ct);
+
+        Assert.Equal(LoginChange.Done, await logins.AddAsync(Aad("a", account), Ct));
+
+        var stored = (await logins.StoredAsync("aad", "a", Ct))!;
+        Assert.Equal((account, false, ended), (stored.User, stored.Removed, stored.SessionsEndedAt));
+        Assert.NotNull(ended);
+        Assert.Equal([First(Me)], await ListAsync(logins, Me));
+    }
+
+    [Fact]
     public async Task A_login_or_the_key_of_another_user_is_not_taken()
     {
         var (_, logins) = await StoresWithAsync(Me, Other);

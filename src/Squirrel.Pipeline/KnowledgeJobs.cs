@@ -233,7 +233,7 @@ internal sealed class OlderWindow(OlderItems older, ICaptureStore captures, Know
 /// into lane knowledge. It waits while the lanes default and media have jobs, and stops queuing at the daily limit of <see cref="BackfillBudget"/>.
 /// </summary>
 public sealed class DistilBackfillJob(ICaptureStore captures, IStepStore steps, IProcessingQueue queue, KnowledgeOptions options, BackfillBudget budget,
-    TimeProvider time, KnowledgeOwner? instanceOwner = null) : IKindJob
+    TimeProvider time, FallbackOwner? instanceOwner = null) : IKindJob
 {
     /// <summary>Which older items are queued. Tests set it; the program reads it from the prompt files.</summary>
     public OlderItems Older { get; init; } = PromptFile.Load("distil.extract").Older;
@@ -273,7 +273,7 @@ public sealed class DistilBackfillJob(ICaptureStore captures, IStepStore steps, 
             return chosen;
         }
 
-        var window = new OlderWindow(Older, captures, instanceOwner);
+        var window = new OlderWindow(Older, captures, instanceOwner?.Current);
         var query = new CaptureQuery([CaptureStatus.Summarised, CaptureStatus.Processed], [], null, CaptureQuery.MaxPageSize);
         do
         {
@@ -295,7 +295,7 @@ public sealed class DistilBackfillJob(ICaptureStore captures, IStepStore steps, 
 /// It completes at the daily limit or when no item is left: the worker queues the next one.
 /// </summary>
 public sealed class LearningsBackfillJob(ICaptureStore captures, IStepStore steps, IContentStore content, IKnowledgeStore knowledge, IProcessingQueue queue,
-    KnowledgeOwner instanceOwner, KnowledgeOptions options, BackfillBudget budget) : IKindJob
+    FallbackOwner instanceOwner, KnowledgeOptions options, BackfillBudget budget) : IKindJob
 {
     public const int MaxFailedRuns = 3;
 
@@ -357,7 +357,7 @@ public sealed class LearningsBackfillJob(ICaptureStore captures, IStepStore step
             return chosen;
         }
 
-        var window = new OlderWindow(Older, captures, instanceOwner);
+        var window = new OlderWindow(Older, captures, instanceOwner.Current);
         var query = new CaptureQuery([CaptureStatus.Summarised, CaptureStatus.Processed], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
         do
         {
@@ -419,7 +419,7 @@ public sealed class LearningsBackfillJob(ICaptureStore captures, IStepStore step
         }
 
         var mentioned = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var owned in items.GroupBy(instanceOwner.For))
+        foreach (var owned in items.GroupBy(instanceOwner.Current.For))
         {
             foreach (var edge in await knowledge.ListItemEdgesAsync(owned.Key, owned.Select(i => i.Id).ToList(), cancellationToken))
             {
