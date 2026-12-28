@@ -104,8 +104,8 @@ public class ResearchLookJobTests
         Assert.Empty(await research.ListQueuedRunsAsync(Ct));
         Assert.Equal(["laptop keyboard"], place.Searched);
         Assert.Equal(2, cli.Calls.Count);
-        Assert.Equal(SummaryPrompt.Arguments("", ResearchLookPrompt.SearchRequest, ResearchLookPrompt.SearchSchema, ResearchLookPrompt.SearchSystemPrompt), cli.Calls[0].Arguments);
-        Assert.Equal(SummaryPrompt.Arguments("", ResearchLookPrompt.ChoiceRequest, ResearchLookPrompt.ChoiceSchema, ResearchLookPrompt.ChoiceSystemPrompt), cli.Calls[1].Arguments);
+        Assert.Equal(ResearchLookPrompt.Search.Arguments(""), cli.Calls[0].Arguments);
+        Assert.Equal(ResearchLookPrompt.Choice.Arguments(""), cli.Calls[1].Arguments);
         Assert.Equal("Which laptop has the best keyboard?", Block(cli.Calls[0].Stdin, "QUESTION"));
         Assert.Contains("The answer [1].", Block(cli.Calls[0].Stdin, "PAGE"));
         Assert.Contains("How long does it last?", Block(cli.Calls[0].Stdin, "PAGE"));

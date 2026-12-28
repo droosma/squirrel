@@ -290,7 +290,7 @@ Port operations on `IKnowledgeStore`, each with shared-suite cases:
 
 `POST /api/topics/digest` calls `RequestDigestRun`. A new run also queues a job of kind `topic-digest` with the run id in `itemId`, lane `knowledge`. The job digests every `active` and `proposed` topic of the run's owner (curation stays in #19), except a topic with running research (D809, "Research"). Per topic, one Claude Code call folds in at most 30 items that joined since `digest_last_item_id` (the next press continues). Its input is the current digest (at most 1 500 characters), the topic description, and the summary (cut to 1 000 characters) and at most 5 claims of each new item. It never holds the text of an old item. The run records the topics updated, the items folded and `skipped`: the items with a summary and no topic yet (not a failure). `blocked-quota` releases the job with `Worker:QuotaDelay` and the run stays `running`; `blocked-auth` ends the run `failed`. A job that fails at its last attempt ends the run `failed`.
 
-Job kind `distil-backfill` selects the items of every owner (each one goes into its owner's graph) that have a summary and no `distil` result for the current distil handler version. It queues for each one `{ itemId, reason: "reprocess", fromStep: "follow", lane: "knowledge" }`, so saved reels get `follow`, the new `distil` and `confirm`. Until the `follow` step exists, `fromStep` is `distil`. It queues newest first, at most 20 items per batch and `Knowledge:BackfillPerDay` (default 50) per UTC day, and only while lanes `default` and `media` have no jobs: otherwise the job is released for 5 minutes (`distil-backfill` runs again until no item is left). The day's count is in worker memory. The button queues one backfill pass with each new digest run. `blocked-quota` of a queued item stops the backfill through the item job, as for any item (D52).
+Job kind `distil-backfill` selects the items of every owner (each one goes into its owner's graph) that have a summary and no `distil` result for the current distil handler version, within `older` of the distil prompt files (`newest <n>`: only the n newest items with a summary of each owner; `none`: no item). It queues for each one `{ itemId, reason: "reprocess", fromStep: "follow", lane: "knowledge" }`, so saved reels get `follow`, the new `distil` and `confirm`. Until the `follow` step exists, `fromStep` is `distil`. It queues newest first, at most 20 items per batch and `Knowledge:BackfillPerDay` (default 50) per UTC day, and only while lanes `default` and `media` have no jobs: otherwise the job is released for 5 minutes (`distil-backfill` runs again until no item is left). The day's count is in worker memory. The button queues one backfill pass with each new digest run. `blocked-quota` of a queued item stops the backfill through the item job, as for any item (D52).
 
 ### The distil step and lane `knowledge` (D83)
 
@@ -372,6 +372,38 @@ Large or intermediate data is not in the item. It is in the content store, one t
 
 Later handlers add artifacts with new names. Audio is not an artifact: the content store holds text only, and the audio lives in a per-run temp folder that the step deletes.
 Before D51, the extracted text was stored under the name `extract/Readability/1`. Such items have no `text` artifact, so a reprocess from `summarise` runs every step.
+
+## Prompt files
+
+Each call to the model of `summarise`, `distil`, `articles`, `learnings`, research and asks is one file `src/Squirrel.Pipeline/Prompts/<step>.<call>.md`, an embedded resource. The `repos` step and the topic digest keep their prompts in code.
+
+```text
+---
+version: 3
+older: newest 200
+model: default
+---
+# System
+...{maxWhy}...
+# Request
+...
+# Schema
+{ ... }
+```
+
+| Key | Values |
+|---|---|
+| `version` | A whole number from 1 |
+| `older` | `none`, `newest <n>` or `all`: which older items get this version. All files of one step name the same value. `distil-backfill` and `learnings-backfill` read it; for the other steps no backfill runs, so it is `none` |
+| `model` | `default` (the value of `Claude:Model`) or a model name for this call |
+
+A `{name}` in the system prompt or the request is a value of the program: one that is known at start, or one that each call fills. The schema has none.
+
+The worker reads all files at start. It does not start when a file or a part is missing, a `{name}` has no value, the schema is no JSON object, or the files of a step name different `older` values. The error names the file.
+
+The **handler version** of a step with prompt files is 1, plus one for each time the `version` of one of its files went up. So a change of the code that needs a new handler version also raises a `version`. The configuration text holds the content of the files, and a `model` that is not `default`.
+
+`Prompts/versions.json` holds the version and a hash of each file. A test fails when a prompt changed and its version did not go up.
 
 ## Step results and history (D51)
 
@@ -666,7 +698,7 @@ Job kind `learnings-backfill` gives older items their learnings, so a new item i
 { "itemId": "learnings-backfill", "reason": "sweep", "kind": "learnings-backfill", "lane": "knowledge" }
 ```
 
-- It selects the items of every owner that have a summary, a `text` artifact, a source type with learnings and, of the current handler version, no `learnings` result without `error` and fewer than 3 with `error`, newest first. Inside a batch an article comes before the item that mentions it.
+- It selects the items of every owner that have a summary, a `text` artifact, a source type with learnings and, of the current handler version, no `learnings` result without `error` and fewer than 3 with `error`, newest first. `older` of the learnings prompt files limits this: `newest <n>` takes only the n newest items with a summary and such a source type of each owner, `none` takes no item. Inside a batch an article comes before the item that mentions it.
 - It queues for each one `{ "itemId": "<id>", "reason": "reprocess", "fromStep": "learnings", "lane": "knowledge" }`, at most 20 items per batch.
 - `Knowledge:BackfillPerDay` (default 50) per UTC day is one limit for this job and `distil-backfill` together. The count is in worker memory.
 - It queues only while lanes `default` and `media` have no jobs: else the job is released for 5 minutes. So a new capture never waits for it.

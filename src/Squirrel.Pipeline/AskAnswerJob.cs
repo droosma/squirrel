@@ -88,7 +88,7 @@ public sealed class AskAnswerJob(IAskStore asks, IRecallStore recall, ICaptureSt
 
         var summaries = await SummariesAsync(scope, evidence, ct);
         var output = await cli.RunAsync(
-            SummaryPrompt.Arguments(claude.Model, AskPrompt.Request, AskPrompt.Schema, AskPrompt.SystemPrompt),
+            AskPrompt.File.Arguments(claude.Model),
             AskPrompt.Input(ask.Question, evidence, summaries, SummaryPrompt.NewNonce()), claude.Timeout, ct);
         var envelope = ClaudeOutput.ParseEnvelope(output);
         switch (envelope.Kind)

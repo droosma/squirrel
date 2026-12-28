@@ -41,8 +41,8 @@ public class LearningsBackfillTests
         }
     }
 
-    private Task RanAsync(string id, string status = "done", string? error = null, string version = ItemLearnings.CurrentVersion) =>
-        ((IStepStore)store).AddAsync(id, new CaptureStep(PipelineSteps.Learnings, "ItemLearnings", version, status, null, null,
+    private Task RanAsync(string id, string status = "done", string? error = null, string? version = null) =>
+        ((IStepStore)store).AddAsync(id, new CaptureStep(PipelineSteps.Learnings, "ItemLearnings", version ?? ItemLearnings.CurrentVersion, status, null, null,
             error is null ? null : System.Text.Json.JsonSerializer.SerializeToElement(new { error }), null), Ct);
 
     private IEnumerable<string> Pending => queue.Messages.Where(m => m.Kind is null).Select(m => m.ItemId);
@@ -81,6 +81,40 @@ public class LearningsBackfillTests
         Assert.Equal(["theirs", "older-version", "twice", "new", "paper"], Pending);
         Assert.All(queue.Messages, m => Assert.Equal((ProcessingReason.Reprocess, PipelineSteps.Learnings, QueueLanes.Knowledge), (m.Reason, m.FromStep, m.Lane)));
     }
+
+    [Fact]
+    public async Task It_queues_nothing_when_no_older_item_gets_the_version()
+    {
+        await AddAsync("a", 1);
+        var job = new LearningsBackfillJob(store, store, store, knowledge, queue, Me, options, budget) { Older = OlderItems.None };
+
+        Assert.False(await job.HasWorkAsync(Ct));
+        await job.RunAsync(Message, false, Ct);
+
+        Assert.Empty(Pending);
+    }
+
+    [Fact]
+    public async Task It_stops_at_the_newest_items_of_each_owner_also_when_those_have_a_result()
+    {
+        options.BackfillBatch = 20;
+        options.BackfillPerDay = 50;
+        foreach (var (id, minute, owner) in new[] { ("a1", 1, "1"), ("a2", 2, "1"), ("a3", 3, "1"), ("b1", 1, "2"), ("b2", 2, "2"), ("b3", 3, "2") })
+        {
+            await store.CreateIfAbsentAsync(Items.New(id, "summarised", $"2026-11-01T00:0{minute}:00.000Z") with { Summary = "s", Owner = new ItemOwner("github", owner) }, Ct);
+            await ((IContentStore)store).SaveAsync(id, Artifacts.Text, "text", Ct);
+        }
+
+        await RanAsync("a3");
+        var job = new LearningsBackfillJob(store, store, store, knowledge, queue, Me, options, budget) { Older = new OlderItems(2) };
+
+        await job.RunAsync(Message, false, Ct);
+
+        Assert.Equal(["a2", "b2", "b3"], Pending.Order());
+    }
+
+    [Fact]
+    public void It_takes_the_older_items_of_the_prompt_files() => Assert.Equal(LearningPrompt.Extract.Older, NewJob().Older);
 
     [Theory]
     [InlineData("https://example.com/a")]

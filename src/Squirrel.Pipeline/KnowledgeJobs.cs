@@ -175,12 +175,52 @@ public sealed class BackfillBudget(KnowledgeOptions options, TimeProvider time)
 }
 
 /// <summary>
+/// The older items that get a version of a step (<c>older</c> of its prompt files). Give it the items newest first: it takes all, none,
+/// or the first <c>n</c> of each owner.
+/// </summary>
+internal sealed class OlderWindow(OlderItems older, ICaptureStore captures, KnowledgeOwner? instanceOwner)
+{
+    private readonly Dictionary<KnowledgeOwner, int> seen = [];
+
+    public async Task<IReadOnlyList<CaptureListItem>> TakeAsync(IEnumerable<CaptureListItem> items, CancellationToken cancellationToken)
+    {
+        if (older.Newest is not { } newest)
+        {
+            return [.. items];
+        }
+
+        var taken = new List<CaptureListItem>();
+        foreach (var item in items)
+        {
+            // A list item has no owner, so the item is read.
+            if (await captures.GetAsync(item.Id, cancellationToken) is not { } stored)
+            {
+                continue;
+            }
+
+            var owner = instanceOwner?.For(stored) ?? new KnowledgeOwner(stored.Owner?.Provider ?? "", stored.Owner?.UserId ?? "");
+            var before = seen.GetValueOrDefault(owner);
+            seen[owner] = before + 1;
+            if (before < newest)
+            {
+                taken.Add(item);
+            }
+        }
+
+        return taken;
+    }
+}
+
+/// <summary>
 /// The backfill pass (D94; docs/design/knowledge-graph.md 6). Queues items that have a summary and no current <c>distil</c> result, newest first, in batches,
 /// into lane knowledge. It waits while the lanes default and media have jobs, and stops queuing at the daily limit of <see cref="BackfillBudget"/>.
 /// </summary>
 public sealed class DistilBackfillJob(ICaptureStore captures, IStepStore steps, IProcessingQueue queue, KnowledgeOptions options, BackfillBudget budget,
-    TimeProvider time) : IKindJob
+    TimeProvider time, KnowledgeOwner? instanceOwner = null) : IKindJob
 {
+    /// <summary>Which older items are queued. Tests set it; the program reads it from the prompt files.</summary>
+    public OlderItems Older { get; init; } = PromptFile.Load("distil.extract").Older;
+
     public string Kind => JobKinds.DistilBackfill;
 
     public async Task<KindJobResult> RunAsync(ProcessingMessage message, bool finalAttempt, CancellationToken cancellationToken)
@@ -211,12 +251,19 @@ public sealed class DistilBackfillJob(ICaptureStore captures, IStepStore steps, 
     private async Task<List<string>> NextAsync(HashSet<string> skip, int count, CancellationToken cancellationToken)
     {
         var chosen = new List<string>();
+        if (Older == OlderItems.None)
+        {
+            return chosen;
+        }
+
+        var window = new OlderWindow(Older, captures, instanceOwner);
         var query = new CaptureQuery([CaptureStatus.Summarised, CaptureStatus.Processed], [], null, CaptureQuery.MaxPageSize);
         do
         {
             // Items of every owner: distil writes each into its owner's graph (docs/pipeline-contract.md "Knowledge owner").
             var page = await captures.ListAsync(query, cancellationToken);
-            var ids = page.Items.Where(i => i.Summary is not null && !skip.Contains(i.Id)).Select(i => i.Id).ToList();
+            var newest = await window.TakeAsync(page.Items.Where(i => i.Summary is not null), cancellationToken);
+            var ids = newest.Select(i => i.Id).Where(id => !skip.Contains(id)).ToList();
             var latest = await steps.LatestStepsAsync(ids, PipelineSteps.Distil, cancellationToken);
             chosen.AddRange(ids.Where(id => !(latest.TryGetValue(id, out var step) && step.Status == StepStatus.Done && step.Version == KnowledgeDistil.CurrentVersion)).Take(count - chosen.Count));
             query = query with { ContinuationToken = page.ContinuationToken };
@@ -234,6 +281,9 @@ public sealed class LearningsBackfillJob(ICaptureStore captures, IStepStore step
     KnowledgeOwner instanceOwner, KnowledgeOptions options, BackfillBudget budget) : IKindJob
 {
     public const int MaxFailedRuns = 3;
+
+    /// <summary>Which older items are queued. Tests set it; the program reads it from the prompt files.</summary>
+    public OlderItems Older { get; init; } = LearningPrompt.Extract.Older;
 
     public string Kind => JobKinds.LearningsBackfill;
 
@@ -285,11 +335,18 @@ public sealed class LearningsBackfillJob(ICaptureStore captures, IStepStore step
     private async Task<List<string>> NextAsync(HashSet<string> skip, int count, CancellationToken cancellationToken)
     {
         var chosen = new List<string>();
+        if (Older == OlderItems.None)
+        {
+            return chosen;
+        }
+
+        var window = new OlderWindow(Older, captures, instanceOwner);
         var query = new CaptureQuery([CaptureStatus.Summarised, CaptureStatus.Processed], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
         do
         {
             var page = await captures.ListAsync(query, cancellationToken);
-            var items = page.Items.Where(i => i.Summary is not null && LearningPrompt.Limit(i.SourceType) > 0 && !skip.Contains(i.Id)).ToList();
+            var newest = await window.TakeAsync(page.Items.Where(i => i.Summary is not null && LearningPrompt.Limit(i.SourceType) > 0), cancellationToken);
+            var items = newest.Where(i => !skip.Contains(i.Id)).ToList();
             var latest = await steps.LatestStepsAsync(items.Select(i => i.Id).ToList(), PipelineSteps.Learnings, cancellationToken);
             foreach (var item in items)
             {

@@ -113,7 +113,7 @@ public class ResearchChatJobTests
         Assert.Equal((AskStatus.Answered, "Yes [1].", true), (done.Status, done.Answer, done.Answered));
         Assert.Equal(["a"], done.Citations);
         var (arguments, stdin) = cli.Calls[^1];
-        Assert.Equal(SummaryPrompt.Arguments("", ResearchChatPrompt.Request, ResearchChatPrompt.Schema, ResearchChatPrompt.SystemPrompt), arguments);
+        Assert.Equal(ResearchChatPrompt.File.Arguments(""), arguments);
         var turn = Assert.Single(Block(stdin, "TURNS").EnumerateArray());
         Assert.Equal(("Which laptop is good?", "Yes [1]."), (turn.GetProperty("question").GetString(), turn.GetProperty("answer").GetString()));
         Assert.Equal("A is best [1].", Block(stdin, "PAGE").GetProperty("answer").GetString());

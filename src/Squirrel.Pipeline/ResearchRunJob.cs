@@ -56,11 +56,11 @@ public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore know
         var questions = await research.ListQuestionsAsync(current.Owner, current.Id, ct) ?? [];
         var openQuestions = questions.Select(q => q.Text).ToList();
         var userQuestions = questions.Where(q => q.Origin == ResearchOrigin.User).Select(q => q.Text).ToList();
-        var (result, ended) = await CallAsync(ResearchPrompt.Request, ResearchPrompt.Schema, null);
+        var (result, ended) = await CallAsync(ResearchPrompt.Run, null);
         // An answer with citations and no finding does not fit: one more call, then the findings come from the answer.
         if (result is { Answer: not null, Findings.Count: 0 })
         {
-            var (second, secondEnded) = await CallAsync(ResearchPrompt.FindingsRequest, ResearchPrompt.FindingsSchema, result);
+            var (second, secondEnded) = await CallAsync(ResearchPrompt.Findings, result);
             result = second switch
             {
                 { Findings.Count: 0 } => result with { Findings = ResearchPrompt.FindingsFromAnswer(result.Answer, result.Citations, sources) },
@@ -85,11 +85,11 @@ public sealed class ResearchRunJob(IResearchStore research, IKnowledgeStore know
         return KindJobResult.Done;
 
         // No result: the run ended here, and the job ends with the given outcome.
-        async Task<(ResearchResult? Result, KindJobResult Ended)> CallAsync(string request, string schema, ResearchResult? earlier)
+        async Task<(ResearchResult? Result, KindJobResult Ended)> CallAsync(PromptFile prompt, ResearchResult? earlier)
         {
             var input = ResearchPrompt.Input(current.Question, current.Answer, openQuestions, sources, SummaryPrompt.NewNonce(), earlier);
             var output = await cli.RunAsync(
-                SummaryPrompt.Arguments(claude.Model, request, schema, ResearchPrompt.SystemPrompt), input, claude.Timeout, ct);
+                prompt.Arguments(claude.Model), input, claude.Timeout, ct);
             var envelope = ClaudeOutput.ParseEnvelope(output);
             switch (envelope.Kind)
             {

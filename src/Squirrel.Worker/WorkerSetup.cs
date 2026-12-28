@@ -21,6 +21,9 @@ public static class WorkerSetup
                 "The worker needs a content store for extracted text. Cosmos has none yet: large text goes to Blob Storage later (D9). Use Store:Provider Postgres.");
         }
 
+        // A prompt file that is not right fails the start, with its name (docs/pipeline-contract.md "Prompt files").
+        services.AddSingleton(PromptFile.LoadAll());
+
         var fetch = config.GetSection("Fetch").Get<FetchOptions>() ?? new FetchOptions();
         if (fetch.AllowPrivateAddresses && !environment.IsDevelopment())
         {
@@ -138,7 +141,8 @@ public static class WorkerSetup
             services.AddSingleton(knowledgeOptions);
             services.AddSingleton<IKindJob, TopicDigestJob>();
             services.AddSingleton<BackfillBudget>();
-            services.AddSingleton<IKindJob, DistilBackfillJob>();
+            services.AddSingleton<IKindJob>(sp => new DistilBackfillJob(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
+                sp.GetRequiredService<IProcessingQueue>(), knowledgeOptions, sp.GetRequiredService<BackfillBudget>(), sp.GetRequiredService<TimeProvider>(), owner));
             services.AddSingleton(sp => new LearningsBackfillJob(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
                 sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IProcessingQueue>(), owner,
                 knowledgeOptions, sp.GetRequiredService<BackfillBudget>()));

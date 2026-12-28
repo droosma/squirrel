@@ -73,8 +73,8 @@ public sealed class ResearchLookJob(IResearchStore research, ICaptureStore items
             ? (await research.ListQuestionsAsync(current.Owner, current.Id, ct) ?? []).Select(q => q.Text).ToList()
             : null;
 
-        var (output, blocked) = await CallAsync(current, ResearchLookPrompt.SearchRequest, ResearchLookPrompt.SearchSchema,
-            ResearchLookPrompt.SearchSystemPrompt, ResearchLookPrompt.SearchInput(question, answer, open, SummaryPrompt.NewNonce()), ct);
+        var (output, blocked) = await CallAsync(current, ResearchLookPrompt.Search,
+            ResearchLookPrompt.SearchInput(question, answer, open, SummaryPrompt.NewNonce()), ct);
         if (output is null)
         {
             return blocked;
@@ -87,8 +87,7 @@ public sealed class ResearchLookJob(IResearchStore research, ICaptureStore items
             return KindJobResult.Done;
         }
 
-        (output, blocked) = await CallAsync(current, ResearchLookPrompt.ChoiceRequest, ResearchLookPrompt.ChoiceSchema,
-            ResearchLookPrompt.ChoiceSystemPrompt,
+        (output, blocked) = await CallAsync(current, ResearchLookPrompt.Choice,
             ResearchLookPrompt.ChoiceInput(question, answer, open, candidates.Values.Select(f => f.Source).ToList(), SummaryPrompt.NewNonce()), ct);
         if (output is null)
         {
@@ -125,10 +124,9 @@ public sealed class ResearchLookJob(IResearchStore research, ICaptureStore items
     }
 
     /// <summary>The structured output of one call without tools, or null with the result of the job when the call cannot answer.</summary>
-    private async Task<(string? Output, KindJobResult Blocked)> CallAsync(Research current, string request, string schema, string systemPrompt,
-        string input, CancellationToken ct)
+    private async Task<(string? Output, KindJobResult Blocked)> CallAsync(Research current, PromptFile prompt, string input, CancellationToken ct)
     {
-        var output = await cli.RunAsync(SummaryPrompt.Arguments(claude.Model, request, schema, systemPrompt), input, claude.Timeout, ct);
+        var output = await cli.RunAsync(prompt.Arguments(claude.Model), input, claude.Timeout, ct);
         var envelope = ClaudeOutput.ParseEnvelope(output);
         switch (envelope.Kind)
         {

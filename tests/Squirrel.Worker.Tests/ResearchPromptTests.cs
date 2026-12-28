@@ -167,11 +167,11 @@ public class ResearchPromptTests
     }
 
     [Theory]
-    [InlineData(ResearchPrompt.Schema, false)]
-    [InlineData(ResearchPrompt.FindingsSchema, true)]
+    [InlineData("research.run", false)]
+    [InlineData("research.findings", true)]
     public void The_schema_asks_for_the_findings_before_the_answer(string schema, bool atLeastOne)
     {
-        using var document = JsonDocument.Parse(schema);
+        using var document = JsonDocument.Parse(PromptFile.Load(schema).Schema);
         var properties = document.RootElement.GetProperty("properties");
 
         Assert.Equal(["findings", "answer", "citations", "openQuestions", "answeredQuestions"], properties.EnumerateObject().Select(p => p.Name));
