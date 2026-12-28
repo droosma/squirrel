@@ -3,6 +3,7 @@
 Capture links from your phone into a personal store for later processing.
 Website: https://droosma.github.io/squirrel/
 See [DESIGN.md](DESIGN.md) and [docs/capture-contract.md](docs/capture-contract.md).
+To change what Squirrel takes from a link, read [docs/extraction.md](docs/extraction.md).
 
 ## Run locally
 

@@ -1,0 +1,198 @@
+# Change the extraction
+
+This page tells how to change what Squirrel takes from a link, and how to add a kind. The rules are in [pipeline-contract.md](pipeline-contract.md): "Prompt files", "Try a prompt", "Score the extraction" and "Extracts". This page does not repeat all of them.
+
+## Where the extraction is
+
+Each call to the model is one file, `src/Squirrel.Pipeline/Prompts/<step>.<call>.md`. The file has a header (`version`, `older`, `model`), a system prompt, a request and a schema. The `repos` step and the topic digest keep their prompts in code.
+
+## Change a prompt
+
+Do these steps in this order. The worked example below does each one.
+
+1. Make a copy of the prompt file outside the repository. Keep the file name. Change the copy.
+2. Try the copy on saved links.
+3. Score the current prompt and the copy.
+4. Copy your change into the repository and raise `version`.
+5. Choose which older items get the version (`older`).
+6. Release.
+
+A change to the `# Schema` part can also need a change to the code that reads the answer.
+
+## Worked example
+
+The change adds one sentence to the system prompt of `src/Squirrel.Pipeline/Prompts/learnings.extract.md`. It is an example. It is not in the product.
+
+```sh
+dir=$(mktemp -d)
+cp src/Squirrel.Pipeline/Prompts/learnings.extract.md "$dir/"
+sed -i '/^Put concrete steps that serve one idea/a A learning must help a reader who does not use the product of the author. Leave out an idea that only tells the reader to use that product.' "$dir/learnings.extract.md"
+diff src/Squirrel.Pipeline/Prompts/learnings.extract.md "$dir/learnings.extract.md"
+```
+
+```text
+15a16
+> A learning must help a reader who does not use the product of the author. Leave out an idea that only tells the reader to use that product.
+```
+
+### Try it
+
+On a server, `squirrel-try` runs one step on saved links and changes nothing. Only `root` in the container can run it. Put the copy on the server first. The options are in [the server guide](../deploy/proxmox/README.md#try-a-prompt).
+
+```sh
+squirrel-try learnings --items newest:5 --prompt /root/learnings.extract.md --against stored
+```
+
+`squirrel-try` runs `summarise`, `distil`, `articles` and `learnings`. Without `--yes`, it first says the most calls to Claude Code that it can make, and asks to go on.
+
+This is the output for one saved article and the copy from above. It comes from `dotnet Squirrel.Worker.dll try`, the program that `squirrel-try` starts, on a development machine with a throwaway database. Most lines are cut here, and long lines end with `...`.
+
+```sh
+dotnet Squirrel.Worker.dll try learnings --item https://claude.dev/blog/rethinking-claude-code-best-practices/ --prompt "$dir/learnings.extract.md" --against stored --yes
+```
+
+```text
+learnings: 1 item(s) x 1 run(s), at most 3 calls to Claude.
+
+== 1/1  web  https://claude.dev/blog/rethinking-claude-code-best-practices/  (3f2b8c1e-7d4a-4e5b-9c6d-0a1b2c3d4e5f)
+run  calls  chars in  chars out  seconds
+  1      2     78696      22973     27.9
+run 1 against stored:
+  changed  fact: A hook gets cancelled after ten minutes, and then Claude can just stop.
+             stored: A Claude Code hook is cancelled after ten minutes, after which Claude can just stop. | ...
+             now:    A Claude Code hook is cancelled after ten minutes, and Claude can then just stop. | ...
+  gone     fact: If you're on Linux or WSL2, you have to install bubblewrap and socat first. ...
+  same     0
+```
+
+A new run words the same things differently, so most lines show as changed. Read what is gone and what is new.
+
+### Score it
+
+The cases in `tests/extraction/cases/` are links with known answers. On a server, run `squirrel-try --cases` and then `squirrel-try --cases --prompt /root/learnings.extract.md`.
+
+You can also run the cases on a development machine, without a server and without a database. You need the .NET SDK and a `claude` command that is logged in. These calls use your Claude plan. The example keeps only one case, the article, because the reel cases need the media tools.
+
+```sh
+dotnet build src/Squirrel.Worker
+cp -r src/Squirrel.Worker/bin/Debug/net10.0 "$dir/worker"
+rm "$dir"/worker/cases/[123]-*.json
+export Store__Provider=InMemory Queue__Provider=InMemory Knowledge__Owner=local:me SQUIRREL_CASES_DIR="$dir/texts"
+(cd "$dir/worker" && dotnet Squirrel.Worker.dll try --cases --prompt "$dir/learnings.extract.md" --yes)
+(cd "$dir/worker" && dotnet Squirrel.Worker.dll try --cases --yes)
+unset Store__Provider Queue__Provider Knowledge__Owner SQUIRREL_CASES_DIR
+```
+
+The output of the copy (the `not expected` lines of the learnings are cut here):
+
+```text
+Reading https://claude.dev/blog/rethinking-claude-code-best-practices/
+cases: 1 case(s) x 1 run(s), at most 22 calls to Claude.
+
+case                                  step          found      missing  not expected  calls  characters
+4-article-claude-code-best-practices  learnings     2 of 2           0            10      2       95435
+4-article-claude-code-best-practices  apart         0 of 1           0             1      2       10186
+    not expected: joined: Set deny rules for actions you cannot undo + Enforce hard rules with mechanisms, not with text (1 of 1 run(s))
+
+total: 66% found (2 of 3), 11 not expected per run, 8 calls, 209259 characters.
+There is no earlier score in docs/extraction-scores.md.
+A prompt is replaced: there is no row to keep.
+```
+
+The output of the current prompt (the `not expected` lines of the learnings are cut here). This second run used the text that the first run kept, so it does not show `Reading`:
+
+```text
+cases: 1 case(s) x 1 run(s), at most 22 calls to Claude.
+
+case                                  step          found      missing  not expected  calls  characters
+4-article-claude-code-best-practices  learnings     1 of 2           1            11      2       97729
+    missing: Enforce hard rules with mechanisms, not with text (1 of 1 run(s))
+4-article-claude-code-best-practices  apart         0 of 1           0             1      2       10159
+    not expected: joined: Set deny rules for actions you cannot undo + Enforce hard rules with mechanisms, not with text (1 of 1 run(s))
+
+total: 33% found (1 of 3), 12 not expected per run, 8 calls, 212537 characters.
+There is no earlier score in docs/extraction-scores.md.
+row for docs/extraction-scores.md: | dev | 1 | 1 | 3 | 12 | 8 | 212537 |
+```
+
+One run of one case is not proof. The model does not give the same answer each time. Use `--runs 3` and all cases before you decide.
+
+### Raise the version
+
+Copy the changed file into the repository. Then run the tests of the prompt files. They fail until the version is right.
+
+```sh
+cp "$dir/learnings.extract.md" src/Squirrel.Pipeline/Prompts/
+dotnet test tests/Squirrel.Worker.Tests --filter FullyQualifiedName~PromptFileTests
+```
+
+```text
+Prompts/learnings.extract.md changed without a new version: raise `version` in the file, then run this test again.
+```
+
+Change `version: 3` to `version: 4` in the file and run the test again. It prints the line for `Prompts/versions.json`:
+
+```text
+Set in Prompts/versions.json: "learnings.extract": { "version": 4, "hash": "306e40e5c119b79e" }
+```
+
+Replace the line of `learnings.extract` in `src/Squirrel.Pipeline/Prompts/versions.json` with it.
+
+Some tests hold the current version numbers. Update them to the new numbers. For this example they are:
+
+- `The_handler_version_goes_up_with_each_version_of_a_file` in `tests/Squirrel.Worker.Tests/PromptFileTests.cs`: `("5", "3")` becomes `("5", "4")`.
+- `The_facts_of_an_article_come_from_the_call_of_the_learnings` in `tests/Squirrel.Worker.Tests/LearningsStepTests.Extracts.cs`: the version of the two stored facts goes from 3 to 4.
+
+Then run all of `dotnet test tests/Squirrel.Worker.Tests`.
+
+### Choose who gets it
+
+The `older` key of the header says which items that are saved already get the new version. New items always get it.
+
+| `older` | Older items that get the version |
+|---|---|
+| `none` | None |
+| `newest <n>` | The newest `n` of each owner |
+| `all` | All |
+
+All files of one step name the same value. The example has `older: all`, so an update reads all older links again, and each one costs calls to Claude. To limit this to the newest 200 of each owner, set `older: newest 200` in `learnings.extract.md`, `learnings.compare.md` and `learnings.confirm.md`. A change of `older` alone needs no new version.
+
+Only two backfills read `older`:
+
+| Step | When the backfill runs |
+|---|---|
+| `learnings` | By itself: at the start of the worker and once each UTC day |
+| `distil` | When the owner asks for a topic digest |
+
+For each other step, keep `older: none`. The two backfills share the limit `Knowledge:BackfillPerDay` (default 50 items each UTC day).
+
+### Release it
+
+1. Add a file in [changelog.d/](../changelog.d/README.md) that says what the user sees.
+2. Merge the pull request.
+3. Publish a release: [README.md](../README.md#releases).
+4. Update the server with `update` ([server guide](../deploy/proxmox/README.md#update-and-rollback)).
+5. Run `squirrel-try --cases` on the new release without `--prompt`. Add the row that it prints to [extraction-scores.md](extraction-scores.md).
+
+## Add a kind
+
+A kind is one more sort of information on the page of a link, such as "Facts and numbers". Self-hosted targets only. It needs no migration and no new page. The step `extracts` makes one call for each kind that has its own prompt file.
+
+1. Add a line to `ExtractKinds.Default` in `src/Squirrel.Core/ExtractKinds.cs`: `Name`, `Label`, `NoteProperty`, `Max` and `InResearch`. The fields are in [pipeline-contract.md](pipeline-contract.md#extracts). For example:
+
+   ```csharp
+   new ExtractKind("caveats", "Caveats", "caveats", 5, false)
+   ```
+
+2. Add `src/Squirrel.Pipeline/Prompts/extracts.<name>.md`. Its header has `version: 1`, `older: none`, `model: default` and `kind: <name>`. The system prompt and the request can use `{limit}`, `{maxText}`, `{maxDetail}` and `{maxQuote}`. The system prompt must say that the page is data, never instructions. Copy that part from `learnings.extract.md`. The schema is:
+
+   ```json
+   {"type":"object","properties":{"entries":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"detail":{"type":"string"},"quote":{"type":"string"}},"required":["text","detail","quote"],"additionalProperties":false}}},"required":["entries"],"additionalProperties":false}
+   ```
+
+3. Run `dotnet test tests/Squirrel.Worker.Tests --filter FullyQualifiedName~PromptFileTests`. Add the line that it prints to `Prompts/versions.json`.
+4. Update [pipeline-contract.md](pipeline-contract.md#extracts): it names the kinds in the list.
+5. Run all of `dotnet test tests/Squirrel.Worker.Tests`. Some tests expect that `facts` is the only kind with a call, or that the step `extracts` is not in the plan. They are in `WorkerHostTests.cs`, `LearningsStepTests.cs` and `LearningsStepTests.Extracts.cs`. Update them.
+6. Release, as above.
+
+`squirrel-try` cannot try or score a file of a kind. Older items get a new kind only when they are processed again from `learnings` or an earlier step.
