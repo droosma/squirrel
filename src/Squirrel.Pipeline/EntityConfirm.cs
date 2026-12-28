@@ -210,7 +210,7 @@ public sealed class EntityConfirm(IKnowledgeStore knowledge, IReadOnlyList<IBook
                 // A merge of users during the lookup can have moved the item: write for the owner that it has now.
                 await using (var hold = await knowledge.HoldItemAsync(item.Id, cancellationToken))
                 {
-                    var current = hold is null ? owner : options.InstanceOwner.Current.For(hold.Owner);
+                    var current = hold is null ? owner : await options.InstanceOwner.HeldAsync(hold.Owner, cancellationToken);
                     var written = await knowledge.SetEntityCheckAsync(current, entity.Id, url, status, cancellationToken);
                     if (!written && current != owner)
                     {

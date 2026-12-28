@@ -1301,7 +1301,7 @@ GET /api/users
 
 Adds a GitHub user by name. Body: `{ "login": "<GitHub login>" }`. The server looks up the public GitHub user and stores its numeric id as `userId`. A login that does not match `^[A-Za-z0-9-]{1,39}$` is unknown, and the server does not send it to GitHub. An organisation is not a user. A Microsoft user cannot be looked up by name: that user signs in and asks for access.
 
-**(v29)** When the GitHub account signs in as a user ("Sign-in" of "Logins of a user"), that user is the known user. When the account is a removed login that is the first login of a user, or a held login, and no user of rule 4 has its key, the call answers 409 `login-removed` and changes nothing. Another removed login does not block: the call makes a new user, and the stored login becomes its first login, not removed. The row keeps `sessions_ended_at`.
+**(v29)** When the GitHub account signs in as a user ("Sign-in" of "Logins of a user"), that user is the known user. When the account is a removed login that is the first login of a user, or a held login, and no user of rule 4 has its key, the call answers 409 `login-removed` and changes nothing. Another removed login does not block: the call makes a new user, and the stored login becomes its first login, not removed. The row keeps `sessions_ended_at`. A call for a user that is there does this too when its stored login is removed, points to another user and is not held: so the next call completes one that failed after it stored the user.
 
 A new user is `active` with `role` `user`. A known user keeps the role; `requested` and `declined` become `active`; `active` and `blocked` stay as they are.
 

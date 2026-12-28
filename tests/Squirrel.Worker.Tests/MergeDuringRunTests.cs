@@ -35,10 +35,19 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
 
     private void Merge() => provider.GetRequiredService<IUserDataStore>().MergeAsync(From, Into, Ct).GetAwaiter().GetResult();
 
-    /// <summary>The item as the step read it, before the merge.</summary>
-    private async Task<CaptureItem> SaveAsync(string url = "https://www.instagram.com/reel/abc/")
+    /// <summary>The instance owner of a worker that has not read it again since the merge.</summary>
+    private FallbackOwner Fallback() => new(new OwnerPolicy(From), (IUserLogins)provider.GetRequiredService<IUserStore>());
+
+    /// <summary>The item as the step read it, before the merge. Without an owner it is one of the instance owner.</summary>
+    private async Task<CaptureItem> SaveAsync(bool unowned = false)
     {
-        var item = Items.New("a", url: url) with { Summary = "A summary.", Owner = From };
+        foreach (var user in new[] { From, Into })
+        {
+            await provider.GetRequiredService<IUserStore>().AddAsync(
+                new AppUser(user.Provider, user.UserId, null, null, UserRole.User, UserStatus.Active, DateTimeOffset.UtcNow), Ct);
+        }
+
+        var item = Items.New("a", url: "https://www.instagram.com/reel/abc/") with { Summary = "A summary.", Owner = unowned ? null : From };
         await items.CreateIfAbsentAsync(item, Ct);
         return item;
     }
@@ -48,10 +57,12 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
 
     private static ClaudeCliResult Answer(object output) => new(0, JsonSerializer.Serialize(new { type = "result", is_error = false, result = "", structured_output = output }), "");
 
-    [Fact]
-    public async Task Distil_writes_for_the_user_that_the_item_went_to()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Distil_writes_for_the_user_that_the_item_went_to(bool unowned)
     {
-        var item = await SaveAsync();
+        var item = await SaveAsync(unowned);
         var topic = (await knowledge.CreateTopicAsync(Old, "rust", "topic", "active", null, null, Ct))!;
         var mine = (await knowledge.CreateTopicAsync(New, "Rust", "topic", "active", null, null, Ct))!;
         var cli = new FakeClaudeCli(() =>
@@ -66,7 +77,7 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
                 questions = Array.Empty<string>(),
             });
         });
-        var step = new KnowledgeDistil(cli, knowledge, Old, new ClaudeOptions(), provider.GetRequiredService<IResearchStore>(),
+        var step = new KnowledgeDistil(cli, knowledge, Fallback(), new ClaudeOptions(), provider.GetRequiredService<IResearchStore>(),
             provider.GetRequiredService<IProcessingQueue>(), NullLogger<KnowledgeDistil>.Instance);
 
         var outcome = await step.RunAsync(new PipelineContext(item) { Text = "Page." }, Ct);
@@ -79,15 +90,17 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
         Assert.Single(await knowledge.FindEntityCandidatesAsync(New, "Ada", 5, Ct));
     }
 
-    [Fact]
-    public async Task Found_items_and_their_edges_are_of_the_user_that_the_source_went_to()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Found_items_and_their_edges_are_of_the_user_that_the_source_went_to(bool unowned)
     {
-        var item = await SaveAsync();
+        var item = await SaveAsync(unowned);
         var captures = (InMemoryCaptureStore)items;
         await StoreStepAsync(PipelineSteps.Repos, new { tools = new[] { new { name = "alpha", status = "none" } } });
         await StoreStepAsync(PipelineSteps.Summarise, new { });
         Merge();
-        var step = new FoundItems(items, captures, captures, provider.GetRequiredService<IProcessingQueue>(), knowledge, Old, new FoundOptions(),
+        var step = new FoundItems(items, captures, captures, provider.GetRequiredService<IProcessingQueue>(), knowledge, Fallback(), new FoundOptions(),
             TimeProvider.System, NullLogger<FoundItems>.Instance);
 
         await step.RunAsync(new PipelineContext(item) { Text = "https://github.com/RinDig/icm-architect" }, Ct);
@@ -116,10 +129,12 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
         Assert.True((bool)outcome.Result!["tagsApplied"]!);
     }
 
-    [Fact]
-    public async Task The_repository_of_a_tool_is_set_for_the_user_that_the_item_went_to()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_repository_of_a_tool_is_set_for_the_user_that_the_item_went_to(bool unowned)
     {
-        var item = await SaveAsync();
+        var item = await SaveAsync(unowned);
         var entity = await knowledge.UpsertEntityAsync(Old, "project", "alpha", [], Ct);
         Assert.True(await knowledge.AddLinkAsync(Old, new KnowledgeLink("item-entity", "a", entity.Id, "model", "a"), Ct));
         var github = new OneRepository(new GitHubRepo("acme/alpha", "https://github.com/acme/alpha", 1, null));
@@ -131,21 +146,23 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
         var context = new PipelineContext(item) { Text = "A reel." };
         context.Set(Artifacts.Tools, JsonSerializer.Serialize(new[] { new FoundTool("alpha", entity.Id, "") }, SquirrelJson.Options));
 
-        await new ToolRepos(cli, github, new RepoCandidates(github), knowledge, Old, new ClaudeOptions()).RunAsync(context, Ct);
+        await new ToolRepos(cli, github, new RepoCandidates(github), knowledge, Fallback(), new ClaudeOptions()).RunAsync(context, Ct);
 
         Assert.Equal("https://github.com/acme/alpha", (await knowledge.GetEntityAsync(New, entity.Id, Ct))!.Url);
     }
 
-    [Fact]
-    public async Task The_check_of_an_entity_is_stored_for_the_user_that_the_item_went_to()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_check_of_an_entity_is_stored_for_the_user_that_the_item_went_to(bool unowned)
     {
-        var item = await SaveAsync();
+        var item = await SaveAsync(unowned);
         var entity = await knowledge.UpsertEntityAsync(Old, "skill", "Pairing", [], Ct);
         Assert.True(await knowledge.AddLinkAsync(Old, new KnowledgeLink("item-entity", "a", entity.Id, "model", "a"), Ct));
         // The merge comes after the step read the graph and before it writes.
         var merging = MergeAfterRead.Wrap(knowledge, Merge);
 
-        await new EntityConfirm(merging, [], new OneRepository(null), new ConfirmOptions(Old)).RunAsync(new PipelineContext(item), Ct);
+        await new EntityConfirm(merging, [], new OneRepository(null), new ConfirmOptions(Fallback())).RunAsync(new PipelineContext(item), Ct);
 
         Assert.Equal(EntityStatus.Unverified, (await knowledge.GetEntityAsync(New, entity.Id, Ct))!.Status);
     }

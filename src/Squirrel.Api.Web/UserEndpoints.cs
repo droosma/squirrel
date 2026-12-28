@@ -61,10 +61,15 @@ public sealed class UserEndpoints(IUserStore store, IUserDataStore data, ICaptur
         var now = time.GetUtcNow();
         var added = await store.AddAsync(
             new AppUser(user.Provider, user.UserId, found.Login, found.Name, UserRole.User, UserStatus.Active, now), cancellationToken);
-        if (known is { Removed: true })
+        // The removed login of another user becomes the first login of this one, also when an earlier call stored only the user.
+        if (user == account && owners.Setting != account
+            && await userLogins.StoredAsync(account.Provider, account.UserId, CancellationToken.None) is { Removed: true } stored && stored.User != account)
         {
-            // The removed login of another user becomes the first login of the new one.
-            await userLogins.AddAsync(new UserLogin(account.Provider, account.UserId, account, found.Login, now, false), CancellationToken.None);
+            var change = await userLogins.AddAsync(new UserLogin(account.Provider, account.UserId, account, found.Login, now, false), CancellationToken.None);
+            if (change != LoginChange.Done)
+            {
+                throw new InvalidOperationException($"The removed login did not go to the user {account.Provider}:{account.UserId}: {change}.");
+            }
         }
 
         logger.LogInformation("User {CallerProvider}:{CallerId} added {Provider}:{UserId} (new: {New}).",

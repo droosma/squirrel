@@ -76,6 +76,7 @@ public sealed class FoundItems(
                 }
 
                 // A merge of users can have moved the source item: write for the owner that it has now.
+                await instanceOwner.HeldAsync(hold.Owner, cancellationToken);
                 var (knowledgeOwner, owner, scope) = OwnersOf(hold.Owner);
 
                 var created = false;

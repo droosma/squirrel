@@ -178,7 +178,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
         }
 
         // A merge of users can have moved the item: write for the owner that it has now, with the topics of that one.
-        if (instanceOwner.Current.For(hold.Owner) is var held && held != owner)
+        if (await instanceOwner.HeldAsync(hold.Owner, cancellationToken) is var held && held != owner)
         {
             (owner, topics) = (held, await knowledge.ListTopicsAsync(held, null, cancellationToken));
         }

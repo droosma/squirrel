@@ -385,6 +385,94 @@ public sealed class UsersTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await Send("GET", "/api/captures", "github:583231")).Status);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_second_call_completes_a_new_user_whose_removed_login_did_not_move(bool throws)
+    {
+        var fail = true;
+        using var flaky = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<IGitHubUsers>(gitHub);
+            services.AddSingleton<IUserLogins>(sp => FailingAdd.Wrap((IUserLogins)sp.GetRequiredService<IUserStore>(), () =>
+            {
+                if (!fail)
+                {
+                    return null;
+                }
+
+                fail = false;
+                return throws ? throw new InvalidOperationException("no database") : LoginChange.NotFound;
+            }));
+        }));
+        using var caller = flaky.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        var users = flaky.Services.GetRequiredService<IUserStore>();
+        var real = (IUserLogins)users;
+        await users.AddAsync(new AppUser(Person.Provider, Person.UserId, null, null, UserRole.User, UserStatus.Active, DateTimeOffset.UtcNow), default);
+        await real.AddAsync(new UserLogin("github", "583231", Person, null, DateTimeOffset.UtcNow, false), default);
+        Assert.Equal(LoginChange.Done, await real.RemoveAsync(Person, "github", Providers, default));
+
+        async Task<HttpStatusCode> Post() => (await caller.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/users")
+        {
+            Content = new StringContent("""{"login":"octocat"}""", Encoding.UTF8, "application/json"),
+            Headers = { { WebHostFactory.TestUserHeader, Admin } },
+        })).StatusCode;
+
+        Assert.Equal(HttpStatusCode.InternalServerError, await Post());
+        Assert.Equal(Person, (await real.StoredAsync("github", "583231", default))!.User);
+
+        Assert.Equal(HttpStatusCode.OK, await Post());
+        var login = (await real.StoredAsync("github", "583231", default))!;
+        Assert.Equal((Account, false), (login.User, login.Removed));
+    }
+
+    /// <summary>Gives the result of <c>answer</c> for an AddAsync, unless that is null.</summary>
+    public class FailingAdd : System.Reflection.DispatchProxy
+    {
+        private IUserLogins inner = null!;
+        private Func<LoginChange?> answer = null!;
+
+        public static IUserLogins Wrap(IUserLogins inner, Func<LoginChange?> answer)
+        {
+            var proxy = Create<IUserLogins, FailingAdd>();
+            var self = (FailingAdd)(object)proxy;
+            (self.inner, self.answer) = (inner, answer);
+            return proxy;
+        }
+
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args) =>
+            targetMethod!.Name == nameof(IUserLogins.AddAsync) && answer() is { } change
+                ? Task.FromResult(change)
+                : targetMethod.Invoke(inner, args);
+    }
+
+    [Fact]
+    public async Task A_held_login_stays_with_its_user_when_the_account_also_has_its_own_user()
+    {
+        using var held = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Auth:Owner", "github:583231");
+            builder.ConfigureTestServices(services => services.AddSingleton<IGitHubUsers>(gitHub));
+        });
+        using var caller = held.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        var users = held.Services.GetRequiredService<IUserStore>();
+        var logins = held.Services.GetRequiredService<IUserLogins>();
+        await users.AddAsync(new AppUser(Person.Provider, Person.UserId, null, null, UserRole.User, UserStatus.Active, DateTimeOffset.UtcNow), default);
+        await logins.AddAsync(new UserLogin("github", "583231", Person, null, DateTimeOffset.UtcNow, false), default);
+        Assert.Equal(LoginChange.Done, await logins.RemoveAsync(Person, "github", Providers, default));
+        // As a release before v29 does.
+        await users.AddAsync(new AppUser("github", "583231", null, null, UserRole.User, UserStatus.Active, DateTimeOffset.UtcNow), default);
+
+        var response = await caller.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/users")
+        {
+            Content = new StringContent("""{"login":"octocat"}""", Encoding.UTF8, "application/json"),
+            Headers = { { WebHostFactory.TestUserHeader, Admin } },
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(Person, (await logins.StoredAsync("github", "583231", default))!.User);
+    }
+
     [Fact]
     public async Task A_held_login_of_the_instance_owner_is_not_added()
     {
