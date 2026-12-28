@@ -361,6 +361,10 @@ public class McpTests : IClassFixture<McpTests.Host>
         Assert.True(await k.AddLinkAsync(me, new KnowledgeLink(KnowledgeModel.CreatedBy, found, maker.Id, "model", found), default));
         Wrapped(Body((await Call(token, "get_item", new { id = reel })).Text).GetProperty("related")[0], "creator", found, "fetched-web-page");
 
+        Assert.True(await k.AddLinkAsync(me, new KnowledgeLink(KnowledgeModel.CreatedBy, reel, maker.Id, "model", reel), default));
+        var byMaker = Body((await Call(token, "get_item", new { id = reel })).Text).GetProperty("creator").GetProperty("items");
+        Wrapped(Assert.Single(byMaker.EnumerateArray()), "creator", found, "fetched-web-page");
+
         // A found item: client squirrel/found, which only the worker writes.
         var child = Guid.NewGuid().ToString();
         await services.GetRequiredService<ICaptureStore>().CreateIfAbsentAsync(
