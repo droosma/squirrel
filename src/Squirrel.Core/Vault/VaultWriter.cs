@@ -69,8 +69,18 @@ public static class VaultWriter
 
         public IReadOnlyList<VaultNote> Notes() => [Home(), .. _nodes.Select(Compose)];
 
-        private static string Heading(CaptureItem item) =>
-            !string.IsNullOrWhiteSpace(item.DisplayTitle) ? item.DisplayTitle : !string.IsNullOrWhiteSpace(item.Title) ? item.Title : item.Url;
+        private static string Heading(CaptureItem item)
+        {
+            var title = item.Title?.Trim();
+            if (string.IsNullOrWhiteSpace(item.DisplayTitle))
+            {
+                return string.IsNullOrEmpty(title) ? item.Url : title;
+            }
+
+            var cutFromTitle = title is not null && title != item.DisplayTitle
+                && TextCut.AtWord(title, CaptureValidator.MaxDisplayTitleLength) == item.DisplayTitle;
+            return cutFromTitle ? title! : item.DisplayTitle;
+        }
 
         private Dictionary<string, EntityGroup> Group()
         {

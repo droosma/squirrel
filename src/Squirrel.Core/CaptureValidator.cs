@@ -12,6 +12,7 @@ public static partial class CaptureValidator
     public const int ItemSchemaVersion = 2;
     public const int MaxNoteLength = 2000;
     public const int MaxTitleLength = 1000;
+    public const int MaxDisplayTitleLength = 80;
     public const int MaxTextLength = 20000;
 
     /// <summary>The fixed-width UTC format of capturedAt and receivedAt. Fixed width keeps string order equal to time order in Cosmos.</summary>

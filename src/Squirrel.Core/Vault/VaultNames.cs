@@ -8,7 +8,7 @@ public static partial class VaultNames
 {
     public const string Home = "Squirrel";
     private const string Untitled = "Untitled";
-    private const int MaxChars = 110;
+    private const int MaxChars = 100;
     private const int MaxBytes = 200;
     private const int MaxExtensionLength = 8;
 
@@ -45,7 +45,7 @@ public static partial class VaultNames
     {
         var name = Vti().Replace(OneLine(text), "-vti-");
         name = ReplaceForbidden(name).TrimStart(' ', '.', '~').TrimEnd(' ', '.');
-        name = ReplaceExtensionDot(Cut(name).TrimEnd(' ', '.', '-'));
+        name = ReplaceExtensionDot(TextCut.TrimEnd(TextCut.AtWord(name, MaxChars, MaxBytes)));
         if (name.Length == 0)
         {
             return Untitled;
@@ -93,30 +93,18 @@ public static partial class VaultNames
         for (var i = 0; i < name.Length; i++)
         {
             var c = name[i];
+            if (c == ':' && i + 1 < name.Length && name[i + 1] == ' ')
+            {
+                result.Append(i > 0 && name[i - 1] == ' ' ? "-" : " -");
+                continue;
+            }
+
             var forbidden = "\"*:<>?/\\|#^[]`".Contains(c)
                 || (c == '%' && ((i > 0 && name[i - 1] == '%') || (i + 1 < name.Length && name[i + 1] == '%')));
             result.Append(forbidden ? '-' : c);
         }
 
         return result.ToString();
-    }
-
-    private static string Cut(string name)
-    {
-        var chars = 0;
-        var bytes = 0;
-        foreach (var rune in name.EnumerateRunes())
-        {
-            if (chars + rune.Utf16SequenceLength > MaxChars || bytes + rune.Utf8SequenceLength > MaxBytes)
-            {
-                break;
-            }
-
-            chars += rune.Utf16SequenceLength;
-            bytes += rune.Utf8SequenceLength;
-        }
-
-        return name[..chars];
     }
 
     private static string ReplaceExtensionDot(string name)

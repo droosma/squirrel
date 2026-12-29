@@ -226,15 +226,15 @@ public static class SummaryPrompt
         return $"URL: {url}\n<<<PAGE-{nonce} START>>>\nTitle: {title}\n{body}\n<<<PAGE-{nonce} END>>>\n{noteBlock}";
     }
 
-    /// <summary>The title as one line of plain text: control characters, emoji and other symbols removed, trimmed, at most 80 characters, no lone surrogate. Empty means no title.</summary>
+    /// <summary>The title as one line of plain text: control characters, emoji and other symbols removed, trimmed, at most 80 characters, cut at the end of a word, no lone surrogate. Empty means no title.</summary>
     public static string CleanTitle(string title)
     {
         var kept = title.EnumerateRunes().Where(r => Rune.GetUnicodeCategory(r) is not (UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.OtherSymbol) && r.Value != 0xFE0F);
         var text = string.Concat(kept.Select(r => r.ToString())).Trim();
-        return CaptureValidator.Truncate(text, MaxTitleLength)!.Trim();
+        return TextCut.AtWord(text, MaxTitleLength);
     }
 
-    public const int MaxTitleLength = 80;
+    public const int MaxTitleLength = CaptureValidator.MaxDisplayTitleLength;
 
     /// <summary>The summary as plain text: control characters except line breaks removed, trimmed, at most 2000 characters.</summary>
     public static string CleanSummary(string summary)

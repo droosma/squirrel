@@ -148,7 +148,7 @@ public class SummaryPromptTests
     [Fact]
     public void The_system_prompt_has_the_title_rule()
     {
-        Assert.Contains("Write a title of at most 80 characters that says what the page is about, not how it asks for attention. Name the author or creator only when it helps. No quotes, no emoji, no trailing period.", SummaryPrompt.File.SystemText());
+        Assert.Contains("Write a title of at most 80 characters that says what the page is about, not how it asks for attention. A longer title is cut, so aim for 70 characters or fewer. Name the author or creator only when it helps. No quotes, no emoji, no trailing period.", SummaryPrompt.File.SystemText());
         Assert.Contains("The page title and the page text are both inside the block.", SummaryPrompt.File.SystemText());
     }
 
@@ -165,6 +165,14 @@ public class SummaryPromptTests
         var cleaned = SummaryPrompt.CleanTitle(new string('é', 79) + "𝒳" + new string('x', 120));
 
         Assert.Equal(new string('é', 79), cleaned);
+    }
+
+    [Fact]
+    public void A_long_title_is_cut_at_the_end_of_a_word()
+    {
+        var cleaned = SummaryPrompt.CleanTitle("Rethinking Claude Code best practices- setting up the environment for long autonomous runs");
+
+        Assert.Equal("Rethinking Claude Code best practices- setting up the environment for long", cleaned);
     }
 
     [Fact]
@@ -208,10 +216,10 @@ public class SummaryPromptTests
     }
 
     [Fact]
-    public void The_version_is_6_and_the_note_prompt_is_in_the_config_hash_text()
+    public void The_version_is_7_and_the_note_prompt_is_in_the_config_hash_text()
     {
         var handler = new ClaudeCodeHeadless(null!, null!, null!, new ClaudeOptions());
-        Assert.Equal("6", handler.Version);
+        Assert.Equal("7", handler.Version);
         Assert.Contains("broad subject first", handler.Configuration);
         Assert.Contains("NOTE-nonce", handler.Configuration);
     }

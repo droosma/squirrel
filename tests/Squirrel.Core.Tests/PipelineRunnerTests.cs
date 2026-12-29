@@ -275,7 +275,19 @@ public class DisplayTitleTests
     [Fact]
     public void A_title_cut_does_not_split_a_surrogate_pair()
     {
-        Assert.Equal(new string('t', 199), PipelineRunner.DisplayTitleFor(null, null, new string('t', 199) + "😀tail"));
+        Assert.Equal(new string('t', 79), PipelineRunner.DisplayTitleFor(null, null, new string('t', 79) + "😀tail"));
+    }
+
+    [Fact]
+    public void Each_source_of_the_heading_is_cut_at_the_end_of_a_word()
+    {
+        var title = "Rethinking Claude Code best practices: setting up the environment for long autonomous runs";
+        var cut = "Rethinking Claude Code best practices: setting up the environment for long";
+        ItemLink[] links = [new("https://b", LinkStatus.Confirmed, title)];
+
+        Assert.Equal(cut, PipelineRunner.DisplayTitleFor(null, title, null));
+        Assert.Equal(cut, PipelineRunner.DisplayTitleFor(links, null, null));
+        Assert.Equal(cut, PipelineRunner.DisplayTitleFor(null, null, title));
     }
 }
 
@@ -450,7 +462,7 @@ public class PipelineRunnerTests
             return StepOutcome.Done(new JsonObject());
         });
         await Runner(Fetch(), longTitle, Summarise()).RunAsync(Stored, null, CancellationToken.None);
-        Assert.Equal(new string('x', 200), Stored.DisplayTitle);
+        Assert.Equal(new string('x', 80), Stored.DisplayTitle);
     }
 
     [Fact]
