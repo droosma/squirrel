@@ -784,7 +784,12 @@ async function offerGone(provider) {
   endOffer(offerGoneText(added));
 }
 
+function dropAskAgain() {
+  $('login-again').hidden = true;
+}
+
 async function merge() {
+  dropAskAgain();
   offerBusy(true);
   say('logins-result', 'Bringing together\u2026');
   const response = await acceptOffer();
@@ -807,6 +812,7 @@ async function merge() {
 }
 
 async function leave() {
+  dropAskAgain();
   offerBusy(true);
   const response = await leaveOffer();
   if (response.status !== 204 && response.body?.error !== 'no-offer') {
@@ -824,6 +830,7 @@ async function leave() {
 }
 
 async function addLogin(provider, button) {
+  dropAskAgain();
   button.disabled = true;
   say('logins-result', '');
   const response = await startLogin(provider);
@@ -845,6 +852,7 @@ function confirmRemove(login) {
 }
 
 async function remove(login) {
+  dropAskAgain();
   say('logins-result', '');
   const response = await removeLogin(login.provider);
   if (response.body?.error === 'sign-in-again') return askAgain('remove', login.provider);

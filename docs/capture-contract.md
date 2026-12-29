@@ -1508,7 +1508,7 @@ A provider is **on** when `GET /.auth/providers` lists it.
 
 ### A fresh sign-in
 
-`POST /api/logins/{provider}`, `POST /api/logins/merge` and `DELETE /api/logins/{provider}` change how a user signs in. They need a **fresh** session: one that comes from a sign-in at most 10 minutes ago with a login of the user. A session from before v29 has no time of sign-in, so it is not fresh. Else the answer is 403 `{ "error": "sign-in-again", "message": "<text>" }`. The server checks this after the caller and the request checks, and before anything else: it gives no ticket, merges nothing and removes nothing. The two `GET` routes and `DELETE /api/logins/merge` do not need a fresh session.
+`POST /api/logins/{provider}`, `POST /api/logins/merge` and `DELETE /api/logins/{provider}` change how a user signs in. They need a **fresh** session: one that comes from a sign-in at most 10 minutes ago with a login of the user. A session from before v29 has no time of sign-in, so it is not fresh. Else the answer is 403 `{ "error": "sign-in-again", "message": "<text>" }`. The server checks this after the caller and the request checks, and before anything else: it gives no ticket, merges nothing and removes nothing. A login is also added only when the session is still fresh at the return from the provider ("Adding a login"). The two `GET` routes and `DELETE /api/logins/merge` do not need a fresh session.
 
 The client then sends the browser to `/.auth/login/{provider}?again=1` with a login that the user has. This is a normal sign-in: the session is the one of the user of the account. When that is another user, the client goes on with nothing. It does nothing by itself after the return.
 
@@ -1554,7 +1554,7 @@ Starts adding a login. It gives a ticket that works once, for 10 minutes, for th
 
 In the table below, an account that signs in as its own user by rule 4 of "Sign-in" is a login of that user, not of the user of the stored login.
 
-`GET /.auth/login/{provider}?add=<ticket>` sends the browser to the provider. The ticket goes in the protected login state, as the setup ticket does (D127), not in a cookie. The server checks the ticket before it sends the browser to the provider and again on the return: it must be unused, not expired, for this provider, and of the user and session of the browser. The return never signs the browser in as the account of the provider: the session stays that of the caller. The server then redirects to `/settings.html?login=<result>#logins`. The server asks the provider to show its account picker (`prompt=select_account`), so that an account that the browser is still signed in to is not added without a choice:
+`GET /.auth/login/{provider}?add=<ticket>` sends the browser to the provider. The ticket goes in the protected login state, as the setup ticket does (D127), not in a cookie. The server checks the ticket before it sends the browser to the provider and again on the return: it must be unused, not expired, for this provider, and of the user and session of the browser, and that session must still be fresh ("A fresh sign-in"). The return never signs the browser in as the account of the provider: the session stays that of the caller. The server then redirects to `/settings.html?login=<result>#logins`. The server asks the provider to show its account picker (`prompt=select_account`), so that an account that the browser is still signed in to is not added without a choice:
 
 | `result` | When | What happens |
 |---|---|---|

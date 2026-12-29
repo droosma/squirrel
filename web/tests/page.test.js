@@ -43,6 +43,10 @@ test('providers: the host list is used; a missing route, bad body or offline fal
   assert.deepEqual(await getProviders(), ['aad']);
 });
 
+test('loginUrl asks for a real sign-in with again=1', () => {
+  assert.equal(loginUrl('aad', '/settings.html', true), '/.auth/login/aad?again=1&post_login_redirect_uri=%2Fsettings.html');
+});
+
 test('loginUrl returns the user to the page they came from', () => {
   assert.equal(loginUrl('github', '/index.html?q=a'), '/.auth/login/github?post_login_redirect_uri=%2Findex.html%3Fq%3Da');
 });

@@ -78,9 +78,10 @@ after(async () => {
 const signIn = async (provider) => {
   await shows(`document.getElementById('login-again').checkVisibility()`, 'sign in again');
   assert.equal(await focused(), 'login-again');
-  await p.evaluate(`document.querySelector('#login-again a.oauth-${provider}').focus()`);
+  assert.match(await p.evaluate(`document.querySelector('#login-again a.oauth-${provider}').getAttribute('href')`), /[?&]again=1&/);
+  await p.evaluate(`window.oldPage = true; document.querySelector('#login-again a.oauth-${provider}').focus()`);
   await p.press('Enter');
-  await shows(`location.search !== '' || document.querySelector('#login-list li') !== null`, 'back');
+  await shows(`window.oldPage === undefined && document.querySelector('#login-list li') !== null`, 'back');
 };
 
 test('after a refusal the user signs in again and adds the login, by keyboard', async () => {
@@ -128,6 +129,29 @@ test('after a new sign-in the user goes on with a removal or a merge; nothing ha
   assert.equal(mock.state.logins.length, 1);
   await p.press('Enter');
   await says('logins-result', 'Brought together.');
+});
+
+test('a new change takes the request to sign in again away', async () => {
+  mock.state.loginOffer = offer();
+  mock.state.staleSignIn = true;
+  await open('?login=offer');
+  await offerShows();
+  await enter('Bring together');
+  await shows(`document.getElementById('login-again').checkVisibility()`, 'sign in again');
+  await enter('Leave it');
+  await says('logins-result', 'Left as it is.');
+  assert.equal(await visible('login-again'), false);
+
+  mock.state.logins = [login('github', 'sample-user', true), login('aad', 'sample@example.com')];
+  await open();
+  await enter('Remove Microsoft');
+  await answer('remove');
+  await shows(`document.getElementById('login-again').checkVisibility()`, 'sign in again');
+  mock.state.staleSignIn = false;
+  await enter('Remove Microsoft');
+  await answer('remove');
+  await says('logins-result', 'Microsoft removed.');
+  assert.equal(await visible('login-again'), false);
 });
 
 test('a sign-in of another user goes on with nothing', async () => {
