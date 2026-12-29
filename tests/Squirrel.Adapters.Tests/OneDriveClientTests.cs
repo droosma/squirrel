@@ -147,6 +147,19 @@ public sealed class OneDriveClientTests : IDisposable
         NoSecretIn([.. log.All, .. thrown]);
     }
 
+    [Theory]
+    [InlineData("https://onedrive.live.com/x", "https://onedrive.live.com/x")]
+    [InlineData("http://onedrive.live.com/x", null)]
+    [InlineData("javascript:alert(1)", null)]
+    [InlineData(null, null)]
+    public async Task The_folder_of_squirrel_has_the_https_address_that_microsoft_gives(string? given, string? kept)
+    {
+        var connection = await Connect();
+        microsoft.WebUrl = given;
+
+        Assert.Equal(kept, (await drive.GetAppFolderAsync(connection, default)).Url);
+    }
+
     [Fact]
     public async Task A_new_refresh_token_is_stored_and_used_for_the_next_renewal()
     {
@@ -221,7 +234,7 @@ public sealed class OneDriveClientTests : IDisposable
 
         var folder = await drive.GetAppFolderAsync(connection, default);
 
-        Assert.Equal(new OneDriveAppFolder(Root, "Apps/Squirrel"), folder);
+        Assert.Equal(new OneDriveAppFolder(Root, "Apps/Squirrel", microsoft.WebUrl), folder);
     }
 
     [Fact]

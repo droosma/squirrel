@@ -347,6 +347,29 @@ public sealed class OneDriveTests : IDisposable
     }
 
     [Fact]
+    public async Task The_shape_gives_the_progress_of_a_run_only_while_it_is_young()
+    {
+        Assert.True(await Store.SignInAsync(AnnOwner, "account", "", "token", time.GetUtcNow(), default));
+        var read = (await Store.GetConnectionAsync(AnnOwner, default))!;
+        AssertEmpty(await Get(), "progress", "folderUrl");
+
+        Assert.True(await Store.SaveProgressAsync(read, new VaultProgress(120, 318, "Hyperion", time.GetUtcNow()), default));
+        time.Advance(TimeSpan.FromMinutes(1));
+        var progress = (await Get()).GetProperty("progress");
+        Assert.Equal((120, 318, "Hyperion"),
+            (progress.GetProperty("done").GetInt32(), progress.GetProperty("total").GetInt32(), progress.GetProperty("current").GetString()));
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        AssertEmpty(await Get(), "progress");
+
+        Assert.True(await Store.SaveRunAsync(read, new VaultRunResult(null, null, null, null, null, 0,
+            "https://onedrive.live.com/squirrel", new VaultProgress(120, 318, null, null)), default));
+        var shape = await Get();
+        AssertEmpty(shape, "progress");
+        Assert.Equal("https://onedrive.live.com/squirrel", shape.GetProperty("folderUrl").GetString());
+    }
+
+    [Fact]
     public async Task A_disconnect_forgets_the_token_and_keeps_the_list_of_the_account()
     {
         Assert.Equal(HttpStatusCode.NoContent, await Disconnect());

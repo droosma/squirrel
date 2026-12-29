@@ -35,7 +35,8 @@ public abstract class VaultStoreContract
 
     private static VaultNode Link(string id) => new(VaultNodes.Link, id);
 
-    private static readonly VaultRunResult Result = new(VaultTrouble.Busy, Now.AddMinutes(5), "Apps/Squirrel", "folder-id", Now.AddMinutes(1), 3);
+    private static readonly VaultRunResult Result = new(VaultTrouble.Busy, Now.AddMinutes(5), "Apps/Squirrel", "folder-id", Now.AddMinutes(1), 3,
+        "https://onedrive.example/squirrel", new VaultProgress(3, 6, null, null));
 
     [Fact]
     public async Task A_sign_in_is_read_back_and_no_text_of_it_holds_the_token()
@@ -109,7 +110,7 @@ public abstract class VaultStoreContract
 
         var connection = (await store.GetConnectionAsync(Me, Ct))!;
         Assert.Equal(Result, new VaultRunResult(connection.Trouble, connection.RetryAfter, connection.Folder, connection.FolderItemId,
-            connection.LastSyncedAt, connection.Waiting));
+            connection.LastSyncedAt, connection.Waiting, connection.FolderUrl, connection.Progress));
         Assert.Equal(Token, connection.Token);
     }
 
@@ -126,8 +127,9 @@ public abstract class VaultStoreContract
         var connection = (await store.GetConnectionAsync(Me, Ct))!;
         Assert.Equal((account, "new name", "second", Now.AddHours(1)), (connection.AccountId, connection.AccountName, connection.Token, connection.SavedAt));
         Assert.Equal((null, null, 0), (connection.Trouble, connection.RetryAfter, connection.Waiting));
-        Assert.Equal(same ? ("Apps/Squirrel", "folder-id", Now.AddMinutes(1)) : (null, null, (DateTimeOffset?)null),
-            (connection.Folder, connection.FolderItemId, connection.LastSyncedAt));
+        Assert.Equal(same ? ("Apps/Squirrel", "folder-id", Now.AddMinutes(1), "https://onedrive.example/squirrel") : (null, null, (DateTimeOffset?)null, null),
+            (connection.Folder, connection.FolderItemId, connection.LastSyncedAt, connection.FolderUrl));
+        Assert.Null(connection.Progress);
     }
 
     [Theory]
@@ -144,6 +146,34 @@ public abstract class VaultStoreContract
 
         var connection = (await store.GetConnectionAsync(Me, Ct))!;
         Assert.Equal(("second", (string?)null), (connection.Token, connection.Trouble));
+    }
+
+    [Fact]
+    public async Task A_progress_is_read_back_and_the_result_of_a_run_replaces_it()
+    {
+        var store = await ConnectedAsync();
+        var read = (await store.GetConnectionAsync(Me, Ct))!;
+        var progress = new VaultProgress(120, 318, "Hyperion", Now);
+
+        Assert.True(await store.SaveProgressAsync(read, progress, Ct));
+        Assert.Equal(progress, (await store.GetConnectionAsync(Me, Ct))!.Progress);
+        Assert.True(await store.SaveRunAsync(read, Result with { Progress = null }, Ct));
+
+        Assert.Null((await store.GetConnectionAsync(Me, Ct))!.Progress);
+    }
+
+    [Theory]
+    [InlineData("tid:oid")]
+    [InlineData("tid:other")]
+    public async Task A_progress_of_an_earlier_sign_in_is_not_stored(string account)
+    {
+        var store = await ConnectedAsync();
+        var read = (await store.GetConnectionAsync(Me, Ct))!;
+        Assert.True(await store.SignInAsync(Me, account, "", "second", Now.AddHours(1), Ct));
+
+        Assert.False(await store.SaveProgressAsync(read, new VaultProgress(1, 2, "A", Now), Ct));
+
+        Assert.Null((await store.GetConnectionAsync(Me, Ct))!.Progress);
     }
 
     [Fact]

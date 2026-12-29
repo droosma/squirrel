@@ -586,6 +586,15 @@ a.chip { display: inline-flex; align-items: center; min-height: 0; padding: 0.1r
 .settings #onedrive-help summary, .settings #onedrive-open, .settings #onedrive-guide { display: inline-flex; align-items: center; min-height: 44px; }
 .settings #onedrive-help summary { display: list-item; line-height: 44px; cursor: pointer; }
 .settings #onedrive .actions button { min-height: 44px; }
+.settings #onedrive-run { text-align: center; overflow-wrap: anywhere; }
+.settings #onedrive-run p { margin: 0.25rem 0; }
+.settings #onedrive-art img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.settings #onedrive-bar { height: 12px; margin: 0.5rem 0; border-radius: 999px; overflow: hidden; background: var(--groove); box-shadow: inset 0 2px 3px rgba(36, 22, 0, 0.42), 0 1px 0 var(--shine); }
+.settings #onedrive-bar span { display: block; width: 0; height: 100%; border-radius: inherit; background: linear-gradient(var(--fill2), var(--fill) 60%, #b86a14); transition: width 2s linear; }
+.settings #onedrive-current { font-weight: 600; }
+.settings #onedrive-current:empty, .settings #onedrive-left:empty { display: none; }
+.settings #onedrive-folder-open { display: inline-flex; align-items: center; min-height: 44px; }
+@media (prefers-reduced-motion: reduce) { .settings #onedrive-bar span { transition: none; } }
 .settings #logins .items { margin-top: 0.5rem; }
 .settings #login-offer, .settings #login-again { padding: 0.5rem; margin-bottom: 0.5rem; }
 .settings .provider-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 1rem; }

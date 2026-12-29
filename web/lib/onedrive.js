@@ -1,9 +1,11 @@
-// The row "Obsidian" of the Settings page (capture contract v28): the calls and the words. No DOM here.
+// The row "Obsidian" of the Settings page (capture contract v28, v37): the calls and the words. No DOM here.
 import { call, ONEDRIVE_URL } from './users.js';
 
 export const SIGN_IN_POLL_MS = 3000;
 export const WRITING_POLL_MS = 3000;
 export const IDLE_POLL_MS = 30_000;
+export const PROGRESS_POLL_MS = 2000;
+export const SQUIRREL_NOTES = 10;
 export const GUIDE_URL = 'https://github.com/droosma/squirrel/blob/main/deploy/proxmox/README.md#onedrive';
 
 export const readOneDrive = () => call(ONEDRIVE_URL);
@@ -53,8 +55,56 @@ export function notesText({ notes, lastSyncedAt, trouble }, now = new Date()) {
 }
 
 /** How long until the page asks again, or null when nothing can change by itself. */
-export function pollDelay({ state, notes, lastSyncedAt, trouble }) {
+export function pollDelay({ state, notes, lastSyncedAt, trouble, progress }) {
   if (state === 'signing-in') return SIGN_IN_POLL_MS;
   if (state !== 'connected' || !canWrite(trouble?.code)) return null;
+  if (progress) return PROGRESS_POLL_MS;
   return !trouble && (notes?.waiting > 0 || !lastSyncedAt) ? WRITING_POLL_MS : IDLE_POLL_MS;
+}
+
+function secondsLeft(since, done, total, now) {
+  const elapsed = (now - since.at) / 1000;
+  const written = done - since.done;
+  if (elapsed < 4 || written < 1) return null;
+  const left = ((total - done) * elapsed) / written;
+  return left > 30 ? left : null;
+}
+
+export function followRun(before, shape, now) {
+  if (shape?.state !== 'connected') return null;
+  const { account, progress, trouble, notes, lastSyncedAt, folderUrl } = shape;
+  const last = before?.account === account ? before : null;
+  const going = last && last.kind !== 'end' ? last : null;
+  if (progress) {
+    const done = Math.max(progress.done, going?.done ?? 0);
+    const total = Math.max(progress.total, done);
+    const since = going?.kind === 'writing' ? going.since : { at: now, done: progress.done };
+    return {
+      kind: 'writing', account, done, total, since,
+      current: progress.current,
+      synced: going ? going.synced : lastSyncedAt,
+      shown: Math.max(total ? done / total : 0, going?.shown ?? 0),
+      most: Math.max(total, going?.most ?? 0),
+      left: secondsLeft(since, done, total, now),
+    };
+  }
+  if (!going) return last;
+  if (!trouble && !notes?.waiting && lastSyncedAt && lastSyncedAt !== going.synced) {
+    return { kind: 'end', account, written: notes?.written ?? 0, most: going.most, folderUrl: folderUrl ?? null };
+  }
+  return { ...going, kind: 'stopped', current: null, left: null };
+}
+
+export function leftText(seconds) {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return `About ${minutes === 1 ? '1 minute' : `${minutes} minutes`} left`;
+}
+
+export const endText = (written) => (written === 1 ? '1 note is in your OneDrive' : `${written} notes are in your OneDrive`);
+
+export function heardText(run) {
+  if (run?.kind === 'end') return `${endText(run.written)}.`;
+  if (run?.kind !== 'writing') return null;
+  const quarter = Math.min(3, Math.floor(run.shown * 4));
+  return quarter ? `${quarter * 25} percent of your notes written.` : 'Squirrel writes your notes to your OneDrive.';
 }

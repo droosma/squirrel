@@ -50,7 +50,7 @@ public sealed class InMemoryVaultStore(Func<CancellationToken, Task<SettingsCiph
         {
             var same = connections.GetValueOrDefault(owner) is { } present && present.AccountId == accountId ? present : null;
             connections[owner] = new OneDriveConnection(owner, accountId, accountName, null, data, now, null, null,
-                same?.Folder, same?.FolderItemId, same?.LastSyncedAt, 0);
+                same?.Folder, same?.FolderItemId, same?.LastSyncedAt, 0, same?.FolderUrl);
         }
 
         return true;
@@ -94,7 +94,24 @@ public sealed class InMemoryVaultStore(Func<CancellationToken, Task<SettingsCiph
                 FolderItemId = result.FolderItemId,
                 LastSyncedAt = result.LastSyncedAt,
                 Waiting = result.Waiting,
+                FolderUrl = result.FolderUrl,
+                Progress = result.Progress,
             };
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<bool> SaveProgressAsync(OneDriveConnection read, VaultProgress progress, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            if (connections.GetValueOrDefault(read.Owner) is not { } present || present.AccountId != read.AccountId
+                || present.SavedAt != read.SavedAt)
+            {
+                return Task.FromResult(false);
+            }
+
+            connections[read.Owner] = present with { Progress = progress };
             return Task.FromResult(true);
         }
     }

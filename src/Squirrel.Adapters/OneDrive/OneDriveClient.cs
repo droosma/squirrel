@@ -107,13 +107,17 @@ public sealed class OneDriveClient(
         if (!answer.Ok) throw Failed(answer, "folder of Squirrel", Target.List);
         if (answer.Text("id") is not { } id || answer.Text("name") is not { } name) throw Unreadable("folder of Squirrel");
 
+        var url = Uri.TryCreate(answer.Text("webUrl"), UriKind.Absolute, out var web) && web.Scheme == Uri.UriSchemeHttps
+            ? web.AbsoluteUri
+            : null;
+
         const string top = "root:";
         var parent = answer.Text("parentReference", "path") ?? "";
         var at = parent.IndexOf(top, StringComparison.Ordinal);
-        if (at < 0) return new OneDriveAppFolder(id, null);
+        if (at < 0) return new OneDriveAppFolder(id, null, url);
 
         var above = Uri.UnescapeDataString(parent[(at + top.Length)..]).Trim('/');
-        return new OneDriveAppFolder(id, above.Length == 0 ? name : $"{above}/{name}");
+        return new OneDriveAppFolder(id, above.Length == 0 ? name : $"{above}/{name}", url);
     }
 
     public async Task<OneDriveItem> EnsureFolderAsync(OneDriveConnection connection, string parentId, string name, CancellationToken ct)

@@ -14,6 +14,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
     public const int MaxAsks = 3;
     public const int MaxUnknownReads = 50;
     public static readonly TimeSpan LongestHold = TimeSpan.FromMinutes(15);
+    public static readonly TimeSpan ProgressPause = TimeSpan.FromSeconds(1);
 
     private const string Extension = ".md";
 
@@ -127,8 +128,26 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
         private int left;
         private int failures;
         private bool unreachable;
+        private VaultProgress? progress = connection.Progress;
+        private DateTimeOffset? progressStored;
+        private bool resultStored;
 
         public async Task<bool> GoAsync()
+        {
+            try
+            {
+                return await SyncAsync();
+            }
+            finally
+            {
+                if (progressStored is not null && !resultStored)
+                {
+                    await job.Store.SaveProgressAsync(connection, progress! with { Current = null, At = null }, CancellationToken.None);
+                }
+            }
+        }
+
+        private async Task<bool> SyncAsync()
         {
             rows = (await job.Store.ListNotesAsync(owner, connection.AccountId, ct)).ToDictionary(n => n.Node);
             var graph = await job.Reader.ReadAsync(owner, ct);
@@ -169,9 +188,14 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
 
             await SettleAsync(plan);
             var waiting = plan.Held + (trouble is null && !capped ? left : Due(plan).Count);
+            var kept = capped || trouble is not null
+                ? progress is null ? null : progress with { Current = null, At = capped ? job.Time.GetUtcNow() : null }
+                : null;
             await job.Store.SaveRunAsync(connection, new VaultRunResult(trouble, retryAfter, appFolder?.Path ?? connection.Folder,
                 appFolder?.Id ?? connection.FolderItemId,
-                waiting == 0 && trouble is null ? job.Time.GetUtcNow() : connection.LastSyncedAt, waiting), ct);
+                waiting == 0 && trouble is null ? job.Time.GetUtcNow() : connection.LastSyncedAt, waiting,
+                appFolder is null ? connection.FolderUrl : appFolder.Url ?? connection.FolderUrl, kept), ct);
+            resultStored = true;
             if (!working || (trouble is not null && !capped))
             {
                 return false;
@@ -557,7 +581,10 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
 
         private async Task<bool> WriteAsync(Plan plan)
         {
-            foreach (var node in Due(plan))
+            var due = Due(plan);
+            var done = progress?.Done ?? 0;
+            progress = new VaultProgress(done, done + due.Count, null, null);
+            foreach (var node in due)
             {
                 if (writes >= MaxWrites)
                 {
@@ -571,6 +598,8 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 }
 
                 await CheckAsync();
+                await ReportAsync(plan.Notes.TryGetValue(node, out var named) ? named.Name : rows[node].Name);
+                var leftBefore = left;
                 try
                 {
                     if (plan.Notes.TryGetValue(node, out var note))
@@ -583,6 +612,10 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                     }
 
                     failures = 0;
+                    if (left == leftBefore)
+                    {
+                        progress = progress with { Done = progress.Done + 1 };
+                    }
                 }
                 catch (OneDriveException e) when (e.Failure is OneDriveFailure.OutOfReach or OneDriveFailure.Missing)
                 {
@@ -596,6 +629,18 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             }
 
             return false;
+        }
+
+        private async Task ReportAsync(string name)
+        {
+            var now = job.Time.GetUtcNow();
+            if (now - progressStored < ProgressPause)
+            {
+                return;
+            }
+
+            await job.Store.SaveProgressAsync(connection, progress! with { Current = name, At = now }, ct);
+            progressStored = now;
         }
 
         private async Task WriteNoteAsync(VaultNote note, VaultHashes hashes, WrittenVaultNote? row)
