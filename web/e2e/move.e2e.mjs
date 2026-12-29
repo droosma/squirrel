@@ -157,7 +157,7 @@ test('a failed export says why and what to do, and can be made again', async () 
   await openSettings();
   await makeExport();
   await says(result, 'not enough free disk space: 40 MB needed. Solve this, then make the file again.');
-  assert.equal(await p.evaluate(`document.querySelector('#move .row-state.marked').textContent`), 'File not made');
+  assert.equal(await p.evaluate(`document.querySelector('#move .row-state').textContent`), '');
   assert.equal(await p.evaluate(`${byId('export-form')}.hidden`), false);
 });
 

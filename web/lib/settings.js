@@ -279,16 +279,13 @@ export function addressState(setting) {
   }
 }
 
-/** A server value of the media switch comes without the value: the worker reports only whether there is one. */
+/** A server value of the media switch comes without `value`: `effective` says what the worker runs with. */
 export function mediaState(setting) {
-  if (setting?.value !== undefined) return { text: String(setting.value) === 'true' ? 'On' : 'Off' };
-  if (setting?.isSet === false) return { text: 'Off' };
-  return { text: setting?.isSet ? 'Set on the server' : 'Not known' };
+  const on = setting?.value ?? setting?.effective;
+  if (on !== undefined) return { text: String(on) === 'true' ? 'On' : 'Off' };
+  return { text: setting?.isSet === false ? 'Off' : 'Not known' };
 }
 
 export function exportState(state) {
-  if (state === 'running') return { text: 'Making the file' };
-  if (state === 'ready') return needs('File is ready');
-  if (state === 'failed') return needs('File not made');
-  return { text: 'No file' };
+  return state === 'ready' ? needs('File ready') : { text: '' };
 }

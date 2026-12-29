@@ -49,7 +49,10 @@ async function visit(path = '/settings.html') {
 async function loaded() {
   const admin = mock.state.admin;
   const ids = admin ? ROWS : ['logins', 'onedrive'];
-  await shows(`${JSON.stringify(ids)}.every((id) => document.querySelector('#' + id + ' .row-state').textContent !== '')`, 'the states');
+  // "Backup and move" has no state without a file: its form, download link or progress line says that the export was read.
+  await shows(`${JSON.stringify(ids)}.every((id) => id === 'move'
+    ? !document.getElementById('export-form').hidden || !document.getElementById('export-download').hidden || document.getElementById('export-result').textContent !== ''
+    : document.querySelector('#' + id + ' .row-state').textContent !== '')`, 'the states');
 }
 
 before(async () => {
@@ -87,7 +90,7 @@ test('at 390 px the closed page is at most 900 px high and every row says its st
   assert.deepEqual(names, [
     'Sign-in, GitHub', 'Obsidian, not connected', 'Version, 0.27.0', 'People, 2 people',
     `Claude, valid until ${nextYear.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })}`,
-    'Address, squirrel.example.com', 'Audio and video, on', 'Backup and move, no file',
+    'Address, squirrel.example.com', 'Audio and video, on', 'Backup and move',
   ]);
   assert.deepEqual(await open(), []);
   assert.ok(await p.evaluate(`document.documentElement.scrollHeight`) <= 900);
@@ -179,7 +182,7 @@ test('a state of the export that cannot be read is said, and read again', async 
     assert.equal(await p.evaluate(`document.querySelector('#move .row-state').classList.contains('marked')`), true);
     assert.equal(await p.evaluate(`document.getElementById('export-result').textContent`), 'Could not load the state of the file. Squirrel asks again.');
     Object.assign(mock.state, { exportFailure: 0, awayUntil: 0 });
-    await named('move', 'Backup and move, no file');
+    await named('move', 'Backup and move');
     assert.equal(await p.evaluate(`document.getElementById('export-result').textContent`), '');
     assert.equal(await p.evaluate(`document.getElementById('export-form').hidden`), false);
   }
@@ -285,4 +288,34 @@ test('proof shots of each screen at 390 and 1280 px, by day and by night (SHOT o
     }
   }
   await send('Emulation.setEmulatedMedia', { features: [] });
+});
+
+const stored = (value) => ({ source: 'stored', isSet: true, value, updatedAt: '2026-12-23T12:00:00.000Z' });
+const file = (state) => ({ state, size: state === 'ready' ? 12_300_000 : null, message: null, readyAt: Date.now() + 600_000, then: null });
+
+test('Audio and video says On or Off, and Backup and move says only that a file is ready', async () => {
+  const cases = [
+    ['stored-on', stored(true), file('ready'), 'on', ', file ready'],
+    ['stored-off', stored(false), null, 'off', ''],
+    ['server-on', { source: 'server', isSet: true, effective: true }, file('running'), 'on', ''],
+    ['server-off', { source: 'server', isSet: true, effective: false }, null, 'off', ''],
+    ['not-installed', { source: 'server', isSet: false, effective: false }, null, 'off', ''],
+  ];
+  for (const [shot, media, exported, on, ready] of cases) {
+    mock.state.settings['media.enabled'] = media;
+    mock.state.exported = exported;
+    await visit();
+    await loaded();
+    await named('media', `Audio and video, ${on}`);
+    await named('move', `Backup and move${ready}`);
+    if (process.env.SHOT) {
+      const { data } = await send('Page.captureScreenshot', { captureBeyondViewport: true });
+      await writeFile(`${process.env.SHOT}-${shot}.png`, Buffer.from(data, 'base64'));
+    }
+    await p.evaluate(`document.getElementById('media').open = true`);
+    if (media.source === 'server') {
+      assert.equal(await p.evaluate(`document.getElementById('f-media-enabled').value`), '', shot);
+      assert.equal(await p.evaluate(`document.getElementById('f-media-enabled-state').textContent`), media.isSet ? 'from the server' : '', shot);
+    }
+  }
 });
