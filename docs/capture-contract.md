@@ -1,10 +1,14 @@
-# Capture contract v34
+# Capture contract v35
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v35
+
+v35 says when a session with Microsoft is fresh: only after a sign-in that asked Microsoft for a real sign-in ("A fresh sign-in"). No field, route or status changes, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only (D47).
 
 ## What is new in v34
 
@@ -1517,13 +1521,14 @@ A provider is **on** when `GET /.auth/providers` lists it.
 
 ### A fresh sign-in
 
-`POST /api/logins/{provider}`, `POST /api/logins/merge` and `DELETE /api/logins/{provider}` change how a user signs in. They need a **fresh** session: one that comes from a sign-in at most 10 minutes ago with a login of the user. A session from before v29 has no time of sign-in, so it is not fresh. Else the answer is 403 `{ "error": "sign-in-again", "message": "<text>" }`. The server checks this after the caller and the request checks, and before anything else: it gives no ticket, merges nothing and removes nothing. A login is also added only when the session is still fresh at the return from the provider ("Adding a login"). The two `GET` routes and `DELETE /api/logins/merge` do not need a fresh session.
+`POST /api/logins/{provider}`, `POST /api/logins/merge` and `DELETE /api/logins/{provider}` change how a user signs in. They need a **fresh** session: one that comes from a sign-in at most 10 minutes ago with a login of the user. **(v35)** With Microsoft, only a sign-in with `again=1` gives a fresh session, as told below. A session from before v35 is not fresh. Else the answer is 403 `{ "error": "sign-in-again", "message": "<text>" }`. The server checks this after the caller and the request checks, and before anything else: it gives no ticket, merges nothing and removes nothing. A login is also added only when the session is still fresh at the return from the provider ("Adding a login"). The two `GET` routes and `DELETE /api/logins/merge` do not need a fresh session.
 
 The client then sends the browser to `/.auth/login/{provider}?again=1` with a login that the user has. This is a normal sign-in: the session is the one of the user of the account. When that is another user, the client goes on with nothing. It does nothing by itself after the return.
 
-- Microsoft: the server sends `prompt=login`, so the user must sign in again at Microsoft.
+- Microsoft: the server sends `prompt=login`, so the user must sign in again at Microsoft. **(v35)** It also sends `max_age=600`. When the ID token has `auth_time` (the time at which the user signed in at Microsoft), the 10 minutes count from that time, not from the return to the server. So an old `auth_time` gives a session that is not fresh.
+- **(v35)** The browser can change the address that goes to Microsoft. `auth_time` covers that. When the ID token has no `auth_time`, a sign-in with `again=1` counts from the return. What is then left: a person with the unlocked device who takes `prompt` and `max_age` out of the address gets a fresh session without a question.
 - GitHub has no such option. A browser that is still signed in at GitHub comes back without a password, so the new sign-in does not prove who holds the device.
-- A sign-in without `again=1` also gives a fresh session, and the provider can do it without a question.
+- A sign-in without `again=1` also gives a fresh session with GitHub. **(v35)** With Microsoft it does not: Microsoft can do it without a question.
 
 ### GET /api/logins (v29)
 

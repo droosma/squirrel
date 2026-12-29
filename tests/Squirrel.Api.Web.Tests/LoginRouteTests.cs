@@ -213,10 +213,10 @@ public sealed class LoginRouteTests : LoginHost
     }
 
     [Theory]
-    [InlineData("aad", "?again=1", "login")]
-    [InlineData("aad", "", "")]
-    [InlineData("github", "?again=1", "")]
-    public async Task Signing_in_again_asks_Microsoft_for_a_real_sign_in(string provider, string query, string prompt)
+    [InlineData("aad", "?again=1", "login", "600")]
+    [InlineData("aad", "", "", "")]
+    [InlineData("github", "?again=1", "", "")]
+    public async Task Signing_in_again_asks_Microsoft_for_a_real_sign_in(string provider, string query, string prompt, string maxAge)
     {
         var host = Host(configure: services => services.PostConfigure<OpenIdConnectOptions>("aad", options =>
             options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(
@@ -225,7 +225,9 @@ public sealed class LoginRouteTests : LoginHost
 
         var response = await Client(host).GetAsync($"/.auth/login/{provider}{query}");
 
-        Assert.Equal(prompt, QueryHelpers.ParseQuery(response.Headers.Location!.Query).GetValueOrDefault("prompt").ToString());
+        var asked = QueryHelpers.ParseQuery(response.Headers.Location!.Query);
+        Assert.Equal(prompt, asked.GetValueOrDefault("prompt").ToString());
+        Assert.Equal(maxAge, asked.GetValueOrDefault("max_age").ToString());
     }
 
     [Fact]
@@ -347,6 +349,7 @@ public sealed class LoginRouteTests : LoginHost
             new Claim("squirrel/login-provider", login.Provider),
             new Claim("squirrel/login-uid", login.UserId),
             new Claim("squirrel/signed-in", time.GetUtcNow().UtcTicks.ToString(CultureInfo.InvariantCulture)),
+            new Claim("squirrel/fresh", time.GetUtcNow().UtcTicks.ToString(CultureInfo.InvariantCulture)),
         ]);
         var options = CookieOptions(host);
         var properties = new AuthenticationProperties { IssuedUtc = time.GetUtcNow(), ExpiresUtc = time.GetUtcNow() + SquirrelAuth.CookieLifetime };

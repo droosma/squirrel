@@ -3,13 +3,13 @@ using Squirrel.Core;
 
 namespace Squirrel.Api.Web;
 
-/// <summary>The session of a browser: the user, the login that signed in and the time of the sign-in.</summary>
-public sealed record LoginSession(ItemOwner User, ItemOwner Login, DateTimeOffset? SignedInAt)
+/// <summary>The session of a browser: the user, the login that signed in, the time of the sign-in and the time from which it is fresh.</summary>
+public sealed record LoginSession(ItemOwner User, ItemOwner Login, DateTimeOffset? SignedInAt, DateTimeOffset? FreshAt)
 {
     public static LoginSession Of(CallerIdentity caller)
     {
         var user = new ItemOwner(caller.Provider, caller.UserId);
-        return caller is SessionCaller session ? new(user, session.Login, session.SignedInAt) : new(user, user, null);
+        return caller is SessionCaller session ? new(user, session.Login, session.SignedInAt, session.FreshAt) : new(user, user, null, null);
     }
 }
 
@@ -444,7 +444,7 @@ public sealed class LoginEndpoints(IUserLogins logins, IUserStore store, IUserDa
         };
     }
 
-    private bool IsFresh(LoginSession session) => session.SignedInAt is { } at && time.GetUtcNow() - at <= FreshFor;
+    private bool IsFresh(LoginSession session) => session.FreshAt is { } at && time.GetUtcNow() - at <= FreshFor;
 
     private static EndpointResult SignInAgain() => Error(403, "sign-in-again", "To change how you sign in, first sign in again.");
 
