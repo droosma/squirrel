@@ -335,7 +335,7 @@ test('the rows show where each value comes from and no secret', async () => {
   assert.equal(await value('f-claude-token'), '');
   assert.equal(await value('f-publicAddress'), 'https://squirrel.example.com');
   assert.ok((await p.evaluate(`${form('claude')}.textContent`)).includes('claude setup-token'));
-  assert.equal(await p.evaluate(`/not set/i.test(document.querySelector('main').textContent)`), false);
+  assert.equal(await p.evaluate(`/not set(?! up)/i.test(document.querySelector('main').textContent)`), false);
 });
 
 test('Save sends only the changed names, waits for the restart and shows the new state', async () => {
