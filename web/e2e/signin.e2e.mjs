@@ -77,7 +77,7 @@ beforeEach(async () => {
     admin: true, auth: true, offline: false, requests: [], providers: ['github'], signedOut: false, forbidden: false,
     logins: [login('github', 'sample-user', true)], loginsServed: true, loginsFail: 0, loginTicket: null, addResult: 'added',
     addName: 'sample@example.com', loginOffer: null, staleSignIn: false, userId: '1', nextUserId: null,
-    settings: SETTINGS(), settingsServed: true, settingsFailure: null, checks: null, checkStatus: 0, oneDriveClientId: ONE_DRIVE,
+    settings: SETTINGS(), settingsServed: true, settingsFailure: null, checks: null, checkStatus: 0, checkName: null, oneDriveClientId: ONE_DRIVE,
     restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0, users: [], proxyChange: null, backfill: null,
   });
   Object.assign(mock.state.oneDrive, { available: false, connection: null, signIn: null, failWith: null, failReads: 0 });
@@ -154,6 +154,14 @@ test('a missing value and a value that the server refuses are told at their step
   await fillIn();
   await submit();
   await says(`${form()} [data-result]`, 'Test failure.');
+  for (const [field, step] of [['clientId', 2], ['clientSecret', 3]]) {
+    mock.state.checkName = `microsoft.${field}`;
+    await submit();
+    await says(`#f-microsoft-step${step}`, 'Test failure.');
+    assert.equal(await stepError(step === 2 ? 3 : 2), '');
+    await says(`${form()} [data-result]`, 'Nothing was saved.');
+    await shows(`document.activeElement.id === 'f-microsoft-${field}'`, 'focus on the refused field');
+  }
   assert.deepEqual(puts(), []);
 });
 
@@ -238,6 +246,7 @@ test('an old sign-in asks for a new one before the login is added', async () => 
   await fillIn();
   await submit();
   await shows(`document.getElementById('login-again').checkVisibility()`, 'sign in again');
+  assert.equal(await p.evaluate(`document.querySelector('${form()} [data-result]').textContent`), '');
   await p.evaluate(`window.oldPage = true; document.querySelector('#login-again a.oauth-github').click()`);
   await shows(`window.oldPage === undefined && document.getElementById('logins-result')?.textContent.includes('Choose Add Microsoft')`, 'back');
   await p.press('Enter');
@@ -290,7 +299,9 @@ test('Change app has the choice of accounts, and saves a new one', async () => {
   assert.equal(await p.evaluate(`document.querySelector('${form()} [type="submit"]').textContent`), 'Save');
   await submit();
   await says(`${form()} [data-result]`, 'Nothing changed.');
-  await p.evaluate(`{ const s = document.getElementById('f-microsoft-accounts'); s.value = 'personal'; s.dispatchEvent(new Event('change', { bubbles: true })); }`);
+  await p.evaluate(`{ const s = document.getElementById('f-microsoft-accounts'); s.value = 'personal';
+    for (const type of ['input', 'change']) s.dispatchEvent(new Event(type, { bubbles: true })); }`);
+  assert.equal(await value('f-microsoft-accounts'), 'personal');
   await submit();
   await says(`${form()} [data-result]`, 'Saved and restarted.');
   assert.deepEqual(puts(), [{ 'microsoft.accounts': 'personal' }]);
@@ -323,6 +334,13 @@ test('turning off a provider takes it away; an app from the server files stays',
   await says('#logins-result', 'Microsoft is off.');
   assert.deepEqual(puts(), [{ 'microsoft.clientId': null, 'microsoft.clientSecret': null }]);
   assert.equal(await p.evaluate(`document.querySelector('${form()}')`), null);
+
+  await press('Add Microsoft');
+  await shows(`document.querySelector('${form()}') !== null`, 'steps again');
+  await shows(`[...document.querySelectorAll('${form()} button.action')].every((b) => !b.disabled)`, 'buttons that work');
+  await fillIn();
+  await submit();
+  await says('#logins-result', 'Microsoft added.');
 
   await open();
   await press('Change app of GitHub');

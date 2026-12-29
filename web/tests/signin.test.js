@@ -19,6 +19,8 @@ test('the app of OneDrive is for personal accounts, another new app for all, a s
   assert.equal(accountsFor({ clientId: OTHER, settings: {}, oneDriveClientId: null }), 'all');
   assert.equal(accountsFor({ clientId: OTHER, settings, oneDriveClientId: ONE_DRIVE }), 'personal');
   assert.equal(accountsFor({ clientId: ONE_DRIVE, settings, oneDriveClientId: ONE_DRIVE, chosen: 'all' }), 'all');
+  const both = { 'microsoft.clientId': stored(ONE_DRIVE), 'microsoft.accounts': stored('all') };
+  assert.equal(accountsFor({ clientId: ONE_DRIVE, settings: both, oneDriveClientId: ONE_DRIVE }), 'all');
 });
 
 test('a failed check is told at the step of the wrong value', () => {
@@ -34,6 +36,7 @@ test('turning off removes only what was stored here', () => {
   const settings = { 'microsoft.clientId': stored(OTHER), 'microsoft.clientSecret': { source: 'server', isSet: true }, 'microsoft.accounts': stored('all') };
   assert.deepEqual(turnOffNames(settings, 'aad'), ['microsoft.clientId', 'microsoft.accounts']);
   assert.deepEqual(turnOffNames({}, 'github'), []);
+  assert.deepEqual(turnOffNames({ 'microsoft.accounts': stored('personal') }, 'aad'), []);
   assert.equal(appExists(settings, 'aad'), true);
   assert.equal(appExists({ 'github.clientId': stored('x') }, 'github'), false);
 });

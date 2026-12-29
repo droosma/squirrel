@@ -309,6 +309,7 @@ the Claude Code token, media on or off, and the Azure AI Speech endpoint and key
 - To go back to the server value, empty a field and press **Save**, or choose **Server setting** for media. An empty secret field changes nothing: to remove a saved secret, send `null` for its name with `PUT /api/settings`. The Azure Speech key is removed together with the endpoint.
 - The web host and the worker restart after a save. The worker finishes its current job first, so a long media job delays the change for the worker.
 - **Save** first checks the values: for the Claude token it checks only the format, and for a login provider it asks Microsoft or GitHub (see "Set up a login provider"). A wrong value is not saved. **Check** does the same test and saves nothing. When the provider does not answer, the page offers **Save anyway**. A save that would leave no working login is refused.
+- The text about an empty field and about **Check** does not apply to a login provider. Its client ID cannot be empty, and its steps have no **Check** button. To remove its saved app, use **Turn off**.
 - A secret is never shown again. The page shows "set", the date and, for a secret of at least 12 characters, its last 4 characters.
 - The database holds the values encrypted with the key file (`Settings:KeyFile`). Without a usable key file, the server configuration counts and a save is refused. What this means for a restore: [deploy/proxmox/README.md](deploy/proxmox/README.md), "Backups".
 

@@ -214,7 +214,10 @@ export function createAppPanel(provider, deps) {
       sync();
     }
     secret.input.value = '';
-    if (!deps.hasLogin(provider)) return deps.addLogin(provider, { note });
+    if (!deps.hasLogin(provider)) {
+      say('');
+      return deps.addLogin(provider, { note });
+    }
     say(changed ? [note, 'Saved and restarted.'].filter(Boolean).join(' ') : 'Nothing changed.');
   }
 
@@ -262,7 +265,7 @@ export function createAppPanel(provider, deps) {
     anyway.hidden = true;
     sync();
   });
-  accounts.addEventListener('change', () => { chosen = accounts.value; });
+  accounts.addEventListener('input', () => { chosen = accounts.value; });
 
   return {
     element: form,
