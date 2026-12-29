@@ -602,7 +602,7 @@ public sealed class LoginRouteTests : LoginHost
 
         Assert.Equal("login.example", response.Headers.Location!.Host);
         Assert.Equal(mode, QueryHelpers.ParseQuery(response.Headers.Location.Query)["response_mode"].ToString());
-        Assert.Equal(add ? "select_account" : "", QueryHelpers.ParseQuery(response.Headers.Location.Query)["prompt"].ToString());
+        Assert.Equal(add ? "select_account" : "", QueryHelpers.ParseQuery(response.Headers.Location.Query).GetValueOrDefault("prompt").ToString());
     }
 
     [Theory]
@@ -617,7 +617,7 @@ public sealed class LoginRouteTests : LoginHost
         var response = await me.GetAsync(add ? await Ticket(me) : "/.auth/login/github");
 
         Assert.Equal("github.com", response.Headers.Location!.Host);
-        Assert.Equal(prompt, QueryHelpers.ParseQuery(response.Headers.Location.Query)["prompt"].ToString());
+        Assert.Equal(prompt, QueryHelpers.ParseQuery(response.Headers.Location.Query).GetValueOrDefault("prompt").ToString());
     }
 
 #if DEBUG
