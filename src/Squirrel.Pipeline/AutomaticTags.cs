@@ -4,36 +4,36 @@ using Squirrel.Core;
 namespace Squirrel.Pipeline;
 
 /// <summary>
-/// The tags of an item that needs no tap (D136, docs/pipeline-contract.md "Automatic tags"): an item with tools and a found item.
+/// The tags of an item that needs no tap (D136, docs/pipeline-contract.md "Automatic tags"): an item with things and a found item.
 /// The <c>found</c> step calls it at most once for each item.
 /// </summary>
-internal sealed class AutomaticTags(ICaptureStore items, IStepStore steps, IKnowledgeStore knowledge)
+internal sealed class AutomaticTags(ICaptureStore items, IStepStore steps, IKnowledgeStore knowledge, IReadOnlyList<ThingKind> kinds)
 {
     private const int MaxSuggested = 3;
 
     /// <summary>
-    /// Adds the tags after those of the user, up to the tag limit. False when nothing is applied: the item has no tools and is no found
+    /// Adds the tags after those of the user, up to the tag limit. False when nothing is applied: the item has no things and is no found
     /// item, its latest summary is not done, or there is no tag to take. Then a later run tries again.
     /// </summary>
     public async Task<bool> ApplyAsync(CaptureItem item, KnowledgeOwner owner, OwnerScope scope, CancellationToken cancellationToken)
     {
-        var tools = await ToolNamesAsync(item.Id, cancellationToken);
+        var names = await ThingNamesAsync(item.Id, cancellationToken);
         var isFound = item.Client == FoundItems.Client;
-        if (tools.Count == 0 && !isFound)
+        if (names.Count == 0 && !isFound)
         {
             return false;
         }
 
-        // Tags are applied once, so the tool names wait for the suggestions.
+        // Tags are applied once, so the thing names wait for the suggestions.
         var latest = await steps.LatestStepsAsync([item.Id], PipelineSteps.Summarise, cancellationToken);
         if (!latest.TryGetValue(item.Id, out var summary) || summary.Status != StepStatus.Done)
         {
             return false;
         }
 
-        if (isFound && await ViaToolAsync(item.Id, owner, cancellationToken) is { } via)
+        if (isFound)
         {
-            tools.Insert(0, via);
+            names.InsertRange(0, await ViaAsync(item.Id, owner, cancellationToken));
         }
 
         var suggested = SuggestedTag.FromResult(summary.Result) ?? [];
@@ -42,9 +42,9 @@ internal sealed class AutomaticTags(ICaptureStore items, IStepStore steps, IKnow
         List<string> Matched(IEnumerable<string> raw) =>
             raw.Select(TagRules.Normalize).Where(t => t.Length > 0).Select(t => match(t) ?? t).DistinctBy(TagRules.VariantKey).ToList();
 
-        var tags = Matched(tools);
-        var toolKeys = tags.Select(TagRules.VariantKey).ToHashSet(StringComparer.Ordinal);
-        tags.AddRange(Matched(suggested.Select(s => s.Tag)).Where(t => !toolKeys.Contains(TagRules.VariantKey(t))).Take(MaxSuggested));
+        var tags = Matched(names);
+        var nameKeys = tags.Select(TagRules.VariantKey).ToHashSet(StringComparer.Ordinal);
+        tags.AddRange(Matched(suggested.Select(s => s.Tag)).Where(t => !nameKeys.Contains(TagRules.VariantKey(t))).Take(MaxSuggested));
         if (tags.Count == 0)
         {
             return false;
@@ -59,30 +59,37 @@ internal sealed class AutomaticTags(ICaptureStore items, IStepStore steps, IKnow
         }, cancellationToken) is not null;
     }
 
-    /// <summary>The names of the tools of the latest <c>repos</c> result, in its order.</summary>
-    private async Task<List<string>> ToolNamesAsync(string itemId, CancellationToken cancellationToken)
+    /// <summary>The names of the things of the post, in its order.</summary>
+    private async Task<List<string>> ThingNamesAsync(string itemId, CancellationToken cancellationToken)
     {
-        var latest = await steps.LatestStepsAsync([itemId], PipelineSteps.Repos, cancellationToken);
-        return latest.TryGetValue(itemId, out var repos) && repos.Status == StepStatus.Done
-            ? Entries(repos.Result, "tools").Select(t => Text(t, "name")).OfType<string>().Take(ToolInfo.MaxTools).ToList()
-            : [];
+        var things = await steps.LatestStepsAsync([itemId], PipelineSteps.Things, cancellationToken);
+        var repos = await steps.LatestStepsAsync([itemId], PipelineSteps.Repos, cancellationToken);
+        return StoredThing.Of(things.GetValueOrDefault(itemId), repos.GetValueOrDefault(itemId)).Select(t => t.Name).ToList();
     }
 
-    /// <summary>The tool name of a found item: from the <c>found</c> results of the oldest item that mentions it (<c>foundVia</c>).</summary>
-    private async Task<string?> ViaToolAsync(string itemId, KnowledgeOwner owner, CancellationToken cancellationToken)
+    /// <summary>
+    /// The tag of the kind and the name of the thing of a found item, from the <c>found</c> results of the oldest item that mentions it
+    /// (<c>foundVia</c>). A result of an earlier release has the name as <c>tool</c>.
+    /// </summary>
+    private async Task<List<string>> ViaAsync(string itemId, KnowledgeOwner owner, CancellationToken cancellationToken)
     {
         var edges = await knowledge.ListItemEdgesAsync(owner, [itemId], cancellationToken);
         if (edges.FirstOrDefault(e => e.ToId == itemId) is not { } edge)
         {
-            return null;
+            return [];
         }
 
-        return (await steps.ListAsync(edge.FromId, cancellationToken))
+        var entry = (await steps.ListAsync(edge.FromId, cancellationToken))
             .Where(s => s.Step == PipelineSteps.Found)
             .SelectMany(s => Entries(s.Result, "found"))
-            .Where(e => Text(e, "itemId") == itemId)
-            .Select(e => Text(e, "tool"))
-            .LastOrDefault(t => t is not null);
+            .LastOrDefault(e => Text(e, "itemId") == itemId && (Text(e, "name") ?? Text(e, "tool")) is not null);
+        if (entry.ValueKind != JsonValueKind.Object)
+        {
+            return [];
+        }
+
+        var tag = kinds.FirstOrDefault(k => k.Name == Text(entry, "kind"))?.Tag;
+        return new[] { tag, Text(entry, "name") ?? Text(entry, "tool") }.OfType<string>().ToList();
     }
 
     internal static IEnumerable<JsonElement> Entries(JsonElement? result, string name) =>

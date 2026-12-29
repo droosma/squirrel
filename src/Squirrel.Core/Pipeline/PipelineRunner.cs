@@ -47,7 +47,7 @@ public sealed class PipelineRunner(
         }
 
         var runId = Guid.NewGuid().ToString();
-        var plan = registry.Plan(item);
+        var plan = await PlanAsync(item, cancellationToken);
         var context = new PipelineContext(item);
         var start = await ResumeIndexAsync(item, plan, fromStep, context, cancellationToken);
 
@@ -143,7 +143,10 @@ public sealed class PipelineRunner(
 
     /// <summary>True when a run from <paramref name="step"/> starts at that step and not at the first one.</summary>
     public async Task<bool> CanResumeAsync(CaptureItem item, string step, CancellationToken cancellationToken) =>
-        await ResumeIndexAsync(item, registry.Plan(item), step, new PipelineContext(item), cancellationToken) > 0;
+        await ResumeIndexAsync(item, await PlanAsync(item, cancellationToken), step, new PipelineContext(item), cancellationToken) > 0;
+
+    private Task<IReadOnlyList<PlannedStep>> PlanAsync(CaptureItem item, CancellationToken cancellationToken) =>
+        ThingTextHandler.ApplyAsync(registry.Plan(item), item, content, cancellationToken);
 
     private async Task<PipelineResult> FinalStatusAsync(CaptureItem item, IReadOnlyList<PlannedStep> plan, int start, PipelineContext context, string runId, CancellationToken cancellationToken)
     {

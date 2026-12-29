@@ -39,7 +39,12 @@ public static class AddressItems
     private static string KeyOf(string url, PageAddress.Address wanted) =>
         (wanted.Key.StartsWith(PageAddress.PageKey, StringComparison.Ordinal) ? PageAddress.Page(url) ?? PageAddress.Of(url) : PageAddress.Of(url)).Key;
 
+    /// <summary>The id of the item of a thing with a maker: one for all addresses of the thing (docs/pipeline-contract.md "Items of things").</summary>
+    public static string IdForThing(ItemOwner owner, string kind, string name, string maker) =>
+        IdFrom($"thing\n{owner.Provider}\n{owner.UserId}\n{kind}\n{StoredThing.Key(name)}\n{StoredThing.Key(maker)}");
+
     /// <summary>A UUID from owner and address, so a second run or a parallel one makes no double.</summary>
-    private static string IdFor(ItemOwner owner, PageAddress.Address address) =>
-        new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"found\n{owner.Provider}\n{owner.UserId}\n{address.Key}")).AsSpan(0, 16)).ToString("D");
+    private static string IdFor(ItemOwner owner, PageAddress.Address address) => IdFrom($"found\n{owner.Provider}\n{owner.UserId}\n{address.Key}");
+
+    private static string IdFrom(string key) => new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(key)).AsSpan(0, 16)).ToString("D");
 }

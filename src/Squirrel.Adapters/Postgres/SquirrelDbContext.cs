@@ -101,6 +101,8 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             // Stored as timestamptz; read back in the contract's fixed-width UTC form.
             capture.Ignore(c => c.Problem); // read-time field (D65), not stored
             capture.Ignore(c => c.Tools); // read-time fields (contract v17), not stored
+            capture.Ignore(c => c.Things); // read-time fields (contract v32), not stored
+            capture.Ignore(c => c.Thing);
             capture.Ignore(c => c.FoundVia);
             capture.Ignore(c => c.Related);
             capture.Ignore(c => c.Learnings); // read-time fields (contract v23), not stored

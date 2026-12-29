@@ -100,7 +100,7 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
         await StoreStepAsync(PipelineSteps.Summarise, new { });
         Merge();
         var step = new FoundItems(items, captures, captures, provider.GetRequiredService<IProcessingQueue>(), knowledge, Fallback(), new FoundOptions(),
-            TimeProvider.System, NullLogger<FoundItems>.Instance);
+            TimeProvider.System, NullLogger<FoundItems>.Instance, TestKinds.All);
 
         await step.RunAsync(new PipelineContext(item) { Text = "https://github.com/RinDig/icm-architect" }, Ct);
 
@@ -118,7 +118,7 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
         await StoreStepAsync(PipelineSteps.Summarise, new { });
         var merging = MergeBeforeUpdate.Wrap(items, Merge);
         var step = new FoundItems(merging, captures, captures, provider.GetRequiredService<IProcessingQueue>(), knowledge, Old, new FoundOptions(),
-            TimeProvider.System, NullLogger<FoundItems>.Instance);
+            TimeProvider.System, NullLogger<FoundItems>.Instance, TestKinds.All);
 
         var outcome = await step.RunAsync(new PipelineContext(item) { Text = "A reel." }, Ct);
 

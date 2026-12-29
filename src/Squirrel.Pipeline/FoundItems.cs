@@ -13,20 +13,20 @@ public sealed class FoundOptions
     public bool Enabled { get; set; } = true;
 
     /// <summary>The most items made for one source item, over all its runs.</summary>
-    public int MaxPerItem { get; set; } = 8;
+    public int MaxPerItem { get; set; } = 20;
 
     /// <summary>The most items made per UTC day. The count is in worker memory.</summary>
-    public int MaxPerDay { get; set; } = 40;
+    public int MaxPerDay { get; set; } = 100;
 }
 
 /// <summary>
-/// Found step (D134, docs/pipeline-contract.md "Found items"): makes items of the videos, repositories and articles that an <c>instagram</c> or
+/// Found step (D134, docs/pipeline-contract.md "Found items" and "Items of things"): makes items of the things, videos, repositories and articles that an <c>instagram</c> or
 /// <c>youtube</c> item presents, and adds a <c>mentions</c> edge to each. An item of the owner with the same address is used as it is.
 /// A found item never enters the reading queue. A guess makes no item. It also applies the automatic tags, once for each item (D136).
 /// </summary>
 public sealed class FoundItems(
     ICaptureStore items, IStepStore steps, IContentStore content, IProcessingQueue queue, IKnowledgeStore knowledge, FallbackOwner instanceOwner,
-    FoundOptions options, TimeProvider time, ILogger<FoundItems> logger) : IHandler
+    FoundOptions options, TimeProvider time, ILogger<FoundItems> logger, IReadOnlyList<ThingKind> kinds) : IHandler
 {
     /// <summary>The <c>client</c> of a found item.</summary>
     public const string Client = CaptureClients.Found;
@@ -34,7 +34,7 @@ public sealed class FoundItems(
     private const string Limit = "limit";
     private const string DailyLimit = "daily-limit";
     private const string Deleted = "deleted";
-    private readonly AutomaticTags automaticTags = new(items, steps, knowledge);
+    private readonly AutomaticTags automaticTags = new(items, steps, knowledge, kinds);
 
     private DateOnly day;
     private int madeToday;
@@ -43,7 +43,7 @@ public sealed class FoundItems(
 
     public string Name => "FoundItems";
 
-    public string Version => "4";
+    public string Version => "5";
 
     public string Configuration => $"enabled={options.Enabled}\nmaxPerItem={options.MaxPerItem}\nmaxPerDay={options.MaxPerDay}";
 
@@ -53,19 +53,22 @@ public sealed class FoundItems(
 
     private sealed record Earlier(HashSet<string> Known, HashSet<string> Made, bool TagsApplied);
 
+    /// <summary>An address that gets an item, with its thing when it is one of a thing.</summary>
+    private sealed record Wanted(Address Address, StoredThing? Thing = null, ThingKind? Kind = null);
+
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
         var source = context.Item;
         var results = new JsonArray();
         var finds = options.Enabled && source.SourceType is SourceTypes.Instagram or SourceTypes.YouTube;
-        var addresses = finds ? await AddressesAsync(context, cancellationToken) : [];
+        var wanted = finds ? await WantedAsync(context, cancellationToken) : [];
         var earlier = await EarlierAsync(source.Id, cancellationToken);
         var made = earlier.Made;
         var tagsApplied = earlier.TagsApplied;
 
         try
         {
-            foreach (var (address, tool) in addresses)
+            foreach (var (address, thing, kind) in wanted)
             {
                 // D116: a delete of the user waits until the item, its edge and its job are written, and then removes them too.
                 // A source item that is gone gets nothing new. The hold ends before the tags, which update the source item.
@@ -82,15 +85,25 @@ public sealed class FoundItems(
                 var created = false;
                 string? skipped = null;
                 var id = await AddressItems.FindAsync(items, scope, address, source.Id, cancellationToken);
+                var thingId = kind?.MakesItem == MakesItem.Named && thing!.Maker is { } maker
+                    ? AddressItems.IdForThing(owner, kind.Name, thing.Name, maker)
+                    : null;
+                if (id is null && thingId is not null && await items.GetAsync(scope, thingId, cancellationToken) is not null)
+                {
+                    id = thingId;
+                }
+
+                var content = thing is null ? null : ContentOf(thing, kind!, address);
                 if (id is null)
                 {
-                    skipped = earlier.Known.Contains(address.Key) ? Deleted
+                    skipped = earlier.Known.Contains(address.Key) || (thingId is not null && earlier.Known.Contains(thingId)) ? Deleted
                         : made.Count >= options.MaxPerItem ? Limit
                         : MadeToday() >= options.MaxPerDay ? DailyLimit
                         : null;
                     if (skipped is null)
                     {
                         var item = AddressItems.New(owner, address, Client, time.GetUtcNow());
+                        item = item with { Id = thingId ?? item.Id, Title = content is null ? null : TitleOf(thing!) };
                         var result = await items.CreateIfAbsentAsync(item, cancellationToken);
                         if (!result.Created && result.ExistingOwner != owner)
                         {
@@ -109,16 +122,27 @@ public sealed class FoundItems(
                     }
                 }
 
-                results.Add(new JsonObject { ["url"] = address.Url, ["itemId"] = id, ["tool"] = tool, ["created"] = created, ["skipped"] = skipped });
+                // Before the job: the run of the item reads this text in place of the page.
+                var written = id is not null && content is not null ? await WriteContentAsync(id, content, created, cancellationToken) : ContentWrite.None;
+
+                results.Add(new JsonObject
+                {
+                    ["url"] = address.Url, ["itemId"] = id, ["kind"] = thing?.Kind, ["name"] = thing?.Name, ["maker"] = thing?.Maker,
+                    ["created"] = created, ["skipped"] = skipped,
+                });
 
                 if (id is not null)
                 {
                     await knowledge.AddLinkAsync(knowledgeOwner, new KnowledgeLink(KnowledgeModel.Mentions, source.Id, id, "model", source.Id), cancellationToken);
                 }
 
-                if (created)
+                if (created || written == ContentWrite.Missing)
                 {
                     await EnqueueAsync(id!, address, cancellationToken);
+                }
+                else if (written == ContentWrite.Upgraded)
+                {
+                    await EnqueueAsync(id!, address, cancellationToken, ProcessingReason.Reprocess, PipelineSteps.Fetch);
                 }
             }
 
@@ -202,12 +226,13 @@ public sealed class FoundItems(
     }
 
     /// <summary>As for a capture: the item is stored, so a failed enqueue is logged and the sweep (D19) queues it.</summary>
-    private async Task EnqueueAsync(string id, Address address, CancellationToken cancellationToken)
+    private async Task EnqueueAsync(string id, Address address, CancellationToken cancellationToken,
+        string reason = ProcessingReason.Captured, string? fromStep = null)
     {
         var lane = QueueLanes.For(SourceTypes.FromUrl(address.Url), address.Url);
         try
         {
-            await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Captured, Lane: lane), cancellationToken);
+            await queue.EnqueueAsync(new ProcessingMessage(id, reason, fromStep, Lane: lane), cancellationToken);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -226,50 +251,122 @@ public sealed class FoundItems(
         return madeToday;
     }
 
-    /// <summary>The addresses of the item, each once, with the name of its tool: confirmed tools, then confirmed links, then the URLs of the text.</summary>
-    private async Task<List<(Address Address, string? Tool)>> AddressesAsync(PipelineContext context, CancellationToken cancellationToken)
+    private enum ContentWrite
+    {
+        None,
+        Missing,
+        Upgraded,
+    }
+
+    /// <summary>
+    /// The new item gets the text. An earlier item gets it when a stop left it without, or when its text was made by Squirrel and the thing now
+    /// has a text of its own.
+    /// </summary>
+    private async Task<ContentWrite> WriteContentAsync(string id, ThingContent thing, bool created, CancellationToken cancellationToken)
+    {
+        var write = ContentWrite.None;
+        if (!created)
+        {
+            if (await content.ReadAsync(id, Artifacts.Thing, cancellationToken) is { } stored)
+            {
+                if (thing.Made || JsonSerializer.Deserialize<ThingContent>(stored, SquirrelJson.Options) is not { Made: true })
+                {
+                    return ContentWrite.None;
+                }
+
+                write = ContentWrite.Upgraded;
+            }
+            else if (await items.GetAsync(id, cancellationToken) is { Client: Client, Status: CaptureStatus.Captured, Text: null })
+            {
+                write = ContentWrite.Missing;
+            }
+            else
+            {
+                return ContentWrite.None;
+            }
+        }
+
+        return await content.SaveAsync(id, Artifacts.Thing, JsonSerializer.Serialize(thing, SquirrelJson.Options), cancellationToken) ? write : ContentWrite.None;
+    }
+
+    private static ThingContent? ContentOf(StoredThing thing, ThingKind kind, Address address)
+    {
+        if (thing is { Status: ToolStatus.Confirmed, Text: { } text })
+        {
+            return new ThingContent(kind.Name, text, Made: false);
+        }
+
+        if (kind.MakesItem != MakesItem.Named || Page(thing.Search)?.Key != address.Key)
+        {
+            return null;
+        }
+
+        string?[] lines = [thing.Name, thing.Maker is null ? null : $"by {thing.Maker}", thing.Said];
+        return new ThingContent(kind.Name, string.Join('\n', lines.OfType<string>()), Made: true);
+    }
+
+    private static string? TitleOf(StoredThing thing) => CaptureValidator.Truncate(thing.Title ?? thing.Name, CaptureValidator.MaxTitleLength);
+
+    /// <summary>The things of the post that get an item ("Items of things"), in the order of the post.</summary>
+    private async Task<List<Wanted>> ThingsAsync(string itemId, CancellationToken cancellationToken)
+    {
+        var things = await steps.LatestStepsAsync([itemId], PipelineSteps.Things, cancellationToken);
+        var repos = await steps.LatestStepsAsync([itemId], PipelineSteps.Repos, cancellationToken);
+        var wanted = new List<Wanted>();
+        foreach (var thing in StoredThing.Of(things.GetValueOrDefault(itemId), repos.GetValueOrDefault(itemId)))
+        {
+            var kind = kinds.FirstOrDefault(k => k.Name == thing.Kind);
+            var address = kind is null ? null
+                : thing.Status == ToolStatus.Confirmed ? AddressOf(thing.Url)
+                : kind.MakesItem == MakesItem.Named && thing.Maker is not null ? Page(thing.Search)
+                : null;
+            if (address is not null)
+            {
+                wanted.Add(new Wanted(address, thing, kind));
+            }
+        }
+
+        return wanted;
+    }
+
+    /// <summary>What gets an item, each address once: the things, then confirmed links and the URLs of the text, then the confirmed articles.</summary>
+    private async Task<List<Wanted>> WantedAsync(PipelineContext context, CancellationToken cancellationToken)
     {
         var item = context.Item;
-        var found = new List<(string Url, string? Tool)>();
-        var latest = await steps.LatestStepsAsync([item.Id], PipelineSteps.Repos, cancellationToken);
-        if (latest.TryGetValue(item.Id, out var repos) && repos.Status == StepStatus.Done)
-        {
-            found.AddRange(AutomaticTags.Entries(repos.Result, "tools")
-                .Where(t => AutomaticTags.Text(t, "status") == ToolStatus.Confirmed && AutomaticTags.Text(t, "url") is not null)
-                .Select(t => (AutomaticTags.Text(t, "url")!, AutomaticTags.Text(t, "name"))));
-        }
+        var found = new List<string>();
+        var things = await ThingsAsync(item.Id, cancellationToken);
 
         if (item.SourceType == SourceTypes.Instagram)
         {
-            found.AddRange((context.Links ?? item.Links ?? []).Where(l => l.Status == LinkStatus.Confirmed).Select(l => (l.Url, (string?)null)));
-            found.AddRange(Urls(context.Text).Select(u => (u, (string?)null)));
+            found.AddRange((context.Links ?? item.Links ?? []).Where(l => l.Status == LinkStatus.Confirmed).Select(l => l.Url));
+            found.AddRange(Urls(context.Text));
         }
         else
         {
             // Only the description, not the transcript.
             found.AddRange(Urls(Description(await content.ReadAsync(item.Id, Artifacts.VideoJson, cancellationToken)))
                 // By the parsed address: a video URL can name github.com in its query, and a description gives no further video (two hops).
-                .Where(u => Canonical(u)?.Key.StartsWith(GitHubKey, StringComparison.Ordinal) == true)
-                .Select(u => (u, (string?)null)));
+                .Where(u => Canonical(u)?.Key.StartsWith(GitHubKey, StringComparison.Ordinal) == true));
         }
 
         var articles = await steps.LatestStepsAsync([item.Id], PipelineSteps.Articles, cancellationToken);
         var pages = articles.TryGetValue(item.Id, out var article) && article.Status == StepStatus.Done
             ? AutomaticTags.Entries(article.Result, "articles")
                 .Where(a => AutomaticTags.Text(a, "status") == ToolStatus.Confirmed)
-                .Select(a => (Address: AddressOf(AutomaticTags.Text(a, "url")), Tool: (string?)null))
+                .Select(a => AddressOf(AutomaticTags.Text(a, "url")))
             : [];
 
         var own = Canonical(item.Url)?.Key;
-        return found.Select(f => (Address: Canonical(f.Url), f.Tool))
-            .Concat(pages)
-            .Where(f => f.Address is not null && f.Address.Key != own)
-            .Select(f => (Address: f.Address!, f.Tool))
-            .DistinctBy(f => f.Address.Key)
-            .ToList();
+        var ofThings = things.Select(t => t.Address.Key).ToHashSet(StringComparer.Ordinal);
+        var others = found.Select(Canonical).Concat(pages)
+            .OfType<Address>()
+            .Where(a => !ofThings.Contains(a.Key))
+            .DistinctBy(a => a.Key)
+            .Select(a => new Wanted(a));
+        return things.Concat(others).Where(w => w.Address.Key != own).ToList();
     }
 
-    /// <summary>The addresses that earlier results of this item list with an item or as deleted, and those it made an item for.</summary>
+    /// <summary>The addresses and item ids that earlier results of this item list with an item or as deleted, and those it made an item for.</summary>
     private async Task<Earlier> EarlierAsync(string itemId, CancellationToken cancellationToken)
     {
         var earlier = new Earlier(new(StringComparer.Ordinal), new(StringComparer.Ordinal), false);
@@ -287,9 +384,15 @@ public sealed class FoundItems(
                     continue;
                 }
 
-                if (AutomaticTags.Text(entry, "itemId") is not null || AutomaticTags.Text(entry, "skipped") == Deleted)
+                var itemIdOfEntry = AutomaticTags.Text(entry, "itemId");
+                if (itemIdOfEntry is not null || AutomaticTags.Text(entry, "skipped") == Deleted)
                 {
                     earlier.Known.Add(address.Key);
+                }
+
+                if (itemIdOfEntry is not null)
+                {
+                    earlier.Known.Add(itemIdOfEntry);
                 }
 
                 if (entry.TryGetProperty("created", out var created) && created.ValueKind == JsonValueKind.True)

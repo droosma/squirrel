@@ -354,11 +354,9 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
     private static string? Clean(string? value, int max) =>
         CaptureValidator.Truncate(new string((value ?? "").Where(c => !char.IsControl(c)).ToArray()).Trim(), max)!.Trim() is { Length: > 0 } text ? text : null;
 
-    private static string Key(string text) =>
-        new string(text.ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || c is '+' or '#').ToArray()) is { Length: > 0 } key ? key : text;
-
     private static bool IsSame(PostThing one, PostThing other) =>
-        one.Kind == other.Kind && Key(one.Name) == Key(other.Name) && (one.Maker is null || other.Maker is null || Key(one.Maker) == Key(other.Maker));
+        one.Kind == other.Kind && StoredThing.Key(one.Name) == StoredThing.Key(other.Name)
+        && (one.Maker is null || other.Maker is null || StoredThing.Key(one.Maker) == StoredThing.Key(other.Maker));
 
     private static List<PostThing> Merge(IReadOnlyList<PostThing> entries)
     {

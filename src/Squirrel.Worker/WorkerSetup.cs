@@ -151,7 +151,7 @@ public static class WorkerSetup
             var found = config.GetSection("Found").Get<FoundOptions>() ?? new FoundOptions();
             services.AddSingleton<IHandler>(sp => new FoundItems(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
                 sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IProcessingQueue>(), sp.GetRequiredService<IKnowledgeStore>(), Owner(sp),
-                found, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<FoundItems>>()));
+                found, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<FoundItems>>(), thingKinds));
             services.AddSingleton<IHandler>(sp => new ItemLearnings(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<ILearningStore>(),
                 sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IStepStore>(),
                 Owner(sp), sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<IExtractStore>(), sp.GetRequiredService<ExtractKinds>(),
