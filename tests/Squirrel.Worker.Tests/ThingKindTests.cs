@@ -33,6 +33,7 @@ public class ThingKindTests
     [InlineData("finder: books", "finder: maps", "there is no finder `maps`")]
     [InlineData("finder: books", "finder: none", "needs a finder")]
     [InlineData("makesItem: named", "makesItem: always", "`makesItem` is not")]
+    [InlineData("makesItem: named", "makesItem: named\nnameTag: no", "`nameTag` is not")]
     [InlineData("A book.\n", "", "the text that says how to recognise")]
     [InlineData("---\nname", "name", "the header")]
     public void A_wrong_file_fails_with_its_name(string old, string now, string expected)

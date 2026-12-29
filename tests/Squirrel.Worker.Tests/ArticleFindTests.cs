@@ -243,15 +243,14 @@ public class ArticleFindTests
         web.Place(HackerNews);
         var claude = new Claude();
 
-        await RunAsync(claude, new ArticleClue("Setups", "Acme", ["127.0.0.1", "localhost", "https://Claw.dev/blog", "claw.dev", "mail@b.dev", "c.dev", "d.dev", "e.dev"],
+        var outcome = await RunAsync(claude, new ArticleClue("Setups", "Acme", ["127.0.0.1", "localhost", "https://Claw.dev/blog", "claw.dev", "mail@b.dev", "c.dev", "d.dev", "e.dev"],
             ["a@b.dev", "see https://x.dev", "one", "two", new string('s', 150), "four"], ["1", "2", "3", "4", "5", "6"], ["otherpage.de", "page.dev", "claude.dev"], []));
 
-        Assert.Equal(["claw.dev", "c.dev", "d.dev"], Hosts().Where(h => h != "claude.dev"));
-        Assert.DoesNotContain("claude.dev", Hosts());
+        Assert.Equal(["claw.dev", "c.dev", "d.dev"], Assert.Single(Results(outcome)).Hosts);
         var queries = Queries();
         Assert.Contains("one", queries);
         Assert.DoesNotContain(queries, q => q.Contains('@') || q.Contains("://", StringComparison.Ordinal) || q == "four" || q.Length > 100);
-        Assert.Equal(["1", "2", "3", "4", "5"], claude.Calls[0].Input.GetProperty("articles")[0].GetProperty("facts").EnumerateArray().Select(f => f.GetString()));
+        Assert.Equal(["1", "2", "3", "4", "5"], claude.Calls[0].Input.GetProperty("articles")[0].GetProperty("Facts").EnumerateArray().Select(f => f.GetString()));
     }
 
     private static List<Found> Results(StepOutcome outcome) => outcome.Result!["articles"].Deserialize<List<Found>>(SquirrelJson.Options)!;

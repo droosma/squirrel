@@ -414,14 +414,16 @@ public class PipelineRunnerTests
         Assert.Equal(0, things.Runs);
     }
 
-    [Fact]
-    public async Task A_waiting_job_from_the_old_repos_step_runs_from_the_things_step()
+    [Theory]
+    [InlineData(PipelineSteps.Repos)]
+    [InlineData(PipelineSteps.Articles)]
+    public async Task A_waiting_job_from_an_old_step_runs_from_the_things_step(string old)
     {
         var fetch = Fetch();
         var things = new FakeHandler(PipelineSteps.Things, "Things", _ => StepOutcome.Done([]));
         await Runner(fetch, Extract(), Summarise(), things).RunAsync(Stored, null, CancellationToken.None, QueueLanes.Knowledge);
 
-        await Runner(fetch, Extract(), Summarise(), things).RunAsync(Stored, PipelineSteps.Repos, CancellationToken.None, QueueLanes.Knowledge);
+        await Runner(fetch, Extract(), Summarise(), things).RunAsync(Stored, old, CancellationToken.None, QueueLanes.Knowledge);
 
         Assert.Equal((1, 2), (fetch.Runs, things.Runs));
     }

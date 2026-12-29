@@ -162,7 +162,7 @@ A new version reaches the older links by itself. No tap is needed. One backfill 
 | Step | Value of `older` now | What older links get |
 |---|---|---|
 | `summarise` | `none` | Nothing by itself. A new summary of an old link is not wanted. A reprocess by hand gives one |
-| `distil` | `none` | Nothing by itself. A link that the backfill runs from an earlier step also runs this step again |
+| `distil` | `all` | Each older link gets the new version of the topics, entities and claims |
 | `things` | `all` | Each older reel and video gets the new version of its things |
 | `learnings` | `all` | Each older link with learnings for its source type gets new learnings and facts |
 | `extracts.<kind>` | `newest 200` for a new kind | The newest 200 links of each owner get the kind, also when the kind is new |
