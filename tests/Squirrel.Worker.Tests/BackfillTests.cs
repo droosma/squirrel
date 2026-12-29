@@ -128,7 +128,6 @@ public class BackfillTests
         Assert.Equal(LearningPrompt.Extract.Older, older[PipelineSteps.Learnings]);
         Assert.Equal(PromptFile.Load("distil.extract").Older, older[PipelineSteps.Distil]);
         Assert.Equal(OlderItems.None, older[PipelineSteps.Summarise]);
-        Assert.Equal(OlderItems.None, older[PipelineSteps.Articles]);
     }
 
     [Theory]
@@ -596,7 +595,7 @@ public class BackfillTests
         await AddAsync("a", 1);
         await RanAsync("a");
         await ((IStepStore)store).AddAsync("a", new CaptureStep(PipelineSteps.Summarise, "ClaudeCodeHeadless", "1", "done", null, null, null, null), Ct);
-        var job = NewJob(handlers: [Backfills.Handler(PipelineSteps.Summarise, "9"), Backfills.Handler(PipelineSteps.Articles, "9"), Backfills.Learnings]);
+        var job = NewJob(handlers: [Backfills.Handler(PipelineSteps.Summarise, "9"), Backfills.Handler(PipelineSteps.Found, "9"), Backfills.Learnings]);
 
         Assert.False(await job.HasWorkAsync(Ct));
         await job.RunAsync(Ct);

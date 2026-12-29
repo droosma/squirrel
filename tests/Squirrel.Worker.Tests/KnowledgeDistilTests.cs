@@ -446,46 +446,6 @@ public class KnowledgeDistilTests
         Assert.Equal(PromptFile.Load("distil.extract").SystemText(), args[args.ToList().IndexOf("--system-prompt") + 1]);
     }
 
-    [Theory]
-    [InlineData("https://www.instagram.com/reel/abc/", 2)]
-    [InlineData("https://www.youtube.com/watch?v=dQw4w9WgXcQ", 2)]
-    [InlineData("https://example.com/a", 0)]
-    public async Task The_clues_of_the_articles_of_a_reel_or_video_are_checked_and_stored(string url, int count)
-    {
-        var item = Items.New("a", url: url) with { Summary = "A summary." };
-        await items.CreateIfAbsentAsync(item, Ct);
-        string[] heard = ["claw.dev", "https://CLAW.dev/", "claude.dev", "page.dev", "one.dev", "two.dev", "three.dev"];
-        object Article(string about, string[] sites, string[] searches, string[] facts) =>
-            new { about, publisher = "Acme", sites, searches, facts, heard, names = new[] { "Acme", "ACME", "Claude", "Claude Code", "Claw", "Other" } };
-        answers.Enqueue(Structured(new
-        {
-            topics = Array.Empty<object>(), entities = Array.Empty<object>(), claims = Array.Empty<object>(), questions = Array.Empty<string>(),
-            articles = new[]
-            {
-                Article("", [], [], []),
-                Article("Setups", ["127.0.0.1", "localhost", "https://Claw.dev/blog", "claw.dev", "mail@b.dev", "claude.dev", "c.dev", "d.dev"],
-                    ["a@b.dev", "see https://x.dev", "one", "two", new string('s', 150), "four"], ["1", "2", "3", "4", "5", "6"]),
-                Article("Other", [], [], []),
-                Article("Third", [], [], []),
-            },
-        }));
-        var context = new PipelineContext(item) { Text = "Page. See Claw.dev, not otherpage.dev or claude.developer. Also www.one.dev, two.dev and three.dev." };
-
-        await Distil(knowledge, new ClaudeOptions { Model = "sonnet" }).RunAsync(context, Ct);
-
-        var clues = JsonSerializer.Deserialize<ArticleClue[]>(context.Get(Artifacts.Articles)!, SquirrelJson.Options)!;
-        Assert.Equal(count, clues.Length);
-        if (count > 0)
-        {
-            Assert.Equal(["Setups", "Other"], clues.Select(c => c.About));
-            Assert.Equal(["claw.dev", "claude.dev", "c.dev"], clues[0].Sites);
-            Assert.Equal(["one", "two", new string('s', 100)], clues[0].Searches);
-            Assert.Equal(["1", "2", "3", "4", "5"], clues[0].Facts);
-            Assert.Equal(["claw.dev", "one.dev", "two.dev"], clues[0].Heard);
-            Assert.Equal(["Acme", "Claude", "Claude Code", "Claw"], clues[0].Names);
-        }
-    }
-
     [Fact]
     public void The_configuration_and_the_plan_follow_the_contract()
     {
@@ -493,8 +453,7 @@ public class KnowledgeDistilTests
 
         Assert.Equal((PipelineSteps.Distil, "KnowledgeDistil"), (handler.Step, handler.Name));
         Assert.Equal([Artifacts.Text, Artifacts.Title], handler.Inputs);
-        Assert.Equal([Artifacts.Articles], handler.Outputs);
-        Assert.Equal("6", handler.Version);
+        Assert.Equal("7", handler.Version);
         Assert.Contains("maxTextChars=8000", handler.Configuration);
         Assert.Contains("mergeThreshold=0.8", handler.Configuration);
         Assert.NotEqual(StepConfig.Hash(handler), StepConfig.Hash(Distil(knowledge, new ClaudeOptions { Model = "other" })));

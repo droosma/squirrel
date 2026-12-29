@@ -174,7 +174,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
 
         if (one.Article is not null)
         {
-            Add(Articles, Compare([one.Article], outcome.Articles, a => PageAddress.Of(a).Key), Cost(PipelineSteps.Articles));
+            Add(Articles, Compare([one.Article], outcome.Articles, a => PageAddress.Of(a).Key), Cost(PipelineSteps.Things));
         }
 
         if (one.Tools is not null)

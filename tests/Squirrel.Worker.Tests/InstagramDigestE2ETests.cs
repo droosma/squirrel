@@ -133,7 +133,7 @@ public class InstagramDigestE2ETests : IAsyncLifetime
             new GitHubLinks(github),
             new LinkFollow(fetch, new FollowOptions()),
             new KnowledgeDistil(claude, knowledge, Me, claudeOptions, new PostgresResearchStore(contexts, TimeProvider.System), queue, NullLogger<KnowledgeDistil>.Instance),
-            new ThingsStep(claude, [new CaptionReader(content)], ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]),
+            new ThingsStep(claude, [new CaptionReader(content)], ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]),
                 [new BookFinder(new CatalogueHttp(books, bookOptions), bookOptions)], knowledge, steps, content, Me, claudeOptions, TimeProvider.System),
             new EntityConfirm(knowledge, github, new ConfirmOptions(Me)),
         ]);

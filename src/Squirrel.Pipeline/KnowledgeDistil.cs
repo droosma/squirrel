@@ -25,12 +25,6 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
     public const int MaxEntities = 10;
     public const int MaxCandidates = 5;
     public const int MaxStringLength = 200;
-    public const int MaxArticles = 2;
-    public const int MaxSites = 3;
-    public const int MaxNames = 4;
-    public const int MaxSearches = 3;
-    public const int MaxFacts = 5;
-    public const int MaxSearchLength = 100;
     private const int MaxTopicsInPrompt = 100;
 
     /// <summary>A choice of a candidate at or above this confidence adds an alias; below it, the choice is a proposal (a same-as link).</summary>
@@ -55,8 +49,6 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
         + PromptFile.ModelOverrides(Extract, Resolve);
 
     public IReadOnlyList<string> Inputs => [Artifacts.Text, Artifacts.Title];
-
-    public IReadOnlyList<string> Outputs => [Artifacts.Articles];
 
     public bool CanHandle(CaptureItem item) => true;
 
@@ -221,9 +213,6 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
             await knowledge.AddClaimAsync(owner, item.Id, claim.Text, claim.Quote, subject, cancellationToken);
         }
 
-        var articles = item.SourceType is SourceTypes.Instagram or SourceTypes.YouTube ? ReadArticles(extracted.Value, text) : [];
-        context.Set(Artifacts.Articles, JsonSerializer.Serialize(articles, SquirrelJson.Options));
-
         // After every write, so the run sees the new link.
         await RenewResearchAsync(owner, topicIds.Values.ToHashSet(StringComparer.Ordinal), cancellationToken);
 
@@ -360,38 +349,6 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
         }
 
         return entities;
-    }
-
-    /// <summary>The clues of the articles that the item presents (D910). A site is a host name; an IP address is none.</summary>
-    private static List<ArticleClue> ReadArticles(JsonElement root, string text) =>
-        Objects(root, "articles")
-            .Select(o => new ArticleClue(
-                Clean(Text(o, "about")),
-                Clean(Text(o, "publisher")),
-                ReadStrings(o, "sites").Select(Site).OfType<string>().Distinct().Take(MaxSites).ToList(),
-                ReadStrings(o, "searches").Select(s => CaptureValidator.Truncate(s, MaxSearchLength)!.Trim())
-                    .Where(s => !s.Contains("://", StringComparison.Ordinal) && !s.Contains('@')).Distinct().Take(MaxSearches).ToList(),
-                ReadStrings(o, "facts").Distinct().Take(MaxFacts).ToList(),
-                ReadStrings(o, "heard").Select(Site).OfType<string>().Distinct().Where(host => Writes(text, host)).Take(MaxSites).ToList(),
-                ReadStrings(o, "names").Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxNames).ToList()))
-            .Where(a => a.About.Length > 0)
-            .Take(MaxArticles)
-            .ToList();
-
-    /// <summary>The text writes the host, not only a longer name that holds it.</summary>
-    private static bool Writes(string text, string host) =>
-        Regex.IsMatch(text, $@"(?<![\p{{L}}\p{{N}}-]){Regex.Escape(host)}(?![\p{{L}}\p{{N}}-]|\.[\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    private static string? Site(string value)
-    {
-        var text = value.Contains("://", StringComparison.Ordinal) ? value : "https://" + value;
-        if (value.Contains('@') || !Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.HostNameType != UriHostNameType.Dns)
-        {
-            return null;
-        }
-
-        var host = uri.IdnHost.TrimEnd('.').ToLowerInvariant();
-        return host.Contains('.') ? host : null;
     }
 
     private static List<Claim> ReadClaims(JsonElement root)

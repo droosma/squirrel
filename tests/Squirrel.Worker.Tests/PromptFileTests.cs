@@ -67,7 +67,7 @@ public class PromptFileTests
         var recorded = JsonSerializer.Deserialize<Dictionary<string, Recorded>>(
             File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "prompts", "versions.json")), JsonSerializerOptions.Web)!;
         var files = PromptFile.LoadAll().Values.Select(f => (f.Name, f.Version, Hash: Hash(f)))
-            .Concat(ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]).Select(k => (Name: $"things.{k.Name}", k.Version, Hash: Hash(k))))
+            .Concat(ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]).Select(k => (Name: $"things.{k.Name}", k.Version, Hash: Hash(k))))
             .ToList();
 
         var problems = files.Select(f => Problem(f.Name, f.Version, f.Hash, recorded.GetValueOrDefault(f.Name))).OfType<string>()

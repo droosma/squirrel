@@ -43,7 +43,7 @@ On a server, `squirrel-try` runs one step on saved links and changes nothing. On
 squirrel-try learnings --items newest:5 --prompt /root/learnings.extract.md --against stored
 ```
 
-`squirrel-try` runs `summarise`, `distil`, `things`, `articles` and `learnings`. Without `--yes`, it first says the most calls to Claude Code that it can make, and asks to go on.
+`squirrel-try` runs `summarise`, `distil`, `things` and `learnings`. Without `--yes`, it first says the most calls to Claude Code that it can make, and asks to go on.
 
 This is the output for one saved article and the copy from above. It comes from `dotnet Squirrel.Worker.dll try`, the program that `squirrel-try` starts, on a development machine with a throwaway database. Most lines are cut here, and long lines end with `...`.
 
@@ -162,9 +162,8 @@ A new version reaches the older links by itself. No tap is needed. One backfill 
 | Step | Value of `older` now | What older links get |
 |---|---|---|
 | `summarise` | `none` | Nothing by itself. A new summary of an old link is not wanted. A reprocess by hand gives one |
-| `distil` | `all` | Each older link gets the new version of the topics, entities and claims |
+| `distil` | `none` | Nothing by itself. A link that the backfill runs from an earlier step also runs this step again |
 | `things` | `all` | Each older reel and video gets the new version of its things |
-| `articles` | `none` | Nothing by itself. A link that the backfill runs from `distil` also runs this step again |
 | `learnings` | `all` | Each older link with learnings for its source type gets new learnings and facts |
 | `extracts.<kind>` | `newest 200` for a new kind | The newest 200 links of each owner get the kind, also when the kind is new |
 | `follow`, `confirm`, `found`, the topic digest | No prompt file | Nothing by itself. A run from an earlier step runs them again |

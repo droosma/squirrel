@@ -230,10 +230,6 @@ public partial class RerunTests : IAsyncLifetime
             Fake(PipelineSteps.Follow, _ => StepOutcome.Done([])),
             ServiceDescriptor.Singleton<IHandler>(sp => new FakeThings(sp.GetRequiredService<IStepStore>(), claude)),
             Fake(PipelineSteps.Confirm, _ => StepOutcome.Done([])),
-            Fake(PipelineSteps.Articles, c => StepOutcome.Done(new JsonObject
-            {
-                ["articles"] = new JsonArray([.. claude.Articles.Select(url => new JsonObject { ["url"] = url, ["status"] = ToolStatus.Confirmed })]),
-            })),
         };
         foreach (var fake in fakes.Reverse())
         {
@@ -268,7 +264,11 @@ public partial class RerunTests : IAsyncLifetime
             };
             await steps.AddAsync(context.Item.Id,
                 new CaptureStep(PipelineSteps.Repos, Name, Version, StepStatus.Done, null, null, JsonSerializer.SerializeToElement(result), null), cancellationToken);
-            return StepOutcome.Done([]);
+            var tools = (context.Item.SourceType == SourceTypes.Instagram ? claude.Tools : [])
+                .Select(t => new JsonObject { ["kind"] = "tool", ["name"] = t, ["status"] = ToolStatus.Confirmed, ["url"] = Repository(t) });
+            var articles = claude.Articles
+                .Select(url => new JsonObject { ["kind"] = "article", ["name"] = "An article", ["status"] = ToolStatus.Confirmed, ["url"] = url });
+            return StepOutcome.Done(new JsonObject { ["things"] = new JsonArray([.. tools.Concat(articles)]) });
         }
     }
 

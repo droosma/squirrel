@@ -12,18 +12,25 @@ using Squirrel.Core;
 
 namespace Squirrel.Pipeline;
 
-/// <summary>The clues of one article that an item presents (artifact <c>articles</c>, D910).</summary>
+/// <summary>The clues of one article that a post presents (D910).</summary>
 public sealed record ArticleClue(string About, string Publisher, IReadOnlyList<string> Sites, IReadOnlyList<string> Searches, IReadOnlyList<string> Facts,
     IReadOnlyList<string>? Heard = null, IReadOnlyList<string>? Names = null);
 
 /// <summary>
-/// Articles step (D910, docs/pipeline-contract.md "Articles"): finds the article that an <c>instagram</c> or <c>youtube</c> item presents.
+/// The finder of kind <c>article</c> (D910, docs/pipeline-contract.md "Things"): finds the article that a post presents.
 /// The candidates come from the feed or sitemap of the named sites, of hosts that sound like a heard one, and from Hacker News. Claude chooses among them, the code counts the
 /// facts in the chosen pages, and a second call judges them. Claude gets no tools and every request goes through the public-address fence.
 /// </summary>
 public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, PodcastHttp http, ISourceSearch hackerNews, IContentStore content,
-    ClaudeOptions options, TimeProvider time, ILogger<ArticleFind> logger) : IHandler
+    ClaudeOptions options, TimeProvider time, ILogger<ArticleFind> logger) : IThingFinder
 {
+    public const string FinderName = "articles";
+
+    public const int MaxSites = 3;
+    public const int MaxNames = 4;
+    public const int MaxSearches = 3;
+    public const int MaxFacts = 5;
+    public const int MaxSearchLength = 100;
     public const double ConfirmThreshold = 0.8;
     public const double GuessThreshold = 0.5;
     public const int MaxCandidates = 40;
@@ -48,24 +55,20 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
     /// <summary>The total time to read sites in one run.</summary>
     public TimeSpan SiteTime { get; init; } = TimeSpan.FromSeconds(60);
 
-    public string Step => PipelineSteps.Articles;
+    public string Name => FinderName;
 
-    public string Name => "ArticleFind";
+    private static PromptFile Choose => PromptFile.Load("things.article-choose");
 
-    private static PromptFile Choose => PromptFile.Load("articles.choose");
+    private static PromptFile Check => PromptFile.Load("things.article-check");
 
-    private static PromptFile Check => PromptFile.Load("articles.check");
-
-    public string Version => PromptFile.HandlerVersion(Choose, Check);
+    public int Version => Choose.Version + Check.Version;
 
     public string Configuration => string.Create(CultureInfo.InvariantCulture,
         $"model={options.Model}\nconfirm={ConfirmThreshold}\nguess={GuessThreshold}\ncandidates={MaxCandidates}\nage={MaxAgeDays}\nsiteRequests={MaxSiteRequests}\nallSiteRequests={MaxAllSiteRequests}\nmadeHosts={MaxMadeHosts}\nsiteSeconds={SiteTime.TotalSeconds}\nsearchRequests={MaxSearchRequests}\n")
         + $"choosePrompt={Choose.SystemText()}\nchooseSchema={Choose.Schema}\ncheckPrompt={Check.SystemText()}\ncheckSchema={Check.Schema}"
         + PromptFile.ModelOverrides(Choose, Check);
 
-    public IReadOnlyList<string> Inputs => [Artifacts.Articles];
-
-    public bool CanHandle(CaptureItem item) => item.SourceType is SourceTypes.Instagram or SourceTypes.YouTube;
+    public string? SearchAddress(ThingToFind thing) => null;
 
     private sealed record Candidate(string Id, PageAddress.Address Address, string Title, string Description, DateTimeOffset? Date);
 
@@ -75,15 +78,16 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
 
     private sealed record Verdict(Page Page, string Status, double Confidence);
 
-    public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
+    public async Task<FinderResult> CandidatesAsync(IReadOnlyList<ThingToFind> things, CancellationToken cancellationToken)
     {
-        var clues = ReadClues(context.Get(Artifacts.Articles));
-        if (clues.Count == 0)
+        if (things.Count == 0)
         {
-            return Done([], clues, null, 0);
+            return new FinderResult([], null);
         }
 
-        var item = context.Item;
+        var post = things[0].Post ?? throw new InvalidOperationException("An article needs its post.");
+        var clues = things.Select(t => Clue(t, post.Text)).ToList();
+        var item = post.Item;
         var date = await PostDate.OfAsync(content, item, cancellationToken);
         var search = new Search(item, date?.AddDays(LaterDays) ?? DateTimeOffset.MaxValue,
             item.SourceType == SourceTypes.YouTube ? null : date?.AddDays(-MaxAgeDays)) { TimeLeft = SiteTime };
@@ -117,9 +121,9 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
                 continue;
             }
 
-            var (choices, stop) = await CallAsync(Choose, "CANDIDATES", new
+            var choices = await CallAsync(Choose, "CANDIDATES", new
             {
-                summary = context.Summary ?? item.Summary,
+                summary = post.Summary,
                 articles = clues.Select((clue, i) => new
                 {
                     article = i,
@@ -129,11 +133,6 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
                     candidates = candidates[i].Select(c => new { id = c.Id, title = c.Title, url = c.Address.Url, description = c.Description, date = c.Date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }),
                 }),
             }, cancellationToken);
-            if (stop is not null)
-            {
-                return stop;
-            }
-
             calls++;
             var chosen = new List<Page>();
             foreach (var (article, candidate) in ReadChoices(choices, candidates))
@@ -152,7 +151,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
                 continue;
             }
 
-            var (checkedPages, checkStop) = await CallAsync(Check, "PAGES", new
+            var checkedPages = await CallAsync(Check, "PAGES", new
             {
                 articles = chosen.GroupBy(p => p.Article).Select(group => new
                 {
@@ -163,16 +162,11 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
                     pages = group.Select(p => new { candidate = p.Candidate.Id, url = p.Url, title = p.Title, start = p.Text.Length > StartChars ? p.Text[..StartChars] : p.Text, lines = p.Lines }),
                 }),
             }, cancellationToken);
-            if (checkStop is not null)
-            {
-                return checkStop;
-            }
-
             calls++;
             verdicts.AddRange(ReadVerdicts(checkedPages, chosen));
         }
 
-        return Done(verdicts, clues, (search, why), calls);
+        return Answers(verdicts, clues.Count, search, why, calls);
     }
 
     /// <summary>What the rounds of one run share: what was asked already, and what is left of the limits.</summary>
@@ -300,41 +294,56 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         return row[^1];
     }
 
-    private static StepOutcome Done(IReadOnlyList<Verdict> verdicts, IReadOnlyList<ArticleClue> clues, (Search Search, List<Why> Why)? run, int calls)
+    private static FinderResult Answers(IReadOnlyList<Verdict> verdicts, int count, Search search, IReadOnlyList<Why> why, int calls)
     {
-        var articles = new JsonArray();
-        for (var i = 0; i < clues.Count; i++)
+        var answers = new List<FinderAnswer>(count);
+        for (var i = 0; i < count; i++)
         {
             var best = verdicts.Where(v => v.Page.Article == i && v.Status != ToolStatus.None)
                 .OrderByDescending(v => v.Status == ToolStatus.Confirmed).ThenByDescending(v => v.Page.Facts).ThenByDescending(v => v.Confidence)
                 .FirstOrDefault();
-            var (search, why) = run!.Value;
-            articles.Add(new JsonObject
+            var trace = new JsonObject
             {
-                ["about"] = clues[i].About,
-                ["status"] = best?.Status ?? ToolStatus.None,
-                ["url"] = best?.Page.Url,
-                ["title"] = best?.Page.Title,
-                ["facts"] = best?.Page.Facts ?? 0,
                 ["hosts"] = new JsonArray(search.Requested.Where(why[i].Hosts.Contains).Select(h => (JsonNode?)h).ToArray()),
                 ["candidates"] = why[i].Offered.Count,
                 ["reason"] = best?.Status == ToolStatus.Confirmed ? null : why[i].Reason,
-            });
+            };
+            var details = best is null ? null : new Dictionary<string, object> { ["facts"] = best.Page.Facts };
+            answers.Add(new FinderAnswer(best?.Status ?? ToolStatus.None, [], best?.Page.Url, best?.Page.Title, details) { Trace = trace });
         }
 
-        return StepOutcome.Done(new JsonObject { ["articles"] = articles, ["calls"] = calls });
+        return new FinderResult(answers, null) { Calls = calls };
     }
 
-    private static List<ArticleClue> ReadClues(string? json)
+    /// <summary>The clues of one thing, checked: model output. A site is a host name; an IP address is none. A heard host is one that the post writes.</summary>
+    private static ArticleClue Clue(ThingToFind thing, string text)
     {
-        try
+        IEnumerable<string> Values(string key) => thing.Clues.Where(c => c.Key == key).Select(c => c.Value);
+        return new ArticleClue(
+            thing.Name,
+            thing.Maker ?? "",
+            Values("site").Select(Site).OfType<string>().Distinct().Take(MaxSites).ToList(),
+            Values("search").Select(s => CaptureValidator.Truncate(s, MaxSearchLength)!.Trim())
+                .Where(s => !s.Contains("://", StringComparison.Ordinal) && !s.Contains('@')).Distinct().Take(MaxSearches).ToList(),
+            Values("fact").Distinct().Take(MaxFacts).ToList(),
+            Values("heard").Select(Site).OfType<string>().Distinct().Where(host => Writes(text, host)).Take(MaxSites).ToList(),
+            Values("name").Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxNames).ToList());
+    }
+
+    /// <summary>The text writes the host, not only a longer name that holds it.</summary>
+    private static bool Writes(string text, string host) =>
+        Regex.IsMatch(text, $@"(?<![\p{{L}}\p{{N}}-]){Regex.Escape(host)}(?![\p{{L}}\p{{N}}-]|\.[\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static string? Site(string value)
+    {
+        var text = value.Contains("://", StringComparison.Ordinal) ? value : "https://" + value;
+        if (value.Contains('@') || !Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.HostNameType != UriHostNameType.Dns)
         {
-            return json is null ? [] : (JsonSerializer.Deserialize<List<ArticleClue>>(json, SquirrelJson.Options) ?? []).Take(KnowledgeDistil.MaxArticles).ToList();
+            return null;
         }
-        catch (JsonException)
-        {
-            return [];
-        }
+
+        var host = uri.IdnHost.TrimEnd('.').ToLowerInvariant();
+        return host.Contains('.') ? host : null;
     }
 
     /// <summary>For each article: the candidates of its hosts and of the Hacker News searches, newest first, then the later ones.</summary>
@@ -758,7 +767,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
 
     private static string Cut(string value, int max) => CaptureValidator.Truncate(Spaces().Replace(value, " ").Trim(), max)!;
 
-    private async Task<(JsonElement? Structured, StepOutcome? Stop)> CallAsync(PromptFile prompt, string block, object input, CancellationToken cancellationToken)
+    private async Task<JsonElement?> CallAsync(PromptFile prompt, string block, object input, CancellationToken cancellationToken)
     {
         var nonce = SummaryPrompt.NewNonce();
         var stdin = $"<<<{block}-{nonce} START>>>\n{JsonSerializer.Serialize(input, PlainJson)}\n<<<{block}-{nonce} END>>>\n";
@@ -766,10 +775,10 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         var envelope = ClaudeOutput.ParseEnvelope(await cli.RunAsync(arguments, stdin, options.Timeout, cancellationToken));
         return envelope.Kind switch
         {
-            ClaudeOutputKind.AuthFailure => (null, StepOutcome.Stop(StepStatus.BlockedAuth, envelope.Error!)),
-            ClaudeOutputKind.QuotaLimit => (null, StepOutcome.Stop(StepStatus.BlockedQuota, envelope.Error!)),
+            ClaudeOutputKind.AuthFailure => throw new FinderStoppedException(StepStatus.BlockedAuth, envelope.Error!),
+            ClaudeOutputKind.QuotaLimit => throw new FinderStoppedException(StepStatus.BlockedQuota, envelope.Error!),
             ClaudeOutputKind.Error => throw new InvalidOperationException(envelope.Error),
-            _ => (envelope.Structured, null),
+            _ => envelope.Structured,
         };
     }
 

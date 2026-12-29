@@ -19,7 +19,7 @@ public class ThingKindTests
     [Fact]
     public void The_tool_kind_of_the_program_uses_the_repository_finder()
     {
-        var tool = Assert.Single(ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]), k => k.Name == ThingKind.Tool);
+        var tool = Assert.Single(ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]), k => k.Name == ThingKind.Tool);
 
         Assert.Equal((null, 8, GitHubFinder.FinderName, MakesItem.Confirmed), (tool.Tag, tool.Max, tool.Finder, tool.MakesItem));
     }

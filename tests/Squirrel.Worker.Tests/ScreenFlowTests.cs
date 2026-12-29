@@ -69,7 +69,7 @@ public sealed class ScreenFlowTests : IDisposable
     }
 
     private ThingsStep Step(IClaudeCli cli, IPostReader? screen, IPostMediaDownload download) =>
-        new(cli, screen is null ? [new CaptionReader(items)] : [new CaptionReader(items), screen], [ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]).Single(k => k.Name == ThingKind.Tool)], [],
+        new(cli, screen is null ? [new CaptionReader(items)] : [new CaptionReader(items), screen], [ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]).Single(k => k.Name == ThingKind.Tool)], [],
             new InMemoryKnowledgeStore(items), items, items, new KnowledgeOwner("github", "1"), new ClaudeOptions(), TimeProvider.System,
             new PostMediaFolder(download, new MediaOptions { TempRoot = temp.FullName }));
 

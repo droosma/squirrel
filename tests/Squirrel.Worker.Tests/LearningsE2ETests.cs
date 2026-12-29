@@ -115,10 +115,10 @@ public class LearningsE2ETests : IAsyncLifetime
             ServiceDescriptor.Singleton<IHandler>(new FakeHandler(PipelineSteps.Links, "FakeLinks", _ => StepOutcome.Done([]))),
             ServiceDescriptor.Singleton<IHandler>(new FakeHandler(PipelineSteps.Follow, "FakeFollow", _ => StepOutcome.Done([]))),
             ServiceDescriptor.Singleton<IHandler>(new FakeHandler(PipelineSteps.Confirm, "FakeConfirm", _ => StepOutcome.Done([]))),
-            ServiceDescriptor.Singleton<IHandler>(new FakeHandler(PipelineSteps.Articles, "FakeArticles", c => StepOutcome.Done(new JsonObject
+            ServiceDescriptor.Singleton<IHandler>(new FakeHandler(PipelineSteps.Things, "FakeThings", c => StepOutcome.Done(new JsonObject
             {
-                ["articles"] = c.Item.Url == ReelAbout
-                    ? new JsonArray(new JsonObject { ["url"] = ArticleUrl, ["status"] = ToolStatus.Confirmed })
+                ["things"] = c.Item.Url == ReelAbout
+                    ? new JsonArray(new JsonObject { ["kind"] = "article", ["name"] = "Hard gates", ["url"] = ArticleUrl, ["status"] = ToolStatus.Confirmed })
                     : new JsonArray(),
             }))),
         };

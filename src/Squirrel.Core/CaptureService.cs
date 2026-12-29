@@ -330,7 +330,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
     }
 
     /// <summary><c>foundVia</c>, <c>related</c> and <c>thing</c> (contract v17, v25, v32) of one item. Only items in <paramref name="scope"/> are named.</summary>
-    private async Task<(FoundVia? FoundVia, IReadOnlyList<RelatedItem>? Related, ItemThing? Thing)> ConnectionsAsync(OwnerScope scope, CaptureItem item, CaptureStep? articles, CancellationToken cancellationToken)
+    private async Task<(FoundVia? FoundVia, IReadOnlyList<RelatedItem>? Related, ItemThing? Thing)> ConnectionsAsync(OwnerScope scope, CaptureItem item, IReadOnlyList<CaptureStep> latest, CancellationToken cancellationToken)
     {
         if (knowledge is null)
         {
@@ -339,7 +339,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
 
         FoundVia? foundVia = null;
         var related = new List<RelatedItem>();
-        var facts = ConfirmedFacts(articles);
+        var facts = ConfirmedFacts(latest);
         ItemThing? itemThing = null;
         var edges = await knowledge.ListItemEdgesAsync(KnowledgeOwnerOf(scope), [item.Id], cancellationToken);
         var posts = await PostFindsAsync(edges.Select(e => e.FromId).Distinct().ToList(), cancellationToken);
@@ -385,27 +385,44 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         return (foundVia, related.Select(r => r with { Creator = names.GetValueOrDefault(r.Id) }).ToList(), itemThing);
     }
 
-    /// <summary>The facts of each confirmed article of an articles result, by the address of its page. Stored data is checked again.</summary>
-    private static Dictionary<string, int> ConfirmedFacts(CaptureStep? articles)
+    /// <summary>
+    /// The facts of each confirmed address, from the things of the latest <c>things</c> result and from the <c>articles</c> result of an
+    /// earlier release. Stored data is checked again.
+    /// </summary>
+    private static Dictionary<string, int> ConfirmedFacts(IReadOnlyList<CaptureStep> latest)
     {
         var facts = new Dictionary<string, int>(StringComparer.Ordinal);
-        if (articles is not { Status: StepStatus.Done, Result: { ValueKind: JsonValueKind.Object } root }
-            || !root.TryGetProperty("articles", out var array) || array.ValueKind != JsonValueKind.Array)
+        foreach (var thing in StoredThing.Of(latest.FirstOrDefault(s => s.Step == PipelineSteps.Things), null))
         {
-            return facts;
+            if (thing.Status == ToolStatus.Confirmed && thing.Details.TryGetValue("facts", out var found))
+            {
+                Add(thing.Url, found);
+            }
         }
 
-        foreach (var article in array.EnumerateArray().Where(a => a.ValueKind == JsonValueKind.Object))
+        if (latest.FirstOrDefault(s => s.Step == PipelineSteps.Articles) is { Status: StepStatus.Done, Result: { ValueKind: JsonValueKind.Object } root }
+            && root.TryGetProperty("articles", out var array) && array.ValueKind == JsonValueKind.Array)
         {
-            if (article.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String && status.GetString() == ToolStatus.Confirmed
-                && article.TryGetProperty("url", out var url) && url.ValueKind == JsonValueKind.String && PageAddress.Page(url.GetString()) is { } address
-                && article.TryGetProperty("facts", out var found) && found.ValueKind == JsonValueKind.Number && found.TryGetInt32(out var count) && count > 0)
+            foreach (var article in array.EnumerateArray().Where(a => a.ValueKind == JsonValueKind.Object))
             {
-                facts[address.Key] = Math.Max(count, facts.GetValueOrDefault(address.Key));
+                if (article.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String && status.GetString() == ToolStatus.Confirmed
+                    && article.TryGetProperty("url", out var url) && url.ValueKind == JsonValueKind.String
+                    && article.TryGetProperty("facts", out var found))
+                {
+                    Add(url.GetString(), found);
+                }
             }
         }
 
         return facts;
+
+        void Add(string? url, JsonElement value)
+        {
+            if (PageAddress.Page(url) is { } address && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var count) && count > 0)
+            {
+                facts[address.Key] = Math.Max(count, facts.GetValueOrDefault(address.Key));
+            }
+        }
     }
 
     private static KnowledgeOwner KnowledgeOwnerOf(OwnerScope scope) => new(scope.Owner.Provider, scope.Owner.UserId);
@@ -474,7 +491,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         var problem = steps is not null && ProblemInfo.IsProblemStatus(item.Status)
             && (await steps.LatestProblemStepsAsync([id], cancellationToken)).TryGetValue(id, out var s) ? ProblemInfo.From(s) : null;
         var latest = CaptureStep.LatestPerStep(history);
-        var (foundVia, related, thing) = await ConnectionsAsync(scope, item, latest.FirstOrDefault(x => x.Step == PipelineSteps.Articles), cancellationToken);
+        var (foundVia, related, thing) = await ConnectionsAsync(scope, item, latest, cancellationToken);
         var tools = steps is null ? null : ToolsOf(latest.FirstOrDefault(x => x.Step == PipelineSteps.Repos));
         var post = (await PostFindsAsync(item.SourceType is SourceTypes.Instagram or SourceTypes.YouTube ? [id] : [], cancellationToken))
             .GetValueOrDefault(id);

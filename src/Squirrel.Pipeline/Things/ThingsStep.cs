@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Squirrel.Core;
 
@@ -28,6 +29,12 @@ public sealed record PostThing(string Kind, string Name, string? Maker, string? 
     public string? Text { get; init; }
 
     public string? Search { get; init; }
+
+    [JsonIgnore]
+    public IReadOnlyList<ThingClue> Clues { get; init; } = [];
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonObject? Trace { get; init; }
 }
 
 /// <summary>
@@ -59,6 +66,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
     private const int MaxSaid = 500;
     private const int MaxRating = 40;
     private const int MaxDetails = 12;
+    private const int MaxClues = 40;
 
     private static readonly JsonSerializerOptions PlainJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -70,13 +78,14 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
 
     public string Name => "Things";
 
-    public string Version => (Recognise.Version + Choose.Version + ScreenReader.Prompt.Version + kinds.Sum(k => k.Version)).ToString(CultureInfo.InvariantCulture);
+    public string Version => (Recognise.Version + Choose.Version + ScreenReader.Prompt.Version + kinds.Sum(k => k.Version) + finders.Sum(f => f.Version)).ToString(CultureInfo.InvariantCulture);
 
     public string Configuration =>
         $"model={options.Model}\nconfirm={ConfirmThreshold.ToString(CultureInfo.InvariantCulture)}\nguess={GuessThreshold.ToString(CultureInfo.InvariantCulture)}\n"
         + $"recognise={Recognise.SystemText(("kinds", KindsText()))}\nrecogniseSchema={Recognise.Schema}\nchoose={Choose.SystemText()}\nchooseSchema={Choose.Schema}"
         + $"\nscreen={ScreenReader.Prompt.SystemText()}\nscreenSchema={ScreenReader.Prompt.Schema}"
         + string.Concat(kinds.Select(k => $"\nkind={k.Name}\nmax={k.Max}\nfinder={k.Finder}"))
+        + string.Concat(finders.Select(f => f.Configuration))
         + PromptFile.ModelOverrides(Recognise, Choose, ScreenReader.Prompt);
 
     public IReadOnlyList<string> Inputs => [Artifacts.Text];
@@ -339,7 +348,15 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             }
 
             things.Add(new PostThing(kind!, name, Clean(AutomaticTags.Text(o, "maker"), MaxName), Clean(AutomaticTags.Text(o, "said"), MaxSaid),
-                Clean(AutomaticTags.Text(o, "rating"), MaxRating), seen));
+                Clean(AutomaticTags.Text(o, "rating"), MaxRating), seen)
+            {
+                Clues = Objects(o, "clues")
+                    .Select(c => (Key: Clean(AutomaticTags.Text(c, "key"), MaxName), Value: Clean(AutomaticTags.Text(c, "value"), MaxName)))
+                    .Where(c => c.Key is not null && c.Value is not null)
+                    .Select(c => new ThingClue(c.Key!, c.Value!))
+                    .Take(MaxClues)
+                    .ToList(),
+            });
         }
 
         return things;
@@ -374,7 +391,10 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
                 bySource.Select(e => e.Maker).FirstOrDefault(v => v is not null),
                 bySource.Select(e => e.Said).FirstOrDefault(v => v is not null),
                 bySource.Select(e => e.Rating).FirstOrDefault(v => v is not null),
-                groups[at].SelectMany(e => e.Seen).Distinct().OrderBy(SourceOrder).ToList());
+                groups[at].SelectMany(e => e.Seen).Distinct().OrderBy(SourceOrder).ToList())
+            {
+                Clues = bySource.SelectMany(e => e.Clues).Distinct().Take(MaxClues).ToList(),
+            };
         }
 
         return merged;
@@ -399,6 +419,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         IReadOnlyList<PostThing>? earlier, Run run, CancellationToken ct)
     {
         var addresses = Addresses(blocks);
+        var about = new FinderPost(context.Item, context.Summary ?? context.Item.Summary, string.Join("\n\n", blocks.Select(b => b.Text)));
         var answers = new FinderAnswer?[things.Count];
         foreach (var finder in finders)
         {
@@ -408,17 +429,22 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
                 continue;
             }
 
-            var wanted = mine.Select(i => ToFind(things[i], addresses)).ToList();
+            var wanted = mine.Select(i => ToFind(things[i], addresses, about)).ToList();
             FinderResult result;
             try
             {
                 result = await finder.CandidatesAsync(wanted, ct);
+            }
+            catch (FinderStoppedException ex)
+            {
+                throw new Stopped(StepOutcome.Stop(ex.Status, ex.Message));
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 result = new FinderResult(mine.Select(_ => new FinderAnswer(ToolStatus.None, [], Failed: true)).ToList(), ex.Message);
             }
 
+            run.Calls += result.Calls;
             if (result.Error is { } error)
             {
                 run.Errors.Add(error);
@@ -445,9 +471,9 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             {
                 things[i] = Kept(thing, earlier);
             }
-            else if (answer is { Status: ToolStatus.Confirmed })
+            else if (answer is { Status: ToolStatus.Confirmed or ToolStatus.Guess })
             {
-                things[i] = Found(thing, ToolStatus.Confirmed, answer.Url, answer.Title, answer.Details, answer.Text, answer.Maker, answer.Entity, answer.EntityName);
+                things[i] = Found(thing, answer.Status, answer.Url, answer.Title, answer.Details, answer.Text, answer.Maker, answer.Entity, answer.EntityName);
             }
             else if (choices is not null && choices.TryGetValue(i, out var choice))
             {
@@ -458,13 +484,15 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             {
                 things[i] = thing with { Url = thing.Search, Details = answer?.Details ?? thing.Details };
             }
+
+            things[i] = things[i] with { Trace = answer?.Trace };
         }
 
         return things;
     }
 
-    private static ThingToFind ToFind(PostThing thing, IReadOnlyList<NamedAddress> addresses) =>
-        new(thing.Kind, thing.Name, thing.Maker, thing.Said, addresses);
+    private static ThingToFind ToFind(PostThing thing, IReadOnlyList<NamedAddress> addresses, FinderPost post) =>
+        new(thing.Kind, thing.Name, thing.Maker, thing.Said, addresses) { Clues = thing.Clues, Post = post };
 
     private static PostThing Found(PostThing thing, string status, string? url, string? title, IReadOnlyDictionary<string, object>? details,
         string? text, string? maker, string? entity, string? entityName)

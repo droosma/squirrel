@@ -137,7 +137,7 @@ public sealed class LoginMoveE2ETests(ITestOutputHelper output) : IAsyncLifetime
                 c.Page = new FetchedPage(new Uri(c.Item.Url), "text/html", ReadabilityExtractTests.Article(marker + " " + ReadabilityExtractTests.ArticleText));
                 return StepOutcome.Done([]);
             })),
-            Fake(PipelineSteps.Links), Fake(PipelineSteps.Follow), Fake(PipelineSteps.Confirm), Fake(PipelineSteps.Articles),
+            Fake(PipelineSteps.Links), Fake(PipelineSteps.Follow), Fake(PipelineSteps.Confirm),
         };
         foreach (var fake in fakes.Reverse())
         {

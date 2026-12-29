@@ -27,8 +27,8 @@ public sealed partial class PromptFile
         ("things.recognise", [], ["kinds"]),
         ("things.choose", [], []),
         ("things.screen", [], []),
-        ("articles.choose", [], []),
-        ("articles.check", [], []),
+        ("things.article-choose", [], []),
+        ("things.article-check", [], []),
         ("learnings.extract",
         [
             ("askedText", LearningPrompt.AskedTextLength), ("maxWhy", LearningPrompt.MaxWhyLength), ("maxHow", LearningPrompt.MaxHowLength),

@@ -368,7 +368,7 @@ public class WorkerHostTests
     [Theory]
     [InlineData("github:1", true)]
     [InlineData(null, false)]
-    public void The_articles_step_comes_between_confirm_and_found_and_needs_a_knowledge_owner(string? owner, bool registered)
+    public void The_things_step_comes_before_confirm_and_found_and_needs_a_knowledge_owner(string? owner, bool registered)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Settings) { ["Knowledge:Owner"] = owner });
@@ -378,11 +378,12 @@ public class WorkerHostTests
         var registry = new HandlerRegistry(host.Services.GetServices<IHandler>());
         var plan = WithoutExtracts(registry, Items.New("a", url: "https://www.instagram.com/reel/abc/")).Select(p => p.Step).ToList();
 
-        Assert.Equal(registered, plan.Contains(PipelineSteps.Articles));
-        Assert.DoesNotContain(PipelineSteps.Articles, registry.Plan(Items.New("a")).Select(p => p.Step));
+        Assert.Equal(registered, plan.Contains(PipelineSteps.Things));
+        Assert.DoesNotContain(PipelineSteps.Articles, plan);
+        Assert.DoesNotContain(PipelineSteps.Things, registry.Plan(Items.New("a")).Select(p => p.Step));
         if (registered)
         {
-            Assert.Equal([PipelineSteps.Confirm, PipelineSteps.Articles, PipelineSteps.Found, PipelineSteps.Learnings], plan[^4..]);
+            Assert.Equal([PipelineSteps.Things, PipelineSteps.Confirm, PipelineSteps.Found, PipelineSteps.Learnings], plan[^4..]);
         }
     }
 
