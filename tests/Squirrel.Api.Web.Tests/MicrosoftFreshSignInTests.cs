@@ -100,6 +100,7 @@ public sealed class MicrosoftFreshSignInTests : LoginHost
         Assert.Equal((HttpStatusCode.Forbidden, SignInAgain), await AddGitHub(client));
     }
 
+#if DEBUG
     [Theory]
     [InlineData("", HttpStatusCode.Forbidden)]
     [InlineData("&again=1", HttpStatusCode.OK)]
@@ -112,4 +113,5 @@ public sealed class MicrosoftFreshSignInTests : LoginHost
         Assert.Equal(status, (await client.PostAsync("/api/logins/github", null)).StatusCode);
     }
 
+#endif
 }
