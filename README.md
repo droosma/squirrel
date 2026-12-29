@@ -251,9 +251,11 @@ becomes `admin` when the list holds it, else the first entry does. All other ent
 
 Every user opens **Settings** in the account menu, behind the avatar at the top right (`/settings.html`). The page is two short lists of rows. Each row shows its state, and a tap opens it. **You** has **Sign-in** and, when the server has OneDrive, **Obsidian**. **This server** has **Version**, **People**, **Claude**, **Address**, **Audio and video** and **Backup and move**. A user without the admin role sees only **You**. A row that needs you, for example for a request, a missing token or an update, is marked and comes first.
 
-**More than one login.** A user can have one Microsoft and one GitHub login. Under **Sign-in**:
+**Sign-in.** The row **Sign-in** is the one place for signing in. It lists GitHub and Microsoft, each with your account or with **Add**. A user can have one login of each:
 
-- **Add Microsoft** or **Add GitHub**: sign in with the other account. After that, both accounts open the same user. The server offers only the providers that it has an app for.
+- **Add**: sign in with the other account. After that, both accounts open the same user. A user who is no admin sees only the providers that the server has an app for.
+- **Add**, for an admin, at a provider without an app: three steps set the app up first (see "Set up a login provider").
+- **Change app** (admin): the client id and secret of the provider, the kind of accounts of a Microsoft app, and **Turn off**.
 - **Bring together**: the account that you added is a user of its own here. This moves its links and its other data into your user. It cannot be undone. A blocked or declined user cannot be brought in.
 - **Remove**: that account has no access any more and cannot ask for it. Your links stay. You cannot remove your only working login.
 
@@ -275,7 +277,7 @@ that admin or to delete that admin, also when admins change their own row. A blo
 
 The routes are in [docs/capture-contract.md](docs/capture-contract.md), "Users and access".
 
-**Settings:** the same page changes the public address, the logins, the Claude Code token and the media settings (see "Stored settings and precedence").
+**Settings:** the same page changes the public address, the apps of the login providers, the Claude Code token and the media settings (see "Stored settings and precedence").
 
 The login cookie (`squirrel.auth`) is HttpOnly, Secure, SameSite=Lax, persistent, with a sliding expiry of 90 days.
 Behind nginx, send the forwarded headers, so that the host builds `https://<host>/signin-...` callback URLs:
@@ -299,14 +301,14 @@ proxy_set_header Connection $connection_upgrade;
 
 ### Stored settings and precedence
 
-On the self-hosted target with PostgreSQL, an admin can save these settings on the Settings page: the public address, the Microsoft and GitHub client id and secret,
+On the self-hosted target with PostgreSQL, an admin can save these settings on the Settings page: the public address, the Microsoft and GitHub client id and secret (under **Sign-in**, see "Set up a login provider"),
 the Claude Code token, media on or off, and the Azure AI Speech endpoint and key. The names, keys and checks are in [docs/capture-contract.md](docs/capture-contract.md), "Settings".
 
 - **Precedence:** a saved value wins over every other source, environment variables included. Without a saved value, the server configuration counts. So after a save, a change of the same value in an env file has no effect.
 - A field with a server value says "from the server". For the Claude token and the media settings, the web host cannot read the files of the worker: when it does not know whether there is a value, the page says that a value on the server counts.
 - To go back to the server value, empty a field and press **Save**, or choose **Server setting** for media. An empty secret field changes nothing: to remove a saved secret, send `null` for its name with `PUT /api/settings`. The Azure Speech key is removed together with the endpoint.
 - The web host and the worker restart after a save. The worker finishes its current job first, so a long media job delays the change for the worker.
-- **Save** first checks the values: it asks Microsoft or GitHub whether the client id and secret are right, and for the Claude token it checks only the format. A wrong value is not saved. **Check** does the same test and saves nothing. When the provider does not answer, the page offers **Save anyway**. A save that would leave no working login is refused.
+- **Save** first checks the values: for the Claude token it checks only the format, and for a login provider it asks Microsoft or GitHub (see "Set up a login provider"). A wrong value is not saved. **Check** does the same test and saves nothing. When the provider does not answer, the page offers **Save anyway**. A save that would leave no working login is refused.
 - A secret is never shown again. The page shows "set", the date and, for a secret of at least 12 characters, its last 4 characters.
 - The database holds the values encrypted with the key file (`Settings:KeyFile`). Without a usable key file, the server configuration counts and a save is refused. What this means for a restore: [deploy/proxmox/README.md](deploy/proxmox/README.md), "Backups".
 
@@ -329,6 +331,24 @@ Step 3 works while the user table is empty. After that, an admin adds users on t
 
 Microsoft ids look like `aad:<tenant id>:<object id>` (`tid` and `oid` from the ID token). GitHub ids look like `github:12345678` (the numeric user id).
 
+### Set up a login provider
+
+On a running server, an admin does this in the app. Open **Settings**, **Sign-in**, and press **Add** at Microsoft or GitHub. The page shows three steps:
+
+1. In your app at the provider, add the address that the page shows (**Copy**). At Microsoft the type is **Web**. The link goes to the page of the provider.
+2. Type the client ID.
+3. Type the client secret. At Microsoft, copy the **Value**, not the **Secret ID**.
+
+**Continue to Microsoft** (or **Continue to GitHub**) checks the client id and secret, saves them, waits for the restart and adds your login. The row then says **GitHub and Microsoft**. A sign-in that is older than 10 minutes asks you to sign in again first.
+
+- A wrong value is told at its step. The client id stays filled in; type the secret again.
+- When the provider does not know the address, it shows an error. Go back, and check step 1.
+- Squirrel does not ask which accounts a Microsoft app takes. The client id of the OneDrive app of this server gets personal accounts. Another app gets personal and work accounts. When Microsoft answers that the app is for the other kind, Squirrel changes it, says so and goes on once.
+
+**Change app** at the provider changes the client id, the secret or the kind of accounts. It also has **Turn off**, which is refused when no admin could sign in then. An app that the files on the server give cannot be turned off here.
+
+To register the app, see the next two parts. Before the first admin exists, the setup page takes the same values.
+
 ### Register the Microsoft (Entra) app
 
 1. Open https://entra.microsoft.com → **App registrations** → **New registration**.
@@ -337,12 +357,12 @@ Microsoft ids look like `aad:<tenant id>:<object id>` (`tid` and `oid` from the 
    | Supported account types at Microsoft | Who signs in | In Squirrel |
    |---|---|---|
    | **Accounts in any organizational directory and personal Microsoft accounts** | work, school and personal accounts | nothing to set (**Personal and work accounts**) |
-   | **Personal Microsoft accounts only** | personal accounts | set `Auth__Microsoft__Accounts=personal`, or choose **Only personal accounts** on the Settings or setup page |
+   | **Personal Microsoft accounts only** | personal accounts | set `Auth__Microsoft__Accounts=personal`, or choose **Only personal accounts** on the setup page (the Settings page finds it out itself) |
 3. Redirect URI: platform **Web**, `https://<host>/signin-oidc`.
    To test real login on your PC, also add `http://localhost:5080/signin-oidc` and turn off fake login.
 4. **Certificates & secrets** → **New client secret**. Copy the value at once. Record its expiry date (at most 24 months, D37).
 5. Copy the **Application (client) ID** from **Overview**.
-6. Configure: `Auth__Microsoft__ClientId` = the client id, `Auth__Microsoft__ClientSecret` = the secret value.
+6. Give Squirrel the client id and the secret value (see "Set up a login provider"), or configure `Auth__Microsoft__ClientId` and `Auth__Microsoft__ClientSecret`.
 
 No API permissions or optional claims are necessary for sign-in: the ID token has `tid` and `oid` with the default `openid profile` scopes.
 
@@ -351,7 +371,7 @@ No API permissions or optional claims are necessary for sign-in: the ID token ha
 1. Open that app at https://entra.microsoft.com → **App registrations**.
 2. **Authentication** → **Add a platform** → **Web**, with the redirect URI `https://<host>/signin-oidc`.
 3. **Certificates & secrets** → **New client secret**. Copy the value and record its expiry date.
-4. Give Squirrel the client id and the secret as the Microsoft login. The OneDrive app of the Proxmox guide takes personal accounts only, so also choose **Only personal accounts**.
+4. Under **Sign-in**, press **Add** at Microsoft and give the client id and the secret. The OneDrive app of the Proxmox guide takes personal accounts only; Squirrel sets that by itself for the client id of this server.
 
 Keep the public client flows and the Graph permissions of the app: OneDrive needs them.
 
@@ -360,7 +380,7 @@ Keep the public client flows and the Graph permissions of the app: OneDrive need
 1. Open https://github.com/settings/developers → **OAuth Apps** → **New OAuth App**.
 2. Homepage URL: `https://<host>/`. Authorization callback URL: `https://<host>/signin-github`.
 3. **Generate a new client secret** and copy it.
-4. Configure: `Auth__GitHub__ClientId` and `Auth__GitHub__ClientSecret`.
+4. Give Squirrel the client id and the secret (see "Set up a login provider"), or configure `Auth__GitHub__ClientId` and `Auth__GitHub__ClientSecret`.
 
 A GitHub OAuth app has one callback host. To test real GitHub login on your PC, register a second app with `http://localhost:5080/signin-github`.
 

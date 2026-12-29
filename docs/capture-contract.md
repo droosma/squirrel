@@ -1,10 +1,14 @@
-# Capture contract v32
+# Capture contract v33
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v33
+
+v33 lets the Settings page set up a login provider in three steps: the field `oneDriveClientId` of `GET /api/settings`, and the field `wrongFields` of `POST /api/settings/check` and `POST /setup/check`, which says whether the client id or the client secret is wrong. It is additive: no field or route of v32 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only (D47).
 
 ## What is new in v32
 
@@ -1739,6 +1743,8 @@ The answer holds every name of the table except `instanceOwner`, and `Cache-Cont
 
 **(v31)** The answer also has `backfill`: `{ "left": 120 }` while older items wait for a new version of a step (docs/pipeline-contract.md "Backfill"), with `left` the number of these items of all users. It is `null` when none wait, when there is no heartbeat of at most 2 minutes old, or when the worker did not count them. The settings page then shows no line; else it shows "Older links get the new version: 120 left".
 
+**(v33)** The answer also has `oneDriveClientId`: the client id of the Microsoft app for OneDrive (`OneDrive:ClientId`), or `null` when the server has none. It is not a secret. The Settings page uses it: the app of OneDrive takes personal accounts only, so a sign-in with that client id gets `microsoft.accounts` `personal`, without a question.
+
 ### PUT /api/settings (v15)
 
 Body: `{ "settings": { "<name>": <value or null>, ... } }` with only the names to change. A value replaces the stored value. `null` removes it, so the server value counts again. The server applies all changes or none. It does not call Anthropic here, it calls Microsoft or GitHub only for the rule below, and it writes the names, never the values, to the log.
@@ -1777,6 +1783,8 @@ Response 200: `{ "checks": { "github": "valid" } }`, one entry for each of these
 |---|---|
 | `github`, `microsoft` | The server asks the provider with the client id and secret and a dummy code. **(v30)** For Microsoft it asks at the address of `microsoft.accounts`, also when the body names only `microsoft.accounts`. No entry when the id or the secret has no value. |
 | `claude` | Only the format of the token. No entry for `null`. |
+
+**(v33)** When the provider says which value is wrong, the answer also has `wrongFields`, with `clientId` or `clientSecret` for that entry: `{ "checks": { "github": "wrong" }, "wrongFields": { "github": "clientSecret" } }`. GitHub answers 404 for an unknown client id and `incorrect_client_credentials` for a wrong secret. Microsoft gives `AADSTS700016` for an unknown client id, and `AADSTS7000215` or `AADSTS7000222` for a wrong or expired secret. Else the field is absent.
 
 Each entry is `valid`, `wrong`, **(v30)** `wrong-accounts` (only `microsoft`: the value of `microsoft.accounts` does not match the app) or `unreachable`. `unreachable` (the provider gives no usable answer) is a warning: it does not stop a save.
 

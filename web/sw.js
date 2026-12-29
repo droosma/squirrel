@@ -61,7 +61,7 @@ const SHELL_FILES = [
   '/lib/learnings.js',
   '/lib/list-api.js',
   '/lib/live.js',
-  '/lib/logins.js',
+  '/lib/logins.js', '/lib/signin.js', '/lib/app-panel.js',
   '/lib/motion.js',
   '/lib/onedrive.js',
   '/lib/page.js',

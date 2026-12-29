@@ -115,7 +115,7 @@ const REFUSALS = {
 export function signInRefusal(search) {
   const value = new URLSearchParams(search).get('signin');
   if (!Object.hasOwn(REFUSALS, value)) return null;
-  return `Microsoft refused the sign-in. An admin must choose \u201c${REFUSALS[value]}\u201d under Sign-in on the Settings page, `
+  return `Microsoft refused the sign-in. An admin must choose \u201c${REFUSALS[value]}\u201d at Microsoft under Change app, in Sign-in on the Settings page, `
     + 'or on the setup page (run squirrel-setup on the server).';
 }
 
@@ -123,6 +123,7 @@ function refusalNote() {
   const refusal = signInRefusal(location.search);
   if (!refusal) return null;
   const note = document.createElement('p');
+  note.id = 'signin-refusal';
   note.className = 'error';
   note.setAttribute('role', 'alert');
   note.textContent = refusal;

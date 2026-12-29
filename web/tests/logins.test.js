@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { goOnText, keepWanted, markUsed, mergeFailure, offerText, removeBlock, removeQuestion, returnText, takeWanted, wasUsed } from '../lib/logins.js';
+import { goOnText, keepAdding, keepWanted, markUsed, mergeFailure, offerText, removeBlock, removeQuestion, returnText, takeAdding, takeWanted, wasUsed } from '../lib/logins.js';
 
 const github = { provider: 'github', addedAt: '2026-12-01T10:00:00.000Z', current: true, removable: true };
 const aad = { provider: 'aad', addedAt: '2026-12-02T10:00:00.000Z', current: false, removable: true };
@@ -67,4 +67,17 @@ test('what the user wanted comes back once, and only for the same user', () => {
 test('a browser without storage keeps nothing', () => {
   assert.doesNotThrow(() => keepWanted({ user: 'github:1' }, {}));
   assert.equal(takeWanted('github:1', {}), null);
+});
+
+test('a started login is told once, only to its user', () => {
+  const stored = new Map();
+  const storage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v), removeItem: (k) => stored.delete(k) };
+  const adding = { user: 'github:1', provider: 'aad', flipped: true, note: 'sample' };
+  keepAdding(adding, storage);
+  assert.deepEqual(takeAdding('github:1', storage), adding);
+  assert.equal(takeAdding('github:1', storage), null, 'once');
+  keepAdding(adding, storage);
+  assert.equal(takeAdding('github:2', storage), null, 'another user');
+  assert.doesNotThrow(() => keepAdding(adding, {}));
+  assert.equal(takeAdding('github:1', {}), null);
 });

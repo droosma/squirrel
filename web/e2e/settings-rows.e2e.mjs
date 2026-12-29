@@ -128,7 +128,7 @@ test('a user who is no admin sees only You', async () => {
   assert.equal(await p.evaluate(`document.getElementById('server').checkVisibility()`), false);
   assert.deepEqual(await shown('you'), ['logins', 'onedrive']);
   assert.deepEqual(await open(), []);
-  assert.equal(await p.evaluate(`document.getElementById('signin-admin').checkVisibility()`), false);
+  assert.equal(await p.evaluate(`document.querySelector('#logins .change-app, #logins form')`), null);
 });
 
 test('two requests come first, and a row that is open does not move', async () => {
@@ -185,19 +185,18 @@ test('a state of the export that cannot be read is said, and read again', async 
   }
 });
 
-test('without stored settings an admin gets no link to set up a provider', async () => {
-  const link = `document.querySelector('#login-add a')`;
+test('without stored settings an admin gets no way to set up a provider', async () => {
+  const controls = `document.querySelectorAll('#logins .change-app, [data-add="aad"], #logins form').length`;
   mock.state.providers = ['github'];
   await visit('/settings.html#logins');
-  await shows(`${link}?.checkVisibility()`, 'the link');
+  await shows(`${controls} === 2`, 'Change app and Add');
   for (const prepare of [() => { mock.state.settings = null; }, () => { mock.state.settingsServed = false; }]) {
     Object.assign(mock.state, { settings: SETTINGS(), settingsServed: true });
     prepare();
     await visit('/settings.html#logins');
-    await shows(`${link} !== null`, 'the logins');
+    await shows(`document.querySelector('#login-list li') !== null`, 'the logins');
     await p.evaluate(`new Promise((resolve) => setTimeout(resolve, 500))`);
-    assert.equal(await p.evaluate(`${link}.checkVisibility()`), false);
-    assert.equal(await p.evaluate(`document.getElementById('signin-admin').checkVisibility()`), false);
+    assert.equal(await p.evaluate(controls), 0);
   }
 });
 
@@ -216,12 +215,15 @@ test('the name of the own user is shown, not a number', async () => {
 });
 
 test('each address to register has a copy icon directly after it', async () => {
+  mock.state.providers = ['github'];
   await visit('/settings.html#logins');
-  await shows(`document.querySelectorAll('#callback-list .copy').length === 2`, 'addresses');
+  await shows(`document.querySelector('[data-add="aad"][aria-expanded]') !== null && document.querySelector('#logins .change-app') !== null`, 'Add');
+  await p.evaluate(`document.querySelector('[data-add="aad"]').click(); document.querySelector('#logins [aria-label="Change app of GitHub"]').click()`);
+  await shows(`document.querySelectorAll('#login-list form .copy').length === 2`, 'addresses');
   await p.evaluate(`navigator.clipboard.writeText = (value) => { window.copied = value; return Promise.resolve(); }`);
-  await p.evaluate(`document.querySelector('#callback-list .copy').click()`);
-  await shows(`window.copied === 'https://squirrel.example.com/signin-oidc' && document.querySelector('#callback-list [role="status"]').textContent === 'Copied'`, 'copied');
-  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#callback-list .copy')].map((b) => {
+  await p.evaluate(`document.querySelector('#app-aad .copy').click()`);
+  await shows(`window.copied === 'https://squirrel.example.com/signin-oidc' && document.querySelector('#app-aad .copy-line [role="status"]').textContent === 'Copied'`, 'copied');
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#login-list form .copy')].map((b) => {
     const code = b.previousElementSibling.getBoundingClientRect();
     const r = b.getBoundingClientRect();
     return [b.getAttribute('aria-label'), r.width, r.height, r.left >= code.right, r.top < code.bottom && r.bottom > code.top];

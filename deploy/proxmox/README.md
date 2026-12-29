@@ -515,7 +515,7 @@ In `pct enter <ctid>`, the same command without `env` asks for the port, with th
 
 An admin can also save the public host address, the logins, the Claude Code token and the media settings on the Settings page. A saved value wins over the files that the installer writes, so a re-run has no effect on that value while it is saved (README.md, "Stored settings and precedence"). A saved public address does not change nginx or the OAuth apps: change those yourself.
 
-If a saved value stops the sign-in (for example a client secret that expired), enter a new one in the setup page (see "Open setup again").
+A new client id or secret of a login provider goes in under **Sign-in**, **Change app** (README.md, "Set up a login provider"). If a saved value stops the sign-in (for example a client secret that expired) and you cannot sign in, enter a new one in the setup page (see "Open setup again").
 To go back to the server value instead, remove the saved value in the container and restart the services:
 
 ```bash
@@ -564,12 +564,12 @@ You keep your user, so you keep your links, topics, learnings, access tokens, On
 
 An admin does step 1 once for the server:
 
-1. Register the Microsoft app (README.md, "Register the Microsoft (Entra) app"). Open Squirrel, sign in with GitHub and open **Settings**. Under **Sign-in**, fill in **Microsoft client ID** and **Microsoft client secret**, choose the **Accounts that sign in with Microsoft** and press **Save**. The web host restarts. Keep the GitHub app as it is.
+1. Register the Microsoft app (README.md, "Register the Microsoft (Entra) app"). Open Squirrel, sign in with **GitHub**, open **Settings** and, under **Sign-in**, press **Add** at Microsoft. Do the three steps and press **Continue to Microsoft** (README.md, "Set up a login provider"). The web host restarts and you sign in with your Microsoft account. Keep the GitHub app as it is. Then go to step 4.
 
 Each user does the other steps:
 
 2. Sign in with **GitHub**, as before. Do not sign in with Microsoft first. When you did, log out.
-3. Open **Settings**. Under **Sign-in**, press **Add Microsoft** and sign in with your Microsoft account. You have 10 minutes.
+3. Open **Settings**. Under **Sign-in**, press **Add** at Microsoft and sign in with your Microsoft account. You have 10 minutes.
 4. Read the result:
    - **Microsoft added**: go to step 5.
    - A question whether to bring the two together: that Microsoft account is a user of its own here. Press **Bring together** when its links must join yours. It cannot be undone. Two links of the same page both stay. That user is removed, and its OneDrive connection too: its notes stay in its OneDrive, and the links are written to yours. When you had no connection, connect again under **Obsidian**.
@@ -579,7 +579,7 @@ Each user does the other steps:
 
 ### Back to GitHub
 
-Do the same steps the other way around: sign in with Microsoft, press **Add GitHub** under **Sign-in**, sign in with GitHub, and then **Remove** at Microsoft when you want. A login that you removed can be added again. The GitHub app must still be set up on the server.
+Do the same steps the other way around: sign in with Microsoft, press **Add** at GitHub under **Sign-in**, sign in with GitHub, and then **Remove** at Microsoft when you want. A login that you removed can be added again. The GitHub app must still be set up on the server.
 
 ### What an older release does
 

@@ -223,20 +223,34 @@ export function createMockApi() {
   function settingsApi(req, res, url, body) {
     if (state.settingsServed === false) return send(res, 404);
     if (!state.admin) return send(res, 403);
-    if (req.method === 'GET') return send(res, 200, { settings: state.settings, proxyChange: state.proxyChange, backfill: state.backfill ?? null });
+    if (req.method === 'GET') return send(res, 200, { settings: state.settings, proxyChange: state.proxyChange, backfill: state.backfill ?? null, oneDriveClientId: state.oneDriveClientId ?? null });
     if (req.method === 'POST' && url.pathname.endsWith('/public-check')) return send(res, 200, { url: `http://${req.headers.host}/setup/public-check/admin` });
     if (req.method === 'POST' && url.pathname.endsWith('/check')) {
       const checks = {};
       for (const name of Object.keys(body.settings)) checks[name.startsWith('claude') ? 'claude' : name.split('.')[0]] = 'valid';
       for (const key of Object.keys(checks)) if (!['claude', 'github', 'microsoft'].includes(key)) delete checks[key];
       if (state.checkStatus) return send(res, state.checkStatus, { error: 'test-failure', message: 'Test failure.' });
-      return send(res, 200, { checks: state.checks ?? checks });
+      // `state.checks`: the verdicts, or a function of the body that gives the whole answer.
+      return send(res, 200, typeof state.checks === 'function' ? state.checks(body.settings) : { checks: state.checks ?? checks });
     }
     if (state.settingsFailure) {
       const [status, failure] = state.settingsFailure;
       state.settingsFailure = null;
       return send(res, status, failure);
     }
+    // Like the host: a provider is on when it has its client id and secret, and a change keeps one login that works.
+    const on = new Set(state.providers);
+    for (const [provider, key] of [['github', 'github'], ['aad', 'microsoft']]) {
+      const names = [`${key}.clientId`, `${key}.clientSecret`];
+      if (!names.some((name) => name in body.settings)) continue;
+      const set = (name) => (name in body.settings ? body.settings[name] !== null : state.settings[name]?.isSet);
+      if (names.every(set)) on.add(provider);
+      else on.delete(provider);
+    }
+    if (state.providers.some((p) => !on.has(p)) && !state.logins.some((l) => on.has(l.provider))) {
+      return send(res, 409, { error: 'no-login-left', message: 'The change would leave no working login.' });
+    }
+    state.providers = [...on];
     const address = body.settings.proxyAddress;
     const previous = state.settings.proxyAddress?.value;
     store(body.settings);
@@ -592,7 +606,9 @@ export function createMockApi() {
   function addLogin(res, url) {
     const provider = url.pathname.slice('/.auth/login/'.length);
     const ticket = url.searchParams.get('add');
-    const result = state.auth && ticket && ticket === state.loginTicket && ticket === `ticket-${provider}` ? state.addResult : 'expired';
+    // A list of results is used one by one.
+    const next = () => (Array.isArray(state.addResult) ? state.addResult.shift() : state.addResult);
+    const result = state.auth && ticket && ticket === state.loginTicket && ticket === `ticket-${provider}` ? next() : 'expired';
     if (result !== 'expired') state.loginTicket = null;
     if (result === 'added') state.logins.push({ provider, name: state.addName, addedAt: now(), current: false });
     return send(res, 302, '', 'text/plain', { location: `/settings.html?login=${result}#logins` });
