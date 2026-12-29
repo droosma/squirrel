@@ -1,0 +1,1 @@
+- With Microsoft, adding, merging or removing a login now always needs a sign-in in which Microsoft asked you to sign in again. A normal sign-in is no longer enough, so a person with your unlocked phone cannot log out, sign in without a password and change how you sign in. (#1110)

@@ -28,6 +28,7 @@ public static class SquirrelAuth
     private const string LoginProviderClaim = "squirrel/login-provider";
     private const string LoginIdClaim = "squirrel/login-uid";
     private const string SignedInClaim = "squirrel/signed-in";
+    private const string FreshClaim = "squirrel/fresh";
     private static readonly string[] Providers = [MicrosoftProvider, GitHubProvider];
 
     public static void AddSquirrelAuth(this WebApplicationBuilder builder)
@@ -93,6 +94,7 @@ public static class SquirrelAuth
                     else if (context.Properties.Items.ContainsKey(LoginEndpoints.Again))
                     {
                         context.ProtocolMessage.Prompt = OpenIdConnectPrompt.Login;
+                        context.ProtocolMessage.MaxAge = ((int)LoginEndpoints.FreshFor.TotalSeconds).ToString(CultureInfo.InvariantCulture);
                     }
 
                     return Task.CompletedTask;
@@ -167,7 +169,7 @@ public static class SquirrelAuth
                     return Results.Redirect(LoginEndpoints.Landing(result));
                 }
 
-                var principal = await SessionAsync(context, provider, userId, userDetails);
+                var principal = await SessionAsync(context, provider, userId, userDetails, query[LoginEndpoints.Again] == "1", null);
                 await context.SignInAsync(principal, new AuthenticationProperties { IsPersistent = true });
                 return Results.Redirect(target);
             }
@@ -283,9 +285,12 @@ public static class SquirrelAuth
         user.FindFirst(ProviderClaim)?.Value is { Length: > 0 } provider && user.FindFirst(UserIdClaim)?.Value is { Length: > 0 } userId
             ? user.FindFirst(LoginProviderClaim)?.Value is { Length: > 0 } loginProvider && user.FindFirst(LoginIdClaim)?.Value is { Length: > 0 } loginId
                 ? new SessionCaller(provider, userId, user.FindFirst(NameClaim)?.Value, new ItemOwner(loginProvider, loginId),
-                    long.TryParse(user.FindFirst(SignedInClaim)?.Value, CultureInfo.InvariantCulture, out var ticks) ? new DateTimeOffset(ticks, TimeSpan.Zero) : null)
+                    Time(user, SignedInClaim), Time(user, FreshClaim))
                 : new CallerIdentity(provider, userId, user.FindFirst(NameClaim)?.Value)
             : null;
+
+    private static DateTimeOffset? Time(ClaimsPrincipal user, string claim) =>
+        long.TryParse(user.FindFirst(claim)?.Value, CultureInfo.InvariantCulture, out var ticks) ? new DateTimeOffset(ticks, TimeSpan.Zero) : null;
 
     /// <summary>
     /// Accepts a same-origin target only: a path that starts with one "/", or an absolute URL with the request's scheme, host and port
@@ -351,8 +356,8 @@ public static class SquirrelAuth
                 : [new Claim(ProviderClaim, provider), new Claim(UserIdClaim, userId), new Claim(NameClaim, name)],
             CookieAuthenticationDefaults.AuthenticationScheme));
 
-    /// <summary>The cookie principal: the user, the login that signed in and the time of the sign-in (null: from before v29).</summary>
-    private static ClaimsPrincipal SessionPrincipal(ItemOwner user, ItemOwner login, string? name, DateTimeOffset? signedInAt)
+    /// <summary>The cookie principal: the user, the login that signed in, the time of the sign-in (null: from before v29) and the time from which it is fresh.</summary>
+    private static ClaimsPrincipal SessionPrincipal(ItemOwner user, ItemOwner login, string? name, DateTimeOffset? signedInAt, DateTimeOffset? freshAt)
     {
         var principal = Principal(user.Provider, user.UserId, name);
         var identity = (ClaimsIdentity)principal.Identity!;
@@ -361,6 +366,11 @@ public static class SquirrelAuth
         if (signedInAt is { } at)
         {
             identity.AddClaim(new Claim(SignedInClaim, at.UtcTicks.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        if (freshAt is { } fresh)
+        {
+            identity.AddClaim(new Claim(FreshClaim, fresh.UtcTicks.ToString(CultureInfo.InvariantCulture)));
         }
 
         return principal;
@@ -376,7 +386,7 @@ public static class SquirrelAuth
                 ?? new SessionCaller(caller.Provider, caller.UserId, caller.DisplayName, new ItemOwner(caller.Provider, caller.UserId), null);
             if (access.UserOf(session) is { } user)
             {
-                context.ReplacePrincipal(SessionPrincipal(user, session.Login, session.DisplayName, session.SignedInAt));
+                context.ReplacePrincipal(SessionPrincipal(user, session.Login, session.DisplayName, session.SignedInAt, session.FreshAt));
             }
         }
 
@@ -387,7 +397,7 @@ public static class SquirrelAuth
     /// The session of an account that signed in (capture contract "Sign-in"). A failed lookup gives the session of the account itself:
     /// <see cref="FollowLogin"/> looks the login up at each request, so it gives no access that the lookup would not give.
     /// </summary>
-    private static async Task<ClaimsPrincipal> SessionAsync(HttpContext context, string provider, string userId, string? name)
+    private static async Task<ClaimsPrincipal> SessionAsync(HttpContext context, string provider, string userId, string? name, bool again, string? authTime)
     {
         var account = new ItemOwner(provider, userId);
         var user = account;
@@ -415,8 +425,19 @@ public static class SquirrelAuth
             }
         }
 
-        return SessionPrincipal(user, account, name, signedInAt);
+        return SessionPrincipal(user, account, name, signedInAt, FreshAt(provider, again, authTime, signedInAt));
     }
+
+    /// <summary>
+    /// GitHub cannot be asked for a real sign-in, so each sign-in counts. Microsoft can sign in without a question, so only "sign in again"
+    /// counts, from the <c>auth_time</c> of the ID token when it has one (capture contract "A fresh sign-in").
+    /// </summary>
+    private static DateTimeOffset? FreshAt(string provider, bool again, string? authTime, DateTimeOffset signedInAt) =>
+        provider != MicrosoftProvider ? signedInAt
+        : !again ? null
+        : authTime is null ? signedInAt
+        : long.TryParse(authTime, CultureInfo.InvariantCulture, out var seconds) ? DateTimeOffset.FromUnixTimeSeconds(seconds)
+        : null;
 
     /// <summary>Replaces the provider's claims with the user, the login and a display name, and makes the cookie persistent.</summary>
     private static async Task SignInAs(TicketReceivedContext context, string provider, string? userId, string? name)
@@ -445,7 +466,8 @@ public static class SquirrelAuth
         }
 
         // After the claim, which can store the user and restore the login.
-        context.Principal = await SessionAsync(context.HttpContext, provider, userId, name);
+        context.Principal = await SessionAsync(context.HttpContext, provider, userId, name,
+            context.Properties.Items.ContainsKey(LoginEndpoints.Again), context.Principal?.FindFirst("auth_time")?.Value);
 
         // Only the first login of a user names it.
         if (Caller(context.Principal) is { } user && user.Provider == provider && user.UserId == userId)

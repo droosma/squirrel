@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -21,7 +22,7 @@ public sealed class FakeGitHub : HttpMessageHandler
     }
 }
 
-/// <summary>The discovery document, the keys and the token endpoint. The code of a sign-in is "tenant|nonce".</summary>
+/// <summary>The discovery document, the keys and the token endpoint. The code of a sign-in is "tenant|nonce", or "tenant|nonce|auth_time".</summary>
 public sealed class FakeMicrosoftSignIn(string clientId, string objectId) : HttpMessageHandler
 {
     private readonly RSA rsa = RSA.Create(2048);
@@ -54,11 +55,17 @@ public sealed class FakeMicrosoftSignIn(string clientId, string objectId) : Http
         else
         {
             var code = QueryHelpers.ParseQuery(await request.Content!.ReadAsStringAsync(cancellationToken))["code"].ToString().Split('|');
+            var claims = new Dictionary<string, object> { ["tid"] = code[0], ["oid"] = objectId, ["sub"] = "s", ["nonce"] = code[1] };
+            if (code.Length > 2)
+            {
+                claims["auth_time"] = long.Parse(code[2], CultureInfo.InvariantCulture);
+            }
+
             var token = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
             {
                 Issuer = $"https://login.microsoftonline.com/{code[0]}/v2.0",
                 Audience = clientId,
-                Claims = new Dictionary<string, object> { ["tid"] = code[0], ["oid"] = objectId, ["sub"] = "s", ["nonce"] = code[1] },
+                Claims = claims,
                 IssuedAt = DateTime.UtcNow,
                 Expires = DateTime.UtcNow.AddMinutes(5),
                 SigningCredentials = new SigningCredentials(new RsaSecurityKey(rsa) { KeyId = "k1" }, SecurityAlgorithms.RsaSha256),

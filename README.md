@@ -341,7 +341,7 @@ On a running server, an admin does this in the app. Open **Settings**, **Sign-in
 2. Type the client ID.
 3. Type the client secret. At Microsoft, copy the **Value**, not the **Secret ID**.
 
-**Continue to Microsoft** (or **Continue to GitHub**) checks the client id and secret, saves them, waits for the restart and adds your login. The row then says **GitHub and Microsoft**. A sign-in that is older than 10 minutes asks you to sign in again first.
+**Continue to Microsoft** (or **Continue to GitHub**) checks the client id and secret, saves them, waits for the restart and adds your login. The row then says **GitHub and Microsoft**. A sign-in that is older than 10 minutes asks you to sign in again first. With Microsoft, Squirrel also asks this just after a normal sign-in, because Microsoft can sign you in without a question.
 
 - A wrong value is told at its step. The client id stays filled in; type the secret again.
 - When the provider does not know the address, it shows an error. Go back, and check step 1.
