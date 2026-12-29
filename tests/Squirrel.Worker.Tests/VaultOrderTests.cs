@@ -317,6 +317,14 @@ public class VaultOrderTests
                 }
             }
 
+            foreach (var (account, deleted) in deletedByUser)
+            {
+                RuleBrokenException.Unless(!Clouds[account].Entries.Any(e => IsLink(e)
+                        && !(files.TryGetValue((account, e.Id), out var seen) && seen.TakenAway)
+                        && Text(e).Contains($"version {deleted}.", StringComparison.Ordinal)),
+                    "DeletedStaysDeleted", "A note that the user deleted is written again with the same content.");
+            }
+
             for (var account = 0; account < Clouds.Length; account++)
             {
                 var notes = Clouds[account].Entries.Count(e => IsLink(e) && !(files.TryGetValue((account, e.Id), out var seen) && seen.TakenAway));
@@ -381,6 +389,7 @@ public class VaultOrderTests
             private TaskCompletionSource<Command>? resume;
             private Task? run;
             private bool free;
+            private bool pausedAtChange;
 
             public bool Idle => run is null;
 
@@ -406,7 +415,7 @@ public class VaultOrderTests
 
             public async Task<bool> ResumeAsync(Command command)
             {
-                if (resume is not { } waiting)
+                if (resume is not { } waiting || (command == Command.LoseAnswer && !pausedAtChange))
                 {
                     return false;
                 }
@@ -437,15 +446,16 @@ public class VaultOrderTests
                 }
 
                 await cancel.CancelAsync();
+                var ended = run;
+                (run, resume, cancel) = (null, null, new CancellationTokenSource());
                 try
                 {
-                    await run;
+                    await ended;
                 }
                 catch (OperationCanceledException)
                 {
                 }
 
-                (run, resume, cancel) = (null, null, new CancellationTokenSource());
                 return true;
             }
 
@@ -472,6 +482,7 @@ public class VaultOrderTests
                     var command = Command.Pass;
                     if (!owner.free && (change || request.RequestUri.Host == FakeMicrosoft.DownloadHost || path.EndsWith("/children", StringComparison.Ordinal)))
                     {
+                        owner.pausedAtChange = change;
                         var answer = owner.resume = new TaskCompletionSource<Command>(TaskCreationOptions.RunContinuationsAsynchronously);
                         owner.paused.TrySetResult();
                         command = await answer.Task.WaitAsync(cancellationToken);

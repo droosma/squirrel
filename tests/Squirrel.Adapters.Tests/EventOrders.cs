@@ -79,8 +79,9 @@ public static class EventOrders
 
         async Task<(List<OrderEvent<TWorld>> Order, Exception Cause)?> FailureAsync(List<OrderEvent<TWorld>> order)
         {
-            await using var world = await create();
+            var world = await create();
             var done = new List<OrderEvent<TWorld>>();
+            (List<OrderEvent<TWorld>> Order, Exception Cause)? failure = null;
             try
             {
                 foreach (var next in order)
@@ -100,13 +101,22 @@ public static class EventOrders
                 {
                     await atEnd(world).WaitAsync(LongestEvent);
                 }
-
-                return null;
             }
             catch (Exception e)
             {
-                return (done, e);
+                failure = (done, e);
             }
+
+            try
+            {
+                await world.DisposeAsync();
+            }
+            catch when (failure is not null)
+            {
+                // The first failure is the one to report: a world that broke can also fail to close.
+            }
+
+            return failure;
         }
 
         // Takes out blocks of events, then single ones, until no single event can go without losing the failure.

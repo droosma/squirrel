@@ -48,4 +48,32 @@ public class EventOrdersTests
 
         Assert.Equal(["add"], failure.Order);
     }
+
+    private sealed class BrokenWorld : IAsyncDisposable
+    {
+        public bool Broke;
+
+        public ValueTask DisposeAsync() =>
+            Broke ? throw new InvalidOperationException("The world does not close.") : ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task A_world_that_cannot_close_keeps_the_first_failure()
+    {
+        OrderEvent<BrokenWorld>[] events =
+        [
+            new("fail", w =>
+            {
+                w.Broke = true;
+                throw new HttpRequestException("The queue is gone.");
+            }),
+        ];
+
+        var failure = await Assert.ThrowsAsync<OrderFailedException>(() => EventOrders.CheckAsync(
+            () => Task.FromResult(new BrokenWorld()), events, 3, _ => Task.CompletedTask, numbers: [7]));
+
+        Assert.Equal(7, failure.Number);
+        Assert.Equal(["fail"], failure.Order);
+        Assert.IsType<HttpRequestException>(failure.InnerException);
+    }
 }
