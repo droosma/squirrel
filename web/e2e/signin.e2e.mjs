@@ -279,8 +279,11 @@ test('a set-up whose restart takes longer than the fresh time asks to sign in ag
   await fillIn();
   assert.equal(await p.evaluate(`document.querySelector('${form()} [type="submit"]').textContent`), 'Save and continue');
   await submit();
-  await says(`${form()} [data-result]`, 'Restarting');
+  await popup(p).says(WAITING);
   await p.evaluate(`{ const real = Date.now; Date.now = () => real() + 700000; }`);
+  await popup(p).says('Squirrel is not back');
+  await popup(p).press('Close');
+  await popup(p).gone();
   await says(`${form()} [data-result]`, 'restart is not done');
   mock.state.downUntil = 0;
   mock.state.staleSignIn = true;

@@ -304,14 +304,30 @@ async function changeTheMicrosoftApp(secret) {
   await p.evaluate(`document.querySelector('#app-aad [type="submit"]').click()`);
 }
 
-test('changing a login app opens it, and goes to Microsoft without the second of "is back"', async () => {
+const watchForBack = () => p.evaluate(`new MutationObserver(() => { if (document.body.textContent.includes('Squirrel is back')) sessionStorage.setItem('said-back', '1'); }).observe(document.body, { subtree: true, childList: true, characterData: true })`);
+
+test('the first set-up of a login app opens it, and goes to Microsoft without the second of "is back"', async () => {
+  await open();
+  await p.evaluate(`sessionStorage.clear(); document.getElementById('logins').open = true`);
+  await p.waitFor(`document.querySelector('[aria-label="Set up at Microsoft"]') !== null`, { what: 'Set up' });
+  await p.evaluate(`document.querySelector('[aria-label="Set up at Microsoft"]').click()`);
+  await p.type('#f-microsoft-clientId', APP);
+  await p.type('#f-microsoft-clientSecret', 'test-only-client-secret');
+  await p.evaluate(`document.querySelector('#app-aad [type="submit"]').click()`);
+  await pop.says(WAITING);
+  await watchForBack();
+  await p.waitFor(`document.getElementById('login-row-result')?.textContent.includes('Microsoft') || document.getElementById('logins-result')?.textContent.includes('Microsoft')`, { what: 'at Microsoft and back', timeout: 20000 });
+  assert.equal(await p.evaluate(`sessionStorage.getItem('said-back')`), null);
+});
+
+test('changing a login app opens it, says that Squirrel is back, and stays on the page', async () => {
   mock.state.settings['microsoft.clientId'] = { source: 'stored', isSet: true, value: APP, updatedAt: '2026-12-01T10:00:00.000Z' };
   mock.state.settings['microsoft.clientSecret'] = { source: 'stored', isSet: true, updatedAt: '2026-12-01T10:00:00.000Z' };
   await changeTheMicrosoftApp('test-only-client-secret');
   await pop.says(WAITING);
-  await p.evaluate(`new MutationObserver(() => { if (document.body.textContent.includes('Squirrel is back')) sessionStorage.setItem('said-back', '1'); }).observe(document.body, { subtree: true, childList: true, characterData: true })`);
-  await p.waitFor(`document.getElementById('logins-result')?.textContent.includes('Microsoft')`, { what: 'at Microsoft and back', timeout: 20000 });
-  assert.equal(await p.evaluate(`sessionStorage.getItem('said-back')`), null);
+  await pop.says('Squirrel is back', '', { timeout: 20000 });
+  await pop.gone();
+  await p.waitFor(`document.querySelector('#app-aad [data-result]').textContent.includes('Saved and restarted.')`, { what: 'result' });
 });
 
 test('the wrong kind of accounts, changed after the return from Microsoft, opens it', async () => {

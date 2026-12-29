@@ -220,7 +220,7 @@ export function createAppPanel(provider, deps) {
       if (result.status !== 202) return refused(result);
       secret.input.value = '';
       say(note);
-      const options = { note: [note, WAITING_NOTE].filter(Boolean).join(' '), leaves: !deps.hasLogin(provider) };
+      const options = { note: [note, WAITING_NOTE].filter(Boolean).join(' '), leaves: firstSetUp && !deps.hasLogin(provider) };
       if (!await restarted(options)) return say(LATE);
       chosen = null;
       if (!await deps.read()) return say('Saved and restarted, but the server did not answer. Load this page again.');
